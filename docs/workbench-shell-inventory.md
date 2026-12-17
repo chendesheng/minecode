@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `60dff428b`.
+This snapshot covers the 2026-12-17 working tree based on `7e40212cb`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 1054 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 4325 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 4032 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -108,6 +108,7 @@ entry and the generic workbench test fixture.
 | Editor history and recents | Navigation and Reopen Closed Editor resolve `IHistoryService` through Action2. `NativeWorkspacesService` owns application recents and publishes changes. The history descriptor resolves storage, workspaces, files and context keys before editor restoration. The window supplies navigation and native callbacks. | Reopen a batch and a moved tab, filtered navigation, cancellation, global before workspace clear, removal of a missing entry |
 | Task lifetime | The delayed `ITaskService` descriptor owns construction. The terminal controller unregisters commands and releases the instance before the context service goes away. `TaskStatusBar` and `RunAutomaticTasks` consume the interface. The extension host still needs concrete attachment and cancellation hooks. | First command before Restored, shared status events, running and finished tasks, build progress, trust change, explicit opt-out, command replacement and shutdown |
 | Snippet completion | Shared composition registers the extension point and delayed service. The service consumes catalog changes and Restored manifests. Desktop composition supplies the local resource loader. EditorFeatures releases the registration before root disposal. | Late lookup, replacement, disposal before Restored, scoped prefixes and live extension updates |
+| Window link and symbol callbacks | LinkDetector uses IOpenerService. The Markdown adapter supplies the column preference. SymbolNavigationAction resolves target models and owns cancellation. ReferencesController is lazy per editor. Inlay and sticky-scroll actions use the shared navigation path. | Cross-document UTF-16 offsets, canceled resolution, closing a split, command URI opt-in and ordered multi-cursor links |
 | Window-owned language registrations | `vs/editor/editor.all.zig` owns provider registrations, marker navigation and semantic tokens. CodeEditorService announces changes after updating its lists. EditorFeatures resolves typed marker, configuration, model, outline and theme services. It binds PasteDropHost per control through CodeEditorService. The JSON and Markdown extensions own their clients and subscribe to file and settings changes. LanguageActivation follows rich language requests from shared models. DesktopMain starts the compiled language extensions through the service accessor. Their native inputs include the resolver, configuration binding, worker I/O and workspace symbol registry. Theme bindings and the preview activation callback remain in the window. | Late activation on file and diff, split paste, close, unshown models and last reference |
 | Clipboard and edit options | The clipboard contribution registers actions. IClipboardService owns copy metadata. PostEditWidget owns the selector and its tracked range. ViewContentWidgets releases the layout subtree on removal. The shared ActionWidget lists alternatives. | Both diff sides, editor focus, split editors, provider failure, range exit, click, checkmark, dismissal and focus return |
 | Semantic token themes | DocumentSemanticTokensFeature subscribes to IThemeService and releases previous results before a full request. EditorFeatures disconnects editor listeners and stops requests before theme teardown. | Editor theme switch, foreground change, release IDs, scroll and shutdown |

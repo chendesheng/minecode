@@ -342,16 +342,17 @@ selection drives the controller directly. Problems view persistence (memento
 store, view mode, filter state and filter history) moved to
 `markersViewState.State` in the same owner directory. Sidebar view-state
 storage now uses `ViewDescriptorService` and the registered storage IDs
-for Explorer and Source Control. The sticky-scroll definition lookup cache moved
-to `stickyDefinition.Cache` in the sticky-scroll contribution. The language
-provider command host is now built by `CommandRegistry.commandHost` instead of
-a terminal-window callback adapter, and command-keybinding label lookup lives
-in the keybinding service module against the window's service slot, and the
-Definitions/References peek lifecycle moved into the lazy
-`ReferencesController` contribution on each code editor. Its listeners
-dismiss the widget on view, model or language changes. It
-closes the widget before asking `ICodeEditorService` to open a reference. The
-local task service's terminal host moved out of TerminalWorkbench into
+for Explorer and Source Control. StickyScrollController owns projected positions
+and cancellable definition requests per editor. The mounted view supplies
+the cell origin. The controller resolves the StickyScrollContext menu
+from registered actions. CommandRegistry.commandHost handles provider
+commands and the keybinding service supplies their shortcut labels.
+
+The lazy `ReferencesController` contribution dismisses its peek on view,
+model and language changes. It closes the widget before asking
+`ICodeEditorService` to open a reference.
+
+The local task service's terminal host moved out of TerminalWorkbench into
 `src/vs/workbench/contrib/tasks/browser/taskTerminalHost.zig`; its controller
 owns the task service, recent-task storage, task-to-terminal reuse map and
 terminal callbacks through a narrow Host surface. Like the pinned desktop
@@ -361,10 +362,11 @@ first instance. Command metadata is registered earlier to preserve the
 startup palette. `RunAutomaticTasks` resolves the same service at Eventually,
 alongside configuration, workspace trust, storage and dialog services.
 The terminal still supplies the deadline queue, task file command and
-output channel. The inlay-hint label
-context menu moved into `src/vs/editor/contrib/inlayHints/browser/inlayHintsMenu.zig`;
-the window now only supplies its narrow navigation/context-menu host. The
-Minecode focus-hints overlay lifecycle moved into
+output channel. Inlay hint gestures and the label context menu use
+`inlayHintsLocations.zig`. The menu selects registered EditorContext
+symbol actions before applying provider conditions. The resolver pins the
+target model for provider work while the source editor owns the peek.
+The Minecode focus-hints overlay lifecycle moved into
 `src/vs/workbench/contrib/hints/browser/focusHintsController.zig`; word/F4
 entry points, action dispatch, cancellation and close-focus restoration are
 owned there through a small host interface. The `/` list type-navigation and
@@ -536,9 +538,23 @@ storage. Both focused tests passed at `60dff428b` (93/93 steps).
 zig build test-tui -Dtest-filter='markdown side preview' -Dfast-dev -j4 -Dtest-workers=1 --summary all
 ```
 
-The palette test and combined suite have not been rerun since those
-corrections. Installed, pager and performance results below apply to the
-revisions named there.
+**Symbol actions and editor links** — The macOS compile and architecture
+checks passed all 127 steps at `59a2a09a0` and `e4e1d3184` with zero
+production import exceptions. At the second revision the TUI suite passed
+2,412 tests, including the palette case, and skipped 96. Both new symbol
+navigation cases failed because their file URIs used relative fixture
+paths. At `7e40212cb` the fixtures use absolute paths. The focused
+rerun reported 3/3 tests passed in 93 steps.
+
+```sh
+zig build check check-tests check-workbench -Dfast-dev -j4 --summary all
+zig build test-tui -Dfast-dev -j4 -Dtest-workers=4 --summary all
+zig build test-tui -Dtest-filter='Workbench: symbol navigation' -Dfast-dev -j4 -Dtest-workers=1 --summary all
+```
+
+The full TUI suite has not run again after the fixture correction.
+Editor and workbench tests were compile-checked in this batch. Installed
+application, pager and performance results apply to the revisions below.
 
 ### Phase 5 — Remove centralized frame preparation
 

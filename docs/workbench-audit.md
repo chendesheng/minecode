@@ -431,9 +431,11 @@ open. The terminal still rebuilds row state across resources on refresh.
 
 `ViewDescriptorService` saves registered sidebar models with storage IDs in
 registry order. `ViewDescriptorsState` retains the workspace file format.
-The sticky-scroll definition lookup cache lives in `stickyDefinition.Cache`,
-and language-provider command execution is provided directly by
-`CommandRegistry.commandHost` rather than a window callback adapter.
+StickyScrollController owns its projected position, candidate count and
+cancellable provider request. A changed document or provider detaches the
+request. StickyScrollContext resolves the sticky and breadcrumb toggles
+through the menu service. CommandRegistry.commandHost executes provider
+commands.
 
 The desktop launch path now lives in `src/vs/code/electron-main/app.zig` and
 its `main.zig` entry wrapper; the executable installs logging through
@@ -815,7 +817,9 @@ restoration.
 
 * EditorPart owns copying, merging, splitting and disposing groups using the existing EditorGroupView transfer contracts. EditorActions owns 29 split, duplicate, close/join and move/copy-to-group Action2 registrations with the original palette metadata. Only view disposal, terminal focus, PTY creation and drag cancellation remain window callbacks. The native transfer contract is still a subset of the full IEditorGroupsService.
 
-* SymbolNavigationAction now owns provider results, native reference picks and Action2 registration in goToCommands. GotoSymbolQuickAccessProvider owns its outline subscription, result labels and async stale-editor check. The native window supplies resource opening and focus through explicit callbacks. The terminal list substitutes for the browser reference peek widget; full upstream alternative-command and peek behavior remains unported.
+* SymbolNavigationAction owns provider results, cancellation, reference picks and Action2 registrations in goToCommands. An inlay hint can anchor provider work to another model without moving the source cursor. Each code editor lazily creates its own ReferencesController. Preview text still comes from the current model. Full reference trees and alternative-command handling remain open. GotoSymbolQuickAccessProvider owns its outline subscription and result labels. It still obtains the active editor, outline service and focus through window callbacks.
+
+* LinkDetector resolves IOpenerService at command execution. OpenerService decodes command arguments only for callers that opt in. It extracts selection fragments for ICodeEditorService and sends supported external URLs to the native worker. Markdown supplies its own open-column preference. Deferred resource opens from hover widgets still use EditorOpening.OpenerAdapter.
 
 * EditorService owns the native editor-opening adapter, including synchronous and asynchronous text/image opening, pending read cancellation, external-change reload completion, and preview replacement cleanup. Image inputs now have one ownership-transfer path. The file-system change event reaches the service directly; the window only supplies status, view setup, reveal and focus hooks.
 

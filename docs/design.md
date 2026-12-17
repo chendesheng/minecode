@@ -1080,10 +1080,11 @@ delta is queued; its own tsserver client provides semantic/syntax diagnostics
 `Go to Declaration`, `Go to Type Definition`, `Peek References` and
 `Find All References` commands, Open Definition to the Side (configured split
 direction), and Peek Definition/Declaration/Type Definition/Implementations.
-These explicit peek commands share the terminal reference zone, listing target
-locations and source previews rather than embedding the upstream editor and
-reference tree. The full reference controller/tree and provider-aware palette
-enablement remain portable gaps. Other language features include
+Each editor owns a lazy references controller. The terminal zone lists
+locations and shares the source model with an embedded preview. Previewing
+other models, the full references tree, alternative-command handling and
+provider-aware palette enablement remain open. Peek References still uses
+the quick picker. Other language features include
 `Ctrl-Shift-O`/`Ctrl-O`/`gO` go-to-symbol, `Alt-F` document formatting and
 breadcrumb document symbols. Without the extension bundle, TS/JS tabs keep the bundled
 grammar and indentation behavior. The extension host receives the extension's
@@ -1093,10 +1094,14 @@ completion/hover ranges, formatting edits, document changes and selections) are
 converted between the host's UTF-16 code units and the editor's UTF-8 byte
 columns. CodeLens providers are mirrored with their real document URIs; the editor
 mounts and resolves visible lens commands in model-anchored rows. Semantic
-tokens and inlay hints now render through the model and injected-text pipeline;
-links, colors and call hierarchy remain without terminal renderers. Navigation
-and reference results open in the terminal quick pick, while code actions use
-the editor lightbulb and action menu. Extension configuration writes persist
+tokens and inlay hints render through model decorations and injected text.
+The label menu resolves registered symbol actions against the hint target.
+Open Link uses the opener service and preserves one-based UTF-16 selection
+fragments until the destination is available. Command links require
+explicit opt-in by the caller. Continuous link decoration, colors and call
+hierarchy still lack terminal renderers. Multiple results can open in the
+quick picker. Code actions use the editor lightbulb and action menu.
+Extension configuration writes persist
 through the user/workspace/folder configuration service; explicit memory-target
 writes are session-only.
 
