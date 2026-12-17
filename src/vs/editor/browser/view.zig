@@ -646,6 +646,45 @@ test "view renders lines and drives view parts" {
     try testing.expect(!part.base.shouldRender());
 }
 
+test "view collects content and margin overlays independently after text layout" {
+    var fixture: Fixture = undefined;
+    try fixture.init(testing.allocator, "a");
+    defer fixture.deinit();
+    var view: View = undefined;
+    view.init(testing.allocator, &fixture.context);
+    defer view.deinit();
+
+    var content = FakeOverlay{ .base = undefined };
+    content.base.init(&fixture.context, .{}, FakeOverlay.prepare, FakeOverlay.render);
+    defer content.base.deinit();
+    try view.addContentOverlay(&content.base);
+    var margin = FakeOverlay{ .base = undefined };
+    margin.base.init(&fixture.context, .{}, FakeOverlay.prepare, FakeOverlay.render);
+    defer margin.base.deinit();
+    try view.addMarginOverlay(&margin.base);
+    try view.flushAccumulatedAndRenderNow(&fixture.viewport, null);
+    try testing.expectEqual(1, content.prepared);
+    try testing.expectEqual(1, margin.prepared);
+    try testing.expect(!view.prepareRenderText(&fixture.viewport));
+
+    content.base.handler.forceShouldRender();
+    try testing.expect(view.prepareRenderText(&fixture.viewport));
+    // A second group can be dirtied by a scroll event during text layout.
+    margin.base.handler.forceShouldRender();
+    try view.renderTextLines(&fixture.viewport, null);
+    try testing.expectEqual(2, view.pending_parts.items.len);
+    view.prepareRender(&fixture.viewport);
+    try view.renderParts(&fixture.viewport);
+    try testing.expectEqual(2, content.prepared);
+    try testing.expectEqual(2, margin.prepared);
+
+    margin.base.handler.forceShouldRender();
+    try view.flushAccumulatedAndRenderNow(&fixture.viewport, null);
+    try testing.expectEqual(2, content.prepared);
+    try testing.expectEqual(3, margin.prepared);
+    try testing.expect(!view.prepareRenderText(&fixture.viewport));
+}
+
 test "view fans configuration and focus events out to parts and overlays" {
     const allocator = testing.allocator;
     var fixture: Fixture = undefined;
