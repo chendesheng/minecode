@@ -562,6 +562,43 @@ pub fn MountedTests(comptime Window: type, comptime factory: anytype) type {
     const configuration = @import("../../../../../platform/configuration/common/configuration.zig");
 
     return struct {
+        test "configuration: folder observers see the updated workspace settings" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.createDirPath(io, ".minecode");
+            try writeFile(&tmp, io, ".minecode/settings.json", "{\"editor.tabSize\":7}");
+            var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const root = try absoluteRoot(&tmp, io, &buffer);
+            const window = try TestWindow.init(allocator, io, &.{}, 100, 28);
+            defer window.deinit();
+            const wb = window.workbench;
+            const user = try fixture.seedFile(allocator, io, &tmp, "user.json", "{\"editor.tabSize\":2}");
+            defer allocator.free(user);
+            try wb.setUserSettingsPaths(&.{user});
+            const service = wb.configuration.?;
+            const Observer = struct {
+                api: configuration.IConfigurationService,
+                seen: [2]i64 = .{ 0, 0 },
+                count: usize = 0,
+
+                fn changed(_: workspace_context.WorkspaceFoldersChangeEvent, self: *@This()) !void {
+                    if (self.count < self.seen.len) self.seen[self.count] = self.api.getValue("editor.tabSize").?.integer;
+                    self.count += 1;
+                }
+            };
+            var observer = Observer{ .api = wb.configuration_api };
+            const listener = try wb.workspace.on_did_change_workspace_folders.listenDisposable(&observer, Observer.changed);
+            defer listener.dispose();
+            try wb.setWorkspaceFolders(&.{root});
+            try std.testing.expectEqual(service, wb.configuration.?);
+            try wb.setWorkspaceFolders(&.{});
+            try std.testing.expectEqual(service, wb.configuration.?);
+            try std.testing.expectEqual(2, observer.count);
+            try std.testing.expectEqualSlices(i64, &.{ 7, 2 }, &observer.seen);
+        }
+
         test "configuration: switch user settings profiles without losing listeners" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
