@@ -142,7 +142,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
                 var nodes: [2]u8 = undefined;
                 var elements: [2]outline.TreeElement = undefined;
                 var roots: [1]outline.TreeElement = undefined;
-                var outline: outline.IOutline = undefined;
+                var instance: outline.IOutline = undefined;
                 var revealed: usize = 0;
                 var creations: usize = 0;
 
@@ -151,7 +151,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
                 }
                 fn create(_: *anyopaque, _: outline.OutlineEditor, target: outline.OutlineTarget) !?*outline.IOutline {
                     if (target == .OutlinePane) creations += 1;
-                    return &outline;
+                    return &instance;
                 }
                 fn rootsFor(_: *anyopaque) []const outline.TreeElement {
                     return roots[0..];
@@ -186,7 +186,7 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
                 .collapsible = true,
                 .children = Fake.elements[1..2],
             };
-            Fake.outline = .{
+            Fake.instance = .{
                 .context = @ptrCast(&context),
                 .uri = path,
                 .outline_kind = "test",
