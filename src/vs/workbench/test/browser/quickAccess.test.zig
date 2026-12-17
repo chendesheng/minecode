@@ -175,3 +175,232 @@ test "quickAccess: picker provider adds the no-results pick and preserves the ac
     try std.testing.expectEqualStrings("none", state.filter);
     try std.testing.expectEqualStrings("No matching results", picker.activeItem().?.label);
 }
+
+const RegisteredFind = @import("../../../editor/contrib/find/browser/findController.zig").FindController;
+const Io = std.Io;
+const ui = @import("ui");
+const PROBLEMS_CONTAINER_ID = @import("../../contrib/markers/common/markers.zig").Markers.MARKERS_CONTAINER_ID;
+const time_compat = @import("../../../base/common/timeCompat.zig");
+const seedFile = window_fixture.seedFile;
+const window_fixture = @import("workbenchTestServices.zig");
+
+pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, comptime native: type) type {
+    const TestWindow = window_fixture.TestWindow(Desktop.TerminalWorkbench, createView);
+    const renderFrame = Desktop.renderFrame;
+    const cursorCell = Desktop.cursorCell;
+    const Workbench = Desktop.TerminalWorkbench;
+    const frameText = native.frameText;
+    const pumpSidebarForTests = native.pumpSidebarForTests;
+    return struct {
+        fn findQuickPart(node: *ui.Node, part: []const u8, index_value: ?usize) ?*ui.Node {
+            if (node.getAttribute("data-part")) |value| {
+                if (std.mem.eql(u8, value, part)) {
+                    if (index_value) |wanted| {
+                        const raw = node.getAttribute("data-action-index") orelse node.getAttribute("data-button-index");
+                        if (raw) |text| {
+                            if ((std.fmt.parseInt(usize, text, 10) catch return null) == wanted) return node;
+                        }
+                    } else return node;
+                }
+            }
+            var child = node.firstChild();
+            while (child) |current| : (child = current.nextSibling()) {
+                if (findQuickPart(current, part, index_value)) |found| return found;
+            }
+            return null;
+        }
+
+        fn clickQuickPart(workbench: *Workbench, out: *std.Io.Writer.Allocating, quick: anytype, part: []const u8, index_value: ?usize) !ui.MouseEvent {
+            try renderFrame(workbench, &out.writer);
+            out.clearRetainingCapacity();
+            const root = quick.widget.controller.container.?;
+            const node = findQuickPart(root, part, index_value) orelse return error.MissingQuickPart;
+            const rect = node.boundingRect();
+            // Mouse coordinates are cells: a one-cell-high box's top row is its cell,
+            // and a 3-cell action's middle cell is x + 1.
+            return .{
+                .kind = .down,
+                .button = .left,
+                .x = ui.cell.snap(rect.floatX() + (rect.floatW() - 1) / 2),
+                .y = rect.y.snap(),
+            };
+        }
+
+        test "Workbench: quick access row buttons open to the side, configure shortcuts and remove history" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const file = try seedFile(allocator, io, &tmp, "CPU.hs", "");
+            defer allocator.free(file);
+            const bindings = try seedFile(allocator, io, &tmp, "keybindings.json",
+                \\[{"key":"ctrl+alt+b","command":"workbench.action.splitEditor"}]
+            );
+            defer allocator.free(bindings);
+            const workbench_window = try TestWindow.init(allocator, io, &.{}, 90, 24);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            try workbench.setKeybindingsPaths(&.{bindings});
+            try workbench.openPath(file);
+            const quick = workbench.quick_access;
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try quick.showFilePicker();
+            var open_click = try clickQuickPart(workbench, &out, quick, "action", 0);
+            workbench.ui_window.document().dispatchMouse(workbench.ui_window.document().root.?, &open_click);
+            try std.testing.expect(open_click.default_prevented);
+            try std.testing.expect(!quick.isOpen());
+            try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
+            try std.testing.expectEqualStrings("CPU.hs", workbench.activeTab().?.input.getName());
+
+            try quick.showFilePicker();
+            var remove_click = try clickQuickPart(workbench, &out, quick, "action", 1);
+            workbench.ui_window.document().dispatchMouse(workbench.ui_window.document().root.?, &remove_click);
+            try std.testing.expect(remove_click.default_prevented);
+            try std.testing.expect(quick.isOpen());
+            try std.testing.expectEqual(@as(usize, 0), workbench.history.getHistory().len);
+            try std.testing.expectEqual(@as(usize, 0), quick.controller.pickerRef().rows.items.len);
+
+            const command = "workbench.action.splitEditor";
+            try (try quick.commandsProvider()).base.history.push(command);
+            try quick.showCommandPicker();
+            const picker = quick.controller.pickerRef();
+            try picker.setValue(">" ++ command);
+            var configure_click = try clickQuickPart(workbench, &out, quick, "action", 1);
+            try renderFrame(workbench, &out.writer);
+            const keys = picker.activeItem().?.keycaps;
+            try std.testing.expectEqual(@as(usize, 3), keys.len);
+            try std.testing.expectEqualStrings("Ctrl", keys[0]);
+            try std.testing.expectEqualStrings("Alt", keys[1]);
+            try std.testing.expectEqualStrings("B", keys[2]);
+            workbench.ui_window.document().dispatchMouse(workbench.ui_window.document().root.?, &configure_click);
+            try std.testing.expect(configure_click.default_prevented);
+            try std.testing.expect(quick.isOpen());
+            try std.testing.expectEqual(@as(?usize, null), (try quick.commandsProvider()).base.history.rank(command));
+            try renderFrame(workbench, &out.writer);
+            var tab_key = ui.KeyEvent{ .key = .tab };
+            var enter = ui.KeyEvent{ .key = .enter };
+            workbench.ui_window.document().dispatchEvent(&tab_key);
+            try std.testing.expect(tab_key.default_prevented);
+            workbench.ui_window.document().dispatchEvent(&enter);
+            try std.testing.expect(enter.default_prevented);
+            try std.testing.expect(!quick.isOpen());
+            try std.testing.expectEqualStrings("keybindings.json", workbench.activeTab().?.input.getName());
+            try std.testing.expectEqualStrings(command, workbench.activeTab().?.editor.getContribution(RegisteredFind).?.state.search_string);
+        }
+
+        test "Workbench: quick open renders and an outside click only closes it" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            var file = try tmp.dir.createFile(io, "outside.txt", .{});
+            try file.writeStreamingAll(io, "outside");
+            file.close(io);
+
+            const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+            defer allocator.free(root);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{}, 60, 10);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            try workbench.setWorkspaceFolders(&.{root});
+
+            var ctrl_p = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
+            _ = try workbench.ensureGlobalService();
+            workbench.ui_window.document().dispatchEvent(&ctrl_p);
+            try std.testing.expect(ctrl_p.default_prevented);
+
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(workbench, &out.writer);
+            const frame = try frameText(allocator, workbench.ui_window.grid());
+            defer allocator.free(frame);
+            try std.testing.expect(std.mem.indexOf(u8, frame, "Search files") != null);
+            const caret = cursorCell(workbench) orelse return error.MissingInputCursor;
+            const grid = workbench.ui_window.grid();
+            try std.testing.expectEqual(@as(u32, 'S'), grid.cluster[grid.index(caret.col, caret.row)]);
+
+            var click = ui.MouseEvent{ .kind = .down, .x = 0, .y = 9 };
+            workbench.ui_window.document().dispatchMouse(workbench.ui_window.document().root.?, &click);
+            try std.testing.expect(click.default_prevented);
+            try std.testing.expect(!workbench.isQuickAccessOpen());
+            try std.testing.expectEqual(@as(usize, 0), workbench.tabCount());
+        }
+
+        test "Quick Input falls back to the primary component when the invoking element disappears" {
+            const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 80, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            try std.testing.expect(try wb.openPanelContainer(PROBLEMS_CONTAINER_ID));
+            const doc = wb.ui_window.document();
+            const parent = wb.layout_api.base.activeContainer() orelse return error.MissingContainer;
+            for ([_]bool{ false, true }) |maximized| {
+                if (maximized) try wb.layout.toggleMaximizedPanel();
+                wb.focusStatusBar();
+                const invoking = try parent.appendChild(try doc.createElement(.div));
+                invoking.setFocusable(true);
+                try std.testing.expect(invoking.focus());
+                try wb.quick_access.showCommandPicker();
+                invoking.remove();
+                var escape = ui.KeyEvent{ .key = .escape };
+                try std.testing.expect(ui.event.dispatchEventInFocusScope(doc, &escape, null));
+                try std.testing.expect(!wb.quick_access.isOpen());
+                try std.testing.expect(wb.layout_api.hasFocus(if (maximized) .panel else .editor));
+            }
+        }
+
+        test "Workbench: quick pick input is painted with the side bar hidden" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            var file = try tmp.dir.createFile(io, "first.txt", .{});
+            try file.writeStreamingAll(io, "first");
+            file.close(io);
+            file = try tmp.dir.createFile(io, "second.txt", .{});
+            try file.writeStreamingAll(io, "second");
+            file.close(io);
+            const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+            defer allocator.free(root);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{}, 70, 14);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            try workbench.setWorkspaceFolders(&.{root});
+            try workbench.initSidebar(root);
+            pumpSidebarForTests(workbench);
+
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(workbench, &out.writer);
+            try workbench.toggleSidebar();
+            try renderFrame(workbench, &out.writer);
+            try std.testing.expect(!workbench.geometry().sidebarShown());
+
+            var ctrl_p = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
+            _ = try workbench.ensureGlobalService();
+            workbench.ui_window.document().dispatchEvent(&ctrl_p);
+            try std.testing.expect(ctrl_p.default_prevented);
+            try std.testing.expect(workbench.isQuickAccessOpen());
+            const picker = workbench.quick_access.controller.pickerRef();
+            try picker.setValue("second.txt");
+            var guard: usize = 0;
+            while (picker.rows.items.len == 0 and guard < 2000) : (guard += 1) {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                if (picker.rows.items.len == 0) time_compat.sleepMillis(std.testing.io, 1);
+            }
+            try renderFrame(workbench, &out.writer);
+
+            // Hiding the side bar widens the editor but must not move the picker's
+            // input row above the overlay's rounded frame.
+            const layout = workbench.quick_access.widget.layout;
+            const input_row_index = layout.y + layout.inset + layout.header_rows;
+            const input_row = try workbench.ui_window.grid().rowText(allocator, input_row_index);
+            defer allocator.free(input_row);
+            try std.testing.expect(std.mem.indexOf(u8, input_row, "second.txt") != null);
+        }
+    };
+}
