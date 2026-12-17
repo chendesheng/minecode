@@ -80,7 +80,10 @@ pub const WindowKeybindings = struct {
     context_keys: *contextkey.ContextKeyService,
     commands: *@import("../../../browser/commands.zig").CommandRegistry,
     editors: *const CodeEditors,
-    editor_service: ?*const @import("../../editor/browser/editorService.zig").EditorService = null,
+    editor_shortcuts: ?struct {
+        context: *anyopaque,
+        lookup: *const fn (*anyopaque, []const u8) anyerror!?key_bindings.ResolvedKeybinding,
+    } = null,
     editor_defaults: registry_module.KeybindingsRegistry,
     editor_resolver: ?*KeybindingService = null,
     target: ?*Editor = null,
@@ -167,8 +170,8 @@ pub const WindowKeybindings = struct {
     pub fn lookupKeybinding(self: *WindowKeybindings, allocator: Allocator, id: []const u8) !?key_bindings.ResolvedKeybinding {
         const bindings = try self.get();
         if (try bindings.service.lookupKeybinding(allocator, id, false)) |binding| return binding;
-        const editors = self.editor_service orelse return null;
-        return editors.lookupShortcut(id);
+        const shortcuts = self.editor_shortcuts orelse return null;
+        return shortcuts.lookup(shortcuts.context, id);
     }
 
     pub fn commandLabels(self: *WindowKeybindings) keybinding_mod.CommandKeybindingLabels {

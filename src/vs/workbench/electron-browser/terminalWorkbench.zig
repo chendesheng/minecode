@@ -954,7 +954,10 @@ pub const TerminalWorkbench = struct {
             .instantiation = self.instantiation,
         };
         self.editors = .{ .part = self.part, .opening = &self.editor_opening };
-        self.window_keybindings.editor_service = &self.editors;
+        self.window_keybindings.editor_shortcuts = .{
+            .context = &self.editors,
+            .lookup = editor_service_mod.EditorService.lookupShortcut,
+        };
         self.scm.view_options = .{
             .instantiation = self.instantiation,
             .sidebar = &self.sidebar_part,
