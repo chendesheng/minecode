@@ -41,6 +41,8 @@ test "terminal editor input follows the terminal label and can detach its live i
         try instance.rename("build shell");
         try std.testing.expectEqual(@as(usize, 1), changes);
         try std.testing.expectEqualStrings("build shell", input.interface().getName());
+        try instance.rename("build shell");
+        try std.testing.expectEqual(@as(usize, 1), changes);
         try std.testing.expect(!input.interface().canReopen());
         try std.testing.expectEqual(instance, input.detachInstance());
         try std.testing.expectEqual(@as(usize, 0), service.instances.items.len);

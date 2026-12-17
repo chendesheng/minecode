@@ -722,7 +722,8 @@ pub const TerminalInstance = struct {
     }
 
     fn refreshLabel(self: *TerminalInstance) void {
-        self.labels.refresh(self.allocator, self) catch {};
+        const changed = self.labels.refresh(self.allocator, self) catch return;
+        if (!changed) return;
         if (self.onDidChangeTitle) |*event| event.fire({}) catch {};
     }
 
@@ -797,14 +798,22 @@ pub const TerminalLabelComputer = struct {
         allocator.free(self.description);
     }
 
-    pub fn refresh(self: *TerminalLabelComputer, allocator: Allocator, instance: *const TerminalInstance) !void {
+    /// Upstream refreshLabel delivers a change to the instance when either
+    /// computed label changes. The instance owns this computer directly.
+    pub fn refresh(self: *TerminalLabelComputer, allocator: Allocator, instance: *const TerminalInstance) !bool {
         const title = try self.compute(allocator, instance, self.title_template, true);
         errdefer allocator.free(title);
         const description = try self.compute(allocator, instance, self.description_template, false);
+        if (std.mem.eql(u8, self.title, title) and std.mem.eql(u8, self.description, description)) {
+            allocator.free(title);
+            allocator.free(description);
+            return false;
+        }
         allocator.free(self.title);
         allocator.free(self.description);
         self.title = title;
         self.description = description;
+        return true;
     }
 
     fn compute(
@@ -913,14 +922,15 @@ test "TerminalLabelComputer: process/cwd/workspace templates" {
     defer labels.deinit(allocator);
     labels.title_template = "${process}";
     labels.description_template = "${cwd} - ${workspaceFolder}";
-    try labels.refresh(allocator, &instance);
+    try std.testing.expect(try labels.refresh(allocator, &instance));
     try std.testing.expectEqualStrings("zsh", labels.title);
     try std.testing.expectEqualStrings("/root - root", labels.description);
+    try std.testing.expect(!try labels.refresh(allocator, &instance));
 
     labels.description_template = "${task}${separator}${local}${separator}${cwdFolder}";
-    try labels.refresh(allocator, &instance);
+    try std.testing.expect(try labels.refresh(allocator, &instance));
     try std.testing.expectEqualStrings("", labels.description);
     labels.description_template = "${process}${separator}${task}${separator}${workspaceFolder}${separator}";
-    try labels.refresh(allocator, &instance);
+    try std.testing.expect(try labels.refresh(allocator, &instance));
     try std.testing.expectEqualStrings("zsh - root", labels.description);
 }
