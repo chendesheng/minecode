@@ -187,6 +187,7 @@ pub const QuickAccessService = struct {
     search_bindings: @import("../../search/browser/searchQuickAccess.contribution.zig").Search,
     workspace_symbols: @import("../../search/common/search.zig").WorkspaceSymbolProviderRegistry,
     input: *QuickInputService,
+    quick_input_context: ?@import("../../../services/quickinput/browser/quickInputService.zig").QuickInputContext,
     on_show: @import("../../../../base/common/event.zig").Emitter(void),
     on_hide: @import("../../../../base/common/event.zig").Emitter(void),
     ui_window: ?*ui.Window = null,
@@ -299,6 +300,12 @@ pub const QuickAccessService = struct {
         errdefer self.input.deinit();
         self.input.error_context = self;
         self.input.on_error = reportError;
+        self.quick_input_context = null;
+        if (commands.context_keys) |keys| {
+            self.input.context_key_service = keys;
+            self.quick_input_context = try @import("../../../services/quickinput/browser/quickInputService.zig").QuickInputContext.init(keys);
+            try self.quick_input_context.?.registerListeners(self.interface());
+        }
 
         return self;
     }
@@ -404,6 +411,7 @@ pub const QuickAccessService = struct {
 
     pub fn deinit(self: *QuickAccessService) void {
         self.detachWindow();
+        if (self.quick_input_context) |*context| context.dispose();
         self.input.deinit();
         self.controller.deinit();
         self.workspace_symbols.deinit();
@@ -647,6 +655,7 @@ pub const QuickAccessService = struct {
             window.pointer = .default;
             _ = window.clearHover();
         }
+        try self.input.setContextKey(picker.context_key);
         try self.on_show.fire({});
     }
 
@@ -655,12 +664,15 @@ pub const QuickAccessService = struct {
         if (self.widget.controller.hide()) {
             if (self.host.layout_service) |layout| layout.focus();
         }
+        self.input.resetContextKeys();
         self.on_hide.fire({}) catch {};
     }
 
     fn presenterInputHide(context: *anyopaque) void {
         const self: *QuickAccessService = @ptrCast(@alignCast(context));
-        if (!self.isOpen()) self.didHide();
+        if (self.visiblePicker()) |picker| {
+            self.input.setContextKey(picker.context_key) catch |err| self.host.report_error(self.host.context, @errorName(err));
+        } else self.didHide();
     }
 
     // File source callbacks -------------------------------------------------
@@ -934,7 +946,10 @@ test "QuickAccessService: file and command pickers share one controller" {
     var history = HistoryService.init(allocator);
     defer history.deinit();
 
+    var keys = @import("../../../../platform/contextkey/common/contextkey.zig").ContextKeyService.init(allocator);
+    defer keys.deinit();
     var commands = CommandRegistry.init(allocator);
+    commands.context_keys = keys.interface();
     defer commands.deinit();
 
     const State = struct {
@@ -959,6 +974,8 @@ test "QuickAccessService: file and command pickers share one controller" {
     try service.showFilePicker();
     try std.testing.expect(service.isOpen());
     try std.testing.expect(service.isFilePickerActive());
+    try std.testing.expect(keys.getValue("inQuickOpen").boolean);
+    try std.testing.expect(keys.getValue("inFilesPicker").boolean);
 
     // Typing `>` switches to the command provider.
     const picker = service.controller.pickerRef();
@@ -967,14 +984,19 @@ test "QuickAccessService: file and command pickers share one controller" {
     try std.testing.expectEqualStrings(">", service.controller.active_prefix);
     try std.testing.expectEqualStrings(">", picker.value.items);
     try std.testing.expect(!service.isFilePickerActive());
+    try std.testing.expect(keys.getValue("inQuickOpen").boolean);
+    try std.testing.expect(!keys.getValue("inFilesPicker").boolean);
 
     var escape = ui.KeyEvent{ .key = .escape };
     _ = service.handleKey(&escape);
     try std.testing.expect(!service.isOpen());
+    try std.testing.expect(!keys.getValue("inQuickOpen").boolean);
 
     try service.showCommandPicker();
     try std.testing.expect(service.isOpen());
     try std.testing.expect(!service.isFilePickerActive());
+    try std.testing.expect(keys.getValue("inQuickOpen").boolean);
+    try std.testing.expect(!keys.getValue("inFilesPicker").boolean);
 }
 
 test "QuickAccessService: Ctrl-N/Ctrl-P select next/previous in every picker" {

@@ -3132,8 +3132,6 @@ pub const TerminalWorkbench = struct {
             .terminal_focused = self.terminal_controller.terminalFocused(),
             .panel_focused = self.focus == .panel and geometry_value.panelShown(),
             .active_panel = if (geometry_value.panelShown()) geometry_value.activePanelId() else "",
-            .quick_access_open = self.quick_access.isOpen(),
-            .files_picker_open = self.quick_access.isOpen() and !self.quick_access.isPickOpen(),
             .resource_scheme = if (terminal_editor) "vscode-terminal" else if (target) |editor| editor.model.uri().scheme else "file",
             .editor_read_only = if (target) |editor| editor.isReadOnly() else false,
             .legacy_editor_read_only = if (target) |editor| editor.isReadOnly() else false,

@@ -11,6 +11,7 @@
 const std = @import("std");
 const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
+const contextkey = @import("../../contextkey/common/contextkey.zig");
 const filters = @import("../../../base/common/filters.zig");
 const comparers = @import("../../../base/common/comparers.zig");
 const quick_input = @import("../common/quickInput.zig");
@@ -44,6 +45,8 @@ pub const Presenter = struct {
 pub const QuickInputService = struct {
     allocator: Allocator,
     presenter: Presenter,
+    context_key_service: ?contextkey.IContextKeyService = null,
+    contexts: std.StringHashMapUnmanaged(contextkey.IContextKey) = .empty,
     picker: QuickPick,
     master: std.ArrayList(QuickPickItem),
     filtered: std.ArrayList(QuickPickItem),
@@ -90,11 +93,42 @@ pub const QuickInputService = struct {
 
     pub fn deinit(self: *QuickInputService) void {
         self.hide();
+        self.resetContextKeys();
+        var entries = self.contexts.iterator();
+        while (entries.next()) |entry| {
+            entry.value_ptr.dispose();
+            self.allocator.free(entry.key_ptr.*);
+        }
+        self.contexts.deinit(self.allocator);
         self.filtered.deinit(self.allocator);
         self.match_arena.deinit();
         self.master.deinit(self.allocator);
         self.picker.deinit();
         self.allocator.destroy(self);
+    }
+
+    pub fn setContextKey(self: *QuickInputService, id: ?[]const u8) !void {
+        const service = self.context_key_service orelse return;
+        const name = id orelse return self.resetContextKeys();
+        const key = self.contexts.get(name) orelse blk: {
+            const owned = try self.allocator.dupe(u8, name);
+            errdefer self.allocator.free(owned);
+            const key = try service.createKey(owned, .{ .boolean = false });
+            try self.contexts.put(self.allocator, owned, key);
+            break :blk key;
+        };
+        const value = key.get();
+        if (value == .boolean and value.boolean) return;
+        self.resetContextKeys();
+        key.set(.{ .boolean = true });
+    }
+
+    pub fn resetContextKeys(self: *QuickInputService) void {
+        var contexts = self.contexts.valueIterator();
+        while (contexts.next()) |key| {
+            const value = key.get();
+            if (value == .boolean and value.boolean) key.reset();
+        }
     }
 
     pub fn isVisible(self: *const QuickInputService) bool {

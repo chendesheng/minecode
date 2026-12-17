@@ -35,8 +35,6 @@ pub const WindowContextState = struct {
     terminal_focused: bool,
     panel_focused: bool,
     active_panel: []const u8,
-    quick_access_open: bool,
-    files_picker_open: bool,
     resource_scheme: []const u8,
     editor_read_only: bool,
     legacy_editor_read_only: bool,
@@ -84,8 +82,6 @@ const WindowContextKeys = struct {
     terminal_focus: contextkeys.IContextKey,
     panel_focus: contextkeys.IContextKey,
     active_panel: contextkeys.IContextKey,
-    in_quick_open: contextkeys.IContextKey,
-    in_files_picker: contextkeys.IContextKey,
     explorer_viewlet_visible: contextkeys.IContextKey,
     explorer_viewlet_focus: contextkeys.IContextKey,
     files_explorer_focus: contextkeys.IContextKey,
@@ -142,8 +138,6 @@ const WindowContextKeys = struct {
             .terminal_focus = try service.createKey("terminalFocus", .{ .boolean = false }),
             .panel_focus = try service.createKey("panelFocus", .{ .boolean = false }),
             .active_panel = try service.createKey("activePanel", .{ .string = "" }),
-            .in_quick_open = try service.createKey("inQuickOpen", .{ .boolean = false }),
-            .in_files_picker = try service.createKey("inFilesPicker", .{ .boolean = false }),
             .explorer_viewlet_visible = try service.createKey("explorerViewletVisible", .{ .boolean = false }),
             .explorer_viewlet_focus = try service.createKey("explorerViewletFocus", .{ .boolean = false }),
             .files_explorer_focus = try service.createKey("filesExplorerFocus", .{ .boolean = false }),
@@ -309,8 +303,6 @@ pub const WorkbenchContextKeysHandler = struct {
         keys.terminal_focus.set(.{ .boolean = state.terminal_focused });
         keys.panel_focus.set(.{ .boolean = state.panel_focused });
         keys.active_panel.set(.{ .string = state.active_panel });
-        keys.in_quick_open.set(.{ .boolean = state.quick_access_open });
-        keys.in_files_picker.set(.{ .boolean = state.files_picker_open });
         keys.explorer_viewlet_visible.set(.{ .boolean = state.sidebar_visible and explorer_active });
         keys.explorer_viewlet_focus.set(.{ .boolean = state.sidebar_focused and explorer_active });
         keys.files_explorer_focus.set(.{ .boolean = state.sidebar_focused and explorer_active });
