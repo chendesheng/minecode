@@ -47,3 +47,26 @@ test "markdownPreviewConfig: defaults match VS Code" {
     try std.testing.expect(config.double_click_to_switch_to_editor);
     try std.testing.expect(config.eql(.{}));
 }
+
+test "markdownPreviewConfig: use the source resource for workspace folder settings" {
+    const config = @import("../../../../vs/platform/configuration/common/configuration.zig");
+    const Settings = struct {
+        value: config.Value = .{ .bool = false },
+
+        fn global(_: *anyopaque, _: []const u8) ?*const config.Value {
+            return null;
+        }
+
+        fn scoped(context: *anyopaque, key: []const u8, overrides: config.Overrides) ?*const config.Value {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            const resource = overrides.resource orelse return null;
+            if (std.mem.eql(u8, key, "markdown.preview.scrollPreviewWithEditor") and
+                std.mem.eql(u8, resource, "/one/readme.md")) return &self.value;
+            return null;
+        }
+    };
+    var settings = Settings{};
+    const service = config.IConfigurationService{ .context = &settings, .get_value = Settings.global, .get_value_with_overrides = Settings.scoped };
+    try std.testing.expect(!MarkdownPreviewConfig.load(service, "/one/readme.md").scroll_preview_with_editor);
+    try std.testing.expect(MarkdownPreviewConfig.load(service, "/two/readme.md").scroll_preview_with_editor);
+}
