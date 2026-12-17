@@ -673,7 +673,9 @@ test "CodeEditorWidget: contribution ownership cancels only the detached editor'
         fn cancel(self: *@This()) void {
             self.canceled += 1;
         }
-        fn open(context: *anyopaque, url: []const u8) !void {
+        fn open(context: *anyopaque, url: []const u8, options: @import("../../../../platform/opener/common/opener.zig").OpenOptions) !void {
+            try std.testing.expect(options.allow_commands);
+            try std.testing.expect(!options.open_to_side);
             const self: *@This() = @ptrCast(@alignCast(context));
             try std.testing.expectEqualStrings(if (self.opened % 2 == 0) "file:///first" else "file:///last", url);
             self.opened += 1;
@@ -683,7 +685,7 @@ test "CodeEditorWidget: contribution ownership cancels only the detached editor'
     var features = Features.init(a);
     defer features.deinit();
     var probe: Probe = .{};
-    const host = links.OpenUrlHost{ .context = &probe, .open_url = Probe.open };
+    const host = @import("../../../../platform/opener/common/opener.zig").IOpenerService{ .context = &probe, .open_url = Probe.open };
     const registration = try features.link_provider.register(.{ .language = "*" }, .{ .context = &probe, .provide_links = Probe.provide, .request_links = Probe.request });
     defer registration.dispose();
     const left = try editor_all.createFromText(a, std.testing.io, "one", "left.txt", 80, 20);

@@ -373,10 +373,10 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
 
 /// The editor navigation actions come after the built-in extensions have
 /// registered their own commands, preserving the terminal palette order.
-pub fn registerEditorNavigationActions(commands: *CommandRegistry, instantiation: *InstantiationService, navigation: *editor_all.SymbolNavigationActionHost, quick_access: *@import("contrib/codeEditor/browser/quickaccess/gotoSymbolQuickAccess.zig").GotoSymbolQuickAccessProvider, link_opener: *editor_all.OpenUrlHost) !void {
+pub fn registerEditorNavigationActions(commands: *CommandRegistry, instantiation: *InstantiationService, navigation: *editor_all.SymbolNavigationActionHost, quick_access: *@import("contrib/codeEditor/browser/quickaccess/gotoSymbolQuickAccess.zig").GotoSymbolQuickAccessProvider) !void {
     try editor_all.registerSymbolNavigationActions(commands.actionRegistrar(instantiation), navigation);
     try commands.registerEditorAction(instantiation, quick_access.actionDescriptor());
-    try editor_all.registerPostExtensionEditorActions(commands.actionRegistrar(instantiation), link_opener);
+    try editor_all.registerPostExtensionEditorActions(commands.actionRegistrar(instantiation));
 }
 
 pub fn registerPortActions(commands: *CommandRegistry, instantiation: *InstantiationService, view: *@import("contrib/remote/browser/tunnelView.zig").TunnelView) !void {

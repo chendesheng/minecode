@@ -76,6 +76,7 @@ pub const MarkdownWorkbenchAdapter = struct {
             .media_snippets = pasteDropMediaSnippets,
             .now_ms = pasteDropNowMs,
         });
+        self.features.link_column = .{ .context = self, .beside = openBeside };
         self.features.setOccurrencesHighlightEnabled(self, occurrencesHighlightEnabled);
         self.features.setPathCompletionsSettings(self, pathCompletionSettingsCallback);
         self.features.setPasteDropSettings(.{
@@ -95,6 +96,7 @@ pub const MarkdownWorkbenchAdapter = struct {
 
     pub fn detach(self: *MarkdownWorkbenchAdapter) void {
         client_commands.unregisterCommands(self.commands);
+        self.features.link_column = null;
         if (self.configuration_listener) |listener| listener.dispose();
         if (self.workspace_listener) |listener| listener.dispose();
         self.configuration_listener = null;
@@ -157,12 +159,26 @@ pub const MarkdownWorkbenchAdapter = struct {
         self.features.setPreferredMdPathExtensionStyle(style);
     }
 
-    pub fn openBeside(config: configuration.IConfigurationService) bool {
-        const value = config.getValue("markdown.links.openLocation") orelse return false;
-        return switch (value.*) {
-            .string => |text| std.mem.eql(u8, text, "beside"),
-            else => false,
-        };
+    // MdLinkOpener.openResolvedDocumentLink consults open text editors
+    // before applying markdown.links.openLocation to a new destination.
+    fn openBeside(context: *anyopaque, url: []const u8) bool {
+        const self: *MarkdownWorkbenchAdapter = @ptrCast(@alignCast(context));
+        const location = self.configuration_api.getString("markdown.links.openLocation") orelse return false;
+        if (!std.mem.eql(u8, location, "beside")) return false;
+        const target = std.Uri.parse(url) catch return false;
+        if (!std.mem.eql(u8, target.scheme, "file")) return false;
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const resources = @import("../../../../vs/base/common/stdUri.zig");
+        const path = resources.fsPath(target, arena.allocator()) catch return false;
+        for (self.editors.listCodeEditors()) |editor| {
+            const model = editor.getModel() orelse continue;
+            const resource = model.uri();
+            if (!std.mem.eql(u8, resource.scheme, "file")) continue;
+            const current = resources.fsPath(resource, arena.allocator()) catch continue;
+            if (std.mem.eql(u8, path, current)) return false;
+        }
+        return true;
     }
 
     pub fn activeResource(context: *anyopaque, arena: Allocator) ?[]const u8 {

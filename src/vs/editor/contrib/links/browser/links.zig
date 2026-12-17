@@ -1,34 +1,28 @@
 // Port of LinkDetector and OpenLinkAction from `src/vs/editor/contrib/links/browser/links.ts`.
-// The editor owns the detector and pending provider work. The terminal host
-// opens resolved URLs. The current command queries providers on demand;
+// The editor owns pending provider work and resolves URLs through
+// IOpenerService. The current command queries providers on demand;
 // continuous link decoration and ClickLinkGesture remain unported.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
 const Position = @import("../../../common/core/position.zig").Position;
-const Range = @import("../../../common/core/range.zig").Range;
+const opener = @import("../../../../platform/opener/common/opener.zig");
 const languages = @import("../../../common/languages.zig");
 const LanguageFeaturesService = @import("../../../common/services/languageFeaturesService.zig").LanguageFeaturesService;
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 
-pub const OpenUrlHost = struct {
-    context: *anyopaque,
-    open_url: *const fn (context: *anyopaque, url: []const u8) anyerror!void,
-};
-
-pub fn openLinkAction(host: *OpenUrlHost) @import("../../../../platform/actions/common/actions.zig").Action2 {
+pub fn openLinkAction() @import("../../../../platform/actions/common/actions.zig").Action2 {
     return .{
         .command = .{ .id = "editor.action.openLink", .title = "Open Link" },
         .f1 = true,
-        .context = host,
+        .context = @constCast(&{}),
         .run_fn = struct {
-            fn run(context: *anyopaque, accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !void {
+            fn run(_: *anyopaque, accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !void {
                 const editors = try accessor.get(@import("../../../browser/services/codeEditorService.zig").code_editor_service_id);
                 const editor = editors.getFocusedCodeEditor() orelse editors.getActiveCodeEditor() orelse return;
                 const detector = editor.getContribution(LinkDetector) orelse return;
-                const opener: *OpenUrlHost = @ptrCast(@alignCast(context));
-                try detector.openLinks(opener.*);
+                try detector.openLinks((try accessor.get(opener.opener_service_id)).*);
             }
         }.run,
     };
@@ -69,7 +63,7 @@ pub const LinkDetector = struct {
         self.editor.allocator.destroy(self);
     }
 
-    pub fn openLinks(self: *LinkDetector, host: OpenUrlHost) !void {
+    pub fn openLinks(self: *LinkDetector, service: opener.IOpenerService) !void {
         self.stop();
         const editor = self.editor;
         const features = editor.language_features orelse return;
@@ -82,7 +76,7 @@ pub const LinkDetector = struct {
         pending.* = .{
             .controller = self,
             .allocator = allocator,
-            .host = host,
+            .service = service,
             .arena = std.heap.ArenaAllocator.init(allocator),
             .editor = editor,
             .features = features,
@@ -109,12 +103,12 @@ pub const LinkDetector = struct {
         pending.requestNext();
     }
 
-    const Target = struct { position: Position, url: ?[]const u8 = null };
+    const Target = struct { position: Position, url: ?[]const u8 = null, open_to_side: bool = false };
 
     const PendingOpenLink = struct {
         controller: *LinkDetector,
         allocator: Allocator,
-        host: OpenUrlHost,
+        service: opener.IOpenerService,
         arena: std.heap.ArenaAllocator,
         editor: *Editor,
         targets: []Target = &.{},
@@ -204,6 +198,7 @@ pub const LinkDetector = struct {
                         resolved = (resolve(self.active_provider.?.context, arena, link, .None) catch null) orelse continue;
                     }
                     target.url = arena.dupe(u8, resolved.url orelse continue) catch null;
+                    if (list.open_to_side) |column| target.open_to_side = column.beside(column.context, resolved.url.?);
                     break;
                 }
                 if (target.url == null) complete = false;
@@ -221,7 +216,7 @@ pub const LinkDetector = struct {
             for (self.targets) |target| {
                 const url = target.url orelse continue;
                 found = true;
-                self.host.open_url(self.host.context, url) catch |err| std.log.scoped(.links).warn("Cannot open link: {s}", .{@errorName(err)});
+                self.service.openUrl(url, .{ .allow_commands = true, .open_to_side = target.open_to_side }) catch |err| std.log.scoped(.links).warn("Cannot open link: {s}", .{@errorName(err)});
             }
             if (!found) self.editor.setMessage("No link at cursor", .{});
         }
@@ -246,22 +241,3 @@ pub const LinkDetector = struct {
         }
     };
 };
-
-pub fn parseLinkUrlRange(url: []const u8) ?Range {
-    const hash = std.mem.indexOfScalar(u8, url, '#') orelse return null;
-    var fragment = url[hash + 1 ..];
-    if (fragment.len == 0 or (fragment[0] != 'L' and fragment[0] != 'l')) return null;
-    fragment = fragment[1..];
-    const comma = std.mem.indexOfScalar(u8, fragment, ',');
-    const line_text = if (comma) |index| fragment[0..index] else fragment;
-    if (line_text.len == 0) return null;
-    const line = std.fmt.parseInt(usize, line_text, 10) catch return null;
-    var column: usize = 1;
-    if (comma) |index| {
-        const rest = fragment[index + 1 ..];
-        const dash = std.mem.indexOfScalar(u8, rest, '-');
-        const col_text = if (dash) |end| rest[0..end] else rest;
-        if (col_text.len > 0) column = std.fmt.parseInt(usize, col_text, 10) catch 1;
-    }
-    return Range.init(line, column, line, column);
-}

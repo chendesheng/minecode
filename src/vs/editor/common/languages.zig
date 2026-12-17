@@ -806,6 +806,13 @@ pub const ILink = struct {
 
 /// Port of `ILinksList`.
 pub const LinksList = struct {
+    /// Embedded providers may supply the view column that their extension
+    /// would pass to vscode.open. Valid only while the list is alive.
+    pub const ViewColumn = struct {
+        context: *anyopaque,
+        beside: *const fn (*anyopaque, []const u8) bool,
+    };
+    open_to_side: ?ViewColumn = null,
     links: []const ILink = &.{},
     /// Releases the provider's retained link cache, if any.
     disposable: ?IDisposable = null,

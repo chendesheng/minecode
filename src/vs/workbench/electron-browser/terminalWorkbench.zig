@@ -49,8 +49,6 @@ const list_search_mod = @import("../../platform/list/browser/listSearch.zig");
 const keybinding_resolver = @import("../../platform/keybinding/common/keybindingResolver.zig");
 const grid_mod = @import("../../base/browser/ui/grid/grid.zig");
 const editor_drop_target = @import("../browser/parts/editor/editorDropTarget.zig");
-const markdown_workbench_adapter_mod = @import("../../../extensions/markdown-language-features/src/client/markdownWorkbenchAdapter.zig");
-const links_contrib_mod = @import("../../editor/contrib/links/browser/links.zig");
 const editor_group_view = @import("../browser/parts/editor/editorGroupView.zig");
 const editor_group_watermark = @import("../browser/parts/editor/editorGroupWatermark.zig");
 const editor_part = @import("../browser/parts/editor/editorPart.zig");
@@ -146,7 +144,6 @@ const extensions_registry = @import("../services/extensions/common/extensionsReg
 const configuration_extension_point = @import("../api/common/configurationExtensionPoint.zig");
 const editor_input = @import("../common/editor/editorInput.zig");
 const EditorInput = editor_input.EditorInput;
-const Range = @import("../../editor/common/core/range.zig").Range;
 const LanguageFeaturesService = @import("../../editor/common/services/languageFeaturesService.zig").LanguageFeaturesService;
 const languages = @import("../../editor/common/languages.zig");
 const go_to_commands = @import("../../editor/contrib/gotoSymbol/browser/goToCommands.zig");
@@ -410,7 +407,6 @@ pub const TerminalWorkbench = struct {
     language_catalog: ?*@import("../services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog = null,
     language_catalog_api: ?*const @import("../../editor/common/services/languageCatalog.zig").LanguageCatalog = null,
     language_extensions: workbench_desktop_main.LanguageExtensions,
-    link_opener: links_contrib_mod.OpenUrlHost,
     language_features: ?*LanguageFeaturesService = null,
     editor_features: ?*EditorFeatures,
     sticky_definition: sticky_definition_mod.Cache = .{},
@@ -644,7 +640,6 @@ pub const TerminalWorkbench = struct {
         if (self.extension_points.catalog) |registry| self.language_catalog.?.setDeclarative(registry) catch {};
         self.language_catalog_api = self.language_catalog.?.interface();
         self.text_model_resolver.language_catalog = self.language_catalog_api;
-        self.link_opener = .{ .context = self, .open_url = openLinkUrlCallback };
         self.language_features = null;
         // Files configuration and tasks need diagnostics before Ready.
         // Editors borrow the same store until their decorations are disposed.
@@ -2019,7 +2014,7 @@ pub const TerminalWorkbench = struct {
         try self.references_view.init(&self.builtin_host.context, self.quick_access.inputService());
         self.references_view_registered = true;
         _ = try self.services.set(@TypeOf(self.symbol_navigation).service_id, &self.symbol_navigation);
-        try main.registerEditorNavigationActions(&self.commands, self.instantiation, &self.symbol_navigation, &self.symbol_quick_access, &self.link_opener);
+        try main.registerEditorNavigationActions(&self.commands, self.instantiation, &self.symbol_navigation, &self.symbol_quick_access);
     }
 
     fn reportMenuError(context: *anyopaque, err: anyerror) void {
@@ -3011,76 +3006,6 @@ pub const TerminalWorkbench = struct {
 
     pub fn executeSymbolNavigation(self: *TerminalWorkbench, action: *const go_to_commands.ActionDescriptor) !bool {
         return self.symbol_navigation.runEditorCommand(action);
-    }
-
-    fn openLinkUrlCallback(context: *anyopaque, url: []const u8) !void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        try self.openUrl(url);
-    }
-
-    fn openUrl(self: *TerminalWorkbench, url: []const u8) !void {
-        if (std.mem.startsWith(u8, url, "command:")) {
-            try self.commands.execute(url["command:".len..]);
-            return;
-        }
-        if (std.mem.startsWith(u8, url, "file:") or std.mem.startsWith(u8, url, "untitled:")) {
-            var scratch = std.heap.ArenaAllocator.init(self.allocator);
-            defer scratch.deinit();
-            const arena = scratch.allocator();
-            const range = links_contrib_mod.parseLinkUrlRange(url) orelse Range.init(1, 1, 1, 1);
-            const link = languages.LocationLink{
-                .uri = try arena.dupe(u8, url),
-                .range = range,
-                .target_selection_range = range,
-            };
-            try self.navigateToLink(link, .{ .beside = markdown_workbench_adapter_mod.MarkdownWorkbenchAdapter.openBeside(self.configuration_api) });
-            return;
-        }
-        try self.external_opener.requestOpen(url);
-    }
-
-    fn focusSideEditorGroup(self: *TerminalWorkbench) !void {
-        self.editor_opening.group_actions.transfer.layout(self.editor_opening.group_actions.transfer.copy.context);
-        const source = self.part.activeView() orelse return error.GroupPaneMissing;
-        const direction = self.editor_opening.group_actions.preferredSideBySideDirection();
-        const destination = try self.part.findGroup(.{ .direction = direction }, source, false) orelse
-            try self.editor_opening.group_actions.newEmptyGroup(direction);
-        destination.focus();
-    }
-
-    const NavigateLinkOptions = struct { beside: bool = false };
-
-    fn navigateToLink(self: *TerminalWorkbench, link: languages.LocationLink, options: NavigateLinkOptions) !void {
-        const range = link.target_selection_range;
-        const active = self.activeTab() orelse return;
-        const parsed = std.Uri.parse(link.uri) catch {
-            active.editor.setMessage("Cannot open location: {s}", .{link.uri});
-            return;
-        };
-        if (!std.mem.eql(u8, parsed.scheme, "file")) {
-            // `GoToDefinition` opens its URI through ICodeEditorService upstream.
-            // A provider-backed document (for example generated metadata) must
-            // resolve through the same editor opening service as other resources.
-            try self.code_editor_api.openCodeEditor(.{ .resource = parsed, .selection = range, .selection_utf16 = link.target_selection_range_utf16, .pinned = true });
-            return;
-        }
-
-        var path_arena = std.heap.ArenaAllocator.init(self.allocator);
-        defer path_arena.deinit();
-        const path = try std_uri.fsPath(parsed, path_arena.allocator());
-        var scratch = std.heap.ArenaAllocator.init(self.allocator);
-        defer scratch.deinit();
-        const current_uri = try std_uri.resourceKey(scratch.allocator(), active.editor.model.uri());
-        if (std.mem.eql(u8, current_uri, link.uri) or self.samePath(active.editor.path, path)) {
-            if (link.target_selection_range_utf16) |selection| try editor_service_mod.EditorOpening.revealUtf16Range(active.editor, selection) else try active.editor.setSelection(range);
-            self.focusEditor();
-        } else {
-            if (options.beside) try self.focusSideEditorGroup();
-            self.openPathWithOptions(path, .{ .force_text = true, .selection_model = if (link.target_selection_range_utf16 == null) range else null, .selection_range_utf16 = link.target_selection_range_utf16 }) catch |err| {
-                if (self.activeTab()) |tab| tab.editor.setMessage("Cannot open location: {s}", .{@errorName(err)});
-                return;
-            };
-        }
     }
 
     pub fn gotoSymbolInEditor(self: *TerminalWorkbench) !bool {

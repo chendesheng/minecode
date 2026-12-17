@@ -605,6 +605,7 @@ const LinksRequest = struct {
     id: u32 = undefined,
     active: bool = true,
     callback: languages.DocumentLinksCallback,
+    column: ?languages.LinksList.ViewColumn,
 
     fn cancel(context: *anyopaque) void {
         const self: *LinksRequest = @ptrCast(@alignCast(context));
@@ -672,7 +673,7 @@ const LinksRequest = struct {
             };
             built = index + 1;
         }
-        callback.complete(callback.context, .{ .links = converted });
+        callback.complete(callback.context, .{ .links = converted, .open_to_side = self.column });
         document.release();
     }
 };
@@ -1287,6 +1288,7 @@ pub const MarkdownLanguageFeatures = struct {
     client: ?*markdown_language.Client = null,
     path_completions_settings: ?*const fn (*anyopaque, ?[]const u8) PathCompletionSettings = null,
     path_completions_context: *anyopaque = undefined,
+    link_column: ?languages.LinksList.ViewColumn = null,
     occurrences_highlight_enabled: ?*const fn (*anyopaque, ?[]const u8) bool = null,
     occurrences_highlight_context: *anyopaque = undefined,
     workspace_folders: [][]u8 = &.{},
@@ -2068,6 +2070,7 @@ pub const MarkdownLanguageFeatures = struct {
         }
         const request = try arena.create(LinksRequest);
         request.* = .{
+            .column = self.link_column,
             .allocator = arena,
             .client = found.client,
             .document = found.document.shared,

@@ -296,9 +296,7 @@ pub fn registerSymbolNavigationActions(registrar: ActionRegistrar, navigation: *
     for (navigation.referenceActions()) |action| try registrar.registerEditorAction(action);
 }
 
-pub const OpenUrlHost = @import("contrib/links/browser/links.zig").OpenUrlHost;
-
-pub fn registerPostExtensionEditorActions(registrar: ActionRegistrar, link_opener: *OpenUrlHost) !void {
+pub fn registerPostExtensionEditorActions(registrar: ActionRegistrar) !void {
     try registrar.registerEditorAction(hover_actions.show_or_focus_hover_action);
     try registrar.registerEditorAction(hover_actions.hide_hover_action);
     for (hover_actions.scroll_actions) |action| try registrar.registerEditorAction(action);
@@ -310,7 +308,7 @@ pub fn registerPostExtensionEditorActions(registrar: ActionRegistrar, link_opene
     try registrar.registerEditorAction(@import("contrib/message/browser/messageController.zig").leave_message_action);
     for (@import("contrib/parameterHints/browser/parameterHints.zig").editor_actions) |action| try registrar.registerEditorAction(action);
     for (@import("contrib/rename/browser/rename.zig").editor_actions) |action| try registrar.registerEditorAction(action);
-    try registrar.registerEditorAction(@import("contrib/links/browser/links.zig").openLinkAction(link_opener));
+    try registrar.registerEditorAction(@import("contrib/links/browser/links.zig").openLinkAction());
     try registrar.registerEditorAction(@import("contrib/dropOrPasteInto/browser/copyPasteContribution.zig").changePasteTypeAction);
     try registrar.registerEditorAction(@import("contrib/dropOrPasteInto/browser/dropIntoEditorContribution.zig").changeDropTypeAction);
 }
