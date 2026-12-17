@@ -112,7 +112,6 @@ const SettingsWatcher = configuration_mod.SettingsWatcher;
 const IDisposable = @import("../../base/common/lifecycle.zig").IDisposable;
 const breadcrumbs_control_mod = @import("../browser/parts/editor/breadcrumbsControl.zig");
 const outline = @import("../services/outline/browser/outline.zig");
-const outline_model = @import("../../editor/contrib/documentSymbols/browser/outlineModel.zig");
 const lifecycle_mod = @import("../services/lifecycle/common/lifecycle.zig");
 const ServiceCollection = @import("../../platform/instantiation/common/serviceCollection.zig").ServiceCollection;
 const InstantiationService = @import("../../platform/instantiation/common/instantiationService.zig").InstantiationService;
@@ -1154,23 +1153,9 @@ pub const TerminalWorkbench = struct {
             .allocator = allocator,
             .arena = std.heap.ArenaAllocator.init(allocator),
             .quick_input = self.quick_access.inputService(),
-            .language_features = &self.language_features,
-            .host = .{
-                .context = self,
-                .active_editor = navigationActiveEditor,
-                .outline_models = struct {
-                    fn models(context: *anyopaque) ?*outline_model.OutlineModelService {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        return host.instantiation.invokeFunction(outline_model.getOutlineModelService, .{}) catch null;
-                    }
-                }.models,
-                .reveal_editor = struct {
-                    fn reveal(context: *anyopaque) void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        host.focusEditor();
-                    }
-                }.reveal,
-            },
+            .editors = &self.editor_api,
+            .layout = &self.layout_api,
+            .instantiation = self.instantiation,
         };
         self.editors = .{ .part = self.part, .opening = &self.editor_opening };
         self.scm.view_options = .{
@@ -3670,12 +3655,6 @@ fn openTestingLocation(context: *anyopaque, item: std.json.Value) !void {
 fn requestWorkbenchFrame(context: *anyopaque) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     self.requestFrame();
-}
-
-fn navigationActiveEditor(context: *anyopaque) ?*Editor {
-    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const tab = host.activeTab() orelse return null;
-    return if (tab.isDiff() or tab.isMultiDiff()) null else tab.editor;
 }
 
 fn hasActiveEditor(context: *anyopaque) bool {

@@ -9979,6 +9979,9 @@ test "Workbench: LSP navigation, references and symbol picker" {
     try std.testing.expect(!outline.is_empty);
     try std.testing.expect(breadcrumbs.config.collapse_by_default);
     try std.testing.expect(!outline.config.collapse_by_default);
+    const control = workbench.editor_api.activeTextEditorControl() orelse return error.MissingTextControl;
+    try std.testing.expect(control == .code);
+    try std.testing.expect(control.getCodeEditor().?.context == tab.editor.interface().context);
     try std.testing.expect(try workbench.gotoSymbolInEditor());
     try std.testing.expect(workbench.quick_access.isOpen());
     try std.testing.expectEqual(@as(usize, 1), context);

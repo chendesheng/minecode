@@ -77,7 +77,25 @@ pub const DiffOperand = union(enum) {
     untitled,
 };
 
+const editor_browser = @import("../../../../editor/browser/editorBrowser.zig");
+
+/// Typed form of the active pane control. A composite can expose its
+/// active inner code editor without itself being a text-editor pane.
+pub const TextEditorControl = union(enum) {
+    code: editor_browser.ICodeEditor,
+    diff: editor_browser.IDiffEditor,
+    composite: editor_browser.ICodeEditor,
+
+    pub fn getCodeEditor(self: TextEditorControl) ?editor_browser.ICodeEditor {
+        return switch (self) {
+            .code, .composite => |control| control,
+            .diff => |control| control.getModifiedEditor(),
+        };
+    }
+};
+
 pub const IEditorService = struct {
+    active_text_editor_control_fn: ?*const fn (*anyopaque) ?TextEditorControl = null,
     open_diff_fn: ?*const fn (*anyopaque, DiffOperand, DiffOperand) anyerror!void = null,
     new_untitled_fn: ?*const fn (*anyopaque, ?[]const u8) anyerror!void = null,
 
@@ -186,6 +204,11 @@ pub const IEditorService = struct {
 
     pub fn replaceEditors(self: IEditorService, replacements: []const EditorReplacement, group_id: editor.GroupIdentifier) !void {
         try self.replace_editors(self.context, replacements, group_id);
+    }
+
+    pub fn activeTextEditorControl(self: IEditorService) ?TextEditorControl {
+        const get = self.active_text_editor_control_fn orelse return null;
+        return get(self.context);
     }
 
     pub fn activeEditorPane(self: IEditorService) ?editor.IVisibleEditorPane {

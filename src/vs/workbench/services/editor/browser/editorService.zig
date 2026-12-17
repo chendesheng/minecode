@@ -531,6 +531,16 @@ pub const EditorService = struct {
     pub fn interface(self: *EditorService) IEditorService {
         return .{
             .context = self,
+            .active_text_editor_control_fn = struct {
+                fn get(context: *anyopaque) ?@import("../common/editorService.zig").TextEditorControl {
+                    const service: *EditorService = @ptrCast(@alignCast(context));
+                    const pane = service.activeEditorPane() orelse return null;
+                    if (pane.diff) |diff| return .{ .diff = diff.widget.interface() };
+                    const control = pane.codeEditorControl() orelse return null;
+                    if (pane.isMultiDiff() or pane.merge_editor != null) return .{ .composite = control.interface() };
+                    return .{ .code = control.interface() };
+                }
+            }.get,
             .active_editor_pane_fn = struct {
                 fn get(context: *anyopaque) ?IVisibleEditorPane {
                     const service: *EditorService = @ptrCast(@alignCast(context));

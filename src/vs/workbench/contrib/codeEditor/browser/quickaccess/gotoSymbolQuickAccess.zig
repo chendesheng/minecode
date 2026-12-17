@@ -149,7 +149,6 @@ const QuickInputService = @import("../../../../../platform/quickinput/browser/qu
 const QuickPick = @import("../../../../../platform/quickinput/browser/quickInput.zig").QuickPick;
 const QuickPickItem = @import("../../../../../platform/quickinput/common/quickInput.zig").QuickPickItem;
 const Editor = @import("../../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
-const LanguageFeaturesService = @import("../../../../../editor/common/services/languageFeaturesService.zig").LanguageFeaturesService;
 const IDisposable = @import("../../../../../base/common/lifecycle.zig").IDisposable;
 
 /// Terminal GotoSymbolQuickAccessProvider. The native input service owns
@@ -160,19 +159,21 @@ pub const GotoSymbolQuickAccessProvider = struct {
     allocator: Allocator,
     arena: std.heap.ArenaAllocator,
     quick_input: *QuickInputService,
-    language_features: *const ?*LanguageFeaturesService,
-    host: struct {
-        context: *anyopaque,
-        active_editor: *const fn (*anyopaque) ?*Editor,
-        outline_models: *const fn (*anyopaque) ?*outline_model.OutlineModelService,
-        reveal_editor: *const fn (*anyopaque) void,
-    },
+    editors: *const @import("../../../../services/editor/common/editorService.zig").IEditorService,
+    layout: *const @import("../../../../services/layout/browser/layoutService.zig").IWorkbenchLayoutService,
+    instantiation: *@import("../../../../../platform/instantiation/common/instantiationService.zig").InstantiationService,
     symbol_picker: ?struct {
         editor: *Editor,
         subscription: ?IDisposable = null,
         outline: ?*OutlineModel = null,
     } = null,
     pending_symbols: ?[]Entry = null,
+
+    fn activeTextEditorControl(self: *GotoSymbolQuickAccessProvider) ?*Editor {
+        const control = self.editors.activeTextEditorControl() orelse return null;
+        if (control == .composite) return null;
+        return Editor.fromInterface(control.getCodeEditor());
+    }
 
     pub fn deinit(self: *GotoSymbolQuickAccessProvider) void {
         if (self.quick_input.handler_context == @as(*anyopaque, self)) self.quick_input.hide();
@@ -189,7 +190,7 @@ pub const GotoSymbolQuickAccessProvider = struct {
                 fn run(context: *anyopaque, _: ServicesAccessor) !void {
                     const provider: *GotoSymbolQuickAccessProvider = @ptrCast(@alignCast(context));
                     _ = provider.provide() catch |err| {
-                        if (provider.host.active_editor(provider.host.context)) |editor| editor.setMessage("Symbols failed: {s}", .{@errorName(err)});
+                        if (provider.activeTextEditorControl()) |editor| editor.setMessage("Symbols failed: {s}", .{@errorName(err)});
                         return;
                     };
                 }
@@ -200,14 +201,15 @@ pub const GotoSymbolQuickAccessProvider = struct {
     /// Opens the document-symbol picker for the active editor. Ports the
     /// portable behavior of `workbench.action.gotoSymbol`.
     pub fn provide(self: *GotoSymbolQuickAccessProvider) !bool {
-        const editor = self.host.active_editor(self.host.context) orelse return false;
-        const features = self.language_features.* orelse return false;
+        const editor = self.activeTextEditorControl() orelse return false;
+        if (!editor.hasModel()) return false;
+        const features = editor.language_features orelse return false;
         if (self.quick_input.isVisible()) self.quick_input.hide();
 
         self.pending_symbols = null;
         _ = self.arena.reset(.retain_capacity);
 
-        const models = self.host.outline_models(self.host.context) orelse return false;
+        const models = try self.instantiation.invokeFunction(outline_model.getOutlineModelService, .{});
         const providers = try features.document_symbol_provider.ordered(self.allocator, editor.model, false);
         defer self.allocator.free(providers);
         if (providers.len == 0) {
@@ -252,7 +254,7 @@ pub const GotoSymbolQuickAccessProvider = struct {
         self.symbol_picker.?.subscription = null;
         self.symbol_picker.?.outline = outline;
         const input = self.quick_input;
-        if (self.host.active_editor(self.host.context) != editor) {
+        if (self.activeTextEditorControl() != editor) {
             input.hide();
             return;
         }
@@ -296,13 +298,13 @@ pub const GotoSymbolQuickAccessProvider = struct {
         self.pending_symbols = null;
         const index = itemIndex(item.id, "sym:") orelse return;
         if (index >= entries.len) return;
-        const editor = self.host.active_editor(self.host.context) orelse return;
+        const editor = self.activeTextEditorControl() orelse return;
         if (self.symbol_picker == null or self.symbol_picker.?.editor != editor) return;
         editor.setSelection(entries[index].symbol.symbol.selection_range) catch |err| {
             editor.setMessage("Navigation failed: {s}", .{@errorName(err)});
             return;
         };
-        self.host.reveal_editor(self.host.context);
+        self.layout.focusPart(.editor);
     }
 };
 
