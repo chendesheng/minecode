@@ -78,7 +78,7 @@ test "FilesFilter: shows exclude exceptions and the folders leading to them" {
     const gulpfile = try createChild(allocator, root, "gulpfile.js", false);
     const index_js = try createChild(allocator, root, "index.js", false);
 
-    var filter = FilesFilter.init(allocator, io, configuration);
+    var filter = FilesFilter.init(allocator, io, configuration.interface());
     defer filter.deinit();
 
     const items = [_]*ExplorerItem{ node_modules, types, index_types, react, gulpfile, index_js };
@@ -135,7 +135,7 @@ test "FilesFilter: gitignored folders that lead to an exception are not ignored"
     const keep = try createChild(allocator, build, "keep.txt", false);
     const out = try createChild(allocator, root, "out", true);
 
-    var filter = FilesFilter.init(allocator, io, configuration);
+    var filter = FilesFilter.init(allocator, io, configuration.interface());
     defer filter.deinit();
     try filter.prepare(root);
 
@@ -199,7 +199,7 @@ test "FilesFilter: an open editor keeps excluded files and parents visible" {
     service.next_visible_editor = Visible.next;
     service.on_did_visible_editors_change = &changes;
     {
-        var filter = FilesFilter.init(allocator, io, configuration);
+        var filter = FilesFilter.init(allocator, io, configuration.interface());
         defer filter.deinit();
 
         try filter.attachEditors(model, &service);
@@ -247,8 +247,9 @@ test "FilesFilter: configuration changes invalidate cached root filters" {
     defer root.destroy();
     const dist = try createChild(allocator, root, "dist", true);
 
-    var filter = FilesFilter.init(allocator, io, configuration);
+    var filter = FilesFilter.init(allocator, io, configuration.interface());
     defer filter.deinit();
+    try filter.attachConfiguration();
     try std.testing.expect(!filter.filter(dist, .visible));
 
     try writeFile(&tmp, io, ".minecode/settings.json",
@@ -258,7 +259,6 @@ test "FilesFilter: configuration changes invalidate cached root filters" {
         \\}
     );
     try configuration.reload();
-    filter.updateConfiguration();
     try std.testing.expect(filter.filter(dist, .visible));
 }
 
@@ -294,7 +294,7 @@ test "FilesFilter: files.exclude sibling clauses use the resolved siblings" {
     _ = try createChild(allocator, root, "drop.ts", false);
     const other_js = try createChild(allocator, root, "other.js", false);
 
-    var filter = FilesFilter.init(allocator, io, configuration);
+    var filter = FilesFilter.init(allocator, io, configuration.interface());
     defer filter.deinit();
 
     try std.testing.expect(filter.filter(keep_js, .visible));

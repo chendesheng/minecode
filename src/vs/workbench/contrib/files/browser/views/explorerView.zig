@@ -176,7 +176,7 @@ pub const Sidebar = struct {
         context: *WorkspaceContextService,
         configuration: *ConfigurationService,
     ) !*Sidebar {
-        return initWithAsyncIo(allocator, io, io, context, configuration, null);
+        return initWithAsyncIo(allocator, io, io, context, configuration.interface(), null);
     }
 
     pub fn initWithAsyncIo(
@@ -184,7 +184,7 @@ pub const Sidebar = struct {
         io: Io,
         async_io: Io,
         context: *WorkspaceContextService,
-        configuration: *ConfigurationService,
+        configuration: IConfigurationService,
         window: ?*@import("../../../../../base/common/windowDispatch.zig").Queue,
     ) !*Sidebar {
         const self = try allocator.create(Sidebar);
@@ -206,13 +206,14 @@ pub const Sidebar = struct {
             .sort_order = readSortOrder(configuration, explorer_model),
         };
         errdefer self.files_filter.deinit();
+        try self.files_filter.attachConfiguration();
         errdefer self.list_focus.deinit();
 
         self.show_roots = context.getWorkbenchState() != .FOLDER or self.model.roots.items.len != 1;
-        const tree_settings = list_service.WorkbenchTreeSettings.read(configuration.interface());
+        const tree_settings = list_service.WorkbenchTreeSettings.read(configuration);
         self.indent_cells = tree_settings.indent;
         self.render_indent_guides = tree_settings.render_indent_guides;
-        self.reveal_configuration = configuration.interface();
+        self.reveal_configuration = configuration;
         self.data_source = explorer_viewer.ExplorerDataSource.init(
             allocator,
             async_io,
@@ -1218,9 +1219,9 @@ fn filterItem(context: *anyopaque, item: ?*ExplorerItem, parent_visibility: tree
 
 /// `explorer.compactFolders` defaults to true, like upstream. Screen-reader
 /// mode has no terminal equivalent, so it does not disable compression.
-fn readCompactFolders(configuration: *ConfigurationService, model: *ExplorerModel) bool {
+fn readCompactFolders(configuration: IConfigurationService, model: *ExplorerModel) bool {
     if (model.roots.items.len == 0) return true;
-    const value = configuration.getValue("explorer.compactFolders", .{
+    const value = configuration.getValueWithOverrides("explorer.compactFolders", .{
         .resource = model.roots.items[0].resource,
     }) orelse return true;
     return switch (value.*) {
@@ -1244,9 +1245,9 @@ fn collapseByDefault(_: *anyopaque, _: *ExplorerItem) bool {
     return true;
 }
 
-fn readSortOrder(configuration: *ConfigurationService, model: *ExplorerModel) explorer.SortOrder {
+fn readSortOrder(configuration: IConfigurationService, model: *ExplorerModel) explorer.SortOrder {
     if (model.roots.items.len == 0) return .FilesFirst;
-    const value = configuration.getValue("explorer.sortOrder", .{
+    const value = configuration.getValueWithOverrides("explorer.sortOrder", .{
         .resource = model.roots.items[0].resource,
     }) orelse return .FilesFirst;
     const text = switch (value.*) {
@@ -1262,8 +1263,8 @@ fn readSortOrder(configuration: *ConfigurationService, model: *ExplorerModel) ex
 
 /// `workbench.tree.stickyScrollMaxItemCount`, clamped to at least one, like
 /// `validateStickySettings` in upstream's sticky controller.
-fn readStickyScrollMaxItemCount(configuration: *ConfigurationService) usize {
-    const value = configuration.getValue("workbench.tree.stickyScrollMaxItemCount", .{}) orelse return 7;
+fn readStickyScrollMaxItemCount(configuration: IConfigurationService) usize {
+    const value = configuration.getValueWithOverrides("workbench.tree.stickyScrollMaxItemCount", .{}) orelse return 7;
     const count: i64 = switch (value.*) {
         .integer => |inner| inner,
         .float => |inner| if (std.math.isFinite(inner) and inner >= 1 and inner <= 1_000_000)
@@ -1967,7 +1968,7 @@ test "explorer tree sidebar: expansion reads directories on the async Io" {
     defer async_state.deinit();
     var window = @import("../../../../../base/common/windowDispatch.zig").Queue.initWithWorkerIo(&async_state);
 
-    const sidebar = try Sidebar.initWithAsyncIo(allocator, io, window.io, context, configuration, &window);
+    const sidebar = try Sidebar.initWithAsyncIo(allocator, io, window.io, context, configuration.interface(), &window);
     defer sidebar.deinit();
     pumpWindowSidebar(sidebar, &window);
 
@@ -2014,7 +2015,7 @@ test "explorer tree sidebar: async expansion resolves a symbolic link directory"
     defer async_state.deinit();
     var window = @import("../../../../../base/common/windowDispatch.zig").Queue.initWithWorkerIo(&async_state);
 
-    const sidebar = try Sidebar.initWithAsyncIo(allocator, io, window.io, context, configuration, &window);
+    const sidebar = try Sidebar.initWithAsyncIo(allocator, io, window.io, context, configuration.interface(), &window);
     defer sidebar.deinit();
     pumpWindowSidebar(sidebar, &window);
 

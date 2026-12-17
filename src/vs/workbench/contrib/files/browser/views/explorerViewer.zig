@@ -38,8 +38,8 @@ const ExplorerItem = explorer.ExplorerItem;
 const ExplorerInput = explorer.ExplorerInput;
 const ignore_file_module = @import("../../../../services/search/common/ignoreFile.zig");
 const IgnoreFile = ignore_file_module.IgnoreFile;
-const configuration_mod = @import("../../../../services/configuration/browser/configurationService.zig");
-const ConfigurationService = configuration_mod.ConfigurationService;
+const configuration_mod = @import("../../../../../platform/configuration/common/configuration.zig");
+const IConfigurationService = configuration_mod.IConfigurationService;
 
 const max_ignore_file_size: usize = 1024 * 1024;
 
@@ -69,7 +69,7 @@ pub const ChangeCallback = struct {
 pub const FilesFilter = struct {
     allocator: Allocator,
     io: Io,
-    configuration: *ConfigurationService,
+    configuration: IConfigurationService,
     /// Owns every ignore file loaded while resolving directories.
     files: std.array_list.Managed(*IgnoreFile),
     /// Directory item -> ignore chain that applies to its children.
@@ -81,6 +81,7 @@ pub const FilesFilter = struct {
     folders_leading_to_exceptions: std.AutoHashMap(*ExplorerItem, void),
     editors: ?*const IEditorService = null,
     model: ?*explorer.ExplorerModel = null,
+    configuration_listener: ?@import("../../../../../base/common/event.zig").SignalSubscription = null,
     visible_listener: ?@import("../../../../../base/common/event.zig").SignalSubscription = null,
     // Input identity only. An input that left the visible set can already be disposed.
     editors_affecting_filter: std.AutoHashMapUnmanaged(*EditorInput, void) = .empty,
@@ -94,7 +95,7 @@ pub const FilesFilter = struct {
     pub fn init(
         allocator: Allocator,
         io: Io,
-        configuration: *ConfigurationService,
+        configuration: IConfigurationService,
     ) FilesFilter {
         return .{
             .allocator = allocator,
@@ -107,7 +108,24 @@ pub const FilesFilter = struct {
         };
     }
 
+    pub fn attachConfiguration(self: *FilesFilter) !void {
+        if (self.configuration_listener != null) return;
+        const changes = self.configuration.on_did_change_configuration orelse return;
+        self.configuration_listener = try changes.listenDisposable(self, onConfigurationChanged);
+    }
+
+    fn onConfigurationChanged(change: configuration_mod.Change, self: *FilesFilter) !void {
+        // A replaced configuration source publishes a full default reset.
+        if ((change.source == .DEFAULT and change.keys.len == 0) or
+            configuration_mod.affectsConfiguration(change, "files.exclude") or
+            configuration_mod.affectsConfiguration(change, "explorer.excludeGitIgnore"))
+        {
+            self.updateConfiguration();
+        }
+    }
+
     pub fn deinit(self: *FilesFilter) void {
+        if (self.configuration_listener) |listener| listener.dispose();
         if (self.visible_listener) |listener| listener.dispose();
         self.editors_affecting_filter.deinit(self.allocator);
         var roots = self.roots.valueIterator();
@@ -170,6 +188,7 @@ pub const FilesFilter = struct {
         }
         self.roots.clearRetainingCapacity();
         self.folders_leading_to_exceptions.clearRetainingCapacity();
+        self.editors_affecting_filter.clearRetainingCapacity();
         if (self.on_change) |callback| callback.callback(callback.context);
     }
 
@@ -383,12 +402,12 @@ fn isIgnoreFile(name: []const u8) bool {
 }
 
 fn getBoolForResource(
-    configuration: *ConfigurationService,
+    configuration: IConfigurationService,
     section: []const u8,
     resource: []const u8,
     default: bool,
 ) bool {
-    const value = configuration.getValue(section, .{ .resource = resource }) orelse return default;
+    const value = configuration.getValueWithOverrides(section, .{ .resource = resource }) orelse return default;
     return switch (value.*) {
         .bool => |inner| inner,
         else => default,
@@ -401,10 +420,10 @@ fn getBoolForResource(
 /// `ExcludeEntry.when` and is evaluated with the sibling query.
 fn buildExcludeEntries(
     allocator: Allocator,
-    configuration: *ConfigurationService,
+    configuration: IConfigurationService,
     resource: []const u8,
 ) ![]glob.ExcludeEntry {
-    const value = configuration.getValue("files.exclude", .{ .resource = resource }) orelse
+    const value = configuration.getValueWithOverrides("files.exclude", .{ .resource = resource }) orelse
         return allocator.alloc(glob.ExcludeEntry, 0);
 
     var entries: std.ArrayList(glob.ExcludeEntry) = .empty;

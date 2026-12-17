@@ -83,7 +83,6 @@ pub const ExplorerViewPaneContainer = struct {
         io: std.Io,
         async_io: std.Io,
         workspace: *@import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService,
-        configuration: *@import("../../../services/configuration/browser/configurationService.zig").ConfigurationService,
         window: *@import("../../../../base/common/windowDispatch.zig").Queue,
         lists: *@import("../../../../platform/list/browser/listService.zig").ListService,
         editors: *const @import("../../../services/editor/common/editorService.zig").IEditorService,
@@ -94,7 +93,7 @@ pub const ExplorerViewPaneContainer = struct {
 
     pub fn createView(self: *@This(), services: ViewServices) !void {
         if (self.view != null) return;
-        const view = try Sidebar.initWithAsyncIo(self.sidebar.allocator, services.io, services.async_io, services.workspace, services.configuration, services.window);
+        const view = try Sidebar.initWithAsyncIo(self.sidebar.allocator, services.io, services.async_io, services.workspace, services.settings, services.window);
         errdefer view.deinit();
         try view.registerList(services.lists, services.editors);
         try view.attachEditorService(services.editors, services.settings);

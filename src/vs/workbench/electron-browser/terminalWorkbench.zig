@@ -2748,7 +2748,6 @@ pub const TerminalWorkbench = struct {
             .io = self.io,
             .async_io = self.async_io,
             .workspace = self.workspace,
-            .configuration = self.configuration.?,
             .window = &self.window_events,
             .lists = &self.lists,
             .editors = &self.editor_api,
