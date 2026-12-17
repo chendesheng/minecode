@@ -452,7 +452,6 @@ pub const TerminalWorkbench = struct {
         self.ui_window = surface;
         self.cols = surface.document().cols;
         self.input_failure = null;
-        self.focus_hints = .{ .allocator = allocator, .host = focusHintsHost(self) };
         self.context_keys = .init(allocator);
         errdefer self.context_keys.deinit();
         try self.input_context.attach(surface, self.context_keys.interface());
@@ -852,6 +851,7 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../../editor/contrib/wordHighlighter/browser/wordHighlighter.zig").session_service_id, &self.word_highlight_session);
         _ = try self.services.set(@import("../../platform/markers/common/markerService.zig").marker_service_id, &self.marker_service);
         try self.initQuickAccess();
+        self.focus_hints = .{ .allocator = allocator, .host = focusHintsHost(self) };
         errdefer self.text_model_resolver.bindWorkingCopyService(null) catch {};
         try self.initTaskService();
         try self.text_model_resolver.bindWorkingCopyService(&self.working_copy_service);
@@ -2811,29 +2811,6 @@ fn listSearchHost(workbench: *TerminalWorkbench) list_search_mod.Host {
     };
 }
 
-fn focusHintsBlocked(context: *anyopaque) bool {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    return self.isDialogOpen() or self.quick_access.isOpen() or self.accessible_view.visible();
-}
-
-fn focusHintsThemeColors(context: *anyopaque, foreground: *ui.Color, background: *ui.Color) void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const palette = self.theme_controller.theme_palette;
-    foreground.* = if (palette) |colors| colors.colorOr("badge.foreground", .{ .r = 0, .g = 0, .b = 0 }) else ui.Color{ .r = 0, .g = 0, .b = 0 };
-    background.* = if (palette) |colors| colors.colorOr("badge.background", .{ .r = 245, .g = 197, .b = 66 }) else ui.Color{ .r = 245, .g = 197, .b = 66 };
-}
-
-fn focusHintsActiveWordView(context: *anyopaque) ?focus_hints_controller.WordView {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    const pane = self.activePane() orelse return null;
-    const tab = pane.activeTab() orelse return null;
-    return .{
-        .view = tab.view,
-        .origin_x = pane.rect.x.snap(),
-        .origin_y = pane.rect.y.snap() + pane.chromeHeight(),
-    };
-}
-
 fn focusHintsAppendChromeTargets(context: *anyopaque, targets: *std.ArrayList(*hint_overlay.HintNode), allocator: std.mem.Allocator) !void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     for (self.panel_part.title_nodes.items) |tab| try hint_overlay.appendClickHint(targets, allocator, tab.node.boundingRect());
@@ -2858,9 +2835,11 @@ fn focusHintsHost(workbench: *TerminalWorkbench) focus_hints_controller.Host {
     return .{
         .context = workbench,
         .window = workbench.ui_window,
-        .is_blocked = focusHintsBlocked,
-        .theme_colors = focusHintsThemeColors,
-        .active_word_view = focusHintsActiveWordView,
+        .dialogs = &workbench.dialog_api,
+        .quick_access = workbench.quick_access,
+        .accessible_view = &workbench.accessible_view,
+        .theme = &workbench.theme_controller.theme_palette,
+        .editors = workbench.part,
         .append_chrome_targets = focusHintsAppendChromeTargets,
         .layout_service = &workbench.layout_api,
         .events = &workbench.window_events,

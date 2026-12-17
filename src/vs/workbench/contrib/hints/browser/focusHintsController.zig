@@ -1,7 +1,6 @@
-// Window-level lifecycle for the Minecode focus-hints contribution. The
-// overlay, its word/F4 entry points, action dispatch and cancellation live
-// with the hints owner; TerminalWorkbench supplies only the narrow host
-// operations for focus, editor words and chrome hit targets.
+// Minecode-only F4 and word hints. The controller binds to the active
+// editor group and workbench layout. The terminal supplies the input queue
+// and reports failures from dispatched actions.
 const std = @import("std");
 const ui = @import("ui");
 const hints = @import("focusHints.zig");
@@ -13,7 +12,11 @@ const ServicesAccessor = @import("../../../../platform/instantiation/common/inst
 const word_hints = @import("../../../../editor/contrib/hints/browser/wordHints.zig");
 const IEditorView = @import("../../../../editor/browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
 
-pub const WordView = struct {
+const Group = @import("../../../browser/parts/editor/editorGroupView.zig").EditorGroupView(*@import("../../../browser/parts/editor/editorPane.zig").Tab);
+const EditorPart = @import("../../../browser/parts/editor/editorPart.zig").EditorPart(Group);
+const ThemeColors = @import("../../../browser/themeColors.zig").ThemeColors;
+
+const WordView = struct {
     view: *IEditorView,
     origin_x: usize,
     origin_y: usize,
@@ -22,9 +25,11 @@ pub const WordView = struct {
 pub const Host = struct {
     context: *anyopaque,
     window: *ui.Window,
-    is_blocked: *const fn (*anyopaque) bool,
-    theme_colors: *const fn (*anyopaque, foreground: *ui.Color, background: *ui.Color) void,
-    active_word_view: *const fn (*anyopaque) ?WordView,
+    dialogs: *const @import("../../../../platform/dialogs/common/dialogs.zig").IDialogService,
+    quick_access: *const @import("../../quickaccess/browser/quickAccess.zig").QuickAccessService,
+    accessible_view: *const @import("../../accessibility/browser/accessibleView.zig").AccessibleViewService,
+    theme: *const ?*ThemeColors,
+    editors: *EditorPart,
     append_chrome_targets: *const fn (*anyopaque, *std.ArrayList(*hints.HintNode), std.mem.Allocator) anyerror!void,
     layout_service: *const layout.IWorkbenchLayoutService,
     events: *ui.WindowQueue,
@@ -50,6 +55,20 @@ pub const Controller = struct {
         return overlay.active;
     }
 
+    fn isBlocked(self: *const Controller) bool {
+        return self.host.dialogs.hasDialog() or self.host.quick_access.isOpen() or self.host.accessible_view.visible();
+    }
+
+    fn activeWordView(self: *const Controller) ?WordView {
+        const pane = self.host.editors.activeView() orelse return null;
+        const tab = pane.activeTab() orelse return null;
+        return .{
+            .view = tab.view,
+            .origin_x = pane.rect.x.snap(),
+            .origin_y = pane.rect.y.snap() + pane.chromeHeight(),
+        };
+    }
+
     fn focusedPart(self: *const Controller) layout.Parts {
         for ([_]layout.Parts{ .activitybar, .sidebar, .panel, .statusbar }) |part| {
             if (self.host.layout_service.hasFocus(part)) return part;
@@ -68,7 +87,7 @@ pub const Controller = struct {
                 .statusbar => .statusbar,
             }),
             .word => |word| {
-                const active = self.host.active_word_view(self.host.context) orelse return;
+                const active = self.activeWordView() orelse return;
                 self.host.layout_service.focusPart(.editor);
                 try word_hints.selectWord(active.view.editor, word);
             },
@@ -123,9 +142,12 @@ pub const Controller = struct {
         }
         if (self.overlay == null) self.overlay = hints.Overlay.init(self.allocator);
         var overlay = &self.overlay.?;
-        var foreground: ui.Color = undefined;
-        var background: ui.Color = undefined;
-        self.host.theme_colors(self.host.context, &foreground, &background);
+        var foreground = ui.Color{ .r = 0, .g = 0, .b = 0 };
+        var background = ui.Color{ .r = 245, .g = 197, .b = 66 };
+        if (self.host.theme.*) |theme| {
+            foreground = theme.colorOr("badge.foreground", foreground);
+            background = theme.colorOr("badge.background", background);
+        }
         const document = self.host.window.document();
         // The Activity Bar owns DOM focus independently of the active pane.
         // Remember it before start takes focus and close blurs the overlay.
@@ -139,8 +161,8 @@ pub const Controller = struct {
     }
 
     pub fn startWordHints(self: *Controller) !void {
-        if (self.host.is_blocked(self.host.context)) return;
-        const active = self.host.active_word_view(self.host.context) orelse return;
+        if (self.isBlocked()) return;
+        const active = self.activeWordView() orelse return;
         var overlay = try self.beginOverlay();
         errdefer overlay.close();
         const nodes = try hints.buildWordHintTargets(
@@ -158,7 +180,7 @@ pub const Controller = struct {
     }
 
     pub fn startFocusHints(self: *Controller) !void {
-        if (self.host.is_blocked(self.host.context)) return;
+        if (self.isBlocked()) return;
         var overlay = try self.beginOverlay();
         errdefer overlay.close();
         const document = self.host.window.document();
