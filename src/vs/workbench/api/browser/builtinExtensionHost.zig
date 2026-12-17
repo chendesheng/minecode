@@ -103,7 +103,7 @@ pub const Services = struct {
     ensure_configuration_ready: *const fn (*anyopaque) void,
     force_close_active: *const fn (*anyopaque) anyerror!void,
     force_close_active_group: *const fn (*anyopaque) anyerror!void,
-    switch_tab: *const fn (*anyopaque, isize) anyerror!void,
+    group_actions: *@import("../../browser/parts/editor/editorActions.zig").GroupActions,
     clipboard: IClipboardService,
 };
 
@@ -773,7 +773,7 @@ fn startWordHints(context: *anyopaque) anyerror!void {
 
 fn switchTab(context: *anyopaque, delta: isize) anyerror!void {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
-    try self.services.switch_tab(self.services.context, delta);
+    try self.services.group_actions.switchTab(delta);
 }
 
 fn getTextDocument(context: *anyopaque, path: []const u8) ?*TextModel {

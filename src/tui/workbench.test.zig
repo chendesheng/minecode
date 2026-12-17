@@ -782,7 +782,7 @@ test "Workbench: opens two files, switches tabs and closes them" {
 
     try workbench.activateIndex(0);
     try std.testing.expectEqualStrings("a.txt", workbench.activeTab().?.input.getName());
-    try workbench.switchTab(1);
+    try workbench.commands.execute("workbench.action.nextEditorInGroup");
     try std.testing.expectEqualStrings("b.txt", workbench.activeTab().?.input.getName());
 
     const ctrl_w = ui.KeyEvent{ .key = .{ .char = 'w' }, .mods = .{ .ctrl = true } };
@@ -3277,7 +3277,7 @@ test "Workbench: switching tabs reveals the active file" {
     try workbench.openPath(path_b);
     try std.testing.expectEqualStrings("b.txt", workbench.explorer.view.?.selectedNode().?.name);
 
-    try workbench.switchTab(-1);
+    try workbench.commands.execute("workbench.action.previousEditorInGroup");
     try std.testing.expectEqualStrings("a.txt", workbench.activeTab().?.input.getName());
     try std.testing.expectEqualStrings("a.txt", workbench.explorer.view.?.selectedNode().?.name);
 
@@ -12474,7 +12474,7 @@ test "Open Previous and Next Editor traverse groups in grid order and skip empty
     try std.testing.expectEqualStrings("b.txt", wb.activeTab().?.input.getName());
 
     // Terminal :tabprevious still wraps only inside the active group.
-    try wb.switchTab(-1);
+    try wb.commands.execute("workbench.action.previousEditorInGroup");
     try std.testing.expectEqual(right, wb.activePane().?);
     try std.testing.expectEqualStrings("c.txt", wb.activeTab().?.input.getName());
     const empty = try wb.group_actions.newEmptyGroup(.RIGHT);

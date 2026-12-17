@@ -227,7 +227,7 @@ pub fn Tests(comptime Host: type, comptime createView: anytype, comptime native:
             try std.testing.expect(workbench.activeTab() != tab);
             try std.testing.expectEqual(@as(usize, 4), workbench.activeTab().?.editor.modelCursorPosition().lineNumber);
 
-            try workbench.switchTab(1);
+            try workbench.commands.execute("workbench.action.nextEditorInGroup");
             try std.testing.expect(workbench.activeTab() == tab);
             query.setQueryFocused(true);
             query.form.focusField(.search);

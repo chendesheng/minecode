@@ -1703,9 +1703,6 @@ pub const TerminalWorkbench = struct {
             fn closeActiveGroup(context: *anyopaque) !void {
                 try get(context).forceCloseActiveGroup();
             }
-            fn switchTab(context: *anyopaque, delta: isize) !void {
-                try get(context).switchTab(delta);
-            }
         };
         return .{
             .context = self,
@@ -1726,7 +1723,7 @@ pub const TerminalWorkbench = struct {
             .ensure_configuration_ready = Host.ensureConfigurationReady,
             .force_close_active = Host.closeActive,
             .force_close_active_group = Host.closeActiveGroup,
-            .switch_tab = Host.switchTab,
+            .group_actions = &self.group_actions,
             .clipboard = self.clipboard_api,
         };
     }
@@ -2621,10 +2618,6 @@ pub const TerminalWorkbench = struct {
 
     pub fn activateIndex(self: *TerminalWorkbench, index: usize) !void {
         try self.group_actions.activateIndex(index);
-    }
-
-    pub fn switchTab(self: *TerminalWorkbench, delta: isize) !void {
-        try self.group_actions.switchTab(delta);
     }
 
     fn focusPane(_: *TerminalWorkbench, pane: *GroupPane) !void {

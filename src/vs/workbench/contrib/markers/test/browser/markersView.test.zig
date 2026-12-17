@@ -1249,7 +1249,7 @@ pub fn Tests(comptime Host: type, comptime createView: anytype, comptime native:
             try std.testing.expectEqualStrings("file", view.markerRows()[0].marker.message);
             try wb.openPath(second);
             try std.testing.expectEqual(0, view.markerCount());
-            try wb.switchTab(-1);
+            try wb.commands.execute("workbench.action.previousEditorInGroup");
             try std.testing.expectEqual(1, view.markerCount());
             try std.testing.expectEqualStrings("file", view.markerRows()[0].marker.message);
         }

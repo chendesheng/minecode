@@ -750,7 +750,7 @@ pub fn Tests(comptime Host: type, comptime createView: anytype, comptime native:
             const other = if (edited == files[0]) files[1] else files[0];
             const original_match = other.matches()[0];
             try std.testing.expect(edited.model == editor.model);
-            if (w.activeTab().?.editor == editor) try w.switchTab(1);
+            if (w.activeTab().?.editor == editor) try w.commands.execute("workbench.action.nextEditorInGroup");
             try std.testing.expect(w.activeTab().?.editor != editor);
             try editor.applyTextEdits(&.{.{ .range = .init(1, 1, 1, 6), .text = "beta" }}, &.{});
             const deadline = edited.scheduler.at orelse return error.MissingFileMatchUpdate;
