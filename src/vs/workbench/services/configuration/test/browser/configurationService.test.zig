@@ -570,6 +570,17 @@ pub fn MountedTests(comptime Window: type, comptime factory: anytype) type {
     const configuration = @import("../../../../../platform/configuration/common/configuration.zig");
 
     return struct {
+        test "configuration: empty windows bind defaults before opening the first editor" {
+            const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 100, 28);
+            defer window.deinit();
+            const wb = window.workbench;
+            try std.testing.expect(wb.activeTab() == null);
+            const service = wb.configuration orelse return error.ConfigurationNotInitialized;
+            try std.testing.expectEqual(service, wb.configuration_binding.service.?);
+            const exclude = service.getValue("files.exclude", .{}).?;
+            try std.testing.expect(exclude.object.get("**/.git").?.bool);
+        }
+
         test "configuration: folder observers see the updated workspace settings" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
