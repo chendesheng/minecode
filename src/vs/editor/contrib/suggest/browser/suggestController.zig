@@ -24,7 +24,8 @@ pub const SuggestControllerHost = struct {
     context: *anyopaque,
     text_height: *const fn (context: *anyopaque) usize,
     visible_row_of: *const fn (context: *anyopaque, position: Position) ?usize,
-    request_frame: *const fn (context: *anyopaque) void,
+    /// Standalone controller fixtures can supply a presenter without a view.
+    request_frame: ?*const fn (context: *anyopaque) void = null,
     focus_editor: *const fn (context: *anyopaque) void,
     has_editor_focus: *const fn (context: *anyopaque) bool,
     /// Computed `editor.quickSuggestions*`, `suggestOnTriggerCharacters` and
@@ -247,6 +248,15 @@ pub const SuggestController = struct {
         self.allocator.destroy(self);
     }
 
+    fn layoutWidgets(self: *SuggestController) void {
+        if (self.mounted_view) |view| {
+            view.layoutContentWidget(self.widgetInterface());
+            view.layoutOverlayWidget(self.widget.details.interface());
+        } else if (self.host) |host| {
+            if (host.request_frame) |request| request(host.context);
+        }
+    }
+
     pub fn widgetInterface(self: *SuggestController) @import("../../../browser/editorBrowser.zig").IContentWidget {
         return self.widget.interface();
     }
@@ -262,7 +272,7 @@ pub const SuggestController = struct {
     pub fn onSnippetChoiceChanged(self: *SuggestController) !void {
         if (!self.model_attached or self.model.suspend_events) return;
         try self.maybeShowChoice();
-        if (self.host) |host| host.request_frame(host.context);
+        self.layoutWidgets();
     }
 
     pub fn nextSnippetPlaceholder(self: *SuggestController) !bool {
@@ -409,20 +419,20 @@ pub const SuggestController = struct {
                         self.hideWidget();
                     }
                     host.focus_editor(host.context);
-                    host.request_frame(host.context);
+                    self.layoutWidgets();
                     return true;
                 },
                 .backtab => {
                     _ = try self.previousSnippetPlaceholder();
                     host.focus_editor(host.context);
-                    host.request_frame(host.context);
+                    self.layoutWidgets();
                     return true;
                 },
                 .escape => {
                     if (self.snippetController()) |snippet| snippet.cancel(true);
                     self.choice_active = false;
                     self.hideWidget();
-                    host.request_frame(host.context);
+                    self.layoutWidgets();
                     return true;
                 },
                 else => {},
@@ -538,7 +548,7 @@ pub const SuggestController = struct {
         self.overtyping_capturer.unlock();
         self.model.cancel();
         self.hideWidget();
-        if (self.host) |host| host.request_frame(host.context);
+        self.layoutWidgets();
     }
 
     fn acceptSelected(self: *SuggestController, toggle_mode: bool) !bool {
@@ -560,7 +570,7 @@ pub const SuggestController = struct {
                     self.hideWidget();
                     try self.maybeShowChoice();
                     host.focus_editor(host.context);
-                    host.request_frame(host.context);
+                    self.layoutWidgets();
                     return true;
                 }
             }
@@ -577,7 +587,7 @@ pub const SuggestController = struct {
             } else if (self.hasSnippetSession()) {
                 try self.maybeShowChoice();
             }
-            host.request_frame(host.context);
+            self.layoutWidgets();
             return true;
         }
         self.cancel();
@@ -613,13 +623,13 @@ pub const SuggestController = struct {
         self.overtyping_capturer.lock();
         const anchor = self.model.anchor orelse self.editor.modelCursorPosition();
         self.widget.show(anchor);
-        if (self.host) |host| host.request_frame(host.context);
+        self.layoutWidgets();
     }
 
     fn hideWidget(self: *SuggestController) void {
         if (!self.model.isOpen()) self.overtyping_capturer.unlock();
         self.widget.hide();
-        if (self.host) |host| host.request_frame(host.context);
+        self.layoutWidgets();
     }
 };
 
@@ -658,7 +668,7 @@ fn widgetFocusEditor(context: *anyopaque) void {
 
 fn widgetRequestFrame(context: *anyopaque) void {
     const self: *SuggestController = @ptrCast(@alignCast(context));
-    if (self.host) |host| host.request_frame(host.context);
+    self.layoutWidgets();
 }
 
 const EditorCommand = @import("../../../browser/editorExtensions.zig").EditorCommand;
@@ -715,7 +725,6 @@ fn viewHost(view: *View, commands: ?@import("../../../common/languages.zig").Com
         .context = view,
         .text_height = viewTextHeight,
         .visible_row_of = viewVisibleRowOf,
-        .request_frame = viewRequestFrame,
         .focus_editor = viewFocusEditor,
         .has_editor_focus = viewHasEditorFocus,
         .quick_suggestions = viewQuickSuggestions,
@@ -785,10 +794,6 @@ fn viewTextHeight(context: *anyopaque) usize {
 fn viewVisibleRowOf(context: *anyopaque, position: Position) ?usize {
     const view: *View = @ptrCast(@alignCast(context));
     return view.visibleRowOf(position);
-}
-fn viewRequestFrame(context: *anyopaque) void {
-    const view: *View = @ptrCast(@alignCast(context));
-    view.invalidate();
 }
 fn viewFocusEditor(context: *anyopaque) void {
     const view: *View = @ptrCast(@alignCast(context));
