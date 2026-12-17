@@ -234,7 +234,8 @@ click ltrb=[,4,,], text="README.md#destination-heading"
 type F12
 expect-all
     expect screen(:2) "README.md"
-    expect screen(ltrb=[,4,,]) "##·Destination·Heading"
+    # A direct definition jump collapses the selection at the heading start.
+    expect screen(ltrb=[,4,,], text="## Destination Heading") has-cursor
     expect screen(ltrb=[,4,,]) "Arrived at destination."
 end
 click :2, text="guide.md"
