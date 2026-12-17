@@ -1028,10 +1028,6 @@ pub const TerminalWorkbench = struct {
                 .dispose_diff_widget = struct {
                     fn dispose(context: *anyopaque, widget: *@import("../browser/parts/editor/editorPane.zig").DiffWidget) void {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        if (host.core.context_handler) |handler| {
-                            handler.detachEditor(widget.original_editor);
-                            handler.detachEditor(widget.modified_editor);
-                        }
                         if (host.editor_status) |status| {
                             status.detachDisposedEditor(widget.original_editor);
                             status.detachDisposedEditor(widget.modified_editor);
@@ -3092,14 +3088,6 @@ pub const TerminalWorkbench = struct {
         if (self.activeTab()) |tab| tab.focusEditor();
     }
 
-    /// Discarded tabs must leave the workbench context before destruction.
-    fn detachTabViewHandlers(self: *TerminalWorkbench, tab: *Tab) void {
-        if (self.core.context_handler) |handler| {
-            handler.detachEditor(tab.editor);
-            if (tab.diff) |diff| handler.detachEditor(diff.widget.original_editor);
-        }
-    }
-
     fn performCloseTab(self: *TerminalWorkbench, pane: *GroupPane, tab: *Tab) !void {
         self.editor_drop_target.invalidateDragTab(pane, tab);
         try self.part.closeEditor(pane, tab, self.groupTransferHost());
@@ -3115,13 +3103,10 @@ pub const TerminalWorkbench = struct {
         const terminal_editor = if (active) |tab| tab.terminal_control != null else false;
         const markdown_preview = if (active) |tab| tab.markdown_preview != null else false;
         const target = Editor.fromInterface(self.code_editor_api.getFocusedCodeEditor() orelse self.code_editor_api.getActiveCodeEditor());
-        const text_editor = target != null;
         const geometry_value = self.geometry();
         handler.updateWindowContext(.{
             .active_editor = target,
             .editor_part_modal = self.part.modal.view != null and self.focus == .editor,
-            .language_visible = text_editor,
-            .language_id = if (target) |editor| editor.languageId() else "",
             .custom_editor_id = if (markdown_preview and active.?.file_input != null) "vscode.markdown.preview.editor" else "",
             .editor_focused = self.focus == .editor,
             .editor_tab_moves_focus = if (target) |editor| editor.getTabFocusMode() or self.tab_focus.getTabFocusMode() else self.tab_focus.getTabFocusMode(),
@@ -3133,8 +3118,6 @@ pub const TerminalWorkbench = struct {
             .panel_focused = self.focus == .panel and geometry_value.panelShown(),
             .active_panel = if (geometry_value.panelShown()) geometry_value.activePanelId() else "",
             .resource_scheme = if (terminal_editor) "vscode-terminal" else if (target) |editor| editor.model.uri().scheme else "file",
-            .editor_read_only = if (target) |editor| editor.isReadOnly() else false,
-            .legacy_editor_read_only = if (target) |editor| editor.isReadOnly() else false,
         });
     }
 
@@ -3263,7 +3246,6 @@ pub const TerminalWorkbench = struct {
         if (self.tabs_input.hovered_tab == tab) self.tabs_input.clearHover();
         self.history.detachHistoryTab(tab);
         self.unregisterWorkingCopy(tab);
-        self.detachTabViewHandlers(tab);
         self.requestFrame();
         tab.deinit();
     }

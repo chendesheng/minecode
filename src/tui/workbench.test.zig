@@ -16759,13 +16759,17 @@ test "Workbench: context keys follow language read-only and search focus events 
     try std.testing.expectEqualStrings("markdown", keys.getContextKeyValue("editorLangId").string);
     first.setReadOnly(true);
     try std.testing.expect(keys.getContextKeyValue("editorReadonly").boolean);
+    try std.testing.expect(keys.getContextKeyValue("editorReadOnly").boolean);
     first.setReadOnly(false);
     try std.testing.expect(!keys.getContextKeyValue("editorReadonly").boolean);
 
     try wb.openPath(other);
     try std.testing.expectEqualStrings("plaintext", keys.getContextKeyValue("editorLangId").string);
     first.setReadOnly(true);
+    try first.setLanguage("json");
+    try std.testing.expectEqualStrings("plaintext", keys.getContextKeyValue("editorLangId").string);
     try std.testing.expect(!keys.getContextKeyValue("editorReadonly").boolean);
+    try std.testing.expect(!keys.getContextKeyValue("editorReadOnly").boolean);
     const second = wb.activeTab().?.editor;
     second.setReadOnly(true);
     try std.testing.expect(keys.getContextKeyValue("editorReadonly").boolean);

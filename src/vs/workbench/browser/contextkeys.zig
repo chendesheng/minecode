@@ -12,32 +12,23 @@ const IWorkingCopy = @import("../services/workingCopy/common/workingCopy.zig").I
 
 const std = @import("std");
 const Editor = @import("../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
-const ModelLanguageChangedEvent = @import("../../editor/common/textModelEvents.zig").ModelLanguageChangedEvent;
 
 /// Terminal adaptation of the browser's scoped focus/context services. One
 /// native window supplies these values on actual focus and editor events.
 pub const WindowContextState = struct {
     active_editor: ?*Editor,
-    /// Upstream `activeEditorPane` context key; empty when no pane is active.
     editor_part_modal: bool = false,
-    language_visible: bool,
-    language_id: []const u8,
     custom_editor_id: []const u8,
     editor_focused: bool,
     editor_tab_moves_focus: bool = false,
     sidebar_focused: bool,
     sidebar_visible: bool,
     active_activity: []const u8,
-    /// The anchored breadcrumb picker tree owns the keyboard. This is the
-    /// terminal stand-in for upstream's scoped `listFocus` on the picker's
-    /// workbench data tree, which has no separate window context key.
     statusbar_focused: bool,
     terminal_focused: bool,
     panel_focused: bool,
     active_panel: []const u8,
     resource_scheme: []const u8,
-    editor_read_only: bool,
-    legacy_editor_read_only: bool,
 };
 
 const WindowContextKeys = struct {
@@ -159,9 +150,10 @@ pub const WorkbenchContextKeysHandler = struct {
     window_keys: WindowContextKeys,
     group_keys: @import("parts/editor/editorGroupView.zig").EditorGroupContextKeys = undefined,
     active_editor: ?*Editor = null,
-    language_visible: bool = false,
+    editor_dispose: SignalSubscription = undefined,
+    model_listener: SignalSubscription = undefined,
     text_focus_listener: ?usize = null,
-    language_listener: ?usize = null,
+    language_listener: SignalSubscription = undefined,
     read_only_listener: ?usize = null,
     code_lens_provider_listener: ?usize = null,
     word_highlights_listener: ?usize = null,
@@ -286,7 +278,6 @@ pub const WorkbenchContextKeysHandler = struct {
     }
 
     pub fn updateWindowContext(self: *@This(), state: WindowContextState) void {
-        self.language_visible = state.language_visible;
         self.bindEditor(state.active_editor) catch {};
         const keys = self.window_keys;
         const explorer_active = std.mem.eql(u8, state.active_activity, "explorer");
@@ -294,7 +285,6 @@ pub const WorkbenchContextKeysHandler = struct {
         const scm_active = std.mem.eql(u8, state.active_activity, "scm");
         keys.editor_focus.set(.{ .boolean = state.editor_focused });
         keys.editor_part_modal.set(.{ .boolean = state.editor_part_modal });
-        keys.editor_lang_id.set(.{ .string = state.language_id });
         keys.active_custom_editor_id.set(.{ .string = state.custom_editor_id });
         keys.editor_tab_moves_focus.set(.{ .boolean = state.editor_tab_moves_focus });
         keys.side_bar_focus.set(.{ .boolean = state.sidebar_focused });
@@ -314,8 +304,6 @@ pub const WorkbenchContextKeysHandler = struct {
         keys.explorer_resource_is_root.set(.{ .boolean = false });
         keys.explorer_resource_readonly.set(.{ .boolean = false });
         keys.resource_scheme.set(.{ .string = state.resource_scheme });
-        keys.editor_read_only.set(.{ .boolean = state.editor_read_only });
-        keys.legacy_editor_read_only.set(.{ .boolean = state.legacy_editor_read_only });
     }
 
     fn bindEditor(self: *@This(), editor: ?*Editor) !void {
@@ -324,8 +312,12 @@ pub const WorkbenchContextKeysHandler = struct {
         const active = editor orelse return;
         const text_focus_listener = try active.on_did_change_text_focus.listen(self, onTextFocusChanged);
         errdefer active.on_did_change_text_focus.unlisten(text_focus_listener);
-        const language_listener = try active.model.listenDidChangeLanguage(self, onLanguageChanged);
-        errdefer active.model.removeDidChangeLanguageListener(language_listener);
+        self.editor_dispose = try active.on_will_dispose.listenSignal(self, onEditorDisposed);
+        errdefer self.editor_dispose.dispose();
+        self.model_listener = try active.on_did_change_model.listenSignal(self, updateLanguage);
+        errdefer self.model_listener.dispose();
+        self.language_listener = try active.on_did_change_model_language.listenSignal(self, updateLanguage);
+        errdefer self.language_listener.dispose();
         const read_only_listener = try active.on_did_change_read_only.listen(self, onReadOnlyChanged);
         errdefer active.on_did_change_read_only.unlisten(read_only_listener);
         self.code_lens_provider_listener = try active.on_did_change_code_lens_provider.listen(self, onCodeLensProviderChanged);
@@ -377,18 +369,24 @@ pub const WorkbenchContextKeysHandler = struct {
         self.updateCodeActions(active);
         self.updateQuickDiffContext(active);
         self.read_only_listener = read_only_listener;
-        self.language_listener = language_listener;
         self.active_editor = active;
         self.text_focus_listener = text_focus_listener;
         self.setTextFocus(active.hasViewFocus());
+        self.updateLanguage() catch {};
+        self.setReadOnly(active.isReadOnly());
     }
 
-    pub fn detachEditor(self: *@This(), editor: *Editor) void {
-        if (self.active_editor != editor) return;
+    fn onEditorDisposed(self: *@This()) !void {
+        if (self.active_editor) |editor| self.detachEditor(editor);
+    }
+
+    fn detachEditor(self: *@This(), editor: *Editor) void {
+        self.editor_dispose.dispose();
+        self.model_listener.dispose();
         if (self.text_focus_listener) |id| editor.on_did_change_text_focus.unlisten(id);
         self.text_focus_listener = null;
         self.setTextFocus(false);
-        if (self.language_listener) |listener| editor.model.removeDidChangeLanguageListener(listener);
+        self.language_listener.dispose();
         if (self.read_only_listener) |listener| editor.on_did_change_read_only.unlisten(listener);
         if (self.code_lens_provider_listener) |listener| editor.on_did_change_code_lens_provider.unlisten(listener);
         if (self.word_highlights_listener) |listener| editor.on_did_change_word_highlights.unlisten(listener);
@@ -446,9 +444,10 @@ pub const WorkbenchContextKeysHandler = struct {
         self.window_keys.dirty_diff_visible.set(.{ .boolean = false });
         self.code_lens_provider_listener = null;
         self.window_keys.editor_has_code_lens_provider.set(.{ .boolean = false });
-        self.language_listener = null;
         self.read_only_listener = null;
         self.active_editor = null;
+        self.window_keys.editor_lang_id.reset();
+        self.setReadOnly(false);
     }
 
     fn setTextFocus(self: *@This(), focused: bool) void {
@@ -460,8 +459,9 @@ pub const WorkbenchContextKeysHandler = struct {
         self.setTextFocus(focused);
     }
 
-    fn onLanguageChanged(_: ModelLanguageChangedEvent, self: *@This()) !void {
-        if (self.active_editor) |editor| self.window_keys.editor_lang_id.set(.{ .string = if (self.language_visible) editor.languageId() else "" });
+    fn updateLanguage(self: *@This()) !void {
+        const editor = self.active_editor orelse return;
+        self.window_keys.editor_lang_id.set(.{ .string = if (editor.getModel()) |model| model.getLanguageId() else "" });
     }
 
     fn updateRename(self: *@This(), editor: *Editor) void {
@@ -560,6 +560,10 @@ pub const WorkbenchContextKeysHandler = struct {
     }
 
     fn onReadOnlyChanged(read_only: bool, self: *@This()) !void {
+        self.setReadOnly(read_only);
+    }
+
+    fn setReadOnly(self: *@This(), read_only: bool) void {
         self.window_keys.editor_read_only.set(.{ .boolean = read_only });
         self.window_keys.legacy_editor_read_only.set(.{ .boolean = read_only });
     }
