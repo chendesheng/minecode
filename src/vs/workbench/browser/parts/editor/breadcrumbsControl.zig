@@ -753,6 +753,8 @@ pub const BreadcrumbsControlCollection = struct {
         possible: contextkey.IContextKey,
         visible: contextkey.IContextKey,
         active: contextkey.IContextKey,
+        // Terminal-only predicate for the Vim list bindings.
+        picker_focus: contextkey.IContextKey,
     } = null,
 
     // The terminal document shares a window scope. Publish the keys for
@@ -764,8 +766,10 @@ pub const BreadcrumbsControlCollection = struct {
         errdefer visible.dispose();
         const active = try service.createKey("breadcrumbsActive", .{ .boolean = false });
         errdefer active.dispose();
+        const picker_focus = try service.createKey("breadcrumbsPickerFocus", .{ .boolean = false });
+        errdefer picker_focus.dispose();
         self.active_editor = try self.part.service.on_did_active_editor_change.listenSignal(self, onActiveEditor);
-        self.context_keys = .{ .possible = possible, .visible = visible, .active = active };
+        self.context_keys = .{ .possible = possible, .visible = visible, .active = active, .picker_focus = picker_focus };
         self.updateContext();
     }
 
@@ -776,6 +780,7 @@ pub const BreadcrumbsControlCollection = struct {
     fn updateContext(self: *BreadcrumbsControlCollection) void {
         const context = self.context_keys orelse return;
         const control = if (self.suspended) null else self.activeControl();
+        context.picker_focus.set(.{ .boolean = self.pickerVisible() });
         context.possible.set(.{ .boolean = control != null });
         context.visible.set(.{ .boolean = control != null });
         context.active.set(.{ .boolean = if (control) |bar| (if (bar.dom_row == null) bar.isFocused() else bar.dom_focused) or self.pickerVisible() else false });
@@ -796,9 +801,6 @@ pub const BreadcrumbsControlCollection = struct {
         /// created per open, so the host only supplies the service it must
         /// register with.
         list_service: ?*list_service.ListService = null,
-        /// Recomputes the derived focus context keys when a picker opens or
-        /// closes; the workbench owns the `breadcrumbsPickerFocus` key.
-        context_changed: ?*const fn (*anyopaque) void = null,
     };
 
     pub fn init(self: *BreadcrumbsControlCollection, allocator: Allocator, io: std.Io, part: *EditorPart, workspace: *WorkspaceContextService, outline_service: OutlineServiceRef, host: CollectionHost) !void {
@@ -841,6 +843,8 @@ pub const BreadcrumbsControlCollection = struct {
         if (self.active_editor) |listener| listener.dispose();
         if (self.context_keys) |context| {
             self.context_keys = null;
+            context.picker_focus.reset();
+            context.picker_focus.dispose();
             context.active.reset();
             context.visible.reset();
             context.possible.reset();
@@ -1106,7 +1110,6 @@ pub const BreadcrumbsControlCollection = struct {
         }
         self.requestPresentation();
         self.updateContext();
-        if (self.host.context_changed) |changed| changed(self.host.context);
     }
 
     fn renderPicker(context: *anyopaque, parent: *ui.Node) !void {
@@ -1148,7 +1151,6 @@ pub const BreadcrumbsControlCollection = struct {
             self.requestPresentation();
         }
         self.updateContext();
-        if (self.host.context_changed) |changed| changed(self.host.context);
     }
 
     fn openFile(context: *anyopaque, path: []const u8) anyerror!void {

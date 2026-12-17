@@ -31,7 +31,6 @@ pub const WindowContextState = struct {
     /// The anchored breadcrumb picker tree owns the keyboard. This is the
     /// terminal stand-in for upstream's scoped `listFocus` on the picker's
     /// workbench data tree, which has no separate window context key.
-    breadcrumbs_picker_focused: bool = false,
     statusbar_focused: bool,
     terminal_focused: bool,
     panel_focused: bool,
@@ -79,7 +78,6 @@ const WindowContextKeys = struct {
     quick_diff_decoration_count: contextkeys.IContextKey,
     dirty_diff_visible: contextkeys.IContextKey,
     active_custom_editor_id: contextkeys.IContextKey,
-    breadcrumbs_picker_focus: contextkeys.IContextKey,
     side_bar_focus: contextkeys.IContextKey,
     status_bar_focus: contextkeys.IContextKey,
     legacy_status_bar_focus: contextkeys.IContextKey,
@@ -138,7 +136,6 @@ const WindowContextKeys = struct {
             .editor_text_focus = try service.createKey("editorTextFocus", .{ .boolean = false }),
             .text_input_focus = try service.createKey("textInputFocus", .{ .boolean = false }),
             .editor_tab_moves_focus = try service.createKey("editorTabMovesFocus", .{ .boolean = false }),
-            .breadcrumbs_picker_focus = try service.createKey("breadcrumbsPickerFocus", .{ .boolean = false }),
             .side_bar_focus = try service.createKey("sideBarFocus", .{ .boolean = false }),
             .status_bar_focus = try service.createKey("statusBarFocused", .{ .boolean = false }),
             .legacy_status_bar_focus = try service.createKey("statusBarFocus", .{ .boolean = false }),
@@ -307,7 +304,6 @@ pub const WorkbenchContextKeysHandler = struct {
         keys.active_custom_editor_id.set(.{ .string = state.custom_editor_id });
         keys.editor_tab_moves_focus.set(.{ .boolean = state.editor_tab_moves_focus });
         keys.side_bar_focus.set(.{ .boolean = state.sidebar_focused });
-        keys.breadcrumbs_picker_focus.set(.{ .boolean = state.breadcrumbs_picker_focused });
         keys.status_bar_focus.set(.{ .boolean = state.statusbar_focused });
         keys.legacy_status_bar_focus.set(.{ .boolean = state.statusbar_focused });
         keys.terminal_focus.set(.{ .boolean = state.terminal_focused });

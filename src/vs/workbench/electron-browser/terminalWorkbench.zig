@@ -868,12 +868,6 @@ pub const TerminalWorkbench = struct {
             .context_view = self.context_view_api,
             .context_menu = self.context_menu_api,
             .list_service = &self.lists,
-            .context_changed = struct {
-                fn run(context: *anyopaque) void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    host.updateContextKeys();
-                }
-            }.run,
         });
         self.breadcrumbs.attachWindow(surface);
         errdefer self.breadcrumbs.deinit();
@@ -3140,7 +3134,6 @@ pub const TerminalWorkbench = struct {
             .sidebar_focused = self.focus == .sidebar and geometry_value.sidebarShown(),
             .sidebar_visible = geometry_value.sidebarShown(),
             .active_activity = self.activity_bar_part.active_id orelse "",
-            .breadcrumbs_picker_focused = self.breadcrumbs.pickerVisible(),
             .statusbar_focused = self.focus == .statusbar,
             .terminal_focused = self.terminal_controller.terminalFocused(),
             .panel_focused = self.focus == .panel and geometry_value.panelShown(),
