@@ -271,15 +271,13 @@ pub const View = struct {
         self.context.view_layout.setOverlayMinWidth(self.overlay_widgets.maxMinContentWidth());
     }
 
-    /// Port of upstream `View._getViewPartsToRender`: the view parts that
-    /// currently need a render pass. The caller owns the returned slice.
-    pub fn getViewPartsToRender(self: *View, allocator: Allocator) ![]*ViewPart {
-        var result = std.array_list.Managed(*ViewPart).init(allocator);
-        errdefer result.deinit();
+    /// Port of upstream `View._getViewPartsToRender`. The coordinated
+    /// render owns this list through both remaining stages.
+    fn getViewPartsToRender(self: *View) !void {
+        self.pending_parts.clearRetainingCapacity();
         for (self.view_parts.items) |part| {
-            if (part.handler.shouldRender()) try result.append(part);
+            if (part.handler.shouldRender()) try self.pending_parts.append(part);
         }
-        return result.toOwnedSlice();
     }
 
     /// Port of upstream `View.getLineWidth`, in terminal cells. Model line
@@ -401,9 +399,8 @@ pub const View = struct {
             try self.view_lines.renderText(viewport, sb);
             self.view_lines.onDidRender();
         }
-        const parts = try self.getViewPartsToRender(self.allocator);
-        defer self.allocator.free(parts);
-        for (parts) |part| try self.pending_parts.append(part);
+        // Rendering lines may itself dispatch a scroll event.
+        try self.getViewPartsToRender();
     }
 
     /// Upstream coordinated-rendering stage 3: prepare the content overlays
@@ -793,9 +790,8 @@ test "view exposes line widths, cell offsets and width cache reset" {
     view.focus();
     try testing.expect(view.isFocused());
 
-    const parts = try view.getViewPartsToRender(allocator);
-    defer allocator.free(parts);
-    try testing.expectEqual(@as(usize, 0), parts.len);
+    try view.getViewPartsToRender();
+    try testing.expectEqual(@as(usize, 0), view.pending_parts.items.len);
 }
 
 test "view is a view event handler and schedules render on events" {
