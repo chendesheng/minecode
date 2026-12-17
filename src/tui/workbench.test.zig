@@ -1107,7 +1107,6 @@ test "Workbench: markdown preview title action is absent for plain text" {
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
-    try std.testing.expect(pane.title_action_hit == null);
     try std.testing.expectEqual(0, pane.toolbar_hits.items.len);
     try workbench.markdown_previews.togglePreview(pane);
     try std.testing.expect(pane.activeTab().?.markdown_preview == null);
@@ -13695,6 +13694,10 @@ test "Workbench: terminal editor moves the live instance between hosts and close
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
+    try std.testing.expectEqual(1, pane.toolbar_hits.items.len);
+    try std.testing.expectEqualStrings(terminal_ids.editor_same_group, pane.toolbar_hits.items[0].id);
+    try std.testing.expect(pane.toolbar_hits.items[0].dropdown_start != null);
+    try std.testing.expectEqualStrings(terminal_ids.split, pane.title_control.primaryActions()[0].alt.?.id());
     const line = try workbench.ui_window.grid().rowText(allocator, pane.rect.y.snap() + pane.chromeHeight());
     defer allocator.free(line);
     try std.testing.expect(std.mem.indexOf(u8, line, "session state") != null);

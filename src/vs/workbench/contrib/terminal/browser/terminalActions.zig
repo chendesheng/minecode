@@ -484,6 +484,13 @@ const terminal_resource: @import("../../../../platform/contextkey/common/context
 pub fn registerEditorTitleContext(registry: *@import("../../../../platform/actions/common/actions.zig").MenuRegistry) !void {
     const action_mod = @import("../../../../platform/actions/common/actions.zig");
 
+    try registry.appendMenuItem(action_mod.menu_ids.EditorTitle, .{
+        .command = .{ .id = ids.editor_same_group, .title = "New Terminal", .icon = "plus" },
+        .alt = .{ .id = ids.split, .title = "Split Terminal", .icon = "split-horizontal" },
+        .group = "navigation",
+        .order = 0,
+        .when = &terminal_resource,
+    });
     try registry.appendMenuItem(action_mod.menu_ids.EditorTitleContext, .{ .command = .{ .id = ids.move_to_panel, .title = "Move Terminal into Panel" }, .when = &terminal_resource, .group = "2_files" });
     try registry.appendMenuItem(action_mod.menu_ids.EditorTitleContext, .{ .command = .{ .id = ids.rename, .title = "Rename Terminal" }, .when = &terminal_resource, .group = "2_files" });
 }

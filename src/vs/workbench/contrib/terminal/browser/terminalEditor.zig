@@ -17,14 +17,32 @@ const Opening = @import("../../../services/editor/browser/editorService.zig").Ed
 const Input = @import("terminalEditorInput.zig").TerminalEditorInput;
 const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
 
-pub fn descriptor(opening: *Opening) @import("../../../browser/parts/editor/editorPaneRegistry.zig").Descriptor {
-    return .{ .id = Input.editor_id, .input_type_id = Input.ID, .context = opening, .create = createTab };
+const TerminalActionServices = @import("terminalActions.zig").TerminalActionServices;
+const menus = @import("../../../../platform/contextview/browser/contextMenuService.zig");
+pub const PaneFactory = struct {
+    opening: *Opening,
+    actions: *TerminalActionServices,
+
+    pub fn descriptor(self: *PaneFactory) @import("../../../browser/parts/editor/editorPaneRegistry.zig").Descriptor {
+        return .{ .id = Input.editor_id, .input_type_id = Input.ID, .context = self, .create = createTab };
+    }
+};
+
+fn showProfiles(context: *anyopaque, group_id: @import("../../../common/editor.zig").GroupIdentifier, menu: menus.IContextMenuService, anchor: menus.Anchor) !void {
+    const actions: *TerminalActionServices = @ptrCast(@alignCast(context));
+    try actions.showMenu(.{ .profiles = group_id }, menu, anchor);
 }
 
 fn createTab(context: *anyopaque, base: *EditorInput, _: @import("../../../browser/parts/editor/editorPaneRegistry.zig").PanePlacement) !*pane.Tab {
-    const opening: *Opening = @ptrCast(@alignCast(context));
+    const factory: *PaneFactory = @ptrCast(@alignCast(context));
+    const opening = factory.opening;
     const input = Input.get(base) orelse return error.InvalidEditorInput;
     const tab = try pane.Tab.initRegisteredPane(opening.view_factory, opening.allocator, opening.io, base, 1, 1, input.resource, false, null);
+    tab.title_dropdown = .{
+        .action_id = @import("../common/terminal.zig").TerminalCommandId.editor_same_group,
+        .context = factory.actions,
+        .show = showProfiles,
+    };
     tab.terminal_control = .{
         .instance = input.instance,
         .listener = .{

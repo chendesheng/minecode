@@ -43,7 +43,16 @@ pub const Host = struct {
     window: *@import("ui").Window,
 };
 
+/// EditorPane.getActionViewItem may supply a dropdown alongside a primary
+/// menu action. Resolve its items on open so current profiles are used.
+pub const DropdownWithPrimaryAction = struct {
+    action_id: []const u8,
+    context: *anyopaque,
+    show: *const fn (*anyopaque, @import("../../../common/editor.zig").GroupIdentifier, context_menus.IContextMenuService, context_menus.Anchor) anyerror!void,
+};
+
 pub const ToolbarHit = struct {
+    dropdown_start: ?usize = null,
     start: usize,
     end: usize,
     id: []const u8,
@@ -240,7 +249,8 @@ pub const EditorTitleControl = struct {
     }
 
     pub fn glyphIcon(action: action_mod.IAction) icon_presentation.Icon {
-        const icon = if (menus.MenuItemAction.from(action)) |item| item.item.icon orelse "" else "";
+        const icon = if (menus.MenuItemAction.from(action)) |item| item.item.icon orelse "" else action.cssClass() orelse "";
+        if (std.mem.eql(u8, icon, "plus")) return icon_presentation.codicon(codicons.Codicon.add, "+");
         if (std.mem.eql(u8, icon, "diff-editor-previous-change")) return icon_presentation.codicon(codicons.Codicon.arrowUp, "↑");
         if (std.mem.eql(u8, icon, "diff-editor-next-change")) return icon_presentation.codicon(codicons.Codicon.arrowDown, "↓");
         if (std.mem.eql(u8, icon, "arrow-swap")) return icon_presentation.codicon(codicons.Codicon.arrowSwap, "↔");

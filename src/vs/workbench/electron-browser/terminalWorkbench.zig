@@ -270,6 +270,7 @@ pub const TerminalWorkbench = struct {
     editor_panes: editor_pane_registry.Registry,
     editor_pane_api: @import("../services/editor/common/editorPaneService.zig").IEditorPaneService,
     settings_editor_factory: @import("../contrib/preferences/browser/settingsEditor2.zig").PaneFactory,
+    terminal_editor_factory: @import("../contrib/terminal/browser/terminalEditor.zig").PaneFactory,
     image_editor_factory: @import("../contrib/mediaPreview/browser/imagePreviewPane.zig").PaneFactory,
     extension_editor_factory: @import("../contrib/extensions/browser/extensionEditor.zig").PaneFactory,
     /// Native file opening and event-driven reload owner.
@@ -1421,7 +1422,6 @@ pub const TerminalWorkbench = struct {
             .drop = self.editor_drop_target.tabDrag(),
             .layout = self.layout_api,
             .io = self.async_io,
-            .legacy_action = runEditorTitleAction,
             .report_error = reportTitleActionError,
         };
         self.panel_part.panes = self.pane_composite_api;
@@ -1449,7 +1449,8 @@ pub const TerminalWorkbench = struct {
         self.editor_api = self.editors.interface();
         self.image_editor_factory = .{ .opening = &self.editor_opening, .editors = self.editor_api };
         try self.editor_panes.registerEditorPane(self.image_editor_factory.descriptor());
-        try self.editor_panes.registerEditorPane(@import("../contrib/terminal/browser/terminalEditor.zig").descriptor(&self.editor_opening));
+        self.terminal_editor_factory = .{ .opening = &self.editor_opening, .actions = &self.terminal_controller.action_services };
+        try self.editor_panes.registerEditorPane(self.terminal_editor_factory.descriptor());
         try @import("../contrib/searchEditor/browser/searchEditor.contribution.zig").registerPane(&self.editor_opening, &self.editor_panes, &self.icon_registry);
         self.extension_editor_factory = .{ .opening = &self.editor_opening, .service = &self.extensions_controller.service, .clipboard = self.clipboard_api };
         try self.extension_editor_factory.register(&self.editor_panes, &self.icon_registry);
@@ -3740,21 +3741,6 @@ pub const TerminalWorkbench = struct {
     fn reportTitleActionError(context: *anyopaque, err: anyerror) void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         self.statusbar.setStatusHint("Editor title action failed: {s}", .{@errorName(err)});
-    }
-
-    // These contributions still expose native actions outside the title menu.
-    fn runEditorTitleAction(context: *anyopaque, pane: *GroupPane, dropdown: bool, event: *const ui.MouseEvent) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const tab = pane.activeTab() orelse return;
-        if (@import("../contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input)) |instance| {
-            if (dropdown) {
-                self.terminal_controller.action_services.showMenu(.{ .profiles = pane.group.id }, self.context_menu_api, .mouse(event)) catch {};
-            } else if (event.mods.alt) {
-                self.terminal_controller.openEditorToSide(instance) catch {};
-            } else {
-                _ = self.terminal_controller.createInEditor(pane, null) catch {};
-            }
-        }
     }
 
     pub fn clearTabHover(self: *TerminalWorkbench) void {

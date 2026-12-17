@@ -9,6 +9,8 @@ const ui = @import("ui");
 const tabs_control = @import("../../../../browser/parts/editor/multiEditorTabsControl.zig");
 const file_icon = @import("../../../../services/themes/browser/fileIconThemeData.zig");
 const TabInfo = tabs_control.TabInfo;
+const Action = @import("../../../../../base/common/actions.zig").Action;
+const ToolbarHit = @import("../../../../browser/parts/editor/editorTitleControl.zig").ToolbarHit;
 const Hit = tabs_control.Hit;
 const TabDom = tabs_control.TabDom;
 const hitAt = tabs_control.hitAt;
@@ -62,13 +64,12 @@ const Strip = struct {
         active: usize,
         hits: *std.array_list.Managed(Hit),
         options: tabs_control.DrawOptions,
-    ) !?tabs_control.TitleActionHit {
+    ) !void {
         const dom_doc = self.document();
         self.root.clearChildren();
         var dom = TabDom.init(dom_doc, self.root, 0, 0, dom_doc.cols, 1);
-        const result = try dom.drawDom(tabs, active, hits, options, null);
+        try dom.drawDom(tabs, active, hits, options, null);
         try self.surface.paintFrame();
-        return result;
     }
 };
 
@@ -88,7 +89,7 @@ test "tabBar draws labels, active state and hits" {
         .{ .label = "b.ts", .icon = test_ts_icon, .dirty = true },
         .{ .label = "c.md", .icon = test_file_icon },
     };
-    _ = try strip.draw(&tabs, 1, &hits, .{});
+    try strip.draw(&tabs, 1, &hits, .{});
 
     try std.testing.expectEqual(@as(usize, 3), hits.items.len);
     try std.testing.expectEqual(@as(usize, 1), hitAt(hits.items, hits.items[1].start).?);
@@ -119,7 +120,7 @@ test "tabBar close hits and hovered close" {
         .{ .label = "a.txt", .icon = test_file_icon },
         .{ .label = "b.txt", .icon = test_file_icon },
     };
-    _ = try strip.draw(&tabs, 0, &hits, .{ .hovered = 1 });
+    try strip.draw(&tabs, 0, &hits, .{ .hovered = 1 });
     try std.testing.expectEqual(@as(usize, 2), hits.items.len);
     // Inactive tab has no close glyph unless hovered/active.
     try std.testing.expect(hits.items[0].close_start != null);
@@ -138,7 +139,7 @@ test "tabBar can place the close cell on the left" {
     const tabs = [_]TabInfo{
         .{ .label = "a.txt", .icon = test_file_icon },
     };
-    _ = try strip.draw(&tabs, 0, &hits, .{ .close_button_left = true });
+    try strip.draw(&tabs, 0, &hits, .{ .close_button_left = true });
     try std.testing.expectEqual(@as(usize, 1), hits.items.len);
     try std.testing.expectEqual(@as(?usize, 0), hits.items[0].close_start);
     try std.testing.expectEqual(@as(u32, 0x00D7), strip.surface.grid().cluster[strip.surface.grid().index(0, 0)]);
@@ -158,7 +159,7 @@ test "tabBar supports fit, shrink and fixed sizing" {
         .{ .label = "very-long-file-name-c.ts", .icon = test_ts_icon },
     };
 
-    _ = try strip.draw(&tabs, 0, &hits, .{ .tab_sizing = .fixed });
+    try strip.draw(&tabs, 0, &hits, .{ .tab_sizing = .fixed });
     try std.testing.expectEqual(@as(usize, 3), hits.items.len);
     try std.testing.expectEqual(@as(usize, 12), hits.items[0].end - hits.items[0].start);
     // The fixed-width label keeps its full text and clips with the shared
@@ -168,7 +169,7 @@ test "tabBar supports fit, shrink and fixed sizing" {
     defer allocator.free(fixed_row);
     try std.testing.expect(std.mem.indexOf(u8, fixed_row, "\u{2026}") != null);
 
-    _ = try strip.draw(&tabs, 0, &hits, .{ .tab_sizing = .fit });
+    try strip.draw(&tabs, 0, &hits, .{ .tab_sizing = .fit });
     try std.testing.expectEqual(@as(usize, 3), hits.items.len);
     try std.testing.expect(hits.items[0].end - hits.items[0].start <= 13);
 }
@@ -186,7 +187,7 @@ test "tabBar scrolls to keep the active tab visible" {
         .{ .label = "second.txt", .icon = test_file_icon },
         .{ .label = "third.txt", .icon = test_file_icon },
     };
-    _ = try strip.draw(&tabs, 2, &hits, .{});
+    try strip.draw(&tabs, 2, &hits, .{});
 
     try std.testing.expect(hits.items.len >= 1);
     try std.testing.expectEqual(@as(usize, 2), hits.items[hits.items.len - 1].index);
@@ -204,7 +205,7 @@ test "tabBar italicizes preview tabs" {
     const tabs = [_]TabInfo{
         .{ .label = "p.ts", .icon = test_ts_icon, .pinned = false },
     };
-    _ = try strip.draw(&tabs, 0, &hits, .{});
+    try strip.draw(&tabs, 0, &hits, .{});
     var col = hits.items[0].start;
     var found_italic = false;
     while (col < hits.items[0].end) : (col += 1) {
@@ -224,11 +225,17 @@ test "tabBar: title action reserves the right corner and reports its hit" {
         .{ .label = "a.md", .icon = test_file_icon },
         .{ .label = "b.md", .icon = test_file_icon },
     };
-    const action_hit = (try strip.draw(&tabs, 0, &hits, .{
-        .title_action = .{ .active = true },
+    var action = Action.init(allocator, "open", "Open Preview", "open-preview", true, null, &hits);
+    defer action.deinit();
+    var toolbar = std.array_list.Managed(ToolbarHit).init(allocator);
+    defer toolbar.deinit();
+    try strip.draw(&tabs, 0, &hits, .{
+        .primary_actions = &.{action.interface()},
+        .toolbar_hits = &toolbar,
         .drop_index = 2,
-    })).?;
-    try std.testing.expectEqual(@as(usize, 28), action_hit.start);
+    });
+    const action_hit = toolbar.items[0];
+    try std.testing.expectEqual(@as(usize, 27), action_hit.start);
     try std.testing.expectEqual(@as(usize, 30), action_hit.end);
     try std.testing.expectEqual(@as(u32, 0x25EB), strip.surface.grid().cluster[strip.surface.grid().index(28, 0)]);
     try std.testing.expectEqual(@as(u32, 0x2315), strip.surface.grid().cluster[strip.surface.grid().index(29, 0)]);
@@ -243,7 +250,12 @@ test "tabBar: narrow toolbar keeps both terminal dropdown buttons beside the act
     for ([_]usize{ 12, 15, 32 }) |cols| {
         var strip = try Strip.init(allocator, cols, false);
         defer strip.deinit();
-        const action = (try strip.draw(&tabs, 0, &hits, .{ .title_action = .{ .glyphs = "+", .dropdown = "⌄" } })).?;
+        var primary = Action.init(allocator, "new", "New Terminal", "plus", true, null, &hits);
+        defer primary.deinit();
+        var toolbar = std.array_list.Managed(ToolbarHit).init(allocator);
+        defer toolbar.deinit();
+        try strip.draw(&tabs, 0, &hits, .{ .primary_actions = &.{primary.interface()}, .toolbar_hits = &toolbar, .dropdown_action = "new" });
+        const action = toolbar.items[0];
         try std.testing.expectEqual(cols - 5, action.start);
         try std.testing.expectEqual(cols - 2, action.dropdown_start.?);
         try std.testing.expectEqual(cols, action.end);
@@ -267,7 +279,7 @@ test "tabBar: strip paints the resolved file icons and leaves iconless tabs unpa
         .{ .label = "notes.unknown", .icon = test_file_icon },
         .{ .label = "no-file", .icon = null },
     };
-    _ = try strip.draw(&tabs, 0, &hits, .{});
+    try strip.draw(&tabs, 0, &hits, .{});
 
     const expected = [_]file_icon.Icon{
         test_file_icon,
@@ -312,11 +324,11 @@ test "tabBar: drop preview marks the insertion cell" {
         .{ .label = "b.txt", .icon = test_file_icon },
     };
 
-    _ = try strip.draw(&tabs, 0, &hits, .{ .drop_index = 1 });
+    try strip.draw(&tabs, 0, &hits, .{ .drop_index = 1 });
     try std.testing.expectEqual(@as(u32, 0x258F), strip.surface.grid().cluster[strip.surface.grid().index(hits.items[1].start, 0)]);
 
     // An end-of-strip insertion prefers the free cell after the last tab.
-    _ = try strip.draw(&tabs, 0, &hits, .{ .drop_index = 2 });
+    try strip.draw(&tabs, 0, &hits, .{ .drop_index = 2 });
     try std.testing.expectEqual(@as(u32, 0x258F), strip.surface.grid().cluster[strip.surface.grid().index(hits.items[1].end, 0)]);
 }
 
@@ -332,7 +344,7 @@ test "tabBar: drop preview uses a cell-border stroke when available" {
         .{ .label = "a.txt", .icon = test_file_icon },
         .{ .label = "b.txt", .icon = test_file_icon },
     };
-    _ = try strip.draw(&tabs, 0, &hits, .{
+    try strip.draw(&tabs, 0, &hits, .{
         .drop_index = 1,
         .cell_borders = true,
     });
@@ -352,7 +364,7 @@ test "tabBar: hover background and last-pinned separator" {
         .{ .label = "a.txt", .icon = test_file_icon, .pinned = true },
         .{ .label = "b.txt", .icon = test_file_icon, .pinned = false },
     };
-    _ = try strip.draw(&tabs, 0, &hits, .{ .hovered = 1 });
+    try strip.draw(&tabs, 0, &hits, .{ .hovered = 1 });
 
     try std.testing.expectEqual(
         ui.cell.packColor(.{ .r = 31, .g = 31, .b = 31 }),

@@ -67,7 +67,6 @@ pub fn EditorGroupView(comptime View: type) type {
         group_index: usize = 0,
         tabs: std.ArrayList(View),
         hits: std.array_list.Managed(TabHit),
-        title_action_hit: ?group_contract.TitleActionHit = null,
         title_control: title_mod.EditorTitleControl,
         toolbar_hits: std.array_list.Managed(title_mod.ToolbarHit),
         rect: ui.Rect = .{},
@@ -132,7 +131,6 @@ pub fn EditorGroupView(comptime View: type) type {
                         try group.orderedTabs(allocator, result);
                     }
                 }.read,
-                .title_action_hit = &self.title_action_hit,
                 .title_control = &self.title_control,
                 .toolbar_hits = &self.toolbar_hits,
                 .hits = &self.hits,

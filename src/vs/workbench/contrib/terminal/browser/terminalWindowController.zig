@@ -361,10 +361,6 @@ pub const Controller = struct {
         return tab;
     }
 
-    pub fn openEditorToSide(self: *Controller, parent: ?*TerminalInstance) !void {
-        try self.action_services.openEditorToSide(parent);
-    }
-
     pub fn revealEditorMoved(self: *Controller, moved: bool) !void {
         if (moved) {
             if (self.service.?.count() == 0 and self.panelActive()) self.hidePanel();

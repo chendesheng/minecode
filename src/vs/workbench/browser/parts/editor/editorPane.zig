@@ -274,6 +274,7 @@ pub const Tab = struct {
     } = null,
     image_input: ?ResourceInput = null,
     registered_pane: ?RegisteredPane = null,
+    title_dropdown: ?@import("editorTitleControl.zig").DropdownWithPrimaryAction = null,
     terminal_control: ?TerminalControl = null,
     text_editor_header: ?TextEditorHeader = null,
     image_runtime: ?*ui.image.Runtime = null,

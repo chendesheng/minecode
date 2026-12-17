@@ -60,23 +60,19 @@ pub const TabInfo = struct {
     closeable: bool = true,
 };
 
-pub const TitleAction = struct {
-    /// The two-cell markdown preview icon `◫⌕` (U+25EB U+2315).
-    glyphs: []const u8 = "◫⌕",
-    dropdown: ?[]const u8 = null,
-    active: bool = false,
-    hovered: bool = false,
-};
-
-pub const TitleActionHit = group_contract.TitleActionHit;
-
 pub const TabSizing = enum { fit, shrink, fixed };
 
 pub const DrawOptions = struct {
+    fn hasDropdown(self: DrawOptions, id: []const u8) bool {
+        return std.mem.eql(u8, self.dropdown_action orelse return false, id);
+    }
+
     group_active: bool = true,
     hovered: ?usize = null,
-    title_action: ?TitleAction = null,
-    title_toolbar: ?*const title_control.EditorTitleControl = null,
+    primary_actions: []const @import("../../../../base/common/actions.zig").IAction = &.{},
+    has_secondary: bool = false,
+    dropdown_action: ?[]const u8 = null,
+
     toolbar_hits: ?*std.array_list.Managed(title_control.ToolbarHit) = null,
     toolbar_hovered: ?[]const u8 = null,
     /// Ordered insertion index of a live tab drag over this strip, or null.
@@ -203,7 +199,7 @@ const TabTarget = struct {
 const Target = union(enum) {
     tab: TabTarget,
     toolbar: usize,
-    title: bool,
+    dropdown: usize,
     overflow,
     strip,
 };
@@ -220,8 +216,7 @@ fn targetOf(root: *ui.Node, target: ?*ui.Node) ?Target {
             .close = close,
         } };
         if (current.getAttribute("data-toolbar")) |value| return .{ .toolbar = std.fmt.parseInt(usize, value, 10) catch return null };
-        if (current.getAttribute("data-dropdown") != null) return .{ .title = true };
-        if (current.getAttribute("data-title") != null) return .{ .title = false };
+        if (current.getAttribute("data-dropdown")) |value| return .{ .dropdown = std.fmt.parseInt(usize, value, 10) catch return null };
         if (current.getAttribute("data-overflow") != null) return .overflow;
     }
     return .strip;
@@ -239,7 +234,7 @@ pub fn dropLocation(pane: *GroupView, x: usize, y: usize) ?TabDropLocation {
     const surface = root.ownerDocument().defaultView() orelse return null;
     const target = targetOf(root, surface.elementFromPoint(x, y) catch return null) orelse return null;
     switch (target) {
-        .toolbar, .title => return null,
+        .toolbar, .dropdown => return null,
         .tab => |tab| {
             const rect = tab.node.boundingRect();
             const after = x > rect.x.snap() + rect.w.snap() / 2;
@@ -286,11 +281,9 @@ pub const MultiEditorTabsControl = struct {
     drop: TabDrag,
     layout: @import("../../../services/layout/browser/layoutService.zig").IWorkbenchLayoutService,
     io: std.Io,
-    legacy_action: *const fn (*anyopaque, *GroupView, bool, *const ui.MouseEvent) void,
     report_error: *const fn (*anyopaque, anyerror) void,
     hovered_pane: ?*GroupView = null,
     hovered_tab: ?*Tab = null,
-    hovered_title: bool = false,
     hovered_toolbar: ?[]const u8 = null,
 
     pub fn renderGroup(self: *MultiEditorTabsControl, pane: *GroupView, doc: *ui.Document, services: anytype, active_group: bool, cell_borders: bool) !void {
@@ -306,7 +299,6 @@ pub const MultiEditorTabsControl = struct {
             .palette = services.palette.*,
             .group_active = active_group,
             .hovered_tab = if (self.hovered_pane == pane) self.hovered_tab else null,
-            .title_hovered = self.hovered_pane == pane and self.hovered_title,
             .toolbar_hovered = if (self.hovered_pane == pane) self.hovered_toolbar else null,
             .drop_index = if (services.drop_target.drag_tab_drop) |drop| (if (drop.pane == pane) drop.index else null) else null,
             .cell_borders = cell_borders,
@@ -316,7 +308,6 @@ pub const MultiEditorTabsControl = struct {
     pub fn clearHover(self: *MultiEditorTabsControl) void {
         self.hovered_pane = null;
         self.hovered_tab = null;
-        self.hovered_title = false;
         self.hovered_toolbar = null;
     }
 
@@ -340,8 +331,7 @@ pub const MultiEditorTabsControl = struct {
         const target = targetOf(event.current_target.?, event.target) orelse return;
         switch (target) {
             .tab => |tab| self.hovered_tab = pane.tabAtIndex(pane.allocator, tab.index),
-            .title => self.hovered_title = true,
-            .toolbar => |slot| if (slot < pane.toolbar_hits.items.len) {
+            .toolbar, .dropdown => |slot| if (slot < pane.toolbar_hits.items.len) {
                 self.hovered_toolbar = pane.toolbar_hits.items[slot].id;
             },
             else => {},
@@ -372,7 +362,13 @@ pub const MultiEditorTabsControl = struct {
         const host = self.menus.host;
         const menu = self.menus.context_menu.interface();
         switch (target) {
-            .title => |dropdown| if (event.button == .left) self.legacy_action(host.context, pane, dropdown, event),
+            .dropdown => |slot| {
+                if (event.button != .left or slot >= pane.toolbar_hits.items.len) return;
+                const tab = pane.activeTab() orelse return;
+                const dropdown = tab.title_dropdown orelse return;
+                if (!std.mem.eql(u8, dropdown.action_id, pane.toolbar_hits.items[slot].id)) return;
+                dropdown.show(dropdown.context, pane.group.id, menu, .mouse(event)) catch |err| self.report_error(host.context, err);
+            },
             .toolbar => |slot| {
                 if (event.button != .left or slot >= pane.toolbar_hits.items.len) return;
                 const action = pane.toolbar_hits.items[slot];
@@ -491,7 +487,6 @@ pub const RedrawOptions = struct {
     palette: ?*const theme_colors_mod.ThemeColors,
     group_active: bool,
     hovered_tab: ?*Tab,
-    title_hovered: bool,
     toolbar_hovered: ?[]const u8 = null,
     drop_index: ?usize,
     cell_borders: bool,
@@ -763,10 +758,10 @@ pub const TabDom = struct {
         hits: *std.array_list.Managed(Hit),
         options: DrawOptions,
         palette: ?*const theme_colors_mod.ThemeColors,
-    ) !?TitleActionHit {
+    ) !void {
         hits.clearRetainingCapacity();
         if (options.toolbar_hits) |toolbar_hits| toolbar_hits.clearRetainingCapacity();
-        if (self.height == 0 or self.width == 0) return null;
+        if (self.height == 0 or self.width == 0) return;
 
         const cols = self.width;
         var active_style = base_active_style;
@@ -838,33 +833,37 @@ pub const TabDom = struct {
             };
             description_color = colors.color("descriptionForeground", .{ 150, 150, 150 });
         }
-        if (tabs.len == 0) return null;
+        if (tabs.len == 0) return;
 
-        const toolbar = options.title_toolbar;
-        const primary_actions = if (toolbar) |control| control.primaryActions() else &.{};
+        const primary_actions = options.primary_actions;
         var primary_count: usize = 0;
+        var primary_width: usize = 0;
         for (primary_actions) |action| if (title_control.EditorTitleControl.actionVisible(action)) {
             primary_count += 1;
+            primary_width += if (options.hasDropdown(action.id())) @as(usize, 5) else 3;
         };
-        const has_secondary = if (toolbar) |control| control.hasSecondaryActions() else false;
         // The tab label can truncate. Its file icon, close button and the
         // editor actions retain their boxes on either side of that text.
         const reserved_tab_width = if (active < tabs.len)
             @max(5, iconSpace(tabs[active]) + closeWidth(tabs[active]) + 2)
         else
             5;
-        const max_slots = (cols -| reserved_tab_width) / 3;
-        const use_toolbar = (primary_count > 0 or has_secondary) and max_slots > 0;
-        const show_overflow = use_toolbar and (has_secondary or primary_count > max_slots);
-        const visible_primary = if (use_toolbar) @min(primary_count, max_slots -| @intFromBool(show_overflow)) else 0;
-        const legacy_width: usize = if (options.title_action) |action| (if (action.dropdown != null) @as(usize, 5) else 3) else 0;
-        const legacy_action = !use_toolbar and legacy_width != 0 and cols >= legacy_width + reserved_tab_width;
-        const action_width = if (use_toolbar) 3 * (visible_primary + @intFromBool(show_overflow)) else if (legacy_action) legacy_width else 0;
+        const available = cols -| reserved_tab_width;
+        const show_overflow = available >= 3 and (options.has_secondary or primary_width > available);
+        var action_width: usize = if (show_overflow) 3 else 0;
+        var visible_primary: usize = 0;
+        for (primary_actions) |action| {
+            if (!title_control.EditorTitleControl.actionVisible(action)) continue;
+            const width: usize = if (options.hasDropdown(action.id())) 5 else 3;
+            if (action_width + width > available) break;
+            action_width += width;
+            visible_primary += 1;
+        }
         const layout_cols = cols -| action_width;
         const widths = try self.doc.allocator.alloc(usize, tabs.len);
         defer self.doc.allocator.free(widths);
         for (tabs, 0..) |tab, index| {
-            const sizing = if (use_toolbar and index == active and options.tab_sizing != .fixed) .shrink else options.tab_sizing;
+            const sizing = if (action_width > 0 and index == active and options.tab_sizing != .fixed) .shrink else options.tab_sizing;
             widths[index] = tabWidth(tab, layout_cols, sizing, tabs.len);
         }
 
@@ -1009,16 +1008,18 @@ pub const TabDom = struct {
             try self.drawDropIndicator(layout_cols, hits.items, drop_index, drop_style, options.cell_borders);
         }
 
-        if (use_toolbar) {
+        if (action_width > 0) {
             var slot: usize = 0;
+            var start = layout_cols;
             for (primary_actions) |action| {
                 if (!title_control.EditorTitleControl.actionVisible(action)) continue;
                 if (slot == visible_primary) break;
-                const start = layout_cols + slot * 3;
+                const dropdown = options.hasDropdown(action.id());
+                const width: usize = if (dropdown) 5 else 3;
                 const hovered = if (options.toolbar_hovered) |id| std.mem.eql(u8, id, action.id()) else false;
                 var paint = if (action.checked() == true) title_action_active_style else if (hovered) title_action_hover_style else title_action_style;
                 if (!action.enabled()) paint.fg = inactive_style.fg;
-                var control = try self.item(start, 3, "button");
+                var control = try self.item(start, width, "button");
                 try control.root.setAttribute("aria-label", action.label());
                 if (!action.enabled()) {
                     try control.root.setAttribute("aria-disabled", "true");
@@ -1028,15 +1029,27 @@ pub const TabDom = struct {
                 }
                 var slot_buf: [32]u8 = undefined;
                 try control.root.setAttribute("data-toolbar", try std.fmt.bufPrint(&slot_buf, "{d}", .{slot}));
-                try control.fill(start, 3, paint);
+                try control.fill(start, width, paint);
                 const action_icon = title_control.EditorTitleControl.glyphIcon(action);
                 const action_text = if (palette) |colors| colors.icon(action_icon) else action_icon.fallback;
                 _ = try control.label(start + 1, action_text, 2, paint);
-                if (options.toolbar_hits) |toolbar_hits| try toolbar_hits.append(.{ .start = self.x + start, .end = self.x + start + 3, .id = action.id(), .enabled = action.enabled() });
+                if (dropdown) {
+                    var arrow = try control.item(start + 3, 2, "button");
+                    try arrow.root.setAttribute("data-dropdown", try std.fmt.bufPrint(&slot_buf, "{d}", .{slot}));
+                    const chevron = resolvedIconText(palette, icon_presentation.codicon(codicons.Codicon.chevronDown, "⌄"));
+                    _ = try arrow.label(start + 4, chevron, 1, paint);
+                }
+                if (options.toolbar_hits) |toolbar_hits| try toolbar_hits.append(.{
+                    .start = self.x + start,
+                    .end = self.x + start + width,
+                    .id = action.id(),
+                    .enabled = action.enabled(),
+                    .dropdown_start = if (dropdown) self.x + start + 3 else null,
+                });
+                start += width;
                 slot += 1;
             }
             if (show_overflow) {
-                const start = layout_cols + slot * 3;
                 const hovered = if (options.toolbar_hovered) |id| std.mem.eql(u8, id, title_control.overflow_id) else false;
                 const paint = if (hovered) title_action_hover_style else title_action_style;
                 var control = try self.item(start, 3, "button");
@@ -1046,40 +1059,7 @@ pub const TabDom = struct {
                 try control.glyph(start + 1, 0x2026, paint);
                 if (options.toolbar_hits) |toolbar_hits| try toolbar_hits.append(.{ .start = self.x + start, .end = self.x + start + 3, .id = title_control.overflow_id, .enabled = true, .include_navigation = visible_primary < primary_count });
             }
-            return null;
         }
-        if (legacy_action) {
-            const action = options.title_action.?;
-            const start = cols - 2;
-            const paint = if (action.active)
-                title_action_active_style
-            else if (action.hovered)
-                title_action_hover_style
-            else
-                title_action_style;
-            var control = try self.item(layout_cols, legacy_width, "button");
-            try control.root.setAttribute("data-title", "");
-            if (action.dropdown) |chevron| {
-                try control.fill(layout_cols, legacy_width, paint);
-                _ = try control.label(layout_cols + 1, action.glyphs, 1, paint);
-                var dropdown = try control.item(cols - 2, 2, "button");
-                try dropdown.root.setAttribute("data-dropdown", "");
-                _ = try dropdown.label(cols - 1, chevron, 1, paint);
-                return .{ .start = self.x + layout_cols, .end = self.x + cols, .dropdown_start = self.x + cols - 2 };
-            }
-            try control.fill(start - 1, 3, paint);
-            var offset: usize = 0;
-            var cell = start;
-            while (offset < action.glyphs.len and cell < cols) {
-                const decoded = ui.dom.decodeAt(action.glyphs, offset);
-                if (decoded.len == 0) break;
-                try control.glyph(cell, decoded.cp, paint);
-                cell += 1;
-                offset += decoded.len;
-            }
-            return .{ .start = self.x + start, .end = self.x + cell };
-        }
-        return null;
     }
 };
 
@@ -1238,7 +1218,6 @@ fn textPaint(paint: PaintStyle) ui.Style {
 /// Drops the strip's retained subtree and hit caches, for a group whose title
 /// row is hidden or has no editors.
 pub fn clearDom(pane: TabStrip) void {
-    pane.title_action_hit.* = null;
     pane.toolbar_hits.clearRetainingCapacity();
     pane.hits.clearRetainingCapacity();
     if (pane.tab_dom_root.*) |root| {
@@ -1256,7 +1235,6 @@ pub fn redraw(pane: TabStrip, doc: *ui.Document, options: RedrawOptions) !void {
     const y = ui.cell.snap(pane.rect.y);
     const width = ui.cell.snap(pane.rect.w);
     if (y >= doc.rows or x >= doc.cols or width == 0) {
-        pane.title_action_hit.* = null;
         pane.toolbar_hits.clearRetainingCapacity();
         pane.hits.clearRetainingCapacity();
         return;
@@ -1278,23 +1256,10 @@ pub fn redraw(pane: TabStrip, doc: *ui.Document, options: RedrawOptions) !void {
         }
     }
     const active_tab = pane.active;
-    const title_action: ?TitleAction = if (active_tab) |tab| blk: {
-        if (tab.terminal_control != null) {
-            const add = resolvedIconText(options.palette, icon_presentation.codicon(codicons.Codicon.add, "+"));
-            const chevron = resolvedIconText(options.palette, icon_presentation.codicon(codicons.Codicon.chevronDown, "⌄"));
-            break :blk .{
-                .glyphs = add,
-                .dropdown = chevron,
-                .hovered = options.title_hovered,
-            };
-        }
-        break :blk null;
-    } else null;
-
+    const dropdown = if (active_tab) |tab| tab.title_dropdown else null;
     // The group's title node owns the tab row; the retained strip root sits at
     // its top-left corner. `pane.dom` is created by the group's layout pass.
     const title = pane.title orelse {
-        pane.title_action_hit.* = null;
         pane.toolbar_hits.clearRetainingCapacity();
         pane.hits.clearRetainingCapacity();
         return;
@@ -1320,7 +1285,6 @@ pub fn redraw(pane: TabStrip, doc: *ui.Document, options: RedrawOptions) !void {
 
     var tab_dom = TabDom.init(doc, root, x, y, width, 1);
     if (tab_dom.width == 0) {
-        pane.title_action_hit.* = null;
         pane.toolbar_hits.clearRetainingCapacity();
         pane.hits.clearRetainingCapacity();
         return;
@@ -1339,7 +1303,7 @@ pub fn redraw(pane: TabStrip, doc: *ui.Document, options: RedrawOptions) !void {
     if (!std.meta.eql(root.style(), root_style)) try root.setStyle(root_style);
 
     const active_index = if (active_tab) |active| std.mem.indexOfScalar(*Tab, ordered.items, active) orelse 0 else 0;
-    pane.title_action_hit.* = try tab_dom.drawDom(
+    try tab_dom.drawDom(
         infos,
         active_index,
         pane.hits,
@@ -1348,8 +1312,9 @@ pub fn redraw(pane: TabStrip, doc: *ui.Document, options: RedrawOptions) !void {
             .hovered = hovered_index,
             .close_button_left = std.mem.eql(u8, close_button, "left"),
             .tab_sizing = tabSizing(options.configuration),
-            .title_action = title_action,
-            .title_toolbar = pane.title_control,
+            .primary_actions = pane.title_control.primaryActions(),
+            .has_secondary = pane.title_control.hasSecondaryActions(),
+            .dropdown_action = if (dropdown) |item| item.action_id else null,
             .toolbar_hits = pane.toolbar_hits,
             .toolbar_hovered = options.toolbar_hovered,
             .drop_index = options.drop_index,
