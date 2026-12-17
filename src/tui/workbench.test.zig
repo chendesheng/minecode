@@ -2486,6 +2486,12 @@ test "Workbench: serialize and restore multiple editor inputs including a real f
     try std.testing.expectEqual(before.modified.viewState.firstPositionDeltaTop, after.modified.viewState.firstPositionDeltaTop);
 }
 
+// Full-label checks and the 80x24 reference frames use a 28-column sash.
+// Fresh windows exercise Layout's client-dependent default separately.
+fn setWideSidebar(wb: *Workbench) !void {
+    try wb.layout.setSize(.sidebar, 28);
+}
+
 test "Workbench: sidebar renders and opens a file" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -2506,6 +2512,7 @@ test "Workbench: sidebar renders and opens a file" {
 
     const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     defer allocator.free(root);
+    try setWideSidebar(workbench);
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
     workbench.focusSidebar();
@@ -2761,6 +2768,7 @@ test "Workbench: workspace search streams results and opens a match" {
     const workbench_window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
+    try setWideSidebar(workbench);
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
 
@@ -3108,6 +3116,7 @@ test "Workbench: activity bar switches view containers" {
 
     const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     defer allocator.free(root);
+    try setWideSidebar(workbench);
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
     workbench.focusSidebar();
@@ -4416,6 +4425,7 @@ test "Workbench: opens a folder workspace with no initial tabs" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try workbench.setWorkspaceFolders(&.{root});
+    try setWideSidebar(workbench);
     try workbench.initSidebarFromWorkspace();
     pumpSidebarForTests(workbench);
     workbench.focusSidebar();
@@ -7741,6 +7751,7 @@ test "Workbench: search shows no-results and honors showLineNumbers" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try workbench.setUserSettingsPaths(&.{settings_path});
+    try setWideSidebar(workbench);
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
     try workbench.findInFiles();
@@ -12954,6 +12965,7 @@ test "Workbench: Settings Manage gear moves to the title bar with the horizontal
     const profile = try seedFile(allocator, io, &tmp, ".vscode/profile.json", "{\"workbench.activityBar.location\": \"top\"}");
     defer allocator.free(profile);
     try workbench.setUserSettingsPaths(&.{profile});
+    try setWideSidebar(workbench);
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
 
@@ -14531,6 +14543,7 @@ test "Workbench: side bar part paints the title and runs its actions" {
     const workbench_window = try TestWindow.init(allocator, io, &.{path}, 70, 12);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
+    try setWideSidebar(workbench);
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
 
@@ -15209,6 +15222,7 @@ test "Workbench: git scm integration, shared working files and read-only revisio
     const settings_path = try std.fs.path.join(allocator, &.{ root, ".git", "test-settings.json" });
     defer allocator.free(settings_path);
     try workbench.setUserSettingsPaths(&.{settings_path});
+    try setWideSidebar(workbench);
     try workbench.initSidebar(root);
     pumpSidebarForTests(workbench);
     try restoreContributions(workbench);
@@ -22628,6 +22642,7 @@ test "golden frame: workspace chrome at 80x24" {
     defer wb_window.deinit();
     const wb = wb_window.workbench;
     try wb.setWorkspaceFolders(&.{root});
+    try setWideSidebar(wb);
     try wb.initSidebarFromWorkspace();
     pumpSidebarForTests(wb);
     try wb.openPath(file);
@@ -22658,6 +22673,7 @@ test "golden frame: dirty close dialog over the workspace chrome" {
     defer wb_window.deinit();
     const wb = wb_window.workbench;
     try wb.setWorkspaceFolders(&.{root});
+    try setWideSidebar(wb);
     try wb.initSidebarFromWorkspace();
     pumpSidebarForTests(wb);
     try wb.openPath(file);
@@ -23787,6 +23803,7 @@ test "Workbench: list-search and empty-view host overlays render through DOM" {
     defer tmp.cleanup();
     const path = try seedFile(allocator, io, &tmp, "abc.txt", "hello");
     defer allocator.free(path);
+    try setWideSidebar(wb);
     try wb.initSidebar(std.fs.path.dirname(path).?);
     pumpSidebarForTests(wb);
     wb.focusSidebar();
