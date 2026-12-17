@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `12be5829d`.
+This snapshot covers the 2026-12-17 working tree based on `a1d7022f0`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 885 | DesktopMain.open, launch setup, restore and reload, initial editor requests | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 292 | Readiness, decoded input, suspend, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 2743 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 2688 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -221,7 +221,8 @@ that a window owns the corresponding feature.
 | 2262, 2485–2498 | Application | Quick Access, dialog visibility and Search activation used window helpers. Quick Input, dialogs and Search have service bindings. Window convenience methods remain. |
 | 2345–2353 | Application | See the [service declaration review](#service-declaration-review) for the three remaining extension composition methods. |
 | 2357, 2371, 2440–2455 | Application | The window overrode commands and installed argument wrappers for reopening and Markdown rename. Action and extension registrations supply command handlers through the common entry point. |
-| 2463–2468 | Native | Menu errors and terminal color application still enter through the composition root. |
+| 2463 | Native | Menu error reporting still enters through the composition root. |
+| 2468 | Application | ContextMenuService resolves defaultMenuStyles and updates the open popup on palette and icon events. |
 | 2506 | Native | Background tokenization uses explicitly supplied worker I/O. |
 | 2523–2533 | Browser | Title and filter labels used to be detached by the window. Retained controls release their own nodes. Selection still detaches from the window document. |
 
@@ -282,7 +283,7 @@ that a window owns the corresponding feature.
 | 5743–5754 | Product | Modal extension force-close bypasses dirty confirmation. GroupActions cancels drags and closes within the captured group through the same EditorPart close path. |
 | 5828 | Application | Reopening closed editors resolves the history service in the registered action. |
 | 5853–5910, 6582–6613 | Application | The old window refreshed unrelated context keys on focus, list, scroll and activity events. Scoped services, parts, lists and tree controls now update their keys. Desktop dialog and part focus bindings remain. |
-| 6005–6009, 6056–6195, 7110 | Application | The shell used to refresh all open views on a theme change. WorkbenchThemeController and the icon presenter deliver theme changes to consumers. The window installs document colors. The controller registers theme sources. |
+| 6005–6009, 6056–6195, 7110 | Application | The shell used to refresh all open views on a theme change. WorkbenchThemeController and the icon presenter deliver theme changes to consumers. The controller registers theme sources and installs document colors before publishing the palette. |
 | 6014–6048, 6203–6221 | Application | KeybindingService and editor scopes resolve removals, overrides and command context. The concrete window still wires keybinding updates and global access. |
 | 6242–6248, 6894 | Native | Reload, shutdown and suspend requests cross the desktop lifetime boundary. |
 | 6254, 6305–6311, 6353 | Browser | Sash cancellation and hover clearing follow capture and leave events. The desktop still cancels pointer interactions. EditorDropTarget clears tab and breadcrumb hover at drag start. |
@@ -581,6 +582,27 @@ Settings, Extension Details and Image Preview use body listeners.
   the virtual Markdown layout. The dependency test verifies that a press
   alone never opens an editor. The link opens asynchronously on release.
   Individual header action targets and retained document updates remain open.
+
+## Method review for themes and menus
+
+Line numbers refer to the original `workbenchWindow.zig`. The caller
+columns in the [baseline CSV](workbench-shell-baseline.csv) record
+each use. The theme service pin is
+`services/themes/browser/workbenchThemeService.ts` under the workbench.
+The terminal replaces CSS variables and font classes with resolved cell
+colors and glyphs. It has no browser font loader.
+
+| Original method | First difference and effect | Replacement and regression coverage |
+| --- | --- | --- |
+| 2468 `applyContextMenuTheme` | The desktop copied glyphs only on a color change. `ContextMenuHandler.showContextMenu` passes `defaultMenuStyles` to Menu. `menu.ts` uses the menu-specific selection and submenu classes. A product theme or plain-mode switch could leave stale glyphs in a popup. | `platform/theme/browser/defaultStyles.zig` resolves list hover colors and the editor widget border fallback. ContextMenuService updates the existing popup. The mounted iconMode test checks identity, focus and three glyphs. The palette test checks the colors. |
+| 6005 `getFileIconTheme`, 7110 `currentFileIconTheme` | The window and picker forwarded the same lookup. `BreadcrumbsFilePicker` reads the theme service and subscribes to file icon changes. Anything Quick Access resolves resource classes lazily. | Breadcrumbs and Quick Access read the stable file icon slot also used by Search and Multi Diff. The picker fixture disables icons on an open tree. Its rendering and the Quick Access resolver are exercised in their own suites. |
+| 6009 `themeColor` | The old compositor looked up colors for individual cells. `browser/style.ts` registers workbench rules with the theme service. | Layout and parts bind the palette and resolve their own colors. The palette and mounted status bar tests exercise colors and fallback glyphs. |
+| 6056 `ensureThemeService` | Several view factories could initiate construction. The pin registers an eager singleton. | `Controller.registerService` creates the window instance and installs the service interface. The palette test resolves that instance from the service collection and compares event identity. |
+| 6075 `registerThemeSources`, 6079 `applyThemeSettings`, 6087 `ensureThemesForPicker` | The window registered a pre-scanned catalog and could create configuration on a picker read. The pin registers extension points and observes configuration. | Startup still supplies the native catalog. The controller receives configuration before Ready and restores the selected theme. The picker preview, cancel and persistence cases exercise this path. |
+| 6092 `onFileIconThemeChanged` | The old callback refreshed Quick Access, history and breadcrumbs in sequence. The pin applies the icon rules and fires the file icon event. | The picker, breadcrumbs and editor part listen separately. The controller requests presentation. The file icon picker test selects None and checks persistence. |
+| 6099 `onProductIconThemeChanged`, 6108 `syncIconPresentation`, 6120 `iconFontMode` | The pin applies product font CSS. Minecode also has a plain glyph preference. The window used to invalidate specific consumers directly. | The controller updates the presenter before publishing icons. Product icon picker and mounted iconMode tests cover separate changes. |
+| 6129 `onColorThemeChanged`, 6145 `applyThemeToParts` | The window walked tabs and views. The pin's `applyTheme` installs `updateDynamicCSSRules` before firing the color change. | The controller installs shared contribution styles once, then publishes colors. Copy feedback retains its queue. The palette test changes hover and copy colors without a frame. |
+| 6178 `refreshSyntaxTheme`, 6195 `refreshOpenViews` | Syntax theme replacement was followed by another full tab walk. The pin delivers a view theme event to affected editors. | The controller refreshes syntax before publication. Mounted panes own subscriptions. The themed-file and semantic-token cases exercise initial styling and editor updates. |
 
 ## Mounted test classification
 

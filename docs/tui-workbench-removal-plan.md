@@ -22,7 +22,7 @@ also track work outside the checkbox count.
 | --- | --- | --- |
 | Browser and services | UI queue, timers, capture, window listeners, presentation hooks, descriptors, singleton registry and strict startup | Remove application-specific native forwarding and finish extension transport readiness |
 | Desktop startup | DesktopMain.open, typed Workbench.startup, editor restoration and NativeWindow creation. IWorkbenchHost and workbenchHost.zig have been removed. | Split remaining service construction, feature callbacks and launch setup |
-| Feature owners | Editor and model subscriptions, Explorer and Outline construction, composite mounting, Git activation, merge actions | Native resolver, configuration consumer bindings, document theme styling and other Phase 4 rows |
+| Feature owners | Editor and model subscriptions, Explorer and Outline construction, composite mounting, Git activation, merge actions | Native resolver, configuration consumer bindings and other Phase 4 rows |
 | Rendering | Part-owned presentation hooks, registered overlays and cursor providers. The terminal frame entry delegates to ui.Window. | Finish event-driven updates to retained elements and editor hit testing |
 | Input | Dialog, menu and Quick Input capture, window keybindings, per-group tab selection, group transfers, pane input and terminal reports | Remove remaining pane coordinate adapters |
 | Launch and pager | CLI, reload loop, TerminalHostLoop.run, native wait-file lifetime, separate streaming and Git patch owners | Linux and Windows verification |
@@ -473,8 +473,9 @@ callbacks have been removed. The controller registers extension points,
 uses shared contribution colors, subscribes to the language catalog and
 requests presentation directly. Pickers, language activation and Search Editor
 use the configuration bound before Ready, even in an empty window.
-Document styling and clipboard feedback remain
-native bindings. Editor panes subscribe when mounted and
+The controller applies the shared editor sheets before publishing colors.
+Menu and copy feedback listeners update their own presentation. See the
+[method review](workbench-shell-inventory.md#method-review-for-themes-and-menus). Editor panes subscribe when mounted and
 unsubscribe before disposal. The Problems view, its persisted filter/view-mode state
 and quick-fix controller now live in the markers-owned
 `markersWindowController.Controller`. It also owns the editor
@@ -3063,3 +3064,12 @@ passed 133/133 steps with zero production import exceptions. The
 unfiltered TUI run passed 2,728 tests and skipped 96. This batch
 includes compilation of the other layer roots. Installed application
 and performance results remain tied to their earlier production revisions.
+
+### Theme event ordering and context menus on 2026-12-17
+
+On macOS arm64, `zig build check check-workbench test-tui
+-Dtest-filter=theme -Dtest-workers=4 -Dfast-dev -j2 --summary all`
+passed 62 tests at `ab02998ad`. Replacing the filter with `iconMode`
+passed two tests at `b8f2ebbfc`. Both passed 117/117 build steps with
+zero production exceptions. These checks precede the file icon binding
+change at `a1d7022f0`.

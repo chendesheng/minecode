@@ -4774,7 +4774,12 @@ post-action reveal remains a difference.
   (JSONC include chains are ported), publishes the token color map, and installs
   the full TextMate theme (including parent-scope selectors `a b`) into both the
   renderer and background-worker `vscode_textmate` registries for `tokenizeLine2`;
-  the bundled loader remains as a fallback. The file-backed workbench
+  the bundled loader remains as a fallback. The theme controller updates
+  shared editor sheets before notifying palette listeners. Context menus
+  resolve the pinned menu defaults, including list hover colors, and refresh
+  check marks and submenu arrows in place on product icon or plain-mode
+  changes. Cell popups omit the CSS shadow, selection outline and scrollbar
+  styling. The file-backed workbench
   configuration service applies
   language overrides, application/machine scope filtering, and untrusted
   workspace filtering for restricted/unregistered settings.

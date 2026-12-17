@@ -241,8 +241,10 @@ palette event even when the color scheme stays the same. Layout changes
 also keep the document. Moving a standalone editor to a new window
 releases nodes from the old document, including embedded zone editors.
 The palette event is synchronous so callbacks replace borrowed colors
-before the controller frees the previous allocation. Native document
-styles and menu colors are still terminal adaptations.
+before the controller frees the previous allocation. The controller updates the shared
+editor sheets before publication. ContextMenuService applies the menu
+defaults and the current icon presenter to visible popups. The window
+binds and releases these subscriptions.
 
 `EditorPart.registerListeners` observes file icons separately from
 colors. Breadcrumbs and Quick Access rebuild their file presentation
