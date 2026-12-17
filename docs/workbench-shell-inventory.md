@@ -225,6 +225,28 @@ that a window owns the corresponding feature.
 | 2506 | Native | Background tokenization uses explicitly supplied worker I/O. |
 | 2523–2533 | Browser | Title and filter labels used to be detached by the window. Retained controls release their own nodes. Selection still detaches from the window document. |
 
+#### Workspace, panels, tasks and terminals
+
+| Lines | Responsibility | Original methods and current bindings |
+| --- | --- | --- |
+| 2766–2787, 2804–2820, 3185–3256 | Application | The window toggled and selected sidebar activities, estimated preferred width and reported visibility. Layout, SidebarPart and PaneCompositePart own geometry, visibility and mounting. Desktop methods still prepare the workspace and reveal composites. |
+| 2795–2799, 4316–4323 | Browser | Terminal cell geometry substitutes for client rectangles. Part placement drives editor and terminal resize before paint. |
+| 2831, 2850–2865, 4359 | Application | Open-path checks and workspace replacement previously selected feature recipients in the window. Workspace services emit folder changes. Desktop bindings still install a new root and open launch targets. |
+| 2933–2986, 3044 | Application | Settings, defaults and keybindings use the configuration and keybinding services. Initial settings precede Ready. Window callbacks still bridge user settings to native watchers and editor options. |
+| 3039, 3270–3316 | Browser | The old window selected a part on Tab. Focus now follows the mounted node, the UI default action and focus events. Commands can still explicitly focus a part. |
+| 3096, 3172–3179 | Native | Watcher batches enter through the disk provider and file service. The window reports watcher diagnostics. History and language services observe files independently. |
+| 3142–3165 | Application | Shared working documents and registration use working copy and model services. The composition root still supplies acquire, release and registration adapters. |
+| 3331–3383, 3753 | Application | Problems previously assembled diagnostics, located models and changed range highlights through the shell. The panel mounts MarkersView, which follows markers, active editor and selection. |
+| 3397–3519 | Application | The window kept outstanding requests, actions and picker labels. MarkerViewModel now waits for the model, cancels requests and releases results. QuickFixAction signals the picker. |
+| 3536–3608 | Application | Problems mode and filter persistence moved from window getters and setters to the view and its memento. Applied filters update context after projection. |
+| 3627–3664, 3738 | Application | Show, hide and toggle now use views and pane composite services. Visibility and focus follow the mounted body. |
+| 3715–3734 | Application | Progress and output previously called window refresh and channel helpers. OutputService follows view visibility and task output is created lazily. |
+| 3759–3767, 4077–4114, 4122–4171, 4192–4277, 4282 | Application | Terminal service creation, panel and editor transfers, focus, rename, paste eligibility and instance commands use terminal controllers. PTY sizing comes from terminal surfaces. A launch adapter still opens a profile in an editor. |
+| 3784–3870, 4044–4061 | Application | The shell installed tasks, attached extension services, chose configuration paths and maintained recents. The delayed task service resolves configuration when used and owns task lifetime. |
+| 3875–4038 | Application | The old task host opened links, resolved variables, tracked reusable terminals and forwarded task output and termination. Task bindings now use the terminal controller, editor and output services. |
+| 4071, 4118, 4287–4309 | Native | The PTY backend starts processes and delivers exit status. The terminal controller disposes exited instances and updates terminal UI. |
+| 4335–4354, 4365–4374 | Application | Pane lifetime, lookup and active input follow EditorPart and group models. Concrete window helpers still expose these to callers. |
+
 ### Pager declaration review
 
 The ranges below refer to declaration lines at `77bfe5bd2`, including
