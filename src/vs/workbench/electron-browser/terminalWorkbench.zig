@@ -1284,6 +1284,18 @@ pub const TerminalWorkbench = struct {
             },
         };
         self.editors = .{ .part = self.part, .opening = &self.editor_opening };
+        self.scm.view_options = .{
+            .instantiation = self.instantiation,
+            .sidebar = &self.sidebar_part,
+            .descriptors = &self.view_descriptor_service,
+            .lists = &self.lists,
+            .surface = self.ui_window,
+            .copy_support = &self.copy_support,
+            .themes = &self.theme_controller,
+            .window = &self.window_events,
+            .configuration = &self.configuration,
+            .quick_input = self.quick_access.inputService(),
+        };
         self.quick_diff = .{
             .allocator = allocator,
             .providers = self.scm.quick_diff_api.?.*,
@@ -3025,26 +3037,6 @@ pub const TerminalWorkbench = struct {
         return config.getConfigurationData(arena);
     }
 
-    // --- begin git / source control
-
-    /// The workbench mounts the SCM views independently of provider availability.
-    pub fn initSCM(self: *TerminalWorkbench) !void {
-        const file_icons = &(try self.ensureThemeService()).current_file_icon_theme;
-        try self.instantiation.invokeFunction(SCMContribution.attachViews, .{ &self.scm, SCMContribution.Options{
-            .sidebar = &self.sidebar_part,
-            .descriptors = &self.view_descriptor_service,
-            .lists = &self.lists,
-            .surface = self.ui_window,
-            .copy_support = &self.copy_support,
-            .file_icons = file_icons,
-            .palette = self.theme_controller.theme_palette,
-            .window = &self.window_events,
-            .configuration = self.configuration,
-            .quick_input = self.quick_access.inputService(),
-        } });
-        self.requestFrame();
-    }
-
     /// Opens a diff between two refs of `path`. `working` uses the open buffer
     /// (including unsaved edits) when the file is open, otherwise the file on
     /// disk. `empty` produces the untracked/deleted side.
@@ -3068,8 +3060,6 @@ pub const TerminalWorkbench = struct {
         if (!std.mem.eql(u8, parsed.scheme, "file")) return uri;
         return std_uri.fsPath(parsed, allocator) catch uri;
     }
-
-    // --- end git / source control
 
     /// Borrows the app-owned extension inventory for the Extensions panel and
     /// its enablement actions. Called before the sidebar mounts the container.

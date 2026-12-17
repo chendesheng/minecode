@@ -915,7 +915,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     }
 
     if (!args.pager) {
-        try workbench.initSCM();
+        try workbench.scm.mount();
         try workbench.git_extension.register(workbench.instantiation, .{
             .environ = init.minimal.environ,
             .map = init.environ_map,

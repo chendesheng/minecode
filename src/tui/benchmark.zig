@@ -1452,7 +1452,7 @@ test "benchmark: startup" {
         counter.report("startup-workbench-and-open", t_wb);
 
         const t_git = counter.snapshot();
-        try workbench.initSCM();
+        try workbench.scm.mount();
         counter.report("startup-scm", t_git);
 
         const t_frame = counter.snapshot();

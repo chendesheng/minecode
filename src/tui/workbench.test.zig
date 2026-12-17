@@ -20191,7 +20191,7 @@ test "Workbench: SCM Escape restores an editor hidden by the panel" {
     const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 100, 30);
     defer window.deinit();
     const wb = window.workbench;
-    try wb.initSCM();
+    try wb.scm.mount();
     for ([_]bool{ false, true }) |history| {
         try wb.layout_api.setPartHidden(true, .editor);
         try std.testing.expect(wb.layout_api.isPanelMaximized());
@@ -20209,7 +20209,7 @@ test "Workbench: SCM owns both list registrations before provider activation" {
     const wb = window.workbench;
     const before = wb.lists.lists.items.len;
     for (0..2) |iteration| {
-        try wb.initSCM();
+        try wb.scm.mount();
         if (iteration == 0) {
             wb.scm.history.?.setViewMode(.tree);
             try std.testing.expectEqualStrings("tree", wb.core.storage_api.get("scm.graphView.viewMode", .workspace, null).?);
@@ -20221,7 +20221,7 @@ test "Workbench: SCM owns both list registrations before provider activation" {
         try std.testing.expect(wb.scm.history.?.hover_before_paint != null);
         try std.testing.expect(wb.scm.sidebar_menus == &wb.sidebar_menus);
         try std.testing.expect(wb.scm.changes.?.input_box.copy_support == &wb.copy_support);
-        try std.testing.expectError(error.ProviderAlreadyExists, wb.initSCM());
+        try std.testing.expectError(error.ProviderAlreadyExists, wb.scm.mount());
         wb.scm.detachProvider();
         try std.testing.expectEqual(before, wb.lists.lists.items.len);
         try std.testing.expect(wb.sidebar_part.getViewPaneContainer("scm") == null);
@@ -20244,7 +20244,7 @@ test "Workbench: git scm integration stays empty without the Git extension" {
     const window = try TestWindow.init(a, io, &.{}, 100, 30);
     defer window.deinit();
     const wb = window.workbench;
-    try wb.initSCM();
+    try wb.scm.mount();
     try std.testing.expect(!wb.file_service_api.hasProvider(revision));
     try wb.setWorkspaceFolders(&.{root});
     try wb.openPath(path);
@@ -20270,7 +20270,7 @@ test "Workbench: git scm integration coalesces hosted registrations and cancels 
     const window = try TestWindow.init(a, std.testing.io, &.{}, 100, 30);
     defer window.deinit();
     const wb = window.workbench;
-    try wb.initSCM();
+    try wb.scm.mount();
     const rpc = @import("../vs/workbench/services/extensions/common/rpcProtocol.zig");
     const scm = @import("../vs/workbench/contrib/scm/common/scm.zig");
     const Probe = struct {

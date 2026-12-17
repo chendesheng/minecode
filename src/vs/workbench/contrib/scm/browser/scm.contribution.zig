@@ -39,6 +39,7 @@ const pane_container = @import("../../../browser/parts/views/viewPaneContainer.z
 
 pub const SCMContribution = struct {
     allocator: Allocator,
+    view_options: ?Options = null,
     view_model: ?*ViewContainerModel = null,
     container: ?*pane_container.ViewPaneContainer = null,
     sidebar: ?*SidebarPart = null,
@@ -160,15 +161,15 @@ pub const SCMContribution = struct {
     }
 
     pub const Options = struct {
+        instantiation: *@import("../../../../platform/instantiation/common/instantiationService.zig").InstantiationService,
         sidebar: *SidebarPart,
         descriptors: *ViewDescriptorService,
         lists: *@import("../../../../platform/list/browser/listService.zig").ListService,
         surface: *ui.Window,
         copy_support: *ui.text_selection.CopySupport,
-        file_icons: *const @import("../../../services/themes/browser/fileIconThemeData.zig").FileIconThemeData,
-        palette: ?*const ThemeColors,
+        themes: *@import("../../../services/themes/browser/workbenchThemeController.zig").Controller,
         window: *WindowQueue,
-        configuration: ?*ConfigurationService,
+        configuration: *const ?*ConfigurationService,
         quick_input: *@import("../../../../platform/quickinput/browser/quickInputService.zig").QuickInputService,
     };
 
@@ -196,9 +197,16 @@ pub const SCMContribution = struct {
 
     /// Terminal equivalent of the Changes and Graph descriptors. Both views,
     /// their lists and the container share the contribution's disposal path.
-    pub fn attachViews(accessor: ServicesAccessor, self: *SCMContribution, options: Options) !void {
+    pub fn mount(self: *SCMContribution) !void {
+        const options = self.view_options orelse return error.ViewsNotRegistered;
+        try options.instantiation.invokeFunction(attachViews, .{ self, options });
+        options.surface.requestPresentation();
+    }
+
+    fn attachViews(accessor: ServicesAccessor, self: *SCMContribution, options: Options) !void {
         const allocator = self.allocator;
         if (self.changes != null) return error.ProviderAlreadyExists;
+        const file_icons = &(try options.themes.ensureThemeService()).current_file_icon_theme;
         errdefer self.detachProvider();
         self.sidebar_menus = try accessor.get(sidebar_part.sidebar_view_menus_id);
         const api = try self.ensureService();
@@ -237,13 +245,13 @@ pub const SCMContribution = struct {
         history.commands = menus.command_registry;
         history.quick_input = options.quick_input;
         self.active_autorun = try autorunModule.autorun(allocator, self, activeRun, null);
-        try self.setViewConfiguration(options.configuration);
+        try self.setViewConfiguration(options.configuration.*);
         self.view_service.?.attachWindow(options.window);
-        self.setThemeColors(options.palette);
+        self.setThemeColors(options.themes.theme_palette);
         view.input_box.copy_support = options.copy_support;
-        view.file_icons = options.file_icons;
+        view.file_icons = file_icons;
         try view.registerList(options.lists);
-        history.file_icons = options.file_icons;
+        history.file_icons = file_icons;
         try history.registerList(options.lists);
         history.attachHoverWindow(options.surface);
         try self.attachContainer(options.sidebar, options.descriptors, history.provider != null);
@@ -423,7 +431,9 @@ pub const SCMContribution = struct {
         const quick_api = self.quick_diff_api;
         const models = self.quick_diff_model_service;
         const models_api = self.quick_diff_model_api;
+        const view_options = self.view_options;
         self.* = init(allocator);
+        self.view_options = view_options;
         self.resource_events = resource_events;
         self.activity = activity;
         self.service = service;

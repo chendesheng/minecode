@@ -3775,7 +3775,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try workbench.registerThemeSources(catalog.themes);
             try workbench.setWorkspaceFolders(&.{workspace});
             workbench.applyThemeSettings();
-            try workbench.initSCM();
+            try workbench.scm.mount();
             try workbench.openPath(file);
             try workbench.enableLanguageFeatures();
             for (other_extensions) |extension| {
