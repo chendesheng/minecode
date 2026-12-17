@@ -23,6 +23,9 @@ pub fn Tests(comptime Workbench: type) type {
             const window = try TestWindow.init(allocator, io, &.{}, 80, 24);
             defer window.deinit();
             var launch = WindowExtensionHost{ .runtime_host = window.workbench.extensionHostRuntimeHost() };
+            const id = @import("../../services/extensions/common/extensions.zig").extension_service_id;
+            const services = &window.workbench.services;
+            try std.testing.expect(!services.has(id));
             const count = service.on_did_change_enabled_descriptions.listenerCount();
             const options = WindowExtensionHost.Options{ .service = service, .user_data_dir = ".", .runtime_dir = "absent" };
             {
@@ -31,11 +34,13 @@ pub fn Tests(comptime Workbench: type) type {
                 try launch.start(options);
                 try std.testing.expect(service.restart_host != null);
                 try std.testing.expectEqual(count + 1, service.on_did_change_enabled_descriptions.listenerCount());
+                try std.testing.expect(services.get(id).?.value.instance == &launch.runtime.?.extension_api);
                 try std.testing.expect(launch.runtime.?.pending_start == null);
                 try std.testing.expect(launch.host == null);
             }
             try std.testing.expectEqual(count, service.on_did_change_enabled_descriptions.listenerCount());
             try std.testing.expect(service.restart_host == null);
+            try std.testing.expect(!services.has(id));
         }
 
         test "Host integration: window disposal cancels pending catalog startup" {
