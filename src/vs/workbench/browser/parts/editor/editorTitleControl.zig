@@ -59,6 +59,8 @@ pub const EditorTitleControl = struct {
     menu: ?*menus.Menu = null,
     text: ?struct { model: *TextModel, listener: usize, custom_id: ?[]const u8 } = null,
     webview_id: ?[]const u8 = null,
+    pane_id: ?[]const u8 = null,
+    resource_scheme: ?[]const u8 = null,
     widget: ?*DiffWidget = null,
     multi_view: ?MultiDiffView = null,
     widget_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
@@ -94,6 +96,8 @@ pub const EditorTitleControl = struct {
         if (self.text) |text| text.model.removeDidChangeLanguageListener(text.listener);
         self.text = null;
         self.webview_id = null;
+        self.pane_id = null;
+        self.resource_scheme = null;
         if (self.widget_listener) |listener| listener.dispose();
         self.widget_listener = null;
         if (self.focused_side_listener) |listener| listener.dispose();
@@ -120,9 +124,13 @@ pub const EditorTitleControl = struct {
         try self.refresh();
     }
 
-    pub fn setActiveDiff(self: *EditorTitleControl, widget: ?*DiffWidget) !void {
-        if (self.menu == null or (self.widget == widget and self.multi_view == null and self.text == null and self.webview_id == null)) return;
+    pub fn setActiveEditor(self: *EditorTitleControl, widget: ?*DiffWidget, pane_id: ?[]const u8, resource: ?[]const u8) !void {
+        if (self.menu == null) return;
         self.detachWidget();
+        self.pane_id = pane_id;
+        if (resource) |uri| {
+            if (std.Uri.parse(uri)) |parsed| self.resource_scheme = parsed.scheme else |_| {}
+        }
         if (widget) |value| {
             self.widget = value;
             errdefer self.detachWidget();
@@ -170,6 +178,7 @@ pub const EditorTitleControl = struct {
         }
         if (std.mem.eql(u8, key, "activeWebviewPanelId")) return .{ .string = self.webview_id orelse "" };
         if (std.mem.eql(u8, key, "activeCustomEditorId")) return .{ .string = if (self.text) |text| text.custom_id orelse "" else "" };
+        if (std.mem.eql(u8, key, "resourceScheme")) return .{ .string = self.resource_scheme orelse if (self.text != null) "file" else "" };
         if (std.mem.eql(u8, key, "resourceLangId")) return .{ .string = if (self.text) |text| text.model.getLanguageId() else "" };
         if (std.mem.eql(u8, key, "editorLangId")) {
             const text = self.text orelse return .undefined_value;
@@ -178,7 +187,7 @@ pub const EditorTitleControl = struct {
         if (std.mem.eql(u8, key, "activeEditor")) {
             if (self.text) |text| return .{ .string = text.custom_id orelse "workbench.editors.files.textFileEditor" };
             if (multi_view) |view| return .{ .string = view.pane_id };
-            return .{ .string = "" };
+            return .{ .string = self.pane_id orelse "" };
         }
         if (std.mem.eql(u8, key, "inMultiDiffEditor")) return .{ .boolean = multi_view != null };
         if (std.mem.eql(u8, key, "multiDiffEditorAllCollapsed")) return .{ .boolean = if (multi_view) |view| view.all_collapsed(view.context) else false };
@@ -237,6 +246,7 @@ pub const EditorTitleControl = struct {
         if (std.mem.eql(u8, icon, "arrow-swap")) return icon_presentation.codicon(codicons.Codicon.arrowSwap, "↔");
         if (std.mem.eql(u8, icon, "diff-editor-toggle-whitespace")) return icon_presentation.codicon(codicons.Codicon.whitespace, "␣");
         if (std.mem.eql(u8, icon, "open-preview")) return icon_presentation.codicon(codicons.Codicon.openPreview, "◫⌕");
+        if (std.mem.eql(u8, icon, "search-refresh")) return icon_presentation.codicon(codicons.Codicon.refresh, "↻");
         if (std.mem.eql(u8, icon, "preview")) return icon_presentation.codicon(codicons.Codicon.preview, "◫");
         if (std.mem.eql(u8, icon, "file-code")) return icon_presentation.codicon(codicons.Codicon.fileCode, "<>");
         if (std.mem.eql(u8, icon, "map")) return icon_presentation.codicon(codicons.Codicon.map, "▤");

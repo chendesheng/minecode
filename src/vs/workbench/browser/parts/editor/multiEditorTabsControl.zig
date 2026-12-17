@@ -1288,10 +1288,6 @@ pub fn redraw(pane: TabStrip, doc: *ui.Document, options: RedrawOptions) !void {
                 .hovered = options.title_hovered,
             };
         }
-        if (tab.text_editor_header != null) break :blk .{
-            .glyphs = resolvedIconText(options.palette, icon_presentation.codicon(codicons.Codicon.refresh, "↻")),
-            .hovered = options.title_hovered,
-        };
         break :blk null;
     } else null;
 

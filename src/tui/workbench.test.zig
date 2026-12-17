@@ -7602,7 +7602,16 @@ test "Workbench: Search Editor runs before the Search sidebar has ever been open
     const input = SearchEditorInput.fromBase(wb.activeTab().?.input).?;
     try input.search_editor.form.setValue(.search, "alpha");
     try wb.commands.execute("rerunSearchEditorSearch");
+    try std.testing.expect(!input.search_editor.reset_cursor);
     try waitForSearch(wb);
+    const title = wb.activePane().?.title_control.primaryActions();
+    try std.testing.expectEqual(1, title.len);
+    try std.testing.expectEqualStrings("rerunSearchEditorSearch", title[0].id());
+    try input.editor.setCursorPosition(.{ .lineNumber = 1, .column = 2 });
+    try title[0].execute(null);
+    try std.testing.expect(!input.search_editor.reset_cursor);
+    try waitForSearch(wb);
+    try std.testing.expectEqual(2, input.editor.modelCursorPosition().column);
     const matches = try input.getMatchRanges(allocator);
     defer allocator.free(matches);
     try std.testing.expectEqual(1, matches.len);

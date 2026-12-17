@@ -86,7 +86,6 @@ pub const TextEditorHeader = struct {
     set_theme: ?*const fn (*anyopaque, ?*const theme_colors_mod.ThemeColors) void = null,
     layout: *const fn (*anyopaque, *ui.Node, usize, usize) anyerror!void,
     element: ?*const fn (*anyopaque) ?*ui.Node = null,
-    trigger_action: ?*const fn (*anyopaque) void = null,
 };
 pub const TerminalControl = struct {
     listener: ui.Listener,
@@ -860,13 +859,6 @@ pub const Tab = struct {
         const header = self.text_editor_header orelse return null;
         const get_element = header.element orelse return null;
         return get_element(header.context);
-    }
-
-    pub fn triggerHeaderAction(self: *Tab) bool {
-        const header = self.text_editor_header orelse return false;
-        const trigger = header.trigger_action orelse return false;
-        trigger(header.context);
-        return true;
     }
 
     /// The pointer shape under a pane-relative cell. The tab resolves the

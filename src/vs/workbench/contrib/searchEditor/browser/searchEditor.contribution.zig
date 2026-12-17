@@ -19,6 +19,13 @@ const ConfigurationService = @import("../../../services/configuration/browser/co
 const search_types = @import("../../../services/search/common/search.zig");
 const Range = @import("../../../../editor/common/core/range.zig").Range;
 const actions = @import("../../../../platform/actions/common/actions.zig");
+const keys = @import("../../../../base/common/keyCodes.zig");
+const Expr = @import("../../../../platform/contextkey/common/contextkey.zig").Expr;
+const search_editor_id = "workbench.editor.searchEditor";
+const active_search_editor = Expr{ .Equals = .{ .key = "activeEditor", .value = .{ .string = search_editor_id } } };
+// The terminal dispatches shortcuts in window scope. Restrict the editor
+// binding to focus in the Search Editor, including its query controls.
+const in_search_editor = Expr{ .And = @constCast(&[_]*const Expr{ &active_search_editor, &.{ .Defined = "editorFocus" } }) };
 const ServicesAccessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 
 const EditorOpening = @import("../../../services/editor/browser/editorService.zig").EditorOpening;
@@ -28,7 +35,7 @@ const IconRegistry = @import("../../../../platform/theme/common/iconRegistry.zig
 
 pub fn registerPane(opening: *EditorOpening, panes: *pane_registry.Registry, icons: *IconRegistry) !void {
     _ = try icons.registerIcon(SearchEditorInput.icon_id, .{ .theme_icon = @import("../../../../base/common/codicons.zig").Codicon.search }, "Icon of the search editor label.");
-    try panes.registerEditorPane(.{ .id = "workbench.editor.searchEditor", .input_type_id = SearchEditorInput.ID, .context = opening, .create = createPane });
+    try panes.registerEditorPane(.{ .id = search_editor_id, .input_type_id = SearchEditorInput.ID, .context = opening, .create = createPane });
 }
 
 fn createPane(context: *anyopaque, base: *EditorInput, _: pane_registry.PanePlacement) !*Tab {
@@ -56,7 +63,6 @@ fn createPane(context: *anyopaque, base: *EditorInput, _: pane_registry.PanePlac
             .set_theme = Header.setTheme,
             .layout = Header.layout,
             .element = Header.element,
-            .trigger_action = Header.triggerAction,
         },
     };
     return tab;
@@ -92,9 +98,6 @@ const Header = struct {
     }
     fn element(ctx: *anyopaque) ?*ui.Node {
         return input(ctx).search_editor.form.element;
-    }
-    fn triggerAction(ctx: *anyopaque) void {
-        input(ctx).search_editor.triggerSearch(0, true);
     }
     fn configure(ctx: *anyopaque, service: *ConfigurationService) void {
         input(ctx).search_editor.configure(service);
@@ -150,7 +153,21 @@ pub const SearchEditorFactory = struct {
     pub fn actionDescriptors(self: *SearchEditorFactory) [2]actions.Action2 {
         return .{
             .{ .command = .{ .id = "search.action.openNewEditor", .title = "Open New Search Editor", .category = "Search" }, .f1 = true, .context = self, .run_fn = openNewSearchEditor },
-            .{ .command = .{ .id = "rerunSearchEditorSearch", .title = "Search Again", .category = "Search Editor" }, .f1 = true, .context = self, .run_fn = rerunSearchEditor },
+            .{
+                .command = .{ .id = "rerunSearchEditorSearch", .title = "Search Again", .category = "Search Editor", .icon = "search-refresh" },
+                .menus = &.{
+                    .{ .id = actions.menu_ids.EditorTitle, .group = "navigation", .when = &active_search_editor },
+                    .{ .id = actions.menu_ids.CommandPalette, .when = &active_search_editor },
+                },
+                .keybindings = &.{.{
+                    .id = "rerunSearchEditorSearch",
+                    .weight = @backingInt(@import("../../../../platform/keybinding/common/keybindingsRegistry.zig").KeybindingWeight.EditorContrib),
+                    .when = &in_search_editor,
+                    .bindings = .{ .primary = keys.KeyMod.CtrlCmd | keys.KeyMod.Shift | @backingInt(keys.KeyCode.KeyR) },
+                }},
+                .context = self,
+                .run_fn = rerunSearchEditor,
+            },
         };
     }
 
@@ -159,11 +176,10 @@ pub const SearchEditorFactory = struct {
         try self.openResults(.{}, .{ .text = "", .match_ranges = &.{} });
     }
 
-    fn rerunSearchEditor(context: *anyopaque, _: ServicesAccessor) !void {
-        const self: *SearchEditorFactory = @ptrCast(@alignCast(context));
-        const pane = self.part.activeView() orelse return;
-        const tab = pane.activeTab() orelse return;
-        if (SearchEditorInput.fromBase(tab.input)) |input| input.search_editor.triggerSearch(0, true);
+    fn rerunSearchEditor(_: *anyopaque, accessor: ServicesAccessor) !void {
+        const editors = try accessor.get(@import("../../../services/editor/common/editorService.zig").editor_service_id);
+        const input = SearchEditorInput.fromBase(editors.activeEditor() orelse return) orelse return;
+        input.search_editor.triggerSearch(0, false);
     }
 
     pub fn openResults(self: *SearchEditorFactory, config: search_editor.Config, snapshot: search_editor_serialization.Snapshot) !void {

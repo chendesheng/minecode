@@ -179,7 +179,7 @@ pub fn EditorGroupView(comptime View: type) type {
                 }
             }
             if (comptime @hasField(@typeInfo(View).pointer.child, "diff")) {
-                try self.title_control.setActiveDiff(if (tab.diff) |diff| diff.widget else null);
+                try self.title_control.setActiveEditor(if (tab.diff) |diff| diff.widget else null, tab.pane_id, tab.input.resource);
             }
         }
 
