@@ -496,9 +496,10 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
                         .button = .left,
                         .mods = .{ .shift = shift },
                     };
-                    try TestWindow.dispatchWindowPointer(w, event);
-                    event.kind = .up;
-                    try TestWindow.dispatchWindowPointer(w, event);
+                    var release = event;
+                    release.kind = .up;
+                    _ = try w.window_events.dispatchPointerInput(w.ui_window, &event);
+                    _ = try w.window_events.dispatchPointerInput(w.ui_window, &release);
                     try std.testing.expectEqual(pane, w.activePane().?);
                 }
             }.run;
