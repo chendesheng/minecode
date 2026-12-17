@@ -35,6 +35,7 @@ pub const AccessibleView = struct {
     container: ?*ui.Node = null,
     caption: ?*ui.Node = null,
     editor_container: ?*ui.Node = null,
+    editor_paint: ?ui.Window.BeforePaintRegistration = null,
 
     fn create(allocator: std.mem.Allocator, io: std.Io, factory: views.EditorViewFactory, provider: api.AccessibleContentProvider, content: []const u8, theme: ?*const theme_mod.ThemeColors, window: ?*@import("../../../../base/common/windowDispatch.zig").Queue) !AccessibleView {
         const path = try std.fmt.allocPrint(allocator, "accessible-view-{s}", .{api.providerIdString(provider.id)});
@@ -66,6 +67,7 @@ pub const AccessibleView = struct {
     }
 
     fn deinit(self: *AccessibleView) void {
+        if (self.editor_paint) |registration| self.container.?.ownerDocument().defaultView().?.removeBeforePaint(registration);
         self.view.deinit();
         if (self.layer) |node| {
             node.remove();
@@ -147,7 +149,7 @@ pub const AccessibleView = struct {
         self.editor_container = editor;
     }
 
-    fn render(self: *AccessibleView, parent: *ui.Node, theme: ?*const theme_mod.ThemeColors) !void {
+    fn layout(self: *AccessibleView, parent: *ui.Node, theme: ?*const theme_mod.ThemeColors) !void {
         if (parent.ownerDocument().cols < 3 or parent.ownerDocument().rows < 4) return;
         const width = @min(@as(usize, 80), parent.ownerDocument().cols - 2);
         const height = @min(@as(usize, 20), parent.ownerDocument().rows - 3);
@@ -155,7 +157,6 @@ pub const AccessibleView = struct {
         const y: usize = 1;
         self.bounds = ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height));
         if (self.editor.screen_width != width or self.editor.screen_height != height - 1) self.editor.setViewport(width, height - 1);
-        const fg = if (theme) |colors| colors.color("editorWidget.foreground", .{ 204, 204, 204 }) else ui.Color{ .r = 204, .g = 204, .b = 204 };
         const bg = if (theme) |colors| colors.color("editorWidget.background", .{ 37, 37, 38 }) else ui.Color{ .r = 37, .g = 37, .b = 38 };
         const container = self.container.?;
         try container.setStyle(.{
@@ -167,12 +168,16 @@ pub const AccessibleView = struct {
             .background = bg,
             .overflow = .hidden,
         });
-        const caption = self.caption.?;
-        caption.clearChildren();
-        try self.buildCaptionDom(caption, width, fg);
+        try self.updateToolbar(theme);
         try self.view.mountInto(self.editor_container.?, x, y + 1, 0);
-        try self.view.paint();
-        try parent.ownerDocument().defaultView().?.ensureLayout();
+    }
+
+    fn updateToolbar(self: *AccessibleView, theme: ?*const theme_mod.ThemeColors) !void {
+        const caption = self.caption orelse return;
+        if (self.bounds.w.snap() == 0) return;
+        const fg = if (theme) |colors| colors.color("editorWidget.foreground", .{ 204, 204, 204 }) else ui.Color{ .r = 204, .g = 204, .b = 204 };
+        caption.clearChildren();
+        try self.buildCaptionDom(caption, self.bounds.w.snap(), fg);
     }
 
     /// Builds the upstream caption row: the title, the close button and the
@@ -287,22 +292,33 @@ pub const AccessibleViewService = struct {
     fn renderContext(context: *anyopaque, parent: *ui.Node) !void {
         const self: *AccessibleViewService = @ptrCast(@alignCast(context));
         const view = if (self.current) |*value| value else return;
-        // ContextView renders immediately on show, before the next key.
-        if (view.container == null) {
-            try view.mount(parent);
-            const container = view.container.?;
-            try view.layer.?.addEventListener(.{
-                .context = self,
-                .mouse_down = onMouse,
-                .mouse_move = onMouse,
-                .mouse_up = onMouse,
-            });
-            try container.addEventListener(.{ .context = self, .key_down = onKeyDown });
-            container.setFocusable(true);
-            try container.setTabIndex(-1);
-            _ = container.focus();
-        }
-        try view.render(parent, self.theme);
+        try view.mount(parent);
+        const container = view.container.?;
+        try view.layer.?.addEventListener(.{
+            .context = self,
+            .mouse_down = onMouse,
+            .mouse_move = onMouse,
+            .mouse_up = onMouse,
+        });
+        try container.addEventListener(.{ .context = self, .key_down = onKeyDown });
+        container.setFocusable(true);
+        try container.setTabIndex(-1);
+        _ = container.focus();
+        try view.layout(parent, self.theme);
+        // Only the embedded editor participates in subsequent frame flushes.
+        // The caption follows layout, theme, actions and provider changes.
+        const win = parent.ownerDocument().defaultView() orelse return;
+        view.editor_paint = try win.addBeforePaint(.{ .context = view.view, .run = paintEditor, .order = 86 });
+    }
+
+    fn paintEditor(context: *anyopaque) !void {
+        const view: *views.IEditorView = @ptrCast(@alignCast(context));
+        if (view.isMounted()) try view.paint();
+    }
+
+    fn layoutContext(context: *anyopaque, parent: *ui.Node) !void {
+        const self: *AccessibleViewService = @ptrCast(@alignCast(context));
+        if (self.current) |*view| try view.layout(parent, self.theme);
     }
 
     fn onHide(context: *anyopaque) void {
@@ -355,7 +371,7 @@ pub const AccessibleViewService = struct {
         self.host.visibility_changed(self.host.context);
         const service = (try accessor.get(context_view.context_view_service_id)).*;
         self.context_view_service = service;
-        try service.showContextView(.{ .context = self, .render = renderContext, .on_hide = onHide });
+        try service.showContextView(.{ .context = self, .render = renderContext, .layout = layoutContext, .on_hide = onHide });
         self.host.request_frame(self.host.context);
     }
 
@@ -408,6 +424,7 @@ pub const AccessibleViewService = struct {
         if (view.focused_action) |index| if (view.actionAt(index)) |action| {
             if (!action.enabled) view.focusContent();
         };
+        try view.updateToolbar(self.theme);
         self.updateContextKeys();
         self.host.request_frame(self.host.context);
     }
@@ -446,7 +463,10 @@ pub const AccessibleViewService = struct {
     }
     pub fn setThemeColors(self: *AccessibleViewService, theme: ?*const theme_mod.ThemeColors) void {
         self.theme = theme;
-        if (self.current) |*view| view.view.setThemeColors(if (theme) |value| value.interface() else null);
+        if (self.current) |*view| {
+            view.view.setThemeColors(if (theme) |value| value.interface() else null);
+            if (view.layer) |layer| if (layer.parent) |parent| view.layout(parent, theme) catch {};
+        }
     }
     fn onKeyDown(context: ?*anyopaque, event: *ui.KeyEvent) void {
         const self: *AccessibleViewService = @ptrCast(@alignCast(context.?));
@@ -470,6 +490,7 @@ pub const AccessibleViewService = struct {
         }
         if (view.actionCount() > 0 and (event.key == .tab or event.key == .backtab)) {
             view.moveActionFocus(event.key == .backtab or event.mods.shift);
+            try view.updateToolbar(self.theme);
             self.host.request_frame(self.host.context);
             return true;
         }
@@ -532,7 +553,10 @@ pub const AccessibleViewService = struct {
             };
             return true;
         }
-        if (event.kind == .down) view.focusContent();
+        if (event.kind == .down and view.focused_action != null) {
+            view.focusContent();
+            try view.updateToolbar(self.theme);
+        }
         pointer.* = try view.view.pointerAt(x, y - 1);
         var local = event.*;
         local.x = x;
