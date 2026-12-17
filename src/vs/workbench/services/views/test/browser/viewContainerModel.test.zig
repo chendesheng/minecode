@@ -30,6 +30,22 @@ test "ViewContainerModel: visibility and active view" {
     try std.testing.expectEqualStrings("outline", visible[0].id);
 }
 
+test "ViewContainerModel: a public id resolves the active descriptor after a move" {
+    var first = ViewContainerModel.init(std.testing.allocator, .{ .id = "first", .title = "First", .icon = "" });
+    defer first.deinit();
+    var second = ViewContainerModel.init(std.testing.allocator, .{ .id = "second", .title = "Second", .icon = "" });
+    defer second.deinit();
+    try first.addView(.{ .id = "graph", .view_id = "workbench.scm.history", .name = "Graph" });
+    try second.addView(.{ .id = "graph", .view_id = "workbench.scm.history", .name = "Graph", .in_container = false });
+    try std.testing.expectEqualStrings("workbench.scm.history", first.viewId("graph"));
+    try std.testing.expect(second.activeViewDescriptor("workbench.scm.history") == null);
+    try std.testing.expect(first.moveTo("graph", &second));
+    try std.testing.expect(first.activeViewDescriptor("workbench.scm.history") == null);
+    try std.testing.expectEqualStrings("graph", second.activeViewDescriptor("workbench.scm.history").?.id);
+    second.setAvailable("graph", false);
+    try std.testing.expect(!second.contains("workbench.scm.history"));
+}
+
 test "ViewContainerModel: active descriptors change independently of visibility" {
     var model = ViewContainerModel.init(std.testing.allocator, .{ .id = "test", .title = "Test", .icon = "" });
     defer model.deinit();

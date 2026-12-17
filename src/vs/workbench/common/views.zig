@@ -77,6 +77,8 @@ pub const ContainerRegistration = struct {
 /// terminal settings/state. Native providers can also set availability directly.
 pub const ViewDescriptor = struct {
     id: []const u8,
+    /// Public ID when the stored terminal layout uses a legacy alias.
+    view_id: ?[]const u8 = null,
     name: []const u8,
     visible: bool = true,
     available: bool = true,

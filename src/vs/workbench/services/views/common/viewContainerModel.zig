@@ -261,11 +261,25 @@ pub const ViewContainerModel = struct {
         }
     }
 
-    pub fn contains(self: *const ViewContainerModel, id: []const u8) bool {
+    pub fn viewId(self: *const ViewContainerModel, layout_id: []const u8) []const u8 {
         for (self.views.items) |view| {
-            if (std.mem.eql(u8, view.id, id)) return view.in_container and view.available;
+            if (std.mem.eql(u8, view.id, layout_id)) return view.view_id orelse view.id;
         }
-        return false;
+        return layout_id;
+    }
+
+    /// Only an active descriptor can be opened through IViewsService.
+    pub fn activeViewDescriptor(self: *const ViewContainerModel, id: []const u8) ?ViewDescriptor {
+        for (self.views.items) |view| {
+            if (!view.in_container or !view.available) continue;
+            if (std.mem.eql(u8, view.id, id)) return view;
+            if (view.view_id) |public_id| if (std.mem.eql(u8, public_id, id)) return view;
+        }
+        return null;
+    }
+
+    pub fn contains(self: *const ViewContainerModel, id: []const u8) bool {
+        return self.activeViewDescriptor(id) != null;
     }
 
     pub fn setAvailable(self: *ViewContainerModel, id: []const u8, available: bool) void {

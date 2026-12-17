@@ -482,7 +482,6 @@ pub const SCMContribution = struct {
         const IContext = @import("../../../../platform/contextkey/common/contextkey.zig").IContext;
         return .{
             .id = "changes",
-            .view_id = scm_view.SCMViewPane.ID,
             .title = "Changes",
             .context = self,
             .mount = struct {
@@ -533,7 +532,6 @@ pub const SCMContribution = struct {
         const IContext = @import("../../../../platform/contextkey/common/contextkey.zig").IContext;
         return .{
             .id = "graph",
-            .view_id = scm_history.SCMHistoryViewPane.ID,
             .title = "Graph",
             .context = self,
             .mount = struct {
@@ -629,8 +627,8 @@ pub fn registerViews(registry: *@import("../../../common/views.zig").ViewsRegist
     // Repository-list view remains unported; native provider availability
     // replaces the upstream SCM context-key when expressions.
     try registry.registerViews(&.{
-        .{ .id = "changes", .name = "Changes", .order = 1, .weight = 40, .available = false },
-        .{ .id = "graph", .name = "Graph", .order = 2, .weight = 40, .available = false },
+        .{ .id = "changes", .view_id = scm_view.SCMViewPane.ID, .name = "Changes", .order = 1, .weight = 40, .available = false },
+        .{ .id = "graph", .view_id = scm_history.SCMHistoryViewPane.ID, .name = "Graph", .order = 2, .weight = 40, .available = false },
     }, "scm");
 }
 

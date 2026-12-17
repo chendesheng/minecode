@@ -26,9 +26,6 @@ const SignalSubscription = @import("../../../../base/common/event.zig").SignalSu
 
 pub const Pane = struct {
     id: []const u8,
-    // Retain layout aliases for persisted pane state. Service events
-    // identify the view by its registered ID, even after it moves.
-    view_id: ?[]const u8 = null,
     title: []const u8,
     context: *anyopaque,
     mount: ?*const fn (*anyopaque, *ui.Node) anyerror!void = null,
@@ -481,7 +478,7 @@ pub const ViewPaneContainer = struct {
 
     fn bodyVisibilityChanged(self: *ViewPaneContainer, pane: Pane, visible: bool) void {
         if (pane.set_body_visible) |callback| callback(pane.context, visible);
-        self.on_did_change_view_visibility.fire(.{ .id = pane.view_id orelse pane.id, .visible = visible }) catch {};
+        self.on_did_change_view_visibility.fire(.{ .id = self.model.viewId(pane.id), .visible = visible }) catch {};
     }
 
     pub fn isBodyVisible(self: *const ViewPaneContainer, id: []const u8) bool {
@@ -515,7 +512,7 @@ pub const ViewPaneContainer = struct {
 
     fn bodyFocusChanged(self: *ViewPaneContainer, pane: Pane, focused: bool) void {
         if (pane.set_focused) |callback| callback(pane.context, focused);
-        self.on_did_change_view_focus.fire(.{ .id = pane.view_id orelse pane.id, .focused = focused }) catch {};
+        self.on_did_change_view_focus.fire(.{ .id = self.model.viewId(pane.id), .focused = focused }) catch {};
     }
 
     fn updateFocusedBody(self: *ViewPaneContainer) void {
