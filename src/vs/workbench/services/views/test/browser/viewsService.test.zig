@@ -30,6 +30,56 @@ pub fn Tests(comptime Window: type, comptime factory: @import("../../../../brows
             try std.testing.expectEqual(view, (try service.openView(Extensions, false)).?);
         }
 
+        test "ViewsService: SCM Escape restores an editor hidden by the panel" {
+            const window = try TestWindow(Window, factory).init(std.testing.allocator, std.testing.io, &.{}, 100, 30);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.commands.execute("workbench.view.scm");
+            for ([_]bool{ false, true }) |history| {
+                try wb.layout_api.setPartHidden(true, .editor);
+                try std.testing.expect(wb.layout_api.isPanelMaximized());
+                var escape = ui.KeyEvent{ .key = .escape };
+                const handled = if (history) try wb.scm.history.?.handleKey(&escape) else try wb.scm.changes.?.handleKey(&escape);
+                try std.testing.expect(handled);
+                try std.testing.expect(wb.layout_api.isVisible(.editor));
+                try std.testing.expect(wb.layout_api.hasFocus(.editor));
+            }
+        }
+
+        test "ViewsService: SCM owns both list registrations before provider activation" {
+            const window = try TestWindow(Window, factory).init(std.testing.allocator, std.testing.io, &.{}, 100, 30);
+            defer window.deinit();
+            const wb = window.workbench;
+            const Changes = @import("../../../../contrib/scm/browser/scmViewPane.zig").SCMViewPane;
+            const model = wb.view_descriptor_service.getViewContainerByViewId(Changes.ID).?;
+            try std.testing.expect(wb.views_api.getViewWithId(Changes) == null);
+            try std.testing.expect(wb.scm.history == null);
+            const before = wb.lists.lists.items.len;
+            for (0..2) |iteration| {
+                const view = (try wb.views_api.openView(Changes, true)) orelse return error.TestExpectedView;
+                try std.testing.expectEqual(wb.scm.changes.?, view);
+                try std.testing.expectEqual(model, wb.scm.container.?.model);
+                try std.testing.expectEqual(view, (try wb.views_api.openView(Changes, false)).?);
+                if (iteration == 0) {
+                    wb.scm.history.?.setViewMode(.tree);
+                    try std.testing.expectEqualStrings("tree", wb.core.storage_api.get("scm.graphView.viewMode", .workspace, null).?);
+                } else {
+                    try std.testing.expectEqual(.tree, wb.scm.history.?.viewMode());
+                }
+                try std.testing.expectEqual(before + 2, wb.lists.lists.items.len);
+                try std.testing.expect(wb.sidebar_part.getViewPaneContainer("scm") == wb.scm.container.?);
+                try std.testing.expect(wb.scm.history.?.ui_window == wb.ui_window);
+                try std.testing.expect(wb.scm.history.?.hover_before_paint == null);
+                try std.testing.expect(wb.scm.history.?.delayed_hover.deadline.at == null);
+                try std.testing.expect(wb.scm.sidebar_menus == &wb.sidebar_menus);
+                try std.testing.expect(wb.scm.changes.?.input_box.copy_support == &wb.copy_support);
+                try std.testing.expectError(error.ProviderAlreadyExists, wb.scm.mount());
+                wb.scm.unmountViews();
+                try std.testing.expectEqual(before, wb.lists.lists.items.len);
+                try std.testing.expect(wb.sidebar_part.getViewPaneContainer("scm") == null);
+            }
+        }
+
         test "ViewsService: contributions reuse the descriptor model across mounts" {
             const window = try TestWindow(Window, factory).init(std.testing.allocator, std.testing.io, &.{}, 100, 24);
             defer window.deinit();

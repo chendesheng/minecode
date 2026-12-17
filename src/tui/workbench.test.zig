@@ -14082,49 +14082,6 @@ test "Workbench: unopened virtual diff operands resolve together and detach on r
     try std.testing.expect(diff.widget.modified_editor.isReadOnly());
 }
 
-test "Workbench: SCM Escape restores an editor hidden by the panel" {
-    const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 100, 30);
-    defer window.deinit();
-    const wb = window.workbench;
-    try wb.scm.mount();
-    for ([_]bool{ false, true }) |history| {
-        try wb.layout_api.setPartHidden(true, .editor);
-        try std.testing.expect(wb.layout_api.isPanelMaximized());
-        var escape = ui.KeyEvent{ .key = .escape };
-        const handled = if (history) try wb.scm.history.?.handleKey(&escape) else try wb.scm.changes.?.handleKey(&escape);
-        try std.testing.expect(handled);
-        try std.testing.expect(wb.layout_api.isVisible(.editor));
-        try std.testing.expect(wb.layout_api.hasFocus(.editor));
-    }
-}
-
-test "Workbench: SCM owns both list registrations before provider activation" {
-    const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 100, 30);
-    defer window.deinit();
-    const wb = window.workbench;
-    const before = wb.lists.lists.items.len;
-    for (0..2) |iteration| {
-        try wb.scm.mount();
-        if (iteration == 0) {
-            wb.scm.history.?.setViewMode(.tree);
-            try std.testing.expectEqualStrings("tree", wb.core.storage_api.get("scm.graphView.viewMode", .workspace, null).?);
-        } else {
-            try std.testing.expectEqual(.tree, wb.scm.history.?.viewMode());
-        }
-        try std.testing.expectEqual(before + 2, wb.lists.lists.items.len);
-        try std.testing.expect(wb.sidebar_part.getViewPaneContainer("scm") == wb.scm.container.?);
-        try std.testing.expect(wb.scm.history.?.ui_window == wb.ui_window);
-        try std.testing.expect(wb.scm.history.?.hover_before_paint == null);
-        try std.testing.expect(wb.scm.history.?.delayed_hover.deadline.at == null);
-        try std.testing.expect(wb.scm.sidebar_menus == &wb.sidebar_menus);
-        try std.testing.expect(wb.scm.changes.?.input_box.copy_support == &wb.copy_support);
-        try std.testing.expectError(error.ProviderAlreadyExists, wb.scm.mount());
-        wb.scm.unmountViews();
-        try std.testing.expectEqual(before, wb.lists.lists.items.len);
-        try std.testing.expect(wb.sidebar_part.getViewPaneContainer("scm") == null);
-    }
-}
-
 fn expectGlyphHoverVisible(workbench: *Workbench, widget: *@import("../vs/editor/contrib/hover/browser/glyphHoverWidget.zig").GlyphHoverWidget) !void {
     const timeout = time_compat.milliTimestamp(std.testing.io) + 5000;
     while (widget.timer.pending) |pending| {
