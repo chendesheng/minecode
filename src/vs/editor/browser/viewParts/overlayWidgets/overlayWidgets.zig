@@ -33,6 +33,7 @@ pub const ViewOverlayWidgets = struct {
     allocator: Allocator,
     widgets: std.ArrayList(IOverlayWidget),
     entries: std.ArrayList(WidgetRect),
+    tree: ?*ui.BoxTree = null,
     view_layout: ?@import("../../../common/viewModel.zig").IViewLayout = null,
 
     pub fn init(allocator: Allocator) ViewOverlayWidgets {
@@ -57,13 +58,15 @@ pub const ViewOverlayWidgets = struct {
     pub fn remove(self: *ViewOverlayWidgets, id: []const u8) bool {
         for (self.widgets.items, 0..) |widget, index| {
             if (std.mem.eql(u8, widget.get_id(widget.context), id)) {
-                if (widget.on_before_node_removed) |callback| callback(widget.context, true);
-                // Removal is applied to the document on the next render. Do
-                // not reuse an old subtree if this address is registered again.
-                for (self.entries.items) |*entry| {
-                    if (entry.widget_context == widget.context) entry.widget_context = null;
-                }
                 _ = self.widgets.orderedRemove(index);
+                if (widget.on_before_node_removed) |callback| callback(widget.context, true);
+                for (self.entries.items, 0..) |entry, entry_index| {
+                    if (entry.widget_context != widget.context) continue;
+                    _ = self.entries.orderedRemove(entry_index);
+                    if (self.tree) |tree| tree.removeSubtree(entry.node);
+                    entry.node.remove();
+                    break;
+                }
                 self.updateMaxMinWidth();
                 return true;
             }
@@ -75,7 +78,10 @@ pub const ViewOverlayWidgets = struct {
         for (self.widgets.items) |widget| {
             if (widget.on_before_node_removed) |callback| callback(widget.context, leaving_document);
         }
-        if (leaving_document) self.entries.clearRetainingCapacity();
+        if (leaving_document) {
+            self.entries.clearRetainingCapacity();
+            self.tree = null;
+        }
     }
 
     fn updateMaxMinWidth(self: *const ViewOverlayWidgets) void {
@@ -105,7 +111,7 @@ pub const ViewOverlayWidgets = struct {
     }
 
     pub fn renderRetained(self: *ViewOverlayWidgets, doc: *ui.Document, root: *ui.Node, cols: usize, editor_height: usize, host: ?*editorBrowser.RetainedViewPartHost) !void {
-        return self.renderRetainedWithOverflow(doc, root, null, false, cols, editor_height, host);
+        return self.renderRetainedWithOverflow(doc, root, null, false, cols, editor_height, if (host) |current| current.tree else null, host);
     }
 
     pub fn renderRetainedWithOverflow(
@@ -116,8 +122,10 @@ pub const ViewOverlayWidgets = struct {
         allow_overflow: bool,
         cols: usize,
         editor_height: usize,
+        tree: ?*ui.BoxTree,
         host: ?*editorBrowser.RetainedViewPartHost,
     ) !void {
+        self.tree = tree;
         var old = self.entries;
         self.entries = .empty;
         defer old.deinit(self.allocator);
@@ -397,6 +405,8 @@ test "overlay widgets places a top-right widget and records its rect" {
     try testing.expectEqual(rect.node, part.entries.items[0].node);
     try testing.expectEqual(child, widget.node);
     try testing.expect(part.remove("fake"));
+    try testing.expectEqual(0, part.entries.items.len);
+    try testing.expect(root.firstChild() == null);
     try testing.expectEqual(@as(usize, 0), part.widgets.items.len);
 }
 

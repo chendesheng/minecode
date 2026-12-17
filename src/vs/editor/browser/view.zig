@@ -271,6 +271,7 @@ pub const View = struct {
             options.allow_overflow,
             options.cols,
             options.text_height,
+            options.tree,
             host,
         );
     }
