@@ -1,11 +1,10 @@
 // Port of the orchestration subset of `src/vs/editor/browser/view.ts`.
 //
-// Terminal adaptation: there is no DOM, edit context, pointer handler,
-// animation-frame scheduler or GPU context. The terminal `View` owns the
-// ported view parts/overlays, broadcasts view events across them, and drives
-// the text render pipeline (`prepareRender` -> `viewLines.renderText` ->
-// part render). The TUI compositor paints the parts' structured data; this
-// class provides the upstream-shaped container and event fan-out.
+// The terminal delivers a scheduled render when the window prepares the
+// mounted editor. A single pending request stands in for the browser's
+// animation-frame handle. View events coalesce through prepareRenderText.
+// Later events schedule the next frame. TerminalViewHost supplies viewport
+// data and the standalone editor paints the resulting parts into the UI DOM.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -69,13 +68,7 @@ pub const View = struct {
     content_overlays: std.array_list.Managed(*DynamicViewOverlay),
     is_focused: bool = false,
     handler: ViewEventHandler = .{},
-    should_render: bool = true,
-    /// Upstream `_scheduleRender` clears its animation-frame token as soon as
-    /// `prepareRenderText` returns. An event raised by the render stages after
-    /// that point must therefore schedule another frame instead of being
-    /// cleared by the current frame's `onDidRender`.
-    event_epoch: u64 = 0,
-    render_epoch: u64 = 0,
+    render_scheduled: bool = true,
 
     pub fn init(self: *View, allocator: Allocator, context: *ViewContext) void {
         self.* = .{
@@ -366,19 +359,16 @@ pub const View = struct {
         self.handler.handleEvents(events);
     }
 
-    /// Port of upstream `ViewEventHandler.shouldRender`.
     pub fn shouldRender(self: *const View) bool {
-        return self.should_render;
+        return self.render_scheduled;
     }
 
-    pub fn forceRender(self: *View) void {
-        self.should_render = true;
-        self.event_epoch +%= 1;
+    pub fn scheduleRender(self: *View) void {
+        self.render_scheduled = true;
     }
 
-    /// Called by the host after a frame has been presented.
-    pub fn onDidRender(self: *View) void {
-        self.should_render = self.event_epoch != self.render_epoch;
+    pub fn finishPreparingText(self: *View) void {
+        self.render_scheduled = false;
     }
 
     /// Upstream coordinated-rendering stage 1: notify every dirty part before
@@ -391,12 +381,13 @@ pub const View = struct {
         }
         // This is where upstream's scheduled-render token is released; later
         // events in the same frame see no pending frame and request another.
-        self.render_epoch = self.event_epoch;
+        self.finishPreparingText();
     }
 
     /// Upstream coordinated-rendering stage 2: render the text lines and
     /// collect the parts that need a paint pass afterwards.
     pub fn renderTextLines(self: *View, viewport: *const ViewportData, sb: ?*StringBuilder) !void {
+        errdefer self.scheduleRender();
         if (self.view_lines.shouldRender()) {
             try self.view_lines.renderText(viewport, sb);
             self.view_lines.onDidRender();
@@ -465,8 +456,7 @@ pub const View = struct {
 
     fn markDirty(context: *anyopaque) *View {
         const view: *View = @ptrCast(@alignCast(context));
-        view.should_render = true;
-        view.event_epoch +%= 1;
+        view.scheduleRender();
         return view;
     }
 
@@ -801,7 +791,7 @@ test "view is a view event handler and schedules render on events" {
 
     try testing.expect(fixture.view_model.added_handlers >= 1);
     try testing.expect(view.shouldRender());
-    view.onDidRender();
+    view.prepareRenderText(&fixture.viewport);
     try testing.expect(!view.shouldRender());
 
     view.handleEvents(&[_]ViewEvent{
@@ -831,7 +821,7 @@ test "view keeps an event raised during rendering for the next frame" {
     try view.renderTextLines(&fixture.viewport, &sb);
     // A render stage may emit a view event after upstream has released the
     // current frame's scheduling token (for example a deferred horizontal
-    // reveal changing the scroll position). The current frame's onDidRender
+    // reveal changing the scroll position). The remaining render stages
     // must not discard that request.
     // This is the handler the view-model dispatcher calls. Composition events
     // have no View state to update, but upstream `View.handleEvents` still
@@ -841,7 +831,6 @@ test "view keeps an event raised during rendering for the next frame" {
     });
     view.prepareRender(&fixture.viewport);
     view.renderParts(&fixture.viewport);
-    view.onDidRender();
     try testing.expect(view.shouldRender());
 
     // The next frame consumes the request and clears the token normally.
@@ -849,6 +838,5 @@ test "view keeps an event raised during rendering for the next frame" {
     try view.renderTextLines(&fixture.viewport, &sb);
     view.prepareRender(&fixture.viewport);
     view.renderParts(&fixture.viewport);
-    view.onDidRender();
     try testing.expect(!view.shouldRender());
 }

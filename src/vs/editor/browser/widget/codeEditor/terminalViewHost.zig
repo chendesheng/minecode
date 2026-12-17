@@ -769,7 +769,7 @@ pub const TerminalViewHost = struct {
     }
 
     fn glyphWidgetsChanged(self: *TerminalViewHost) void {
-        self.view.forceRender();
+        self.view.scheduleRender();
         if (self.glyph_margin_dirty) return;
         self.glyph_margin_dirty = true;
         self.editor.emitViewEvent(.{ .ViewDecorationsChanged = .{ .affectsGlyphMargin = true, .affectsLineNumber = false, .affectsMinimap = false, .affectsOverviewRuler = false } });

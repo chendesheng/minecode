@@ -777,7 +777,7 @@ pub const View = struct {
 
     /// Marks the current document stale. The next paint/render flushes it.
     pub fn invalidate(self: *View) void {
-        self.terminal_view_host.viewRef().forceRender();
+        self.terminal_view_host.viewRef().scheduleRender();
     }
 
     pub fn setTopInset(self: *View, rows: usize) void {
@@ -1767,8 +1767,8 @@ pub const View = struct {
     }
 
     /// Port of the upstream `View.render(now, everything)` entry point.
-    /// `now=false` only records that a render is pending; the terminal host
-    /// has no animation-frame scheduler, so the caller flushes on paint.
+    /// A deferred request is consumed at window presentation. Immediate
+    /// requests flush the same pipeline for synchronous geometry queries.
     pub fn render(self: *View, now: bool, everything: bool) !void {
         if (everything or !now) self.invalidate();
         if (!now or !self.needsRender()) return;
@@ -2372,6 +2372,7 @@ pub const View = struct {
     /// editor, render the visible lines, then the retained chrome parts and
     /// their boxes.
     fn flushAccumulatedAndRenderNow(self: *View) !void {
+        errdefer self.invalidate();
         self.render_count += 1;
         // Reserve or release the glyph-margin cell before the frame computes
         // its gutter and wrapping geometry.
@@ -2561,6 +2562,8 @@ pub const View = struct {
 
         if (top <= total) {
             try self.terminal_view_host.renderViewport();
+        } else {
+            self.terminal_view_host.viewRef().finishPreparingText();
         }
         // ViewLines measures content width during renderText, which can
         // reserve or release the horizontal scrollbar row in ViewLayout.
@@ -2763,7 +2766,6 @@ pub const View = struct {
         if (chrome_host.failed) self.needs_full_box_rebuild = true;
         try self.syncBoxes(doc);
         self.publishCursor(doc);
-        self.terminal_view_host.viewRef().onDidRender();
     }
 
     /// Brings the box tree/layout in step with the retained DOM. The view owns
