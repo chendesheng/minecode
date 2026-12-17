@@ -1616,7 +1616,7 @@ pub const TerminalWorkbench = struct {
         }
         try self.activity_bar_part.setVisible(true);
 
-        try @import("../workbench.common.main.zig").registerViewContainers(&self.view_containers_registry, &self.icon_registry);
+        try @import("../workbench.common.main.zig").registerViewContainers(&self.view_containers_registry, self.context_keys.interface(), &self.icon_registry);
         try @import("../workbench.common.main.zig").registerViews(&self.views_registry, .{
             .explorer = &self.explorer,
             .outline = &self.outline_pane,
@@ -3096,13 +3096,10 @@ pub const TerminalWorkbench = struct {
         const active = self.activeTab();
         const terminal_editor = if (active) |tab| tab.terminal_control != null else false;
         const target = Editor.fromInterface(self.code_editor_api.getFocusedCodeEditor() orelse self.code_editor_api.getActiveCodeEditor());
-        const geometry_value = self.geometry();
         handler.updateWindowContext(.{
             .active_editor = target,
             .editor_part_modal = self.part.modal.view != null and self.focus == .editor,
             .editor_focused = self.focus == .editor,
-            .sidebar_visible = geometry_value.sidebarShown(),
-            .active_activity = self.activity_bar_part.active_id orelse "",
             .resource_scheme = if (terminal_editor) "vscode-terminal" else if (target) |editor| editor.model.uri().scheme else "file",
         });
     }
@@ -3349,9 +3346,6 @@ pub const TerminalWorkbench = struct {
     }
 
     fn onActivityBarChanged(self: *TerminalWorkbench) !void {
-        // Registering a view can change the active container without moving
-        // DOM focus. Only an explicit focus request should focus the editor.
-        self.updateContextKeys();
         self.requestFrame();
     }
 

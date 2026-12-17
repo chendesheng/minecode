@@ -37,9 +37,10 @@ pub const result_actions = [_]@import("../../../../platform/actions/common/actio
 };
 
 // "search" is the native activity alias for the upstream VIEWLET_ID.
-pub fn registerViewContainer(registry: *@import("../../../common/views.zig").ViewContainersRegistry) !void {
+pub fn registerViewContainer(registry: *@import("../../../common/views.zig").ViewContainersRegistry, keys: @import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService) !void {
     _ = try registry.register(.{
         .id = "search",
+        .visibility_key = try keys.createKey(@import("../common/constants.zig").SearchContext.search_view_visible, .{ .boolean = false }),
         .title = "Search",
         .icon = terminal_icon.codicon(codicons.Codicon.search, "F"),
         .order = 1,

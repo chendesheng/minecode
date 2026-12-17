@@ -612,9 +612,10 @@ pub const SCMContribution = struct {
 pub const view_actions = scm_history.view_actions ++ scm_view.view_actions;
 
 // "scm" is the native activity alias for the upstream VIEWLET_ID.
-pub fn registerViewContainer(registry: *@import("../../../common/views.zig").ViewContainersRegistry) !void {
+pub fn registerViewContainer(registry: *@import("../../../common/views.zig").ViewContainersRegistry, keys: @import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService) !void {
     _ = try registry.register(.{
         .id = "scm",
+        .visibility_key = try keys.createKey("scmViewletVisible", .{ .boolean = false }),
         .title = "Source Control",
         .storage_id = "workbench.scm.views.state",
         .icon = terminal_icon.codicon(codicons.Codicon.sourceControl, "G"),

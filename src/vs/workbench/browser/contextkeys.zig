@@ -21,8 +21,6 @@ pub const WindowContextState = struct {
     active_editor: ?*Editor,
     editor_part_modal: bool = false,
     editor_focused: bool,
-    sidebar_visible: bool,
-    active_activity: []const u8,
     resource_scheme: []const u8,
 };
 
@@ -61,11 +59,6 @@ const WindowContextKeys = struct {
     parameter_hints_multiple: contextkeys.IContextKey,
     quick_diff_decoration_count: contextkeys.IContextKey,
     dirty_diff_visible: contextkeys.IContextKey,
-    explorer_viewlet_visible: contextkeys.IContextKey,
-    search_viewlet_visible: contextkeys.IContextKey,
-    scm_viewlet_visible: contextkeys.IContextKey,
-    explorer_resource_is_root: contextkeys.IContextKey,
-    explorer_resource_readonly: contextkeys.IContextKey,
     resource_scheme: contextkeys.IContextKey,
     editor_read_only: contextkeys.IContextKey,
     legacy_editor_read_only: contextkeys.IContextKey,
@@ -106,11 +99,6 @@ const WindowContextKeys = struct {
             .editor_text_focus = try service.createKey("editorTextFocus", .{ .boolean = false }),
             .text_input_focus = try service.createKey("textInputFocus", .{ .boolean = false }),
             .editor_tab_moves_focus = try service.createKey("editorTabMovesFocus", .{ .boolean = false }),
-            .explorer_viewlet_visible = try service.createKey("explorerViewletVisible", .{ .boolean = false }),
-            .search_viewlet_visible = try service.createKey("searchViewletVisible", .{ .boolean = false }),
-            .scm_viewlet_visible = try service.createKey("scmViewletVisible", .{ .boolean = false }),
-            .explorer_resource_is_root = try service.createKey("explorerResourceIsRoot", .{ .boolean = false }),
-            .explorer_resource_readonly = try service.createKey("explorerResourceReadonly", .{ .boolean = false }),
             .resource_scheme = try service.createKey("resourceScheme", .{ .string = "file" }),
             .editor_read_only = try service.createKey("editorReadonly", .{ .boolean = false }),
             .legacy_editor_read_only = try service.createKey("editorReadOnly", .{ .boolean = false }),
@@ -264,17 +252,8 @@ pub const WorkbenchContextKeysHandler = struct {
     pub fn updateWindowContext(self: *@This(), state: WindowContextState) void {
         self.bindEditor(state.active_editor) catch {};
         const keys = self.window_keys;
-        const explorer_active = std.mem.eql(u8, state.active_activity, "explorer");
-        const search_active = std.mem.eql(u8, state.active_activity, "search");
-        const scm_active = std.mem.eql(u8, state.active_activity, "scm");
         keys.editor_focus.set(.{ .boolean = state.editor_focused });
         keys.editor_part_modal.set(.{ .boolean = state.editor_part_modal });
-        keys.explorer_viewlet_visible.set(.{ .boolean = state.sidebar_visible and explorer_active });
-        keys.search_viewlet_visible.set(.{ .boolean = state.sidebar_visible and search_active });
-        keys.scm_viewlet_visible.set(.{ .boolean = state.sidebar_visible and scm_active });
-        // Unported Explorer operations keep their required bindings inert.
-        keys.explorer_resource_is_root.set(.{ .boolean = false });
-        keys.explorer_resource_readonly.set(.{ .boolean = false });
         keys.resource_scheme.set(.{ .string = state.resource_scheme });
     }
 

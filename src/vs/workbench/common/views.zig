@@ -35,6 +35,8 @@ pub fn viewContainerLocationToString(location: ViewContainerLocation) []const u8
 /// A registered view container. `location`, `is_default` and
 /// `do_not_register_open_command` are filled in by the registry.
 pub const ViewContainer = struct {
+    /// Terminal viewlet visibility binding, owned by the registering contribution.
+    visibility_key: ?@import("../../platform/contextkey/common/contextkey.zig").IContextKey = null,
     id: []const u8,
     title: []const u8,
     /// Upstream `icon?: ThemeIcon | URI`; the terminal projection carries the
@@ -54,6 +56,8 @@ pub const ViewContainer = struct {
 
 /// Registration input, mirroring `IViewContainerDescriptor`.
 pub const ViewContainerDescriptor = struct {
+    /// Terminal viewlet visibility binding, owned by the registering contribution.
+    visibility_key: ?@import("../../platform/contextkey/common/contextkey.zig").IContextKey = null,
     id: []const u8,
     title: []const u8,
     icon: ?terminal_icon.Icon = null,
@@ -312,6 +316,7 @@ pub const ViewContainersRegistry = struct {
             .title = descriptor.title,
             .icon = descriptor.icon,
             .hide_if_empty = descriptor.hide_if_empty,
+            .visibility_key = descriptor.visibility_key,
             .lazy_mount = descriptor.lazy_mount,
             .fixed_header_as_view = descriptor.fixed_header_as_view,
             .order = descriptor.order,

@@ -131,6 +131,7 @@ pub const PaneCompositeDescriptor = struct {
     };
 
     factory: ?Factory = null,
+    visibility_key: ?contextkey.IContextKey = null,
     id: []const u8,
     name: []const u8,
     order: usize = 0,
@@ -439,6 +440,11 @@ pub const PaneCompositePart = struct {
         self.updatePaneContext();
     }
 
+    fn setCompositeVisible(self: *PaneCompositePart, visible: bool) void {
+        const descriptor = self.getPaneComposite(self.active_id orelse return) orelse return;
+        if (descriptor.visibility_key) |key| key.set(.{ .boolean = visible });
+    }
+
     fn updatePaneContext(self: *PaneCompositePart) void {
         if (self.active_pane_context_key) |key| key.set(.{ .string = if (self.visible) self.active_id orelse "" else "" });
         if (self.pane_focus_context_key) |key| key.set(.{ .boolean = self.visible and self.activeCompositeFocused() });
@@ -565,7 +571,9 @@ pub const PaneCompositePart = struct {
                 if (self.last_active_id) |id| {
                     if (std.mem.eql(u8, id, descriptor.id)) self.last_active_id = descriptor.id;
                 }
+                if (existing.visibility_key) |key| key.reset();
                 existing.* = descriptor;
+                if (self.active_id) |active| if (std.mem.eql(u8, active, descriptor.id)) self.setCompositeVisible(self.visible);
                 _ = index;
                 _ = try self.bar.add(descriptor.id, descriptor.name, descriptor.order, null);
                 try self.on_did_change.fire({});
@@ -594,6 +602,7 @@ pub const PaneCompositePart = struct {
                 entry.value.remove();
                 entry.value.release();
             }
+            if (descriptor.visibility_key) |key| key.reset();
             _ = self.pane_composites.orderedRemove(index);
             _ = self.bar.remove(id);
             if (self.active_id != null and std.mem.eql(u8, self.active_id.?, id)) {
@@ -686,6 +695,7 @@ pub const PaneCompositePart = struct {
                     }
                 }
                 self.visible = true;
+                self.setCompositeVisible(true);
                 self.updatePaneContext();
                 self.updateComposite();
                 if (focus) self.focusActiveComposite();
@@ -701,6 +711,7 @@ pub const PaneCompositePart = struct {
         self.active_id = descriptor.id;
         self.last_active_id = descriptor.id;
         self.visible = true;
+        self.setCompositeVisible(true);
         self.updatePaneContext();
         _ = self.bar.activate(descriptor.id);
         self.updateComposite();
@@ -717,6 +728,7 @@ pub const PaneCompositePart = struct {
         self.setBodyFocused(false);
         if (self.bodies.get(current)) |body| if (body.unmount) |unmount| unmount(body.context);
         if (self.activeContainer()) |node| node.remove();
+        self.setCompositeVisible(false);
         self.active_id = null;
         self.updatePaneContext();
         self.last_active_id = current;
@@ -864,6 +876,7 @@ pub const PaneCompositePart = struct {
     pub fn setVisible(self: *PaneCompositePart, visible: bool) !void {
         if (self.visible == visible) return;
         self.visible = visible;
+        self.setCompositeVisible(visible);
         self.updatePaneContext();
         self.updateComposite();
         try self.on_did_change.fire({});

@@ -179,10 +179,10 @@ pub fn attachDiffWidgetContributions(accessor: @import("../platform/instantiatio
     try editor_all.attachDiffBreadcrumbs(accessor, widget);
 }
 
-pub fn registerViewContainers(registry: *@import("common/views.zig").ViewContainersRegistry, icons: *@import("../platform/theme/common/iconRegistry.zig").IconRegistry) !void {
-    try @import("contrib/files/browser/explorerViewlet.zig").registerViewContainer(registry);
-    try @import("contrib/search/browser/search.contribution.zig").registerViewContainer(registry);
-    try @import("contrib/scm/browser/scm.contribution.zig").registerViewContainer(registry);
+pub fn registerViewContainers(registry: *@import("common/views.zig").ViewContainersRegistry, keys: @import("../platform/contextkey/common/contextkey.zig").IContextKeyService, icons: *@import("../platform/theme/common/iconRegistry.zig").IconRegistry) !void {
+    try @import("contrib/files/browser/explorerViewlet.zig").registerViewContainer(registry, keys);
+    try @import("contrib/search/browser/search.contribution.zig").registerViewContainer(registry, keys);
+    try @import("contrib/scm/browser/scm.contribution.zig").registerViewContainer(registry, keys);
     try @import("contrib/markers/browser/markers.contribution.zig").registerViewContainer(registry);
     try @import("contrib/output/browser/output.contribution.zig").registerViewContainer(registry);
     try @import("contrib/debug/browser/debug.contribution.zig").registerViewContainer(registry);

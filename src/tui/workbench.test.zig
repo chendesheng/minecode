@@ -5136,10 +5136,15 @@ test "Workbench: Vim list keys ignore text inputs and unregistered lists" {
     const keys = &wb.context_keys;
     var j = ui.KeyEvent{ .key = .{ .char = 'j' } };
 
+    try std.testing.expect(keys.getValue("explorerViewletVisible").boolean);
+    try std.testing.expect(keys.getValue("filesExplorerFocus").boolean);
     // The search input owns the keyboard; the list bindings do not match.
     _ = try wb.showActivityById("search");
     wb.focusSidebar();
     try std.testing.expect(keys.getValue("inputFocus").boolean);
+    try std.testing.expect(!keys.getValue("explorerViewletVisible").boolean);
+    try std.testing.expect(keys.getValue("searchViewletVisible").boolean);
+    try std.testing.expect(!keys.getValue("searchViewFocus").boolean);
     try std.testing.expect(dispatchWindowKey(wb, &j));
     try std.testing.expectEqualStrings("a.txt", wb.explorer.view.?.selectedNode().?.name);
 

@@ -5,9 +5,13 @@ const views = @import("../../../common/views.zig");
 const codicons = @import("../../../../base/common/codicons.zig");
 const terminal_icon = @import("../../../../platform/theme/common/iconPresentation.zig");
 
-pub fn registerViewContainer(registry: *views.ViewContainersRegistry) !void {
+pub fn registerViewContainer(registry: *views.ViewContainersRegistry, keys: @import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService) !void {
+    // The resource operations that consume these defaults are not yet mounted.
+    _ = try keys.createKey("explorerResourceIsRoot", .{ .boolean = false });
+    _ = try keys.createKey("explorerResourceReadonly", .{ .boolean = false });
     _ = try registry.register(.{
         .id = "explorer",
+        .visibility_key = try keys.createKey("explorerViewletVisible", .{ .boolean = false }),
         .title = "Explorer",
         .storage_id = "workbench.explorer.views.state",
         .icon = .{ .theme_icon = codicons.Codicon.files, .fallback = "E", .nerd = "\u{f07b}" },

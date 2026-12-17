@@ -47,6 +47,7 @@ pub const PaneCompositePartService = struct {
                 .name = container.title,
                 .order = container.order,
                 .icon = container.icon,
+                .visibility_key = container.visibility_key,
             });
             if (bar) |composite_bar| {
                 const model = try descriptors.getOrRegisterViewContainerModel(container);
