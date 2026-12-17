@@ -43,6 +43,7 @@ pub const ImagePreviewEditorInput = struct {
         };
         self.base.impl = self;
         self.base.editor_id = media_preview.IMAGE_PREVIEW_EDITOR_ID;
+        self.base.custom_editor_view_type = media_preview.IMAGE_PREVIEW_EDITOR_ID;
         self.base.resource = owned;
         self.base.name = std.fs.path.basename(owned);
         self.base.capabilities = editor_mod.EditorInputCapabilities.Readonly;

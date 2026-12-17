@@ -212,6 +212,7 @@ comptime {
 comptime {
     _ = @import("./vs/workbench/contrib/mediaPreview/test/browser/imageViewer.test.zig");
     _ = @import("./vs/workbench/contrib/mediaPreview/test/browser/imagePreviewEditor.test.zig");
+    _ = @import("./vs/workbench/contrib/customEditor/test/browser/customEditorService.test.zig");
     _ = @import("./vs/workbench/contrib/mediaPreview/test/browser/mediaPreviewEditorInputs.test.zig");
     _ = @import("./vs/workbench/contrib/mediaPreview/test/common/mediaPreview.test.zig");
     _ = @import("./vs/workbench/contrib/mediaPreview/test/common/mediaImage.test.zig");

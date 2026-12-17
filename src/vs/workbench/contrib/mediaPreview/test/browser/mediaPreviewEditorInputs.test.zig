@@ -22,6 +22,8 @@ test "imagePreviewEditorInput: read-only path identity and serialization" {
 
     try std.testing.expectEqualStrings("workbench.input.imagePreview", input.base.type_id);
     try std.testing.expectEqualStrings(media_preview.IMAGE_PREVIEW_EDITOR_ID, input.base.editor_id.?);
+    try std.testing.expect(@import("../../../customEditor/common/customEditor.zig").isCustomEditorCompatibleInput(&input.base));
+    try std.testing.expectEqualStrings(media_preview.IMAGE_PREVIEW_EDITOR_ID, input.base.custom_editor_view_type.?);
     try std.testing.expectEqualStrings("logo.png", input.base.getName());
     try std.testing.expect(input.base.isReadonly());
     try std.testing.expect(input.base.matches(.{ .input = &same.base }));

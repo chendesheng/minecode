@@ -52,6 +52,9 @@ pub const EditorInput = struct {
     /// Optional editor-id override used by untyped matching.
     editor_id: ?[]const u8 = null,
 
+    /// ICustomEditorCompatibleInput for built-in replacements of extension editors.
+    custom_editor_view_type: ?[]const u8 = null,
+
     /// Canonical resource used for identity checks. Not owned by the input.
     resource: ?[]const u8 = null,
 
