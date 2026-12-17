@@ -82,10 +82,12 @@ click .editor, text=" nestedObject"
 expect screen(.status) "Ln 3, Col 3"
 type Ctrl+Home
 click .editor, on-row="breadcrumbs.json", text="…"
-click .editor, on-row="nestedObject", text=""
-expect screen(.editor,on-row="nestedObject") ""
+# The breadcrumb bar can still show nestedObject with a separator while
+# the picker opens. Target the tree row inside the picker's left border.
+click .editor, on-row="│  nestedObject", text=""
+expect screen(.editor) "│  nestedObject"
 expect screen(.editor,on-row="nestedLeaf") "nestedLeaf" --count 2
-click .editor, on-row="nestedObject", text=""
+click .editor, on-row="│  nestedObject", text=""
 # Overflow is painted by ScrollView; inspect its thumb background, not ANSI.
 expect screen(.editor,on-row="entry01") " " --bg "#123456"
 scroll .editor, text=" entry01" down 8
@@ -96,7 +98,7 @@ expect screen(.editor,on-row="lastEntry") "lastEntry" --bg "#234567"
 type Up
 expect screen(.editor,on-row="entry18") "entry18" --bg "#234567"
 type Home PageDown PageUp Home
-expect screen(.editor,on-row="nestedObject") ""
+expect screen(.editor) "│  nestedObject"
 type Right Down Enter
 expect screen(.status) "Ln 4, Col 5"
 # Mouse activation on a symbol jumps immediately (no Enter).
