@@ -1,7 +1,7 @@
 // Terminal window lifecycle for the workbench theme service. Theme service
 // creation/listeners, palette ownership, syntax theme lifetime and icon-theme
 // updates live here; the concrete window supplies a narrow host surface for
-// its parts, views and document services.
+// configuration, extension sources and native frame scheduling.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -51,7 +51,6 @@ pub const Host = struct {
     prepare_theme_service: *const fn (*anyopaque, *ThemeService) anyerror!void,
     attach_theme_service: *const fn (*anyopaque, *ThemeService) anyerror!void,
     ensure_configuration: *const fn (*anyopaque) void,
-    apply_theme_to_parts: *const fn (*anyopaque, ?*const ThemeColors) void,
     request_frame: *const fn (*anyopaque) void,
 };
 
@@ -180,7 +179,6 @@ pub const Controller = struct {
         palette.icons = self.icon_presentation.interface();
         const previous = self.theme_palette;
         self.theme_palette = palette;
-        self.host.apply_theme_to_parts(self.host.context, palette);
         self.on_did_change_colors.fire(palette) catch {};
         self.publishIcons();
         if (previous) |old| self.host.allocator.destroy(old);

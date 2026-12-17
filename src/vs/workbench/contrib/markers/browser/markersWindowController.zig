@@ -34,6 +34,7 @@ pub const Controller = struct {
         lists: *ListService,
         storage: *storage_mod.StorageService,
         highlight_host: codeeditor.Host,
+        icons: @import("../../../browser/themeColors.zig").IconSource,
     };
 
     pub fn register(self: *Controller, pane: *composite.PaneCompositePart, factory: Factory) !void {
@@ -131,6 +132,7 @@ pub const Controller = struct {
             .keys = keys,
             .view_id = @import("../common/markers.zig").Markers.MARKERS_VIEW_ID,
         };
+        self.view.?.icon_listener = try self.factory.icons.bindIcons(&self.view.?);
         try self.view.?.bindConfiguration(workspace, configuration_api);
         self.view.?.layout_service = (try accessor.get(@import("../../../services/layout/browser/layoutService.zig").layout_service_id)).*;
         self.view.?.labels = (try accessor.get(@import("../../../../platform/label/common/label.zig").label_service_id)).*;

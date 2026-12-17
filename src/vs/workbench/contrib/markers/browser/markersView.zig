@@ -118,6 +118,7 @@ pub const MarkersView = struct {
     listener: ?Emitter(MarkerChangeEvent).ListenerId = null,
     /// Terminal icon resolver supplied by the workbench theme palette.
     icons: ?icon_presentation.IIconPresenter = null,
+    icon_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     list_focus: ?list_service.ListFocus = null,
     widget_mode: MarkersViewMode = .tree,
     tree_visibility: contextkey.IContextKey,
@@ -549,6 +550,7 @@ pub const MarkersView = struct {
     }
 
     pub fn deinit(self: *MarkersView) void {
+        if (self.icon_listener) |listener| listener.dispose();
         if (self.configuration_listener) |listener| listener.dispose();
         self.tree_visibility.dispose();
         self.filter_widget.deinit();

@@ -1175,6 +1175,8 @@ pub const TerminalWorkbench = struct {
         accessible_colors: ?Subscription = null,
         picker_colors: ?Subscription = null,
         layout_colors: ?Subscription = null,
+        document_colors: ?Subscription = null,
+        testing_icons: ?Subscription = null,
         status_icons: ?Subscription = null,
         editor_icons: ?Subscription = null,
         picker_icons: ?Subscription = null,
@@ -1199,6 +1201,9 @@ pub const TerminalWorkbench = struct {
         try self.statusbar.main_part.bindWorkspace(self.workspace);
         const changes = &self.theme_controller.on_did_change_colors;
         const palette = self.theme_controller.theme_palette;
+        listeners.document_colors = try changes.listenDisposable(self, onDocumentThemeChanged);
+        if (palette != null) try onDocumentThemeChanged(palette, self);
+        listeners.testing_icons = try self.theme_controller.iconSource().bindIcons(self.testing_contribution.view);
         listeners.search_colors = try theme_colors_mod.bind(changes, palette, &self.search_window);
         listeners.breadcrumbs_colors = try theme_colors_mod.bind(changes, palette, &self.breadcrumbs);
         listeners.dialog_colors = try theme_colors_mod.bind(changes, palette, self.dialog_handler);
@@ -1419,6 +1424,7 @@ pub const TerminalWorkbench = struct {
             .window = &self.window_events,
         });
         try self.markers_controller.register(&self.panel_part.pane, .{
+            .icons = self.theme_controller.iconSource(),
             .instantiation = self.instantiation,
             .window = &self.window_events,
             .lists = &self.lists,
@@ -2821,13 +2827,10 @@ pub const TerminalWorkbench = struct {
         return self.theme_controller.ensureThemesForPicker();
     }
 
-    fn applyThemeToParts(self: *TerminalWorkbench, palette: ?*const theme_colors_mod.ThemeColors) void {
+    fn onDocumentThemeChanged(palette: ?*const theme_colors_mod.ThemeColors, self: *TerminalWorkbench) !void {
         self.copy_support.feedback = theme_colors_mod.ThemeColors.flashFeedback(palette, &self.window_events);
         editor_contrib_css.registerTheme(self.ui_window.document(), if (palette) |colors| colors.interface() else null) catch {};
         self.applyContextMenuTheme(palette);
-        const icon_presenter = if (palette) |colors| colors.icons else null;
-        if (self.markers_controller.view) |*view| view.setIconPresenter(icon_presenter);
-        self.testing_contribution.view.setIconPresenter(icon_presenter);
     }
 
     pub fn ensureGlobalService(self: *TerminalWorkbench) !*keybinding_service.KeybindingService {
@@ -3224,11 +3227,6 @@ fn themeEnsureConfiguration(context: *anyopaque) void {
     self.ensureConfiguration() catch {};
 }
 
-fn themeApplyToParts(context: *anyopaque, palette: ?*const theme_colors_mod.ThemeColors) void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.applyThemeToParts(palette);
-}
-
 fn themeRequestFrame(context: *anyopaque) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     self.requestFrame();
@@ -3244,7 +3242,6 @@ fn themeLifecycleHost(workbench: *TerminalWorkbench) theme_controller_mod.Host {
         .prepare_theme_service = themePrepareService,
         .attach_theme_service = themeAttachService,
         .ensure_configuration = themeEnsureConfiguration,
-        .apply_theme_to_parts = themeApplyToParts,
         .request_frame = themeRequestFrame,
     };
 }
