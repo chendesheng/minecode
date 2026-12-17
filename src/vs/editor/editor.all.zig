@@ -325,10 +325,7 @@ pub const registerStylesheets = @import("contrib/editorContribCss.zig").register
 
 pub fn attachDiffBreadcrumbs(accessor: @import("../platform/instantiation/common/instantiation.zig").ServicesAccessor, diff: *@import("browser/widget/diffEditor/diffEditorWidget.zig").DiffEditorWidget) !void {
     if (diff.breadcrumbs_factory != null) return;
-    const features = accessor.get(@import("common/services/languageFeatures.zig").language_features_service_id) catch |err| switch (err) {
-        error.UnknownService => return,
-        else => return err,
-    };
+    const features = try accessor.get(@import("common/services/languageFeatures.zig").language_features_service_id);
     const models = try accessor.get(@import("contrib/documentSymbols/browser/outlineModel.zig").outline_model_service_id);
     const factory = try @import("contrib/diffEditorBreadcrumbs/browser/contribution.zig").Factory.create(diff.allocator, features.*, models);
     try diff.attachBreadcrumbs(factory);
@@ -339,7 +336,6 @@ pub fn attachDiffBreadcrumbs(accessor: @import("../platform/instantiation/common
 /// address until the last editor and its language providers have detached.
 pub const EditorFeatures = struct {
     const browser = @import("browser/editorBrowser.zig");
-    const DiffWidget = @import("browser/widget/diffEditor/diffEditorWidget.zig").DiffEditorWidget;
     const Subscription = @import("../base/common/event.zig").SignalSubscription;
     const Features = @import("common/services/languageFeaturesService.zig").LanguageFeaturesService;
     const language = @import("common/services/languageFeatures.zig");
@@ -411,7 +407,6 @@ pub const EditorFeatures = struct {
         const services = owner.services;
         const window = owner.idle_queue orelse return error.MissingWindowQueue;
         const editors = try accessor.get(@import("browser/services/codeEditorService.zig").code_editor_service_id);
-        const outline = try @import("contrib/documentSymbols/browser/outlineModel.zig").getOutlineModelService(accessor);
         const models = try accessor.get(@import("common/services/modelService.zig").model_service_id);
         const resources = try @import("common/services/textResourceConfigurationService.zig").getService(accessor);
         const config = try accessor.get(configuration.configuration_service_id);
@@ -433,14 +428,7 @@ pub const EditorFeatures = struct {
         // Minecode can activate providers after restoring editors. The
         // registry includes split controls and materialized Multi Diff items.
         for (editors.listCodeEditors()) |editor| self.attachEditor(editor);
-        for (editors.listDiffEditors()) |diff| {
-            self.attachDiff(diff);
-            if (diff.is_embedded) continue;
-            const control = DiffWidget.fromInterface(diff) orelse continue;
-            if (control.breadcrumbs_factory != null) continue;
-            const factory = @import("contrib/diffEditorBreadcrumbs/browser/contribution.zig").Factory.create(control.allocator, self.api, outline) catch continue;
-            control.attachBreadcrumbs(factory) catch {};
-        }
+        for (editors.listDiffEditors()) |diff| self.attachDiff(diff);
     }
 
     fn attachEditor(self: *EditorFeatures, control: browser.ICodeEditor) void {

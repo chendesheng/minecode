@@ -17434,9 +17434,10 @@ test "Code editor service publishes registration changes after updating live edi
     try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "one", "two", "original", "modified");
     try std.testing.expectEqual(1, probe.diff_added);
     const widget = wb.activeTab().?.diff.?.widget;
-    try std.testing.expect(widget.breadcrumbs_factory == null);
+    const breadcrumbs = widget.breadcrumbs_factory orelse return error.MissingDiffBreadcrumbs;
+    try std.testing.expect(wb.language_extensions.editor_features == null);
     try wb.language_extensions.enable();
-    try std.testing.expect(widget.breadcrumbs_factory != null);
+    try std.testing.expect(widget.breadcrumbs_factory.?.context == breadcrumbs.context);
     const paste = wb.language_extensions.editor_features.?.paste_drop.?;
     try std.testing.expect(paste.findBinding(widget.original_editor) != null);
     try std.testing.expect(paste.findBinding(widget.modified_editor) != null);
