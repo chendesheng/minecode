@@ -13861,6 +13861,17 @@ test "Workbench: terminal splits share one group and preserve panel geometry on 
     try std.testing.expect(view.capture == null);
     try std.testing.expect(workbench.ui_window.document().pointer_capture == null);
     try std.testing.expectEqual(initial_capture_count, workbench.ui_window.document().active_capture_listeners);
+
+    // A visible panel with another active body does not size hidden PTYs.
+    try workbench.showProblems();
+    const hidden_cols = first_instance.cols;
+    try workbench.resize(136, 32);
+    try std.testing.expectEqual(hidden_cols, first_instance.cols);
+    try workbench.terminal_controller.showTerminal();
+    const resized = view.layoutForService(workbench.geometry().panelRect(), service);
+    try std.testing.expect(first_instance.cols > hidden_cols);
+    try std.testing.expectEqual(service.group.paneRect(resized.terminal, 0).w.snap(), first_instance.cols);
+    try std.testing.expectEqual(service.group.paneRect(resized.terminal, 1).w.snap(), second_instance.cols);
 }
 
 test "terminal host flushes final output and fires one exit before removing panel and editor instances" {
@@ -23754,8 +23765,14 @@ test "Workbench: attaching the terminal service replaces the empty panel message
     try std.testing.expect(try wb.panel_part.openPaneCompositeWithFocus(TERMINAL_CONTAINER_ID, false));
     const message = wb.panel_part.base.placeholder.node orelse return error.MissingEmptyMessage;
     try std.testing.expect(message.style().display == null);
-    _ = try wb.terminal_controller.ensureService();
+    try wb.resize(96, 32);
+    try std.testing.expect(wb.geometry().panelShown());
+    try std.testing.expect(wb.terminal_controller.service == null);
+    try std.testing.expect(message.style().display == null);
+    const service = try wb.terminal_controller.ensureService();
     try std.testing.expect(message.style().display == .none);
+    try std.testing.expectEqual(wb.geometry().panelRect(), wb.terminal_controller.tabbed_view.panel_rect);
+    try std.testing.expectEqual(0, service.count());
 }
 
 test "Workbench: list-search and empty-view host overlays render through DOM" {
