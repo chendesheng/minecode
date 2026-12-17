@@ -19,6 +19,7 @@ const Probe = struct {
         try std.testing.expectEqualDeep(self.expected, request.selection_utf16);
         try std.testing.expect(request.resource.fragment == null);
         try std.testing.expectEqual(self.opens == 2, request.side_by_side);
+        try std.testing.expectEqual(self.opens == 1, request.preserve_focus);
         self.opens += 1;
     }
 
@@ -51,7 +52,7 @@ test "OpenerService: selection fragments and explicit command arguments" {
     const api = service.interface();
     try api.openUrl("another:///somepath", .{});
     probe.expected = .init(23, 1, 23, 1);
-    try api.openUrl("file:///a#L23", .{});
+    try api.openUrl("file:///a#L23", .{ .editor_options = .{ .preserve_focus = true } });
     probe.expected = .init(23, 45, 26, 3);
     try api.openUrl("file:///a#23,45-L26,3", .{ .open_to_side = true });
     try std.testing.expectEqual(@as(usize, 3), probe.opens);

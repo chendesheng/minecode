@@ -1852,7 +1852,14 @@ pub const EditorOpening = struct {
         defer arena.deinit();
         const a = arena.allocator();
         const path = try resource_uri.path(request.resource, a);
-        const options: OpenOptions = .{ .pinned = request.pinned, .force_text = true, .selection_model = if (request.selection_utf16 == null) request.selection else null, .selection_range_utf16 = request.selection_utf16, .on_text_editor_opened = request.on_opened };
+        const options = OpenOptions{
+            .pinned = request.pinned,
+            .preserve_focus = request.preserve_focus,
+            .force_text = true,
+            .selection_model = if (request.selection_utf16 == null) request.selection else null,
+            .selection_range_utf16 = request.selection_utf16,
+            .on_text_editor_opened = request.on_opened,
+        };
         if (request.side_by_side) {
             if (std.mem.eql(u8, request.resource.scheme, "file")) {
                 try self.requestOpenEditor(try resource_uri.fsPath(request.resource, a), options, .side);

@@ -42,6 +42,7 @@ pub const OpenCodeEditorOptions = struct {
     selection_utf16: ?Range = null,
     pinned: bool = false,
     side_by_side: bool = false,
+    preserve_focus: bool = false,
     on_opened: ?CodeEditorOpened = null,
 };
 

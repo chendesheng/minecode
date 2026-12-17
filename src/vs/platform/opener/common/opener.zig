@@ -12,6 +12,7 @@ pub const opener_service_id = @import("../../instantiation/common/instantiation.
 
 pub const OpenOptions = struct {
     open_to_side: bool = false,
+    editor_options: struct { preserve_focus: bool = false } = .{},
     allow_commands: bool = false,
 };
 

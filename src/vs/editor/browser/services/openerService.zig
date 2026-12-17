@@ -66,6 +66,7 @@ const EditorOpener = struct {
             .resource = resource,
             .selection_utf16 = if (extracted.selection) |s| Range.init(s.start_line_number, s.start_column, s.end_line_number orelse s.start_line_number, s.end_column orelse s.start_column) else null,
             .side_by_side = options.open_to_side,
+            .preserve_focus = options.editor_options.preserve_focus,
         });
     }
 };
