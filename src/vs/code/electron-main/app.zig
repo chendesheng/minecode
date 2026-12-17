@@ -11,6 +11,7 @@ const builtin = @import("builtin");
 const ui = @import("ui");
 const tui = ui.tty;
 const vscode_profile = @import("../../platform/environment/node/userDataPath.zig");
+const windows = @import("../../platform/windows/electron-main/windowsMainService.zig");
 const desktop_main = @import("../../workbench/electron-browser/desktop.main.zig");
 const logger = @import("../../platform/log/common/fileLog.zig");
 const log_module = @import("../../platform/log/common/log.zig");
@@ -34,7 +35,7 @@ pub const Launcher = struct {
         allocator: std.mem.Allocator,
         args: *const env_args.NativeParsedArgs,
         profile: *const vscode_profile.Profile,
-        paths: []const []const u8,
+        request: windows.PathsToOpen,
         installed_extensions: []const u8,
         executable_dir: []const u8,
         log_service: ?log_module.ILogger,
@@ -174,7 +175,7 @@ pub fn main(init: std.process.Init, launcher: Launcher) !u8 {
     var paths: std.ArrayList([]const u8) = .empty;
     defer paths.deinit(allocator);
     try paths.appendSlice(allocator, args.positionals);
-    if (!args.pager) try @import("../../platform/windows/electron-main/windowsMainService.zig").appendDefaultPath(allocator, &paths, args.session);
+    if (!args.pager) try windows.appendDefaultPath(allocator, &paths, args.session);
     infoLog(log_service, "starting: session={s} paths={d}", .{
         args.session orelse "-",
         paths.items.len,
@@ -185,6 +186,15 @@ pub fn main(init: std.process.Init, launcher: Launcher) !u8 {
         const files = @import("../../workbench/services/textfile/common/textFileService.zig");
         for (paths.items) |*path| path.* = try files.absolutePath(args.arena.allocator(), io, path.*);
     }
+    const initial = windows.PathsToOpen.extractPathsFromCLI(args.arena.allocator(), io, paths.items, .{
+        .editor = args.editor,
+        .merge = args.merge,
+        .diff = args.diff,
+    }) catch |err| {
+        if (!args.editor) return err;
+        try streams.stderr.print("minecode --editor: {s}\n", .{@errorName(err)});
+        return 1;
+    };
     var invocation = if (args.editor) try native_window.EditorInvocation.init(allocator, paths.items) else null;
     defer if (invocation) |*value| value.deinit(allocator);
     var reload_state = ReloadState{};
@@ -192,7 +202,8 @@ pub fn main(init: std.process.Init, launcher: Launcher) !u8 {
     while (true) {
         var next_reload_state: ReloadState = .{};
         errdefer next_reload_state.deinit(allocator);
-        const status = launcher.run_window(launcher.context, init, allocator, &args, &profile, paths.items, installed_extensions, executable_dir, log_service, &reload_state, &next_reload_state, if (invocation) |*value| value else null) catch |err| {
+        const request = if (reload_state.part != null) initial.forReload(reload_state.folders) else initial;
+        const status = launcher.run_window(launcher.context, init, allocator, &args, &profile, request, installed_extensions, executable_dir, log_service, &reload_state, &next_reload_state, if (invocation) |*value| value else null) catch |err| {
             if (!args.editor) return err;
             try streams.stderr.print("minecode --editor: {s}\n", .{@errorName(err)});
             return 1;

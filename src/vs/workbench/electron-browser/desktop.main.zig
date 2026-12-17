@@ -387,7 +387,7 @@ pub fn runWindowFromLauncher(
     allocator: std.mem.Allocator,
     args: *const @import("../../platform/environment/common/argv.zig").NativeParsedArgs,
     profile: *const vscode_profile.Profile,
-    launch_paths: []const []const u8,
+    request: PathsToOpen,
     installed_extensions: []const u8,
     executable_dir: []const u8,
     log_service: ?log_module.ILogger,
@@ -395,13 +395,13 @@ pub fn runWindowFromLauncher(
     next_reload_state: *ReloadState,
     invocation: ?*native_window.EditorInvocation,
 ) anyerror!u8 {
-    return runWindow(window_init, allocator, args, profile, launch_paths, installed_extensions, executable_dir, log_service, reload_state, next_reload_state, invocation);
+    return runWindow(window_init, allocator, args, profile, request, installed_extensions, executable_dir, log_service, reload_state, next_reload_state, invocation);
 }
 
 const BackupService = @import("../services/workingCopy/common/workingCopyBackupService.zig").WorkingCopyBackupService;
 const NativeParsedArgs = @import("../../platform/environment/common/argv.zig").NativeParsedArgs;
 
-const MergeOperands = struct { input1: []const u8, input2: []const u8, base: []const u8, result: []const u8 };
+const PathsToOpen = @import("../../platform/windows/electron-main/windowsMainService.zig").PathsToOpen;
 
 /// Owns the extension enablement store, local extension scan, and declarative
 /// contribution catalog for one desktop window lifetime.
@@ -636,40 +636,36 @@ fn openInitialEditors(
     io: Io,
     args: *const NativeParsedArgs,
     workbench: *Workbench,
-    files: []const []const u8,
-    folders: []const []const u8,
-    merge_request: ?MergeOperands,
+    request: PathsToOpen,
     restored: bool,
     source: *?stdin.Input,
     page: *?pager.Page,
     merge_editor: *MergeEditor,
 ) !void {
-    const diff_request: ?struct { original: []const u8, modified: []const u8 } =
-        if (files.len == 2 and folders.len == 0) .{ .original = files[0], .modified = files[1] } else null;
     if (source.*) |*stream| {
         page.* = try pager.Page.open(allocator, io, stream, workbench.text_model_api, workbench.editor_api);
     } else if (!restored) {
-        if (args.merge and merge_request != null) {
-            try workbench.openPath(merge_request.?.result);
-            if (workbench.findOpenInput(merge_request.?.result)) |file_input| {
+        if (request.merge) |merge_request| {
+            try workbench.openPath(merge_request.result);
+            if (workbench.findOpenInput(merge_request.result)) |file_input| {
                 const tab = workbench.activeTab() orelse return error.InvalidMergeResult;
                 const merge = try MergeEditorSession.create(
                     allocator,
                     io,
-                    merge_request.?.base,
-                    merge_request.?.input1,
-                    merge_request.?.input2,
-                    merge_request.?.result,
+                    merge_request.base,
+                    merge_request.input1,
+                    merge_request.input2,
+                    merge_request.result,
                     file_input.document,
                     workbench.configuration,
                 );
                 errdefer merge.deinit();
                 try merge_editor.mount(tab, merge, workbench.editor_api, workbench.core.context_keys, workbench.statusbar_api);
             }
-        } else if (args.diff and diff_request != null) {
-            try workbench.openFileDiff(diff_request.?.original, diff_request.?.modified);
+        } else if (request.diff) |diff_request| {
+            try workbench.openFileDiff(diff_request.original, diff_request.modified);
         } else {
-            for (files) |path| {
+            for (request.files) |path| {
                 if (args.editor) {
                     try workbench.openPathWithOptions(path, .{ .pinned = true, .force_text = true });
                 } else if (args.goto) {
@@ -682,48 +678,22 @@ fn openInitialEditors(
     }
 }
 
-pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const NativeParsedArgs, profile: *const vscode_profile.Profile, paths: []const []const u8, installed_extensions: []const u8, executable_dir: []const u8, log_service: ?log_module.ILogger, reload_state: *const ReloadState, next_reload_state: *ReloadState, invocation: ?*native_window.EditorInvocation) !u8 {
+pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *const NativeParsedArgs, profile: *const vscode_profile.Profile, request: PathsToOpen, installed_extensions: []const u8, executable_dir: []const u8, log_service: ?log_module.ILogger, reload_state: *const ReloadState, next_reload_state: *ReloadState, invocation: ?*native_window.EditorInvocation) !u8 {
     const io = init.io;
     var source = if (args.pager) try stdin.Input.open(allocator, io) else null;
     if (args.pager and source == null) return 0;
     defer if (source) |*stream| stream.deinit(allocator, io);
     const startup_start_ms = std.Io.Timestamp.now(io, .awake).toMilliseconds();
     const reloading = reload_state.part != null;
-    var folders: std.ArrayList([]u8) = .empty;
-    defer {
-        for (folders.items) |folder| allocator.free(folder);
-        folders.deinit(allocator);
-    }
-    var files: std.ArrayList([]const u8) = .empty;
-    defer files.deinit(allocator);
-
-    const cwd = Io.Dir.cwd();
-    var cwd_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const cwd_len = cwd.realPath(io, &cwd_buffer) catch 0;
-    const cwd_path = cwd_buffer[0..cwd_len];
-
-    if (reloading) {
-        for (reload_state.folders) |folder| try folders.append(allocator, try allocator.dupe(u8, folder));
-    } else try @import("../../platform/windows/electron-main/windowsMainService.zig").classifyPaths(allocator, io, cwd_path, paths, &folders, &files);
-
-    if (args.editor and folders.items.len != 0) return error.ExpectedFile;
-
-    const merge_request: ?MergeOperands =
-        if (files.items.len == 4 and folders.items.len == 0)
-            .{ .input1 = files.items[0], .input2 = files.items[1], .base = files.items[2], .result = files.items[3] }
-        else
-            null;
-    if (args.merge and merge_request != null) {
-        const result_path = merge_request.?.result;
-        if (cwd.statFile(io, result_path, .{}) catch null) |_| {} else {
-            if (cwd.createFile(io, result_path, .{})) |file| {
-                file.close(io);
-            } else |_| {}
+    if (request.merge) |merge| {
+        const cwd = Io.Dir.cwd();
+        if (cwd.statFile(io, merge.result, .{}) catch null) |_| {} else {
+            if (cwd.createFile(io, merge.result, .{})) |file| file.close(io) else |_| {}
         }
     }
 
     var ext_bootstrap: ExtensionBootstrap = undefined;
-    try ext_bootstrap.initInPlace(allocator, io, init.environ_map, profile, installed_extensions, folders.items, log_service, startup_start_ms);
+    try ext_bootstrap.initInPlace(allocator, io, init.environ_map, profile, installed_extensions, request.folders, log_service, startup_start_ms);
     defer ext_bootstrap.deinit();
 
     const runtime_dir = try std.fs.path.resolveAlloc(allocator, &.{ executable_dir, "../lib/minecode" });
@@ -748,11 +718,11 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     const probe_session = try terminal_session.startProbe();
 
     var session_boot: SessionBootstrap = undefined;
-    try session_boot.initInPlace(allocator, io, args, profile, cwd_path, paths, folders.items, reloading, reload_state, log_service);
+    try session_boot.initInPlace(allocator, io, args, profile, request.cwd, request.identity_paths, request.folders, reloading, reload_state, log_service);
     defer session_boot.deinit();
     const startup_options = session_boot.workbenchOptions(
         profile,
-        folders.items,
+        request.folders,
         reloading,
         reload_state,
         if (ext_bootstrap.declarative) |*decl_ext| decl_ext else null,
@@ -767,7 +737,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     if (reloading) {
         workbench = try startWorkbenchWithOptions(allocator, io, &surface, &.{}, .{ .data = reload_state.part, .registry = &session_boot.registry.? }, startup_options);
         restored = true;
-    } else if (session_boot.session_path != null and (args.session != null or files.items.len == 0 or (session_boot.backup_service != null and session_boot.backup_service.?.backupCount() > 0))) {
+    } else if (session_boot.session_path != null and (args.session != null or request.files.len == 0 or (session_boot.backup_service != null and session_boot.backup_service.?.backupCount() > 0))) {
         const loaded = session.loadPart(allocator, io, session_boot.session_path.?) catch |err| blk: {
             report(log_service, "session load failed: {s}", .{@errorName(err)});
             break :blk null;
@@ -792,7 +762,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
         infoLog(log_service, "session restored: {d} tab(s)", .{workbench.tabCount()});
     }
     if (!restored) {
-        if (!args.pager and files.items.len == 0 and folders.items.len == 0 and !reloading and (session_boot.backup_service == null or session_boot.backup_service.?.backupCount() == 0)) {
+        if (!args.pager and request.files.len == 0 and request.folders.len == 0 and !reloading and (session_boot.backup_service == null or session_boot.backup_service.?.backupCount() == 0)) {
             report(log_service, "no files or folders to open and no restorable session", .{});
             return 0;
         }
@@ -890,7 +860,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     defer merge_editor.deinit();
     var page: ?pager.Page = null;
     defer if (page) |*value| value.deinit();
-    try openInitialEditors(allocator, io, args, workbench, files.items, folders.items, merge_request, restored, &source, &page, &merge_editor);
+    try openInitialEditors(allocator, io, args, workbench, request, restored, &source, &page, &merge_editor);
 
     if (session_boot.backup_service) |*backups| {
         try recoverWorkingCopies(workbench.allocator, backups, &workbench.working_copy_service, workbench.editor_api, &session_boot.registry.?);

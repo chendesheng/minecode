@@ -59,7 +59,7 @@ pub const PathsToOpen = struct {
 /// Splits the command-line paths into workspace folders (existing directories)
 /// and files. A path that does not exist stays a file so opening it reports
 /// the missing-file error instead of silently becoming a folder.
-pub fn classifyPaths(
+fn classifyPaths(
     allocator: Allocator,
     io: Io,
     cwd_path: []const u8,
