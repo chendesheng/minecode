@@ -1615,6 +1615,8 @@ pub const ContextKeyService = struct {
         self.key_storage.deinit();
         for (self.listeners.items) |entry| self.allocator.destroy(entry.stored);
         self.listeners.deinit(self.allocator);
+        var values = self.values.valueIterator();
+        while (values.next()) |value| if (value.* == .string) self.allocator.free(value.string);
         self.values.deinit();
         var custom = self.custom_values.iterator();
         while (custom.next()) |entry| {
@@ -1642,15 +1644,17 @@ pub const ContextKeyService = struct {
     pub fn createKey(self: *ContextKeyService, key: []const u8, default_value: ?ContextKeyValue) !IContextKey {
         const storage = self.key_storage.allocator();
         const handle = try storage.create(KeyHandle);
+        const initial = try retainString(storage, default_value orelse .undefined_value);
         const name = self.values.getKey(key) orelse blk: {
             const owned = try storage.dupe(u8, key);
-            try self.values.putNoClobber(owned, default_value orelse .{ .undefined_value = {} });
+            try self.values.ensureUnusedCapacity(1);
+            self.values.putAssumeCapacityNoClobber(owned, try retainString(self.allocator, initial));
             break :blk owned;
         };
         handle.* = .{
             .service = self,
             .key = name,
-            .default_value = default_value orelse .{ .undefined_value = {} },
+            .default_value = initial,
         };
         return .{
             .context = handle,
@@ -1677,11 +1681,17 @@ pub const ContextKeyService = struct {
                 return err;
             };
             entry.value_ptr.* = storage;
-            self.setValue(entry.key_ptr.*, converted);
+            errdefer {
+                const owned = entry.key_ptr.*;
+                _ = self.custom_values.remove(name);
+                self.allocator.free(owned);
+            }
+            try self.setValue(entry.key_ptr.*, converted);
         } else {
             var previous = entry.value_ptr.*;
             entry.value_ptr.* = storage;
-            self.setValue(entry.key_ptr.*, converted);
+            errdefer entry.value_ptr.* = previous;
+            try self.setValue(entry.key_ptr.*, converted);
             previous.deinit();
         }
     }
@@ -1728,8 +1738,25 @@ pub const ContextKeyService = struct {
         return .{ .context = self, .get_value = getValueFromContext, .on_did_change_context = &self.onDidChangeContext };
     }
 
-    fn setValue(self: *ContextKeyService, key: []const u8, value: ContextKeyValue) void {
-        _ = self.values.put(key, value) catch return;
+    // An editor or extension can release its string before the next write.
+    // Retain it for Context.setValue's deep comparison and synchronous readers.
+    fn retainString(allocator: Allocator, value: ContextKeyValue) !ContextKeyValue {
+        if (value == .string) return .{ .string = try allocator.dupe(u8, value.string) };
+        return value;
+    }
+
+    fn setValue(self: *ContextKeyService, key: []const u8, value: ContextKeyValue) !void {
+        const previous = self.values.get(key) orelse ContextKeyValue.undefined_value;
+        if (contextValuesEqual(previous, value)) {
+            // setCustomContext replaces the RPC arena after this call, even
+            // when the new collection has identical content.
+            if (value == .array or value == .object) self.values.getPtr(key).?.* = value;
+            return;
+        }
+        const retained = try retainString(self.allocator, value);
+        errdefer if (retained == .string) self.allocator.free(retained.string);
+        try self.values.put(key, retained);
+        defer if (previous == .string) self.allocator.free(previous.string);
         const changed = [_][]const u8{key};
         self.onDidChangeContext.fire(.{ .changed_keys = &changed }) catch {};
     }
@@ -1745,11 +1772,11 @@ pub const ContextKeyService = struct {
     }
     fn keySet(context: *anyopaque, value: ContextKeyValue) void {
         const handle: *KeyHandle = @ptrCast(@alignCast(context));
-        handle.service.setValue(handle.key, value);
+        handle.service.setValue(handle.key, value) catch {};
     }
     fn keyReset(context: *anyopaque) void {
         const handle: *KeyHandle = @ptrCast(@alignCast(context));
-        handle.service.setValue(handle.key, handle.default_value);
+        handle.service.setValue(handle.key, handle.default_value) catch {};
     }
     fn keyDispose(_: *anyopaque) void {}
 
@@ -1862,23 +1889,24 @@ pub const ScopedContextKeyService = struct {
 };
 
 fn contextValuesEqual(a: ContextKeyValue, b: ContextKeyValue) bool {
-    return switch (a) {
-        .boolean => |value| switch (b) {
-            .boolean => |other| value == other,
-            else => false,
+    if (std.meta.activeTag(a) != std.meta.activeTag(b)) return false;
+    switch (a) {
+        .array => |values| {
+            if (values.len != b.array.len) return false;
+            for (values, b.array) |left, right| if (!contextValuesEqual(left, right)) return false;
+            return true;
         },
-        .string => |value| switch (b) {
-            .string => |other| std.mem.eql(u8, value, other),
-            else => false,
+        .object => |object| {
+            if (object.count() != b.object.count()) return false;
+            var entries = object.iterator();
+            while (entries.next()) |entry| {
+                const other = b.object.get(entry.key_ptr.*) orelse return false;
+                if (!contextValuesEqual(entry.value_ptr.*, other)) return false;
+            }
+            return true;
         },
-        .number => |value| switch (b) {
-            .number => |other| value == other,
-            else => false,
-        },
-        .null_value => std.meta.activeTag(b) == .null_value,
-        .undefined_value => std.meta.activeTag(b) == .undefined_value,
-        else => false,
-    };
+        else => return strictEquals(a, b),
+    }
 }
 
 fn contextValueFromJson(a: Allocator, value: std.json.Value) Allocator.Error!ContextKeyValue {

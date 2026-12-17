@@ -101,3 +101,37 @@ test "ContextKeyService: target ancestry, remount and disposal" {
     }
     try std.testing.expectEqual(1, getContext(&root, other).getValue("testKey").number);
 }
+
+test "ContextKeyService: only changed primitive, array and object values fire events" {
+    const a = std.testing.allocator;
+    var service = contextkey.ContextKeyService.init(a);
+    defer service.deinit();
+    const key = try service.createKey("testString", .{ .string = "hello" });
+    const Counter = struct {
+        count: usize = 0,
+        fn increment(self: *@This()) !void {
+            self.count += 1;
+        }
+    };
+    var counter = Counter{};
+    const listener = try service.onDidChangeContext.listenSignal(&counter, Counter.increment);
+    defer listener.dispose();
+    key.reset();
+    key.set(.{ .string = "hello" });
+    try std.testing.expectEqual(0, counter.count);
+    var buffer = "world".*;
+    key.set(.{ .string = &buffer });
+    @memset(&buffer, 'x');
+    try std.testing.expectEqualStrings("world", key.get().string);
+    try std.testing.expectEqual(1, counter.count);
+    const values = [_][]const u8{
+        "[]",                               "[]",                               "[\"a:b\",\"c:d\"]",                "[\"a:b\",\"c:d\"]", "[\"a:b\",\"d\"]",
+        "{\"foo\":[\"bar\"],\"count\":42}", "{\"count\":42,\"foo\":[\"bar\"]}", "{\"count\":43,\"foo\":[\"bar\"]}",
+    };
+    for (values, [_]usize{ 2, 2, 3, 3, 4, 5, 5, 6 }) |json, expected| {
+        var parsed = try std.json.parseFromSlice(std.json.Value, a, json, .{});
+        defer parsed.deinit();
+        try service.setCustomContext("testValue", parsed.value);
+        try std.testing.expectEqual(expected, counter.count);
+    }
+}
