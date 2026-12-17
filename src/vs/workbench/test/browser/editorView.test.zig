@@ -1370,6 +1370,10 @@ test "View: content widget geometry precedes all afterRender callbacks" {
 
 test "View: content widget rebuilds after its document is reset" {
     const allocator = std.testing.allocator;
+    var surface = try ui.Window.init(allocator, .{ .cols = 20, .rows = 5 });
+    defer surface.deinit();
+    const doc = surface.document();
+    doc.setRoot(try doc.createElement(.div));
     const editor = try editor_all.createFromText(allocator, std.testing.io, "abc", "test.txt", 20, 5);
     defer {
         editor.deinit();
@@ -1389,12 +1393,14 @@ test "View: content widget rebuilds after its document is reset" {
     try view.refresh();
     try std.testing.expectEqual(widget.node.?, view.surface.document().activeElement());
 
-    try view.setStatusBarVisible(false);
+    // Mounting replaces the standalone document. Do not invoke the
+    // update callback with the old child after its document is gone.
+    try view.mountInto(doc.root.?, 0, 0, 0);
     try view.refresh();
     const entry = view.terminal_view_host.viewRef().contentWidgets().entries.items[0];
     try std.testing.expect(!entry.reused);
     try std.testing.expectEqual(view.content_widgets_root, entry.container.parent);
-    try std.testing.expectEqual(entry.child, view.surface.document().activeElement());
+    try std.testing.expectEqual(entry.child, doc.activeElement());
 }
 
 test "View: exact content widgets stay at the caret and only clamp their extent" {
@@ -4775,6 +4781,21 @@ test "View: fallback status row right-aligns the right text" {
     const grid = view.surface.grid();
     const row = view.surface.grid().rows - 1;
     try std.testing.expectEqual(@as(u32, 'R'), grid.cluster[grid.index(editor.screen_width - 1, row)]);
+
+    const bar = view.status_root.?;
+    const widgets = view.content_widgets_root.?;
+    const height = editor.textHeight();
+    try view.setStatusBarVisible(false);
+    try view.paint();
+    try std.testing.expectEqual(height + 1, editor.textHeight());
+    try std.testing.expectEqual(widgets, view.content_widgets_root.?);
+    try std.testing.expectEqual(bar, view.status_root.?);
+    try std.testing.expect(view.surface.grid().cluster[grid.index(editor.screen_width - 1, row)] != 'R');
+    try view.setStatusBarVisible(true);
+    try view.paint();
+    try std.testing.expectEqual(height, editor.textHeight());
+    try std.testing.expectEqual(bar, view.status_root.?);
+    try std.testing.expectEqual(@as(u32, 'R'), view.surface.grid().cluster[grid.index(editor.screen_width - 1, row)]);
 }
 
 test "View: bracket colorization follows a line insertion above the pair" {

@@ -867,7 +867,6 @@ pub const View = struct {
         if (self.status_bar_visible == visible) return;
         self.status_bar_visible = visible;
         self.editor.setStatusRow(visible);
-        self.document_ready = false;
         self.invalidate();
     }
 
