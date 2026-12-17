@@ -1167,6 +1167,11 @@ pub const TerminalWorkbench = struct {
         visible_editors: ?Subscription = null,
         quick_input_show: ?Subscription = null,
         quick_input_hide: ?Subscription = null,
+        search_colors: ?Subscription = null,
+        breadcrumbs_colors: ?Subscription = null,
+        dialog_colors: ?Subscription = null,
+        accessible_colors: ?Subscription = null,
+        picker_colors: ?Subscription = null,
         layout_colors: ?Subscription = null,
         editor_icons: ?Subscription = null,
         picker_icons: ?Subscription = null,
@@ -1191,6 +1196,11 @@ pub const TerminalWorkbench = struct {
         try self.statusbar.main_part.bindWorkspace(self.workspace);
         const changes = &self.theme_controller.on_did_change_colors;
         const palette = self.theme_controller.theme_palette;
+        listeners.search_colors = try theme_colors_mod.bind(changes, palette, &self.search_window);
+        listeners.breadcrumbs_colors = try theme_colors_mod.bind(changes, palette, &self.breadcrumbs);
+        listeners.dialog_colors = try theme_colors_mod.bind(changes, palette, self.dialog_handler);
+        listeners.accessible_colors = try theme_colors_mod.bind(changes, palette, &self.accessible_view);
+        listeners.picker_colors = try theme_colors_mod.bind(changes, palette, self.quick_access);
         listeners.layout_colors = try theme_colors_mod.bind(changes, palette, self.layout);
         inline for (.{ self.part, &self.titlebar_part, &self.activity_bar_part, self.statusbar.main_part }) |part| {
             try part.base.bindColors(changes, palette, part);
@@ -2821,17 +2831,12 @@ pub const TerminalWorkbench = struct {
         self.copy_support.feedback = theme_colors_mod.ThemeColors.flashFeedback(palette, &self.window_events);
         editor_contrib_css.registerTheme(self.ui_window.document(), if (palette) |colors| colors.interface() else null) catch {};
         self.applyContextMenuTheme(palette);
-        self.search_window.setThemeColors(palette);
-        self.breadcrumbs.setThemeColors(palette);
-        self.dialog_handler.setThemeColors(palette);
-        self.accessible_view.setThemeColors(palette);
         if (self.core.notification_controller) |controller| controller.setThemeColors(palette);
         const icon_presenter = if (palette) |colors| colors.icons else null;
         if (self.markers_controller.view) |*view| view.setIconPresenter(icon_presenter);
         if (self.markers_controller.markers_status) |status| status.setIconPresenter(icon_presenter);
         if (self.contributions.getIfCreated(LanguageStatusContribution)) |contribution| contribution.setIconPresenter(icon_presenter);
         self.testing_contribution.view.setIconPresenter(icon_presenter);
-        self.quick_access.setThemeColors(palette);
     }
 
     pub fn ensureGlobalService(self: *TerminalWorkbench) !*keybinding_service.KeybindingService {
