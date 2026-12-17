@@ -123,8 +123,18 @@ handler after the contribution and editor factory registries start.
 The context factory returns the scoped service. Each menu observes its
 own scope, including changes inherited by overlays. History resolves file,
 workspace, storage and context services before the editor restoration
-barrier opens. The window still supplies stable history storage for Quick
-Access and editor consumers, plus native open and focus callbacks.
+barrier opens. History listens to navigation scope and exclude changes
+across profile replacements. Quick Open and Search use the query builder
+for file exclusions and ignore settings. Their worker options still use a
+single expression across workspace folders. Native editor opening and
+focus callbacks remain in the desktop adapter.
+
+Layout reads Zen Mode settings from the current workspace configuration
+and applies tab and line-number overrides to the editor owners. Changes
+to the activity bar, sidebar and panel reach those parts through their
+own subscriptions before the grid consumes their size constraints.
+The terminal adapts the active container and focus subset of
+`platform/layout/browser/layoutService.ts` to one window.
 PanelPart follows
 `AbstractPaneCompositePart.createTitleArea` for the global toolbar and
 attaches a view menu on first open. `EditorGroupView.createEditorActions`
@@ -179,7 +189,10 @@ listeners across shows. Document capture lets a window dialog or context
 menu intercept input first. Input box mouse events continue to their DOM
 target. As in `QuickInputController.focus`, showing the picker focuses
 the query when enabled. The retained root stands in for list focus
-otherwise. Escape before the first paint restores editor focus.
+otherwise. Escape before the first paint restores editor focus. As in
+`QuickInputController.hide`, focus returns to a surviving invoker first.
+When the invoker disappears, `Layout.focus` targets the maximized panel
+or the active editor group.
 The four merge actions follow `mergeEditor/browser/commands/commands.ts`.
 The terminal keeps the ordinary result editor and binds a merge session to
 that pane. Other tabs retain their normal bindings.

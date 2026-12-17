@@ -1774,8 +1774,11 @@ remains separate from the service's optional delegate.
   It is the Outline view of the Explorer view
   container, stacked under the file tree with its own collapsible section
   header, matching upstream `outline.contribution.ts`; `outline.focus` expands
-  and focuses it. Tree state is not persisted, and the browser data-tree find
-  widget is replaced by typing directly in the pane.
+  and focuses it. Following `outlineViewState.ts`, the pane restores
+  `outline/state` from workspace storage before subscribing to changes.
+  Follow Cursor, Filter on Type and sort order use the machine target.
+  Tree expansion and selection are transient. Typing in the pane filters
+  symbols directly.
 
 ### Breadcrumbs
 

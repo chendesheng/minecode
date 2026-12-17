@@ -78,6 +78,7 @@ By default, diffs switch to inline view when the diff editor is 80 columns
 wide or narrower. Set `diffEditor.renderSideBySideInlineBreakpoint` in columns
 to change that threshold. In a single-file diff, Explorer’s Outline shows
 symbols from the modified document when a provider is available.
+Outline remembers Follow Cursor, Filter on Type and sort order per workspace.
 
 [`minecode --pager`](docs/usage.md#use-minecode-as-a-git-pager)
 opens other output in a read-only text editor with your usual Helix or Vim

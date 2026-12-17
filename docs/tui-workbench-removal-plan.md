@@ -368,7 +368,8 @@ entry points, action dispatch, cancellation and close-focus restoration are
 owned there through a small host interface. The `/` list type-navigation and
 tree find inputs, automatic type-ahead acceptance and context-key/frame
 notifications now live in a `listSearch.Controller` in the platform list
-owner; the window retains only thin callbacks. Theme service lifetime,
+owner. The controller supplies the command interface and handles printable
+keys. The window still supplies key resolution and context updates. Theme service lifetime,
 palette/syntax-theme state, color/file/product icon theme listeners and
 palette change notifications moved to a theme controller in the themes service
 owner (`services/themes/browser/workbenchThemeController.zig`); the window
@@ -491,6 +492,21 @@ All 125 steps succeeded, with 5,192 tests passed and 104 skipped.
 The standalone UI, installed application, pager and performance evidence
 below still covers earlier revisions.
 
+**Layout, input and view settings** — The same macOS command at
+`8db2895ca` passed 5,194 tests and skipped 104. One test still expected
+the list title directly under the sidebar root. The title now belongs
+inside the sidebar content area so key capture reaches the query.
+At `a0607137d` the test checks both ancestors and the focused query.
+The focused Debug rerun passed both selected tests in 93 steps.
+
+```sh
+zig build test-tui -Dtest-filter='list-search and empty-view host overlays' -j4 -Dtest-workers=1 --summary all
+```
+
+These checks cover the list caret, Quick Input fallback, workspace
+Outline settings and layout subscriptions. The full suite has not
+been rerun at this revision.
+
 ### Phase 5 — Remove centralized frame preparation
 
 - [x] ActivityBarPart and StatusbarPart register their own presentation hooks.
@@ -543,8 +559,9 @@ below still covers earlier revisions.
   its service after the panel is already open.
 - [x] Drive the retained title input from type navigation, tree find, part
   layout and theme changes. Query changes precede filtering. Match status
-  follows projection and focus. The shared list focus still uses a cursor
-  provider which measures the rendered query segment.
+  follows projection and focus. The focused title input publishes a
+  box-relative caret. Hiding the sidebar clears type navigation and the
+  pending chord. Closing tree find restores the invoking list.
 - [x] Move container badge updates onto `ViewContainerActivityAction`.
   Sidebar, panel and activity rail items subscribe to activity changes.
   The terminal displays the first description and uses a compact glyph

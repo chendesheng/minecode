@@ -355,7 +355,9 @@ Expand **Outline** in Explorer to browse the active document’s symbols.
 For a single-file diff, Outline follows the modified document even while
 the original side has focus. A symbol provider must be available for that
 document. Changes to `outline.problems.enabled`, `problems.visibility` and
-the symbol filters take effect while the view is open.
+the symbol filters take effect while the view is open. The **More Actions**
+menu saves **Follow Cursor**, **Filter on Type** and the sort order for
+this workspace on this machine. Expanded nodes and selection are temporary.
 
 Indent Using Tabs/Spaces and Change Tab Display Size open a size picker for
 the current file, not the global configuration. Go Back, Go Forward, Go
