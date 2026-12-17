@@ -1,6 +1,5 @@
 // Mounted integration coverage for src/vs/workbench/test/browser/parts/editor/editorGroupWatermark.test.ts.
 
-const Editor = @import("../../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const std = @import("std");
 const Io = std.Io;
 const ui = @import("ui");
@@ -8,7 +7,6 @@ const editor_group_watermark = @import("../../../../browser/parts/editor/editorG
 const seedFile = window_fixture.seedFile;
 const window_fixture = @import("../../workbenchTestServices.zig");
 
-/// Exercise the installed commands and real group lifecycle through the desktop test window.
 pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, comptime native: type) type {
     const TestWindow = window_fixture.TestWindow(Desktop.TerminalWorkbench, createView);
     const renderFrame = Desktop.renderFrame;

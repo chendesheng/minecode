@@ -301,14 +301,12 @@ test "editorTypePicker: set default uses effective default scope, omits Built-in
     try std.testing.expectEqualStrings("test.componentEditor", recorder.side_opened.?);
 }
 
-const Editor = @import("../../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const Io = std.Io;
 const ui = @import("ui");
 const time_compat = @import("../../../../../base/common/timeCompat.zig");
 const seedFile = window_fixture.seedFile;
 const window_fixture = @import("../../workbenchTestServices.zig");
 
-/// Exercise the installed commands and real group lifecycle through the desktop test window.
 pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
     const TestWindow = window_fixture.TestWindow(Desktop.TerminalWorkbench, createView);
     const renderFrame = Desktop.renderFrame;

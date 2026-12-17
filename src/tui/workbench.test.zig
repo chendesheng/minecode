@@ -17,9 +17,6 @@ const Workbench = shell.TerminalWorkbench;
 const color_utils = @import("../vs/platform/theme/common/colorUtils.zig");
 const theme_colors_mod = @import("../vs/workbench/browser/themeColors.zig");
 const terminal_ids = @import("../vs/workbench/contrib/terminal/common/terminal.zig").TerminalCommandId;
-const scm_view_mod = @import("../vs/workbench/contrib/scm/browser/scmViewPane.zig");
-const scm_history_view_mod = @import("../vs/workbench/contrib/scm/browser/scmHistoryViewPane.zig");
-const scm_common = @import("../vs/workbench/contrib/scm/common/scm.zig");
 const editor_part = @import("../vs/workbench/browser/parts/editor/editorPart.zig");
 const sidebar_part_mod = @import("../vs/workbench/browser/parts/sidebar/sidebarPart.zig");
 const sash_css = @import("../vs/base/browser/ui/sash/sash_css.zig");
@@ -41,14 +38,9 @@ const Io = std.Io;
 const ui = @import("ui");
 const editor_css = @import("../vs/editor/browser/editorCss.zig");
 const workbench_css = @import("../vs/workbench/browser/workbenchCss.zig");
-const editor_group_watermark = @import("../vs/workbench/browser/parts/editor/editorGroupWatermark.zig");
-const Tab = @import("../vs/workbench/browser/parts/editor/editorPane.zig").Tab;
-const FileEditorInput = @import("../vs/workbench/contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorInput;
-const FileEditorSerializer = @import("../vs/workbench/contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorSerializer;
 const editor_factory = @import("../vs/workbench/common/editor/editorFactory.zig");
 const editor_options = @import("../vs/editor/common/config/editorOptions.zig");
 const file_icon = @import("../vs/workbench/services/themes/browser/fileIconThemeData.zig");
-const Sidebar = @import("../vs/workbench/contrib/files/browser/views/explorerView.zig").Sidebar;
 const zen_mode_contribution = @import("../vs/workbench/browser/workbench.zenMode.contribution.zig");
 const outline_mod = @import("../vs/workbench/services/outline/browser/outline.zig");
 const OutlineEditor = outline_mod.OutlineEditor;
@@ -60,13 +52,10 @@ const Repl = @import("../vs/workbench/contrib/debug/browser/repl.zig").Repl;
 const OUTPUT_CONTAINER_ID = @import("../vs/workbench/services/output/common/output.zig").OUTPUT_VIEW_ID;
 const panel_part_mod = @import("../vs/workbench/browser/parts/panel/panelPart.zig");
 const search_widget_mod = @import("../vs/workbench/contrib/search/browser/searchWidget.zig");
-const editor_groups = @import("../vs/workbench/services/editor/common/editorGroupsService.zig");
 const extensions_registry = @import("../vs/workbench/services/extensions/common/extensionsRegistry.zig");
 const extensions_enablement = @import("../vs/workbench/services/extensionManagement/browser/extensionEnablementService.zig");
 const extensions_service_mod = @import("../vs/workbench/contrib/extensions/browser/extensionsWorkbenchService.zig");
 const time_compat = @import("../vs/base/common/timeCompat.zig");
-const editor_input = @import("../vs/workbench/common/editor/editorInput.zig");
-const EditorInput = editor_input.EditorInput;
 const Range = @import("../vs/editor/common/core/range.zig").Range;
 const languages = @import("../vs/editor/common/languages.zig");
 const CancellationToken = @import("../vs/base/common/cancellation.zig").CancellationToken;
@@ -76,7 +65,6 @@ const std_uri = @import("../vs/base/common/stdUri.zig");
 const markers_mod = @import("../vs/platform/markers/common/markers.zig");
 const Position = @import("../vs/editor/common/core/position.zig").Position;
 const EOL = @import("../vs/editor/common/core/misc/eolCounter.zig").EOL;
-const encoding_mod = @import("../vs/workbench/services/textfile/common/encoding.zig");
 const terminal_service_mod = @import("../vs/workbench/contrib/terminal/browser/terminalService.zig");
 const terminal_view = @import("../vs/workbench/contrib/terminal/browser/terminalRenderer.test.zig");
 const TerminalService = terminal_service_mod.TerminalService;
@@ -112,8 +100,6 @@ const dispatchWindowShortcut = @import("windowTestFixture.zig").dispatchWindowSh
 const pumpDiffForTests = git_fixture.pumpDiffForTests;
 
 const pumpOpenForTests = TestWindow.pumpOpenForTests;
-
-const seedBinary = window_fixture.seedBinary;
 
 const test_png_1x1 = window_fixture.test_png_1x1;
 
@@ -7499,8 +7485,6 @@ fn sidebarMouseForTest(workbench: *Workbench, kind: ui.MouseKind, x: usize) !voi
 }
 
 const runGitTest = git_fixture.runGitTest;
-const captureGitTest = git_fixture.captureGitTest;
-const pumpGitOperations = git_fixture.pumpGitOperations;
 
 fn launchTestTerminal(service: *TerminalService, allocator: Allocator) anyerror!*terminal_service_mod.TerminalInstance {
     const instance = try terminal_service_mod.TerminalInstance.create(allocator, service.io, service.next_id, .{

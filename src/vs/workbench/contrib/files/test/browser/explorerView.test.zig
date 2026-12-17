@@ -1,16 +1,12 @@
 // Mounted integration coverage for src/vs/workbench/contrib/files/test/browser/explorerView.test.ts.
 
-const Editor = @import("../../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const std = @import("std");
-const builtin = @import("builtin");
 const Io = std.Io;
 const ui = @import("ui");
-const Tab = @import("../../../../browser/parts/editor/editorPane.zig").Tab;
 const Sidebar = @import("../../browser/views/explorerView.zig").Sidebar;
 const seedFile = window_fixture.seedFile;
 const window_fixture = @import("../../../../test/browser/workbenchTestServices.zig");
 
-/// Exercise the installed commands and real group lifecycle through the desktop test window.
 pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, comptime native: type) type {
     const TestWindow = window_fixture.TestWindow(Desktop.TerminalWorkbench, createView);
     const renderFrame = Desktop.renderFrame;

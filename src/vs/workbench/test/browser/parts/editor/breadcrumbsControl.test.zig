@@ -309,7 +309,6 @@ const Position = @import("../../../../../editor/common/core/position.zig").Posit
 const seedFile = window_fixture.seedFile;
 const window_fixture = @import("../../workbenchTestServices.zig");
 
-/// Exercise the installed commands and real group lifecycle through the desktop test window.
 pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
     const TestWindow = window_fixture.TestWindow(Desktop.TerminalWorkbench, createView);
     const renderFrame = Desktop.renderFrame;

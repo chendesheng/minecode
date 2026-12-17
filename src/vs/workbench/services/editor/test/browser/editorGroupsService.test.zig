@@ -13,10 +13,8 @@ const FileEditorInput = @import("../../../../contrib/files/browser/editors/fileE
 const editor_factory = @import("../../../../common/editor/editorFactory.zig");
 const editor_groups = @import("../../common/editorGroupsService.zig");
 const EditorInput = @import("../../../../common/editor/editorInput.zig").EditorInput;
-const languages = @import("../../../../../editor/common/languages.zig");
 const seedFile = fixture.seedFile;
 
-/// Exercise the installed commands and real group lifecycle through the desktop test window.
 pub fn Tests(comptime Desktop: type, comptime factory: anytype, comptime native: type) type {
     const TestWindow = fixture.TestWindow(Desktop.TerminalWorkbench, factory);
     const renderFrame = Desktop.renderFrame;
