@@ -4,6 +4,9 @@
 // The controller owns syntax providers, range computation, collapse actions
 // and hidden-area projection. The registered widget contribution binds
 // each attached model and updates the terminal margin and projected lines.
+// FoldingModel.updatePost replaces browser decorations even for expanded
+// regions. The cell gutter reads ranges directly, so provider completion
+// emits ViewDecorationsChanged separately from hidden-range projection.
 const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const std = @import("std");
 const support_sort = @import("../../../../../support/sort.zig");
@@ -653,10 +656,7 @@ pub const FoldingController = struct {
         self.editor.ensureTokensVisible();
         self.folding_dirty = false;
         if (try self.state.?.requestSyntax()) return;
-        const selections = try self.editor.getSelections();
-        defer self.editor.allocator.free(selections);
-        try self.state.?.refresh(selections);
-        try self.applyFoldingVisibility();
+        try self.applyFoldingRanges(null);
         const elapsed_ms: i64 = @intCast(@divTrunc(std.Io.Timestamp.now(self.editor.clockIo(), .awake).toMicroseconds() - start_us, 1000));
         if (elapsed_ms > 0) {
             self.folding_delay_ms = @max(folding_debounce_min_ms, @min(elapsed_ms, folding_debounce_max_ms));
@@ -671,11 +671,11 @@ pub const FoldingController = struct {
     fn foldingSyntaxCompleted(context: *anyopaque, result: anyerror!?FoldingRegions, elapsed_ms: i64) void {
         const self: *FoldingController = @ptrCast(@alignCast(context));
         const regions = result catch null;
-        self.applySyntaxFolding(regions) catch |err| self.editor.setMessage("folding failed: {s}", .{@errorName(err)});
+        self.applyFoldingRanges(regions) catch |err| self.editor.setMessage("folding failed: {s}", .{@errorName(err)});
         if (elapsed_ms > 0) self.folding_delay_ms = @max(folding_debounce_min_ms, @min(elapsed_ms, folding_debounce_max_ms));
     }
 
-    fn applySyntaxFolding(self: *FoldingController, regions: ?FoldingRegions) !void {
+    fn applyFoldingRanges(self: *FoldingController, regions: ?FoldingRegions) !void {
         const selections = self.editor.getSelections() catch |err| {
             if (regions) |provided| {
                 var owned = provided;

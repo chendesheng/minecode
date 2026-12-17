@@ -1766,6 +1766,41 @@ test "View: guides from folded hidden lines do not overwrite text" {
     try std.testing.expect(std.mem.indexOf(u8, row, "pub const Description") != null);
 }
 
+test "View: delayed indentation folding repaints expanded controls without a hidden range" {
+    const allocator = std.testing.allocator;
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "class A {\n  void foo() {\n    work();\n  }\n}", "test.zig", 40, 8);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    const Settings = struct {
+        controls: std.json.Value = .{ .string = "always" },
+        strategy: std.json.Value = .{ .string = "indentation" },
+
+        fn get(context: *anyopaque, key: []const u8, _: ?[]const u8, _: ?[]const u8) ?*const std.json.Value {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            if (std.mem.eql(u8, key, "editor.showFoldingControls")) return &self.controls;
+            if (std.mem.eql(u8, key, "editor.foldingStrategy")) return &self.strategy;
+            return null;
+        }
+    };
+    var settings = Settings{};
+    _ = try view.applyEditorSettings(.{ .context = &settings, .get_value = Settings.get }, null, null);
+    try view.paint();
+    try std.testing.expect(!view.needsRender());
+    const count = editor.viewLineCount();
+    editor.refreshFoldingIfDirty();
+    try std.testing.expectEqual(count, editor.viewLineCount());
+    try std.testing.expect(view.needsRender());
+    try view.paint();
+    const grid = view.surface.grid();
+    for (0..2) |row| {
+        try std.testing.expectEqual(@as(u32, '▾'), grid.cluster[grid.index(editor.gutterWidth() - 1, row)]);
+    }
+}
+
 test "View: gutter fold control collapses and expands a region" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
