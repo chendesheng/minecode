@@ -29,6 +29,7 @@ pub const IWorkbenchLayoutService = struct {
     on_did_change_panel_alignment: *Emitter(PanelAlignment),
     get_visible_neighbor_part: *const fn (*anyopaque, Parts, Direction) ?Parts,
     get_container: *const fn (*anyopaque, ?Parts) ?*ui.Node,
+    get_part_bounds: *const fn (*anyopaque, Parts) ?ui.Rect,
     get_size: *const fn (*anyopaque, Parts) IViewSize,
     set_size: *const fn (*anyopaque, Parts, IViewSize) anyerror!void,
     resize_part: *const fn (*anyopaque, Parts, isize, isize) anyerror!void,
@@ -74,6 +75,12 @@ pub const IWorkbenchLayoutService = struct {
 
     pub fn getContainer(self: @This(), part: ?Parts) ?*ui.Node {
         return self.get_container(self.context, part);
+    }
+
+    /// Terminal equivalent of the part container's client rect. Read the
+    /// last grid layout without forcing DOM layout during a paint callback.
+    pub fn getPartBounds(self: @This(), part: Parts) ?ui.Rect {
+        return self.get_part_bounds(self.context, part);
     }
 
     pub fn getSize(self: @This(), part: Parts) IViewSize {

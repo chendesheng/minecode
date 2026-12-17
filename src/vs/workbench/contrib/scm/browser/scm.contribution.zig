@@ -171,7 +171,6 @@ pub const SCMContribution = struct {
         copy_support: *ui.text_selection.CopySupport,
         file_icons: *const @import("../../../services/themes/browser/fileIconThemeData.zig").FileIconThemeData,
         palette: ?*const ThemeColors,
-        hover: scm_history.SCMHistoryViewPane.HoverHost,
         window: *WindowQueue,
         configuration: ?*ConfigurationService,
         quick_input: *@import("../../../../platform/quickinput/browser/quickInputService.zig").QuickInputService,
@@ -250,7 +249,7 @@ pub const SCMContribution = struct {
         try view.registerList(options.lists);
         history.file_icons = options.file_icons;
         try history.registerList(options.lists);
-        history.attachHoverWindow(options.surface, options.hover);
+        history.attachHoverWindow(options.surface);
         try self.attachContainer(options.sidebar, options.descriptors, options.panes, history.provider != null);
     }
 

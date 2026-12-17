@@ -179,7 +179,6 @@ const extensions_workbench_service = @import("../contrib/extensions/browser/exte
 const extensions_viewlet = @import("../contrib/extensions/browser/extensionsViewlet.zig");
 const workbench_desktop_main = @import("../workbench.desktop.main.zig");
 
-const scm_history_view_mod = @import("../contrib/scm/browser/scmHistoryViewPane.zig");
 const sidebar_view_state_mod = @import("../browser/parts/views/sidebarViewState.zig");
 const view_pane_container_mod = @import("../browser/parts/views/viewPaneContainer.zig");
 const storage_mod = @import("../../platform/storage/common/storage.zig");
@@ -3216,7 +3215,6 @@ pub const TerminalWorkbench = struct {
             .copy_support = &self.copy_support,
             .file_icons = file_icons,
             .palette = self.theme_controller.theme_palette,
-            .hover = scmHistoryHoverHost(self),
             .window = &self.window_events,
             .configuration = self.configuration,
             .quick_input = self.quick_access.inputService(),
@@ -4820,26 +4818,6 @@ fn quickAccessRenderHost(workbench: *TerminalWorkbench) QuickAccessService.Rende
         .container = &workbench.layout.main_container,
         .border_capabilities = Host.borderCapabilities,
         .open_to_bottom = Host.openToBottom,
-    };
-}
-
-fn scmHistoryHoverHost(workbench: *TerminalWorkbench) scm_history_view_mod.SCMHistoryViewPane.HoverHost {
-    const Host = struct {
-        fn get(context: *anyopaque) *TerminalWorkbench {
-            return @ptrCast(@alignCast(context));
-        }
-        fn editorColumn(context: *anyopaque) ui.Rect {
-            return get(context).geometry().workbenchGridLayout().editor_column;
-        }
-        fn sidebarPosition(context: *anyopaque) layout_service_mod.Position {
-            return get(context).layout_api.getSideBarPosition();
-        }
-    };
-    return .{
-        .context = workbench,
-        .container = &workbench.layout.main_container,
-        .editor_column = Host.editorColumn,
-        .sidebar_position = Host.sidebarPosition,
     };
 }
 

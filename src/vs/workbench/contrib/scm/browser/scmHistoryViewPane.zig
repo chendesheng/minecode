@@ -246,24 +246,15 @@ pub const SCMHistoryViewPane = struct {
     last_rect: ui.Rect = ui.Rect.fromFloats(0, 0, 0, 0),
     ui_window: ?*ui.Window = null,
     hover_before_paint: ?ui.Window.BeforePaintRegistration = null,
-    hover_host: ?HoverHost = null,
 
-    pub const HoverHost = struct {
-        context: *anyopaque,
-        container: *const ?*ui.Node,
-        editor_column: *const fn (*anyopaque) ui.Rect,
-        sidebar_position: *const fn (*anyopaque) @import("../../../services/layout/browser/layoutService.zig").Position,
-    };
-
-    pub fn attachHoverWindow(self: *SCMHistoryViewPane, win: ?*ui.Window, host: ?HoverHost) void {
+    pub fn attachHoverWindow(self: *SCMHistoryViewPane, win: ?*ui.Window) void {
         if (self.hover_before_paint) |reg| {
             self.hover_before_paint = null;
             if (self.ui_window) |prev| prev.removeBeforePaint(reg);
         }
         self.ui_window = win;
-        self.hover_host = host;
         if (win) |target| {
-            if (host != null) {
+            if (self.host.layout != null) {
                 self.hover_before_paint = target.addBeforePaint(.{
                     .context = self,
                     .run = beforePaintHover,
@@ -275,9 +266,18 @@ pub const SCMHistoryViewPane = struct {
 
     fn beforePaintHover(context: *anyopaque) anyerror!void {
         const self: *SCMHistoryViewPane = @ptrCast(@alignCast(context));
-        const host = self.hover_host orelse return;
-        const container = host.container.* orelse return;
-        try self.renderHover(container, host.editor_column(host.context), host.sidebar_position(host.context));
+        if (self.hoverContent() == null) return;
+        const layout = self.host.layout orelse return;
+        const container = layout.getContainer(null) orelse return;
+        const sidebar = layout.getPartBounds(.sidebar) orelse return;
+        const position = layout.getSideBarPosition();
+        // The terminal pointer hover occupies the space adjacent to the
+        // sidebar, including any panel that shares the editor column.
+        const cols: f64 = @floatFromInt((self.ui_window orelse return).grid().cols);
+        const left = if (position == .left) sidebar.floatRight() else 0;
+        const right = if (position == .left) cols else sidebar.floatX();
+        const column = ui.Rect.fromFloats(left, sidebar.floatY(), @max(0, right - left), sidebar.floatH());
+        try self.renderHover(container, column, position);
     }
 
     pub fn init(allocator: Allocator, host: Host, storage: ?*storage_mod.StorageService) !*SCMHistoryViewPane {
@@ -303,7 +303,7 @@ pub const SCMHistoryViewPane = struct {
     }
 
     pub fn deinit(self: *SCMHistoryViewPane) void {
-        self.attachHoverWindow(null, null);
+        self.attachHoverWindow(null);
         if (self.refs_reaction) |reaction| reaction.destroy();
         self.refs_reaction = null;
         if (self.takePageJob()) |job| job.cancel();

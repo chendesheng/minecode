@@ -333,7 +333,7 @@ pub const Layout = struct {
     }
 
     pub fn interface(self: *Layout) layout_service.IWorkbenchLayoutService {
-        return .{ .context = self, .get_side_bar_position = getSideBarPositionContext, .get_panel_position = getPanelPositionContext, .set_panel_position = setPanelPositionContext, .get_panel_alignment = getPanelAlignmentContext, .set_panel_alignment = setPanelAlignmentContext, .on_did_change_panel_position = &self.on_did_change_panel_position, .on_did_change_panel_alignment = &self.on_did_change_panel_alignment, .get_visible_neighbor_part = getVisibleNeighborPartContext, .get_container = getContainerContext, .get_size = getSizeContext, .set_size = setSizeContext, .resize_part = resizePartContext, .register_part = registerPartContext, .is_visible = isVisibleContext, .has_focus = hasFocusContext, .focus_part = focusPartContext, .set_part_hidden = setPartHiddenContext, .on_did_change_part_visibility = &self.on_did_change_part_visibility, .on_did_change_zen_mode = &self.on_did_change_zen_mode, .on_did_change_main_editor_centered = &self.on_did_change_main_editor_centered, .on_did_change_panel_maximized = &self.on_did_change_panel_maximized, .is_panel_maximized = isPanelMaximizedContext, .toggle_maximized_panel = toggleMaximizedPanelContext, .is_zen_mode_active = zenMode, .toggle_zen_mode = toggleZenModeContext, .is_main_editor_centered = mainEditorCentered, .center_main_editor_layout = centerMainEditorLayoutContext };
+        return .{ .context = self, .get_side_bar_position = getSideBarPositionContext, .get_panel_position = getPanelPositionContext, .set_panel_position = setPanelPositionContext, .get_panel_alignment = getPanelAlignmentContext, .set_panel_alignment = setPanelAlignmentContext, .on_did_change_panel_position = &self.on_did_change_panel_position, .on_did_change_panel_alignment = &self.on_did_change_panel_alignment, .get_visible_neighbor_part = getVisibleNeighborPartContext, .get_container = getContainerContext, .get_part_bounds = getPartBoundsContext, .get_size = getSizeContext, .set_size = setSizeContext, .resize_part = resizePartContext, .register_part = registerPartContext, .is_visible = isVisibleContext, .has_focus = hasFocusContext, .focus_part = focusPartContext, .set_part_hidden = setPartHiddenContext, .on_did_change_part_visibility = &self.on_did_change_part_visibility, .on_did_change_zen_mode = &self.on_did_change_zen_mode, .on_did_change_main_editor_centered = &self.on_did_change_main_editor_centered, .on_did_change_panel_maximized = &self.on_did_change_panel_maximized, .is_panel_maximized = isPanelMaximizedContext, .toggle_maximized_panel = toggleMaximizedPanelContext, .is_zen_mode_active = zenMode, .toggle_zen_mode = toggleZenModeContext, .is_main_editor_centered = mainEditorCentered, .center_main_editor_layout = centerMainEditorLayoutContext };
     }
 
     fn getVisibleNeighborPartContext(context: *anyopaque, part: Parts, direction: grid.Direction) ?Parts {
@@ -403,6 +403,11 @@ pub const Layout = struct {
     fn getContainerContext(context: *anyopaque, part: ?Parts) ?*ui.Node {
         const self: *Layout = @ptrCast(@alignCast(context));
         return self.getContainer(part);
+    }
+
+    fn getPartBoundsContext(context: *anyopaque, part: Parts) ?ui.Rect {
+        const self: *Layout = @ptrCast(@alignCast(context));
+        return self.getPartBounds(part);
     }
 
     fn getSizeContext(context: *anyopaque, part: Parts) layout_service.IViewSize {
@@ -839,9 +844,13 @@ pub const Layout = struct {
         return false;
     }
 
+    fn getPartBounds(self: *const Layout, part: Parts) ?ui.Rect {
+        const binding = self.parts.get(part) orelse return null;
+        return binding.part.bounds;
+    }
+
     pub fn getSize(self: *const Layout, part: Parts) layout_service.IViewSize {
-        const binding = self.parts.get(part) orelse return .{};
-        const rect = binding.part.bounds orelse return .{};
+        const rect = self.getPartBounds(part) orelse return .{};
         return .{ .width = rect.w.snap(), .height = rect.h.snap() };
     }
 
