@@ -323,10 +323,12 @@ test "view overlays concatenate dynamic overlays per line" {
         base: DynamicViewOverlay,
         text: []const u8,
         prepared: usize = 0,
+        invalidate: ?*DynamicViewOverlay = null,
 
         fn prepare(overlay: *DynamicViewOverlay, _: *const RenderingContext) void {
             const self: *@This() = @fieldParentPtr("base", overlay);
             self.prepared += 1;
+            if (self.invalidate) |target| target.handler.forceShouldRender();
         }
         fn render(overlay: *DynamicViewOverlay, _: usize, _: usize) []const u8 {
             const self: *@This() = @fieldParentPtr("base", overlay);
@@ -405,6 +407,23 @@ test "view overlays concatenate dynamic overlays per line" {
     sb.reset();
     try overlays.base.render(&restricted);
     try std.testing.expectEqualStrings("CBCB", sb.build());
+
+    // As in ViewOverlays.prepareRender, take the dirty set before callbacks.
+    // A later sibling that was clean must keep its request for the next pass.
+    overlays.base.prepareRender(&rendering);
+    overlays.base.handler.onDidRender();
+    try std.testing.expectEqual(1, second.prepared);
+    try std.testing.expect(!overlays.base.shouldRender());
+    first.invalidate = &second.base;
+    first.base.handler.forceShouldRender();
+    overlays.base.prepareRender(&rendering);
+    overlays.base.handler.onDidRender();
+    try std.testing.expectEqual(2, first.prepared);
+    try std.testing.expectEqual(1, second.prepared);
+    try std.testing.expect(overlays.base.shouldRender());
+    overlays.base.prepareRender(&rendering);
+    try std.testing.expectEqual(2, second.prepared);
+    try std.testing.expect(!overlays.base.shouldRender());
 }
 
 fn restricted_context_from(rendering: RenderingContext) RestrictedRenderingContext {
