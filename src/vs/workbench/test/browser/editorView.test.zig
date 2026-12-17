@@ -540,14 +540,34 @@ test "View: selection uses the installed theme colors" {
     defer theme.deinit();
     const palette = theme_colors_mod.ThemeColors.init(theme);
 
+    const next = try color_theme.ColorThemeData.createUnloadedTheme(allocator, &registry, "second-dark", &.{
+        .{ "editor.background", "#101010" },
+        .{ "editor.foreground", "#e0e0e0" },
+        .{ "editor.selectionBackground", "#654321" },
+    });
+    defer next.deinit();
+    const next_palette = theme_colors_mod.ThemeColors.init(next);
+
     const view = try View.init(allocator, editor);
     defer view.deinit();
+    try view.paint();
+    const gutter_node = view.gutter_root.?;
+    const scrollbar = view.scrollbar_root.?;
+    const overlay = view.overlay_widgets_root.?;
+    const content = view.content_widgets_root.?;
+    const lines = view.terminal_view_host.viewRef().getViewLines();
+    const line = lines.getViewLine(1).?.dom_node.?;
     view.setThemeColors(palette.interface());
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try view.renderAnsi(&out.writer);
 
+    try std.testing.expectEqual(gutter_node, view.gutter_root.?);
+    try std.testing.expectEqual(scrollbar, view.scrollbar_root.?);
+    try std.testing.expectEqual(overlay, view.overlay_widgets_root.?);
+    try std.testing.expectEqual(content, view.content_widgets_root.?);
+    try std.testing.expectEqual(line, lines.getViewLine(1).?.dom_node.?);
     const grid = view.surface.grid();
     const gutter = editor.gutterWidth();
     try std.testing.expectEqual(
@@ -560,6 +580,13 @@ test "View: selection uses the installed theme colors" {
         grid.fg[grid.index(gutter, 0)],
     );
     try std.testing.expectEqual(@as(u16, 0), grid.attrs[grid.index(gutter, 0)] & ui.cell.Attr.inverse);
+
+    // Same scheme and background, different selection color.
+    view.setThemeColors(next_palette.interface());
+    try view.paint();
+    try std.testing.expectEqual(line, lines.getViewLine(1).?.dom_node.?);
+    try std.testing.expectEqual(overlay, view.overlay_widgets_root.?);
+    try std.testing.expectEqual(ui.cell.packColor(.{ .r = 0x65, .g = 0x43, .b = 0x21 }), view.surface.grid().bg[grid.index(gutter, 0)]);
 }
 
 test "View: highlight backgrounds composite over a selection" {

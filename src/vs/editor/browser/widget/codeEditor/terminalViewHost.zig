@@ -83,9 +83,7 @@ const IViewModelLines = view_model_decorations.IViewModelLines;
 const ViewContext = view_context.ViewContext;
 const IColorTheme = theme_service.IColorTheme;
 
-/// Minimal terminal color theme. The terminal renderer resolves token colors
-/// through `TokenizationRegistry`; the view context only needs the scheme type
-/// and a vtable that reports no CSS colors.
+/// Default color theme before a workbench palette is installed.
 const TerminalColorTheme = struct {
     scheme: @import("../../../../platform/theme/common/theme.zig").ColorScheme = .DARK,
 
@@ -1299,20 +1297,16 @@ pub const TerminalViewHost = struct {
         return self.modelInterface();
     }
 
-    /// Port of the color-theme half of `View`'s theme tracking. The terminal
-    /// palette is host-resolved; the view stack only consumes the scheme type,
-    /// but it must see the real one for the high-contrast paths.
-    pub fn setColorTheme(self: *TerminalViewHost, scheme: @import("../../../../platform/theme/common/theme.zig").ColorScheme) bool {
-        if (self.theme.scheme == scheme) return false;
-        self.theme.scheme = scheme;
-        self.theme_interface = self.theme.interface();
-        self.dispatch(.{ .ViewThemeChanged = view_events.ViewThemeChangedEvent{ .theme = &self.theme_interface } });
-        return true;
+    /// ViewModelImpl publishes every color change. The scheme alone
+    /// cannot distinguish a color customization from the previous theme.
+    pub fn onColorThemeChanged(self: *TerminalViewHost, palette: ?IColorTheme) void {
+        self.theme_interface = palette orelse self.theme.interface();
+        self.dispatch(.{ .ViewThemeChanged = .{ .theme = &self.theme_interface } });
     }
 
     /// The `ViewLineOptions` snapshot for the current options.
     pub fn viewLineOptions(self: *const TerminalViewHost) ViewLineOptions {
-        return ViewLineOptions.init(&self.configuration, self.theme.scheme);
+        return ViewLineOptions.init(&self.configuration, self.theme_interface.theme_type);
     }
 
     fn overviewDecorations(context: *anyopaque, allocator: Allocator) ![]@import("../../../common/viewModel.zig").OverviewDecoration {
@@ -1732,11 +1726,13 @@ pub fn EditorTests(comptime editor_factory: type) type {
             _ = host.view.setFocused(false);
             try std.testing.expect(!editor.hasViewFocus());
 
-            try std.testing.expect(host.setColorTheme(.LIGHT));
+            var light = TerminalColorTheme{ .scheme = .LIGHT };
+            host.onColorThemeChanged(light.interface());
             try std.testing.expectEqual(@as(@import("../../../../platform/theme/common/theme.zig").ColorScheme, .LIGHT), host.viewLineOptions().theme_type);
             try std.testing.expectEqual(@as(@import("../../../../platform/theme/common/theme.zig").ColorScheme, .LIGHT), host.view.getViewLines().view_line_options.theme_type);
-            // The event is not re-dispatched for an unchanged scheme.
-            try std.testing.expect(!host.setColorTheme(.LIGHT));
+            var other = TerminalColorTheme{ .scheme = .LIGHT };
+            host.onColorThemeChanged(other.interface());
+            try std.testing.expectEqual(other.interface().context, host.theme_interface.context);
         }
 
         test "terminal view host selects wrapped continuation lines" {

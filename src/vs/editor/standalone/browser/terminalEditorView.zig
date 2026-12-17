@@ -3,10 +3,10 @@
 //! This replaces the hand-written `Screen`/`render.zig` path with a
 //! `ui.Document`: one absolutely positioned element per view line, a gutter
 //! element, inline token runs painted by `viewLineRenderer`, a status bar and a
-//! hardware cursor cell. It is a deliberate terminal adaptation of
-//! `src/vs/editor/browser/view/`, not a literal port: the browser view parts
-//! (viewLayer, viewLines, selections, cursors) are collapsed into this file
-//! until the view model is ported.
+//! hardware cursor cell. The port of src/vs/editor/browser/view.ts
+//! coordinates the view parts. This terminal adapter projects their output
+//! into retained nodes. Palette changes restyle the root and painted runs
+//! in place because the terminal has no browser CSS variables.
 //!
 //! The visible editor root receives keyboard focus. Terminal key decoding and
 //! hardware cursor output replace the browser edit context. As in
@@ -1434,8 +1434,6 @@ pub const View = struct {
         self.needs_full_box_rebuild = true;
     }
 
-    /// Resets the theme-dependent document roots; the next render recreates
-    /// them because the registry colors are cached per document.
     /// The editor view contract exposes the platform color-theme interface;
     /// retained terminal painting uses the concrete palette internally.
     pub fn themeColors(self: *View) ?IColorTheme {
@@ -1461,7 +1459,12 @@ pub const View = struct {
     fn setTheme(self: *View, theme: ?IColorTheme) void {
         self.theme_colors = theme;
         self.editor.on_did_change_color_theme.fire(self.themeColors()) catch {};
-        _ = self.terminal_view_host.setColorTheme(if (theme) |t| t.theme_type else .DARK);
+        self.terminal_view_host.onColorThemeChanged(theme);
+        if (self.root_node) |root| {
+            var style = root.style();
+            style.background = if (theme != null) editor_theme.resolveBackground(theme) else null;
+            root.setStyle(style) catch {};
+        }
         if (self.owns_surface) {
             editor_contrib_css.registerTheme(self.surface.document(), theme) catch {};
         }
@@ -1483,7 +1486,6 @@ pub const View = struct {
         );
         self.clearPaintStyles();
         self.refreshBracketHighlightColors();
-        self.document_ready = false;
         self.invalidate();
     }
 

@@ -375,6 +375,14 @@ pub const ViewLines = struct {
 
     fn onThemeChanged(context: *anyopaque, _: *const view_events.ViewThemeChangedEvent) bool {
         const self: *ViewLines = @ptrCast(@alignCast(context));
+        // CSS normally recolors existing spans. Terminal runs contain
+        // resolved colors even when the line options are unchanged.
+        const start = self.visible_lines.getStartLineNumber();
+        const end = self.visible_lines.getEndLineNumber();
+        if (start != 0) {
+            var number = start;
+            while (number <= end) : (number += 1) self.visible_lines.getVisibleLine(number).dom_dirty = true;
+        }
         return self.updateOptions();
     }
 
