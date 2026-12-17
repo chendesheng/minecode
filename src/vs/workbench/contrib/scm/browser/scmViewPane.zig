@@ -580,6 +580,8 @@ pub const SCMViewPane = struct {
     }
 
     fn repositoryRemoved(repository: *ISCMRepository, self: *SCMViewPane) !void {
+        // The visibility event normally releases the item first.
+        if (!self.items.contains(repository)) return;
         try visibleChanged(.{ .removed = &.{repository} }, self);
     }
 
@@ -594,8 +596,11 @@ pub const SCMViewPane = struct {
         }
         if (self.visible_listener == null) {
             self.added_listener = try self.service.on_did_add_repository.listenDisposable(self, repositoryAdded);
-            self.removed_listener = try self.service.on_did_remove_repository.listenDisposable(self, repositoryRemoved);
         }
+        // A lazy mount can see a repository before its debounced addition.
+        // If removal cancels that addition the visibility delta omits both.
+        // Release any borrowed item before SCMService frees the repository.
+        self.removed_listener = try self.service.on_did_remove_repository.listenDisposable(self, repositoryRemoved);
         for (self.visibleRepositories()) |entry| {
             if (self.service.getRepository(entry.id)) |repository| try self.addRepository(repository);
         }

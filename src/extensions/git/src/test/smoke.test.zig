@@ -3690,6 +3690,13 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try std.testing.expect(workbench.scm.changes == null);
             try workbench.commands.execute("workbench.view.scm");
             try std.testing.expect(workbench.scm.changes != null);
+            const changes = workbench.scm.changes.?;
+            try std.testing.expectEqual(1, changes.items.count());
+            // Close before the next window turn can publish the queued add.
+            const repository = workbench.workspace_extensions.git.model.repository.?;
+            repository.unregisterSourceControl();
+            try std.testing.expectEqual(0, changes.items.count());
+            try std.testing.expectEqual(0, workbench.scm.quick_diff_api.?.providers().len);
         }
     };
 }
