@@ -2,7 +2,7 @@
 
 **[Remaining work and verification handoff](#remaining-work-and-verification-handoff)**
 
-**Status on 2026-12-17** — The seven baseline production files have been
+**Status on 2026-12-18** — The seven baseline production files have been
 retired. The executable has no production import of `src/tui/`. The
 [ownership ledger](workbench-shell-inventory.md) lists the remaining desktop
 adapters, their direct importers and the tests covering each extraction.
@@ -33,7 +33,7 @@ also track work outside the checkbox count.
 | --- | --- | --- |
 | Browser and services | UI queue, timers, capture, presentation, descriptors, strict startup, PTY transport registration, process delivery and extension runtime lifetime | Review reader and writer registration and verify the named-pipe deadline on Windows |
 | Desktop startup | DesktopMain.open, typed Workbench.startup, editor restoration and NativeWindow creation. IWorkbenchHost and workbenchHost.zig have been removed. | Split remaining service construction, feature callbacks and launch setup |
-| Feature owners | Editor and model subscriptions, workspace symbols, JSON and Markdown activation, untitled editor matching, Explorer and Outline construction, composite mounting, Git activation, merge actions, language associations | Configuration consumer bindings and other Phase 4 rows |
+| Feature owners | Editor and model subscriptions, workspace symbols, JSON and Markdown activation, untitled editor matching, Explorer and Outline construction, composite mounting, Git activation, merge actions, language associations, initial settings delivery | Service contracts and other Phase 4 rows |
 | Rendering | Part-owned presentation hooks, registered overlays and cursor providers. The terminal frame entry delegates to ui.Window. | Finish event-driven updates to retained elements and editor hit testing |
 | Input | Dialog, menu and Quick Input capture, window keybindings, per-group tab selection, group transfers, pane input, mounted diff editors, Multi Diff headers and terminal reports | Verify clipped rows and drag behavior in installed builds |
 | Launch and pager | CLI, reload loop, TerminalHostLoop.run, native wait-file lifetime, separate streaming and Git patch owners | Linux and Windows verification |
@@ -44,35 +44,36 @@ Recheck callers on the implementation branch before each extraction.
 
 ## Remaining work and verification handoff
 
-The 2026-12-17 checkpoint through `fa66142f2` removes the temporary
-`ConfigurationServiceBinding`. The original TUI shell and pager files
-are retired. Streaming and Git patch handling remain separate. The two unchecked Phase 0 items cover the full baseline
-review. The work below also remains in the prose exit criteria.
+The checkpoint through `bd54e720f` removes the temporary
+`ConfigurationServiceBinding` and supplies the existing settings service to
+theme creation, the Git model, the terminal controller and the breadcrumb
+collection during construction. `TerminalWorkbench.bindConfiguration` and
+`BreadcrumbsControlCollection.attachServices` are gone. The original TUI
+shell and pager files are retired. Streaming and Git patch handling remain
+separate. The two unchecked Phase 0 items cover the full baseline review.
+The work below also remains in the prose exit criteria.
 
-**Local verification at `fa66142f2`** — On macOS arm64, Zig 0.17.1 ran
-`zig build check check-tests check-workbench test-tui -Dfast-dev
--Dtest-workers=4 -j2 --summary all`. The process exited 0 with 133/133
-steps successful, 2,733 tests passed, 96 skipped and zero production
-import exceptions. The test runner printed warnings and a command line
-labelled “failed command” on stderr, then reported `test-tui success`.
-The other test layers were compile-checked. The full release suite,
-fresh install and performance measurements remain outstanding on this revision.
+**Local verification at `bd54e720f`** — On macOS arm64, Zig 0.17.1 ran
+`zig build check check-tests check-workbench test-workbench test-platform
+-Dfast-dev -j3 -Dtest-workers=4 --summary all` with 140/140 steps, 2,804
+tests passed, 8 skipped and zero production import exceptions; `zig build
+test-tui -Dfast-dev -j3 -Dtest-workers=4 --summary all` with 93/93 steps,
+2,736 tests passed and 96 skipped; `zig build test -Dfast-dev -j3
+-Dtest-workers=4 --summary all` with 164/164 steps (other layers reused);
+and `zig build`. The full release suite, fresh install and performance
+measurements remain outstanding on this revision.
 
 ### Desktop services and feature ownership
 
-1. **Finish initial settings delivery.** Start at
-   `electron-browser/terminalWorkbench.zig`, method `bindConfiguration`.
-   The settings service now exists before construction. Supply it to
-   `WorkbenchThemeController.ensureThemeService`, Git model initialization,
-   `terminalWindowController.Controller` and
-   `BreadcrumbsControlCollection.init`. Each already has listener and
-   disposal code. Reuse it, remove the separate desktop binding pass and
-   ensure the first settings read happens before any command uses the
-   feature. Keep migrations at their registered lifecycle phase. Exercise
-   empty and restored windows, initial profile values, a profile switch,
-   a folder switch and teardown before startup. Verify one subscription
-   per owner and no duplicate refresh on the first real settings edit.
-2. **Finish the service contracts.** Layout and several parts still use
+Initial settings delivery is complete. Theme creation, the Git model, the
+terminal controller and the breadcrumb collection receive the settings
+service during construction; the separate desktop binding pass and
+`TerminalWorkbench.bindConfiguration` are gone. Migrations remain at their
+registered Eventually phase. Empty and restored windows, initial profile
+values, profile and folder switches, one subscription per owner, a single
+refresh on the first edit and teardown before startup are covered by tests.
+
+1. **Finish the service contracts.** Layout and several parts still use
    the concrete configuration service to read the first workspace root,
    resource overrides or editor options. Inject the workspace context and
    `IConfigurationService` separately. Preserve language overrides, the
@@ -80,7 +81,7 @@ fresh install and performance measurements remain outstanding on this revision.
    Remove nullable startup fallbacks only after checking partial teardown
    and standalone fixtures. Compare `DesktopMain.initServices` and the
    corresponding part constructors at the pin.
-3. **Move workspace reactions to subscribers.** In
+2. **Move workspace reactions to subscribers.** In
    `TerminalWorkbench.replaceWorkspace`, trace Search, Quick Access,
    Multi Diff, terminal root changes and view state. Stop work that borrows
    old paths before releasing the old workspace. Publish configuration
@@ -88,7 +89,7 @@ fresh install and performance measurements remain outstanding on this revision.
    Verify failed replacements preserve the previous workspace, terminal
    root and working settings. Check multi-root additions, removals and
    switching back to an empty window.
-4. **Review remaining callbacks at their callers.** Follow `setFocus`,
+3. **Review remaining callbacks at their callers.** Follow `setFocus`,
    `focusedLayoutPart`, `focusLayoutPart`, pane lifecycle and copy callbacks
    to Layout, EditorPart and the registered panes. Check extension typing,
    deletion and argument conversions against `MainThreadCommands` and the
@@ -98,7 +99,7 @@ fresh install and performance measurements remain outstanding on this revision.
 
 ### Presentation, launch and release
 
-5. **Trace retained view updates.** Start at `EditorPart.beforePaint`,
+4. **Trace retained view updates.** Start at `EditorPart.beforePaint`,
    `prepareEditorArea` and `EditorGroupView.layoutEditorArea`. Separate
    geometry and painting from changes that should follow editor, group,
    theme or configuration events. Verify idle frames, inactive splits,
@@ -106,20 +107,20 @@ fresh install and performance measurements remain outstanding on this revision.
    recycled Multi Diff rows, inline deleted ranges, scrollbar drags and
    pointer release outside the pane. The new mounted tests cover an
    ordinary visible row and disclosure, not the full drag matrix.
-6. **Finish native startup and readiness review.** Follow
+5. **Finish native startup and readiness review.** Follow
    `desktop.main.zig` from `runWindow` through discovery, extension host
    start, restart, consumer disposal and reload. Preserve one-shot launch
    requests, shutdown vetoes, editor wait-file status and backup recovery.
    Audit reader and writer registration and cancellation in the UI queue.
    Verify the Windows named-pipe deadline and Linux PTY behavior on those
    platforms. Keep streaming stdin and Git patch reconstruction independent.
-7. **Complete the baseline audit.** Use
+6. **Complete the baseline audit.** Use
    [the inventory](workbench-shell-inventory.md) and its CSV. All 1,169
    declarations have a group classification. Record method, caller, CSS
    where applicable, upstream test, first divergence and a regression for
    each uncovered path. The two open boxes are not a count of remaining
    implementation changes.
-8. **Refresh release evidence.** Follow the
+7. **Refresh release evidence.** Follow the
    [release commands](#verification-and-release-criteria) on the final
    source revision. Record skips separately. Install to a fresh prefix and
    run the offline suite, streamed UTF-8 before EOF and cancellation,
@@ -134,6 +135,18 @@ These macOS arm64 Debug checks used Zig 0.17.1 and the same upstream pin.
 They cover later batches. Each fresh install, PTY and benchmark result
 below identifies the revision it exercised.
 
+* At `bd54e720f`, `zig build check check-tests check-workbench
+  test-workbench test-platform -Dfast-dev -j3 -Dtest-workers=4 --summary
+  all` passed 140 steps with 2,804 tests passed, 8 skipped and zero
+  production exceptions. The unfiltered TUI run with the same flags passed
+  93 steps with 2,736 tests passed and 96 skipped. `zig build test
+  -Dfast-dev -j3 -Dtest-workers=4 --summary all` succeeded with the other
+  layers cached, and the default `zig build` succeeded. The new tests
+  cover initial profile delivery to theme creation, the Git model, the
+  terminal controller and the breadcrumb collection, restored windows,
+  profile and folder switches, one subscription per owner, one refresh on
+  the first edit and teardown before startup. Migrations still run at
+  Eventually.
 * At `472b40f2f`, `zig build check check-tests check-workbench test-tui
   -Dtest-filter=editor -Dfast-dev -j3` passed 133 steps and 1,014 cases
   with six skips.
@@ -517,8 +530,10 @@ before workspace folder observers read settings. SCM activity and both
 mounted views use the configuration service from the service collection.
 DesktopMain creates and registers the workspace context and configuration
 before Workbench construction. Layout, parts and editor services consume
-the live settings service. Theme, Git, terminal, breadcrumb and migration
-setup still runs through `TerminalWorkbench.bindConfiguration`.
+the live settings service. Theme creation, the Git model, the terminal
+controller and the breadcrumb collection receive the configuration service
+during construction; migrations bind during construction and start at their
+registered Eventually phase.
 
 The Problems quick-fix request, action-set, label, picker-item and
 completion state moved from `TerminalWorkbench` to the markers-owned

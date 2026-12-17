@@ -1216,7 +1216,8 @@ other window listeners before startup. Search and Multi Diff borrow the
 current file icon theme for the service's lifetime.
 
 The controller uses the UI window to request presentation after publishing
-palette and icon changes. Desktop startup supplies the initial settings.
+palette and icon changes. Theme creation attaches the configuration service
+directly, as do the Git model, terminal controller and breadcrumb collection.
 Syntax colors, the terminal color scheme and
 cell-based icon selection remain terminal adaptations. This does not provide
 a browser stylesheet or OS color scheme integration.
@@ -1227,17 +1228,21 @@ The pinned `DesktopMain.initServices` awaits `createWorkspaceService`,
 including `workspaceService.initialize(workspace)`, before starting the
 workbench. Minecode skipped the initial binding for a window with no
 settings paths. The first editor could then publish all defaults from
-inside its own configuration callback. Desktop startup now binds the
-configuration before Ready. Opening an editor, starting language features,
+inside its own configuration callback. Desktop startup now delivers the
+configuration before Ready. Initial settings reach theme creation, the Git
+model, the terminal controller and the breadcrumb collection during
+construction; there is no separate desktop binding pass. Migrations bind at
+construction and start at their registered Eventually phase. Opening an
+editor, starting language features,
 opening Search Editor and showing a theme picker no longer trigger that
 initial binding.
 
 `DesktopMain.createWorkspaceService` owns construction and watcher
 startup. The registry stays with the configuration service across
 workspace and profile changes. Cached preferences and extension point
-handlers release their references before service disposal. Minecode
-still constructs the workspace context separately and exposes a stable
-binding to consumers constructed before settings load.
+handlers release their references before service disposal. Minecode still
+constructs the workspace context separately and supplies the stable settings
+service directly to consumers constructed with the workbench.
 
 In the pin, `MainThreadConfiguration` gets the initial data and
 subsequent snapshots through `IConfigurationService.getConfigurationData`.
