@@ -18,7 +18,7 @@ const scm_view_mod = @import("../../../../vs/workbench/contrib/scm/browser/scmVi
 const std_uri = @import("../../../../vs/base/common/stdUri.zig");
 const window_fixture = @import("../../../../vs/workbench/test/browser/workbenchTestServices.zig");
 
-pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixture: type, comptime native: type) type {
+pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixture: type, comptime window_helpers: type) type {
     const TestWindow = window_fixture.TestWindow(Host.TerminalWorkbench, factory);
     const clickStatusEntry = TestWindow.clickStatusEntry;
     const closeQuickAccess = TestWindow.closeQuickAccess;
@@ -27,7 +27,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
     const runGitTest = git_fixture.runGitTest;
     const captureGitTest = git_fixture.captureGitTest;
     const pumpGitOperations = git_fixture.pumpGitOperations;
-    const pumpSidebarForTests = native.pumpSidebarForTests;
+    const pumpSidebarForTests = window_helpers.pumpSidebarForTests;
     const Workbench = Host.TerminalWorkbench;
     const seedFile = window_fixture.seedFile;
     const expectLine = window_fixture.expectLine;
@@ -35,7 +35,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
     const pumpHistoryForTests = git_fixture.pumpHistoryForTests;
     const pumpOpenForTests = TestWindow.pumpOpenForTests;
     const dispatchWindowKey = TestWindow.dispatchWindowKey;
-    const frameText = native.frameText;
+    const frameText = window_helpers.frameText;
     const cursorCell = Host.cursorCell;
     const renderFrame = Host.renderFrame;
 
@@ -2385,7 +2385,6 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try std.testing.expectEqualStrings(source_context.string, title_context.getValue("scmResourceGroup").string);
             const actions_mod = @import("../../../../vs/platform/actions/common/actions.zig");
             const ContextExpr = @import("../../../../vs/platform/contextkey/common/contextkey.zig").Expr;
-            const CommandArgument = @import("../../../../vs/platform/commands/common/commands.zig").CommandArgument;
             const Probe = struct {
                 runs: usize = 0,
                 correct_resource: bool = false,
