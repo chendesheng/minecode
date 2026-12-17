@@ -66,6 +66,34 @@ test "BreadcrumbsModel: filePath off and last" {
     try std.testing.expectEqual(@as(usize, 0), model.getElements().len);
 }
 
+test "BreadcrumbsModel: workspace folder changes update a live model and stop at disposal" {
+    const allocator = std.testing.allocator;
+    const workspace = try WorkspaceContextService.initWithFolders(allocator, "w", &.{});
+    defer workspace.deinit();
+    const folders = &workspace.on_did_change_workspace_folders;
+    const before = folders.listenerCount();
+    var updates: usize = 0;
+    {
+        const model = try BreadcrumbsModel.init(allocator, "/repo/src/file.ts", workspace, .{}, null, null);
+        defer model.deinit();
+        _ = try model.on_did_update.listen(&updates, struct {
+            fn changed(_: void, count: *usize) !void {
+                count.* += 1;
+            }
+        }.changed);
+        try std.testing.expect(!model.isRelative());
+        try std.testing.expectEqual(@as(usize, 3), model.getElements().len);
+        try workspace.addFolder("/repo");
+        try std.testing.expectEqual(@as(usize, 1), updates);
+        try std.testing.expect(model.isRelative());
+        try std.testing.expectEqual(@as(usize, 2), model.getElements().len);
+        try std.testing.expectEqualStrings("/repo/src", model.getElements()[0].file.path);
+    }
+    try std.testing.expectEqual(before, folders.listenerCount());
+    try workspace.addFolder("/other");
+    try std.testing.expectEqual(@as(usize, 1), updates);
+}
+
 test "BreadcrumbsModel: multi-root workspace keeps the root label" {
     const allocator = std.testing.allocator;
     const workspace = try WorkspaceContextService.initWithFolders(allocator, "w", &.{ "/repo/a", "/repo/b" });

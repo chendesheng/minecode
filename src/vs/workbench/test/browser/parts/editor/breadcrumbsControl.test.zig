@@ -355,7 +355,16 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
             try host.attachReadiness();
             defer host.deinit();
             host.scheduleFrames();
-            try control.model.?.refresh();
+            const model = control.model.?;
+            const src = try std.fs.path.join(allocator, &.{ root, "src" });
+            defer allocator.free(src);
+            try workbench.setWorkspaceFolders(&.{src});
+            try std.testing.expectEqual(control, workbench.breadcrumbs.activeControl().?);
+            try std.testing.expectEqual(model, control.model.?);
+            try std.testing.expectEqual(@as(usize, 1), model.getElements().len);
+            try workbench.setWorkspaceFolders(&.{root});
+            try std.testing.expectEqual(model, control.model.?);
+            try std.testing.expectEqual(@as(usize, 2), model.getElements().len);
             try std.testing.expect(host.frame_requested);
             try host.render();
 
