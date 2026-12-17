@@ -100,6 +100,7 @@ pub const Controller = struct {
             .file_service = self.host.file_service,
             .user_tasks_path = self.user_tasks_path,
             .output = self.host.output,
+            .configuration_service = self.host.configuration,
             .run_terminal = runTaskInTerminalHost,
             .reuse_terminal = reuseTaskTerminalHost,
             .terminate_terminal = terminateTaskTerminalHost,

@@ -449,6 +449,12 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             const wb = window.workbench;
             try wb.setUserSettingsPaths(&.{settings_path});
             try wb.output_service.append("tasks", "stale\n");
+            const tasks = try wb.task_host.?.getService();
+            try wb.setUserConfigurationValue("tasks.quickOpen.history", .{ .integer = 3 });
+            try std.testing.expectEqualStrings("stale\n", wb.output_service.getChannel("tasks").?.model.content);
+            var arena = std.heap.ArenaAllocator.init(a);
+            defer arena.deinit();
+            _ = try tasks.getWorkspaceTasks(arena.allocator());
             try wb.setUserConfigurationValue("tasks.quickOpen.history", .{ .integer = 5 });
             _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
             try std.testing.expectEqual(@as(usize, 0), wb.output_service.getChannel("tasks").?.model.content.len);

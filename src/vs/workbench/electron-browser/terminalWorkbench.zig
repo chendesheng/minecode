@@ -2295,9 +2295,6 @@ pub const TerminalWorkbench = struct {
         {
             self.requestFrame();
         }
-        if (config.affectsConfiguration(change, "tasks")) {
-            self.output_service.clearChannel(@import("../services/output/common/output.zig").TASKS_OUTPUT_CHANNEL_ID) catch {};
-        }
     }
 
     pub fn workingCopyService(self: *TerminalWorkbench) *WorkingCopyService {

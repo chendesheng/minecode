@@ -25,6 +25,7 @@ const QuickInputService = @import("../../../../platform/quickinput/browser/quick
 const QuickPick = @import("../../../../platform/quickinput/browser/quickInput.zig").QuickPick;
 const Item = @import("../../../../platform/quickinput/common/quickInput.zig").QuickPickItem;
 const QuickItem = @import("../../../../platform/quickinput/common/quickInput.zig").Item;
+const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const configuration_variables = @import("../../../../platform/configuration/common/configurationVariables.zig");
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
@@ -74,6 +75,7 @@ pub const Host = struct {
     marker_service: ?*MarkerService = null,
     user_tasks_path: ?[]const u8 = null,
     output: ?*OutputService = null,
+    configuration_service: ?configuration.IConfigurationService = null,
     activate: ?*const fn (*anyopaque, Allocator, []const u8) anyerror!void = null,
     run_terminal: *const fn (*anyopaque, Allocator, Value) anyerror!?*TerminalInstance = customLaunch,
     /// Relaunches the task's previous terminal when `presentation` permits
@@ -123,6 +125,10 @@ pub const AbstractTaskService = struct {
     next_handle: usize = 0,
     next_execution_id: usize = 1,
     on_did_change_task_config: Emitter(void),
+    // The terminal reads workspace tasks on demand instead of keeping the
+    // browser's workspace tasks promise. Remember when it first became live.
+    tasks_initialized: bool = false,
+    configuration_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     files_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     choose_task: Window.Task = .{},
     choose_pending: bool = false,
@@ -347,10 +353,10 @@ pub const AbstractTaskService = struct {
 
         fn startNext(self: *PendingDependency) anyerror!void {
             const owner = self.owner;
-            const workspace = owner.host.workspace orelse {
+            if (owner.host.workspace == null) {
                 self.dispose();
                 return;
-            };
+            }
             while (self.index < self.labels.len) {
                 const label = self.labels[self.index];
                 self.index += 1;
@@ -363,7 +369,7 @@ pub const AbstractTaskService = struct {
                 }
                 var load_arena = std.heap.ArenaAllocator.init(owner.allocator);
                 defer load_arena.deinit();
-                const configured = task_configuration.load(load_arena.allocator(), workspace.io, workspace.context) catch continue;
+                const configured = owner.getWorkspaceTasks(load_arena.allocator()) catch continue;
                 var found: ?Value = null;
                 for (configured) |task| {
                     const name = task_types.string(task, "name") orelse continue;
@@ -689,7 +695,22 @@ pub const AbstractTaskService = struct {
         self.completion = .{ .queue = host.window, .context = self, .run = completed, .progress = true };
         self.choose_task = .{ .queue = host.window, .context = self, .run = runDeferredChooseType, .progress = true };
         errdefer self.deinit();
+        if (host.configuration_service) |service| {
+            if (service.on_did_change_configuration) |changes| self.configuration_listener = try changes.listenDisposable(self, onConfigurationChanged);
+        }
         if (host.file_service) |file_service| self.files_listener = try file_service.on_did_files_change.listenDisposable(self, filesChanged);
+    }
+
+    fn onConfigurationChanged(change: configuration.Change, self: *AbstractTaskService) !void {
+        if (!self.tasks_initialized or !configuration.affectsConfiguration(change, "tasks")) return;
+        try self.workspaceTasksChanged();
+    }
+
+    fn workspaceTasksChanged(self: *AbstractTaskService) !void {
+        if (self.tasks_initialized) {
+            if (self.host.output) |output| output.clearChannel(@import("../../../services/output/common/output.zig").TASKS_OUTPUT_CHANNEL_ID) catch {};
+        }
+        try self.on_did_change_task_config.fire({});
     }
 
     // Local tasks.json is read by taskConfiguration, outside the settings
@@ -700,12 +721,13 @@ pub const AbstractTaskService = struct {
         defer temp.deinit();
         for (workspace.context.getWorkspace().folders.items) |folder| {
             const path = try @import("../../../services/configuration/common/configuration.zig").folderConfigPath(temp.allocator(), folder.resource, "tasks.json");
-            if (changes.affects(path, &.{})) return self.on_did_change_task_config.fire({});
+            if (changes.affects(path, &.{})) return self.workspaceTasksChanged();
         }
     }
 
     pub fn deinit(self: *@This()) void {
         if (self.files_listener) |listener| listener.dispose();
+        if (self.configuration_listener) |listener| listener.dispose();
         self.cancelPending();
         self.choose_task.cancel();
         self.execution_context.deinit();
@@ -923,7 +945,7 @@ pub const AbstractTaskService = struct {
     /// their source label is changed to User for the picker.
     fn loadConfiguredTasks(self: *@This(), a: Allocator, workspace: anytype) ![]const Value {
         var result: std.ArrayList(Value) = .empty;
-        const configured = try task_configuration.load(a, workspace.io, workspace.context);
+        const configured = try self.getWorkspaceTasks(a);
         try result.appendSlice(a, configured);
         const path = self.host.user_tasks_path orelse return result.items;
         const bytes = std.Io.Dir.cwd().readFileAlloc(workspace.io, path, a, .unlimited) catch return result.items;
@@ -1355,6 +1377,7 @@ pub const AbstractTaskService = struct {
         errdefer arena.deinit();
         const a = arena.allocator();
         var task = try self.normalize(a, value);
+        self.tasks_initialized = true;
         self.rememberLastTask(task) catch {};
         self.rememberRecentTask(task);
         if (self.host.resolve_config != null) task = try self.replaceConfigVariables(a, task);
@@ -1538,6 +1561,7 @@ pub const AbstractTaskService = struct {
 
     pub fn getWorkspaceTasks(self: *@This(), a: Allocator) ![]const Value {
         const workspace = self.host.workspace orelse return &.{};
+        self.tasks_initialized = true;
         return task_configuration.load(a, workspace.io, workspace.context);
     }
 
