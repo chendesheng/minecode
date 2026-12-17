@@ -77,16 +77,22 @@ pub const Workspace = struct {
         self.name = if (name) |value| try self.allocator.dupe(u8, value) else null;
     }
 
-    fn pathIsEqualOrParent(resource: []const u8, folder: []const u8) bool {
-        if (std.mem.eql(u8, resource, folder)) return true;
-        if (!std.mem.startsWith(u8, resource, folder)) return false;
-        if (folder.len == 0 or isSeparator(folder[folder.len - 1])) return true;
-        return isSeparator(resource[folder.len]);
+    /// URI.file normalizes Windows separators before upstream indexes
+    /// folders. Compare the native path spellings without changing labels.
+    pub fn pathsEqual(a: []const u8, b: []const u8) bool {
+        if (@import("builtin").os.tag != .windows) return std.mem.eql(u8, a, b);
+        if (a.len != b.len) return false;
+        for (a, b) |left, right| {
+            if (std.ascii.toLower(left) == std.ascii.toLower(right)) continue;
+            if (!std.fs.path.isSep(left) or !std.fs.path.isSep(right)) return false;
+        }
+        return true;
     }
 
-    fn isSeparator(ch: u8) bool {
-        if (ch == std.fs.path.sep) return true;
-        return std.fs.path.sep == '\\' and ch == '/';
+    fn pathIsEqualOrParent(resource: []const u8, folder: []const u8) bool {
+        if (resource.len < folder.len or !pathsEqual(resource[0..folder.len], folder)) return false;
+        return resource.len == folder.len or folder.len == 0 or
+            std.fs.path.isSep(folder[folder.len - 1]) or std.fs.path.isSep(resource[folder.len]);
     }
 
     /// Returns the closest containing folder, mirroring `getFolder`'s
@@ -113,4 +119,18 @@ test "Workspace: folders and closest lookup" {
     try std.testing.expectEqualStrings("root", workspace.getFolder("/root/file.txt").?.name);
     try std.testing.expectEqualStrings("sub", workspace.getFolder("/root/sub/file.txt").?.name);
     try std.testing.expect(workspace.getFolder("/other/file.txt") == null);
+}
+
+test "Workspace: Windows folder lookup accepts native and URI separators" {
+    var workspace = try Workspace.init(std.testing.allocator, "test");
+    defer workspace.deinit();
+    _ = try workspace.addFolder("C:/repo", "repo");
+    _ = try workspace.addFolder("C:/repo\\src", "src");
+    if (@import("builtin").os.tag == .windows) {
+        try std.testing.expectEqualStrings("src", workspace.getFolder("c:\\repo/src/a.zig").?.name);
+        try std.testing.expectEqualStrings("repo", workspace.getFolder("C:\\repo\\src2\\a.zig").?.name);
+    } else {
+        try std.testing.expect(workspace.getFolder("C:/repo\\src/a.zig").?.index == 1);
+        try std.testing.expect(workspace.getFolder("C:\\repo\\src\\a.zig") == null);
+    }
 }

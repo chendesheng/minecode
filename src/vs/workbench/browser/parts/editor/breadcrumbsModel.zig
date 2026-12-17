@@ -375,7 +375,7 @@ fn trimTrailingSeparators(path: []const u8) []const u8 {
 }
 
 fn samePath(a: []const u8, b: []const u8) bool {
-    return std.mem.eql(u8, trimTrailingSeparators(a), trimTrailingSeparators(b));
+    return workspace_mod.Workspace.pathsEqual(trimTrailingSeparators(a), trimTrailingSeparators(b));
 }
 
 fn isRoot(path: []const u8) bool {
