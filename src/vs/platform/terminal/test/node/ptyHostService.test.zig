@@ -103,13 +103,24 @@ test "pty host serves a child process over the IPC boundary" {
         else => return err,
     };
     defer child.deinit();
+    var loop = try @import("ui").HostLoop.init(allocator, null);
+    defer loop.deinit();
+    var queue: @import("../../../../base/common/windowDispatch.zig").Queue = .{ .io = io };
+    var failure: ?anyerror = null;
+    const target = service.Readiness{ .loop = &loop, .window = &queue, .failure = &failure };
+    try client.attachReadiness(target);
+    defer client.detachReadiness();
+    client.detachReadiness();
+    try std.testing.expect(client.registration == null);
+    try client.attachReadiness(target);
     var polls: usize = 0;
     while (child.exit == null and polls < 500) : (polls += 1) {
         if (client.fd()) |fd| {
             var fds = [_]std.posix.pollfd{.{ .fd = fd, .events = std.posix.POLL.IN, .revents = 0 }};
             if ((std.posix.poll(&fds, 100) catch 0) == 0) continue;
         }
-        if (!(client.poll() catch false)) break;
+        _ = try loop.wait(0, &.{});
+        if (failure) |err| return err;
     }
     try std.testing.expectEqualStrings("hello", child.takeData());
     try std.testing.expectEqual(@as(?i32, 3), child.exit.?.code);
