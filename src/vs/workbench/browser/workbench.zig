@@ -112,7 +112,7 @@ pub const Workbench = struct {
         try self.registerListeners(accessor);
         try self.renderWorkbench(accessor, parent, options);
         try self.layout.createWorkbenchLayout();
-        self.layout.layoutTerminal(geometry);
+        self.layout.layout();
         try self.restore(accessor, has_previous_state);
     }
 
@@ -224,7 +224,7 @@ pub const Workbench = struct {
         self.listeners[5] = try self.lifecycle_api.on_will_shutdown.listenDisposable(self, stopRestoration);
         const geometry = self.layout.terminal_geometry.?;
         try restoration.restoreEditors(accessor, geometry.part, self.factories.?, has_previous_state);
-        if (has_previous_state) self.layout.layoutTerminal(geometry);
+        if (has_previous_state) self.layout.layout();
         // Native storage/profile initialization completes asynchronously
         // after startup. Await that input before restoring layout parts.
         try self.restore_state_ready.wait(self.allocator, .{ .context = self, .run = onRestoreStateReady });

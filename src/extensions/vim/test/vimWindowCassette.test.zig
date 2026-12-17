@@ -80,7 +80,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const expected_name = expected.name orelse return error.MissingBufferName;
             const expected_cursor = expected.cursor orelse return error.MissingCursor;
 
-            workbench.layoutAll();
+            workbench.layout_api.layout();
             try checkLayout(workbench, layout);
 
             const active_tab = workbench.activeTab() orelse return error.NoActiveTab;

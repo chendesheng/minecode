@@ -4124,7 +4124,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         fn verifyGleamLocalWorkspace(host: *Extensions, wb: *terminal_window_type) !void {
             const editor = wb.activeTab().?.editor;
             const position = try gallerySymbolPosition(editor.model, 12, "register_element");
-            wb.layoutAll();
+            wb.layout_api.layout();
             expectGalleryHover(wb, position, "Nil") catch |err| {
                 for (host.services.output_service.channels.items) |channel| {
                     if (std.ascii.findIgnoreCase(channel.descriptor.id, "gleam.gleam") == null) continue;
@@ -4154,7 +4154,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         fn verifyElmLocalWorkspace(host: *Extensions, wb: *terminal_window_type) !void {
             const editor = wb.activeTab().?.editor;
             const position = try gallerySymbolPosition(editor.model, 58, "formatTime");
-            wb.layoutAll();
+            wb.layout_api.layout();
             expectGalleryHover(wb, position, "Posix") catch |err| {
                 for (host.services.output_service.channels.items) |channel| {
                     if (std.ascii.findIgnoreCase(channel.descriptor.id, "elmtooling.elm-ls-vscode") == null) continue;
@@ -4225,7 +4225,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const model = editor.model;
             const features = wb.language_features.?;
             const position = try gallerySymbolPosition(model, 4, "Double");
-            wb.layoutAll();
+            wb.layout_api.layout();
             try expectGalleryHover(wb, position, "Double");
             const styling_deadline = time_compat.milliTimestamp(io) + 30_000;
             while (!model.hasSomeSemanticTokens() and time_compat.milliTimestamp(io) < styling_deadline) {
@@ -4282,7 +4282,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const library = wb.activeTab().?.editor;
             // Exercise inlay hints in the valid library package. gopls may
             // omit hints for the intentionally ill-typed diagnostic fixture.
-            wb.layoutAll();
+            wb.layout_api.layout();
             const inlay_position = try gallerySymbolPosition(library.model, 3, "Double");
             try expectGalleryHover(wb, inlay_position, "Double");
             const InlayController = @import("../../../editor/contrib/inlayHints/browser/inlayHintsController.zig").InlayHintsController;
@@ -5283,7 +5283,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const model = editor.model;
             const features = wb.language_features.?;
             // Roslyn supplies range tokens and hints for the visible viewport.
-            wb.layoutAll();
+            wb.layout_api.layout();
             try paintRepositoryEditor(wb);
             try expectGalleryHover(wb, try gallerySymbolPosition(model, 4, "Twice"), "Twice");
             const InlayController = @import("../../../editor/contrib/inlayHints/browser/inlayHintsController.zig").InlayHintsController;
@@ -5890,7 +5890,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const io = std.testing.io;
             const editor = wb.activeTab().?.editor;
             const position = try gallerySymbolPosition(editor.model, 49, "initialRegisters");
-            wb.layoutAll();
+            wb.layout_api.layout();
             expectGalleryHover(wb, position, ":: Registers") catch |err| {
                 for (host.services.output_service.channels.items) |channel| {
                     if (std.ascii.findIgnoreCase(channel.descriptor.id, "haskell.haskell") == null) continue;
@@ -6016,7 +6016,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const a = std.testing.allocator;
             const io = std.testing.io;
             const editor = wb.activeTab().?.editor;
-            wb.layoutAll();
+            wb.layout_api.layout();
             const position = try gallerySymbolPosition(editor.model, 104, "asInt");
             expectGalleryHover(wb, position, "asInt") catch |err| {
                 for (host.services.output_service.channels.items) |channel| {

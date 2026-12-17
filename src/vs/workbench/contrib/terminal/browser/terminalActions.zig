@@ -171,7 +171,6 @@ pub const TerminalActionServices = struct {
     editor_focused: *const fn (*anyopaque) bool,
     focused_terminal: *const fn (*anyopaque) ?*TerminalInstance,
     focus_panel: *const fn (*anyopaque) void,
-    layout: *const fn (*anyopaque) void,
     layout_service: @import("../../../services/layout/browser/layoutService.zig").IWorkbenchLayoutService,
     panel_instances_removed: *const fn (*anyopaque, *TerminalService) anyerror!void,
 
@@ -215,7 +214,7 @@ pub const TerminalActionServices = struct {
                         if (err != error.Canceled) std.log.warn("Terminal tab configuration failed: {s}", .{@errorName(err)});
                         return;
                     };
-                    owner.layout(owner.context);
+                    owner.layout_service.layout();
                 }
             }.complete });
             return;
@@ -289,7 +288,7 @@ pub const TerminalActionServices = struct {
 
     pub fn openEditorToSide(self: *TerminalActionServices, parent: ?*TerminalInstance) !void {
         const service = try self.ensure_service(self.context);
-        self.layout(self.context);
+        self.layout_service.layout();
         const direction = groups.preferredSideBySideGroupDirection(if (self.configuration.*) |config| config.interface() else null);
         _ = try service.createEditorToSide(self.part, direction, parent);
         try self.reveal_editor(self.context, false);

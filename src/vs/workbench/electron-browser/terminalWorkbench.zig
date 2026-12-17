@@ -705,6 +705,7 @@ pub const TerminalWorkbench = struct {
             try editor_groups.EditorGroupsService.init(allocator, .{});
         errdefer self.service.deinit();
         self.part = try editor_part.EditorPart(GroupPane).initWithState(allocator, self.service, if (previous_editor_state) |previous| previous.serialized_grid else null);
+        self.layout.terminal_geometry = self.geometry();
         const factories = if (state) |previous| previous.registry else &self.core.editor_factory_registry;
         if (factories.file_editor_factory == null) try @import("../workbench.common.main.zig").registerFileEditorFactory(factories);
         self.part.file_editor_factory = try factories.getFileEditorFactory();
@@ -801,7 +802,7 @@ pub const TerminalWorkbench = struct {
             .layout = struct {
                 fn run(context: *anyopaque) void {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    host.layoutAll();
+                    host.layout.layout();
                 }
             }.run,
             .focus_editor = focusWindowEditor,
@@ -911,7 +912,7 @@ pub const TerminalWorkbench = struct {
             .layout_changed = struct {
                 fn run(context: *anyopaque) void {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    host.layoutAll();
+                    host.layout.layout();
                 }
             }.run,
             .editor_resolver = self.editor_resolver_api,
@@ -1189,7 +1190,7 @@ pub const TerminalWorkbench = struct {
                 .layout = struct {
                     fn run(context: *anyopaque) void {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        host.layoutAll();
+                        host.layout.layout();
                     }
                 }.run,
                 .focus_editor = focusWindowEditor,
@@ -2401,7 +2402,7 @@ pub const TerminalWorkbench = struct {
     }
 
     fn onGridChanged(_: void, self: *TerminalWorkbench) !void {
-        self.layoutAll();
+        self.layout.layout();
         self.updatePartFocus() catch {};
         self.requestFrame();
     }
@@ -2482,7 +2483,7 @@ pub const TerminalWorkbench = struct {
         try self.view_descriptor_service.resetWorkspace();
         try self.ensureConfiguration();
         self.terminal_controller.syncWorkspace();
-        self.layoutAll();
+        self.layout.layout();
         try self.quick_access.setWorkspace(self.workspace);
         try self.workspace.notifyWorkspaceFoldersChanged(replacement.getWorkspace());
         if (configuration_path) |path| {
@@ -2527,7 +2528,7 @@ pub const TerminalWorkbench = struct {
         try self.ensureConfiguration();
         if (self.preferences.on_did_change_settings_resource) |*event| try event.fire({});
         try self.layout.onZenModeConfigurationChange(null);
-        self.layoutAll();
+        self.layout.layout();
     }
 
     /// Sets the user keybinding files. They are watched by the settings
@@ -2678,7 +2679,7 @@ pub const TerminalWorkbench = struct {
     pub fn prepareSidebarFromWorkspace(self: *TerminalWorkbench) !void {
         try self.ensureConfiguration();
         self.sidebar_part.attachActivityBar(&self.activity_bar_part);
-        self.layoutAll();
+        self.layout.layout();
     }
 
     pub fn showActivity(self: *TerminalWorkbench, index: usize) !void {
@@ -2696,7 +2697,7 @@ pub const TerminalWorkbench = struct {
         _ = try self.sidebar_part.openPaneCompositeWithFocus(id, focus);
         try self.setSidebarVisible(true);
         try self.syncActivityBarVisibility();
-        self.layoutAll();
+        self.layout.layout();
         // CompositePart.showComposite lays out the active body before focus.
         _ = try self.sidebar_part.pane.layoutActiveComposite(self.sidebar_part.compositeLayout(self.geometry(), self.theme_controller.theme_palette));
         if (focus) {
@@ -2711,7 +2712,7 @@ pub const TerminalWorkbench = struct {
         try self.setSidebarVisible(visible);
         self.setFocus(if (visible) .sidebar else .editor);
         self.statusbar.main_part.clearFocus();
-        self.layoutAll();
+        self.layout.layout();
     }
 
     pub fn focusSidebar(self: *TerminalWorkbench) void {
@@ -2786,7 +2787,7 @@ pub const TerminalWorkbench = struct {
             self.statusbar.main_part.clearFocus();
             if (self.breadcrumbs.activeControl()) |control| control.setFocused(false);
         }
-        self.layoutAll();
+        self.layout.layout();
         return true;
     }
 
@@ -2815,10 +2816,6 @@ pub const TerminalWorkbench = struct {
     fn openTerminalEditorWithProfile(context: *anyopaque, profile: terminal_platform.ITerminalProfile) !void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         try self.terminal_controller.openEditorWithProfile(profile);
-    }
-
-    pub fn layoutAll(self: *TerminalWorkbench) void {
-        self.layout.layoutTerminal(self.geometry());
     }
 
     fn paneExists(self: *const TerminalWorkbench, pane: *GroupPane) bool {
@@ -3322,7 +3319,7 @@ pub const TerminalWorkbench = struct {
     pub const GroupDirection = enum { left, right, up, down };
 
     fn findAdjacentPane(self: *TerminalWorkbench, direction: editor_groups.GroupDirection, wrap: bool) !?*GroupPane {
-        self.layoutAll();
+        self.layout.layout();
         return self.part.findGroup(.{ .direction = direction }, self.activePane() orelse return null, wrap);
     }
 
@@ -3332,14 +3329,14 @@ pub const TerminalWorkbench = struct {
     }
 
     fn onEditorGroupsChanged(self: *TerminalWorkbench) !void {
-        self.layoutAll();
+        self.layout.layout();
         self.requestFrame();
     }
 
     fn onEditorPartFocus(_: void, self: *TerminalWorkbench) !void {
         const pane = self.activePane() orelse return;
         pane.syncActivePane();
-        self.layoutAll();
+        self.layout.layout();
         if (pane.activeTab()) |tab| try tab.ensureControllers();
         self.focusEditor();
     }
@@ -3365,7 +3362,7 @@ pub const TerminalWorkbench = struct {
     /// Port of the `workbench.action.focus*Group` family. `wrap` matches
     /// upstream's focus actions, which wrap at the grid edge.
     pub fn focusGroupLocation(self: *TerminalWorkbench, location: GroupLocation) !void {
-        self.layoutAll();
+        self.layout.layout();
         const source = self.activePane() orelse return;
         if (try self.part.findGroup(.{ .location = location }, source, true)) |view| try self.focusPane(view);
     }
@@ -3454,7 +3451,7 @@ pub const TerminalWorkbench = struct {
             .layout = struct {
                 fn run(context: *anyopaque) void {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    host.layoutAll();
+                    host.layout.layout();
                 }
             }.run,
             .focus_editor = focusWindowEditor,
@@ -3975,7 +3972,7 @@ pub const TerminalWorkbench = struct {
         self.sidebar_part.setLayoutSettings(values) catch {};
         self.layout.setPartHidden(!TitlebarPart.activityActionsEnabled(values.activity_bar_location), .titlebar) catch {};
         self.syncActivityBarVisibility() catch {};
-        self.layoutAll();
+        self.layout.layout();
     }
 
     /// Port of `SidebarPart.onDidChangeActivityBarLocation`: the rail is shown
@@ -4126,8 +4123,9 @@ pub const TerminalWorkbench = struct {
         try self.ui_window.resize(new_cols, new_rows);
         self.cols = new_cols;
         self.rows = new_rows;
+        self.layout.terminal_geometry = self.geometry();
 
-        self.layoutAll();
+        self.layout.layout();
     }
 
     /// Hosts call this after the terminal capability probe. Cell borders keep
@@ -4137,7 +4135,7 @@ pub const TerminalWorkbench = struct {
         if (self.outline_pane.view) |view| view.setBorderRendering(enabled);
         if (self.part.cell_borders == enabled) return;
         self.part.setCellBorders(enabled);
-        if (self.geometry().sidebarShown() or self.geometry().panelShown() or self.part.maximized_group != null) self.layoutAll();
+        if (self.geometry().sidebarShown() or self.geometry().panelShown() or self.part.maximized_group != null) self.layout.layout();
     }
 
     pub fn setCellBorderCapabilities(self: *TerminalWorkbench, capabilities: ?ui.cell_border.Capabilities) void {
@@ -4610,9 +4608,6 @@ fn terminalWindowHost(workbench: *TerminalWorkbench) terminal_window_controller.
         fn get(context: *anyopaque) *TerminalWorkbench {
             return @ptrCast(@alignCast(context));
         }
-        fn layoutAll(context: *anyopaque) void {
-            get(context).layoutAll();
-        }
         fn updatePartFocus(context: *anyopaque) anyerror!void {
             try get(context).updatePartFocus();
         }
@@ -4635,7 +4630,6 @@ fn terminalWindowHost(workbench: *TerminalWorkbench) terminal_window_controller.
         .context_menu = &workbench.context_menu_api,
         .tab_focus = &workbench.tab_focus,
         .views = &workbench.views_api,
-        .layout_all = Adapter.layoutAll,
         .update_part_focus = Adapter.updatePartFocus,
         .keybindings = &workbench.window_keybindings,
         .report_error = reportInputFailure,

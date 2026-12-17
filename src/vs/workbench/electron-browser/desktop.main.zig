@@ -115,7 +115,6 @@ pub const DesktopMain = struct {
         if (window.core.startup_window == null) return error.WorkbenchAlreadyStarted;
         try initServices(window);
         window.previous_state = null;
-        window.layout.terminal_geometry = window.geometry();
         try window.registerNativeListeners();
         const instantiation = try window.core.startup(&window.services);
         window.native_window = try instantiation.createInstance(native_window.NativeWindow, native_window.NativeWindow.descriptor);

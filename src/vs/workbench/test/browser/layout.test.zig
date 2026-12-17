@@ -183,7 +183,7 @@ const SashEndpointHarness = struct {
 
     fn changed(_: void, self: *@This()) !void {
         self.rects = Grid.layout(ui.Rect.fromFloats(0, 0, 80, 23), self.activity_width, self.layout.size(.sidebar), self.layout.size(.panel), self.layout.getSideBarPosition(), self.layout.getPanelPosition(), self.layout.getPanelAlignment());
-        self.layout.layout(80, 24, self.rects, ui.Rect.fromFloats(0, 23, 80, 1));
+        self.layout.layoutParts(80, 24, self.rects, ui.Rect.fromFloats(0, 23, 80, 1));
     }
 
     fn assertEndpoints(self: *@This()) !void {

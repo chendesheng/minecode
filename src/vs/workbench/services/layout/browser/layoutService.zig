@@ -20,6 +20,7 @@ pub const Direction = @import("../../../../base/browser/ui/grid/grid.zig").Direc
 
 pub const IWorkbenchLayoutService = struct {
     context: *anyopaque,
+    layout_fn: *const fn (*anyopaque) void,
     get_side_bar_position: *const fn (*anyopaque) Position,
     get_panel_position: *const fn (*anyopaque) Position,
     set_panel_position: *const fn (*anyopaque, Position) anyerror!void,
@@ -81,6 +82,10 @@ pub const IWorkbenchLayoutService = struct {
     /// last grid layout without forcing DOM layout during a paint callback.
     pub fn getPartBounds(self: @This(), part: Parts) ?ui.Rect {
         return self.get_part_bounds(self.context, part);
+    }
+
+    pub fn layout(self: @This()) void {
+        self.layout_fn(self.context);
     }
 
     pub fn getSize(self: @This(), part: Parts) IViewSize {

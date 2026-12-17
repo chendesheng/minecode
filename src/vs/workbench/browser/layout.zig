@@ -335,7 +335,7 @@ pub const Layout = struct {
     }
 
     pub fn interface(self: *Layout) layout_service.IWorkbenchLayoutService {
-        return .{ .context = self, .get_side_bar_position = getSideBarPositionContext, .get_panel_position = getPanelPositionContext, .set_panel_position = setPanelPositionContext, .get_panel_alignment = getPanelAlignmentContext, .set_panel_alignment = setPanelAlignmentContext, .on_did_change_panel_position = &self.on_did_change_panel_position, .on_did_change_panel_alignment = &self.on_did_change_panel_alignment, .get_visible_neighbor_part = getVisibleNeighborPartContext, .get_container = getContainerContext, .get_part_bounds = getPartBoundsContext, .get_size = getSizeContext, .set_size = setSizeContext, .resize_part = resizePartContext, .register_part = registerPartContext, .is_visible = isVisibleContext, .has_focus = hasFocusContext, .focus_part = focusPartContext, .set_part_hidden = setPartHiddenContext, .on_did_change_part_visibility = &self.on_did_change_part_visibility, .on_did_change_zen_mode = &self.on_did_change_zen_mode, .on_did_change_main_editor_centered = &self.on_did_change_main_editor_centered, .on_did_change_panel_maximized = &self.on_did_change_panel_maximized, .is_panel_maximized = isPanelMaximizedContext, .toggle_maximized_panel = toggleMaximizedPanelContext, .is_zen_mode_active = zenMode, .toggle_zen_mode = toggleZenModeContext, .is_main_editor_centered = mainEditorCentered, .center_main_editor_layout = centerMainEditorLayoutContext };
+        return .{ .context = self, .layout_fn = layoutContext, .get_side_bar_position = getSideBarPositionContext, .get_panel_position = getPanelPositionContext, .set_panel_position = setPanelPositionContext, .get_panel_alignment = getPanelAlignmentContext, .set_panel_alignment = setPanelAlignmentContext, .on_did_change_panel_position = &self.on_did_change_panel_position, .on_did_change_panel_alignment = &self.on_did_change_panel_alignment, .get_visible_neighbor_part = getVisibleNeighborPartContext, .get_container = getContainerContext, .get_part_bounds = getPartBoundsContext, .get_size = getSizeContext, .set_size = setSizeContext, .resize_part = resizePartContext, .register_part = registerPartContext, .is_visible = isVisibleContext, .has_focus = hasFocusContext, .focus_part = focusPartContext, .set_part_hidden = setPartHiddenContext, .on_did_change_part_visibility = &self.on_did_change_part_visibility, .on_did_change_zen_mode = &self.on_did_change_zen_mode, .on_did_change_main_editor_centered = &self.on_did_change_main_editor_centered, .on_did_change_panel_maximized = &self.on_did_change_panel_maximized, .is_panel_maximized = isPanelMaximizedContext, .toggle_maximized_panel = toggleMaximizedPanelContext, .is_zen_mode_active = zenMode, .toggle_zen_mode = toggleZenModeContext, .is_main_editor_centered = mainEditorCentered, .center_main_editor_layout = centerMainEditorLayoutContext };
     }
 
     fn getVisibleNeighborPartContext(context: *anyopaque, part: Parts, direction: grid.Direction) ?Parts {
@@ -509,7 +509,7 @@ pub const Layout = struct {
         if (!std.meta.eql(style, container.style())) container.setStyle(style) catch {};
     }
 
-    pub fn layout(self: *Layout, cols: usize, rows: usize, rects: WorkbenchGrid.Rects, statusbar: ui.Rect) void {
+    pub fn layoutParts(self: *Layout, cols: usize, rows: usize, rects: WorkbenchGrid.Rects, statusbar: ui.Rect) void {
         if (self.main_container) |container| {
             var style = container.style();
             style.background = self.background;
@@ -524,10 +524,15 @@ pub const Layout = struct {
         self.layoutPart(.statusbar, statusbar);
     }
 
-    /// Terminal view of Layout.layout: apply the same grid rects to the
-    /// registered parts and the editor group's centered/maximized layout.
-    pub fn layoutTerminal(self: *Layout, geometry: TerminalGeometry) void {
-        self.terminal_geometry = geometry;
+    fn layoutContext(context: *anyopaque) void {
+        const self: *Layout = @ptrCast(@alignCast(context));
+        self.layout();
+    }
+
+    /// The native window supplies client dimensions on creation and resize.
+    /// Parts and commands can then lay out the current grid through the service.
+    pub fn layout(self: *Layout) void {
+        const geometry = self.terminal_geometry orelse return;
         if (self.workbench_grid.activeSash()) |sash| {
             const visible = switch (sash) {
                 .sidebar => geometry.sidebar_part.activity_bar != null, // snapped sash retains pointer capture
@@ -537,7 +542,7 @@ pub const Layout = struct {
         }
         const rects = geometry.workbenchGridLayout();
         self.layoutPart(.titlebar, geometry.titlebarRect());
-        self.layout(geometry.cols, geometry.rows, rects, geometry.statusBarRect());
+        self.layoutParts(geometry.cols, geometry.rows, rects, geometry.statusBarRect());
         if (self.isVisible(.editor)) geometry.part.layout(self.centeredEditorRect(rects.editor));
         geometry.part.modal.layoutContainer(self.main_container, geometry.cols, geometry.rows, geometry.titlebarRect().bottom().snap());
         self.layoutSashes(if (geometry.panelShown()) geometry.panel_part.pane.activeToolbarWidth(geometry.panelRect()) else 0) catch {};

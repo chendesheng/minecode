@@ -65,7 +65,6 @@ pub const Host = struct {
     context_menu: *const context_menus.IContextMenuService,
     tab_focus: *const @import("../../../../editor/browser/config/tabFocus.zig").TabFocus,
     views: *const @import("../../../services/views/common/viewsService.zig").IViewsService,
-    layout_all: *const fn (*anyopaque) void,
     update_part_focus: *const fn (*anyopaque) anyerror!void,
     report_error: *const fn (*anyopaque, anyerror) void,
     keybindings: *@import("../../../services/keybinding/browser/keybindingService.zig").WindowKeybindings,
@@ -394,7 +393,7 @@ pub const Controller = struct {
                 if (instance.id != id) continue;
                 try pane.activateTab(tab);
                 pane.group.service.activateGroup(pane.group);
-                self.host.layout_all(self.host.context);
+                self.host.layout_api.layout();
                 if (!preserve_focus) self.host.layout_api.focusPart(.editor);
                 return;
             }
@@ -435,7 +434,7 @@ pub const Controller = struct {
         if (service.count() == 0) {
             if (self.panelActive() and self.terminalConfig().hide_on_last_closed) self.hidePanel();
         }
-        self.host.layout_all(self.host.context);
+        self.host.layout_api.layout();
         self.revealActiveTab();
     }
 
@@ -609,10 +608,6 @@ pub const Controller = struct {
                 const c = get(context);
                 c.host.layout_api.focusPart(.panel);
             }
-            fn layoutFn(context: *anyopaque) void {
-                const c = get(context);
-                c.host.layout_all(c.host.context);
-            }
             fn panelInstancesRemoved(context: *anyopaque, service: *TerminalService) !void {
                 try get(context).onPanelTerminalsRemoved(service);
             }
@@ -637,14 +632,13 @@ pub const Controller = struct {
             .editor_focused = Adapter.editorFocusedFn,
             .focused_terminal = Adapter.focusedTerminalFn,
             .focus_panel = Adapter.focusPanelFn,
-            .layout = Adapter.layoutFn,
             .layout_service = self.host.layout_api.*,
             .panel_instances_removed = Adapter.panelInstancesRemoved,
         };
     }
 
     fn revealEditor(self: *Controller) void {
-        self.host.layout_all(self.host.context);
+        self.host.layout_api.layout();
         self.host.layout_api.focusPart(.editor);
     }
 
