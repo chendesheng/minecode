@@ -21,6 +21,7 @@ pub fn registerViewContainer(registry: *views.ViewContainersRegistry) !void {
     _ = try registry.register(.{
         .id = model.VIEW_ID,
         .title = "Extensions",
+        .fixed_header_as_view = true,
         .icon = terminal_icon.codicon(codicons.Codicon.extensions, "X"),
         .order = 4,
     }, .sidebar, .{});

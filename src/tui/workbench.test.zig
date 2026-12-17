@@ -15449,6 +15449,8 @@ test "Workbench: SCM headers toggle on click and Load More pages the history" {
     const keys = workbench.core.context_keys;
     try std.testing.expect(keys.getContextKeyValue("view.workbench.scm.visible").boolean);
     try std.testing.expect(keys.getContextKeyValue("view.workbench.scm.history.visible").boolean);
+    try std.testing.expectEqual(view, workbench.views_api.getActiveViewWithId(@TypeOf(view.*)).?);
+    try std.testing.expect(workbench.views_api.isViewVisible("workbench.scm.history"));
     try std.testing.expect(keys.getContextKeyValue("view.graph.visible") == .undefined_value);
 
     // Pointer motion over the Graph header never collapses the section and

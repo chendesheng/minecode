@@ -43,6 +43,8 @@ pub const ViewContainer = struct {
     hide_if_empty: bool = false,
     /// Explicit factory mounting replaces the upstream constructor descriptor.
     lazy_mount: bool = false,
+    /// The terminal search header is itself addressable by the container ID.
+    fixed_header_as_view: bool = false,
     order: usize = 0,
     storage_id: ?[]const u8 = null,
     location: ViewContainerLocation = .sidebar,
@@ -58,6 +60,8 @@ pub const ViewContainerDescriptor = struct {
     hide_if_empty: bool = false,
     /// Explicit factory mounting replaces the upstream constructor descriptor.
     lazy_mount: bool = false,
+    /// The terminal search header is itself addressable by the container ID.
+    fixed_header_as_view: bool = false,
     order: usize = 0,
     storage_id: ?[]const u8 = null,
 };
@@ -208,6 +212,7 @@ pub const ViewContainersRegistry = struct {
             .icon = descriptor.icon,
             .hide_if_empty = descriptor.hide_if_empty,
             .lazy_mount = descriptor.lazy_mount,
+            .fixed_header_as_view = descriptor.fixed_header_as_view,
             .order = descriptor.order,
             .storage_id = descriptor.storage_id,
             .location = location,

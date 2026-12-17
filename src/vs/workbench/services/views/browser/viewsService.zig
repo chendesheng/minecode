@@ -1,8 +1,8 @@
 // Port of the view lookup, opening, closing and visibility behavior in
 // `src/vs/workbench/services/views/browser/viewsService.ts`.
-// Terminal composites have explicit native view factories. Registrations
-// borrow their mounted view slots instead of creating DOM views through
-// constructor reflection. Descriptor IDs retain their existing terminal aliases.
+// The terminal has merged single-view bodies, shared pane containers
+// and a fixed Extensions search header. Resolve the mounted instance
+// through its owning part, including after moves and workspace changes.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
@@ -19,24 +19,12 @@ const layout_mod = @import("../../layout/browser/layoutService.zig");
 const IPaneCompositePartService = @import("../../panecomposite/browser/panecomposite.zig").IPaneCompositePartService;
 const Location = descriptors_mod.ViewContainerLocation;
 
-/// A standalone single-view composite uses its container ID. A view in a
-/// ViewPaneContainer resolves its current descriptor model, including moves.
-pub const ViewLocation = union(enum) { descriptor: []const u8, container: []const u8 };
-
-pub const ViewRegistration = struct {
-    id: []const u8,
-    location: ViewLocation,
-    context: *anyopaque,
-    get: *const fn (*anyopaque) ?*anyopaque,
-
-    pub fn pointerSlot(comptime View: type, slot: *?*View, location: ViewLocation) ViewRegistration {
-        return .{ .id = View.ID, .location = location, .context = @ptrCast(slot), .get = struct {
-            fn get(context: *anyopaque) ?*anyopaque {
-                const value: *?*View = @ptrCast(@alignCast(context));
-                return if (value.*) |view| view else null;
-            }
-        }.get };
-    }
+const ViewTarget = struct {
+    container: []const u8,
+    location: Location,
+    /// Shared panes keep layout aliases. A merged body or fixed header
+    /// receives focus through the composite itself.
+    pane_id: ?[]const u8 = null,
 };
 
 pub const ViewsService = struct {
@@ -57,7 +45,6 @@ pub const ViewsService = struct {
     layout_service: layout_mod.IWorkbenchLayoutService = undefined,
     activity_bar: ?*ActivityBarPart = null,
     custom_containers: std.StringHashMapUnmanaged(*ViewPaneContainer) = .empty,
-    view_registrations: std.StringHashMapUnmanaged(ViewRegistration) = .empty,
 
     pub fn init(allocator: Allocator, descriptors: *descriptors_mod.ViewDescriptorService, sidebar: *SidebarPart) ViewsService {
         return .{ .allocator = allocator, .on_did_change_view_visibility = .init(allocator), .on_did_change_focused_view = .init(allocator), .view_descriptor_service = descriptors, .sidebar = sidebar };
@@ -85,7 +72,6 @@ pub const ViewsService = struct {
         self.visible_view_context_keys.deinit(self.allocator);
         self.on_did_change_view_visibility.deinit();
         self.custom_containers.deinit(self.allocator);
-        self.view_registrations.deinit(self.allocator);
     }
 
     pub fn attach(self: *ViewsService, panes: IPaneCompositePartService, layout: layout_mod.IWorkbenchLayoutService, service: contextkey.IContextKeyService) !void {
@@ -129,38 +115,18 @@ pub const ViewsService = struct {
         return key;
     }
 
-    pub fn registerView(self: *ViewsService, registration: ViewRegistration) !void {
-        try self.view_registrations.putNoClobber(self.allocator, registration.id, registration);
-    }
-
-    pub fn deregisterView(self: *ViewsService, id: []const u8) void {
-        _ = self.view_registrations.remove(id);
-    }
-
     /// Mount a contribution into its registered view container using the
     /// same native PaneView factory and visibility events as built-ins.
     pub fn mountContributedPane(self: *ViewsService, container_id: []const u8, pane: pane_mod.Pane) !void {
         const container = self.getViewPaneContainer(container_id) orelse try self.createCustomContainer(container_id);
         errdefer if (container.panes.items.len == 0) self.disposeCustomContainer(container_id);
-        try self.registerView(.{
-            .id = pane.id,
-            .location = .{ .descriptor = pane.id },
-            .context = pane.context,
-            .get = identityView,
-        });
-        errdefer self.deregisterView(pane.id);
         try container.addPane(pane);
     }
 
     pub fn unmountContributedPane(self: *ViewsService, container_id: []const u8, id: []const u8) void {
-        self.deregisterView(id);
         const container = self.getViewPaneContainer(container_id) orelse return;
         container.removePane(id);
         if (container.panes.items.len == 0) self.disposeCustomContainer(container_id);
-    }
-
-    fn identityView(context: *anyopaque) ?*anyopaque {
-        return context;
     }
 
     pub fn getViewPaneContainer(self: *ViewsService, id: []const u8) ?*ViewPaneContainer {
@@ -254,29 +220,41 @@ pub const ViewsService = struct {
         return .{ .context = self, .on_did_change_view_visibility = &self.on_did_change_view_visibility, .on_did_change_focused_view = &self.on_did_change_focused_view, .get_active_view = getActiveViewWithId, .get_view = getViewWithId, .open_view = openView, .is_view_visible = isViewVisible, .close_view = closeView };
     }
 
-    fn resolveView(self: *ViewsService, id: []const u8) ?ViewRegistration {
-        if (self.view_registrations.get(id)) |registered| return registered;
-        // Like openView, require an active descriptor before resolving a
-        // composite. Its registered body can be mounted by openPaneComposite.
-        const model = self.view_descriptor_service.getViewContainerByViewId(id) orelse return null;
+    fn resolveView(self: *ViewsService, id: []const u8) ?ViewTarget {
+        const descriptors = self.view_descriptor_service;
+        const model = descriptors.getViewContainerByViewId(id) orelse {
+            const container = descriptors.getViewContainerById(id) orelse return null;
+            if (!container.fixed_header_as_view) return null;
+            return .{ .container = container.id, .location = descriptors.getViewContainerLocationById(id) orelse return null };
+        };
+        const descriptor = model.activeViewDescriptor(id) orelse return null;
+        if (!std.mem.eql(u8, descriptor.view_id orelse descriptor.id, id)) return null;
         const container = model.container.id;
-        const location = self.view_descriptor_service.getViewContainerLocationById(container) orelse return null;
+        const location = descriptors.getViewContainerLocationById(container) orelse return null;
         const part = switch (location) {
             .panel => &(self.panel orelse return null).pane,
             .sidebar => &self.sidebar.pane,
             .auxiliary_bar => return null,
         };
         const body = part.bodies.get(container) orelse return null;
-        const view = body.single_view orelse return null;
-        if (!std.mem.eql(u8, view.id, id)) return null;
-        return .{ .id = id, .location = .{ .container = container }, .context = view.context, .get = view.get };
+        if (body.single_view) |view| {
+            if (!std.mem.eql(u8, view.id, id)) return null;
+            return .{ .container = container, .location = location };
+        }
+        return .{ .container = container, .location = location, .pane_id = descriptor.id };
     }
 
-    fn containerId(self: *ViewsService, registration: ViewRegistration) ?[]const u8 {
-        return switch (registration.location) {
-            .container => |id| id,
-            .descriptor => |id| if (self.view_descriptor_service.getViewContainerByViewId(id)) |model| model.container.id else null,
+    fn getView(self: *ViewsService, target: ViewTarget, id: []const u8) ?*anyopaque {
+        if (self.getViewPaneContainer(target.container)) |container| return container.getView(id);
+        const part = switch (target.location) {
+            .panel => &(self.panel orelse return null).pane,
+            .sidebar => &self.sidebar.pane,
+            .auxiliary_bar => return null,
         };
+        const body = part.bodies.get(target.container) orelse return null;
+        const view = body.single_view orelse return null;
+        if (!std.mem.eql(u8, view.id, id)) return null;
+        return view.get(view.context);
     }
 
     fn getActiveViewPaneContainer(self: *ViewsService, id: []const u8, location: Location) ?*ViewPaneContainer {
@@ -300,67 +278,60 @@ pub const ViewsService = struct {
 
     fn getViewWithId(context: *anyopaque, id: []const u8) ?*anyopaque {
         const self: *ViewsService = @ptrCast(@alignCast(context));
-        const registration = self.resolveView(id) orelse return null;
-        _ = self.containerId(registration) orelse return null;
-        return registration.get(registration.context);
+        return self.getView(self.resolveView(id) orelse return null, id);
+    }
+
+    fn getActiveView(self: *ViewsService, target: ViewTarget, id: []const u8) ?*anyopaque {
+        if (!self.isViewContainerVisible(target.container, target.location)) return null;
+        if (target.pane_id) |pane_id| {
+            const container = self.getViewPaneContainer(target.container) orelse return null;
+            if (!container.model.isVisible(pane_id)) return null;
+            return container.getView(id);
+        }
+        return self.getView(target, id);
     }
 
     fn getActiveViewWithId(context: *anyopaque, id: []const u8) ?*anyopaque {
         const self: *ViewsService = @ptrCast(@alignCast(context));
-        const registration = self.resolveView(id) orelse return null;
-        const container = self.containerId(registration) orelse return null;
-        const location = self.view_descriptor_service.getViewContainerLocationById(container) orelse return null;
-        if (!self.isViewContainerVisible(container, location)) return null;
-        if (registration.location == .descriptor) {
-            const pane_container = self.getActiveViewPaneContainer(container, location) orelse return null;
-            if (!pane_container.model.isVisible(registration.location.descriptor)) return null;
-        }
-        return registration.get(registration.context);
+        return self.getActiveView(self.resolveView(id) orelse return null, id);
     }
 
     fn isViewVisible(context: *anyopaque, id: []const u8) bool {
         const self: *ViewsService = @ptrCast(@alignCast(context));
-        _ = getActiveViewWithId(context, id) orelse return false;
-        const registration = self.resolveView(id) orelse return false;
-        if (registration.location == .container) return true;
-        const container = self.containerId(registration) orelse return false;
-        const location = self.view_descriptor_service.getViewContainerLocationById(container) orelse return false;
-        const pane_container = self.getActiveViewPaneContainer(container, location) orelse return false;
-        return pane_container.isBodyVisible(registration.location.descriptor);
+        const target = self.resolveView(id) orelse return false;
+        _ = self.getActiveView(target, id) orelse return false;
+        const pane_id = target.pane_id orelse return true;
+        const container = self.getViewPaneContainer(target.container) orelse return false;
+        return container.isBodyVisible(pane_id);
     }
 
     fn openView(context: *anyopaque, id: []const u8, focus: bool) !?*anyopaque {
         const self: *ViewsService = @ptrCast(@alignCast(context));
-        const registration = self.resolveView(id) orelse return null;
-        const container = self.containerId(registration) orelse return null;
-        const location = self.view_descriptor_service.getViewContainerLocationById(container) orelse return null;
-        if (!try self.pane_composite_service.openPaneComposite(container, location, registration.location == .container and focus)) return null;
-        if (registration.location == .descriptor) {
-            const pane_container = self.getActiveViewPaneContainer(container, location) orelse return null;
-            const view_id = registration.location.descriptor;
-            pane_container.model.setVisible(view_id, true);
-            pane_container.model.setCollapsed(view_id, false);
-            pane_container.setActive(view_id);
-            if (focus) self.layout_service.focusPart(partForLocation(location));
+        const target = self.resolveView(id) orelse return null;
+        if (!try self.pane_composite_service.openPaneComposite(target.container, target.location, target.pane_id == null and focus)) return null;
+        if (target.pane_id) |pane_id| {
+            const container = self.getActiveViewPaneContainer(target.container, target.location) orelse return null;
+            container.model.setVisible(pane_id, true);
+            container.model.setCollapsed(pane_id, false);
+            container.setActive(pane_id);
+            if (focus) self.layout_service.focusPart(partForLocation(target.location));
         }
-        return registration.get(registration.context);
+        return self.getView(target, id);
     }
 
     fn closeView(context: *anyopaque, id: []const u8) !void {
         const self: *ViewsService = @ptrCast(@alignCast(context));
-        _ = getActiveViewWithId(context, id) orelse return;
-        const registration = self.resolveView(id) orelse return;
-        const container = self.containerId(registration) orelse return;
-        const location = self.view_descriptor_service.getViewContainerLocationById(container) orelse return;
-        if (registration.location == .descriptor) {
-            const pane_container = self.getActiveViewPaneContainer(container, location) orelse return;
-            const visible = try pane_container.model.visibleViews(self.allocator);
+        const target = self.resolveView(id) orelse return;
+        _ = self.getActiveView(target, id) orelse return;
+        if (target.pane_id) |pane_id| {
+            const container = self.getViewPaneContainer(target.container) orelse return;
+            const visible = try container.model.visibleViews(self.allocator);
             defer self.allocator.free(visible);
             if (visible.len > 1) {
-                pane_container.model.setCollapsed(registration.location.descriptor, true);
+                container.model.setCollapsed(pane_id, true);
                 return;
             }
         }
-        try self.layout_service.setPartHidden(true, partForLocation(location));
+        try self.layout_service.setPartHidden(true, partForLocation(target.location));
     }
 };

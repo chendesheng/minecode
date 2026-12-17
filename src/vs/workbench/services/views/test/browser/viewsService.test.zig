@@ -14,6 +14,19 @@ const TestWindow = @import("../../../../test/browser/workbenchTestServices.zig")
 
 pub fn Tests(comptime Window: type, comptime factory: @import("../../../../browser/parts/editor/editorPane.zig").EditorViewFactory) type {
     return struct {
+        test "ViewsService: the Extensions search header resolves on first open" {
+            const window = try TestWindow(Window, factory).init(std.testing.allocator, std.testing.io, &.{}, 100, 24);
+            defer window.deinit();
+            const Extensions = @import("../../../../contrib/extensions/browser/extensionsViews.zig").ExtensionsListView;
+            const service = window.workbench.views_api;
+            try std.testing.expect(service.getViewWithId(Extensions) == null);
+            const view = (try service.openView(Extensions, true)).?;
+            try std.testing.expectEqual(view, service.getActiveViewWithId(Extensions).?);
+            try service.closeView(Extensions.ID);
+            try std.testing.expect(service.getActiveViewWithId(Extensions) == null);
+            try std.testing.expectEqual(view, service.getViewWithId(Extensions).?);
+        }
+
         test "ViewsService: contributions reuse the descriptor model across mounts" {
             const window = try TestWindow(Window, factory).init(std.testing.allocator, std.testing.io, &.{}, 100, 24);
             defer window.deinit();

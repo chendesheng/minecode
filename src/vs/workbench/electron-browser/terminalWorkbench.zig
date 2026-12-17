@@ -61,7 +61,7 @@ const editor_factory = @import("../common/editor/editorFactory.zig");
 const tui_editor_mod = @import("../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
 const Editor = tui_editor_mod.Editor;
 const file_icon = @import("../services/themes/browser/fileIconThemeData.zig");
-const Sidebar = @import("../contrib/files/browser/views/explorerView.zig").Sidebar;
+
 const activity_bar_mod = @import("../browser/parts/activitybar/activitybarPart.zig");
 const TitlebarPart = @import("../browser/parts/titlebar/titlebarPart.zig").TitlebarPart;
 const ActivityBarPart = @import("../browser/parts/activitybar/activitybarPart.zig").ActivityBarPart;
@@ -122,7 +122,7 @@ const lifecycle_mod = @import("../services/lifecycle/common/lifecycle.zig");
 const ServiceCollection = @import("../../platform/instantiation/common/serviceCollection.zig").ServiceCollection;
 const InstantiationService = @import("../../platform/instantiation/common/instantiationService.zig").InstantiationService;
 const outline_pane_mod = @import("../contrib/outline/browser/outlinePane.zig");
-const OutlinePane = outline_pane_mod.OutlinePane;
+
 const quick_input_common = @import("../../platform/quickinput/common/quickInput.zig");
 const dialogs = @import("../../platform/dialogs/common/dialogs.zig");
 const markers_contribution = @import("../contrib/markers/browser/markers.contribution.zig");
@@ -176,11 +176,11 @@ const git_mod = @import("../../../extensions/git/src/git.zig");
 const scm_contribution = @import("../contrib/scm/browser/scm.contribution.zig");
 const SCMContribution = scm_contribution.SCMContribution;
 const extensions_workbench_service = @import("../contrib/extensions/browser/extensionsWorkbenchService.zig");
-const extensions_views = @import("../contrib/extensions/browser/extensionsViews.zig");
+
 const extensions_viewlet = @import("../contrib/extensions/browser/extensionsViewlet.zig");
 const workbench_desktop_main = @import("../workbench.desktop.main.zig");
 const scm_common = @import("../contrib/scm/common/scm.zig");
-const scm_view_mod = @import("../contrib/scm/browser/scmViewPane.zig");
+
 const scm_history_view_mod = @import("../contrib/scm/browser/scmHistoryViewPane.zig");
 const sidebar_view_state_mod = @import("../browser/parts/views/sidebarViewState.zig");
 const view_pane_container_mod = @import("../browser/parts/views/viewPaneContainer.zig");
@@ -213,7 +213,6 @@ pub const IWorkbenchOptions = desktop_main.IWorkbenchOptions;
 const views_service = @import("../services/views/common/viewsService.zig");
 
 const ViewsService = @import("../services/views/browser/viewsService.zig").ViewsService;
-const ViewRegistration = @import("../services/views/browser/viewsService.zig").ViewRegistration;
 
 pub const TerminalWorkbench = struct {
     core: desktop_main.PortableWorkbench,
@@ -1526,13 +1525,6 @@ pub const TerminalWorkbench = struct {
         self.layout.view_descriptor_service = &self.view_descriptor_service;
         self.window_views.panel = &self.panel_part;
         try self.window_views.attach(self.pane_composite_api, self.layout_api, self.core.context_keys);
-        for ([_]ViewRegistration{
-            ViewRegistration.pointerSlot(Sidebar, &self.explorer.view, .{ .descriptor = "explorer" }),
-            ViewRegistration.pointerSlot(OutlinePane, &self.outline_pane.view, .{ .descriptor = "outline" }),
-            ViewRegistration.pointerSlot(scm_view_mod.SCMViewPane, &self.scm.changes, .{ .descriptor = "changes" }),
-            ViewRegistration.pointerSlot(scm_history_view_mod.SCMHistoryViewPane, &self.scm.history, .{ .descriptor = "graph" }),
-            ViewRegistration.pointerSlot(extensions_views.ExtensionsListView, &self.extensions_controller.list, .{ .container = extensions_views.ExtensionsListView.ID }),
-        }) |registration| try self.window_views.registerView(registration);
         self.views_api = self.window_views.interface();
         try self.output_service.attachViews(self.views_api);
         self.output_api = self.output_service.interface();
