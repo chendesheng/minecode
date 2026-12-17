@@ -6331,9 +6331,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                     const pane = wb.activeTab().?;
                     try pane.view.paint();
                     var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = source.gutterWidth(), .y = 1 };
-                    try std.testing.expect(try pane.dispatchPaneMouse(&down, false));
+                    try std.testing.expect(try pane.dispatchPaneMouse(&down));
                     var up = ui.MouseEvent{ .kind = .up, .button = .left, .x = down.x, .y = down.y };
-                    try std.testing.expect(try pane.dispatchPaneMouse(&up, false));
+                    try std.testing.expect(try pane.dispatchPaneMouse(&up));
                 } else try source.setCursorPosition(Position.init(line, 1));
                 // Selection deltas must already be in wire order before a
                 // dependent command, without a host pump or window turn.

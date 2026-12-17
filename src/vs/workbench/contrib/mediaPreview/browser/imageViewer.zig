@@ -60,6 +60,8 @@ pub const CellRect = struct {
 /// grid cannot be addressed beyond this many cells on either axis.
 pub const max_rendered_cells: usize = 297;
 
+pub const SCALE_PINCH_FACTOR = 0.075;
+
 pub const zoom_levels = [_]f64{ 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.5, 2, 3, 5, 7, 10, 15, 20 };
 
 /// Next predefined zoom level above `scale`, or `MAX_SCALE`.

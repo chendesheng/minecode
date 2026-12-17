@@ -6,6 +6,8 @@
 //! The portable state and load/reload controller live in
 //! `src/vs/workbench/contrib/mediaPreview/browser/`; this file owns painting,
 //! hit testing, scroll/zoom input and the terminal image handle.
+//! For a non-button surface the terminal reports down/up separately.
+//! The viewer captures focus and modifiers on down and zooms on release.
 //!
 //! Async terminal adaptation: `initAsync` starts the read/decode on the
 //! window worker pool. Completion applies the result and uploads the terminal
@@ -79,6 +81,7 @@ pub const ImagePreviewPane = struct {
     dirty: bool = true,
     focused: bool = false,
     button_node: ?*ui.Node = null,
+    pending_zoom: ?enum { zoom_in, zoom_out } = null,
     theme: ?*const theme_colors_mod.ThemeColors = null,
     background: u32 = 0,
 
@@ -374,7 +377,7 @@ pub const ImagePreviewPane = struct {
         try text.setStyle(.{ .color = foreground, .text_align = .center });
         _ = try container.appendChild(text);
 
-        const button = try doc.createElement(.div);
+        const button = try doc.createElement(.button);
         try button.setStyle(.{
             .padding = .{ .top = 0, .right = 1, .bottom = 0, .left = 1 },
             .background = button_background,
@@ -461,47 +464,54 @@ pub const ImagePreviewPane = struct {
         return .changed;
     }
 
-    pub fn handleMouse(self: *ImagePreviewPane, event: *const ui.MouseEvent, focus_gained: bool) Action {
-        if (event.kind == .wheel) {
-            if (event.mods.ctrl or event.mods.alt) {
-                if (!self.editor.hasImage() or event.delta_y == 0) return .none;
-                const viewport = viewer_mod.CellRect{ .cols = self.width, .rows = self.height };
-                const cell = self.cellSize();
-                if (event.delta_y > 0) self.editor.zoomOut(viewport, cell) else self.editor.zoomIn(viewport, cell);
-                self.dirty = true;
-                return .changed;
-            }
-            var action: Action = .none;
-            if (event.delta_y != 0) {
-                action = self.scrollKey(0, event.delta_y);
-            }
-            if (event.delta_x != 0) {
-                const horizontal = self.scrollKey(event.delta_x, 0);
-                if (horizontal == .changed) action = .changed;
-            }
-            return action;
+    fn onMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        if (event.default_prevented) return;
+        const self = control(context.?);
+        const body = self.body.element orelse return;
+        const zoom_modifier = if (@import("builtin").os.tag == .macos) event.mods.alt else event.mods.ctrl;
+        switch (event.kind) {
+            .wheel => {
+                if (event.mods.ctrl) event.preventDefault();
+                if (!self.editor.hasImage()) return;
+                if (zoom_modifier or event.mods.ctrl) {
+                    event.preventDefault();
+                    if (event.delta_y == 0) return;
+                    const viewport = viewer_mod.CellRect{ .cols = self.width, .rows = self.height };
+                    const scale = self.editor.viewer.currentNumericScale(viewport, self.cellSize());
+                    const delta: f64 = if (event.delta_y > 0) 1 else -1;
+                    self.setScale(.{ .number = scale * (1 - delta * viewer_mod.SCALE_PINCH_FACTOR) });
+                } else {
+                    _ = self.scrollKey(event.delta_x, event.delta_y);
+                }
+            },
+            .down => {
+                if (event.button != .left) return;
+                self.pending_zoom = null;
+                if (!body.contains(body.ownerDocument().focusedElement())) return;
+                if (self.button_node) |button| if (button.contains(event.target)) return;
+                self.pending_zoom = if (zoom_modifier) .zoom_out else .zoom_in;
+            },
+            .up => {
+                const zoom = self.pending_zoom orelse return;
+                self.pending_zoom = null;
+                if (event.button != .left or !self.imageVisible()) return;
+                if (zoom == .zoom_out) self.zoomOut() else self.zoomIn();
+            },
+            .click => {
+                const button = self.button_node orelse return;
+                if (event.button != .left or !button.contains(event.target)) return;
+                event.preventDefault();
+                event.stopPropagation();
+                _ = applyAction(self, .open_text) catch |err| {
+                    std.log.warn("Image editor input failed: {s}", .{@errorName(err)});
+                };
+            },
+            else => {},
         }
-        if (event.kind != .down or event.button != .left) return .none;
-
-        if (self.button_node) |button| {
-            if (self.hitNode(event.x, event.y)) |node| {
-                if (node == button or node.parent == button) return .open_text;
-            }
-        }
-        if (focus_gained) return .changed;
-        if (!self.editor.hasImage() or !self.runtime.enabled()) return .none;
-
-        const viewport = viewer_mod.CellRect{ .cols = self.width, .rows = self.height };
-        const cell = self.cellSize();
-        if (event.mods.ctrl or event.mods.alt) self.editor.zoomOut(viewport, cell) else self.editor.zoomIn(viewport, cell);
-        self.dirty = true;
-        return .changed;
     }
 
-    fn hitNode(self: *ImagePreviewPane, x: usize, y: usize) ?*ui.Node {
-        const root = self.body.element orelse return null;
-        const origin = root.boundingRect();
-        return root.ownerDocument().defaultView().?.elementFromPoint(x + origin.x.snap(), y + origin.y.snap()) catch null;
+    fn cancelPress(context: ?*anyopaque, _: *ui.MouseEvent) void {
+        control(context.?).pending_zoom = null;
     }
 
     fn hostRead(context: *anyopaque, allocator: Allocator, path: []const u8) anyerror!image_preview_editor.FileContent {
@@ -811,7 +821,6 @@ fn createPaneAt(context: *anyopaque, base: *BaseInput, placement: pane_registry.
         .mount = mountControl,
         .paint = paintControl,
         .layout = layoutControl,
-        .pointer = pointerControl,
         .theme = themeControl,
         .focus = focusControl,
         .redraw = redrawControl,
@@ -820,7 +829,7 @@ fn createPaneAt(context: *anyopaque, base: *BaseInput, placement: pane_registry.
         .destroy = destroyControl,
         .release_input = releaseInput,
         .body = &pane.body.element,
-        .mouse = mouseControl,
+        .focus_after_press = true,
     });
     tab.image_input = imageHandle(input);
     tab.image_runtime = opening.images;
@@ -838,11 +847,6 @@ fn onKeyDown(context: ?*anyopaque, event: *ui.KeyEvent) void {
         event.preventDefault();
         event.stopPropagation();
     }
-}
-
-fn mouseControl(context: *anyopaque, event: *const ui.MouseEvent, focus_gained: bool) !bool {
-    const pane = control(context);
-    return applyAction(pane, pane.handleMouse(event, focus_gained));
 }
 
 fn applyAction(pane: *ImagePreviewPane, action: Action) !bool {
@@ -863,14 +867,19 @@ fn paintControl(context: *anyopaque, x: usize, y: usize, w: usize, h: usize) !vo
     try control(context).paint(x, y, w, h);
 }
 fn mountControl(context: *anyopaque, parent: *ui.Node) !void {
-    try control(context).body.mountWithListener(parent, .{ .context = context, .key_down = onKeyDown });
+    try control(context).body.mountWithListener(parent, .{
+        .context = context,
+        .key_down = onKeyDown,
+        .mouse_down = ImagePreviewPane.onMouse,
+        .mouse_up = ImagePreviewPane.onMouse,
+        .mouse_leave = ImagePreviewPane.cancelPress,
+        .click = ImagePreviewPane.onMouse,
+        .wheel = ImagePreviewPane.onMouse,
+    });
 }
 
 fn layoutControl(context: *anyopaque, w: usize, h: usize) !void {
     try control(context).layout(@max(w, 1), @max(h, 1));
-}
-fn pointerControl(context: *anyopaque, x: usize, y: usize) !ui.Pointer {
-    return (try control(context).pointerAt(x, y)) orelse .default;
 }
 fn themeControl(context: *anyopaque, palette: ?*const theme_colors_mod.ThemeColors) void {
     control(context).setThemeColors(palette);

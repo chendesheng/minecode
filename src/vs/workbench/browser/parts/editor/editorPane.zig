@@ -181,7 +181,6 @@ pub const RegisteredPane = struct {
     /// Control exposed by the pane in place of the tab's text editor.
     editor_control: ?*anyopaque = null,
     paint: *const fn (*anyopaque, usize, usize, usize, usize) anyerror!void,
-    pointer: *const fn (*anyopaque, usize, usize) anyerror!ui.Pointer,
     theme: *const fn (*anyopaque, ?*const theme_colors_mod.ThemeColors) void,
     destroy: *const fn (*anyopaque) void,
     release_input: ?*const fn (*EditorInput) void = null,
@@ -189,8 +188,8 @@ pub const RegisteredPane = struct {
     set_input_options: ?*const fn (*anyopaque, *EditorInput) void = null,
     /// Borrowed from the pane. The body takes focus before its first paint.
     body: *const ?*ui.Node,
-    /// Whether the press had to activate the editor before delivery.
-    mouse: ?*const fn (*anyopaque, *const ui.MouseEvent, bool) anyerror!bool = null,
+    /// Viewers that read the previous focus on press activate in bubble.
+    focus_after_press: bool = false,
     layout: ?*const fn (*anyopaque, usize, usize) anyerror!void = null,
     redraw: ?*const fn (*anyopaque) void = null,
     reload: ?*const fn (*anyopaque) void = null,
@@ -207,9 +206,6 @@ pub const RegisteredPane = struct {
             fn paint(context: *anyopaque, x: usize, y: usize, w: usize, h: usize) !void {
                 try get(context).paint(x, y, w, h);
             }
-            fn pointer(context: *anyopaque, x: usize, y: usize) !ui.Pointer {
-                return (try get(context).pointerAt(x, y)) orelse .default;
-            }
             fn theme(context: *anyopaque, palette: ?*const theme_colors_mod.ThemeColors) void {
                 get(context).setThemeColors(palette);
             }
@@ -219,11 +215,8 @@ pub const RegisteredPane = struct {
             fn mount(context: *anyopaque, parent: *ui.Node) !void {
                 try get(context).mount(parent);
             }
-            fn mouse(context: *anyopaque, event: *const ui.MouseEvent, _: bool) !bool {
-                return get(context).handleMouse(event);
-            }
         };
-        return .{ .context = pane, .paint = Adapter.paint, .pointer = Adapter.pointer, .theme = Adapter.theme, .destroy = Adapter.destroy, .body = &pane.body, .mouse = if (@hasDecl(@typeInfo(T).pointer.child, "handleMouse")) Adapter.mouse else null, .mount = if (@hasDecl(@typeInfo(T).pointer.child, "mount")) Adapter.mount else null };
+        return .{ .context = pane, .paint = Adapter.paint, .theme = Adapter.theme, .destroy = Adapter.destroy, .body = &pane.body, .mount = if (@hasDecl(@typeInfo(T).pointer.child, "mount")) Adapter.mount else null };
     }
 };
 
@@ -552,11 +545,8 @@ pub const Tab = struct {
         if (self.multi_diff) |multi| multi.widget.impl.syncScrollAfterInput() catch {};
     }
 
-    pub fn dispatchPaneMouse(self: *Tab, event: *ui.MouseEvent, focus_gained: bool) !bool {
-        if (self.registered_pane) |pane| {
-            const mouse = pane.mouse orelse return false;
-            _ = try mouse(pane.context, event, focus_gained);
-        } else if (self.isDiff() or self.isMultiDiff()) {
+    pub fn dispatchPaneMouse(self: *Tab, event: *ui.MouseEvent) !bool {
+        if (self.isDiff() or self.isMultiDiff()) {
             _ = self.handleDiffMouse(event) catch false;
         } else {
             if (self.codeEditorControl() == null) return false;
@@ -840,7 +830,7 @@ pub const Tab = struct {
     /// directly from the box tree without the editor cell conversion.
     pub fn pointerElement(self: *const Tab, kind: ui.MouseKind) ?*ui.Node {
         if (self.markdown_preview) |preview| return preview.body.element;
-        if (self.registered_pane) |pane| if (pane.mouse == null) return self.element;
+        if (self.registered_pane != null) return self.element;
         if (self.terminal_control != null or self.view.dom_mouse) return self.element;
         // The results editor still owns scrolling over the query form.
         return if (kind == .wheel) null else self.headerElement();
@@ -855,7 +845,6 @@ pub const Tab = struct {
     /// Pointer shape for panes that still receive pane-relative cells.
     /// Mounted DOM controls use the window's hit-tested box directly.
     pub fn pointerAt(self: *Tab, x: usize, y: usize) !ui.Pointer {
-        if (self.registered_pane) |pane| return pane.pointer(pane.context, x, y);
         if (self.terminal_control != null) return .text;
         if (self.multi_diff) |multi| return multi.vtable.pointer_at(multi.context, x, y);
         if (self.diff) |diff| return diff.widget.pointerAt(x, y);
@@ -1466,23 +1455,15 @@ test "Tab: options, visibility and boundary sashes clear on dispose" {
     var marker: u8 = 0;
     const Pane = struct {
         fn paint(_: *anyopaque, _: usize, _: usize, _: usize, _: usize) anyerror!void {}
-        fn pointer(_: *anyopaque, _: usize, _: usize) anyerror!ui.Pointer {
-            return .default;
-        }
         fn theme(_: *anyopaque, _: ?*const @import("../../themeColors.zig").ThemeColors) void {}
         fn destroy(_: *anyopaque) void {}
-        fn mouse(_: *anyopaque, _: *const ui.MouseEvent, _: bool) anyerror!bool {
-            return false;
-        }
     };
     const tab = try Tab.initRegisteredPane(@import("../../../../editor/standalone/browser/terminalEditorView.zig").View.createHandle, allocator, io, &input, 20, 5, "test-lifecycle", false, .{
         .context = &marker,
         .paint = Pane.paint,
-        .pointer = Pane.pointer,
         .theme = Pane.theme,
         .destroy = Pane.destroy,
         .body = &@as(?*ui.Node, null),
-        .mouse = Pane.mouse,
     });
     try std.testing.expect(!tab.visible);
     try std.testing.expect(tab.options == null);

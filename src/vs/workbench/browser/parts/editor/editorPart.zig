@@ -1163,7 +1163,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             hit.event.current_target = null;
             hit.event.phase = .target;
             hit.event.is_trusted = false;
-            _ = hit.tab.dispatchPaneMouse(&hit.event, focus_gained) catch |err| {
+            _ = hit.tab.dispatchPaneMouse(&hit.event) catch |err| {
                 std.log.warn("Editor mouse input failed: {s}", .{@errorName(err)});
                 return;
             };

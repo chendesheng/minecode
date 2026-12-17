@@ -383,6 +383,7 @@ pub fn EditorGroupView(comptime View: type) type {
             if (self.dom != null) return;
             self.dom = try GroupDom.create(grid);
             try self.dom.?.group.addEventListener(.{ .context = self, .capture = true, .mouse_down = onContainerMouseDown, .focus_in = onContainerFocus });
+            try self.dom.?.group.addEventListener(.{ .context = self, .mouse_down = onContainerMouseDown });
             if (comptime @hasDecl(@typeInfo(View).pointer.child, "hideEditorHovers")) {
                 try self.dom.?.editor_container.addEventListener(.{ .context = self, .mouse_leave = onPaneLeave });
             }
@@ -419,6 +420,8 @@ pub fn EditorGroupView(comptime View: type) type {
             const self: *Self = @ptrCast(@alignCast(context.?));
             const tab = self.activeTab() orelse return;
             if (comptime @hasDecl(@typeInfo(View).pointer.child, "pointerElement")) {
+                const after_press = if (tab.registered_pane) |pane| pane.focus_after_press else false;
+                if ((event.phase == .bubble) != after_press) return;
                 const element = tab.pointerElement(.down) orelse return;
                 // A press inside the already focused editor is not a new
                 // group activation. Re-focusing here would blur its widget
