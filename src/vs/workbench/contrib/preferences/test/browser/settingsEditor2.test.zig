@@ -169,7 +169,6 @@ pub fn Tests(comptime Host: type, comptime createView: anytype) type {
     const Workbench = Host.TerminalWorkbench;
     const TestWindow = fixture.TestWindow(Workbench, createView);
     const seedFile = fixture.seedFile;
-    const grid_attr_italic = fixture.grid_attr_italic;
     const dispatchWindowKey = TestWindow.dispatchWindowKey;
     const dispatchWindowPointer = TestWindow.dispatchWindowPointer;
     const dispatchCapturedPointer = TestWindow.dispatchCapturedPointer;
@@ -183,11 +182,11 @@ pub fn Tests(comptime Host: type, comptime createView: anytype) type {
     return struct {
         fn dispatchSettingsPointer(pane: *SettingsEditor2, sample: *const ui.MouseEvent) !bool {
             const window = pane.body.?.ownerDocument().defaultView().?;
-            var event = sample.*;
-            event.x += pane.origin_x;
-            event.y += pane.origin_y;
-            const changed = try window.dispatchMouseAt(&event);
-            return changed or event.default_prevented or event.propagation_stopped;
+            var mouse = sample.*;
+            mouse.x += pane.origin_x;
+            mouse.y += pane.origin_y;
+            const changed = try window.dispatchMouseAt(&mouse);
+            return changed or mouse.default_prevented or mouse.propagation_stopped;
         }
 
         fn paintSettingsPane(workbench: *Workbench, pane: *SettingsEditor2, width: usize, height: usize) !void {
@@ -577,7 +576,8 @@ pub fn Tests(comptime Host: type, comptime createView: anytype) type {
             const siblings = pane.toc.rows.items.len;
             const editor_count = pane.toc.rows.items[editor_index].group.count;
             const expectEditorCount = struct {
-                fn check(grid: *const ui.CellGrid, index: usize, count: usize) !void {
+                fn check(surface: *ui.Window, index: usize, count: usize) !void {
+                    const grid = surface.grid();
                     var buf: [32]u8 = undefined;
                     const label = try std.fmt.bufPrint(&buf, "Text Editor ({d})", .{count});
                     for (label, 0..) |byte, column| {
@@ -585,7 +585,7 @@ pub fn Tests(comptime Host: type, comptime createView: anytype) type {
                     }
                 }
             }.check;
-            try expectEditorCount(wb.ui_window.grid(), editor_index, editor_count);
+            try expectEditorCount(wb.ui_window, editor_index, editor_count);
             const last_count = pane.toc.rows.items[siblings - 1].group.count;
             const select_editor = ui.MouseEvent{ .kind = .down, .x = 5, .y = 2 + editor_index };
             try std.testing.expect(try dispatchSettingsPointer(pane, &select_editor));
@@ -608,12 +608,12 @@ pub fn Tests(comptime Host: type, comptime createView: anytype) type {
             try paintSettingsPane(wb, pane, 115, 32);
             try std.testing.expectEqual(@as(u32, 0xeab4), wb.ui_window.grid().cluster[arrow_cell]);
             try std.testing.expect(!pane.search_box.focused);
-            try expectEditorCount(wb.ui_window.grid(), editor_index, editor_count);
+            try expectEditorCount(wb.ui_window, editor_index, editor_count);
             pane.setOptions("@id:editor.insertSpaces", .user);
             try paintSettingsPane(wb, pane, 115, 32);
             for (pane.toc.rows.items, 0..) |entry, i| {
                 if (std.mem.eql(u8, entry.group.id, "editor")) {
-                    try expectEditorCount(wb.ui_window.grid(), i, 1);
+                    try expectEditorCount(wb.ui_window, i, 1);
                     break;
                 }
             } else return error.TestUnexpectedResult;
@@ -1054,8 +1054,8 @@ pub fn Tests(comptime Host: type, comptime createView: anytype) type {
             defer allocator.free(title);
             const indicator = "(Modified in User)";
             const start = std.mem.indexOf(u8, title, indicator) orelse return error.TestUnexpectedResult;
-            for (1..start) |x| try std.testing.expect(!grid_attr_italic(grid, x, 2));
-            for (start..start + indicator.len) |x| try std.testing.expect(grid_attr_italic(grid, x, 2));
+            for (1..start) |x| try std.testing.expect(!fixture.isItalic(wb.ui_window, x, 2));
+            for (start..start + indicator.len) |x| try std.testing.expect(fixture.isItalic(wb.ui_window, x, 2));
             pane.setOptions("@id:editor.tabSize @lang:zig @modified", .user);
             try std.testing.expectEqual(@as(usize, 1), pane.rows.items.len);
             try std.testing.expectEqual(@as(i64, 8), pane.rows.items[0].element.value.?.integer);

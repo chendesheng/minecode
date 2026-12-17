@@ -17,20 +17,8 @@ pub fn seedFile(allocator: std.mem.Allocator, io: std.Io, tmp: *std.testing.TmpD
     return path;
 }
 
-pub fn frameText(allocator: std.mem.Allocator, grid: *const ui.CellGrid) ![]u8 {
-    var text: std.ArrayList(u8) = .empty;
-    errdefer text.deinit(allocator);
-    var row: usize = 0;
-    while (row < grid.rows) : (row += 1) {
-        const line = try grid.rowText(allocator, row);
-        defer allocator.free(line);
-        try text.appendSlice(allocator, line);
-        try text.append(allocator, '\n');
-    }
-    return text.toOwnedSlice(allocator);
-}
-
-pub fn grid_attr_italic(grid: *const ui.CellGrid, col: usize, row: usize) bool {
+pub fn isItalic(window: *ui.Window, col: usize, row: usize) bool {
+    const grid = window.grid();
     if (row >= grid.rows or col >= grid.cols) return false;
     return grid.attrs[row * grid.cols + col] & ui.cell.Attr.italic != 0;
 }

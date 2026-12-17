@@ -142,9 +142,18 @@ fn closeQuickAccess(workbench: *Workbench) !void {
     try std.testing.expect(!workbench.isQuickAccessOpen());
 }
 
-const frameText = window_fixture.frameText;
-
-const grid_attr_italic = window_fixture.grid_attr_italic;
+fn frameText(allocator: Allocator, grid: *const ui.CellGrid) ![]u8 {
+    var text: std.ArrayList(u8) = .empty;
+    errdefer text.deinit(allocator);
+    var row: usize = 0;
+    while (row < grid.rows) : (row += 1) {
+        const line = try grid.rowText(allocator, row);
+        defer allocator.free(line);
+        try text.appendSlice(allocator, line);
+        try text.append(allocator, '\n');
+    }
+    return text.toOwnedSlice(allocator);
+}
 
 fn paneTextAlloc(allocator: Allocator, pane: *@import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").ImagePreviewPane) ![]u8 {
     const root = pane.body.element orelse return allocator.alloc(u8, 0);
@@ -8479,7 +8488,7 @@ test "Workbench: double click pins a preview tab and toggles a pinned group" {
     const hit_after = pane.hits.items[0];
     var col = hit_after.start;
     while (col < hit_after.end) : (col += 1) {
-        try std.testing.expect(grid_attr_italic(workbench.ui_window.grid(), col, y) == false);
+        try std.testing.expect(window_fixture.isItalic(workbench.ui_window, col, y) == false);
     }
 
     // A second double click on the now-pinned tab expands the group.
