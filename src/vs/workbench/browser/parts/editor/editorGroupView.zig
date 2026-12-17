@@ -69,6 +69,7 @@ pub const EditorGroupContextKeys = struct {
     visible_listener: SignalSubscription = undefined,
     can_toggle_readonly: contextkeys.IContextKey,
     active_editor_pane: contextkeys.IContextKey,
+    resource_scheme: contextkeys.IContextKey,
     in_multi_diff_editor: contextkeys.IContextKey,
     text_compare_editor_active: contextkeys.IContextKey,
     active_compare_editor_can_swap: contextkeys.IContextKey,
@@ -92,6 +93,7 @@ pub const EditorGroupContextKeys = struct {
             .editors = editors,
             .diff_keys = try .init(keys),
             .can_toggle_readonly = try keys.createKey("activeEditorCanToggleReadonly", .{ .boolean = false }),
+            .resource_scheme = try keys.createKey("resourceScheme", null),
             .active_editor_pane = try keys.createKey("activeEditor", .{ .string = "" }),
             .in_multi_diff_editor = try keys.createKey("inMultiDiffEditor", .{ .boolean = false }),
             .text_compare_editor_active = try keys.createKey("textCompareEditorActive", .{ .boolean = false }),
@@ -120,6 +122,8 @@ pub const EditorGroupContextKeys = struct {
         for (self.providers, self.registered) |provider, key| key.set(provider.get_group_context_key_value(pane));
         const diff = if (tab) |t| t.diff else null;
         const multi = if (tab) |t| t.isMultiDiff() else false;
+        const scheme = @import("../../../common/contextkeys.zig").ResourceContextKey.scheme(if (pane) |p| p.input else null);
+        if (scheme) |value| self.resource_scheme.set(.{ .string = value }) else self.resource_scheme.reset();
         self.active_editor_pane.set(.{ .string = if (pane) |p| p.getId() else "" });
         self.text_compare_editor_active.set(.{ .boolean = diff != null });
         // Snapshot panes can swap their retained sides even for read-only
@@ -267,7 +271,7 @@ pub fn EditorGroupView(comptime View: type) type {
                 }
             }
             if (comptime @hasField(@typeInfo(View).pointer.child, "diff")) {
-                try self.title_control.setActiveEditor(if (tab.diff) |diff| diff.widget else null, tab.pane_id, tab.input.resource, tab.input.custom_editor_view_type);
+                try self.title_control.setActiveEditor(if (tab.diff) |diff| diff.widget else null, tab.pane_id, tab.input);
             }
         }
 

@@ -15,6 +15,13 @@ test "EditorResourceAccessor: original URI uses the requested side and scheme" {
     const accessor = @import("../../../../common/editor.zig").EditorResourceAccessor;
     const allocator = std.testing.allocator;
     try std.testing.expect(accessor.getOriginalUri(null, .{}) == null);
+    var untitled = EditorInput.init(allocator, "untitled");
+    defer untitled.deinit();
+    untitled.resource = "untitled:Untitled-1";
+    try std.testing.expectEqualStrings("untitled", accessor.getOriginalUri(&untitled, .{ .support_side_by_side = .PRIMARY }).?.scheme);
+    try std.testing.expect(accessor.getOriginalUri(&untitled, .{ .filter_by_scheme = &.{"file"} }) == null);
+    untitled.resource = "vscode-terminal:/1";
+    try std.testing.expectEqualStrings("vscode-terminal", accessor.getOriginalUri(&untitled, .{}).?.scheme);
     var left = EditorInput.init(allocator, "left");
     defer left.deinit();
     var right = EditorInput.init(allocator, "right");

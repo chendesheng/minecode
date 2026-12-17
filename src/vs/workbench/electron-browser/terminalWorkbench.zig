@@ -3093,12 +3093,9 @@ pub const TerminalWorkbench = struct {
 
     fn updateContextKeys(self: *TerminalWorkbench) void {
         const handler = self.core.context_handler orelse return;
-        const active = self.activeTab();
-        const terminal_editor = if (active) |tab| tab.terminal_control != null else false;
         const target = Editor.fromInterface(self.code_editor_api.getFocusedCodeEditor() orelse self.code_editor_api.getActiveCodeEditor());
         handler.updateWindowContext(.{
             .active_editor = target,
-            .resource_scheme = if (terminal_editor) "vscode-terminal" else if (target) |editor| editor.model.uri().scheme else "file",
         });
     }
 

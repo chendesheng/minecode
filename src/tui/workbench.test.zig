@@ -13816,6 +13816,7 @@ test "Workbench: terminal editor moves the live instance between hosts and close
     try std.testing.expectEqual(@as(usize, 1), workbench.terminal_controller.count());
     const keys = &workbench.context_keys;
     try std.testing.expect(keys.getValue("terminalEditorActive").boolean);
+    try std.testing.expectEqualStrings("vscode-terminal", keys.getValue("resourceScheme").string);
     try std.testing.expect(keys.getValue("terminalFocus").boolean);
     try std.testing.expectEqual(@as(f64, 1), keys.getValue("terminalCount").number);
     try std.testing.expectEqual(@as(f64, 0), keys.getValue("terminalGroupCount").number);

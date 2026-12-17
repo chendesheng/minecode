@@ -120,6 +120,7 @@ pub const EditorTitleControl = struct {
     pub fn setActiveText(self: *EditorTitleControl, model: *TextModel, custom_id: ?[]const u8) !void {
         if (self.menu == null) return;
         self.detachWidget();
+        self.resource_scheme = model.uri().scheme;
         self.text = .{ .model = model, .listener = try model.listenDidChangeLanguage(self, onLanguageChanged), .custom_id = custom_id };
         try self.refresh();
     }
@@ -135,14 +136,12 @@ pub const EditorTitleControl = struct {
         try self.refresh();
     }
 
-    pub fn setActiveEditor(self: *EditorTitleControl, widget: ?*DiffWidget, pane_id: ?[]const u8, resource: ?[]const u8, custom_editor_id: ?[]const u8) !void {
+    pub fn setActiveEditor(self: *EditorTitleControl, widget: ?*DiffWidget, pane_id: ?[]const u8, input: *@import("../../../common/editor/editorInput.zig").EditorInput) !void {
         if (self.menu == null) return;
         self.detachWidget();
         self.pane_id = pane_id;
-        self.custom_editor_id = if (resource != null) custom_editor_id else null;
-        if (resource) |uri| {
-            if (std.Uri.parse(uri)) |parsed| self.resource_scheme = parsed.scheme else |_| {}
-        }
+        self.custom_editor_id = if (input.resource != null) input.custom_editor_view_type else null;
+        self.resource_scheme = @import("../../../common/contextkeys.zig").ResourceContextKey.scheme(input);
         if (widget) |value| {
             self.widget = value;
             errdefer self.detachWidget();
@@ -190,7 +189,7 @@ pub const EditorTitleControl = struct {
         }
         if (std.mem.eql(u8, key, "activeWebviewPanelId")) return .{ .string = self.webview_id orelse "" };
         if (std.mem.eql(u8, key, "activeCustomEditorId")) return .{ .string = if (self.text) |text| text.custom_id orelse "" else self.custom_editor_id orelse "" };
-        if (std.mem.eql(u8, key, "resourceScheme")) return .{ .string = self.resource_scheme orelse if (self.text != null) "file" else "" };
+        if (std.mem.eql(u8, key, "resourceScheme")) return .{ .string = self.resource_scheme orelse return .undefined_value };
         if (std.mem.eql(u8, key, "resourceLangId")) return .{ .string = if (self.text) |text| text.model.getLanguageId() else "" };
         if (std.mem.eql(u8, key, "editorLangId")) {
             const text = self.text orelse return .undefined_value;
@@ -218,7 +217,6 @@ pub const EditorTitleControl = struct {
         if (widget) |value| {
             if (std.mem.eql(u8, key, "isInDiffRightEditor")) return .{ .boolean = value.focused == .modified };
             if (std.mem.eql(u8, key, "isEmbeddedDiffEditor")) return .{ .boolean = value.interface().is_embedded };
-            if (std.mem.eql(u8, key, "resourceScheme")) return value.focusedEditor().interface().getContextKeyValue(key) orelse .undefined_value;
             const state = value.context_state;
             if (std.mem.eql(u8, key, "config.diffEditor.renderSideBySide")) return .{ .boolean = state.render_side_by_side };
             if (std.mem.eql(u8, key, "config.diffEditor.useInlineViewWhenSpaceIsLimited")) return .{ .boolean = state.auto_inline };

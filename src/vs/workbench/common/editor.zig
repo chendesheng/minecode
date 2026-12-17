@@ -234,6 +234,11 @@ pub const EditorResourceAccessor = struct {
             return resource.document.model.uri();
         }
         const path = input.resource orelse return null;
+        // Resource-backed controls such as a terminal carry a serialized
+        // URI. Exclude drive-qualified paths just as the editor resolver does.
+        if (@import("../services/editor/common/editorResolverService.zig").resourceScheme(path) != null) {
+            return std.Uri.parse(path) catch null;
+        }
         if (!std.fs.path.isAbsolute(path)) return null;
         return .{ .scheme = "file", .path = .{ .raw = path } };
     }

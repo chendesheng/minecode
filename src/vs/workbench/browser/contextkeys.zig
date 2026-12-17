@@ -19,7 +19,6 @@ const Editor = @import("../../editor/browser/widget/codeEditor/codeEditorWidgetT
 /// native window supplies these values on actual focus and editor events.
 pub const WindowContextState = struct {
     active_editor: ?*Editor,
-    resource_scheme: []const u8,
 };
 
 const WindowContextKeys = struct {
@@ -55,7 +54,6 @@ const WindowContextKeys = struct {
     parameter_hints_multiple: contextkeys.IContextKey,
     quick_diff_decoration_count: contextkeys.IContextKey,
     dirty_diff_visible: contextkeys.IContextKey,
-    resource_scheme: contextkeys.IContextKey,
     editor_read_only: contextkeys.IContextKey,
     legacy_editor_read_only: contextkeys.IContextKey,
 
@@ -93,7 +91,6 @@ const WindowContextKeys = struct {
             .editor_text_focus = try service.createKey("editorTextFocus", .{ .boolean = false }),
             .text_input_focus = try service.createKey("textInputFocus", .{ .boolean = false }),
             .editor_tab_moves_focus = try service.createKey("editorTabMovesFocus", .{ .boolean = false }),
-            .resource_scheme = try service.createKey("resourceScheme", .{ .string = "file" }),
             .editor_read_only = try service.createKey("editorReadonly", .{ .boolean = false }),
             .legacy_editor_read_only = try service.createKey("editorReadOnly", .{ .boolean = false }),
         };
@@ -245,8 +242,6 @@ pub const WorkbenchContextKeysHandler = struct {
 
     pub fn updateWindowContext(self: *@This(), state: WindowContextState) void {
         self.bindEditor(state.active_editor) catch {};
-        const keys = self.window_keys;
-        keys.resource_scheme.set(.{ .string = state.resource_scheme });
     }
 
     fn bindEditor(self: *@This(), editor: ?*Editor) !void {
