@@ -20208,8 +20208,14 @@ test "Workbench: SCM owns both list registrations before provider activation" {
     defer window.deinit();
     const wb = window.workbench;
     const before = wb.lists.lists.items.len;
-    for (0..2) |_| {
+    for (0..2) |iteration| {
         try wb.initSCM();
+        if (iteration == 0) {
+            wb.scm.history.?.setViewMode(.tree);
+            try std.testing.expectEqualStrings("tree", wb.core.storage_api.get("scm.graphView.viewMode", .workspace, null).?);
+        } else {
+            try std.testing.expectEqual(.tree, wb.scm.history.?.viewMode());
+        }
         try std.testing.expectEqual(before + 2, wb.lists.lists.items.len);
         try std.testing.expect(wb.sidebar_part.getViewPaneContainer("scm") == wb.scm.container.?);
         try std.testing.expect(wb.scm.history.?.hover_before_paint != null);

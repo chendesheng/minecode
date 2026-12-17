@@ -193,7 +193,7 @@ pub const SCMHistoryViewPane = struct {
     refs_reaction: ?*runOnChangeModule.RunOnChange(history.ISCMHistoryItemRefsChangeEvent, void) = null,
     host: Host,
     config: Config = .{},
-    storage: ?*storage_mod.StorageService = null,
+    storage: ?storage_mod.IStorageService = null,
     theme: ?*const theme_colors_mod.ThemeColors = null,
     file_icons: *const file_icon.FileIconThemeData = &.{},
 
@@ -280,7 +280,7 @@ pub const SCMHistoryViewPane = struct {
         try self.renderHover(container, column, position);
     }
 
-    pub fn init(allocator: Allocator, host: Host, storage: ?*storage_mod.StorageService) !*SCMHistoryViewPane {
+    pub fn init(allocator: Allocator, host: Host, storage: ?storage_mod.IStorageService) !*SCMHistoryViewPane {
         const self = try allocator.create(SCMHistoryViewPane);
         errdefer allocator.destroy(self);
         self.* = .{

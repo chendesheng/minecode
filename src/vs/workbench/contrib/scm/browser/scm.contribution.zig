@@ -49,7 +49,6 @@ pub const SCMContribution = struct {
     view_service_api: ?*scm.ISCMViewService = null,
     active_autorun: ?*autorunModule.AutorunObserver(void) = null,
     context_keys: ?@import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService = null,
-    storage: ?*Storage = null,
     quick_diff_service: ?*quick_diff.QuickDiffService = null,
     quick_diff_api: ?*quick_diff.IQuickDiffService = null,
     quick_diff_model_service: ?*quick_models.QuickDiffModelService = null,
@@ -215,7 +214,6 @@ pub const SCMContribution = struct {
         changes_host.views_service = (try accessor.get(@import("../../../services/views/common/viewsService.zig").views_service_id)).*;
         changes_host.context_menu = (try accessor.get(@import("../../../../platform/contextview/browser/contextMenuService.zig").context_menu_service_id)).*;
         const scm_views = try self.ensureViewService(changes_host.editor_service.?);
-        self.storage = try Storage.init(allocator);
         _ = try self.ensureQuickDiffServices(options.window, (try accessor.get(resolver_service.text_model_service_id)).*, null);
         const models = self.quick_diff_model_service.?;
         const resource_events = try self.ensureResourceEvents();
@@ -233,7 +231,7 @@ pub const SCMContribution = struct {
             .editors = changes_host.editor_service.?,
             .statusbar = (try accessor.get(@import("../../../services/statusbar/browser/statusbar.zig").statusbar_service_id)).*,
             .window = options.window,
-        }, self.storage);
+        }, (try accessor.get(@import("../../../../platform/storage/common/storage.zig").storage_service_id)).*);
         self.history = history;
         history.scm_view_service = scm_views.*;
         history.commands = menus.command_registry;
@@ -417,7 +415,6 @@ pub const SCMContribution = struct {
         self.provider_bindings.deinit(allocator);
         const resource_events = self.resource_events;
         const activity = self.activity;
-        if (self.storage) |storage| storage.deinit();
         const service = self.service;
         const api = self.service_api;
         const view_service = self.view_service;
