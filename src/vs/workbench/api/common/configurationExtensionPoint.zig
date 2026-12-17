@@ -17,6 +17,18 @@ const PropertySchema = configurationRegistry.PropertySchema;
 const DefaultOverride = configurationRegistry.DefaultOverride;
 const extension_points = @import("../../services/extensions/common/extensionsRegistry.zig");
 
+/// The terminal also receives a manifest catalog before the extension host
+/// starts. Install its defaults in the same registry as live descriptions.
+pub fn registerCatalogDefaults(catalog: *const extension_points.Registry, registry: *ConfigurationRegistry) !void {
+    for (catalog.extensions) |extension| {
+        if (extension.configuration_defaults) |defaults| try registerExtensionDefaults(registry, defaults, extension.id());
+    }
+}
+
+pub fn registerInitialDefaults(context: *const anyopaque, registry: *ConfigurationRegistry) !void {
+    try registerCatalogDefaults(@ptrCast(@alignCast(context)), registry);
+}
+
 /// The two upstream extension points share one configuration registry. Their
 /// handlers run in declaration order; the extension service reloads the
 /// effective configuration once after the batch.

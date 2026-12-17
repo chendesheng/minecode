@@ -2085,7 +2085,7 @@ pub const TerminalWorkbench = struct {
                 .register_configuration = workbench_desktop_main.registerConfigurations,
                 .defaults_json = @import("../workbench.common.main.zig").configuration_defaults,
                 .extra_register_context = if (self.extension_points.catalog) |catalog| catalog else null,
-                .extra_register = if (self.extension_points.catalog != null) registerDeclarativeDefaults else null,
+                .extra_register = if (self.extension_points.catalog != null) configuration_extension_point.registerInitialDefaults else null,
             },
         );
         if (self.configuration_registry == null) {
@@ -2278,18 +2278,9 @@ pub const TerminalWorkbench = struct {
         self.applyExtensionDefaults(registry) catch {};
     }
 
-    fn registerDeclarativeDefaults(context: *const anyopaque, registry: *@import("../../platform/configuration/common/configurationRegistry.zig").ConfigurationRegistry) !void {
-        const catalog: *const extensions_registry.Registry = @ptrCast(@alignCast(context));
-        for (catalog.extensions) |extension| {
-            if (extension.configuration_defaults) |defaults| {
-                try configuration_extension_point.registerExtensionDefaults(registry, defaults, extension.id());
-            }
-        }
-    }
-
     fn applyExtensionDefaults(self: *TerminalWorkbench, catalog: *const extensions_registry.Registry) !void {
         const config = self.configuration orelse return;
-        try registerDeclarativeDefaults(catalog, config.registry);
+        try configuration_extension_point.registerCatalogDefaults(catalog, config.registry);
         try config.reload();
     }
 
