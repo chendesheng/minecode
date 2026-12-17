@@ -197,6 +197,34 @@ that a window owns the corresponding feature.
 | 629–630 | Application | The old PreviousState paired serialized groups with a factory registry. DesktopMain supplies the restoration payload and an initialized registry before opening the groups. |
 | 613–622 | Application | Git activation, model, revision provider, publish commands, SCM and Quick Diff used to share window storage. SCM mounts independently of activation and Git owns its provider and commands. Workspace trust mediates activation. |
 
+#### Construction, startup and teardown
+
+| Lines | Responsibility | Original callback or method and current binding |
+| --- | --- | --- |
+| 635, 1545, 1564–1600 | Application | `init` and `startup` supplied six feature-aware hooks to Workbench. DesktopMain opens the window and supplies registries. Workbench starts services, contributions, serializers, context handling, listeners, parts, layout and restoration through typed dependencies. |
+| 730, 1020–1026, 1109, 1139 | Application | Focused terminal lookup, rename and panel transfers used the whole window. The terminal controller uses active editor and panel services. Panel layout supplies inner bounds. |
+| 963–972, 1445–1463 | Application | Markdown and link handlers lazily reached through the host for clients, workspace and editor lookup. The language adapter, editor service and opener service now handle resolution and side placement. |
+| 983, 1014, 1074, 1102, 1115, 1420, 1676 | Browser | Layout, overlay document, hover reset and frame callbacks used the shell. The UI window supplies presentation, pointer boundaries and retained nodes. Layout still converts terminal geometry. |
+| 999, 1362, 2155 | Application | The window initialized a custom status hint and forwarded messages into it. StatusbarService now owns the entry. |
+| 1058, 1066, 1092, 1121–1133, 1145–1157 | Application | Editor open, breadcrumb focus, activation, transfer and empty group cleanup came through the shell. Registered group actions and editor opening own targeting. The composition root still binds transfer, focus and pane disposal callbacks. |
+| 1084, 1414, 1778 | Application | Global context and focus updates previously ran through window callbacks. Groups, parts and scoped services now deliver the corresponding changes. |
+| 1189–1240 | Application | Git requested files, working text, revisions, refresh, input and resource selection directly from the host. The extension model and command contribution resolve resources. File events and SCM subscriptions deliver changes. |
+| 1271–1321, 1402–1408, 1427 | Application | Editor, comparison and merge setup used window configuration callbacks. Pane setup and merge focus still have concrete bindings. The active result scopes merge commands and listeners. |
+| 1338–1351 | Application | Working copy changes and close requests entered through tab callbacks. WorkingCopyService and editor services track them. Concrete tab registration and close bindings remain. |
+| 1475–1509 | Application | Window callbacks supplied peek lifecycle, model lookup and reveal. ReferencesController, navigation actions and Outline services now follow editor and model events. |
+| 1608–1616 | Application | Notification callbacks directly requested frames, focus and link opening. The notifications factory supplies the registered list controller with editor and opener services. |
+| 1625, 1645–1651, 1684 | Native | Native listener and service registration also installed history callbacks. Desktop bindings precede startup and history uses the editor service and group navigation. |
+| 1858, 2166 | Application | The host handled preview completion and destruction. PaneCompositePart owns the Refactor Preview body and releases it on teardown. |
+| 1879–1908 | Application | Restore once supplied serialized groups and a file serializer directly. Editor restoration runs after registration. EditorOpening configures restored inputs. |
+| 1914, 2171, 2541 | Application | Shell construction and shutdown mixed service and feature lifetimes. Concrete storage still requires ordered construction and teardown. Contributions and registered bodies dispose their own state. |
+| 2039, 2059–2141 | Application | `initExplorerContainer` assembled Explorer, Outline, Changes and Graph with focus and menu callbacks. ExplorerViewPaneContainer, OutlineView and SCMContribution now mount these views through registrations. |
+| 2262, 2485–2498 | Application | Quick Access, dialog visibility and Search activation used window helpers. Quick Input, dialogs and Search have service bindings. Window convenience methods remain. |
+| 2345–2353 | Application | See the [service declaration review](#service-declaration-review) for the three remaining extension composition methods. |
+| 2357, 2371, 2440–2455 | Application | The window overrode commands and installed argument wrappers for reopening and Markdown rename. Action and extension registrations supply command handlers through the common entry point. |
+| 2463–2468 | Native | Menu errors and terminal color application still enter through the composition root. |
+| 2506 | Native | Background tokenization uses explicitly supplied worker I/O. |
+| 2523–2533 | Browser | Title and filter labels used to be detached by the window. Retained controls release their own nodes. Selection still detaches from the window document. |
+
 ### Pager declaration review
 
 The ranges below refer to declaration lines at `77bfe5bd2`, including
