@@ -92,7 +92,7 @@ pub const ServiceCollection = struct {
     /// Drop only its borrowed binding, never a replacement or a descriptor.
     pub fn removeInstance(self: *ServiceCollection, comptime Id: type, instance: *Id.Value) void {
         const entry = self.get(Id) orelse return;
-        if (entry.value == .instance and entry.value.instance == instance) {
+        if (entry.value == .instance and entry.value.instance == @as(*anyopaque, instance)) {
             _ = self.entries.remove(Id.id);
         }
     }

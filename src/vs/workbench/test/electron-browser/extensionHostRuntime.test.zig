@@ -34,7 +34,7 @@ pub fn Tests(comptime Workbench: type) type {
                 try launch.start(options);
                 try std.testing.expect(service.restart_host != null);
                 try std.testing.expectEqual(count + 1, service.on_did_change_enabled_descriptions.listenerCount());
-                try std.testing.expect(services.get(id).?.value.instance == &launch.runtime.?.extension_api);
+                try std.testing.expect(services.get(id).?.value.instance == @as(*anyopaque, &launch.runtime.?.extension_api));
                 try std.testing.expect(launch.runtime.?.pending_start == null);
                 try std.testing.expect(launch.host == null);
             }
