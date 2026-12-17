@@ -3137,19 +3137,10 @@ pub const TerminalWorkbench = struct {
         const active_diff_widget = if (active) |tab| tab.activeDiffWidget() else null;
         const multi_diff = if (active) |tab| multi_diff_editor_mod.fromTab(tab) else null;
         const geometry_value = self.geometry();
-        const visible_diff = blk: {
-            for (self.part.group_views.items) |pane| {
-                if (pane.activeTab()) |tab| if (tab.isDiff()) break :blk true;
-            }
-            break :blk false;
-        };
         const tree_element = self.lists.treeElementState();
         handler.updateWindowContext(.{
             .active_editor = target,
-            .active_diff = if (active) |tab| tab.isDiff() else false,
-            .active_multi_diff = multi_diff != null,
             .editor_part_modal = self.part.modal.view != null and self.focus == .editor,
-            .active_pane_id = if (multi_diff != null) @import("../contrib/multiDiffEditor/common/multiDiffEditor.zig").MULTI_DIFF_EDITOR_ID else if (active) |tab| tab.pane_id orelse tab.input.editor_id orelse tab.input.type_id else "",
             .multi_diff_all_collapsed = if (multi_diff) |multi| multi.widget.impl.allCollapsed() else false,
             .multi_diff_render_side_by_side = if (multi_diff) |multi| multi.widget.impl.config.render_side_by_side orelse true else true,
             .multi_diff_file_list_available = if (multi_diff) |multi| multi.fileListAvailable() else false,
@@ -3160,7 +3151,6 @@ pub const TerminalWorkbench = struct {
             .multi_diff_file_list_position = if (multi_diff) |multi| @tagName(multi.fileListPosition()) else "right",
             .diff_original_uri = if (active_diff_widget) |widget| widget.gutter_toolbar.original_uri else "",
             .diff_modified_uri = if (active_diff_widget) |widget| widget.gutter_toolbar.modified_uri else "",
-            .visible_diff = visible_diff,
             .comparing_moved_code = if (active_diff_widget) |widget| widget.view_model.movedTextToCompare() != null else false,
             .language_visible = text_editor,
             .language_id = if (target) |editor| editor.languageId() else "",
@@ -3183,7 +3173,6 @@ pub const TerminalWorkbench = struct {
             .active_panel = if (geometry_value.panelShown()) geometry_value.activePanelId() else "",
             .quick_access_open = self.quick_access.isOpen(),
             .files_picker_open = self.quick_access.isOpen() and !self.quick_access.isPickOpen(),
-            .can_toggle_readonly = if (active) |tab| tab.file_input != null or (tab.diff != null and tab.diff.?.modified_input.fileInput() != null) else false,
             .resource_scheme = if (terminal_editor) "vscode-terminal" else if (target) |editor| editor.model.uri().scheme else "file",
             .editor_read_only = if (target) |editor| editor.isReadOnly() else false,
             .legacy_editor_read_only = if (target) |editor| editor.isReadOnly() else false,

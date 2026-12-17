@@ -54,6 +54,74 @@ pub const title_height: usize = 1;
 /// One cell row is the terminal breadcrumb bar (upstream `BreadcrumbsControl.HEIGHT`).
 pub const breadcrumbs_height: usize = 1;
 
+const contextkeys = @import("../../../../platform/contextkey/common/contextkey.zig");
+const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
+
+/// EditorGroupView.registerContextKeys. The terminal has one command scope
+/// and per-group title overlays. Project the active group's pane into that
+/// scope, and update cross-group visibility only when visible editors change.
+pub const EditorGroupContextKeys = struct {
+    editors: @import("../../../services/editor/common/editorService.zig").IEditorService,
+    active_listener: SignalSubscription = undefined,
+    visible_listener: SignalSubscription = undefined,
+    can_toggle_readonly: contextkeys.IContextKey,
+    active_editor_pane: contextkeys.IContextKey,
+    in_multi_diff_editor: contextkeys.IContextKey,
+    text_compare_editor_active: contextkeys.IContextKey,
+    active_compare_editor_can_swap: contextkeys.IContextKey,
+    text_compare_editor_visible: contextkeys.IContextKey,
+    is_in_diff_editor: contextkeys.IContextKey,
+
+    pub fn bind(self: *@This(), keys: contextkeys.IContextKeyService, editors: @import("../../../services/editor/common/editorService.zig").IEditorService) !void {
+        self.* = .{
+            .editors = editors,
+            .can_toggle_readonly = try keys.createKey("activeEditorCanToggleReadonly", .{ .boolean = false }),
+            .active_editor_pane = try keys.createKey("activeEditor", .{ .string = "" }),
+            .in_multi_diff_editor = try keys.createKey("inMultiDiffEditor", .{ .boolean = false }),
+            .text_compare_editor_active = try keys.createKey("textCompareEditorActive", .{ .boolean = false }),
+            .active_compare_editor_can_swap = try keys.createKey("activeCompareEditorCanSwap", .{ .boolean = false }),
+            .text_compare_editor_visible = try keys.createKey("textCompareEditorVisible", .{ .boolean = false }),
+            .is_in_diff_editor = try keys.createKey("isInDiffEditor", .{ .boolean = false }),
+        };
+        self.active_listener = try editors.on_did_active_editor_change.listenSignal(self, observeActiveEditor);
+        errdefer self.active_listener.dispose();
+        self.visible_listener = try editors.on_did_visible_editors_change.listenSignal(self, updateVisibleEditors);
+        try self.observeActiveEditor();
+        try self.updateVisibleEditors();
+    }
+
+    pub fn dispose(self: *@This()) void {
+        self.active_listener.dispose();
+        self.visible_listener.dispose();
+    }
+
+    fn observeActiveEditor(self: *@This()) !void {
+        const pane = self.editors.activeEditorPane();
+        const tab = if (pane) |p| @import("editorPane.zig").Tab.fromInterface(p) else null;
+        const diff = if (tab) |t| t.diff else null;
+        const multi = if (tab) |t| t.isMultiDiff() else false;
+        self.active_editor_pane.set(.{ .string = if (pane) |p| p.getId() else "" });
+        self.text_compare_editor_active.set(.{ .boolean = diff != null });
+        // Snapshot panes can swap their retained sides even for read-only
+        // Git resources. Only a writable file input supports toggling mode.
+        self.active_compare_editor_can_swap.set(.{ .boolean = diff != null });
+        self.can_toggle_readonly.set(.{ .boolean = (tab != null and tab.?.file_input != null) or (diff != null and diff.?.modified_input.fileInput() != null) });
+        self.in_multi_diff_editor.set(.{ .boolean = multi });
+        self.is_in_diff_editor.set(.{ .boolean = diff != null or multi });
+    }
+
+    fn updateVisibleEditors(self: *@This()) !void {
+        var inputs = self.editors.visibleEditors();
+        while (inputs.next()) |input| {
+            if (@import("../../../common/editor/diffEditorInput.zig").is(input) != null) {
+                self.text_compare_editor_visible.set(.{ .boolean = true });
+                return;
+            }
+        }
+        self.text_compare_editor_visible.set(.{ .boolean = false });
+    }
+};
+
 pub fn EditorGroupView(comptime View: type) type {
     comptime {
         if (@typeInfo(View) != .pointer) @compileError("Tab must be a pointer type");

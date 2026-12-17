@@ -1,6 +1,7 @@
 // Port of the layout, working-copy and window context bindings in
 // `src/vs/workbench/browser/contextkeys.ts`. A terminal has one main window.
 const contextkeys = @import("../../platform/contextkey/common/contextkey.zig");
+const editor_service = @import("../services/editor/common/editorService.zig");
 const workspace = @import("../services/workspaces/common/workspaceContextService.zig");
 const SignalSubscription = @import("../../base/common/event.zig").SignalSubscription;
 const services = @import("../services/layout/browser/layoutService.zig");
@@ -16,12 +17,8 @@ const ModelLanguageChangedEvent = @import("../../editor/common/textModelEvents.z
 /// Terminal adaptation of the browser's scoped focus/context services. One
 /// native window supplies these values on actual focus and editor events.
 pub const WindowContextState = struct {
-    can_toggle_readonly: bool = false,
     active_editor: ?*Editor,
-    active_diff: bool = false,
-    active_multi_diff: bool = false,
     /// Upstream `activeEditorPane` context key; empty when no pane is active.
-    active_pane_id: []const u8 = "",
     editor_part_modal: bool = false,
     multi_diff_all_collapsed: bool = false,
     multi_diff_render_side_by_side: bool = true,
@@ -31,7 +28,6 @@ pub const WindowContextState = struct {
     multi_diff_file_list_focused: bool = false,
     multi_diff_file_list_view_mode: []const u8 = "list",
     multi_diff_file_list_position: []const u8 = "right",
-    visible_diff: bool = false,
     comparing_moved_code: bool = false,
     diff_original_uri: []const u8 = "",
     diff_modified_uri: []const u8 = "",
@@ -66,11 +62,8 @@ pub const WindowContextState = struct {
 
 const WindowContextKeys = struct {
     workspace_folder_count: contextkeys.IContextKey,
-    can_toggle_readonly: contextkeys.IContextKey,
     editor_focus: contextkeys.IContextKey,
-    active_editor_pane: contextkeys.IContextKey,
     editor_part_modal: contextkeys.IContextKey,
-    in_multi_diff_editor: contextkeys.IContextKey,
     multi_diff_editor_all_collapsed: contextkeys.IContextKey,
     multi_diff_editor_render_side_by_side: contextkeys.IContextKey,
     multi_diff_file_list_available: contextkeys.IContextKey,
@@ -79,10 +72,6 @@ const WindowContextKeys = struct {
     multi_diff_file_list_focus: contextkeys.IContextKey,
     multi_diff_file_list_view_mode: contextkeys.IContextKey,
     multi_diff_file_list_position: contextkeys.IContextKey,
-    text_compare_editor_active: contextkeys.IContextKey,
-    active_compare_editor_can_swap: contextkeys.IContextKey,
-    text_compare_editor_visible: contextkeys.IContextKey,
-    is_in_diff_editor: contextkeys.IContextKey,
     comparing_moved_code: contextkeys.IContextKey,
     diff_original_uri: contextkeys.IContextKey,
     diff_modified_uri: contextkeys.IContextKey,
@@ -149,10 +138,7 @@ const WindowContextKeys = struct {
         return .{
             .editor_focus = try service.createKey("editorFocus", .{ .boolean = false }),
             .workspace_folder_count = try service.createKey("workspaceFolderCount", .{ .number = 0 }),
-            .can_toggle_readonly = try service.createKey("activeEditorCanToggleReadonly", .{ .boolean = false }),
-            .active_editor_pane = try service.createKey("activeEditor", .{ .string = "" }),
             .editor_part_modal = try service.createKey("editorPartModal", .{ .boolean = false }),
-            .in_multi_diff_editor = try service.createKey("inMultiDiffEditor", .{ .boolean = false }),
             .multi_diff_editor_all_collapsed = try service.createKey("multiDiffEditorAllCollapsed", .{ .boolean = false }),
             .multi_diff_editor_render_side_by_side = try service.createKey("multiDiffEditorRenderSideBySide", .{ .boolean = true }),
             .multi_diff_file_list_available = try service.createKey("multiDiffEditorFileListAvailable", .{ .boolean = false }),
@@ -161,10 +147,6 @@ const WindowContextKeys = struct {
             .multi_diff_file_list_focus = try service.createKey("multiDiffEditorFileListFocus", .{ .boolean = false }),
             .multi_diff_file_list_view_mode = try service.createKey("multiDiffEditorFileListViewMode", .{ .string = "list" }),
             .multi_diff_file_list_position = try service.createKey("multiDiffEditorFileListPosition", .{ .string = "right" }),
-            .text_compare_editor_active = try service.createKey("textCompareEditorActive", .{ .boolean = false }),
-            .active_compare_editor_can_swap = try service.createKey("activeCompareEditorCanSwap", .{ .boolean = false }),
-            .text_compare_editor_visible = try service.createKey("textCompareEditorVisible", .{ .boolean = false }),
-            .is_in_diff_editor = try service.createKey("isInDiffEditor", .{ .boolean = false }),
             .comparing_moved_code = try service.createKey("comparingMovedCode", .{ .boolean = false }),
             .diff_original_uri = try service.createKey("diffEditorOriginalUri", .{ .string = "" }),
             .diff_modified_uri = try service.createKey("diffEditorModifiedUri", .{ .string = "" }),
@@ -233,6 +215,7 @@ const WindowContextKeys = struct {
 pub const WorkbenchContextKeysHandler = struct {
     layout_service: services.IWorkbenchLayoutService,
     window_keys: WindowContextKeys,
+    group_keys: @import("parts/editor/editorGroupView.zig").EditorGroupContextKeys = undefined,
     active_editor: ?*Editor = null,
     diff_original_uri_owned: []const u8 = "",
     diff_modified_uri_owned: []const u8 = "",
@@ -283,6 +266,7 @@ pub const WorkbenchContextKeysHandler = struct {
             descriptors.dependency(contextkeys.context_key_service_id),
             descriptors.dependency(services.layout_service_id),
             descriptors.dependency(workspace.workspace_context_service_id),
+            descriptors.dependency(editor_service.editor_service_id),
             descriptors.dependency(working_copy.working_copy_service_id),
         },
     };
@@ -331,6 +315,8 @@ pub const WorkbenchContextKeysHandler = struct {
         errdefer layout.on_did_change_panel_position.unlisten(self.position_listener);
         self.alignment_listener = try layout.on_did_change_panel_alignment.listen(self, onPanelAlignment);
         errdefer layout.on_did_change_panel_alignment.unlisten(self.alignment_listener);
+        try self.group_keys.bind(keys, (try accessor.get(editor_service.editor_service_id)).*);
+        errdefer self.group_keys.dispose();
         try self.updateWorkspaceFolderCountContextKey();
         self.folders_listener = try self.context_service.on_did_change_workspace_folders.listenSignal(self, updateWorkspaceFolderCountContextKey);
         errdefer self.folders_listener.dispose();
@@ -349,6 +335,7 @@ pub const WorkbenchContextKeysHandler = struct {
         self.allocator.free(self.diff_original_uri_owned);
         self.allocator.free(self.diff_modified_uri_owned);
         if (self.active_editor) |editor| self.detachEditor(editor);
+        self.group_keys.dispose();
         self.folders_listener.dispose();
         self.working_copy_service.on_did_change_dirty.unlisten(self.dirty_listener);
         self.layout_service.on_did_change_panel_position.unlisten(self.position_listener);
@@ -379,14 +366,8 @@ pub const WorkbenchContextKeysHandler = struct {
         const explorer_active = std.mem.eql(u8, state.active_activity, "explorer");
         const search_active = std.mem.eql(u8, state.active_activity, "search");
         const scm_active = std.mem.eql(u8, state.active_activity, "scm");
-        keys.can_toggle_readonly.set(.{ .boolean = state.can_toggle_readonly });
         keys.editor_focus.set(.{ .boolean = state.editor_focused });
-        keys.text_compare_editor_active.set(.{ .boolean = state.active_diff });
-        keys.active_compare_editor_can_swap.set(.{ .boolean = state.active_diff });
-        keys.text_compare_editor_visible.set(.{ .boolean = state.visible_diff });
-        keys.active_editor_pane.set(.{ .string = state.active_pane_id });
         keys.editor_part_modal.set(.{ .boolean = state.editor_part_modal });
-        keys.in_multi_diff_editor.set(.{ .boolean = state.active_multi_diff });
         keys.multi_diff_editor_all_collapsed.set(.{ .boolean = state.multi_diff_all_collapsed });
         keys.multi_diff_editor_render_side_by_side.set(.{ .boolean = state.multi_diff_render_side_by_side });
         keys.multi_diff_file_list_available.set(.{ .boolean = state.multi_diff_file_list_available });
@@ -395,7 +376,6 @@ pub const WorkbenchContextKeysHandler = struct {
         keys.multi_diff_file_list_focus.set(.{ .boolean = state.multi_diff_file_list_focused });
         keys.multi_diff_file_list_view_mode.set(.{ .string = state.multi_diff_file_list_view_mode });
         keys.multi_diff_file_list_position.set(.{ .string = state.multi_diff_file_list_position });
-        keys.is_in_diff_editor.set(.{ .boolean = state.active_diff or state.active_multi_diff });
         keys.comparing_moved_code.set(.{ .boolean = state.comparing_moved_code });
         self.updateUriKey(keys.diff_original_uri, &self.diff_original_uri_owned, state.diff_original_uri);
         self.updateUriKey(keys.diff_modified_uri, &self.diff_modified_uri_owned, state.diff_modified_uri);

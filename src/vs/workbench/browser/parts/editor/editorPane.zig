@@ -438,7 +438,7 @@ pub const Tab = struct {
         editor.setReadOnly(true);
         const view = try factory(allocator, editor);
         errdefer view.deinit();
-        self.* = .{ .allocator = allocator, .editor = editor, .view = view, .file_input = null, .input = input, .multi_diff = pane, .element = element };
+        self.* = .{ .allocator = allocator, .editor = editor, .view = view, .file_input = null, .input = input, .pane_id = pane.title.pane_id, .multi_diff = pane, .element = element };
         try element.setKeyDefaultAction(.{ .context = self, .run = onPaneInput });
         errdefer element.clearKeyDefaultAction();
         self.multi_diff_listener = try pane.title.changed.listen(self, onMultiDiffChanged);

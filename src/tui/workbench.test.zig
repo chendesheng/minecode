@@ -6235,8 +6235,12 @@ test "Workbench: Diff Editor settings category and controls update a mounted com
     try wb.setUserSettingsPaths(&.{settings});
     wb.ensureConfigurationReady();
     try wb.editors.openSnapshotDiff(wb.view_factory, io, null, path, "one\n", "two\n", "left", "right");
+    try std.testing.expect(wb.context_keys.getValue("textCompareEditorActive").boolean);
+    try std.testing.expect(wb.context_keys.getValue("textCompareEditorVisible").boolean);
     const widget = wb.activeTab().?.diff.?.widget;
     try wb.commands.execute("workbench.action.openSettings");
+    try std.testing.expect(!wb.context_keys.getValue("textCompareEditorActive").boolean);
+    try std.testing.expect(!wb.context_keys.getValue("textCompareEditorVisible").boolean);
     const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(wb.activeTab().?).?;
     try paintSettingsPane(wb, pane, 115, 36);
     const editor = for (pane.toc.rows.items, 0..) |row, i| {
