@@ -1247,6 +1247,7 @@ pub const TerminalWorkbench = struct {
         self.text_model_resolver.undo_store.?.configuration_service = self.configuration_api;
         self.bulk_edit_service.file_services.?.configuration_service = self.configuration_api;
         _ = try self.services.set(@import("../../platform/configuration/common/configuration.zig").configuration_service_id, &self.configuration_api);
+        try self.scm.bindServices(self.core.context_keys, self.configuration_api);
         try self.accessible_view.bindServices(self.configuration_api, self.editor_api, self.clipboard_api);
         _ = try self.services.set(@import("../../platform/accessibility/browser/accessibleView.zig").accessible_view_service_id, &self.accessible_view_api);
         self.host_api = self.host_service.interface();

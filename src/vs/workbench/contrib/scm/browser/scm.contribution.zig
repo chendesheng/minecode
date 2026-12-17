@@ -10,7 +10,6 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 const ServicesAccessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
-const resolver_service = @import("../../../../editor/common/services/resolverService.zig");
 const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
 const scm = @import("../common/scm.zig");
 const codicons = @import("../../../../base/common/codicons.zig");
@@ -131,6 +130,29 @@ pub const SCMContribution = struct {
         return api;
     }
 
+    /// SCMService and SCMViewService are available before the sidebar opens.
+    /// Keep selection, context keys, resource events and Quick Diff alive
+    /// across changes in view visibility and container lifetime.
+    pub fn bindServices(self: *SCMContribution, keys: contextkey.IContextKeyService, settings: configuration.IConfigurationService) !void {
+        const options = self.view_options orelse return error.ViewsNotRegistered;
+        const api = try self.ensureService();
+        self.context_keys = keys;
+        try self.service.?.setContextKeys(keys);
+        self.view_service.?.attachWindow(options.window);
+        try self.quick_diff_model_service.?.setRepositoryResources(try self.ensureResourceEvents());
+        self.configuration_service = settings;
+        if (settings.on_did_change_configuration) |changes| {
+            self.configuration_listener = try changes.listenDisposable(self, onDidChangeConfiguration);
+        }
+        self.applyViewConfiguration();
+        // The service can already contain providers when services bind.
+        // Bind the same listeners for native and extension-host repositories.
+        self.repository_added = try api.on_did_add_repository.listenDisposable(self, repositoryAdded);
+        self.repository_removed = try api.on_did_remove_repository.listenDisposable(self, repositoryRemoved);
+        for (api.repositories()) |repository| try self.observeProvider(repository.provider);
+        self.applyProviderState();
+    }
+
     pub const ActivityDependencies = struct {
         scm_owner: *SCMContribution,
         activity_service: *ActivityService,
@@ -208,8 +230,6 @@ pub const SCMContribution = struct {
         self.sidebar_menus = try accessor.get(sidebar_part.sidebar_view_menus_id);
         const api = try self.ensureService();
         const keys = (try accessor.get(contextkey.context_key_service_id)).*;
-        self.context_keys = keys;
-        try self.service.?.setContextKeys(keys);
         const layout = try accessor.get(@import("../../../services/layout/browser/layoutService.zig").layout_service_id);
         var changes_host = scm_view.Host{ .layout = layout };
         const menus = try accessor.get(@import("../../../../platform/actions/common/menuService.zig").menu_service_id);
@@ -218,12 +238,7 @@ pub const SCMContribution = struct {
         changes_host.editor_service = (try accessor.get(@import("../../../services/editor/common/editorService.zig").editor_service_id)).*;
         changes_host.views_service = (try accessor.get(@import("../../../services/views/common/viewsService.zig").views_service_id)).*;
         changes_host.context_menu = (try accessor.get(@import("../../../../platform/contextview/browser/contextMenuService.zig").context_menu_service_id)).*;
-        const scm_views = try self.ensureViewService(changes_host.editor_service.?);
-        _ = try self.ensureQuickDiffServices(options.window, (try accessor.get(resolver_service.text_model_service_id)).*, null);
-        const models = self.quick_diff_model_service.?;
-        const resource_events = try self.ensureResourceEvents();
-        try models.setRepositoryResources(resource_events);
-
+        const scm_views = try accessor.get(scm.scm_view_service_id);
         const view = try allocator.create(scm_view.SCMViewPane);
         view.* = scm_view.SCMViewPane.init(allocator, api, changes_host);
         view.scm_view_service = scm_views.*;
@@ -245,12 +260,7 @@ pub const SCMContribution = struct {
         history.commands = menus.command_registry;
         history.quick_input = options.quick_input;
         self.active_autorun = try autorunModule.autorun(allocator, self, activeRun, null);
-        self.configuration_service = settings.*;
-        if (settings.on_did_change_configuration) |changes| {
-            self.configuration_listener = try changes.listenDisposable(self, onDidChangeConfiguration);
-        }
         self.applyViewConfiguration();
-        self.view_service.?.attachWindow(options.window);
         const colors = @import("../../../browser/themeColors.zig");
         const changes = &options.themes.on_did_change_colors;
         view.color_listener = try colors.bind(changes, options.themes.theme_palette, view);
@@ -263,11 +273,6 @@ pub const SCMContribution = struct {
         try history.registerList(options.lists);
         history.attachHoverWindow(options.surface);
         try self.attachContainer(options.sidebar, options.descriptors, history.provider != null);
-        // The service can already contain providers when a view is mounted.
-        // Bind the same listeners for native and extension-host repositories.
-        self.repository_added = try api.on_did_add_repository.listenDisposable(self, repositoryAdded);
-        self.repository_removed = try api.on_did_remove_repository.listenDisposable(self, repositoryRemoved);
-        for (api.repositories()) |repository| try self.observeProvider(repository.provider);
         self.applyProviderState();
     }
 
@@ -375,10 +380,6 @@ pub const SCMContribution = struct {
     /// Unmount the views without closing any extension-owned repository.
     pub fn unmountViews(self: *SCMContribution) void {
         const allocator = self.allocator;
-        if (self.repository_added) |listener| listener.dispose();
-        if (self.repository_removed) |listener| listener.dispose();
-        for (self.provider_bindings.items) |binding| binding.dispose();
-        self.provider_bindings.deinit(allocator);
         if (self.container) |container| self.sidebar.?.disposeViewPaneContainer(self.view_descriptors.?, container);
         if (self.view_model) |model| {
             model.deinit();
@@ -390,7 +391,6 @@ pub const SCMContribution = struct {
             descriptors.setViewAvailable("changes", false);
             descriptors.setViewAvailable("graph", false);
         }
-        if (self.configuration_listener) |listener| listener.dispose();
         if (self.active_autorun) |reaction| reaction.destroy();
         if (self.history) |view| {
             view.deinit();
@@ -400,30 +400,12 @@ pub const SCMContribution = struct {
             view.deinit();
             allocator.destroy(view);
         }
-        if (self.quick_diff_model_service) |models| models.setRepositoryResources(null) catch {};
-        const resource_events = self.resource_events;
-        const activity = self.activity;
-        const service = self.service;
-        const api = self.service_api;
-        const view_service = self.view_service;
-        const view_api = self.view_service_api;
-        const quick_service = self.quick_diff_service;
-        const quick_api = self.quick_diff_api;
-        const models = self.quick_diff_model_service;
-        const models_api = self.quick_diff_model_api;
-        const view_options = self.view_options;
-        self.* = init(allocator);
-        self.view_options = view_options;
-        self.resource_events = resource_events;
-        self.activity = activity;
-        self.service = service;
-        self.service_api = api;
-        self.view_service = view_service;
-        self.view_service_api = view_api;
-        self.quick_diff_service = quick_service;
-        self.quick_diff_api = quick_api;
-        self.quick_diff_model_service = models;
-        self.quick_diff_model_api = models_api;
+        self.active_autorun = null;
+        self.changes = null;
+        self.history = null;
+        self.sidebar = null;
+        self.sidebar_menus = null;
+        self.view_descriptors = null;
     }
 
     pub fn refreshActiveRepository(self: *SCMContribution) void {
@@ -556,6 +538,12 @@ pub const SCMContribution = struct {
 
     pub fn deinit(self: *SCMContribution) void {
         self.unmountViews();
+        if (self.configuration_listener) |listener| listener.dispose();
+        if (self.quick_diff_model_service) |models| models.setRepositoryResources(null) catch {};
+        if (self.repository_added) |listener| listener.dispose();
+        if (self.repository_removed) |listener| listener.dispose();
+        for (self.provider_bindings.items) |binding| binding.dispose();
+        self.provider_bindings.deinit(self.allocator);
         if (self.resource_events) |events| {
             events.deinit();
             self.allocator.destroy(events);
