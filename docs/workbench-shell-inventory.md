@@ -51,6 +51,38 @@ declaration, including uses as values and callback registrations.
 6,607, grouped by path relative to `src/`. All indexed source files were
 checked against the Git objects, including the uninstrumented benchmark.
 
+### Application declaration review
+
+These are the 56 declarations in `app.zig`. Ranges use the first line
+of each declaration. Nested fields have their own rows even when their
+enclosing function spans the same lines. The last column names the
+corresponding evidence in the [migration ledger](#migration-ledger) or
+a direct check. No CSS belongs to the launcher. Mounted controls own
+their presentation and hit targets.
+
+| Lines | Responsibility | First difference from the pin and current effect | Evidence |
+| --- | --- | --- | --- |
+| 67, 111–123 | Native | `CodeApplication.startup` uses a log service. The Zig process hook and report helpers in `platform/log/common/processLog.zig` suppress writes to the interactive screen while file logging owns diagnostics. | `platform/log/test/common/log.test.zig` processLog case |
+| 97–101 | Application | `DesktopMain.open` awaits services and DOM readiness in the pin. The terminal already owns a document. Both factories transfer the service collection, register listeners, run startup and instantiate NativeWindow before opening paths. | Desktop storage, host startup callbacks |
+| 133 | Application | The CLI supplies a goto argument instead of renderer IPC. `desktop.main.openGotoPath` parses the trailing position and passes the selection on the open request. | CLI goto cases |
+| 157 | Native | The process launcher calls `code/electron-main/app.main` and enters the renderer in process. No Electron application, OS tab group or separate renderer process is created. | Installed CLI and reload checks |
+| 315 | Application | `finishWindow` consumes shutdown state and retains the serialized reload data in the caller. The next window receives it through normal startup. | Shutdown, storage and reload cases |
+| 331–339 | Native | `terminalHost.suspendToBackground` releases the TTY before job control suspension and invalidates the shared window on resume. Windows has no SIGTSTP operation. | Suspend command registration and terminal lifecycle |
+| 349 | Native | The renderer launcher `desktop.main.runWindow` owns profile, streams, terminal session and deferred teardown. It invokes the same `DesktopMain` as tests. Native service setup and application composition still share a process. | Host startup callbacks, first frame and input batches |
+| 375, 732 | Application | CLI merge and diff arguments become editor resources inside the launch call. No separate IPC round trip. | Installed merge choices and diff opening |
+| 847–852, 862 | Native | `WindowExtensionHost.start` handles the native catalog and process completions through `onStatus` and `onCatalogStart`. Detach precedes window destruction. | Extension transport, local extension host |
+| 952, 1041 | Browser | A window clock and scheduled presentation replace browser frame timing. The first frame uses `TerminalHostLoop.render` without forcing the active tab. | First frame and input batches |
+| 1049, 1055, 1057–1058, 1070–1078 | Native | `InputDelivery.dispatch` owns queued text until delivery. `handle` stamps clicks, installs the event context and sends focus, keyboard or mouse input to the window. | Window pointer input, decoded key cancellation |
+| 1050–1054, 1066 | Application | Shutdown, merge, extension and modal runtime slots left the input receiver. Lifecycle, command and extension owners handle requests. | Merge input, extension input, dialog and global keys |
+| 1056 | Native | The old refresh pointer no longer forces an editor repaint. The window presentation request coalesces input. | First frame and input batches |
+| 1060 | Application | The terminal idle deadline calls `TerminalHostLoop.restore` for deferred contributions. Lifecycle barriers still order startup. | Delayed services |
+| 1097–1111 | Product | Focus hints generate a press and release through window pointer delivery. The old nested call to `route` is gone. | Focus hints |
+| 1118, 1443 | Browser | `route` and the mouse shortcut collapse into dispatch to the focused or captured target. Bubbling reaches the window keybinding listener. The migration ledger lists individual targets. | Window pointer input, dialog and global keys |
+| 1391 | Application | Quick Input handles its focused keys. Inline completion commands use scoped preconditions in the keybinding service. | Quick Input, inline completions |
+| 1425 | Product | Built-in modal editing receives the focused editor event. Multi Diff uses the active inner editor and its scroll listeners. | Extension input, editor bindings and watermark |
+| 1450 | Application | Merge actions use the active result editor's scope. The old key switch no longer precedes focused controls. | Merge input |
+| 1499–1504 | Product | `ModalExtensions` in `workbench.desktop.main.zig` owns mutual exclusion. VS Code has no corresponding pair of built-in modal runtimes. | Installed Vim and Helix scenarios |
+
 ### Pager declaration review
 
 The ranges below refer to declaration lines at `77bfe5bd2`, including
