@@ -341,7 +341,7 @@ pub const EditorService = struct {
         const input = try (self.part.file_editor_factory orelse return error.MissingFileEditorFactory).createFileEditor(allocator, editor.document);
         var input_owned = true;
         defer if (input_owned) input.deinit();
-        const opened = try self.part.service.openEditor(&input.base, preferred_group, .{ .reveal_if_visible = options.reveal_if_visible, .open = .{ .pinned = options.pinned, .active = true, .preserve_focus = options.preserve_focus and options.preferred_group == .side } });
+        const opened = try self.part.service.openEditor(&input.base, preferred_group, .{ .reveal_if_visible = options.reveal_if_visible, .open = .{ .pinned = options.pinned, .active = true, .preserve_focus = options.preserve_focus and preferred_group != null } });
         if (!opened.result.is_new) {
             const pane = self.part.viewForGroup(opened.group) orelse return error.GroupPaneMissing;
             const tab = pane.tabForInput(opened.result.editor);
@@ -386,7 +386,7 @@ pub const EditorService = struct {
         if (resources[0] == null and resources[1] == null) return source.open(opening);
 
         errdefer ResourceDiff.destroy(source);
-        const previous = opening.takePendingOpen();
+        const previous = opening.takePendingOpen(opening.part.service.activeGroup().id);
         defer if (previous) |read| read.cancel();
         opening.cancelPendingDiff();
         opening.pending_diff_models = .{
@@ -789,7 +789,9 @@ pub const EditorOpening = struct {
     multi_diff_opener: ?MultiDiffOpening = null,
     untitled: @import("../../untitled/common/untitledTextEditorService.zig").UntitledTextEditorService = .{},
     clipboard_comparisons: usize = 0,
-    pending_open: ?struct { read: *TextFileRead, options: OpenOptions } = null,
+    // EditorService.openEditor resolves the group before awaiting its pane.
+    // Only a replacement in that group can supersede the pending file read.
+    pending_opens: std.ArrayList(struct { group: GroupIdentifier, read: *TextFileRead, options: OpenOptions }) = .empty,
     /// Explicit group resolved by `findGroup` for this opening operation.
     /// Required when a side group must be opened without making it active.
     opening_group: ?*EditorGroup = null,
@@ -995,7 +997,8 @@ pub const EditorOpening = struct {
         self.link_open_task.schedule(null);
         if (self.pending_link_open) |pending| self.allocator.free(pending.encoded_uri);
         self.pending_link_open = null;
-        self.cancelPendingOpen();
+        while (self.pending_opens.pop()) |job| job.read.cancel();
+        self.cancelPendingResourceOpen();
         self.cancelPendingDiff();
         self.cancelReloadJobs();
     }
@@ -1008,6 +1011,7 @@ pub const EditorOpening = struct {
             self.allocator.destroy(worker);
         }
         self.diff_cache.deinit();
+        self.pending_opens.deinit(self.allocator);
         self.reload_jobs.deinit();
     }
 
@@ -1151,7 +1155,7 @@ pub const EditorOpening = struct {
     fn requestOpenSnapshotDiffInGroup(self: *EditorOpening, configuration: ?IConfigurationService, path: []const u8, source: diff_provider.SnapshotSource, left: []const u8, right: []const u8, group: GroupIdentifier) !void {
         var source_owned = true;
         errdefer if (source_owned) source.destroy(source.context);
-        const previous_read = self.takePendingOpen();
+        const previous_read = self.takePendingOpen(group);
         defer if (previous_read) |read| read.cancel();
         self.cancelPendingDiff();
         const options = text_diff_editor_mod.computeConfigurationForResource(configuration, .{ .resource = path });
@@ -1301,7 +1305,11 @@ pub const EditorOpening = struct {
     }
 
     fn targetView(self: *EditorOpening) ?*GroupView {
-        if (self.opening_group) |group| return self.part.viewForGroup(group);
+        return self.viewForTarget(self.opening_group);
+    }
+
+    fn viewForTarget(self: *EditorOpening, target: ?*EditorGroup) ?*GroupView {
+        if (target) |group| return self.part.viewForGroup(group);
         return self.part.activeView();
     }
 
@@ -1429,7 +1437,7 @@ pub const EditorOpening = struct {
 
     pub fn openTextResourceInput(self: *EditorOpening, input: *text_diff_editor_mod.TextResourceEditorInput) !void {
         try self.text_model_resolver.registerDocument(input.document, input.base.isReadonly());
-        const previous_read = self.takePendingOpen();
+        const previous_read = self.takePendingOpen(self.part.service.activeGroup().id);
         defer if (previous_read) |read| read.cancel();
         self.cancelPendingDiff();
         const opened = try self.part.service.openEditor(input.interface(), null, .{ .open = .{ .pinned = true, .active = true } });
@@ -1474,17 +1482,17 @@ pub const EditorOpening = struct {
             if ((self.part.modal.view != null and !self.part.service.activeGroup().model.contains(.{ .input = &mounted.base }, .{})) or target_missing_view) {
                 const size = (self.targetView() orelse return error.GroupPaneMissing).contentDimensions();
                 const editor = try Editor.createViewFromDocument(mounted.document, size.width, size.height, .{ .reserve_scrollbar = true });
-                return self.openCreatedTextEditor(path, editor, options);
+                return self.openCreatedTextEditor(path, editor, options, self.opening_group);
             }
             try self.finishTextEditorOpen(path, try service.openExistingFileInput(mounted, options, self.opening_group), options);
         } else {
             const size = (self.targetView() orelse return error.GroupPaneMissing).contentDimensions();
             const editor = try Editor.createViewFromDocument(existing.document, size.width, size.height, .{ .reserve_scrollbar = true });
-            try self.openCreatedTextEditor(path, editor, options);
+            try self.openCreatedTextEditor(path, editor, options, self.opening_group);
         }
     }
 
-    fn openCreatedTextEditor(self: *EditorOpening, path: []const u8, editor: *Editor, options: OpenOptions) !void {
+    fn openCreatedTextEditor(self: *EditorOpening, path: []const u8, editor: *Editor, options: OpenOptions, group: ?*EditorGroup) !void {
         var actual = editor;
         var owned = true;
         defer if (owned) {
@@ -1496,7 +1504,7 @@ pub const EditorOpening = struct {
             defer reference.dispose();
             const document = TextModelResolverService.documentOf(reference);
             if (document != editor.document) {
-                const size = (self.targetView() orelse return error.GroupPaneMissing).contentDimensions();
+                const size = (self.viewForTarget(group) orelse return error.GroupPaneMissing).contentDimensions();
                 actual = try Editor.createViewFromDocument(document, size.width, size.height, .{ .reserve_scrollbar = true });
                 editor.deinit();
                 self.allocator.destroy(editor);
@@ -1505,7 +1513,7 @@ pub const EditorOpening = struct {
         self.host.configure_editor(self.host.context, actual);
         const service = EditorService{ .part = self.part };
         owned = false; // openTextEditor consumes the editor on all outcomes
-        try self.finishTextEditorOpen(path, try service.openTextEditor(self.view_factory, actual, options, self.images, self.opening_group), options);
+        try self.finishTextEditorOpen(path, try service.openTextEditor(self.view_factory, actual, options, self.images, group), options);
     }
 
     fn finishTextEditorOpen(self: *EditorOpening, path: []const u8, opened: OpenedTextEditor, options: OpenOptions) !void {
@@ -1587,11 +1595,11 @@ pub const EditorOpening = struct {
             var held = reference;
             defer held.dispose();
             const editor = try Editor.createViewFromDocument(TextModelResolverService.documentOf(held), size.width, size.height, .{ .reserve_scrollbar = true });
-            return self.openCreatedTextEditor(path, editor, options);
+            return self.openCreatedTextEditor(path, editor, options, self.opening_group);
         }
         var loaded = try self.text_file_service.resolve(path, true);
         defer loaded.deinit(self.allocator);
-        try self.openLoadedTextEditor(path, &loaded, options);
+        try self.openLoadedTextEditor(path, &loaded, options, self.opening_group);
     }
 
     /// Portable resource replacement for the default text-editor override.
@@ -1698,7 +1706,8 @@ pub const EditorOpening = struct {
             return;
         };
         defer self.restoreModalFocus(options);
-        const previous_read = self.takePendingOpen();
+        const group = self.opening_group orelse self.part.service.activeGroup();
+        const previous_read = self.takePendingOpen(group.id);
         defer if (previous_read) |read| read.cancel();
         self.cancelPendingDiff();
         self.clearStatusHint();
@@ -1730,7 +1739,11 @@ pub const EditorOpening = struct {
             self.setStatusHint("Open failed: {s}", .{@errorName(err)});
             return;
         };
-        self.pending_open = .{ .read = read, .options = options };
+        self.pending_opens.append(self.allocator, .{ .group = group.id, .read = read, .options = options }) catch |err| {
+            read.cancel();
+            self.setStatusHint("Open failed: {s}", .{@errorName(err)});
+            return;
+        };
         self.setStatusHint("Opening {s}...", .{std.fs.path.basename(path)});
     }
 
@@ -1807,7 +1820,7 @@ pub const EditorOpening = struct {
     }
 
     fn requestOpenResourceUriWithOptions(self: *EditorOpening, resource: std.Uri, label: []const u8, options: OpenOptions) !void {
-        const previous_read = self.takePendingOpen();
+        const previous_read = self.takePendingOpen(self.part.service.activeGroup().id);
         defer if (previous_read) |read| read.cancel();
         self.cancelPendingDiff();
         if (std.mem.eql(u8, resource.scheme, "file")) {
@@ -1857,21 +1870,26 @@ pub const EditorOpening = struct {
     }
 
     pub fn cancelPendingOpen(self: *EditorOpening) void {
-        if (self.takePendingOpen()) |read| read.cancel();
+        if (self.takePendingOpen(self.part.service.activeGroup().id)) |read| read.cancel();
     }
 
     // A replacement publishes its own request before it waits for the
     // retired read. No callback can observe that read as the new request.
-    fn takePendingOpen(self: *EditorOpening) ?*TextFileRead {
-        const read = if (self.pending_open) |job| job.read else null;
-        self.pending_open = null;
+    fn takePendingOpen(self: *EditorOpening, group: GroupIdentifier) ?*TextFileRead {
+        const read = for (self.pending_opens.items, 0..) |job, i| {
+            if (job.group == group) break self.pending_opens.swapRemove(i).read;
+        } else null;
         if (read) |old| old.completion.detach();
+        self.cancelPendingResourceOpen();
+        return read;
+    }
+
+    fn cancelPendingResourceOpen(self: *EditorOpening) void {
         if (self.pending_resource_open) |pending| {
             self.pending_resource_open = null;
             pending.request.cancel();
             self.allocator.free(pending.label);
         }
-        return read;
     }
 
     /// Starts one external-change reload per path. Results are applied by
@@ -1914,8 +1932,8 @@ pub const EditorOpening = struct {
         while (self.reload_jobs.pop()) |job| job.cancel();
     }
 
-    fn openLoadedTextEditor(self: *EditorOpening, path: []const u8, loaded: *const text_files.ResolvedTextFile, options: OpenOptions) !void {
-        const size = (self.targetView() orelse return error.GroupPaneMissing).contentDimensions();
+    fn openLoadedTextEditor(self: *EditorOpening, path: []const u8, loaded: *const text_files.ResolvedTextFile, options: OpenOptions, group: ?*EditorGroup) !void {
+        const size = (self.viewForTarget(group) orelse return error.GroupPaneMissing).contentDimensions();
         const resolved: editor_mod.LoadedText = .{
             .text = loaded.text,
             .encoding_name = @tagName(loaded.encoding),
@@ -1932,28 +1950,29 @@ pub const EditorOpening = struct {
             self.language_catalog.*,
             .{ .reserve_scrollbar = true, .undo_store = try self.text_model_resolver.undoRedoStore() },
         );
-        try self.openCreatedTextEditor(path, editor, options);
+        try self.openCreatedTextEditor(path, editor, options, group);
     }
 
     /// Drains completed async reads on the TUI thread. Returns true when a
     /// result was applied and a repaint is needed.
     fn openReadCompleted(context: *anyopaque, read: *TextFileRead) bool {
         const self: *EditorOpening = @ptrCast(@alignCast(context));
-        const job = self.pending_open.?;
-        std.debug.assert(job.read == read);
-        self.pending_open = null;
-        defer self.closeEmptyModal();
-        defer self.restoreModalFocus(job.options);
-        if (self.part.modal.view != null and job.options.preserve_focus and job.options.preferred_group == .active)
-            self.part.service.activateGroup(self.part.service.mainGroup());
+        const job = for (self.pending_opens.items, 0..) |pending, i| {
+            if (pending.read == read) break self.pending_opens.swapRemove(i);
+        } else unreachable;
         defer read.destroy();
+        const group = self.part.service.getGroup(job.group) orelse return false;
+        var options = job.options;
+        if (group != self.part.service.activeGroup()) options.preserve_focus = true;
+        defer self.closeEmptyModal();
+        defer self.restoreModalFocus(options);
         var loaded = read.awaitResult() catch |err| {
             self.setStatusHint("Open failed: {s}", .{@errorName(err)});
             return true;
         };
         defer loaded.deinit(self.allocator);
         self.history.recordActiveNavigation(.USER);
-        self.openLoadedTextEditor(read.path, &loaded, job.options) catch |err| {
+        self.openLoadedTextEditor(read.path, &loaded, options, group) catch |err| {
             self.setStatusHint("Open failed: {s}", .{@errorName(err)});
             return true;
         };

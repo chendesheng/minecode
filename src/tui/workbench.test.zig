@@ -213,9 +213,9 @@ fn pumpGitOperations(workbench: *Workbench) !void {
 
 fn pumpOpenForTests(workbench: *Workbench) void {
     var guard: usize = 0;
-    while (workbench.editor_opening.pending_open != null and guard < 1000) : (guard += 1) {
+    while (workbench.editor_opening.pending_opens.items.len != 0 and guard < 1000) : (guard += 1) {
         _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-        if (workbench.editor_opening.pending_open != null) std.Io.sleep(workbench.async_io, .fromMilliseconds(1), .awake) catch {};
+        if (workbench.editor_opening.pending_opens.items.len != 0) std.Io.sleep(workbench.async_io, .fromMilliseconds(1), .awake) catch {};
     }
 }
 
@@ -10927,8 +10927,8 @@ test "Workbench: interactive open reads on the async Io" {
     defer workbench_window.deinit();
 
     workbench.requestOpenPath(path);
-    try std.testing.expect(workbench.editor_opening.pending_open != null);
-    const read = workbench.editor_opening.pending_open.?.read;
+    try std.testing.expect(workbench.editor_opening.pending_opens.items.len != 0);
+    const read = workbench.editor_opening.pending_opens.items[0].read;
     try std.testing.expectEqual(workbench.asyncIo().vtable, read.executor.vtable);
     try std.testing.expectEqual(workbench.asyncIo().userdata, read.executor.userdata);
     try std.testing.expect(workbench.asyncIo().vtable != workbench.worker_io.vtable);
@@ -10946,6 +10946,30 @@ test "Workbench: interactive open reads on the async Io" {
     try std.testing.expectEqualStrings("async body", content.items);
 }
 
+test "Workbench: opening a second side group keeps the first file read alive" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const first = try seedFile(a, io, &tmp, "first.md", "Orange");
+    defer a.free(first);
+    const second = try seedFile(a, io, &tmp, "second.md", "Purple");
+    defer a.free(second);
+    const window = try TestWindow.init(a, io, &.{}, 180, 30);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.editor_api.requestOpenEditor(first, .{}, .side);
+    const first_view = wb.part.activeView().?;
+    try wb.editor_api.requestOpenEditor(second, .{}, .side);
+    const second_view = wb.part.activeView().?;
+    try std.testing.expect(first_view != second_view);
+    try std.testing.expectEqual(2, wb.editor_opening.pending_opens.items.len);
+    pumpOpenForTests(wb);
+    try std.testing.expectEqualStrings("first.md", first_view.activeTab().?.input.getName());
+    try std.testing.expectEqualStrings("second.md", second_view.activeTab().?.input.getName());
+    try std.testing.expect(wb.part.activeView() == second_view);
+}
+
 test "Workbench: cancelling an in-flight open leaves no tab and no pending job" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -10958,7 +10982,7 @@ test "Workbench: cancelling an in-flight open leaves no tab and no pending job" 
     const workbench = workbench_window.workbench;
     workbench.requestOpenPath(path);
     _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
-    try std.testing.expect(workbench.editor_opening.pending_open != null);
+    try std.testing.expect(workbench.editor_opening.pending_opens.items.len != 0);
     workbench_window.deinit();
 }
 
