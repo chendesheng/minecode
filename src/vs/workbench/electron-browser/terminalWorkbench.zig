@@ -1587,9 +1587,9 @@ pub const TerminalWorkbench = struct {
         try self.editor_status.?.bindTabFocus(&self.tab_focus, self.configuration_api);
         self.simple_browser = .{ .allocator = self.allocator, .io = self.io, .quick_input = self.quick_access.inputService(), .context = self, .open_editor = openTerminalEditorWithProfile, .report_error = reportEditorMessage };
         self.builtin_host = try @import("../api/browser/builtinExtensionHost.zig").BuiltinExtensionHost.init(self.allocator, self.builtinExtensionServices());
-        self.statusbar.setCommandExecutor(.{
-            .context = self,
-            .execute = executeStatusbarCommand,
+        self.statusbar.setCommandServices(.{
+            .commands = self.commands.commandHost(),
+            .notifications = self.notification_api,
         });
     }
 
@@ -2857,23 +2857,6 @@ fn reportEditorMessage(context: *anyopaque, message: []const u8) bool {
 fn statusFocusEditor(context: *anyopaque) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     self.focusEditor();
-}
-
-fn executeStatusbarCommand(context: *anyopaque, command: statusbar_types.StatusbarCommand) anyerror!void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    runStatusbarCommand(self, command) catch |err| {
-        if (self.activeTab()) |tab| tab.editor.setMessage("status bar: {s}", .{@errorName(err)});
-        return err;
-    };
-}
-
-fn runStatusbarCommand(self: *TerminalWorkbench, command: statusbar_types.StatusbarCommand) !void {
-    if (statusbar_types.isTooltipCommand(command)) return;
-    if (command.json_arguments) |arguments| {
-        const host = self.commands.commandHost();
-        return host.execute(host.context, .{ .id = command.id, .arguments = arguments });
-    }
-    _ = try self.commands.platform.execute(command.id);
 }
 
 fn themePrepareService(context: *anyopaque, service: *theme_service_mod.ThemeService) anyerror!void {

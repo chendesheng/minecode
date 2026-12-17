@@ -334,7 +334,7 @@ pub const SCMActiveRepositoryController = struct {
                 .text = try allocator.dupe(u8, command.title),
                 .aria_label = tooltip,
                 .tooltip = tooltip,
-                .command = if (command.id.len == 0) null else statusbar_api.StatusbarCommand{ .id = try allocator.dupe(u8, command.id), .json_arguments = command.arguments },
+                .command = if (command.id.len == 0) null else statusbar_api.StatusbarCommand{ .id = try allocator.dupe(u8, command.id), .arguments = command.arguments },
             };
             if (index < self.status_entries.items.len) {
                 self.status_entries.items[index].accessor.update(entry);

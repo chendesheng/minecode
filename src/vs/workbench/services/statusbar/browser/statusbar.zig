@@ -66,14 +66,8 @@ pub const StatusbarEntryKind = enum {
 /// Upstream `showProgress: boolean | 'loading' | 'syncing'`.
 pub const StatusbarProgress = enum { off, loading, syncing };
 
-/// Upstream `Command` subset used by status-bar entries. The terminal command
-/// registry currently ignores arguments, but they stay in the contract so
-/// callers keep upstream metadata.
-pub const StatusbarCommand = struct {
-    json_arguments: ?std.json.Value = null,
-    id: []const u8,
-    arguments: []const []const u8 = &.{},
-};
+/// The same command DTO is used by providers and status bar entries.
+pub const StatusbarCommand = @import("../../../../editor/common/languages.zig").Command;
 
 pub const show_tooltip_command_id = "statusBar.entry.showTooltip";
 pub const toggle_tooltip_command_id = "statusBar.entry.toggleTooltip";
@@ -139,13 +133,6 @@ pub const StatusbarStyleOverride = struct {
     foreground: ?[3]u8 = null,
     background: ?[3]u8 = null,
     border: ?[3]u8 = null,
-};
-
-/// Terminal command executor. The browser item calls `ICommandService`; the
-/// part accepts an explicit callback so it does not depend on a TUI registry.
-pub const StatusbarCommandExecutor = struct {
-    context: *anyopaque,
-    execute: *const fn (context: *anyopaque, command: StatusbarCommand) anyerror!void,
 };
 
 /// Focus, navigation, activation and the terminal hint entry.

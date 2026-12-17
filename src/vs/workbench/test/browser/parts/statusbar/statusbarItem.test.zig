@@ -28,17 +28,20 @@ test "StatusbarItem: update, glyphs, command and tooltip" {
     try std.testing.expect(!item.hasCommand());
     try std.testing.expect(item.leadingGlyph() == null);
 
+    var args = std.json.Array.init(allocator);
+    defer args.deinit();
+    try args.append(.{ .string = "arg" });
     item.update(.{
         .name = "Language",
         .text = "Zig",
         .show_beak = true,
         .show_progress = .loading,
-        .command = .{ .id = "test.command", .arguments = &.{"arg"} },
+        .command = .{ .id = "test.command", .arguments = .{ .array = args } },
     });
     try std.testing.expectEqualStrings("\u{27F3}", item.leadingGlyph().?);
     try std.testing.expect(item.hasCommand());
     try std.testing.expectEqualStrings("test.command", item.command().?.id);
-    try std.testing.expectEqualStrings("arg", item.command().?.arguments[0]);
+    try std.testing.expectEqualStrings("arg", item.command().?.arguments.?.array.items[0].string);
 
     const nodes = try item.build(&doc, .{ .max_width_cells = 12 }, .{});
     try std.testing.expectEqualStrings("Zig", nodes.text.textData());
@@ -141,7 +144,7 @@ pub fn Tests(comptime Window: type, comptime factory: @import("../../../../brows
                 .name = "Test",
                 .text = "CMD",
                 .tooltip = "Test tooltip",
-                .command = .{ .id = id, .json_arguments = .{ .array = args } },
+                .command = .{ .id = id, .arguments = .{ .array = args } },
             };
             const accessor = try wb.statusbar.addEntry(entry, id, .right, .{ .number = 50 });
             const part = &wb.statusbar.main_part;

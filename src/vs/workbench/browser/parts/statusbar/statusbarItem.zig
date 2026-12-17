@@ -144,6 +144,11 @@ pub const ItemNodes = struct {
     }
 };
 
+pub const CommandServices = struct {
+    commands: @import("../../../../editor/common/languages.zig").CommandHost,
+    notifications: @import("../../../../platform/notification/common/notification.zig").INotificationService,
+};
+
 pub const StatusbarItem = struct {
     entry: StatusbarEntry,
     theme: Theme = Theme.dark(),
@@ -174,6 +179,18 @@ pub const StatusbarItem = struct {
 
     pub fn command(self: *const StatusbarItem) ?statusbar.StatusbarCommand {
         return self.entry.command;
+    }
+
+    pub fn executeCommand(self: *const StatusbarItem, services: CommandServices) bool {
+        const value = self.command() orelse return false;
+        // The part owns the terminal tooltip. Never send its sentinel
+        // commands to the registry. Execution can remove this item.
+        if (!statusbar.isTooltipCommand(value)) {
+            services.commands.execute(services.commands.context, value) catch |err| {
+                services.notifications.err(.{ .error_message = @errorName(err) });
+            };
+        }
+        return true;
     }
 
     pub fn kind(self: *const StatusbarItem) StatusbarEntryKind {

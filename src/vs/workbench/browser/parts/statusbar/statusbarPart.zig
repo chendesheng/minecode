@@ -35,7 +35,6 @@ const StatusbarEntryLocation = statusbar.StatusbarEntryLocation;
 const StatusbarEntryOverride = statusbar.StatusbarEntryOverride;
 const StatusbarEntryPriority = statusbar.StatusbarEntryPriority;
 const StatusbarStyleOverride = statusbar.StatusbarStyleOverride;
-const StatusbarCommandExecutor = statusbar.StatusbarCommandExecutor;
 
 const theme_colors_mod = @import("../../themeColors.zig");
 const model_mod = @import("statusbarModel.zig");
@@ -146,7 +145,7 @@ pub const StatusbarPart = struct {
     entry_overrides: std.array_list.Managed(EntryOverrideEntry),
     style_overrides: std.array_list.Managed(StyleOverrideEntry),
     nodes: std.array_list.Managed(NodeEntry),
-    command_executor: ?StatusbarCommandExecutor = null,
+    command_services: ?item_mod.CommandServices = null,
     menus: ?@import("../../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService = null,
     toggle_bar: ?@import("statusbarActions.zig").ToggleStatusbarVisibilityAction = null,
     hovered: ?EntryHandle = null,
@@ -226,9 +225,10 @@ pub const StatusbarPart = struct {
         const target = self.model.findByHandle(handle orelse return) orelse return;
         try menu.separator();
         if (target.item.entry.extension_id) |extension| {
-            if (self.command_executor) |executor| try menu.addAction("statusbar.manage.extension", "Manage Extension", null, actions.ManageExtensionAction{
+            if (self.command_services) |services| try menu.addAction("statusbar.manage.extension", "Manage Extension", null, actions.ManageExtensionAction{
                 .extension_id = try arena.dupe(u8, extension),
-                .executor = executor,
+                .allocator = self.allocator,
+                .commands = services.commands,
             });
         }
         const id = try arena.dupe(u8, target.id);
@@ -305,10 +305,6 @@ pub const StatusbarPart = struct {
         self.entry_overrides.deinit();
         self.base_entries.deinit(self.allocator);
         self.model.deinit();
-    }
-
-    pub fn setCommandExecutor(self: *StatusbarPart, executor: StatusbarCommandExecutor) void {
-        self.command_executor = executor;
     }
 
     pub fn addEntry(
@@ -518,10 +514,7 @@ pub const StatusbarPart = struct {
 
     pub fn executeEntry(self: *StatusbarPart, handle: EntryHandle) !bool {
         const entry = self.model.findByHandle(handle) orelse return false;
-        const command = entry.item.command() orelse return false;
-        const executor = self.command_executor orelse return false;
-        try executor.execute(executor.context, command);
-        return true;
+        return entry.item.executeCommand(self.command_services orelse return false);
     }
 
     pub fn executeFocused(self: *StatusbarPart) !bool {
@@ -1102,8 +1095,8 @@ pub const StatusbarService = struct {
         accessor.update(.{ .name = "Source Control", .text = text });
     }
 
-    pub fn setCommandExecutor(self: *StatusbarService, executor: StatusbarCommandExecutor) void {
-        self.main_part.setCommandExecutor(executor);
+    pub fn setCommandServices(self: *StatusbarService, services: item_mod.CommandServices) void {
+        self.main_part.command_services = services;
     }
 
     pub fn overrideEntry(self: *StatusbarService, id: []const u8, override: StatusbarEntryOverride) !EntryOverrideHandle {

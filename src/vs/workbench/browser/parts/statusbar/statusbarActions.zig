@@ -7,7 +7,7 @@ const std = @import("std");
 
 const statusbar = @import("../../../services/statusbar/browser/statusbar.zig");
 const StatusbarCommand = statusbar.StatusbarCommand;
-const StatusbarCommandExecutor = statusbar.StatusbarCommandExecutor;
+const CommandHost = @import("../../../../editor/common/languages.zig").CommandHost;
 const StatusbarModel = @import("statusbarModel.zig").StatusbarModel;
 
 pub const ToggleStatusbarEntryVisibilityAction = struct {
@@ -48,13 +48,16 @@ pub const HideStatusbarEntryAction = struct {
 
 pub const ManageExtensionAction = struct {
     extension_id: []const u8,
-    executor: StatusbarCommandExecutor,
+    allocator: std.mem.Allocator,
+    commands: CommandHost,
 
     pub fn run(self: *ManageExtensionAction) !void {
-        const arguments = [_][]const u8{self.extension_id};
-        try self.executor.execute(self.executor.context, .{
+        var arguments = std.json.Array.init(self.allocator);
+        defer arguments.deinit();
+        try arguments.append(.{ .string = self.extension_id });
+        try self.commands.execute(self.commands.context, .{
             .id = "_extensions.manage",
-            .arguments = &arguments,
+            .arguments = .{ .array = arguments },
         });
     }
 };
@@ -175,13 +178,14 @@ test "statusbarActions: toggle, hide and manage extension" {
             const self: *@This() = @ptrCast(@alignCast(context));
             self.called = true;
             self.command_id = command.id;
-            if (command.arguments.len > 0) self.argument = command.arguments[0];
+            self.argument = command.arguments.?.array.items[0].string;
         }
     };
     var executor = Executor{};
     var manage = ManageExtensionAction{
         .extension_id = "publisher.extension",
-        .executor = .{ .context = &executor, .execute = Executor.execute },
+        .allocator = std.testing.allocator,
+        .commands = .{ .context = &executor, .execute = Executor.execute },
     };
     try manage.run();
     try std.testing.expect(executor.called);
