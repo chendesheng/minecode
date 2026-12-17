@@ -1090,6 +1090,43 @@ test "app: pager opens a focused read-only workbench editor with modal cursor mo
     }
 }
 
+test "app: a late pager comparison leaves the newly focused editor alone" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "eof", .data = "" });
+    const stream = try tmp.dir.openFile(io, "eof", .{});
+    defer stream.close(io);
+    const window = try TestWindow.init(a, io, &.{}, 100, 22);
+    defer window.deinit();
+    const wb = window.workbench;
+    var bytes = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n".*;
+    const source = stdin.Input{ .keyboard = .stdin(), .buffer = &bytes, .first = bytes.len };
+    var page = try pager.Page.open(a, io, &source, wb.text_model_api, wb.editor_api);
+    defer page.deinit();
+    var failure: ?anyerror = null;
+    try page.start(stream, &wb.window_events, &failure);
+    defer page.stop();
+
+    // Switch before delivering EOF. Even an already completed read must
+    // pass through the window queue before the parser can open a diff.
+    try wb.commands.execute("workbench.action.files.newUntitledFile");
+    const active = wb.editor_api.activeEditor().?;
+    try std.testing.expect(active != page.input.interface());
+    const deadline = time_compat.milliTimestamp(io) + 6000;
+    while (page.pending != null or page.comparison != null) {
+        const now = time_compat.milliTimestamp(io);
+        if (now >= deadline) return error.ComparisonTimeout;
+        _ = try wb.window_events.dispatchChecked(now);
+        if (failure) |err| return err;
+        if (page.pending != null or page.comparison != null) try io.sleep(.fromMilliseconds(1), .awake);
+    }
+    try std.testing.expect(page.target == null and page.refs.items.len == 0);
+    try std.testing.expect(wb.editor_api.activeEditor() == active);
+    try std.testing.expectEqual(2, wb.tabCount());
+}
+
 test "app: pager opens streamed git diff and git show in the native read-only comparison and closes with it" {
     const a = std.testing.allocator;
     const io = std.testing.io;
