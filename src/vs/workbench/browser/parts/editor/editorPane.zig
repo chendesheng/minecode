@@ -545,7 +545,7 @@ pub const Tab = struct {
         if (self.multi_diff) |multi| multi.widget.impl.syncScrollAfterInput() catch {};
     }
 
-    /// Terminal adaptation for the nested diff and search surfaces. The
+    /// Terminal adaptation for the nested diff and Multi Diff surfaces. The
     /// mounted box already accounts for title, breadcrumbs and group insets.
     pub fn dispatchEmbeddedMouse(self: *Tab, event: *ui.MouseEvent, bounds: ui.Rect) void {
         if (event.x < bounds.x.snap() or event.y < bounds.y.snap() or
@@ -784,7 +784,9 @@ pub const Tab = struct {
         if (self.diff) |diff| {
             try diff.widget.mount(element, x, y);
         } else {
-            self.view.dom_mouse = self.text_editor_header == null;
+            // Search results use the same editor listeners as a file.
+            // The query form is a sibling with its own event path.
+            self.view.dom_mouse = true;
             try self.view.mountInto(element, x, y, 0);
             if (self.text_editor_header != null and self.headerElement() == null) try self.layoutHeader();
         }
@@ -852,12 +854,11 @@ pub const Tab = struct {
 
     /// A pane that accepts window coordinates can receive pointer events
     /// directly from the box tree without the editor cell conversion.
-    pub fn pointerElement(self: *const Tab, kind: ui.MouseKind) ?*ui.Node {
+    pub fn pointerElement(self: *const Tab) ?*ui.Node {
         if (self.markdown_preview) |preview| return preview.body.element;
         if (self.registered_pane != null) return self.element;
         if (self.terminal_control != null or self.view.dom_mouse) return self.element;
-        // The results editor still owns scrolling over the query form.
-        return if (kind == .wheel) null else self.headerElement();
+        return null;
     }
 
     pub fn headerElement(self: *const Tab) ?*ui.Node {

@@ -443,7 +443,9 @@ pub fn EditorGroupView(comptime View: type) type {
             const groups = self.group.service;
             if (groups.modal_group) |modal| if (self.group != modal) return;
             const tab = self.activeTab() orelse return;
-            if (tab.pointerElement(event.kind)) |element| if (element.contains(event.target)) return;
+            // Group activation can replace a descendant during capture.
+            // Its retained event path still belongs to the original control.
+            if (tab.pointerElement() != null) return;
             const active = groups.activeGroup() == self.group;
             if (!active and event.kind != .down and event.kind != .wheel) return;
             const container = event.current_target orelse return;
@@ -485,11 +487,11 @@ pub fn EditorGroupView(comptime View: type) type {
             if (comptime @hasDecl(@typeInfo(View).pointer.child, "pointerElement")) {
                 const after_press = if (tab.registered_pane) |pane| pane.focus_after_press else false;
                 if ((event.phase == .bubble) != after_press) return;
-                const element = tab.pointerElement(.down) orelse return;
+                const element = tab.pointerElement() orelse return;
                 // A press inside the already focused editor is not a new
                 // group activation. Re-focusing here would blur its widget
                 // and lay out the pane before the target sees the press.
-                if (tab.view.dom_mouse and (tab.view.hasWidgetFocus() or tab.view.isFocused())) return;
+                if (tab.view.dom_mouse and (element.contains(element.ownerDocument().focusedElement()) or tab.view.hasWidgetFocus() or tab.view.isFocused())) return;
                 if (event.button == .left and element.contains(event.target)) self.focus();
             }
         }
