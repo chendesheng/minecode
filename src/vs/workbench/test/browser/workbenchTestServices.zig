@@ -6,6 +6,17 @@ const time_compat = @import("../../../base/common/timeCompat.zig");
 
 const WorkbenchOptions = @import("../../browser/workbench.zig").IWorkbenchOptions;
 
+/// A terminal fixture uses real paths so editor inputs exercise the file service.
+pub fn seedFile(allocator: std.mem.Allocator, io: std.Io, tmp: *std.testing.TmpDir, name: []const u8, contents: []const u8) ![]u8 {
+    const path = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/{s}", .{ tmp.sub_path, name });
+    errdefer allocator.free(path);
+    if (std.fs.path.dirname(path)) |directory| {
+        std.Io.Dir.cwd().createDirPath(io, directory) catch {};
+    }
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = contents });
+    return path;
+}
+
 pub fn TestWindow(comptime Window: type, comptime factory: @import("../../browser/parts/editor/editorPane.zig").EditorViewFactory) type {
     return struct {
         const Self = @This();
