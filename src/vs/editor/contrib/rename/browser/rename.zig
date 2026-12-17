@@ -1,4 +1,4 @@
-// Port of `RenameSkeleton` from `src/vs/editor/contrib/rename/browser/rename.ts`.
+// Port of RenameSkeleton, RenameController and RenameAction from `src/vs/editor/contrib/rename/browser/rename.ts`.
 // Native cancellable continuations replace provider promises. The skeleton
 // owns the provider order, prepare location, and accumulated rejection messages.
 const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
@@ -410,14 +410,43 @@ const editor_focus = contextkey.Expr{ .Defined = "editorFocus" };
 const input_visible = contextkey.Expr{ .Defined = "renameInputVisible" };
 const preview_enabled = contextkey.Expr{ .Defined = "config.editor.rename.enablePreview" };
 const visible_preview = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{ &input_visible, &preview_enabled }) };
+pub const RenameAction = struct {
+    pub const id = "editor.action.rename";
+    pub const Args = struct {
+        resource: std.Uri,
+        position: Position,
+    };
+
+    // The terminal openCodeEditor continuation receives the actual mounted
+    // editor. Its selection_utf16 option applies the 1-based API position
+    // to that model before invoking the controller, including async opens.
+    fn runCommand(_: *anyopaque, accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, argument: @import("../../../../platform/commands/common/commands.zig").CommandArgument) !void {
+        const args = argument.as(Args) orelse return EditorCommand.runEditorCommand(accessor, true, run);
+        const editors = try accessor.get(@import("../../../browser/services/codeEditorService.zig").code_editor_service_id);
+        const pos = args.position;
+        const selection = Range.init(pos.lineNumber, pos.column, pos.lineNumber, pos.column);
+        try editors.openCodeEditor(.{
+            .resource = args.resource,
+            .selection = selection,
+            .selection_utf16 = selection,
+            .on_opened = opened,
+        });
+    }
+
+    fn opened(editor: ICodeEditor) void {
+        run(editor) catch |err| std.log.warn("Rename failed: {s}", .{@errorName(err)});
+    }
+
+    fn run(editor: ICodeEditor) !void {
+        if (editor.getContribution(RenameController)) |controller| try controller.run();
+    }
+};
+
 const rename_action = blk: {
-    var action = EditorCommand.action(.{ .id = "editor.action.rename", .title = "Rename Symbol", .precondition = &can_rename }, true, struct {
-        fn run(editor: ICodeEditor) !void {
-            if (editor.getContribution(RenameController)) |controller| try controller.run();
-        }
-    }.run);
+    var action = EditorCommand.action(.{ .id = RenameAction.id, .title = "Rename Symbol", .precondition = &can_rename }, true, RenameAction.run);
+    action.run_with_argument_fn = RenameAction.runCommand;
     action.menus = &.{.{ .id = actions.menu_ids.EditorContext, .group = "1_modification", .order = 1.1 }};
-    action.keybindings = &.{.{ .id = "editor.action.rename", .weight = weight, .when = &text_focus, .bindings = .{ .primary = @backingInt(keys.KeyCode.F2) } }};
+    action.keybindings = &.{.{ .id = RenameAction.id, .weight = weight, .when = &text_focus, .bindings = .{ .primary = @backingInt(keys.KeyCode.F2) } }};
     break :blk action;
 };
 fn acceptAction(comptime with_preview: bool) actions.Action2 {
