@@ -1529,7 +1529,7 @@ pub const EditorOpening = struct {
         }
         try self.history.add(path);
         const group_id = opened.pane.group.id;
-        if (opened.tab) |tab| if (options.on_text_editor_opened) |callback| callback(tab.editor.interface());
+        if (opened.tab) |tab| if (options.on_text_editor_opened) |callback| callback.complete(tab.editor.interface());
         self.pruneTabs(group_id);
     }
 
@@ -1672,7 +1672,7 @@ pub const EditorOpening = struct {
                                 try resolver.resolveTextEditor(destination.group.id, active.input, override_id);
                             }
                         }
-                        if (options.on_text_editor_opened) |opened| opened(active.editor.interface());
+                        if (options.on_text_editor_opened) |opened| opened.complete(active.editor.interface());
                     }
                     if (!options.preserve_focus) destination.focus();
                     try self.history.add(path);
@@ -1846,7 +1846,7 @@ pub const EditorOpening = struct {
             if (options.selection_utf16) |position| try revealUtf16Position(tab.editor, position);
             if (options.selection_model) |selection| try tab.editor.setSelection(selection);
             if (options.selection_range_utf16) |selection| try revealUtf16Range(tab.editor, selection);
-            if (options.on_text_editor_opened) |callback| callback(tab.editor.interface());
+            if (options.on_text_editor_opened) |callback| callback.complete(tab.editor.interface());
         };
     }
 

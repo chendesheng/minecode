@@ -27,13 +27,22 @@ pub const TransientPropertyValue = union(enum) {
 
 /// Terminal continuation counterpart of upstream openCodeEditor's promise.
 /// The callback receives the actual mounted text editor after URI resolution.
+pub const CodeEditorOpened = struct {
+    context: ?*anyopaque = null,
+    run: *const fn (?*anyopaque, ICodeEditor) void,
+
+    pub fn complete(self: CodeEditorOpened, editor: ICodeEditor) void {
+        self.run(self.context, editor);
+    }
+};
+
 pub const OpenCodeEditorOptions = struct {
     resource: std.Uri,
     selection: Range,
     selection_utf16: ?Range = null,
     pinned: bool = false,
     side_by_side: bool = false,
-    on_opened: ?*const fn (ICodeEditor) void = null,
+    on_opened: ?CodeEditorOpened = null,
 };
 
 pub const ICodeEditorService = struct {

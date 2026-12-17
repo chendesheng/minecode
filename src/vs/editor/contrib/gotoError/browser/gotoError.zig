@@ -203,16 +203,16 @@ pub const MarkerController = struct {
         const encoded = try uri.toStringEncoded(a);
         const selection = navigation.markerRange(selected.marker);
         self.cleanUp();
-        try services.editors.openCodeEditor(.{ .resource = try std.Uri.parse(encoded), .selection = selection, .on_opened = if (next) resumeNext else resumePrevious });
+        try services.editors.openCodeEditor(.{ .resource = try std.Uri.parse(encoded), .selection = selection, .on_opened = .{ .run = if (next) resumeNext else resumePrevious } });
     }
 
-    fn resumeNext(editor: ICodeEditor) void {
+    fn resumeNext(_: ?*anyopaque, editor: ICodeEditor) void {
         if (editor.getContribution(MarkerController)) |controller| {
             controller.close(true);
             controller.navigate(true, true) catch {};
         }
     }
-    fn resumePrevious(editor: ICodeEditor) void {
+    fn resumePrevious(_: ?*anyopaque, editor: ICodeEditor) void {
         if (editor.getContribution(MarkerController)) |controller| {
             controller.close(true);
             controller.navigate(false, true) catch {};

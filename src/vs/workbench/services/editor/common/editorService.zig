@@ -50,7 +50,7 @@ pub const OpenOptions = struct {
     selection_utf16: ?Position = null,
     selection_model: ?Range = null,
     selection_range_utf16: ?Range = null,
-    on_text_editor_opened: ?*const fn (@import("../../../../editor/browser/editorBrowser.zig").ICodeEditor) void = null,
+    on_text_editor_opened: ?@import("../../../../editor/browser/services/codeEditorService.zig").CodeEditorOpened = null,
 };
 
 /// Upstream IEditorCloseEvent, with the native pinned state retained for

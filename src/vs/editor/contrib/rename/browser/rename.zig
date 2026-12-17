@@ -429,11 +429,11 @@ pub const RenameAction = struct {
             .resource = args.resource,
             .selection = selection,
             .selection_utf16 = selection,
-            .on_opened = opened,
+            .on_opened = .{ .run = opened },
         });
     }
 
-    fn opened(editor: ICodeEditor) void {
+    fn opened(_: ?*anyopaque, editor: ICodeEditor) void {
         run(editor) catch |err| std.log.warn("Rename failed: {s}", .{@errorName(err)});
     }
 
