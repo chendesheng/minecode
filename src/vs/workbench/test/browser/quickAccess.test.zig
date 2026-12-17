@@ -313,6 +313,45 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try std.testing.expectEqualStrings(command, workbench.activeTab().?.editor.getContribution(RegisteredFind).?.state.search_string);
         }
 
+        test "Workbench: quick open dismisses suggestions on blur and returns text focus" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "words.txt", "alpha\nal");
+            defer allocator.free(path);
+            const window = try TestWindow.init(allocator, io, &.{path}, 90, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            const tab = wb.activeTab().?;
+            try tab.ensureControllers();
+            wb.focusEditor();
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(wb, &out.writer);
+            const SuggestController = @import("../../../editor/contrib/suggest/browser/suggestController.zig").SuggestController;
+            const suggest = tab.editor.getContribution(SuggestController).?;
+            try tab.editor.setCursorPosition(@import("../../../editor/common/core/position.zig").Position.init(2, 3));
+            try suggest.triggerSuggest(0);
+            try std.testing.expect(suggest.isOpen());
+            try std.testing.expect(tab.editor.hasTextFocus());
+
+            const doc = wb.ui_window.document();
+            _ = try wb.window_keybindings.get();
+            var open = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
+            doc.dispatchEvent(&open);
+            try std.testing.expect(wb.isQuickAccessOpen());
+            try std.testing.expect(!tab.editor.hasTextFocus());
+            try std.testing.expect(!suggest.isOpen());
+            try std.testing.expect(!suggest.model.hasPendingTrigger());
+
+            var escape = ui.KeyEvent{ .key = .escape };
+            doc.dispatchEvent(&escape);
+            try std.testing.expect(!wb.isQuickAccessOpen());
+            try std.testing.expect(tab.editor.hasTextFocus());
+            try std.testing.expect(!suggest.isOpen());
+        }
+
         test "Workbench: quick open renders and an outside click only closes it" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
