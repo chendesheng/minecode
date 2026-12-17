@@ -83,6 +83,44 @@ their presentation and hit targets.
 | 1450 | Application | Merge actions use the active result editor's scope. The old key switch no longer precedes focused controls. | Merge input |
 | 1499–1504 | Product | `ModalExtensions` in `workbench.desktop.main.zig` owns mutual exclusion. VS Code has no corresponding pair of built-in modal runtimes. | Installed Vim and Helix scenarios |
 
+### Workbench declaration review
+
+These ranges cover the 103 declarations in the original `workbench.zig`.
+The first line identifies a declaration. Multiple fields on one line
+share the same finding. Evidence names refer to the [ledger](#migration-ledger)
+and the [window event audit](view-audit.md#window-input-and-mounting-update-2026-12-17). Terminal input
+decoding and presentation have no upstream CSS. The parts below retain
+their own styles, focus targets and hit regions.
+
+| Lines | Responsibility | First difference from the pin and current effect | Evidence |
+| --- | --- | --- | --- |
+| 34 | Browser | The browser supplies the main window document. `initUiWindow` creates one retained root before part creation. | First frame and input batches |
+| 42–46, 51–61, 74–84, 88, 95 | Native | Electron's main loop supplies wakeups and input buffering. `TerminalHostLoop` binds the writer and keyboard to the UI host loop and owns shutdown of those bindings. | First frame and input batches |
+| 65–69 | Browser | Browser frame callbacks wake automatically. The host forwards the UI window's frame request to the loop so a scheduled frame needs no new key. | Surface preparation |
+| 47, 49, 114–208 | Native | Terminal process events arrive via IPC upstream. The controller registers descriptor readiness with the host. POSIX waits on descriptors and the Windows PTY still requires a timed wake while active. | Terminal panel |
+| 214–220 | Native | Browser resize updates geometry. The host applies the terminal size, reports available pixel measurements and resets terminal output on resize. | Image measurements, terminal panel |
+| 227–254 | Native | The browser supplies keyboard and paste events. The UI decoder consumes terminal bytes, keeping incomplete sequences for the next read. | First frame and input batches |
+| 258, 267 | Browser | Browser paint follows event delivery. The old render path also prepared features. Host and fixture now present the retained UI window and the host flushes its writer. | Surface preparation |
+| 293–376 | Browser | Browser selection places the caret. The old feature switch chose the caret during output. Focused controls publish relative positions for UI geometry and clipping. | List search and tree find, panel key forwarding, Search Editor |
+| 396, 801–821 | Application | `ViewContainerActivityAction` observes activity. The old strip queried badges while drawing. Each mounted action now follows its own container. | Composite badges |
+| 415–484 | Browser | The old strip assembled labels and measured text on paint. List and tree events update retained title controls at the placement supplied by the sidebar. | List search and tree find |
+| 527, 633, 777 | Application | `PaneCompositePart` mounts and lays out the selected body. The shell used to select bodies and paint placeholders. Availability and layout now control missing-body messages. | View lifetime, empty pane messages |
+| 587, 741 | Application | `EditorPart` and the mounted pane own layout and visibility. A frame no longer chooses the current group or reconstructs the workbench layout. | Editor and composite layout |
+| 599 | Application | Context views and status entries own their updates. The old output pass imposed a shared overlay and status render order. | Status bar keyboard focus, notification center and toasts |
+| 694, 719 | Application | `ViewFilter` and `SearchEditor` receive placement and focus through their mounts. The shell formerly selected the visible controls during paint. | Problems toolbar, Search Editor |
+| 833–837, 933, 1526 | Browser | Sash hover follows hit testing and leave events. The host used to select styles by separator class. Mounted dividers own hover and capture. | Split dividers |
+| 901–910, 1043, 1410–1414 | Browser | Modal keys use capture and popup presses use document targeting. The former priority chain manually picked Quick Input, dialogs and overlays. | Modal input, context menu |
+| 918, 1034, 1061, 1463–1468 | Browser | Window dispatch tracks boundaries and capture, replacing manual forwarding to a drag handler. Escape cancellation still has a desktop binding. | Tab gestures, pointer boundaries |
+| 956, 969, 1013, 1497–1508 | Application | Modal parts, group tabs and watermark actions take events on mounted nodes. The old shell selected a group by walking targets itself. | Modal editor, initial editor presses, watermark |
+| 1083–1098 | Native | Browser image rendering uses browser measurements. Terminal reports update the image service and invalidate affected stores. | Image measurements |
+| 1110–1170, 1516 | Application | `TerminalTabbedView` and terminal editors deliver focused keys, paste and surface-relative pointer input. The old host chose the terminal and routed PTY operations itself. | Terminal panel, terminal hints |
+| 1199–1209 | Application | KeybindingService resolves commands with focus and context. The shell used to intercept quit and global keys separately. | Modal input, editor command focus |
+| 1224–1236, 1278 | Application | Window bars now receive target events and status navigation uses focused bindings. The old shell translated window coordinates and matched keys. | Window bars, status keys |
+| 1246–1268, 1282–1358 | Application | Part focus and the mounted body determine delivery. The former dispatcher selected the active composite for keys and mouse. | Sidebar and panel keyboard input, sidebar and panel mouse |
+| 1381–1388 | Application | Search Editor's mounted form receives keydown and presses. Result navigation still uses the editor adapter. | Search Editor |
+| 1401, 1424–1453 | Application | `BreadcrumbsControl` and its picker own keyboard focus and tree targeting. ContextView handles outside presses. | Breadcrumb input |
+| 1478, 1531 | Browser | Browser editors share a document. Embedded terminal views convert cells at the editor mount and forward the event through the editor view. The old host synchronized the target and assembled a second event. | Mounted editor, editor keydown |
+
 ### Pager declaration review
 
 The ranges below refer to declaration lines at `77bfe5bd2`, including
