@@ -365,8 +365,13 @@ test "Window clips a focused multiline caret to its ancestors" {
     doc.text_cursor.?.row = 3;
     try window.paintFrame();
     try std.testing.expect(window.textCursor() == null);
+    doc.text_cursor.?.row = 2;
     node.blur();
-    try std.testing.expect(doc.text_cursor == null);
+    try window.paintFrame();
+    try std.testing.expect(window.textCursor() == null);
+    try std.testing.expect(node.focus());
+    try window.paintFrame();
+    try std.testing.expectEqual(@as(usize, 3), window.textCursor().?.row);
 }
 
 test "InputBox: the native bar shares the first cell of a wide character" {
