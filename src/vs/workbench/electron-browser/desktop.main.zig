@@ -478,7 +478,6 @@ const SessionBootstrap = struct {
     const UntitledSerializer = @import("../common/editor/textResourceEditorInput.zig").UntitledSerializer;
 
     allocator: Allocator,
-    empty_identity: ?[]u8 = null,
     identity: ?[]const u8 = null,
     workspace_profile: ?[]const u8 = null,
     workspace_storage_path: ?[]u8 = null,
@@ -502,9 +501,7 @@ const SessionBootstrap = struct {
         io: Io,
         args: *const NativeParsedArgs,
         profile: *const vscode_profile.Profile,
-        cwd_path: []const u8,
-        paths: []const []const u8,
-        folders: []const []const u8,
+        request: PathsToOpen,
         reloading: bool,
         reload_state: *const ReloadState,
         log_service: ?log_module.ILogger,
@@ -512,20 +509,11 @@ const SessionBootstrap = struct {
         self.* = .{ .allocator = allocator };
         errdefer self.deinit();
 
-        if (folders.len == 0 and args.session == null) {
-            var hash = std.hash.Wyhash.init(0);
-            hash.update(cwd_path);
-            for (paths) |path| {
-                hash.update("\x00");
-                hash.update(path);
-            }
-            self.empty_identity = try std.fmt.allocPrint(allocator, ".minecode-window-{x}", .{hash.final()});
-        }
-        self.identity = args.session orelse self.empty_identity;
+        self.identity = request.storageIdentity(args.session);
         // External editors have no workspace memento, disk backups or saved
         // layout. Without a backup tracker the normal shutdown veto asks to save.
         self.workspace_profile = if (args.editor or args.pager) null else profile.user_data_dir;
-        self.workspace_storage_path = if (self.workspace_profile) |dir| try workspaceStoragePath(allocator, io, dir, folders, self.identity) else null;
+        self.workspace_storage_path = if (self.workspace_profile) |dir| try workspaceStoragePath(allocator, io, dir, request.folders, self.identity) else null;
         // Explicit session files have an independent backup identity even in the
         // same folder workspace. Layout storage remains workspace scoped.
         self.explicit_backup_storage = if (args.session) |path| if (profile.user_data_dir) |dir| try workspaceStoragePath(allocator, io, dir, &.{}, path) else null else null;
@@ -605,7 +593,6 @@ const SessionBootstrap = struct {
         if (self.backup_service) |*backups| backups.deinit();
         if (self.explicit_backup_storage) |path| self.allocator.free(path);
         if (self.workspace_storage_path) |path| self.allocator.free(path);
-        if (self.empty_identity) |value| self.allocator.free(value);
         self.* = .{ .allocator = self.allocator };
     }
 };
@@ -688,7 +675,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     const probe_session = try terminal_session.startProbe();
 
     var session_boot: SessionBootstrap = undefined;
-    try session_boot.initInPlace(allocator, io, args, profile, request.cwd, request.identity_paths, request.folders, reloading, reload_state, log_service);
+    try session_boot.initInPlace(allocator, io, args, profile, request, reloading, reload_state, log_service);
     defer session_boot.deinit();
     const startup_options = session_boot.workbenchOptions(
         profile,

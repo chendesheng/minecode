@@ -48,8 +48,7 @@ pub const PathsToOpen = struct {
     };
     pub const Options = struct { editor: bool = false, goto: bool = false, diff: bool = false, merge: bool = false };
 
-    cwd: []const u8,
-    identity_paths: []const []const u8,
+    empty_window_id: []const u8,
     folders: []const []const u8,
     files: []const File = &.{},
     diff: ?Diff = null,
@@ -58,12 +57,16 @@ pub const PathsToOpen = struct {
     pub fn extractPathsFromCLI(arena: Allocator, io: Io, paths: []const []const u8, options: Options) !PathsToOpen {
         var cwd_buffer: [Io.Dir.max_path_bytes]u8 = undefined;
         const cwd_len = Io.Dir.cwd().realPath(io, &cwd_buffer) catch 0;
-        const cwd = try arena.dupe(u8, cwd_buffer[0..cwd_len]);
+        const cwd = cwd_buffer[0..cwd_len];
         var folders: std.ArrayList([]u8) = .empty;
         var files: std.ArrayList(File) = .empty;
         try classifyPaths(arena, io, cwd, paths, options, &folders, &files);
         if (options.editor and folders.items.len != 0) return error.ExpectedFile;
-        var request = PathsToOpen{ .cwd = cwd, .identity_paths = paths, .folders = folders.items, .files = files.items };
+        var request = PathsToOpen{
+            .empty_window_id = try emptyWindowId(arena, cwd, paths),
+            .folders = folders.items,
+            .files = files.items,
+        };
         // Minecode's single terminal opens mixed folder/file requests as
         // ordinary editors. A comparison requires exactly its operands.
         if (request.folders.len == 0) {
@@ -76,8 +79,24 @@ pub const PathsToOpen = struct {
         return request;
     }
 
+    // Minecode identifies a folderless window by the original invocation.
+    // Reload can remove the last folder, so retain this even on folder opens.
+    fn emptyWindowId(arena: Allocator, cwd: []const u8, paths: []const []const u8) ![]const u8 {
+        var hash = std.hash.Wyhash.init(0);
+        hash.update(cwd);
+        for (paths) |path| {
+            hash.update("\x00");
+            hash.update(path);
+        }
+        return std.fmt.allocPrint(arena, ".minecode-window-{x}", .{hash.final()});
+    }
+
+    pub fn storageIdentity(self: PathsToOpen, session: ?[]const u8) ?[]const u8 {
+        return session orelse if (self.folders.len == 0) self.empty_window_id else null;
+    }
+
     pub fn forReload(self: PathsToOpen, restored_folders: []const []const u8) PathsToOpen {
-        return .{ .cwd = self.cwd, .identity_paths = self.identity_paths, .folders = restored_folders };
+        return .{ .empty_window_id = self.empty_window_id, .folders = restored_folders };
     }
 };
 
@@ -191,7 +210,9 @@ test "local launch keeps missing file operands and consumes comparisons once" {
         try std.testing.expect(reload.diff == null and reload.merge == null);
         try std.testing.expectEqual(0, reload.files.len);
         try std.testing.expectEqualStrings("restored", reload.folders[0]);
-        try std.testing.expectEqual(request.identity_paths.ptr, reload.identity_paths.ptr);
+        try std.testing.expect(reload.storageIdentity(null) == null);
+        try std.testing.expectEqualStrings("explicit", reload.storageIdentity("explicit").?);
+        try std.testing.expectEqualStrings(request.storageIdentity(null).?, reload.forReload(&.{}).storageIdentity(null).?);
     }
     const mixed = try PathsToOpen.extractPathsFromCLI(a, io, &.{ ".", "a", "b" }, .{ .diff = true });
     try std.testing.expectEqual(1, mixed.folders.len);
@@ -247,5 +268,6 @@ test "local launch resolves goto before classifying folders and keeps one-based 
     try std.testing.expectEqual(1, request.files[1].selection.?.column);
     try std.testing.expectEqual(1, request.files[2].selection.?.column);
     try std.testing.expect(request.files[3].selection == null);
-    try std.testing.expectEqualStrings(paths[1], request.identity_paths[1]);
+    const alternate = try PathsToOpen.extractPathsFromCLI(a, io, &.{ paths[0], file_path, paths[2], paths[3], paths[4] }, .{ .goto = true });
+    try std.testing.expect(!std.mem.eql(u8, request.empty_window_id, alternate.empty_window_id));
 }
