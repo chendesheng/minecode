@@ -9778,7 +9778,7 @@ test "Workbench: showReferences resumes after opening the requested file" {
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const path = try seedFile(allocator, io, &tmp, "unopened.txt", "first\\n😀 target");
+    const path = try seedFile(allocator, io, &tmp, "unopened.txt", "first\n😀 target");
     defer allocator.free(path);
     const window = try TestWindow.init(allocator, io, &.{}, 90, 24);
     defer window.deinit();
