@@ -1458,7 +1458,7 @@ pub const TerminalWorkbench = struct {
         });
         try @import("../browser/parts/paneCompositePartService.zig").PaneCompositePartService.populateParts(&self.sidebar_part, &self.panel_part, &self.view_descriptor_service);
         try self.extensions_controller.register();
-        self.testing_contribution = try @import("../contrib/testing/browser/testing.contribution.zig").TestingContribution.create(self.allocator, &self.testing_service, &self.window_views, &self.window_events, .{ .context = self, .changed = requestWorkbenchFrame, .open_test = openTestingLocation });
+        self.testing_contribution = try @import("../contrib/testing/browser/testing.contribution.zig").TestingContribution.create(self.allocator, &self.testing_service, &self.window_views, &self.window_events, .{ .context = self, .surface = self.ui_window, .open_test = openTestingLocation });
         errdefer self.testing_contribution.deinit();
         try self.testing_contribution.view.registerList(&self.lists);
         try self.sidebar_part.setWidth(28);

@@ -32,19 +32,17 @@ pub const TestResultsViewContent = struct {
     history_rect: ui.Rect = .{},
     output_rect: ui.Rect = .{},
     listener: ?Subscription = null,
-    host: Host,
+    surface: *ui.Window,
     /// Retained body surface for the output pane and the split divider.
     body: ViewBody = .{},
     output_host: ?*ui.Node = null,
     divider_host: ?*ui.Node = null,
     divider_rows: std.ArrayList(*ui.Node) = .empty,
 
-    pub const Host = struct { context: *anyopaque, changed: *const fn (*anyopaque) void };
-
-    pub fn create(a: Allocator, results: *results_mod.TestResultService, host: Host) !*TestResultsViewContent {
+    pub fn create(a: Allocator, results: *results_mod.TestResultService, surface: *ui.Window) !*TestResultsViewContent {
         const self = try a.create(TestResultsViewContent);
         errdefer a.destroy(self);
-        self.* = .{ .allocator = a, .results = results, .history = try tree_mod.OutputPeekTree.init(a, results), .display = .init(a), .host = host };
+        self.* = .{ .allocator = a, .results = results, .history = try tree_mod.OutputPeekTree.init(a, results), .display = .init(a), .surface = surface };
         errdefer {
             self.history.deinit();
             self.display.deinit();
@@ -82,7 +80,7 @@ pub const TestResultsViewContent = struct {
         } else {
             try self.refreshOutput();
         }
-        self.host.changed(self.host.context);
+        self.surface.requestPresentation();
     }
 
     pub fn showLatestRun(self: *TestResultsViewContent) !void {
@@ -95,7 +93,7 @@ pub const TestResultsViewContent = struct {
         self.current = value;
         self.scroll = 0;
         try self.refreshOutput();
-        self.host.changed(self.host.context);
+        self.surface.requestPresentation();
     }
 
     fn refreshOutput(self: *TestResultsViewContent) !void {
@@ -201,12 +199,12 @@ pub const TestResultsViewContent = struct {
         if (event.key == .tab or event.key == .backtab) {
             self.tree_focused = !self.tree_focused;
             self.history.tree.setFocus(self.focused and self.tree_focused);
-            self.host.changed(self.host.context);
+            self.surface.requestPresentation();
             return true;
         }
         if (self.tree_focused) {
             const consumed = self.history.tree.handleKey(event);
-            if (consumed) self.host.changed(self.host.context);
+            if (consumed) self.surface.requestPresentation();
             return consumed;
         }
         switch (event.key) {
@@ -218,7 +216,7 @@ pub const TestResultsViewContent = struct {
             .end => self.scroll = std.math.maxInt(usize),
             else => return false,
         }
-        self.host.changed(self.host.context);
+        self.surface.requestPresentation();
         return true;
     }
 
@@ -230,18 +228,16 @@ pub const TestResultsViewContent = struct {
         }
         if (in_history) {
             const consumed = self.history.tree.handleMouse(event);
-            if (consumed) self.host.changed(self.host.context);
+            if (consumed) self.surface.requestPresentation();
             return consumed;
         }
         if (event.kind == .wheel) {
             if (event.delta_y > 0) self.scroll -|= @intCast(event.delta_y) else self.scroll +|= @intCast(-event.delta_y);
         }
-        self.host.changed(self.host.context);
+        self.surface.requestPresentation();
         return true;
     }
 };
-
-fn testHostChanged(_: *anyopaque) void {}
 
 test "View: test results content paints output, divider and history DOM" {
     const allocator = std.testing.allocator;
@@ -258,15 +254,11 @@ test "View: test results content paints output, divider and history DOM" {
     try run.updateState("task", "ctrl", .passed, null);
     try run.appendOutput("task", "hello ✓\r\nworld\r\n\x1b[31mred\x1b[0m\r\n", .null, "ctrl");
 
-    var changed: usize = 0;
     var ui_window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 8 });
     defer ui_window.deinit();
     const parent = try ui_window.document().createElement(.div);
     ui_window.document().setRoot(parent);
-    const content = try TestResultsViewContent.create(allocator, &results, .{
-        .context = &changed,
-        .changed = testHostChanged,
-    });
+    const content = try TestResultsViewContent.create(allocator, &results, &ui_window);
     defer content.deinit();
     content.setVisible(true);
     content.setFocused(true);
@@ -340,11 +332,7 @@ test "View: test results content skips rendering below the minimum split width" 
     defer ui_window.deinit();
     const parent = try ui_window.document().createElement(.div);
     ui_window.document().setRoot(parent);
-    var changed: usize = 0;
-    const content = try TestResultsViewContent.create(allocator, &results, .{
-        .context = &changed,
-        .changed = testHostChanged,
-    });
+    const content = try TestResultsViewContent.create(allocator, &results, &ui_window);
     defer content.deinit();
     content.setVisible(true);
     content.setFocused(true);

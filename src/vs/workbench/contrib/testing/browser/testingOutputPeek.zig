@@ -13,10 +13,10 @@ pub const TestResultsView = struct {
     pub const container_id = "workbench.panel.testResults";
     content: *Content,
 
-    pub fn create(a: std.mem.Allocator, results: *Results, host: Content.Host) !*TestResultsView {
+    pub fn create(a: std.mem.Allocator, results: *Results, surface: *ui.Window) !*TestResultsView {
         const self = try a.create(TestResultsView);
         errdefer a.destroy(self);
-        self.* = .{ .content = try Content.create(a, results, host) };
+        self.* = .{ .content = try Content.create(a, results, surface) };
         return self;
     }
 

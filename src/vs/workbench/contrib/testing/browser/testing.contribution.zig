@@ -1,6 +1,6 @@
 // Port of the Testing view registration and actions from
 // src/vs/workbench/contrib/testing/browser/testing.contribution.ts and
-// testExplorerActions.ts. The window supplies only native navigation/rendering.
+// testExplorerActions.ts. The views schedule painting on the shared UI window.
 const std = @import("std");
 const views = @import("../../../common/views.zig");
 const codicons = @import("../../../../base/common/codicons.zig");
@@ -42,7 +42,7 @@ pub const TestingContribution = struct {
         errdefer a.destroy(self);
         self.* = .{ .allocator = a, .service = service, .views_service = views_service, .view = try explorer.TestingExplorerView.create(a, service, window, host), .results_view = undefined };
         errdefer self.view.deinit();
-        self.results_view = try TestResultsView.create(a, &service.results, .{ .context = host.context, .changed = host.changed });
+        self.results_view = try TestResultsView.create(a, &service.results, host.surface);
         errdefer self.results_view.deinit();
         self.view.show_output = .{ .context = self, .run = showResultsFromExplorer };
         self.controller_listener = try service.on_did_change.listenSignal(self, controllerChanged);
@@ -66,7 +66,7 @@ pub const TestingContribution = struct {
 
     fn refreshChanged(self: *TestingContribution) !void {
         if (self.views_service.getViewPaneContainer(container_id)) |container| container.updateTitleArea();
-        self.view.host.changed(self.view.host.context);
+        self.view.host.surface.requestPresentation();
     }
 
     fn controllerChanged(self: *TestingContribution) !void {
@@ -80,7 +80,7 @@ pub const TestingContribution = struct {
             self.views_service.unmountContributedPane(container_id, explorer.TestingExplorerView.ID);
             self.mounted = false;
         }
-        self.view.host.changed(self.view.host.context);
+        self.view.host.surface.requestPresentation();
     }
     fn showResultsFromExplorer(context: *anyopaque) !void {
         const self: *TestingContribution = @ptrCast(@alignCast(context));

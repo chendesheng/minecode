@@ -36,7 +36,7 @@ const pending_foreground = ui.Color{ .r = 170, .g = 170, .b = 170 };
 
 pub const Host = struct {
     context: *anyopaque,
-    changed: *const fn (*anyopaque) void,
+    surface: *ui.Window,
     open_test: *const fn (*anyopaque, Value) anyerror!void,
 };
 
@@ -106,11 +106,11 @@ pub const TestingExplorerView = struct {
 
     fn collectionChanged(self: *TestingExplorerView) !void {
         try self.projection.apply(self.tree, &self.service.collection);
-        self.host.changed(self.host.context);
+        self.host.surface.requestPresentation();
     }
 
     fn resultsChanged(self: *TestingExplorerView) !void {
-        self.host.changed(self.host.context);
+        self.host.surface.requestPresentation();
     }
 
     pub fn pane(self: *TestingExplorerView) Pane {
@@ -395,7 +395,7 @@ pub const TestingExplorerView = struct {
                 if (self.projection.nodes.get(test_key)) |element| _ = try self.tree.setCollapsed(element, true, true);
             }
         }
-        self.host.changed(self.host.context);
+        self.host.surface.requestPresentation();
     }
 
     const ProfilePicker = struct {
@@ -731,8 +731,6 @@ fn setDomRunText(span: *ui.Node, text: []const u8) !void {
     }
 }
 
-fn testHostChanged(_: *anyopaque) void {}
-
 fn testOpenTest(_: *anyopaque, _: Value) anyerror!void {}
 
 test "View: test explorer sidebar toolbar retains valid actions in every state" {
@@ -740,16 +738,16 @@ test "View: test explorer sidebar toolbar retains valid actions in every state" 
     var service = TestService.init(allocator, std.testing.io);
     defer service.deinit();
     var window: Window = .{ .io = std.testing.io };
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 3 });
+    defer ui_window.deinit();
     const view = try TestingExplorerView.create(allocator, &service, &window, .{
         .context = undefined,
-        .changed = testHostChanged,
+        .surface = &ui_window,
         .open_test = testOpenTest,
     });
     defer view.deinit();
 
     const sidebar = @import("../../../browser/parts/sidebar/sidebarPart.zig");
-    var ui_window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 3 });
-    defer ui_window.deinit();
     const doc = ui_window.document();
     doc.setRoot(try doc.createElement(.div));
     var part = sidebar.SidebarPart.init(allocator, std.testing.io);
@@ -801,7 +799,7 @@ test "View: test explorer paints DOM rows, selection, hover and guides" {
     ui_window.document().setRoot(parent);
     const view = try TestingExplorerView.create(allocator, &service, &window, .{
         .context = undefined,
-        .changed = testHostChanged,
+        .surface = &ui_window,
         .open_test = testOpenTest,
     });
     defer view.deinit();
