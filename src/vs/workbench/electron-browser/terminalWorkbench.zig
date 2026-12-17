@@ -777,10 +777,7 @@ pub const TerminalWorkbench = struct {
             },
         });
         try self.part.base.register(self.layout.interface());
-        self.editor_resolver = editor_resolver_impl.EditorResolverService.init(allocator, self.configuration_api, .{
-            .context = self,
-            .get_extension = untitledExtensionForResource,
-        });
+        self.editor_resolver = editor_resolver_impl.EditorResolverService.init(allocator, self.configuration_api, self.model_service_api);
         errdefer self.editor_resolver.deinit();
         self.editor_resolver_api = self.editor_resolver.interface();
         self.default_editor_registration = try self.editor_resolver_api.registerEditor("*", .{
@@ -2403,19 +2400,6 @@ pub const TerminalWorkbench = struct {
             .statusbar => if (self.geometry().statusBarVisible()) self.focusStatusBar() else self.focusEditor(),
             else => self.focusEditor(),
         }
-    }
-
-    fn untitledExtensionForResource(context: ?*anyopaque, resource: []const u8) ?[]const u8 {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context orelse return null));
-        for (self.part.group_views.items) |pane| {
-            for (pane.tabs.items) |tab| {
-                const file_input = tab.file_input orelse continue;
-                if (std.mem.eql(u8, file_input.document.path, resource)) {
-                    if (Tab.isMarkdownLanguage(tab.editor.languageId())) return ".md";
-                }
-            }
-        }
-        return null;
     }
 
     pub fn requestFrame(self: *TerminalWorkbench) void {

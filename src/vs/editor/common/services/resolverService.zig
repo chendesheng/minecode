@@ -22,6 +22,12 @@ pub const IResolvedTextEditorModel = struct {
         return self.readonly;
     }
 
+    /// The terminal port keeps the language service with the shared model.
+    /// Borrow its current registrations for the duration of the lookup.
+    pub fn getLanguageExtensions(self: IResolvedTextEditorModel) []const []const u8 {
+        return self.textEditorModel._languageService.getExtensions(self.getLanguageId());
+    }
+
     pub fn getLanguageId(self: IResolvedTextEditorModel) []const u8 {
         return self.textEditorModel.getLanguageId();
     }

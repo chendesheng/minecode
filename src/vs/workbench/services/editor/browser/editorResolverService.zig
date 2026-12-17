@@ -66,15 +66,13 @@ const RegisteredEditor = struct {
     }
 };
 
-pub const UntitledExtensionResolver = struct {
-    context: ?*anyopaque = null,
-    get_extension: *const fn (?*anyopaque, []const u8) ?[]const u8,
-};
+const IModelService = @import("../../../../editor/common/services/modelService.zig").IModelService;
+const UntitledTextEditorService = @import("../../untitled/common/untitledTextEditorService.zig").UntitledTextEditorService;
 
 pub const EditorResolverService = struct {
     allocator: Allocator,
     configuration: IConfigurationService,
-    untitled_extension: ?UntitledExtensionResolver = null,
+    models: ?IModelService = null,
     editors: std.ArrayList(RegisteredEditor) = .empty,
     next_token: usize = 1,
     on_did_change_editor_registrations: Emitter(void),
@@ -87,12 +85,12 @@ pub const EditorResolverService = struct {
     pub fn init(
         allocator: Allocator,
         config: IConfigurationService,
-        untitled_extension: ?UntitledExtensionResolver,
+        models: ?IModelService,
     ) EditorResolverService {
         return .{
             .allocator = allocator,
             .configuration = config,
-            .untitled_extension = untitled_extension,
+            .models = models,
             .on_did_change_editor_registrations = Emitter(void).init(allocator),
         };
     }
@@ -396,12 +394,16 @@ pub const EditorResolverService = struct {
         if (!std.mem.eql(u8, scheme, "untitled") or common.extnameAny(resource).len > 0) {
             return resource;
         }
-        if (self.untitled_extension) |resolver| {
-            if (resolver.get_extension(resolver.context, resource)) |ext| {
-                return std.fmt.allocPrint(arena, "{s}{s}", .{ resource, ext });
-            }
-        }
-        return resource;
+        const models = self.models orelse return resource;
+        const uri = std.Uri.parse(resource) catch return resource;
+        if (try UntitledTextEditorService.isUntitledWithAssociatedResource(arena, uri)) return resource;
+        const model = models.getModel(uri) orelse return resource;
+        const extensions = model.getLanguageExtensions();
+        if (extensions.len == 0 or extensions[0].len == 0) return resource;
+        // This synthetic path is only for associations and registration globs.
+        // canSupportResource still sees the original URI.
+        const end = std.mem.indexOfAny(u8, resource, "?#") orelse resource.len;
+        return std.fmt.allocPrint(arena, "{s}{s}", .{ resource[0..end], extensions[0] });
     }
 
     fn createEditorMatchRule(
