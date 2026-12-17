@@ -1732,6 +1732,11 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try std.testing.expectEqualStrings(path, tab.diff.?.model.modified_path);
             try std.testing.expect(@intFromPtr(tab.diff.?.model.modified_path.ptr) != resource_path_address);
 
+            // Dispatching the pending repository and settings notifications
+            // during open must preserve the explicit side-by-side layout.
+            const inline_setting = "diffEditor.useInlineViewWhenSpaceIsLimited";
+            try std.testing.expectEqual(false, workbench.configuration_api.getBool(inline_setting, true));
+            try std.testing.expectEqual(false, tab.diff.?.widget.currentOptions().use_inline_view_when_space_is_limited);
             // The diff tab composites both panes, the center gutter and its title.
             try std.testing.expect(tab.diff.?.widget.sideBySide());
             var diff_frame: std.Io.Writer.Allocating = .init(allocator);
