@@ -162,6 +162,7 @@ pub const GotoSymbolQuickAccessProvider = struct {
     editors: *const @import("../../../../services/editor/common/editorService.zig").IEditorService,
     layout: *const @import("../../../../services/layout/browser/layoutService.zig").IWorkbenchLayoutService,
     instantiation: *@import("../../../../../platform/instantiation/common/instantiationService.zig").InstantiationService,
+    editor_listener: ?@import("../../../../../base/common/event.zig").SignalSubscription = null,
     symbol_picker: ?struct {
         editor: *Editor,
         subscription: ?IDisposable = null,
@@ -201,11 +202,27 @@ pub const GotoSymbolQuickAccessProvider = struct {
     /// Opens the document-symbol picker for the active editor. Ports the
     /// portable behavior of `workbench.action.gotoSymbol`.
     pub fn provide(self: *GotoSymbolQuickAccessProvider) !bool {
+        if (self.quick_input.isVisible()) self.quick_input.hide();
+        if (!try self.doProvide(false)) return false;
+        errdefer self.quick_input.hide();
+        self.editor_listener = try self.editors.on_did_active_editor_change.listenSignal(self, onActiveEditorChanged);
+        return true;
+    }
+
+    fn onActiveEditorChanged(self: *GotoSymbolQuickAccessProvider) !void {
+        if (self.symbol_picker == null) return;
+        // Retire the old picks before releasing their labels. Keep the
+        // input and its filter while rebinding to the next active editor.
+        errdefer self.quick_input.hide();
+        try self.quick_input.setPickItems(&.{}, null);
+        self.releaseOutline();
+        if (!try self.doProvide(true)) self.quick_input.hide();
+    }
+
+    fn doProvide(self: *GotoSymbolQuickAccessProvider, reuse: bool) !bool {
         const editor = self.activeTextEditorControl() orelse return false;
         if (!editor.hasModel()) return false;
         const features = editor.language_features orelse return false;
-        if (self.quick_input.isVisible()) self.quick_input.hide();
-
         self.pending_symbols = null;
         _ = self.arena.reset(.retain_capacity);
 
@@ -217,7 +234,7 @@ pub const GotoSymbolQuickAccessProvider = struct {
             return false;
         }
         const input = self.quick_input;
-        try input.showPick(&.{}, .{
+        if (!reuse) try input.showPick(&.{}, .{
             .placeholder = placeholder,
             .no_results_label = no_matching_message,
             .cleanup = cleanupSymbolPicker,
@@ -237,6 +254,12 @@ pub const GotoSymbolQuickAccessProvider = struct {
     }
 
     fn closeSymbolPicker(self: *GotoSymbolQuickAccessProvider) void {
+        if (self.editor_listener) |listener| listener.dispose();
+        self.editor_listener = null;
+        self.releaseOutline();
+    }
+
+    fn releaseOutline(self: *GotoSymbolQuickAccessProvider) void {
         if (self.symbol_picker) |picker| {
             if (picker.subscription) |handle| handle.dispose();
             if (picker.outline) |outline| outline.deinit();

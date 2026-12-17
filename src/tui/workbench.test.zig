@@ -9987,7 +9987,9 @@ test "Workbench: LSP navigation, references and symbol picker" {
     try std.testing.expectEqual(@as(usize, 1), context);
     const picker = workbench.quick_access.inputService().pickerRef();
     try std.testing.expectEqual(@as(usize, 1), picker.items.items.len);
+    try std.testing.expect(workbench.symbol_quick_access.editor_listener != null);
     picker.accept();
+    try std.testing.expect(workbench.symbol_quick_access.editor_listener == null);
     try std.testing.expectEqual(@as(usize, 2), tab.editor.modelCursorPosition().lineNumber);
 
     try tab.editor.setCursorPosition(Position.init(3, 1));
