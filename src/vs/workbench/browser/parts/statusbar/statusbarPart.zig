@@ -151,11 +151,8 @@ pub const StatusbarPart = struct {
     hovered: ?EntryHandle = null,
     rect: ui.Rect = .{},
     theme: ?*const theme_colors_mod.ThemeColors = null,
-    /// Bumped by state that is not part of the model revision (theme and
-    /// style/entry overrides). The render pass reuses its grid when neither
-    /// this nor the model revision, width or focus state changed.
-    render_revision: u64 = 0,
-    render_signature: ?u64 = null,
+    visibility_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
+    input_paint: ?ui.Window.BeforePaintRegistration = null,
     // A native extension can lend its entry a focused single-line control.
     // Keep the borrowed widget out of model snapshots and style overrides.
     input: ?struct {
@@ -170,7 +167,7 @@ pub const StatusbarPart = struct {
     pub fn setVisible(self: *StatusbarPart, visible: bool) !void {
         if (self.visible == visible) return;
         self.visible = visible;
-        if (!visible) self.removeTooltip();
+        if (!visible) self.removeTooltip() else self.invalidate();
         try self.base.setVisible(visible);
     }
 
@@ -178,7 +175,7 @@ pub const StatusbarPart = struct {
         if (self.theme == palette) return;
         self.theme = palette;
         self.model.setTheme(statusbarTheme(palette));
-        self.render_revision +%= 1;
+        self.invalidate();
     }
 
     pub fn onIconsChanged(self: *StatusbarPart) !void {
@@ -186,7 +183,10 @@ pub const StatusbarPart = struct {
     }
 
     pub fn invalidate(self: *StatusbarPart) void {
-        self.render_revision +%= 1;
+        const window = self.ui_window orelse return;
+        if (self.base.before_paint != null) return;
+        self.base.attachBeforePaint(window, .{ .context = self, .run = beforePaint, .order = 70 });
+        window.requestPresentation();
     }
 
     fn color(self: *const StatusbarPart, id: []const u8, fallback: ui.Color) ui.Color {
@@ -255,12 +255,12 @@ pub const StatusbarPart = struct {
         const listener = try workspace.on_did_change_workbench_state.listenDisposable(self, onWorkbenchStateChanged);
         if (self.workspace_listener) |old| old.dispose();
         self.workspace_listener = listener;
-        self.render_options.no_folder = workspace.getWorkbenchState() == .EMPTY;
+        try onWorkbenchStateChanged(workspace.getWorkbenchState(), self);
     }
 
     fn onWorkbenchStateChanged(state: WorkbenchState, self: *StatusbarPart) !void {
         self.render_options.no_folder = state == .EMPTY;
-        if (self.ui_window) |window| window.requestPresentation();
+        self.invalidate();
     }
 
     /// The terminal projects the status bar's scoped keys into the window
@@ -274,25 +274,70 @@ pub const StatusbarPart = struct {
     }
 
     pub fn setPartFocused(self: *StatusbarPart, focused: bool) void {
+        if (self.render_options.part_focused != focused) self.invalidate();
         self.render_options.part_focused = focused;
         if (self.focus_keys) |keys| for (keys) |key| key.set(.{ .boolean = focused });
     }
 
+    fn layoutContents(base: *Part) void {
+        const self: *StatusbarPart = @fieldParentPtr("base", base);
+        self.invalidate();
+    }
+
+    fn onDidChangeEntryVisibility(_: model_mod.VisibilityChange, self: *StatusbarPart) !void {
+        self.invalidate();
+    }
+
     fn beforePaint(context: *anyopaque) !void {
         const self: *StatusbarPart = @ptrCast(@alignCast(context));
+        // Detach first so updates during layout can schedule the next frame.
+        self.base.attachBeforePaint(self.ui_window, null);
+        if (!self.visible) return;
         try self.render(self.base.bounds orelse return, self.render_options);
     }
 
-    pub fn attachWindow(self: *StatusbarPart, window: ?*ui.Window) void {
+    // Borrowed Vim and Helix inputs can change their selection without
+    // changing the label. Keep their presentation local to the mounted input.
+    fn beforeInputPaint(context: *anyopaque) !void {
+        const self: *StatusbarPart = @ptrCast(@alignCast(context));
+        if (!self.visible or self.base.before_paint != null) return;
+        const window = self.ui_window orelse return;
+        try self.renderInput(window, false);
+    }
+
+    fn bindInputPaint(self: *StatusbarPart) void {
+        const window = self.ui_window orelse return;
+        if (self.input_paint) |registration| window.removeBeforePaint(registration);
+        self.input_paint = null;
+        if (self.input != null) {
+            self.input_paint = window.addBeforePaint(.{ .context = self, .run = beforeInputPaint, .order = 69 }) catch null;
+        }
+    }
+
+    pub fn attachWindow(self: *StatusbarPart, window: *ui.Window) !void {
         if (self.ui_window == window) return;
-        self.clearHover();
+        const listener = try self.model.on_did_change_entry_visibility.listenDisposable(self, onDidChangeEntryVisibility);
+        self.detachWindow();
+        self.visibility_listener = listener;
         self.ui_window = window;
-        self.base.attachBeforePaint(window, .{ .context = self, .run = beforePaint, .order = 70 });
+        self.base.layout_contents = layoutContents;
+        self.bindInputPaint();
+        self.invalidate();
+    }
+
+    fn detachWindow(self: *StatusbarPart) void {
+        if (self.visibility_listener) |listener| listener.dispose();
+        self.visibility_listener = null;
+        self.clearHover();
+        if (self.input_paint) |registration| self.ui_window.?.removeBeforePaint(registration);
+        self.input_paint = null;
+        self.base.attachBeforePaint(null, null);
+        self.ui_window = null;
     }
 
     pub fn deinit(self: *StatusbarPart) void {
         if (self.workspace_listener) |listener| listener.dispose();
-        self.attachWindow(null);
+        self.detachWindow();
         if (self.input) |input| self.setInput(input.handle, null);
         self.removeTooltip();
         if (self.element) |node| {
@@ -319,14 +364,14 @@ pub const StatusbarPart = struct {
         const handle = try self.model.add(effective, id, alignment, priority);
         errdefer _ = self.model.remove(handle);
         try self.base_entries.append(self.allocator, .{ .handle = handle, .id = id, .entry = entry });
-        if (self.ui_window) |window| window.requestPresentation();
+        self.invalidate();
         return .{ .part = self, .handle = handle };
     }
 
     pub fn updateEntry(self: *StatusbarPart, handle: EntryHandle, entry: StatusbarEntry) void {
         const base = self.baseEntry(handle) orelse return;
         base.entry = entry;
-        _ = self.model.update(handle, self.withEntryOverride(entry, base.id));
+        if (self.model.update(handle, self.withEntryOverride(entry, base.id))) self.invalidate();
     }
 
     pub fn setInput(self: *StatusbarPart, handle: EntryHandle, box: ?*ui.InputBox) void {
@@ -362,7 +407,8 @@ pub const StatusbarPart = struct {
                 mountInput(value, parent) catch value.releaseNode();
             }
         }
-        self.render_signature = null;
+        self.bindInputPaint();
+        self.invalidate();
     }
 
     pub fn activeInput(self: *const StatusbarPart) ?*ui.InputBox {
@@ -390,9 +436,7 @@ pub const StatusbarPart = struct {
             _ = self.base_entries.orderedRemove(index);
             break;
         }
-        if (self.model.remove(handle)) {
-            if (self.ui_window) |window| window.requestPresentation();
-        }
+        if (self.model.remove(handle)) self.invalidate();
         if (self.hovered == handle) self.clearHover();
     }
 
@@ -401,7 +445,6 @@ pub const StatusbarPart = struct {
     }
 
     pub fn updateEntryVisibility(self: *StatusbarPart, id: []const u8, visible: bool) void {
-        self.invalidate();
         if (visible) {
             self.model.show(id);
         } else {
@@ -464,35 +507,41 @@ pub const StatusbarPart = struct {
 
     pub fn focusNextEntry(self: *StatusbarPart) ?*Entry {
         const entry = self.model.focusNextEntry();
+        self.invalidate();
         self.focusLabel();
         return entry;
     }
 
     pub fn focusPreviousEntry(self: *StatusbarPart) ?*Entry {
         const entry = self.model.focusPreviousEntry();
+        self.invalidate();
         self.focusLabel();
         return entry;
     }
 
     pub fn focusFirstEntry(self: *StatusbarPart) ?*Entry {
         const entry = self.model.focusFirstEntry();
+        self.invalidate();
         self.focusLabel();
         return entry;
     }
 
     pub fn focusLastEntry(self: *StatusbarPart) ?*Entry {
         const entry = self.model.focusLastEntry();
+        self.invalidate();
         self.focusLabel();
         return entry;
     }
 
     pub fn setFocused(self: *StatusbarPart, handle: ?EntryHandle) void {
         self.model.setFocused(handle);
+        self.invalidate();
         self.focusLabel();
     }
 
     pub fn clearFocus(self: *StatusbarPart) void {
         self.model.clearFocus();
+        self.invalidate();
         self.focusLabel();
     }
 
@@ -527,12 +576,14 @@ pub const StatusbarPart = struct {
     //#region Hover / hit testing
 
     pub fn setHovered(self: *StatusbarPart, handle: ?EntryHandle) void {
+        if (self.hovered == handle) return;
         const value = handle orelse return self.clearHover();
         if (self.model.findByHandle(value) == null) return self.clearHover();
         if (self.hovered == null) {
             if (self.ui_window) |window| window.document().addEventListener(self.hoverListener()) catch return;
         }
         self.hovered = value;
+        self.invalidate();
     }
 
     // The terminal shares one pointer highlight with its managed tooltip.
@@ -549,6 +600,7 @@ pub const StatusbarPart = struct {
     pub fn clearHover(self: *StatusbarPart) void {
         if (self.hovered == null) return;
         self.hovered = null;
+        self.invalidate();
         if (self.ui_window) |window| _ = window.document().removeEventListener(self.hoverListener());
     }
 
@@ -629,27 +681,6 @@ pub const StatusbarPart = struct {
         const parent = self.base.getContainer() orelse return;
         const doc = parent.ownerDocument();
         const window = doc.defaultView() orelse return;
-        var hasher = std.hash.Wyhash.init(0);
-        hasher.update(std.mem.asBytes(&self.render_revision));
-        hasher.update(std.mem.asBytes(&self.model.revision));
-        hasher.update(std.mem.asBytes(&x));
-        hasher.update(std.mem.asBytes(&y));
-        hasher.update(std.mem.asBytes(&width));
-        const hovered: usize = self.hovered orelse 0;
-        hasher.update(std.mem.asBytes(&hovered));
-        const flags = [_]u8{
-            @intFromBool(options.no_folder),
-            @intFromBool(options.part_focused),
-        };
-        hasher.update(&flags);
-        const signature = hasher.final();
-        if (self.render_signature == signature) {
-            try self.renderInput(window, false);
-            try window.ensureLayout();
-            return;
-        }
-
-        self.render_signature = null;
         self.removeTooltip();
         self.nodes.clearRetainingCapacity();
         if (self.hovered) |handle| {
@@ -746,7 +777,6 @@ pub const StatusbarPart = struct {
         try window.ensureLayout();
         if (options.part_focused and self.input == null) self.focusLabel();
         try self.paintTooltip(window, parent.parent orelse parent);
-        self.render_signature = signature;
     }
 
     fn appendItem(
@@ -858,7 +888,6 @@ pub const StatusbarPart = struct {
             node.remove();
             node.release();
             self.tooltip = null;
-            self.render_signature = null;
         }
     }
 
@@ -1208,7 +1237,7 @@ test "StatusbarPart: window rendering follows layout and workspace state events"
     {
         var part = try StatusbarPart.init(allocator);
         defer part.deinit();
-        part.attachWindow(&window);
+        try part.attachWindow(&window);
         try part.bindWorkspace(workspace);
         try part.base.create(doc.root.?);
         part.base.layout(20, 1, 1, 0);

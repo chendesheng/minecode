@@ -1455,8 +1455,8 @@ pub const TerminalWorkbench = struct {
         self.text_file_service.notifications = self.notification_api;
         self.layout.notification_service = self.notification_api;
         self.statusbar = try StatusbarService.init(self.allocator);
-        self.statusbar.main_part.attachWindow(self.ui_window);
         errdefer self.statusbar.deinit();
+        try self.statusbar.main_part.attachWindow(self.ui_window);
         self.progress_service = .{ .allocator = self.allocator, .notifications = self.notification_api, .statusbar = &self.statusbar, .window = &self.window_events, .changed = .{ .context = self, .run = requestWorkbenchFrame } };
         errdefer self.progress_service.deinit();
         self.language_status = .init(self.allocator);
