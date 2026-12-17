@@ -26012,6 +26012,8 @@ test "Workbench: interactive tree find input drives pattern, navigation and high
     defer out.deinit();
     try renderFrame(wb, &out.writer);
     const query = wb.list_search_controller.label.node.?.firstChild().?.nextSibling().?;
+    try std.testing.expect(wb.ui_window.document().focusedElement() == query);
+    try std.testing.expect(wb.ui_window.document().text_cursor.?.owner == query);
     const caret = terminal_workbench.cursorCell(wb) orelse return error.MissingSearchCursor;
     try std.testing.expectEqual(query.boundingRect().y.snap(), caret.row);
     try std.testing.expectEqual(query.boundingRect().x.snap() + 5, caret.col);
@@ -26052,6 +26054,7 @@ test "Workbench: interactive tree find input drives pattern, navigation and high
     try std.testing.expect(dispatchWindowKey(wb, &escape));
     try std.testing.expect(!tree.isFindOpen());
     try std.testing.expect(!wb.list_search_controller.treeFindInputActive());
+    try std.testing.expect(wb.sidebar_part.pane.activeContainer().?.contains(wb.ui_window.document().focusedElement()));
     try std.testing.expectEqual(@as(usize, 0), tree.find_pattern.items.len);
     try std.testing.expectEqual(initial_count, tree.count());
 

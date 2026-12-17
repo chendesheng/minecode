@@ -256,6 +256,7 @@ pub fn isPrintableInput(event: *const ui.KeyEvent) bool {
 pub const Host = struct {
     context: *anyopaque,
     lists: *list_service.ListService,
+    window: *ui.Window,
     resolve_key: *const fn (*anyopaque, ui.KeyEvent) ?keybinding_resolver.ResultKind,
     context_keys: *contextkey.ContextKeyService,
     update_context_keys: *const fn (*anyopaque) void,
@@ -269,8 +270,7 @@ pub const Controller = struct {
     label: dom_text.RetainedOverlayLabel = .{},
     title_layout: ?TitleLayout = null,
     find_render_listener: ?@import("../../../base/common/event.zig").SignalSubscription = null,
-    ui_window: ?*ui.Window = null,
-    cursor_provider: ?ui.Window.CursorRegistration = null,
+    previous_focus: ?*ui.Node = null,
 
     pub fn interface(self: *Controller) list_service.IListSearchService {
         return .{ .context = self, .start_fn = struct {
@@ -282,7 +282,7 @@ pub const Controller = struct {
     }
 
     fn requestFrame(self: *Controller) void {
-        if (self.ui_window) |window| window.requestPresentation();
+        self.host.window.requestPresentation();
     }
 
     pub fn registerListeners(self: *Controller) !void {
@@ -318,52 +318,67 @@ pub const Controller = struct {
             self.find_render_listener = try widget.?.tree_find.?.on_did_render_find.listenSignal(self, renderTitle);
         }
         try self.renderTitle();
+        if (open) _ = self.focusInput();
         self.host.update_context_keys(self.host.context);
         self.requestFrame();
     }
 
-    pub fn attachWindow(
-        self: *Controller,
-        window: ?*ui.Window,
-    ) void {
-        if (self.cursor_provider) |reg| {
-            self.cursor_provider = null;
-            if (self.ui_window) |prev| prev.removeCursorProvider(reg);
-        }
-        self.ui_window = window;
-        if (window) |win| {
-            self.cursor_provider = win.addCursorProvider(.{
-                .context = self,
-                .resolve = resolveCursor,
-                .priority = 300,
-            }) catch null;
-        }
+    fn inputElement(self: *const Controller) ?*ui.Node {
+        const label = self.label.node orelse return null;
+        const prefix = label.firstChild() orelse return null;
+        return prefix.nextSibling();
     }
 
-    fn resolveCursor(context: *anyopaque) ui.Window.CursorResult {
-        const self: *Controller = @ptrCast(@alignCast(context));
-        if (!self.tree_find.active and !self.list_search.active) return .pass;
-        // The terminal shares focus with the list. Use the laid-out query
-        // segment, including its actual prefix offset and clipping width.
-        const label = self.label.node orelse return .pass;
-        if (label.style().display == .none) return .pass;
-        const prefix = label.firstChild() orelse return .pass;
-        const input = prefix.nextSibling() orelse return .pass;
-        const rect = input.boundingRect();
+    /// Like AbstractTree's FindWidget, focus the input on open and return
+    /// focus to the tree on close. Layout alone must not steal overlay focus.
+    pub fn focusInput(self: *Controller) bool {
+        if (!self.tree_find.active and !self.list_search.active) return false;
+        const parent = (self.title_layout orelse return false).parent;
+        const input = self.inputElement() orelse return false;
+        const doc = input.ownerDocument();
+        if (doc.focusedElement()) |current| {
+            if (current != input and parent.contains(current) and self.previous_focus == null)
+                self.previous_focus = current.retain();
+        }
+        if (!@import("../../../base/browser/ui/viewBody.zig").ViewBody.focusElement(input)) return false;
+        self.publishCaret();
+        return true;
+    }
+
+    fn publishCaret(self: *Controller) void {
+        const input = self.inputElement() orelse return;
+        const doc = input.ownerDocument();
+        if (doc.focusedElement() != input) return;
         const query = if (self.tree_find.active)
             self.tree_find.query[0..self.tree_find.query_len]
         else
             self.list_search.query[0..self.list_search.query_len];
-        const width = dom_text.textCellWidth(query);
-        if (rect.h.snap() == 0 or width >= rect.w.snap()) return .pass;
-        return .{ .caret = .{ .row = rect.y.snap(), .col = rect.x.snap() + width } };
+        doc.text_cursor = .{ .owner = input, .column = dom_text.textCellWidth(query) };
+    }
+
+    fn hideTitle(self: *Controller, restore: bool) void {
+        const previous = self.previous_focus;
+        self.previous_focus = null;
+        defer if (previous) |node| node.release();
+        self.label.hide();
+        const input = self.inputElement() orelse return;
+        const doc = input.ownerDocument();
+        doc.clearTextCursor(input);
+        if (doc.focusedElement() != input) return;
+        if (restore) {
+            if (previous) |node| if (node.focus()) return;
+        }
+        input.blur();
+        if (restore) {
+            if (self.title_layout) |layout| layout.focus_body(layout.context);
+        }
     }
 
     pub fn deinit(self: *Controller) void {
         if (self.find_input_listener) |listener| listener.dispose();
         self.find_input_listener = null;
         self.stopTreeFind();
-        self.attachWindow(null);
+        self.detachTitle();
         self.label.deinit();
     }
 
@@ -379,6 +394,8 @@ pub const Controller = struct {
         title: ui.Rect,
         foreground: ui.Color,
         background: ui.Color,
+        context: *anyopaque,
+        focus_body: *const fn (*anyopaque) void,
     };
 
     pub fn layoutTitle(self: *Controller, placement: TitleLayout) void {
@@ -388,7 +405,7 @@ pub const Controller = struct {
 
     pub fn detachTitle(self: *Controller) void {
         self.title_layout = null;
-        self.label.hide();
+        self.hideTitle(false);
     }
 
     fn renderTitle(self: *Controller) !void {
@@ -399,7 +416,7 @@ pub const Controller = struct {
         const foreground = placement.foreground;
         const background = placement.background;
         if (title.floatH() == 0 or title.w.snap() == 0) {
-            self.label.hide();
+            self.hideTitle(true);
             return;
         }
         const x = title.x.snap();
@@ -407,11 +424,11 @@ pub const Controller = struct {
         const width = title.w.snap();
         if (self.tree_find.active) {
             const widget = self.tree_find.widget orelse {
-                self.label.hide();
+                self.hideTitle(true);
                 return;
             };
             const tree_find = widget.tree_find orelse {
-                self.label.hide();
+                self.hideTitle(true);
                 return;
             };
             const query = self.tree_find.query[0..self.tree_find.query_len];
@@ -436,6 +453,7 @@ pub const Controller = struct {
                 .{ .x = status_x, .text = status, .color = .{ .r = 150, .g = 150, .b = 150 } },
             };
             try self.label.update(parent, bounds, x, y, width, 1, background, &segments);
+            self.publishCaret();
             return;
         }
         if (self.list_search.active) {
@@ -445,14 +463,16 @@ pub const Controller = struct {
                 .{ .x = 2, .text = query, .color = foreground },
             };
             try self.label.update(parent, bounds, x, y, width, 1, background, &segments);
+            self.publishCaret();
             return;
         }
-        self.label.hide();
+        self.hideTitle(true);
     }
 
     pub fn start(self: *Controller, widget: list_service.WorkbenchListWidget) bool {
         if (!self.list_search.start(widget, self.title_layout != null)) return false;
         self.renderTitle() catch {};
+        _ = self.focusInput();
         self.host.update_context_keys(self.host.context);
         self.requestFrame();
         return true;

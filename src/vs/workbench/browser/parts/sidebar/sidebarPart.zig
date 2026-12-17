@@ -352,12 +352,19 @@ pub const SidebarPart = struct {
         const options = self.compositeLayout(geom, (self.palette orelse return).*);
         self.pane.layoutComposite(&self.base, options, placeholderTitle);
         controller.layoutTitle(.{
-            .parent = self.base.parent orelse return,
+            .context = self,
+            .focus_body = focusListBody,
+            .parent = self.pane.content_area orelse return,
             .bounds = self.base.bounds orelse return,
             .title = layout(self, geom.sidebarRect()).title,
             .foreground = options.color("input.foreground", .{ 204, 204, 204 }),
             .background = options.color("input.background", .{ 60, 60, 60 }),
         });
+    }
+
+    fn focusListBody(context: *anyopaque) void {
+        const self: *SidebarPart = @ptrCast(@alignCast(context));
+        if (self.focused and self.visible) self.pane.focusBody();
     }
 
     fn beforePaint(self: *SidebarPart, services: anytype) !void {
@@ -416,7 +423,17 @@ pub const SidebarPart = struct {
         self.pane.setBodyFocused(focused);
         const id = self.pane.active_id orelse return;
         if (self.getViewPaneContainer(id)) |container| container.setFocused(focused);
-        if (focused) self.pane.focusBody();
+        if (focused) {
+            if (self.list_search) |controller| if (controller.focusInput()) return;
+            self.pane.focusBody();
+        }
+    }
+
+    pub fn focusActiveComposite(self: *SidebarPart) void {
+        if (self.list_search) |controller| {
+            if (controller.focusInput()) return self.pane.setFocusTarget(true);
+        }
+        self.pane.focusActiveComposite();
     }
 
     pub fn setFocused(self: *SidebarPart, focused: bool) void {

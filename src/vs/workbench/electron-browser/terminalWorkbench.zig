@@ -1665,8 +1665,6 @@ pub const TerminalWorkbench = struct {
         self.list_focus_subscription = try self.lists.on_did_change_focus.listenSignal(self, onListContextChanged);
         self.list_selection_subscription = try self.lists.on_did_change_selection.listenSignal(self, onListContextChanged);
         try self.terminal_controller.attachList();
-        self.list_search_controller = .{ .host = listSearchHost(self) };
-        self.list_search_controller.attachWindow(self.ui_window);
         errdefer self.list_search_controller.deinit();
         try self.list_search_controller.registerListeners();
         self.host_service = .init(self.allocator, .{ .context = self, .run = requestQuit });
@@ -2720,7 +2718,7 @@ pub const TerminalWorkbench = struct {
         self.setFocus(.sidebar);
         if (self.breadcrumbs.activeControl()) |control| control.setFocused(false);
         self.statusbar.main_part.clearFocus();
-        self.sidebar_part.pane.focusActiveComposite();
+        self.sidebar_part.focusActiveComposite();
     }
 
     pub fn focusEditor(self: *TerminalWorkbench) void {
@@ -4450,6 +4448,7 @@ fn listSearchHost(workbench: *TerminalWorkbench) list_search_mod.Host {
     return .{
         .context = workbench,
         .lists = &workbench.lists,
+        .window = workbench.ui_window,
         .resolve_key = resolveWindowKey,
         .context_keys = &workbench.context_keys,
         .update_context_keys = listSearchUpdateContextKeys,
