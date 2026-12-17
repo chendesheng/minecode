@@ -10,6 +10,41 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
     const TestWindow = fixture.TestWindow(Workbench, createView);
     const pumpOpenForTests = TestWindow.pumpOpenForTests;
     return struct {
+        test "EditorService: closeEditor resolves the named group and ignores absent inputs" {
+            const allocator = std.testing.allocator;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const first = try seedFile(allocator, std.testing.io, &tmp, "first.txt", "first");
+            defer allocator.free(first);
+            const second = try seedFile(allocator, std.testing.io, &tmp, "second.txt", "second");
+            defer allocator.free(second);
+            const window = try TestWindow.init(allocator, std.testing.io, &.{ first, second }, 100, 20);
+            defer window.deinit();
+            const wb = window.workbench;
+            const pane = wb.activePane().?;
+            const group = pane.group.id;
+            try wb.group_actions.activateIndex(1);
+            const active = wb.activeTab().?.input;
+            try wb.editor_api.requestCloseEditor(group, pane.tabs.items[0].input, true);
+            try std.testing.expectEqual(1, pane.tabs.items.len);
+            try std.testing.expectEqual(active, wb.activeTab().?.input);
+
+            // A closed file input is destroyed in Zig. Use a live, unrelated
+            // input to exercise the pin's second close of an absent editor.
+            var absent = @import("../../../../common/editor/editorInput.zig").EditorInput.init(allocator, "absent");
+            defer absent.deinit();
+            try wb.editor_api.requestCloseEditor(group, &absent, false);
+            try wb.editor_api.requestCloseEditor(999, active, false);
+            try std.testing.expectEqual(1, pane.tabs.items.len);
+            try wb.commands.execute("workbench.action.splitEditorRight");
+            const right = wb.activePane().?;
+            try wb.editor_api.requestCloseEditor(group, active, true);
+            try std.testing.expectEqual(right, wb.activePane().?);
+            try std.testing.expectEqual(1, wb.tabCount());
+            try wb.editor_api.requestCloseEditor(right.group.id, wb.activeTab().?.input, false);
+            try std.testing.expectEqual(0, wb.tabCount());
+        }
+
         test "Workbench: reopening an open file reuses its tab and editor" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
