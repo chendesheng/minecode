@@ -24491,6 +24491,10 @@ test "Remaining commands: symbol peek and open to side use provider targets" {
     defer registration.dispose();
     const editor = wb.activeTab().?.editor;
     const keys = &wb.context_keys;
+    const sticky = editor.getContribution(@import("../vs/editor/contrib/stickyScroll/browser/stickyScrollController.zig").StickyScrollController).?;
+    try editor.setCursorPosition(.init(3, 1));
+    sticky.onMouseClick(.{ .model_line = 2, .position = .init(2, 1), .end_line = 3, .folding_icon = false, .mods = .{ .ctrl = true }, .button = .left });
+    try std.testing.expectEqual(@as(usize, 1), editor.modelCursorPosition().lineNumber);
     const References = @import("../vs/editor/contrib/gotoSymbol/browser/peek/referencesController.zig").ReferencesController;
     const references = editor.getContribution(References).?;
     try editor.setCursorPosition(Position.init(3, 1));

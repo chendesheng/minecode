@@ -491,9 +491,6 @@ pub const View = struct {
     /// Active color theme; null keeps the standalone fallback colors.
     theme_colors: ?IColorTheme = null,
     /// Host services for the sticky-scroll context menu.
-    sticky_definition_context: ?*anyopaque = null,
-    sticky_definition: ?*const fn (context: *anyopaque, position: @import("../../common/core/position.zig").Position) void = null,
-    sticky_has_definition: ?*const fn (context: *anyopaque, position: @import("../../common/core/position.zig").Position) bool = null,
     aria_label: ?[]u8 = null,
     /// Interned paint styles for visible text runs, keyed by the CSS-class
     /// analogue. Cleared when the theme changes.
@@ -1822,17 +1819,6 @@ pub const View = struct {
     }
 
     /// Gives the keyboard back to the editor after a content widget closes.
-    pub fn attachStickyDefinition(
-        self: *View,
-        context: *anyopaque,
-        go: *const fn (context: *anyopaque, position: @import("../../common/core/position.zig").Position) void,
-        has: ?*const fn (context: *anyopaque, position: @import("../../common/core/position.zig").Position) bool,
-    ) void {
-        self.sticky_definition_context = context;
-        self.sticky_definition = go;
-        self.sticky_has_definition = has;
-    }
-
     pub fn focusEditor(self: *View) void {
         if (ViewBinding.embeddedFocus(self.editor)) |child| {
             child.view.focusEditor();
@@ -2227,17 +2213,6 @@ pub const View = struct {
             fn focusEditor(context: *anyopaque) void {
                 get(context).focusEditor();
             }
-            fn goToDefinition(context: *anyopaque, position: @import("../../common/core/position.zig").Position) void {
-                const view = get(context);
-                if (view.sticky_definition) |go| {
-                    if (view.sticky_definition_context) |target| go(target, position);
-                }
-            }
-            fn hasDefinition(context: *anyopaque, position: @import("../../common/core/position.zig").Position) bool {
-                const view = get(context);
-                const has = view.sticky_has_definition orelse return false;
-                return if (view.sticky_definition_context) |target| has(target, position) else false;
-            }
             fn colors(context: *anyopaque) Colors {
                 const fallback_background = ui.Color{ .r = 30, .g = 30, .b = 33 };
                 const fallback_hover = ui.Color{ .r = 42, .g = 45, .b = 46 };
@@ -2275,8 +2250,6 @@ pub const View = struct {
             .colors = Callbacks.colors,
             .request_frame = Callbacks.requestFrame,
             .focus_editor = Callbacks.focusEditor,
-            .go_to_definition = Callbacks.goToDefinition,
-            .has_definition = Callbacks.hasDefinition,
         });
     }
 

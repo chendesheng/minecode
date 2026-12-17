@@ -27,11 +27,6 @@ pub const ReferencesController = struct {
         self.editor.allocator.destroy(self);
     }
 
-    pub fn navigate(self: *Self, links: []const LocationLink, anchor: Position) void {
-        if (links.len == 1) return self.openReference(links[0]);
-        self.show(links, anchor, "Definitions");
-    }
-
     pub fn show(
         self: *Self,
         links: []const LocationLink,

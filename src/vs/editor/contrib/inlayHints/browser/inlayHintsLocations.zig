@@ -14,11 +14,15 @@ const Part = @import("inlayHints.zig").RenderedInlayHintLabelPart;
 
 pub fn goToDefinitionWithLocation(accessor: ServicesAccessor, editor: *Editor, location: languages.Location, side: bool) !void {
     const host = try accessor.get(navigation.SymbolNavigationActionHost.service_id);
+    try host.runAtLocation(editor, definitionAction(editor, side), (try accessor.get(resolver.text_model_service_id)).*, location, location.range.getStartPosition());
+}
+
+pub fn definitionAction(editor: *Editor, side: bool) navigation.ActionDescriptor {
     var action = navigation.definition;
     action.mute_message = true;
     action.open_to_side = side;
     action.open_in_peek = !side and editor.contribution_options.definition_link_opens_in_peek and !editor.in_reference_search_editor;
-    try host.runAtLocation(editor, action, (try accessor.get(resolver.text_model_service_id)).*, location, location.range.getStartPosition());
+    return action;
 }
 
 const Context = struct {

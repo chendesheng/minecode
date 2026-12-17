@@ -68,6 +68,10 @@ pub const StickyScrollController = struct {
     show_end_for_line: ?usize = null,
     symbol_features: ?*@import("../../../common/services/languageFeaturesService.zig").LanguageFeaturesService = null,
     document_symbol_listener: ?usize = null,
+    definition_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
+    pending_definition: ?*DefinitionRequest = null,
+    projected_position: ?Position = null,
+    candidate_count: usize = 0,
     folding_listener: ?usize = null,
     content_listener: ?usize = null,
     mounted_view: ?*@import("../../../browser/widget/codeEditor/terminalEditorView.zig").IEditorView = null,
@@ -151,10 +155,14 @@ pub const StickyScrollController = struct {
         if (self.folding_listener) |id| {
             if (self.symbol_features) |features| features.folding_range_provider.on_did_change.unlisten(id);
         }
+        self.clearDefinition();
+        if (self.definition_listener) |listener| listener.dispose();
+        self.definition_listener = null;
         self.document_symbol_listener = null;
         self.folding_listener = null;
         self.symbol_features = self.editor.language_features;
         if (self.symbol_features) |features| {
+            self.definition_listener = features.definition_provider.on_did_change.listenSignal(self, onDefinitionsChanged) catch null;
             self.document_symbol_listener = features.document_symbol_provider.on_did_change.listen(self, onDocumentSymbolsChanged) catch null;
             // Upstream `StickyModelFromCandidateSyntaxFoldingProvider` listens
             // to the folding provider registry and schedules an update when
@@ -186,6 +194,7 @@ pub const StickyScrollController = struct {
     }
 
     fn detachModel(self: *StickyScrollController) void {
+        self.clearDefinition();
         self.removeViewHandler();
         self.scheduler.cancel();
         if (self.content_listener) |id| {
@@ -212,6 +221,7 @@ pub const StickyScrollController = struct {
     }
 
     pub fn unbindHost(self: *StickyScrollController) void {
+        self.clearDefinition();
         self.removeViewHandler();
         self.scheduler.cancel();
         self.widget.host = null;
@@ -247,6 +257,7 @@ pub const StickyScrollController = struct {
         if (self.folding_listener) |id| {
             if (self.symbol_features) |features| features.folding_range_provider.on_did_change.unlisten(id);
         }
+        if (self.definition_listener) |listener| listener.dispose();
         self.provider.setUpdateScheduler(null);
         self.provider.dispose();
         self.allocator.destroy(self.provider);
@@ -366,17 +377,143 @@ pub const StickyScrollController = struct {
         host.focus_editor(host.context);
     }
 
+    const commands = @import("../../gotoSymbol/browser/goToCommands.zig");
+    const dispatch = @import("../../../../base/common/windowDispatch.zig");
+    const Cancellation = @import("../../../../base/common/cancellation.zig").CancellationTokenSource;
+
+    fn goToDefinition(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, editor: *Editor, position: Position, side: bool) !void {
+        const navigation = try accessor.get(commands.SymbolNavigationActionHost.service_id);
+        const action = @import("../../inlayHints/browser/inlayHintsLocations.zig").definitionAction(editor, side);
+        _ = try navigation.runAtPosition(editor, &action, position);
+    }
+
+    fn onDefinitionsChanged(self: *StickyScrollController) !void {
+        self.clearDefinition();
+    }
+
+    fn clearDefinition(self: *StickyScrollController) void {
+        if (self.pending_definition) |request| {
+            self.pending_definition = null;
+            request.task.detach();
+            request.source.cancel();
+            _ = request.future.cancel(request.window.io) catch 0;
+            request.dispose();
+        }
+        self.projected_position = null;
+        self.candidate_count = 0;
+        if (self.widget.candidate_index) |index| {
+            self.widget.candidate_index = null;
+            self.widget.invalidateRowsFrom(index);
+            if (self.widget.host) |host| host.request_frame(host.context);
+        }
+    }
+
+    pub fn onDefinitionHover(self: *StickyScrollController, index: usize, position: ?Position, mods: @import("ui").Modifiers) void {
+        const trigger = if (self.editor.contribution_options.multi_cursor_modifier == .alt_key) mods.ctrl else mods.alt;
+        if (!trigger or !self.editor.hasModel()) return self.clearDefinition();
+        const start = position orelse return self.clearDefinition();
+        if (self.projected_position) |current| if (current.equals(start) and
+            (self.pending_definition != null or self.widget.candidate_index == index)) return;
+        self.clearDefinition();
+        const features = self.editor.language_features orelse return;
+        if (!features.definition_provider.has(self.editor.model)) return;
+        self.projected_position = start;
+        // The browser probes one character inside the projected span. Use
+        // the next complete UTF-8 character boundary in a terminal model.
+        const text = self.editor.model.getLineContent(start.lineNumber) catch return;
+        defer text.deinit();
+        const offset = start.column -| 1;
+        const width = if (offset < text.items.len) std.unicode.utf8ByteSequenceLength(text.items[offset]) catch 1 else 0;
+        const probe = Position.init(start.lineNumber, start.column + width);
+        if (self.editor.window_queue) |window| {
+            if (window.scheduler != null) {
+                self.startDefinition(window, index, probe) catch self.clearDefinition();
+                return;
+            }
+        }
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const links = commands.definition.getLocationLinks(arena.allocator(), features, self.editor.model, probe) catch return;
+        self.showCandidate(index, links.len);
+    }
+
+    fn showCandidate(self: *StickyScrollController, index: usize, count: usize) void {
+        if (count == 0 or index >= self.widget.line_numbers.items.len or
+            self.widget.line_numbers.items[index] != self.projected_position.?.lineNumber) return self.clearDefinition();
+        self.candidate_count = count;
+        self.widget.candidate_index = index;
+        self.widget.invalidateRowsFrom(index);
+        if (self.widget.host) |host| host.request_frame(host.context);
+    }
+
+    fn startDefinition(self: *StickyScrollController, window: *dispatch.Queue, index: usize, position: Position) !void {
+        const request = try self.allocator.create(DefinitionRequest);
+        errdefer self.allocator.destroy(request);
+        request.* = .{
+            .owner = self,
+            .window = window,
+            .index = index,
+            .position = position,
+            .source = try Cancellation.init(self.allocator),
+            .future = undefined,
+            .task = .{ .queue = window, .context = request, .run = DefinitionRequest.complete, .progress = true },
+        };
+        errdefer request.source.deinit();
+        request.future = try window.io.concurrent(DefinitionRequest.run, .{request});
+        self.pending_definition = request;
+    }
+
+    const DefinitionRequest = struct {
+        owner: *StickyScrollController,
+        window: *dispatch.Queue,
+        position: Position,
+        index: usize,
+        source: Cancellation,
+        future: std.Io.Future(anyerror!usize),
+        task: dispatch.Task,
+
+        fn run(self: *DefinitionRequest) anyerror!usize {
+            defer self.task.post();
+            const editor = self.owner.editor;
+            const token = try self.source.token();
+            try token.throwIfCancellationRequested();
+            var arena = std.heap.ArenaAllocator.init(self.owner.allocator);
+            defer arena.deinit();
+            const links = try commands.definition.getLocationLinksWithToken(arena.allocator(), editor.language_features orelse return error.Canceled, editor.model, self.position, token);
+            return links.len;
+        }
+
+        fn complete(context: *anyopaque, _: i64, _: bool) bool {
+            const self: *DefinitionRequest = @ptrCast(@alignCast(context));
+            self.owner.pending_definition = null;
+            defer self.dispose();
+            self.owner.showCandidate(self.index, self.future.await(self.window.io) catch 0);
+            return true;
+        }
+
+        fn dispose(self: *DefinitionRequest) void {
+            self.task.schedule(null);
+            self.source.deinit();
+            self.owner.allocator.destroy(self);
+        }
+    };
+
     /// Port of the CLICK listener in _registerMouseListeners.
     pub fn onMouseClick(self: *StickyScrollController, click: sticky_widget.StickyClick) void {
         if (self.widget.host == null or click.button != .left) return;
-        if (click.mods.ctrl) {
-            if (self.widget.host.?.go_to_definition) |go| if (click.position) |position| {
-                self.widget.clearFocus();
-                go(self.widget.host.?.context, position);
-            };
+        const alt = self.editor.contribution_options.multi_cursor_modifier == .alt_key;
+        if (if (alt) click.mods.ctrl else click.mods.alt) {
+            const position = click.position orelse return;
+            const services = self.editor.contribution_services orelse return;
+            self.widget.clearFocus();
+            if (self.candidate_count > 1) {
+                self.widget.host.?.reveal_position(self.widget.host.?.context, .init(position.lineNumber, 1));
+            }
+            self.clearDefinition();
+            services.invokeFunction(goToDefinition, .{ self.editor, position, if (alt) click.mods.alt else click.mods.ctrl }) catch {};
             return;
         }
-        if (click.mods.alt) return;
+        if (click.mods.alt or click.mods.ctrl) return;
         // The terminal has no key-up event to clear the shift preview. The
         // widget has already captured the actual rendered row and scope end.
         self.setShowEndForLine(null);
@@ -518,6 +655,7 @@ pub const StickyScrollController = struct {
     }
 
     fn clearState(self: *StickyScrollController) void {
+        self.clearDefinition();
         self.show_end_for_line = null;
         self.widget.setState(null, null, null);
         if (self.state) |state| {
@@ -619,6 +757,7 @@ pub const StickyScrollController = struct {
     }
 
     fn onModelContentChanged(_: @import("../../../common/textModelEvents.zig").InternalModelContentChangeEvent, context: *StickyScrollController) !void {
+        context.clearDefinition();
         context.scheduleUpdate();
     }
 

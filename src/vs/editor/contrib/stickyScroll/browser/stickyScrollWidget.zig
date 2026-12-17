@@ -147,10 +147,7 @@ pub const Host = struct {
     select_editor: *const fn (context: *anyopaque) void,
     /// Opens the sticky-scroll context menu at widget-relative cell coords.
     show_context_menu: ?*const fn (context: *anyopaque, x: usize, y: usize) void = null,
-    /// Ctrl/Cmd-click go-to-definition at a model position.
-    go_to_definition: ?*const fn (context: *anyopaque, position: Position) void = null,
-    /// Whether the position has definitions (drives the candidate underline).
-    has_definition: ?*const fn (context: *anyopaque, position: Position) bool = null,
+    on_definition_hover: ?*const fn (*anyopaque, usize, ?Position, ui.Modifiers) void = null,
 };
 
 /// Port of the terminal-visible surface of `StickyScrollWidget`.
@@ -616,6 +613,7 @@ pub const StickyScrollWidget = struct {
             .mouse_down = onRowMouseDown,
             .click = onRowClick,
             .mouse_move = onRowMouseMove,
+            .mouse_leave = onRowMouseLeave,
         });
         _ = try root.appendChild(row);
         return row;
@@ -825,6 +823,15 @@ pub const StickyScrollWidget = struct {
         });
     }
 
+    fn onRowMouseLeave(context: ?*anyopaque, _: *ui.MouseEvent) void {
+        const self: *StickyScrollWidget = @ptrCast(@alignCast(context orelse return));
+        const host = self.host orelse return;
+        const index = self.hovered_index orelse return;
+        self.hovered_index = null;
+        if (host.on_definition_hover) |hover| hover(host.context, index, null, .{});
+        host.request_frame(host.context);
+    }
+
     fn onRowMouseMove(context: ?*anyopaque, event: *ui.MouseEvent) void {
         const self: *StickyScrollWidget = @ptrCast(@alignCast(context orelse return));
         const index = self.rowIndex(event.current_target orelse return) orelse return;
@@ -833,22 +840,9 @@ pub const StickyScrollWidget = struct {
             self.hovered_index = index;
             changed = true;
         }
-        var candidate: ?usize = null;
-        if (event.mods.ctrl) if (self.host.?.has_definition) |has_definition| {
-            var row: ?*ui.Node = event.current_target;
-            while (row) |node| : (row = node.parent) {
-                if (self.rowIndex(node) != null) break;
-            }
-            if (row) |row_node| {
-                const model_line = self.line_numbers.items[index];
-                if (self.getEditorPositionFromNode(event.current_target, row_node, model_line)) |position| {
-                    if (has_definition(self.host.?.context, position)) candidate = index;
-                }
-            }
-        };
-        if (self.candidate_index != candidate) {
-            self.candidate_index = candidate;
-            changed = true;
+        if (self.host.?.on_definition_hover) |hover| {
+            const position = self.getEditorPositionFromNode(event.target, event.current_target.?, self.line_numbers.items[index]);
+            hover(self.host.?.context, index, position, event.mods);
         }
         if (changed) self.host.?.request_frame(self.host.?.context);
         // Shift-hover previews the line after the scope, like upstream's

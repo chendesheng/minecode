@@ -695,29 +695,45 @@ test "View: inactive selection uses the inactive theme color" {
     );
 }
 
-test "View: forwards sticky go-to-definition to the attached host" {
+test "View: sticky definition hover uses the projected model and clears on leave" {
     const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    const editor = try editor_all.createFromText(allocator, io, "fn main() {}\n", "test.zig", 40, 8);
+    var features = @import("../../../editor/common/services/languageFeaturesService.zig").LanguageFeaturesService.init(allocator);
+    defer features.deinit();
+    const Probe = struct {
+        calls: usize = 0,
+        column: usize = 0,
+        fn provide(context: *anyopaque, a: std.mem.Allocator, model: @import("../../../editor/common/model.zig").ITextModel, p: Position, _: @import("../../../base/common/cancellation.zig").CancellationToken) ![]@import("../../../editor/common/languages.zig").LocationLink {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.calls += 1;
+            self.column = p.column;
+            const result = try a.alloc(@import("../../../editor/common/languages.zig").LocationLink, 1);
+            result[0] = .{ .uri = try @import("../../../base/common/stdUri.zig").resourceKey(a, model.uri()), .range = .init(1, 1, 1, 4), .target_selection_range = .init(1, 1, 1, 4) };
+            return result;
+        }
+    };
+    var probe = Probe{};
+    const registration = try features.definition_provider.register(.{ .language = "*" }, .{ .context = &probe, .provide_definition = Probe.provide });
+    defer registration.dispose();
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "fn main() {}\n", "test.zig", 40, 8);
     defer {
         editor.deinit();
         allocator.destroy(editor);
     }
+    editor.attachLanguageServices(&features, null, null);
     const view = try View.init(allocator, editor);
     defer view.deinit();
-    const Probe = struct {
-        calls: usize = 0,
-        fn go(context: *anyopaque, _: Position) void {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            self.calls += 1;
-        }
-    };
-    var probe = Probe{};
-    view.attachStickyDefinition(&probe, Probe.go, null);
+    const controller = editor.getContribution(@import("../../../editor/contrib/stickyScroll/browser/stickyScrollController.zig").StickyScrollController).?;
     var host = view.stickyScrollHost();
+    host.attach(controller);
     const iface = host.interface();
-    iface.go_to_definition.?(&host, Position.init(1, 1));
+    controller.widget.line_numbers.clearRetainingCapacity();
+    try controller.widget.line_numbers.append(allocator, 1);
+    for (0..2) |_| iface.on_definition_hover.?(&host, 0, Position.init(1, 1), .{ .ctrl = true });
     try std.testing.expectEqual(@as(usize, 1), probe.calls);
+    try std.testing.expectEqual(@as(usize, 2), probe.column);
+    try std.testing.expectEqual(@as(?usize, 0), controller.widget.candidate_index);
+    iface.on_definition_hover.?(&host, 0, null, .{});
+    try std.testing.expect(controller.widget.candidate_index == null);
 }
 
 test "View: focused standalone view exposes the hardware caret" {

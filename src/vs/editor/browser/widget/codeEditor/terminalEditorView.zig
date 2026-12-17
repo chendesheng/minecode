@@ -129,7 +129,6 @@ pub const IEditorView = struct {
         cursorStyle: *const fn (*anyopaque) ?CursorStyle,
         cellBorders: *const fn (*anyopaque) bool,
         setStatusBarVisible: *const fn (*anyopaque, bool) anyerror!void,
-        attachStickyDefinition: *const fn (*anyopaque, *anyopaque, *const fn (*anyopaque, @import("../../../common/core/position.zig").Position) void, ?*const fn (*anyopaque, @import("../../../common/core/position.zig").Position) bool) void,
         invalidate: *const fn (*anyopaque) void,
         dispatchMouse: *const fn (*anyopaque, *ui.MouseEvent) anyerror!bool,
         dispatchKey: *const fn (*anyopaque, *ui.KeyEvent) bool,
@@ -218,15 +217,6 @@ pub const IEditorView = struct {
 
     pub fn setStatusBarVisible(self: *IEditorView, visible: bool) anyerror!void {
         return self.vtable.setStatusBarVisible(self.context, visible);
-    }
-
-    pub fn attachStickyDefinition(
-        self: *IEditorView,
-        context: *anyopaque,
-        go: *const fn (*anyopaque, @import("../../../common/core/position.zig").Position) void,
-        has: ?*const fn (*anyopaque, @import("../../../common/core/position.zig").Position) bool,
-    ) void {
-        self.vtable.attachStickyDefinition(self.context, context, go, has);
     }
 
     pub fn invalidate(self: *IEditorView) void {
@@ -431,15 +421,6 @@ pub const IEditorView = struct {
                 const view: *Native = @ptrCast(@alignCast(context));
                 return view.setStatusBarVisible(visible);
             }
-            fn attachStickyDefinition(
-                context: *anyopaque,
-                target: *anyopaque,
-                go: *const fn (*anyopaque, @import("../../../common/core/position.zig").Position) void,
-                has: ?*const fn (*anyopaque, @import("../../../common/core/position.zig").Position) bool,
-            ) void {
-                const view: *Native = @ptrCast(@alignCast(context));
-                view.attachStickyDefinition(target, go, has);
-            }
             fn invalidate(context: *anyopaque) void {
                 const view: *Native = @ptrCast(@alignCast(context));
                 return view.invalidate();
@@ -594,7 +575,6 @@ pub const IEditorView = struct {
                 .cursorStyle = @This().cursorStyle,
                 .cellBorders = @This().cellBorders,
                 .setStatusBarVisible = @This().setStatusBarVisible,
-                .attachStickyDefinition = @This().attachStickyDefinition,
                 .invalidate = @This().invalidate,
                 .dispatchMouse = @This().dispatchMouse,
                 .dispatchKey = @This().dispatchKey,

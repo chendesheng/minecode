@@ -146,13 +146,11 @@ const editor_input = @import("../common/editor/editorInput.zig");
 const EditorInput = editor_input.EditorInput;
 const LanguageFeaturesService = @import("../../editor/common/services/languageFeaturesService.zig").LanguageFeaturesService;
 const go_to_commands = @import("../../editor/contrib/gotoSymbol/browser/goToCommands.zig");
-const sticky_definition_mod = @import("../../editor/contrib/stickyScroll/browser/stickyDefinition.zig");
 const goto_symbol_quick_access = @import("../contrib/codeEditor/browser/quickaccess/gotoSymbolQuickAccess.zig");
 const hover_actions = @import("../../editor/contrib/hover/browser/hoverActions.zig");
 const MarkdownPreviewManager = @import("../../../extensions/markdown-language-features/src/preview/previewManager.zig").MarkdownPreviewManager;
 const ImagePreviewEditorInput = @import("../contrib/mediaPreview/browser/imagePreviewEditorInput.zig").ImagePreviewEditorInput;
 const std_uri = @import("../../base/common/stdUri.zig");
-const ReferencesController = @import("../../editor/contrib/gotoSymbol/browser/peek/referencesController.zig").ReferencesController;
 const MarkerService = @import("../../platform/markers/common/markerService.zig").MarkerService;
 const EditorFeatures = @import("../workbench.common.main.zig").EditorFeatures;
 const Position = @import("../../editor/common/core/position.zig").Position;
@@ -406,7 +404,6 @@ pub const TerminalWorkbench = struct {
     language_extensions: workbench_desktop_main.LanguageExtensions,
     language_features: ?*LanguageFeaturesService = null,
     editor_features: ?*EditorFeatures,
-    sticky_definition: sticky_definition_mod.Cache = .{},
     marker_service: MarkerService,
     focus: Focus = .editor,
     input_failure: ?*?anyerror,
@@ -460,7 +457,6 @@ pub const TerminalWorkbench = struct {
         self.working_copy_backups = options.working_copy_backups;
         const previous_editor_state = if (state) |previous| previous.data else null;
         self.references_view_registered = false;
-        self.sticky_definition = .{};
         self.focus_hints = null;
         self.markers_controller = markers_window_controller.Controller.init(allocator);
         self.allocator = allocator;
@@ -1019,7 +1015,6 @@ pub const TerminalWorkbench = struct {
                     fn configure(context: *anyopaque, tab: *Tab) void {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
                         host.editor_configuration.applyToTab(tab);
-                        host.attachLanguageContributionServices(tab);
                         host.instantiation.invokeFunction(@import("../workbench.common.main.zig").attachDiffEditorContributions, .{tab}) catch {};
                         tab.attachDiffActionServices(host.clipboard_api, host.context_menu_api);
                         if (tab.diff != null) {
@@ -2714,39 +2709,6 @@ pub const TerminalWorkbench = struct {
         outlines.notifyOutlineChanged();
     }
 
-    fn stickyHasDefinition(context: *anyopaque, position: @import("../../editor/common/core/position.zig").Position) bool {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const tab = self.activeTab() orelse return false;
-        if (!tab.editor.hasModel()) return false;
-        const features = self.language_features orelse return false;
-        return self.sticky_definition.hasDefinition(self.allocator, tab.editor.model, &features.definition_provider, position);
-    }
-
-    fn stickyGoToDefinition(context: *anyopaque, position: @import("../../editor/common/core/position.zig").Position) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const features = self.language_features orelse return;
-        const tab = self.activeTab() orelse return;
-        if (!tab.editor.hasModel()) return;
-        const links = @import("../../editor/contrib/gotoSymbol/browser/goToSymbol.zig").getDefinitionsAtPosition(
-            self.allocator,
-            &features.definition_provider,
-            tab.editor.model,
-            position,
-            false,
-            .None,
-        ) catch return;
-        defer {
-            for (links) |link| self.allocator.free(link.uri);
-            self.allocator.free(links);
-        }
-        if (links.len == 0) return;
-        if (tab.editor.getContribution(ReferencesController)) |controller| controller.navigate(links, position);
-    }
-
-    fn attachLanguageContributionServices(self: *TerminalWorkbench, tab: *Tab) void {
-        tab.attachStickyDefinitionHost(.{ .context = self, .go = stickyGoToDefinition, .has = stickyHasDefinition });
-    }
-
     /// Applies declarative language/grammar contributions to the open tabs and
     /// to tabs opened later.
     pub fn setDeclarativeExtensions(self: *TerminalWorkbench, registry: *const extensions_registry.Registry) void {
@@ -3126,7 +3088,6 @@ pub const TerminalWorkbench = struct {
     fn configureCopiedPane(context: *anyopaque, tab: *Tab) void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         self.editor_configuration.applyToTab(tab);
-        self.attachLanguageContributionServices(tab);
         self.instantiation.invokeFunction(@import("../workbench.common.main.zig").attachDiffEditorContributions, .{tab}) catch {};
         if (!tab.isImage()) self.registerWorkingCopy(tab);
     }

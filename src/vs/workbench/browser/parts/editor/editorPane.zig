@@ -250,7 +250,6 @@ pub const Tab = struct {
     boundary_sashes: ?sash.IBoundarySashes = null,
     controllers: ?*Controllers = null,
     original_controllers: ?*Controllers = null,
-    sticky_definition_host: ?StickyDefinitionHost = null,
     diff: ?*DiffView = null,
     multi_diff: ?MultiDiffControl = null,
     merge_editor: ?editor_common.IMergeEditor = null,
@@ -499,12 +498,6 @@ pub const Tab = struct {
         return .{ .group = group, .resource = resource, .state = try diff.computeEditorViewState(allocator) };
     }
 
-    pub fn attachStickyDefinitionHost(self: *Tab, host: StickyDefinitionHost) void {
-        if (self.hasCustomControl() or self.terminal_control != null or self.markdown_panel != null or self.multi_diff != null) return;
-        self.sticky_definition_host = host;
-        if (self.controllers) |controllers| controllers.attachStickyDefinitionHost(host);
-    }
-
     pub fn detachDiffBreadcrumbs(self: *Tab) void {
         if (self.diff) |diff| diff.widget.detachBreadcrumbs();
     }
@@ -539,7 +532,6 @@ pub const Tab = struct {
         const controllers = try Controllers.init(self.allocator, control, view);
         errdefer controllers.deinit();
         if (self.window) |window| controllers.attachWindow(window);
-        if (self.sticky_definition_host) |host| controllers.attachStickyDefinitionHost(host);
         return controllers;
     }
 
@@ -1377,12 +1369,6 @@ pub const Tab = struct {
     }
 };
 
-pub const StickyDefinitionHost = struct {
-    context: *anyopaque,
-    go: *const fn (*anyopaque, @import("../../../../editor/common/core/position.zig").Position) void,
-    has: ?*const fn (*anyopaque, @import("../../../../editor/common/core/position.zig").Position) bool = null,
-};
-
 pub const Controllers = struct {
     allocator: Allocator,
     editor: *Editor,
@@ -1401,10 +1387,6 @@ pub const Controllers = struct {
     }
     pub fn hideHovers(self: *Controllers) void {
         if (ViewBinding.input(self.editor)) |input| input.hide_hovers(self.editor);
-    }
-
-    pub fn attachStickyDefinitionHost(self: *Controllers, host: StickyDefinitionHost) void {
-        self.view.attachStickyDefinition(host.context, host.go, host.has);
     }
 
     fn attachWindow(self: *Controllers, window: *@import("../../../../base/common/windowDispatch.zig").Queue) void {
