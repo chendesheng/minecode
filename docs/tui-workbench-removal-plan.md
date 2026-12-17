@@ -23,9 +23,9 @@ also track work outside the checkbox count.
 
 | Area | Implemented | Still open |
 | --- | --- | --- |
-| Browser and services | UI queue, timers, capture, presentation, descriptors, strict startup, PTY transport registration and process delivery | Review remaining extension transport bindings and verify the named-pipe deadline on Windows |
+| Browser and services | UI queue, timers, capture, presentation, descriptors, strict startup, PTY transport registration, process delivery and extension runtime lifetime | Review reader and writer registration and verify the named-pipe deadline on Windows |
 | Desktop startup | DesktopMain.open, typed Workbench.startup, editor restoration and NativeWindow creation. IWorkbenchHost and workbenchHost.zig have been removed. | Split remaining service construction, feature callbacks and launch setup |
-| Feature owners | Editor and model subscriptions, Explorer and Outline construction, composite mounting, Git activation, merge actions | Native resolver, configuration consumer bindings and other Phase 4 rows |
+| Feature owners | Editor and model subscriptions, untitled editor matching, Explorer and Outline construction, composite mounting, Git activation, merge actions | Language provider bindings, configuration consumer bindings and other Phase 4 rows |
 | Rendering | Part-owned presentation hooks, registered overlays and cursor providers. The terminal frame entry delegates to ui.Window. | Finish event-driven updates to retained elements and editor hit testing |
 | Input | Dialog, menu and Quick Input capture, window keybindings, per-group tab selection, group transfers, pane input and terminal reports | Remove remaining pane coordinate adapters |
 | Launch and pager | CLI, reload loop, TerminalHostLoop.run, native wait-file lifetime, separate streaming and Git patch owners | Linux and Windows verification |
@@ -3151,3 +3151,23 @@ for the upstream owners and the status picker focus changes.
 At `542b6bc66`, `zig build check check-tests check-workbench test-tui
 -Dtest-filter=MountedTests -Dtest-workers=4 -Dfast-dev -j2 --summary all`
 passed 133/133 steps and all 193 cases with zero production exceptions.
+
+### Untitled and extension runtime checks on 2026-12-17
+
+See the [method review](workbench-shell-inventory.md#untitled-editor-matching-and-extension-runtime)
+for the two service lifetimes. Both checks used macOS arm64 Debug and
+reported zero production exceptions.
+
+* At `ff83873fb`, `zig build check check-tests check-workbench
+  test-workbench -Dtest-filter=editorResolverService -Dtest-workers=4
+  -Dfast-dev -j2 --summary all` passed 135/135 steps, eight workbench
+  cases and two language server cases.
+* The extension runtime check at `f0da5f85d` caught two incompatible
+  pointer comparisons. After explicit conversions at `8a22ea7f8`,
+  `zig build check check-tests check-workbench test-extension-host
+  -Dinterop-filter=extensionHostRuntime -Dfast-dev -j2 --summary all`
+  exited successfully with 134/134 steps and eight tests passed. The host
+  logged unsupported text search provider registration and telemetry RPCs.
+  Zig printed a `failed command` line after that stderr output despite
+  the successful exit and eight passes. This check covers the runtime
+  fixtures, including restart, without repeating the installed suite.

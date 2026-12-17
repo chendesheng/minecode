@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `542b6bc66`.
+This snapshot covers the 2026-12-17 working tree based on `8a22ea7f8`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -11,10 +11,10 @@ Paths are relative to `src/vs/workbench/`.
 | File | Lines | Responsibility | Remaining work |
 | --- | ---: | --- | --- |
 | `browser/workbench.zig` | 333 | Strict instantiation, registry startup, context-key handler, lifecycle listeners, part construction, notifications, layout and restore | Separate the cell geometry and editor listener dependencies still reached through Layout |
-| `electron-browser/desktop.main.zig` | 885 | DesktopMain.open, launch setup, restore and reload, initial editor requests | Finish separating launch-only service setup from the renderer |
+| `electron-browser/desktop.main.zig` | 892 | DesktopMain.open, launch setup, restore and reload, initial editor requests | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 257 | Readiness, decoded input, suspend, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 2591 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 2564 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -141,7 +141,7 @@ composition boundary in `TerminalWorkbench`. Those are identified below.
 | 210–219 | Application | Extension terminals previously reached the window for service creation, visibility and disposal. Terminal operations share the controller used by built-in actions. | Terminal panel |
 | 225–237 | Application | Extension commands manipulated the active tab directly. Command registrations now resolve group operations, movement and tab index arguments. | Extension command forwarding, group actions |
 | 240–246 | Application | Hover, symbol and language actions previously selected an editor in the host. Editor commands resolve their text target and language providers. | Window link and symbol callbacks, window-owned language registrations |
-| 309–320 | Native | The local RPC runtime now borrows the event queue, configuration and window services. A factory still assembles the extension API when the runtime starts. | Extension transport, local extension host |
+| 309–320 | Native | The local RPC runtime now borrows the event queue, configuration and window services. DesktopMain supplies typed endpoints once for initial startup and restarts. Detach removes the borrowed service before releasing listeners. | Extension transport, local extension host |
 | 338–385 | Application | The old adapter attached workspace, status, theme and frame callbacks while constructing the Extensions view. Mounted view ownership now follows the registered container and service lifetimes. | Shared view lookup, view lifetime |
 | 394 | Application | The adapter used to open the extension editor and theme the active tab unconditionally. Extension editor opening goes through the editor service and presentation follows the mounted pane. | Shared view lookup, pane input |
 
@@ -293,7 +293,7 @@ that a window owns the corresponding feature.
 | 6514, 6550 | Browser | The window used to dispatch to a second focused document. Mounted controls now receive keyboard events from the UI window. The desktop retains part focus requests. |
 | 6636–6706 | Application | Layout controls part visibility, centered layout and zen mode. Terminal focus callbacks select the corresponding mounted part. |
 | 6736, 7022 | Application | BreadcrumbsControlCollection owns group binding and input context. The host formerly created a single control and handled return focus. |
-| 6740–6795 | Application | Editor resolver and registered reopen actions handle editor overrides and side placement. The desktop still maps untitled resources to file extensions. |
+| 6740–6795 | Application | Editor resolver and registered reopen actions handle editor overrides and side placement. The editor resolver derives unnamed patterns from the shared model’s language service. |
 | 6805–6814, 6935–6981, 7011–7017, 7616 | Application | Outline creation, visibility, rendering, symbol filtering, position and focus used shell lookups. OutlineView and OutlinePane follow the active text control, workspace configuration and model service. |
 | 6831–6835, 6877, 7006 | Browser | The UI window schedules presentation and supplies a shared overlay document. Resize updates part placement. |
 | 6855–6872, 6883–6887, 6901 | Native | Terminal border and pointer capabilities are supplied by the desktop. Controls use the shared pointer service. |
@@ -671,6 +671,19 @@ in a different split. `restoreNavigation` now passes an explicit group to
 
 These changes use the existing mounted group and picker styles. The terminal
 uses the group's focus event to restore the active part and controller bindings.
+
+## Untitled editor matching and extension runtime
+
+| Baseline declaration | Comparison and effect | Current owner and coverage |
+| --- | --- | --- |
+| `workbenchWindow.zig:6740` • `untitledExtensionForResource` | The original callback searched mounted tabs and recognized only Markdown. The pinned `EditorResolverService.getResourceForPatternMatching` uses the first registered language extension on a resolved unnamed model. `UntitledTextEditorService.isUntitledWithAssociatedResource` excludes associated paths. | `EditorResolverService` looks up the model by URI. The language service belongs to that document in Minecode. The pinned `editorResolverService.test.ts` case now exercises unmounted models, filename associations, the real URI check in `canSupportResource` and persistence in the matching Zig suite. |
+| `workbenchServices.zig:192,309`, `workbenchWindow.zig:2349,2353` | The local runtime asked the window to recreate its API bindings on each process start. The pinned `nativeExtensionService.ts` creates local hosts through instantiation. `AbstractExtensionService.startExtensionHosts` renews the process and replays activation events within the window’s service lifetime. | DesktopMain supplies the typed services after workspace activation. The catalog and managed launch paths borrow them. The pager skips this launch. `extensionHostRuntime.test.zig` covers startup, disposal, vetoes, restart and live installation alongside the stop cases in `extensionService.test.ts`. |
+
+These service methods have no CSS. The native runtime can detach before
+the service collection is destroyed. Previously the restart action could
+still look up an interface whose stop event had been released. Detach and
+failed attachment now remove that instance before disposing the event.
+A replacement binding remains intact.
 
 ## Mounted test classification
 

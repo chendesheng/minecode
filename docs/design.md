@@ -816,7 +816,10 @@ through the untitled service and shared text-model resolver, with initial
 contents and language IDs retained for the document lifetime. The editor
 service opens the already-created resource, so extension reports such as Go's
 configured tools report no longer require a fake disk file. Untitled inputs keep their writable model reference and report dirty changes.
-A comparison can mount two independent untitled inputs. Save As, associated
+For editor associations, an unnamed untitled model supplies its language’s
+first registered extension even before an editor is visible. Only filename
+matching uses that extension. The editor’s support check receives the original
+URI. A comparison can mount two independent untitled inputs. Save As, associated
 file locations and changing the encoding of an untitled model remain gaps.
 
 The registered configuration defaults include the upstream editor model
