@@ -1,0 +1,72 @@
+// Port of src/vs/workbench/services/editor/test/browser/editorGroupsService.test.ts.
+// Use mounted editor panes so moves exercise the production transfer path.
+const std = @import("std");
+const fixture = @import("../../../../test/browser/workbenchTestServices.zig");
+const Move = @import("../../../../common/editor.zig").IEditorWillMoveEvent;
+
+pub fn Tests(comptime Window: type, comptime factory: anytype) type {
+    const TestWindow = fixture.TestWindow(Window, factory);
+    return struct {
+        test "moveEditor with context (across groups) and copyEditor" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const a = try fixture.seedFile(allocator, io, &tmp, "a.txt", "alpha");
+            defer allocator.free(a);
+            const b = try fixture.seedFile(allocator, io, &tmp, "b.txt", "beta");
+            defer allocator.free(b);
+            const c = try fixture.seedFile(allocator, io, &tmp, "c.txt", "gamma");
+            defer allocator.free(c);
+            const window = try TestWindow.init(allocator, io, &.{ a, b, c }, 120, 30);
+            defer window.deinit();
+            const workbench = window.workbench;
+            const left = workbench.activePane().?;
+            const right = try workbench.part.addGroup(left, .RIGHT);
+            const transfer = workbench.group_actions.transfer;
+            const first = left.tabs.items[0];
+            const second = left.tabs.items[1];
+            const third = left.tabs.items[2];
+
+            const Observer = struct {
+                source: @TypeOf(left),
+                target: @TypeOf(right),
+                count: usize = 0,
+                before_open: bool = true,
+                last: ?Move = null,
+
+                fn record(event: Move, self: *@This()) !void {
+                    self.count += 1;
+                    self.last = event;
+                    self.before_open = self.before_open and event.group_id == self.source.group.id and
+                        event.target == self.target.group.id and self.source.tabForInput(event.editor) != null and
+                        self.target.tabForInput(event.editor) == null;
+                }
+            };
+            var from_left = Observer{ .source = left, .target = right };
+            var from_right = Observer{ .source = right, .target = left };
+            const left_listener = try left.on_will_move_editor.listenDisposable(&from_left, Observer.record);
+            defer left_listener.dispose();
+            const right_listener = try right.on_will_move_editor.listenDisposable(&from_right, Observer.record);
+            defer right_listener.dispose();
+
+            _ = try right.copyEditor(third, .{ .index = 0 }, transfer.copy);
+            _ = try left.moveEditor(left, first, .{ .index = 1 }, transfer.move);
+            try std.testing.expectEqual(0, from_left.count);
+            try std.testing.expectEqual(0, from_right.count);
+
+            _ = try left.moveEditor(right, first, .{}, transfer.move);
+            try std.testing.expectEqual(1, from_left.count);
+            try std.testing.expectEqual(first.input, from_left.last.?.editor);
+            try std.testing.expectEqual(0, from_right.count);
+            _ = try left.moveEditor(right, second, .{}, transfer.move);
+            try std.testing.expectEqual(2, from_left.count);
+            try std.testing.expectEqual(0, from_right.count);
+            _ = try right.moveEditor(left, second, .{}, transfer.move);
+            try std.testing.expectEqual(2, from_left.count);
+            try std.testing.expectEqual(1, from_right.count);
+            try std.testing.expectEqual(second.input, from_right.last.?.editor);
+            try std.testing.expect(from_left.before_open and from_right.before_open);
+        }
+    };
+}
