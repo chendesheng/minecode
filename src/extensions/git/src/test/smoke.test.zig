@@ -3036,7 +3036,31 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try std.testing.expectEqual(2, probe.added);
             try std.testing.expectEqual(0, probe.removed);
             try std.testing.expectEqual(2, wb.scm.changes.?.items.count());
+
+            // The quick pick remains open while the extension releases the
+            // selected registration. Its copied text must remain readable.
+            const views = wb.scm.view_service_api.?;
+            const choices = try views.repositories(scratch.allocator());
+            try std.testing.expectEqual(2, choices.len);
+            const removed_id = try scratch.allocator().dupe(u8, choices[0].id);
+            const removed_name = try scratch.allocator().dupe(u8, choices[0].provider.name);
+            try wb.commands.execute("scm.setActiveProvider");
+            const picker = wb.quick_access.inputService().pickerRef();
+            try std.testing.expect(picker.isVisible());
+            try std.testing.expectEqualStrings("auto", picker.selectedItem().?.id);
+            for (picker.items.items, 0..) |item, index| {
+                if (item == .item and std.mem.eql(u8, item.item.id, removed_id)) {
+                    picker.setActiveIndex(index);
+                    break;
+                }
+            } else return error.TestExpectedProviderPick;
+            try std.testing.expect(picker.selectedItem().?.id.ptr != choices[0].id.ptr);
             _ = try actor.invoke("$unregisterSourceControl", &.{.{ .json = .{ .integer = 1 } }}, scratch.allocator());
+            try std.testing.expect(wb.scm.service_api.?.getRepository(removed_id) == null);
+            try std.testing.expectEqualStrings(removed_name, picker.selectedItem().?.label);
+            try std.testing.expectEqualStrings(removed_id, picker.selectedItem().?.id);
+            picker.accept();
+            if (views.activeRepository()) |active| try std.testing.expect(!active.pinned);
             try std.testing.expectEqual(1, probe.removed);
             try std.testing.expectEqual(1, wb.scm.changes.?.items.count());
         }
