@@ -9,6 +9,25 @@ const RegExp = re.RegExp;
 const RegExpOptions = re.Options;
 const escapeRegExp = re.escapeRegExp;
 
+/// JavaScript String.prototype.trim at the UTF-8 boundary. The editor
+/// indentation helpers below deliberately recognize just spaces and tabs.
+pub fn trimJsWhitespace(value: []const u8) []const u8 {
+    const view = std.unicode.Utf8View.init(value) catch return value;
+    var iterator = view.iterator();
+    var start: ?usize = null;
+    var end: usize = 0;
+    while (iterator.nextCodepointSlice()) |bytes| {
+        const cp = std.unicode.utf8Decode(bytes) catch return value;
+        switch (cp) {
+            0x09...0x0d, 0x20, 0xa0, 0x1680, 0x2000...0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff => continue,
+            else => {},
+        }
+        if (start == null) start = iterator.i - bytes.len;
+        end = iterator.i;
+    }
+    return value[start orelse end .. end];
+}
+
 pub fn firstNonWhitespaceIndex(str: []const u8) ?usize {
     for (str, 0..) |c, i| {
         if (c != ' ' and c != '\t') {

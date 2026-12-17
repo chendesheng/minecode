@@ -1,6 +1,8 @@
 // Terminal input for the Open Results in Editor path in
 // `src/vs/workbench/contrib/searchEditor/browser/searchEditorInput.ts`.
 // Owns a query pane and its generated, in-memory results model.
+// Labels follow the pin's UTF-16 slice. A lone high surrogate at the cut
+// becomes U+FFFD at the UTF-8 display boundary.
 
 const std = @import("std");
 const editor_input = @import("../../../common/editor/editorInput.zig");
@@ -140,10 +142,20 @@ pub const SearchEditorInput = struct {
     }
 
     fn createName(allocator: std.mem.Allocator, query: []const u8) ![]const u8 {
-        return if (query.len == 0)
-            allocator.dupe(u8, "Search")
-        else
-            std.fmt.allocPrint(allocator, "Search: {s}", .{query});
+        const utf16 = @import("../../../../base/common/utf16Position.zig");
+        const label = @import("../../../../base/common/strings.zig").trimJsWhitespace(query);
+        if (label.len == 0) return allocator.dupe(u8, "Search");
+        const max_length = 12;
+        if (utf16.utf16OffsetForColumn(label, label.len + 1) - 1 < max_length)
+            return std.fmt.allocPrint(allocator, "Search: {s}", .{label});
+
+        const limit = max_length - 3;
+        const column = utf16.columnForUtf16Offset(label, limit + 1);
+        if (utf16.utf16OffsetForColumn(label, column) - 1 > limit) {
+            const before_pair = utf16.columnForUtf16Offset(label, limit);
+            return std.fmt.allocPrint(allocator, "Search: {s}�...", .{label[0 .. before_pair - 1]});
+        }
+        return std.fmt.allocPrint(allocator, "Search: {s}...", .{label[0 .. column - 1]});
     }
 
     fn updateName(self: *SearchEditorInput) anyerror!void {

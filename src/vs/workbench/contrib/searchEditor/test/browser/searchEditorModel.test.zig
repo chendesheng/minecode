@@ -48,6 +48,17 @@ pub fn Tests(comptime Host: type, comptime createView: anytype) type {
             try wb.commands.execute("rerunSearchEditorSearch");
             _ = try wb.window_events.dispatchChecked(input.search_editor.pending_at.?);
             try std.testing.expectEqual(1, observer.count);
+            try std.testing.expectEqualStrings("1234567😀xyz", input.search_editor.configuration_model.config.query);
+            for ([_]struct { []const u8, []const u8 }{
+                .{ "\u{feff}abc\u{3000}", "Search: abc" },
+                .{ "12345678901", "Search: 12345678901" },
+                .{ "123456789012", "Search: 123456789..." },
+                .{ "12345678😀xy", "Search: 12345678�..." },
+                .{ "  \t", "Search" },
+            }) |case| {
+                try input.search_editor.configuration_model.updateConfig(.{ .query = case[0] });
+                try std.testing.expectEqualStrings(case[1], input.base.getName());
+            }
         }
     };
 }
