@@ -222,6 +222,29 @@ pub fn Tests(comptime terminal: type, comptime createView: anytype) type {
             try std.testing.expect(terminal.cursorCell(workbench) != null);
         }
 
+        test "F4 cancellation restores Activity Bar focus after overlay blur" {
+            const allocator = std.testing.allocator;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+            defer allocator.free(root);
+            const window = try TestWindow.init(allocator, std.testing.io, &.{}, 120, 30);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.initSidebar(root);
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try terminal.renderFrame(wb, &out.writer);
+            wb.layout_api.focusPart(.activitybar);
+            try std.testing.expect(wb.layout_api.hasFocus(.activitybar));
+            try wb.commands.execute("minecode.action.focusHints");
+            try std.testing.expect(wb.focus_hints.?.isActive());
+            var escape = ui.KeyEvent{ .key = .escape };
+            try std.testing.expect(ui.event.dispatchEventInFocusScope(wb.ui_window.document(), &escape, null));
+            try std.testing.expect(!wb.focus_hints.?.isActive());
+            try std.testing.expect(wb.layout_api.hasFocus(.activitybar));
+        }
+
         test "Workbench: gw word hints select an editor word" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
