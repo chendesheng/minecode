@@ -2253,6 +2253,35 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             const rendered = try frameText(allocator, wb.ui_window.grid());
             defer allocator.free(rendered);
             try std.testing.expect(std.mem.indexOf(u8, rendered, "a.txt") != null);
+            // Exercise the real mounted template. A single physical press
+            // must reach the modified editor once, then the disclosure
+            // button must toggle exactly once on each click.
+            const first_binding = multi.widget.impl.bindingFor(first_item).?;
+            const body = first_binding.template.body.element.?.boundingRect();
+            const inner = first_binding.editor.?;
+            {
+                const Probe = struct {
+                    presses: usize = 0,
+                    fn observe(e: @import("../../../../vs/editor/browser/editorBrowser.zig").EditorMouseEvent, self: *@This()) !void {
+                        if (e.event.kind == .down and e.event.is_trusted and e.event.current_target != null) self.presses += 1;
+                    }
+                };
+                var probe = Probe{};
+                var listener = try inner.modified_editor.on_did_mouse_event.listenDisposable(&probe, Probe.observe);
+                defer listener.dispose();
+                const x = body.x.snap() + inner.paneWidths().modifiedLeft() + inner.modified_editor.gutterWidth();
+                const y = body.y.snap();
+                try dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = x, .y = y });
+                try dispatchWindowPointer(wb, .{ .kind = .up, .button = .left, .x = x, .y = y });
+                try std.testing.expectEqual(@as(usize, 1), probe.presses);
+            }
+            for ([_]bool{ true, false }) |collapsed| {
+                try renderFrame(wb, &output.writer);
+                const disclosure = multi.widget.impl.bindingFor(first_item).?.template.collapse_button.boundingRect();
+                try dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = disclosure.x.snap(), .y = disclosure.y.snap() });
+                try dispatchWindowPointer(wb, .{ .kind = .up, .button = .left, .x = disclosure.x.snap(), .y = disclosure.y.snap() });
+                try std.testing.expectEqual(collapsed, first_item.collapsed());
+            }
             try std.testing.expectEqual(@as(usize, 1), wb.tabCount());
             try std.testing.expect(try graph.handleMouse(&event, rect));
             try std.testing.expectEqual(tab, wb.activeTab().?);
