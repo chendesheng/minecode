@@ -154,23 +154,28 @@ pub const FilterOptions = struct {
         }
         for (files_exclude_roots) |root| {
             const entries = if (root.value) |value| try buildFilesExcludeEntries(a, value) else &.{};
+            const path = try a.dupe(u8, root.root);
+            try compiled_roots.ensureUnusedCapacity(a, 1);
             const parsed = try glob.ParsedExcludeExpression.init(allocator, entries, .{});
-            try compiled_roots.append(a, .{ .root = try a.dupe(u8, root.root), .parsed = parsed });
+            compiled_roots.appendAssumeCapacity(.{ .root = path, .parsed = parsed });
         }
 
+        // The final text copy can grow the arena. Transfer its state only
+        // after every allocation, including the compiled exclusion roots.
+        const owned_text = try a.dupe(u8, text);
         return .{
             .arena = arena,
             .allocator = allocator,
             .show_warnings = show_warnings,
             .show_errors = show_errors,
             .show_infos = show_infos,
-            .text_filter = .{ .text = try a.dupe(u8, text), .negate = negate },
-            .include_source_filters = try include_sources.toOwnedSlice(a),
-            .exclude_source_filters = try exclude_sources.toOwnedSlice(a),
-            .include_patterns = try include_patterns.toOwnedSlice(a),
-            .exclude_patterns = try exclude_patterns.toOwnedSlice(a),
+            .text_filter = .{ .text = owned_text, .negate = negate },
+            .include_source_filters = include_sources.items,
+            .exclude_source_filters = exclude_sources.items,
+            .include_patterns = include_patterns.items,
+            .exclude_patterns = exclude_patterns.items,
             .files_exclude = files_exclude,
-            .files_exclude_roots = try compiled_roots.toOwnedSlice(a),
+            .files_exclude_roots = compiled_roots.items,
             .sibling_query = sibling_query,
         };
     }
