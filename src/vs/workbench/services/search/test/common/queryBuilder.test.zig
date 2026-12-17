@@ -65,6 +65,9 @@ test "QueryBuilder: configuration excludes and useIgnoreFiles" {
     try std.testing.expect(query.exclude_entries.len >= 2);
     try std.testing.expect(query.use_ignore_files);
 
+    const file_settings = query_builder.QueryBuilder.fileSearchSettings(f.configuration.interface());
+    try std.testing.expectEqualDeep(query.settings, file_settings);
+
     var excluded = false;
     for (query.exclude_entries) |entry| {
         if (std.mem.eql(u8, entry.pattern, "**/node_modules")) excluded = true;

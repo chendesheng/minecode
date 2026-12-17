@@ -138,8 +138,6 @@ const ViewDescriptorService = view_descriptor_service_mod.ViewDescriptorService;
 const range_highlight_mod = @import("../browser/codeeditor.zig");
 
 const search_view_mod = @import("../contrib/search/browser/searchViewTerminal.zig");
-const glob = @import("../../base/common/glob.zig");
-const search_types = @import("../services/search/common/search.zig");
 const group_mod = @import("../common/editor/editorGroupModel.zig");
 const editor_service_mod = @import("../services/editor/browser/editorService.zig");
 const editor_pane_registry = @import("../browser/parts/editor/editorPaneRegistry.zig");
@@ -1854,8 +1852,6 @@ pub const TerminalWorkbench = struct {
                 .cancel_popups = quickCancelPopups,
                 .active_container = quickActiveContainer,
                 .return_focus = quickReturnFocus,
-                .get_excludes = quickGetExcludes,
-                .get_file_search_settings = quickGetFileSearchSettings,
                 .file_icon_theme = currentFileIconTheme,
             },
         );
@@ -4144,32 +4140,9 @@ fn accessibilityVisibilityChanged(context: *anyopaque) void {
     self.updatePartFocus() catch {};
 }
 
-fn quickGetExcludes(context: *anyopaque, allocator: Allocator) anyerror![]glob.ExcludeEntry {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.ensureConfiguration() catch {};
-    const configuration = self.configuration orelse return allocator.alloc(glob.ExcludeEntry, 0);
-    return search_types.getExcludes(
-        allocator,
-        configuration.getValue("files.exclude", .{}),
-        configuration.getValue("search.exclude", .{}),
-    );
-}
-
 fn currentFileIconTheme(context: *anyopaque) file_icon.FileIconThemeData {
     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
     return host.getFileIconTheme();
-}
-
-fn quickGetFileSearchSettings(context: *anyopaque) search_types.FileSearchSettings {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.ensureConfiguration() catch {};
-    const configuration = self.configuration orelse return .{};
-    return .{
-        .use_ignore_files = configuration.getBool("search.useIgnoreFiles", true),
-        .use_parent_ignore_files = configuration.getBool("search.useParentIgnoreFiles", true),
-        .use_global_ignore_files = configuration.getBool("search.useGlobalIgnoreFiles", true),
-        .follow_symlinks = configuration.getBool("search.followSymlinks", true),
-    };
 }
 
 fn quickReportError(context: *anyopaque, message: []const u8) void {

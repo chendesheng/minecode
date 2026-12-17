@@ -160,9 +160,6 @@ pub const Host = struct {
     active_container: ?*const fn (*anyopaque) ?*ui.Node = null,
     return_focus: ?*const fn (*anyopaque) void = null,
     cancel_popups: *const fn (context: *anyopaque) void,
-    /// `files.exclude` + `search.exclude`, owned by the caller.
-    get_excludes: ?*const fn (context: *anyopaque, allocator: Allocator) anyerror![]glob.ExcludeEntry = null,
-    get_file_search_settings: ?*const fn (context: *anyopaque) search_common.FileSearchSettings = null,
     /// The workbench file-icon theme for file rows (labels, associations and
     /// colors), matching editor tabs and the Explorer.
     file_icon_theme: ?*const fn (context: *anyopaque) file_icon_mod.FileIconThemeData = null,
@@ -735,16 +732,14 @@ pub const QuickAccessService = struct {
             };
         }
 
-        var excludes: []glob.ExcludeEntry = &.{};
-        if (self.host.get_excludes) |get_excludes| {
-            excludes = get_excludes(self.host.context, self.allocator) catch &.{};
-        }
-        defer search_common.freeExcludes(self.allocator, excludes);
-
-        const settings = if (self.host.get_file_search_settings) |get_settings|
-            get_settings(self.host.context)
+        const QueryBuilder = @import("../../../services/search/common/queryBuilder.zig").QueryBuilder;
+        const config = self.host.configuration;
+        const excludes: []glob.ExcludeEntry = if (config) |service|
+            QueryBuilder.getExcludesForFolder(self.allocator, service.*) catch &.{}
         else
-            search_common.FileSearchSettings{};
+            &.{};
+        defer search_common.freeExcludes(self.allocator, excludes);
+        const settings = if (config) |service| QueryBuilder.fileSearchSettings(service.*) else search_common.FileSearchSettings{};
 
         self.file_search.beginSession(folders.items, excludes, settings) catch |err| {
             self.host.report_error(self.host.context, @errorName(err));

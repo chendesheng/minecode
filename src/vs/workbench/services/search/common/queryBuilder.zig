@@ -1,4 +1,4 @@
-// Port of the text-search subset of
+// Port of the text-search and file-query settings subset of
 // `src/vs/workbench/services/search/common/queryBuilder.ts`.
 //
 // The terminal query builder keeps the upstream decisions that affect the
@@ -27,6 +27,7 @@ const PreviewOptions = search.PreviewOptions;
 const DEFAULT_MAX_SEARCH_RESULTS = search.DEFAULT_MAX_SEARCH_RESULTS;
 const glob = @import("../../../../base/common/glob.zig");
 const configuration_service = @import("../../configuration/browser/configurationService.zig");
+const IConfigurationService = @import("../../../../platform/configuration/common/configuration.zig").IConfigurationService;
 const ConfigurationService = configuration_service.ConfigurationService;
 const workspace_context = @import("../../workspaces/common/workspaceContextService.zig");
 const WorkspaceContextService = workspace_context.WorkspaceContextService;
@@ -63,6 +64,21 @@ pub const QueryBuilder = struct {
         };
     }
 
+    /// The file worker takes a snapshot at session start and owns its copy.
+    /// As for text search, use one set of options for all roots.
+    pub fn fileSearchSettings(config: IConfigurationService) search.FileSearchSettings {
+        return .{
+            .use_ignore_files = config.getBool("search.useIgnoreFiles", true),
+            .use_parent_ignore_files = config.getBool("search.useParentIgnoreFiles", true),
+            .use_global_ignore_files = config.getBool("search.useGlobalIgnoreFiles", true),
+            .follow_symlinks = config.getBool("search.followSymlinks", true),
+        };
+    }
+
+    pub fn getExcludesForFolder(allocator: Allocator, config: IConfigurationService) ![]glob.ExcludeEntry {
+        return search.getExcludes(allocator, config.getValue("files.exclude"), config.getValue("search.exclude"));
+    }
+
     /// Port of `QueryBuilder.text`.
     pub fn text(
         self: *const QueryBuilder,
@@ -80,14 +96,9 @@ pub const QueryBuilder = struct {
         }
 
         const use_excludes = options.use_excludes_and_ignore_files;
-        var excludes: []glob.ExcludeEntry = &.{};
-        if (use_excludes) {
-            excludes = try search.getExcludes(
-                allocator,
-                self.configuration.getValue("files.exclude", .{}),
-                self.configuration.getValue("search.exclude", .{}),
-            );
-        }
+        const config = self.configuration.interface();
+        const settings = fileSearchSettings(config);
+        const excludes: []glob.ExcludeEntry = if (use_excludes) try getExcludesForFolder(allocator, config) else &.{};
         defer search.freeExcludes(allocator, excludes);
 
         var query = try TextQuery.initWithOptions(
@@ -103,10 +114,10 @@ pub const QueryBuilder = struct {
                     .chars_per_line = if (content.is_regex) 10000 else 1000,
                 },
                 .max_results = options.max_results orelse self.maxResults(),
-                .use_ignore_files = use_excludes and self.configuration.getBool("search.useIgnoreFiles", true),
-                .use_parent_ignore_files = self.configuration.getBool("search.useParentIgnoreFiles", true),
-                .use_global_ignore_files = self.configuration.getBool("search.useGlobalIgnoreFiles", true),
-                .follow_symlinks = self.configuration.getBool("search.followSymlinks", true),
+                .use_ignore_files = use_excludes and settings.use_ignore_files,
+                .use_parent_ignore_files = settings.use_parent_ignore_files,
+                .use_global_ignore_files = settings.use_global_ignore_files,
+                .follow_symlinks = settings.follow_symlinks,
                 .surrounding_context = options.surrounding_context,
                 .max_file_size = options.max_file_size,
                 .exclude_entries = excludes,
