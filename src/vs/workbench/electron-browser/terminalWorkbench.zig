@@ -2830,14 +2830,6 @@ pub const TerminalWorkbench = struct {
         }
     }
 
-    fn refreshOpenViews(self: *TerminalWorkbench) void {
-        for (self.part.group_views.items) |pane| {
-            for (pane.tabs.items) |tab| {
-                if (!tab.isDiff()) tab.view.invalidate();
-            }
-        }
-    }
-
     pub fn ensureGlobalService(self: *TerminalWorkbench) !*keybinding_service.KeybindingService {
         return self.window_keybindings.get();
     }
@@ -3242,11 +3234,6 @@ fn themeApplyToParts(context: *anyopaque, palette: ?*const theme_colors_mod.Them
     self.applyThemeToParts(palette);
 }
 
-fn themeRefreshOpenViews(context: *anyopaque) void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.refreshOpenViews();
-}
-
 fn themeOnFileIconThemeChanged(context: *anyopaque) anyerror!void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     self.part.handleChangedPartOptions();
@@ -3272,7 +3259,6 @@ fn themeLifecycleHost(workbench: *TerminalWorkbench) theme_controller_mod.Host {
         .ensure_configuration = themeEnsureConfiguration,
         .refresh_icon_entries = themeRefreshIconEntries,
         .apply_theme_to_parts = themeApplyToParts,
-        .refresh_open_views = themeRefreshOpenViews,
         .on_file_icon_theme_changed = themeOnFileIconThemeChanged,
         .request_frame = themeRequestFrame,
     };

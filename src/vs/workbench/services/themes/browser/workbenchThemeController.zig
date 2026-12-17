@@ -53,7 +53,6 @@ pub const Host = struct {
     ensure_configuration: *const fn (*anyopaque) void,
     refresh_icon_entries: *const fn (*anyopaque) void,
     apply_theme_to_parts: *const fn (*anyopaque, ?*const ThemeColors) void,
-    refresh_open_views: *const fn (*anyopaque) void,
     on_file_icon_theme_changed: *const fn (*anyopaque) anyerror!void,
     request_frame: *const fn (*anyopaque) void,
 };
@@ -173,7 +172,6 @@ pub const Controller = struct {
         self.theme_palette = palette;
         self.host.apply_theme_to_parts(self.host.context, palette);
         if (previous) |old| self.host.allocator.destroy(old);
-        self.host.refresh_open_views(self.host.context);
         self.host.request_frame(self.host.context);
     }
 
