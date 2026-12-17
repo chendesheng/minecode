@@ -1647,10 +1647,12 @@ pub const ContextKeyService = struct {
         const initial = try retainString(storage, default_value orelse .undefined_value);
         const name = self.values.getKey(key) orelse blk: {
             const owned = try storage.dupe(u8, key);
-            try self.values.ensureUnusedCapacity(1);
-            self.values.putAssumeCapacityNoClobber(owned, try retainString(self.allocator, initial));
+            try self.values.putNoClobber(owned, .undefined_value);
             break :blk owned;
         };
+        // ContextKey's constructor resets through the service. A live menu
+        // can already depend on a key the feature is binding for the first time.
+        try self.setValue(name, initial);
         handle.* = .{
             .service = self,
             .key = name,

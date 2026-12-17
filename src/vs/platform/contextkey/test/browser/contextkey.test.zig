@@ -135,3 +135,25 @@ test "ContextKeyService: only changed primitive, array and object values fire ev
         try std.testing.expectEqual(expected, counter.count);
     }
 }
+
+test "ContextKeyService: binding publishes its default once through the service" {
+    var service = contextkey.ContextKeyService.init(std.testing.allocator);
+    defer service.deinit();
+    const Observer = struct {
+        count: usize = 0,
+        fn change(event: contextkey.ContextKeyChangeEvent, self: *@This()) !void {
+            if (event.affectsSome(&.{"show"})) self.count += 1;
+        }
+    };
+    var observer = Observer{};
+    const listener = try service.onDidChangeContext.listenDisposable(&observer, Observer.change);
+    defer listener.dispose();
+
+    const visible = try service.createKey("show", .{ .boolean = true });
+    try std.testing.expectEqual(1, observer.count);
+    visible.set(.{ .boolean = true });
+    try std.testing.expectEqual(1, observer.count);
+    _ = try service.createKey("show", .{ .boolean = false });
+    try std.testing.expect(!visible.get().boolean);
+    try std.testing.expectEqual(2, observer.count);
+}
