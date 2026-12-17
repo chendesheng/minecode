@@ -387,6 +387,10 @@ pub const ConfigurationService = struct {
     }
 
     fn loadConfiguration(self: *ConfigurationService, target: configuration.ConfigurationTarget) !void {
+        // An explicit reload supersedes an earlier all-scope read, including
+        // a completed read still queued for delivery. Leave the debounce
+        // timer armed for file events that have not started a read yet.
+        if (self.settings_watcher) |watcher| watcher.cancelReload();
         var sources = try self.readSources(self.allocator, self.io);
         defer sources.deinit();
         try self.applySourcesForTarget(&sources, target);
@@ -880,6 +884,8 @@ pub const ConfigurationService = struct {
     fn writeSettingsInternal(self: *ConfigurationService, path: []const u8, is_workspace_file: bool, key: []const u8, value: ?Value, language: ?[]const u8, null_is_value: bool) !void {
         if (self.window) |window| if (@import("ui").WorkerIo.inFiber(window.io)) {
             try dispatch.workerCall(window.io, writeSettingsFileInternal, .{ self.allocator, self.io, path, is_workspace_file, key, value, language, null_is_value });
+            // Match loadConfiguration before yielding to the worker read.
+            if (self.settings_watcher) |watcher| watcher.cancelReload();
             var sources = try dispatch.workerCall(window.io, readSources, .{ self, self.allocator, self.io });
             defer sources.deinit();
             try self.applySources(&sources);
