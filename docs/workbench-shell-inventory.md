@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `32a94be9b`.
+This snapshot covers the 2026-12-17 working tree based on `d9d612762`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -128,6 +128,7 @@ entry and the generic workbench test fixture.
 | Layout and tabs | Layout owns grid placement, Zen Mode and centered layout. The rail, panel and sidebar observe their settings independently. EditorPart listens to the configuration binding and applies disposable overrides. Groups own the resulting title height. | Zen Mode transitions, ordered disposal, startup settings and modal group layout |
 | Terminal panel | PanelPart provides inner bounds. TerminalTabbedView sizes the PTYs before paint, including after a split or join. | Mounted split sash, hidden-panel capture and glyph frame insets |
 | Sidebar view factories | Registered descriptors build the movable pane adapters. ViewDescriptorService saves models with registered sidebar storage IDs. | Moving a view, restoring saved placement and switching workspaces |
+| Problems filter toolbar | FilterWidget binds the scoped dropdown. MarkersView owns the five filter options and their aggregate checked state. | Keyboard and mouse selection, filter state and focus return |
 | Editor and terminal caret | The focused editor root publishes its primary ViewCursor. TerminalRenderer supplies the active split or terminal editor caret. UI box paint applies offsets and clipping. | UI clip and blur, terminal cursor position and hide, split editor placement |
 | Git activation dependencies | `extensions/git/src/main.zig` owns the model, commands and filesystem provider. Model tracks SCMViewService selection while enabled. Desktop supplies native options. | Git activation, SCM and Git pager scenarios |
 | Dialog and global keys | The window identifies modal layers. Dialog capture precedes focused controls and the window keybinding listener. WindowKeybindings keeps the subscription when the user file changes and rebuilds its resolver on demand. | Modal interception, bubbling and shortcut tests |

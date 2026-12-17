@@ -656,6 +656,11 @@ another edit, the tree or table shows the matches. When filtering hides
 diagnostics, a wide panel shows the matching count. Enter returns to the
 list with the query intact. Escape clears the query and returns to the list.
 
+Press Tab in the query to focus **More Filters**. Enter or Space opens
+the menu. Use the arrows to choose a severity, limit results to the
+active file or change whether excluded files appear. Enter toggles
+the selected option. Shift+Tab returns from the button to the query.
+
 `Ctrl-Z` stops the process for shell job control: the workbench restores the
 terminal modes, the invoking shell's prompt returns, and `fg` resumes the
 window with a full repaint. A focused integrated terminal keeps `Ctrl-Z` for

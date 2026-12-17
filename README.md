@@ -107,7 +107,8 @@ lists active tasks when selected.
 
 Open **Problems** with `Ctrl-Shift-M` and press `Ctrl-F` to filter diagnostics.
 Use the arrow keys to edit the query or recall its history. A count badge
-shows how many diagnostics match when the panel has room.
+shows how many diagnostics match when the panel has room. Press Tab and
+then Enter for **More Filters** to change which diagnostics appear.
 
 Hover over an unknown key in your user or workspace settings to see the
 diagnostic. These hints leave the status bar warning count unchanged.

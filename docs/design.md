@@ -1631,8 +1631,10 @@ filter commands use `view.workbench.panel.markers.view.visible` so an
 empty result does not disable them. The badge is hidden below
 50 columns, when it would crowd the input or when all diagnostics match.
 The terminal keeps Enter to return to the list and Escape to clear and
-return. The inline filter toolbar and browser accessibility announcements
-remain open.
+return. Tab moves from the query to More Filters. The toolbar subscribes
+to the view-scoped menu and opens the grouped actions through the context
+menu service. The checked state follows severity, active-file and exclusion
+options. Screen reader announcements remain open.
 
 The window hit-tests native mouse input. Each mounted editor container
 adapts coordinates for embedded surfaces such as Multi Diff. Events

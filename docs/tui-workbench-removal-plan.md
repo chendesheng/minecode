@@ -643,8 +643,10 @@ on allocations and input latency at the next release checkpoint.
   InputBoxes update on input, option, selection and focus changes.
   The form no longer hashes its state on presentation. Search result
   rows and status text still have a separate paint hook.
-- [ ] Finish checking label changes against their upstream events and
-  port the inline filter toolbar and its keyboard navigation.
+- [x] Mount the inline filter toolbar and its keyboard navigation.
+  The Problems view scopes the menu and updates the checked state.
+  Tab and Shift+Tab move between the query and More Filters.
+- [ ] Finish checking label changes against their upstream events.
 - [x] Move sidebar and panel placeholder updates out of paint.
   `PaneCompositePart.layoutComposite` receives placement and colors
   on layout and theme changes. The active body updates visibility when
@@ -2247,3 +2249,16 @@ the same startup and event paths as integration tests. The final review must
 find no replacement application monolith, feature-aware UI runtime, central
 event router or workbench frame traversal. Close every migration ledger row
 with its upstream comparison and verification evidence.
+
+### Focused carets and Problems toolbar on 2026-12-17
+
+On macOS arm64 with Zig 0.17.1, the Debug fast-dev batch through
+`cfd6a1211` passed 2,247 editor tests and skipped ten. Four TUI cases
+assumed the old fallback or read a previously painted frame. They now
+check immediate focus and the next frame separately. Through `32a94be9b`
+the combined TUI, workbench and architecture run passed 5,200 tests
+and skipped 104. The one failure was in the new toolbar test. It
+pressed Enter without selecting a menu row. At `d9d612762` the corrected
+test used Home before Enter and also activated the button by mouse.
+The focused Debug run passed both tests. These batches did not repeat
+the installed application or benchmark runs.

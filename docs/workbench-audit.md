@@ -298,8 +298,11 @@ URI from `EditorResourceAccessor`. Paint does not rebuild the table.
 `MarkersFilters` owns the five toggle keys. `MarkersViewModel` publishes
 mode changes before updating the mode key, so the old projection can save
 selection before the new one mounts. The panel binds the initial tree
-default before the first reveal. The terminal substitutes an Escape hint
-for the inline toolbar and uses a 50-column small breakpoint.
+default before the first reveal. The terminal keeps the Escape hint
+beside the More Filters dropdown when space permits. The scoped
+`menu.view.filter` resolves a single navigation submenu. Its action
+items follow the two groups in `markers.contribution.ts`. The terminal
+uses one tab stop and activates the button on key-down or mouse-down.
 
 The editor query uses the `SearchWidget.onDidHeightChange` and
 `SearchEditor.reLayout` sequence for details. Its input and option changes
