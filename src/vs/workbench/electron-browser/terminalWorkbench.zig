@@ -109,7 +109,6 @@ const ServiceCollection = @import("../../platform/instantiation/common/serviceCo
 const InstantiationService = @import("../../platform/instantiation/common/instantiationService.zig").InstantiationService;
 const outline_pane_mod = @import("../contrib/outline/browser/outlinePane.zig");
 
-const quick_input_common = @import("../../platform/quickinput/common/quickInput.zig");
 const dialogs = @import("../../platform/dialogs/common/dialogs.zig");
 const markers_contribution = @import("../contrib/markers/browser/markers.contribution.zig");
 
@@ -136,7 +135,6 @@ const go_to_commands = @import("../../editor/contrib/gotoSymbol/browser/goToComm
 const goto_symbol_quick_access = @import("../contrib/codeEditor/browser/quickaccess/gotoSymbolQuickAccess.zig");
 const MarkdownPreviewManager = @import("../../../extensions/markdown-language-features/src/preview/previewManager.zig").MarkdownPreviewManager;
 const ImagePreviewEditorInput = @import("../contrib/mediaPreview/browser/imagePreviewEditorInput.zig").ImagePreviewEditorInput;
-const std_uri = @import("../../base/common/stdUri.zig");
 const MarkerService = @import("../../platform/markers/common/markerService.zig").MarkerService;
 const Position = @import("../../editor/common/core/position.zig").Position;
 const terminal_actions = @import("../contrib/terminal/browser/terminalActions.zig");
@@ -2192,14 +2190,6 @@ pub const TerminalWorkbench = struct {
         try self.terminal_controller.openEditorWithProfile(profile);
     }
 
-    fn activeGroup(self: *TerminalWorkbench) *editor_groups.EditorGroup {
-        return self.service.activeGroup();
-    }
-
-    fn paneForGroup(self: *TerminalWorkbench, group: *editor_groups.EditorGroup) ?*GroupPane {
-        return self.part.viewForGroup(group);
-    }
-
     pub fn activePane(self: *TerminalWorkbench) ?*GroupPane {
         return self.part.activeView();
     }
@@ -2240,19 +2230,6 @@ pub const TerminalWorkbench = struct {
         const config = self.configuration orelse return;
         try configuration_extension_point.registerCatalogDefaults(catalog, config.registry);
         try config.reload();
-    }
-
-    const ShowTabs = layout_service_mod.EditorTabsMode;
-
-    fn boolSetting(self: *TerminalWorkbench, key: []const u8, default: bool) bool {
-        const configuration = self.configuration orelse return default;
-        return configuration.getBool(key, default);
-    }
-
-    fn pathForUri(allocator: Allocator, uri: []const u8) []const u8 {
-        const parsed = std.Uri.parse(uri) catch return uri;
-        if (!std.mem.eql(u8, parsed.scheme, "file")) return uri;
-        return std_uri.fsPath(parsed, allocator) catch uri;
     }
 
     /// Borrows the app-owned extension inventory for the Extensions panel and
