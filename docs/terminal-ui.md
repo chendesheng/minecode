@@ -3186,7 +3186,11 @@ test-owned window and read its grid after `paintFrame()`.
    `viewLines`/`viewLine`, margin/lineNumbers/currentLineHighlight/selections/
    viewCursors; `TerminalView` orchestrator. The terminal editor view
    (`src/vs/editor/standalone/browser/terminalEditorView.zig`) already covers gutter, tokens, selection, cursor and
-   status; the split into upstream-shaped view parts is still open.
+   status. Registered parts now own margin, scrollbars, zones and widgets.
+   They borrow document roots during the coordinated flush. A ruler change
+   requests the shared scrollbar cells. Glyphs and margin overlays share
+   retained gutter rows. A failed DOM write schedules another flush.
+   The standalone status row remains a terminal fallback.
 5. Generic scrollable viewport (`overflow: auto` boxes) and CSS-style
    `:hover`; cursor blink/timers; row damage bands and the `DECSTBM` +
    `IL`/`DL` scroll shift; hardware-cursor caret. The editor scrollbar and

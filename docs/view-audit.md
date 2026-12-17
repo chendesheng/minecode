@@ -13,8 +13,8 @@ fix (or the documented terminal exception), and the tests that cover it.
 
 | Interaction | Owner and evidence | Remaining work |
 | --- | --- | --- |
-| Mounted editor | `terminalEditorView.zig:1858` captures widget presses and `terminalEditorView.zig:1872` handles bubbling on the view root. `src/tui/workbench.test.zig:912`, `:1365`, `:11934` and `:25538` cover repeat presentation, wheel focus, split caret placement and hover selection. | `editorPart.zig:1084` and `editorGroupView.zig:1262` still resolve local events for composite panes. |
-| Editor keydown | `terminalEditorView.zig:1905` relays the original event through ViewController. `src/tui/workbench.test.zig:8374` checks cancellation of keydown and Tab. | `editorPane.zig:826` applies the uncanceled input. `editorPart.zig:1060` handles sequential focus. The terminal has no separate browser text input event. |
+| Mounted editor | `terminalEditorView.zig:1867` captures widget presses and `terminalEditorView.zig:1881` handles bubbling on the view root. `src/tui/workbench.test.zig:912`, `:1365`, `:11934` and `:25538` cover repeat presentation, wheel focus, split caret placement and hover selection. | `editorPart.zig:1084` and `editorGroupView.zig:1262` still resolve local events for composite panes. |
+| Editor keydown | `terminalEditorView.zig:1914` relays the original event through ViewController. `src/tui/workbench.test.zig:8374` checks cancellation of keydown and Tab. | `editorPane.zig:826` applies the uncanceled input. `editorPart.zig:1060` handles sequential focus. The terminal has no separate browser text input event. |
 | Group order and focus | `editorGroupView.zig:394` observes container focus. `src/tui/workbench.test.zig:1862` verifies group index changes. | Group selection still uses the active workbench part. |
 | Pointer capture | `ui/src/runtime/window_queue.zig:242` delivers reports from DesktopMain and focus hints. `ui/tests/window_queue.zig` checks delivery through capture. | Single terminal pointer. The window cancels capture on blur and geometry changes. |
 | Focus hints | `src/tui/workbench.test.zig:25761` verifies removing and reassigning F4. `:25844` covers wheel and resize dismissal, cursor restoration and listener reuse. `hints.test.zig` checks both Multi Diff sides. | Synthetic clicks still require terminal coordinate conversion. |
@@ -61,7 +61,7 @@ evidence, tests and remaining gaps live in the sections below.
 | Scope | Status |
 |-------|--------|
 | Phase 0 foundations | C1, C2 (normal editors; synchronized diff panes opt out), C4, C6, C8, C9, C10, C11, C12 fixed. C3/C7 documented T. C5 placement upstream-shaped. |
-| R1–R10 | R1, R3–R7 and R9–R10 fixed or documented T. R2 still has a part scheduling gap, and R8 closed by the terminal definitions/references peek and symbol-navigation menu substitutions. |
+| R1–R10 | R1, R3–R7 and R9–R10 fixed or documented T. R2 tracks explicit widget invalidation and overlay grouping, and R8 closed by the terminal definitions/references peek and symbol-navigation menu substitutions. |
 | V1–V12 | V1, V2, V3, V4 (secondary), V5, V6, V8, V9, V10, V11, V12 fixed. V7 open (documented non-gap). |
 | T1–T7 | T1–T6 fixed. T7 documented host compositing (T). |
 | W1–W11 | W1–W5, W7–W10 fixed (terminal peek/list T for W4/W5). W2 fixed except the details-pane row cap (accepted panel-size limit). W6/W11 remaining issues are test-breadth debt, explicitly accepted. |
@@ -118,7 +118,7 @@ carry the exact gaps and evidence.
 
 | View | Local | Upstream | Verdict | Evidence / next action |
 |------|-------|----------|---------|------------------------|
-| View orchestrator | `vs/editor/browser/view.zig`, `view/viewPart.zig`, `viewLayer.zig`, `viewOverlays.zig`, `renderingContext.zig` | `editor/browser/view.ts`, `view/*.ts` | **P** | Ported `View`/`ViewPart`/content-overlay lifecycle, event fan-out, focus, render scheduling and the accumulated render path. Tests cover part registration, configuration/focus fan-out, line widths/offsets, render scheduling and the `ViewFocusChanged` event. The terminal frame driver substitutes for the browser animation frame only. The paint-boundary audit records the non-registered part and merged-stage gaps in R2 (Group 2a). |
+| View orchestrator | `vs/editor/browser/view.zig`, `view/viewPart.zig`, `viewLayer.zig`, `viewOverlays.zig`, `renderingContext.zig` | `editor/browser/view.ts`, `view/*.ts` | **P** | Ported `View`/`ViewPart`/content-overlay lifecycle, event fan-out, focus, render scheduling and the accumulated render path. Tests cover part registration, configuration/focus fan-out, line widths/offsets, render scheduling and the `ViewFocusChanged` event. The terminal frame driver substitutes for the browser animation frame only. R2 records shared terminal cells and the remaining overlay differences. |
 | View lines / whitespace / word wrap | `vs/editor/browser/viewParts/viewLines/` | `editor/browser/viewParts/viewLines/` | **P** | `ViewLines`/line renderer keep the upstream view-line data and wrapping/whitespace decisions; the cell grid replaces DOM line nodes and subpixel geometry. Control characters are only partly handled, and the faux-indent/overflow gaps are recorded in R3. Wrapped-line/whitespace behavior is covered by the view-line tests. |
 | Current line highlight | `vs/editor/browser/viewParts/currentLineHighlight/` | same | **P** | Both content and margin overlays are registered; `renderLineHighlight` (`line`/`gutter`/`all`/`none`), empty-selection, wrapped-line and focus-only rules are ported, and the theme resolves `editor.lineHighlightBackground`. Covered by overlay + View tests (`892f580`, `f04dff1`). The inactive-line and border theme ids are missing (R4, Group 2a). |
 | Indent guides | `vs/editor/browser/viewParts/indentGuides/` | same | **P** | Vertical bracket-pair guides, nesting levels, active scope and theme pools are ported through `guidesTextModelPart`; horizontal bracket-guide segments are not painted because a cell row cannot carry browser HTML overlays. The omission is documented in the file header. The `editor.guides.*` settings are hardcoded (R6, Group 2a); the ruler byte/cell bug is recorded in R10. |
@@ -158,10 +158,10 @@ rest of the surface is a valid terminal adaptation.
 
 | Surface | Local mechanism | Upstream mechanism | Verdict | Differences / evidence |
 |---------|----------------|--------------------|---------|------------------------|
-| View / part lifecycle | `View` owns lines, four registered parts and eight content overlays; `prepareRenderText` → `renderTextLines` → `prepareRender` → `renderParts` run in upstream order, while margin, scrollbar and widget parts are painted through `renderDocumentParts` | Every view part is registered and gets `onBeforeRender`/`prepareRender`/`render`/`onDidRender` (`view.ts:172-283,597-658`) | **T** | The terminal paint boundary keeps margin, scrollbar and widget containers as host structs and flattens the content-overlay containers (R2/C7). Coordinated rendering, pending-part collection, `ViewCursors` registration and the viewport hint are upstream-shaped. |
+| View / part lifecycle | `View` drives lines and nine registered parts through the four coordinated stages. The terminal binds retained roots only during the synchronous flush. | `view.ts:172-283,597-658` collects dirty parts again after rendering text. | **P** | Scrollbar and margin also check child requests before preparation. A failed render propagates through ViewPart and requests a retry. See R2 for the remaining widget and overlay work. |
 | View lines | One retained `.view-line` `ui` node per line with styled text nodes (`viewLine.zig:410-681`; `viewLines.zig:627-653`) | One absolutely positioned `<span>` per rendered part plus innerHTML (`viewLineRenderer.ts:1064-1080`; `viewLines.css:76-81`) | **T** | Fixed cells replace spans and DOM measurement; there is no `dir` attribute, per-part width or `mtkfullwidth` span. The token/decoration/whitespace/wrapping decisions stay upstream-shaped; the line-renderer gaps are P (R3). |
 | Line renderer | Flat `RenderedLine` parts with tab expansion, inline-decoration normalization and whitespace splitting (`viewLineRenderer.zig:305-412,418-461`) | HTML builder, `CharacterMapping` and a six-stage normalization pipeline (`viewLineRenderer.ts:382-548`) | **P** | `fauxIndentLength` is ignored, control characters are partial, `stopRenderingLineAfter` is forced off and RTL flags are inert; see R3. |
-| View overlays | Each overlay registers directly on `View`; there is no content/margin overlay container (`terminalViewHost.zig:301-310`) | `ContentViewOverlays` and `MarginViewOverlays` own overlay DOM and the `.focused` class (`view.ts:218,227`; `viewOverlays.ts:111-268`) | **P** | `viewOverlays.zig` is not on the production path, so the container/focus lifecycle and overlay-line grouping are absent. |
+| View overlays | Five content and four margin overlays share the child lifecycle in `viewOverlays.zig`. The margin part prepares its own children. | `ContentViewOverlays` and `MarginViewOverlays` own visible lines and focus styling (`view.ts:218,227`, `viewOverlays.ts:111-268`). | **P** | Content preparation still runs directly from View and both groups project onto shared rows. |
 | Gutter / margin | One retained absolute `ui` row per screen row; one merged gutter row paints highlight, glyphs, number, filler, fold and marker (`margin.zig:201-322,430-531`) | `.margin`/`.glyph-margin`/margin-overlay DOM with `editorGutter.background` and per-overlay positioning (`margin.ts:30-118`; `margin.css`) | **P** | Cell row geometry is T, but line-number state, gutter background and several gutter settings are dropped; see R6. |
 | Glyph margin | One glyph per compacted lane; a single class winner per lane (`glyphMargin.zig:335-390`; `margin.zig:348-354`) | `.cgmr codicon` DOM per lane, with same-z class names joined and widget DOM (`glyphMargin.ts:378,438`) | **P** | One cell per lane is the terminal projection (T); joining same-z class names/widgets is portable and missing (V9). |
 | Line and margin decorations | Per-line class/z-index/tooltip data; known classes become marker cells or row tints (`linesDecorations.zig:109-160`; `marginDecorations.zig:94-130`; `margin.zig:49-54,388-412`) | `.cldr`/`.cmdr` divs with arbitrary classes, z-index and tooltips (`linesDecorations.ts:85-145`; `marginDecorations.ts:83-117`) | **P** | Unknown classes cannot be styled without CSS, which is a terminal boundary; mapped built-in classes remain limited, and `gutter-insert`/`gutter-delete` use the wrong theme source (R6). |
@@ -213,17 +213,22 @@ their remaining gaps are tracked below and in `docs/terminal-ui.md`.
   for hover and mouse-down suppression, so the old `elementFromPoint`
   whitespace/zone-row failure no longer applies.
 
-**R2 — Part scheduling remains partial at the terminal paint boundary.**
-View zones, the overview ruler, glyph margin, block decorations and eight
-content overlays register as view parts/handlers; `TerminalMargin`,
-`TerminalScrollbar`, `ViewContentWidgets` and `ViewOverlayWidgets` are plain
-host structs painted by `View.renderDocumentParts`. The line and part
-stages share `View.flushAccumulatedAndRenderNow`. Retained roots survive
-theme, option and viewport changes. The terminal resolves span colors
-directly and repaints the runs on `ViewThemeChanged`. Keeping these
-containers and diffing terminal cells does not supply per-part
-`shouldRender` and `onDidRender` for the four plain hosts. That lifecycle
-is a portable gap. The flattened DOM wrappers are discussed in C7.
+**R2 — Registered parts and remaining overlay work.**
+The old document pass painted the margin, scrollbar and both widget hosts
+even on a clean scheduled frame. All four now register alongside zones,
+overview ruler, cursors, glyphs and block decorations. View collects parts
+again after text layout, prepares them before rendering, and clears each
+request after success. Content placement precedes all afterRender calls.
+Zone nodes update during the zone callback. Retained roots survive theme,
+option and viewport changes.
+
+The terminal thumb and ruler share cells. The gutter combines its glyphs
+and dynamic overlays. The two parts consult their children in
+`shouldRender`, following the override in `viewOverlays.ts:39`. A
+generic explicit widget invalidation still requests both widget hosts.
+The browser has distinct layout calls and separate overlay containers
+with focus styling. Content overlays still prepare directly from View.
+See C7 for the flattened wrappers.
 
 **R3 — The shared line renderer gaps are fixed; bidi reorder remains T.**
 - `fauxIndentLength` is now consumed: the synthetic prefix is emitted as a

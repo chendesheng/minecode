@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `900d64396`.
+This snapshot covers the 2026-12-17 working tree based on `671d301b2`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -222,6 +222,7 @@ entry and the generic workbench test fixture.
 | Host startup callbacks | DesktopMain supplies window-scoped registries. Workbench.startup starts contributions and serializers before WorkbenchContextKeysHandler and parts. BlockRestore can use the root context service. NativeWindow is created after startup returns. | Startup ordering, duplicate startup, disposal before startup, restore and reload tests |
 | Tab focus | In the baseline the window applied settings and requested presentation. Following `editorStatus.ts` TabFocusMode, EditorStatus now listens to the window configuration binding and TabFocus. StatusbarPart requests presentation on entry insertion or removal. | Resource override combined with global toggle, user configuration, status entry lifetime |
 | Tasks output | The old settings listener cleared the channel before task initialization. As in `AbstractTaskService`, the lazy service gates clearing on task use. Local workspace tasks are read on demand. A file-service notification substitutes for the tasks.json configuration event. | Unused and initialized channel, automatic task configuration and task log tests |
+| Late document pass | Margin, scrollbar, content and overlay widgets and zones render in View.renderParts. The scrollbar shares cells with the ruler. Margin children are collected before their handlers clear. The terminal borrows roots until the synchronous flush returns. | View scheduling, retained widgets, ruler and scroll separation, hidden and embedded zones, partial paint failure and retry. |
 | Editor widgets | ViewContentWidgets measures placements before widget callbacks. ViewOverlayWidgets keeps its node across updates, updates minimum width on registration and removes its DOM and box subtrees on unregister. The terminal places nodes during projection and uses cell coordinates. | Two content widgets with a mutating callback, optional stacking order, static node across resize, focused overlay removal |
 | Settings and listener order | DesktopMain.initServices applies user settings and editor options before Ready. The window retains native subscriptions before Workbench.startup. Workbench creates and releases WorkbenchContextKeysHandler. Menus subscribe to their own scopes. The context factory only supplies context keys. | Startup probe checks settings and listeners before the context service is resolved, plus disposal and partial startup tests |
 | Host notification and restore callbacks | Notifications factory in `browser/parts/notifications/notificationsCommands.zig` and one-shot Restoration in `browser/parts/editor/editorRestoration.zig` | Notification, session and workspace restoration tests |

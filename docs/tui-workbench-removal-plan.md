@@ -647,6 +647,10 @@ on allocations and input latency at the next release checkpoint.
   the shared toast and center list from model, layout and focus changes.
   The Graph hover cancels its pending deadline on click and leaves the
   frame when dismissed.
+- [x] Schedule the margin, scrollbar, content widgets and overlay widgets
+  through ViewPart. Zones render through their own part. The separate
+  document traversal is gone. The parts borrow retained roots for the
+  synchronous flush. A failed part requests another frame.
 - [ ] Finish moving overlay preparation into the view and controller
   lifecycles. Retain their nodes across frames.
 - [x] The generic host label list and `removeHostLabels` are gone.
@@ -730,7 +734,7 @@ on allocations and input latency at the next release checkpoint.
   scheme. ViewConfigurationChanged updates options in place. Changing
   the fallback status row keeps the content and overlay containers.
   Replacing the document still detaches embedded editors first.
-- [ ] Preserve the editor's `View`, `ViewPart`, `shouldRender`,
+- [x] Preserve the editor's `View`, `ViewPart`, `shouldRender`,
   `prepareRender`, `render` and scheduled flush sequence. Resize the existing
   window in place and keep inactive panes and tab state alive.
 - [x] Remove feature checks from `cursorCell` and `resolveCursor`. The host
@@ -2489,3 +2493,17 @@ a temporary settings file. At `900d64396`,
 `zig build test-tui check-workbench -Dtest-filter=multiEditorTabsControl -Dfast-dev -j3 --summary all`
 passed 114/114 steps and 23/23 tests. These label changes postdate the
 installed checks and timing samples above.
+
+### Coordinated view parts on 2026-12-17
+
+On macOS arm64 with Zig 0.17.1, `a274e1815` passed 974/975 tests in
+the fast-dev view batch. The shared working file and read-only revision
+SCM integration failed without a trace. The filtered Debug run passed
+2/2 and the original view_tests_2 binary passed 266/266 with the same
+seed 0x8c685f79. The cause is unresolved.
+
+At `671d301b2`, `zig build check check-tests check-workbench test-view -Dfast-dev -j3 --summary all`
+passed 134/134 steps and 975/975 tests, including that SCM case. The
+margin, scrollbar, widget and zone changes came after the last installed
+offline and latency runs. R2 in the [view audit](view-audit.md) tracks
+the remaining widget invalidation and overlay container differences.

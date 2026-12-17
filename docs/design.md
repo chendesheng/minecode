@@ -4480,8 +4480,10 @@ a palette item.
   `renderTextLines`, `prepareRender` and `renderParts` in order.
   The standalone editor keeps the same containers on theme and option
   changes. The browser would recascade CSS. Minecode reuses the line
-  elements and repaints runs with resolved colors. Margin, scrollbar and
-  widget hosts still have a separate document pass. See R2 in the
+  elements and repaints runs with resolved colors. Margin, scrollbar,
+  zones and widget hosts update their own retained nodes in the part pass.
+  Shared cells require the margin and scrollbar to consider child requests.
+  Explicit widget invalidation still reaches both hosts. See R2 in the
   [view audit](view-audit.md).
 
 ### File system
