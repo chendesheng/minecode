@@ -10050,6 +10050,12 @@ test "Workbench: new terminal creates one tab and hover does not act" {
     };
     try std.testing.expectEqual(@as(usize, 1), workbench.terminalCount());
 
+    const TerminalView = @import("../vs/workbench/contrib/terminal/browser/terminalWindowController.zig").Controller;
+    try std.testing.expect(workbench.views_api.getActiveViewWithId(TerminalView) == &workbench.terminal_controller);
+    try workbench.views_api.closeView(TerminalView.ID);
+    try std.testing.expect(!workbench.views_api.isViewVisible(TerminalView.ID));
+    try std.testing.expect(workbench.views_api.getViewWithId(TerminalView) == &workbench.terminal_controller);
+
     // Toggling the panel with a terminal present must not create another.
     try workbench.showTerminal();
     try std.testing.expectEqual(@as(usize, 1), workbench.terminalCount());

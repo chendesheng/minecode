@@ -128,7 +128,6 @@ const markers_contribution = @import("../contrib/markers/browser/markers.contrib
 
 /// Upstream `Markers.MARKERS_CONTAINER_ID` and `TERMINAL_VIEW_ID`.
 const BulkEditPane = @import("../contrib/bulkEdit/browser/preview/bulkEditPane.zig").BulkEditPane;
-const TERMINAL_CONTAINER_ID = "terminal";
 const DEBUG_PANEL_ID = @import("../contrib/debug/browser/debug.contribution.zig").DEBUG_PANEL_ID;
 const Repl = @import("../contrib/debug/browser/repl.zig").Repl;
 const OUTPUT_VIEW_ID = @import("../services/output/common/output.zig").OUTPUT_VIEW_ID;
@@ -1611,7 +1610,7 @@ pub const TerminalWorkbench = struct {
             .storage = self.storage_service,
             .highlight_host = range_highlight_mod.Host.forEditorPart(self.part, self.io),
         });
-        try self.panel_part.pane.registerBody(TERMINAL_CONTAINER_ID, self.terminal_controller.compositeBody());
+        try self.panel_part.pane.registerBody(terminal_window_controller.Controller.ID, self.terminal_controller.compositeBody());
         self.terminal_controller.initServices();
         try self.terminal_controller.initContextKeys(self.core.context_keys);
         self.github_publish = .{
@@ -4820,15 +4819,6 @@ fn terminalWindowHost(workbench: *TerminalWorkbench) terminal_window_controller.
         fn closeTab(context: *anyopaque, pane: *GroupPane, tab: *Tab) anyerror!void {
             try get(context).performCloseTab(pane, tab);
         }
-        fn openPanel(context: *anyopaque, id: []const u8, focus: bool) anyerror!bool {
-            return get(context).openPanelContainerWithFocus(id, focus);
-        }
-        fn hidePanel(context: *anyopaque) void {
-            get(context).hidePanel();
-        }
-        fn focusPanel(context: *anyopaque) void {
-            get(context).setFocus(.panel);
-        }
         fn layoutAll(context: *anyopaque) void {
             get(context).layoutAll();
         }
@@ -4858,9 +4848,7 @@ fn terminalWindowHost(workbench: *TerminalWorkbench) terminal_window_controller.
         .tab_focus = &workbench.tab_focus,
         .close_editor_host = Adapter.closeEditorHost,
         .close_tab = Adapter.closeTab,
-        .open_panel = Adapter.openPanel,
-        .hide_panel = Adapter.hidePanel,
-        .focus_panel = Adapter.focusPanel,
+        .views = &workbench.views_api,
         .layout_all = Adapter.layoutAll,
         .update_part_focus = Adapter.updatePartFocus,
         .theme_palette = &workbench.theme_controller.theme_palette,

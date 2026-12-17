@@ -45,7 +45,7 @@ const TerminalEditorInput = @import("terminalEditorInput.zig").TerminalEditorInp
 const TerminalContextKeysHandler = @import("terminalContextKeys.zig").TerminalContextKeysHandler;
 const terminal_suggest = @import("../../terminalContrib/suggest/browser/terminal.suggest.contribution.zig");
 
-pub const TERMINAL_CONTAINER_ID = "terminal";
+pub const TERMINAL_CONTAINER_ID = @import("terminal.contribution.zig").container_id;
 pub const defaults_json = terminal_configuration.defaults_json;
 
 pub const Host = struct {
@@ -68,9 +68,7 @@ pub const Host = struct {
     tab_focus: *const @import("../../../../editor/browser/config/tabFocus.zig").TabFocus,
     close_editor_host: *const fn (*anyopaque) CloseEditorHost,
     close_tab: *const fn (*anyopaque, *GroupPane, *Tab) anyerror!void,
-    open_panel: *const fn (*anyopaque, []const u8, bool) anyerror!bool,
-    hide_panel: *const fn (*anyopaque) void,
-    focus_panel: *const fn (*anyopaque) void,
+    views: *const @import("../../../services/views/common/viewsService.zig").IViewsService,
     layout_all: *const fn (*anyopaque) void,
     update_part_focus: *const fn (*anyopaque) anyerror!void,
     theme_palette: *const ?*const ThemeColors,
@@ -79,6 +77,8 @@ pub const Host = struct {
 };
 
 pub const Controller = struct {
+    pub const ID = TERMINAL_CONTAINER_ID;
+
     host: Host,
     quick_input: *QuickInputService = undefined,
     service: ?*TerminalService = null,
@@ -310,11 +310,22 @@ pub const Controller = struct {
         return self.skipsShell(command_id);
     }
 
+    // TerminalGroupService.showPanel. The terminal has one merged
+    // panel view. Opening an already visible composite also lays out
+    // newly added instances before the next input report.
+    fn showPanel(self: *Controller, focus: bool) !void {
+        _ = try self.host.views.openView(Controller, focus);
+    }
+
+    fn hidePanel(self: *Controller) void {
+        self.host.views.closeView(TERMINAL_CONTAINER_ID) catch |err| self.host.report_error(self.host.context, err);
+    }
+
     pub fn showTerminal(self: *Controller) !void {
         const service = try self.ensureService();
         if (service.count() == 0) _ = try service.create();
         self.tabbed_view.setListFocused(false);
-        _ = try self.host.open_panel(self.host.context, TERMINAL_CONTAINER_ID, true);
+        try self.showPanel(true);
         self.revealActiveTab();
     }
 
@@ -354,7 +365,7 @@ pub const Controller = struct {
 
     pub fn revealEditorMoved(self: *Controller, moved: bool) !void {
         if (moved) {
-            if (self.service.?.count() == 0 and self.panelActive()) self.host.hide_panel(self.host.context);
+            if (self.service.?.count() == 0 and self.panelActive()) self.hidePanel();
         }
         self.revealEditor();
     }
@@ -370,7 +381,7 @@ pub const Controller = struct {
         const service = self.service orelse return;
         if (try service.showInstance(id)) {
             self.tabbed_view.setListFocused(false);
-            _ = try self.host.open_panel(self.host.context, TERMINAL_CONTAINER_ID, !preserve_focus);
+            try self.showPanel(!preserve_focus);
             self.revealActiveTab();
             return;
         }
@@ -390,7 +401,7 @@ pub const Controller = struct {
     pub fn hideExtensionTerminal(self: *Controller, id: usize) void {
         const service = self.service orelse return;
         if (service.active()) |instance| {
-            if (instance.id == id and self.panelActive()) self.host.hide_panel(self.host.context);
+            if (instance.id == id and self.panelActive()) self.hidePanel();
         }
     }
 
@@ -419,7 +430,7 @@ pub const Controller = struct {
 
     pub fn onPanelTerminalsRemoved(self: *Controller, service: *TerminalService) !void {
         if (service.count() == 0) {
-            if (self.panelActive() and self.terminalConfig().hide_on_last_closed) self.host.hide_panel(self.host.context);
+            if (self.panelActive() and self.terminalConfig().hide_on_last_closed) self.hidePanel();
         }
         self.host.layout_all(self.host.context);
         self.revealActiveTab();
@@ -457,7 +468,16 @@ pub const Controller = struct {
     const composite = @import("../../../browser/parts/paneCompositePart.zig");
 
     pub fn compositeBody(self: *Controller) composite.CompositeBody {
-        return .{ .context = self, .handles_pointer_focus = true, .mount = mountBody, .focus = focusBody, .unmount = unmountBody, .has_view = hasView, .layout = layoutBody, .toolbar_width = toolbarWidth };
+        return .{
+            .context = self,
+            .single_view = .{ .id = ID, .context = self, .get = getView },
+            .handles_pointer_focus = true,
+            .mount = mountBody,
+            .focus = focusBody,
+            .unmount = unmountBody,
+            .layout = layoutBody,
+            .toolbar_width = toolbarWidth,
+        };
     }
 
     fn mountBody(context: *anyopaque, parent: *ui.Node) !void {
@@ -481,9 +501,9 @@ pub const Controller = struct {
         return self.tabbed_view.toolbarWidth(rect, self.service orelse return 0);
     }
 
-    fn hasView(context: *anyopaque) bool {
+    fn getView(context: *anyopaque) ?*anyopaque {
         const self: *Controller = @ptrCast(@alignCast(context));
-        return self.service != null;
+        return if (self.service != null) self else null;
     }
 
     fn layoutBody(context: *anyopaque, parent: *ui.Node, options: composite.CompositeLayout) !bool {
@@ -561,7 +581,7 @@ pub const Controller = struct {
             }
             fn hidePanelFn(context: *anyopaque) void {
                 const c = get(context);
-                c.host.hide_panel(c.host.context);
+                c.hidePanel();
             }
             fn panelActiveFn(context: *anyopaque) bool {
                 return get(context).panelActive();
@@ -583,7 +603,7 @@ pub const Controller = struct {
             }
             fn focusPanelFn(context: *anyopaque) void {
                 const c = get(context);
-                c.host.focus_panel(c.host.context);
+                c.host.layout_api.focusPart(.panel);
             }
             fn layoutFn(context: *anyopaque) void {
                 const c = get(context);
