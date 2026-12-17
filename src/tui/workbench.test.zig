@@ -152,6 +152,7 @@ const WorkspaceWatcher = @import("../vs/workbench/contrib/files/browser/workspac
 
 const waitForContributions = TestWindow.waitForContributions;
 const restoreContributions = TestWindow.restoreContributions;
+const findPanelTitleActionCell = TestWindow.findPanelTitleActionCell;
 const eventuallyContributions = TestWindow.eventuallyContributions;
 
 const dispatchWindowKey = TestWindow.dispatchWindowKey;
@@ -17069,16 +17070,6 @@ test "Workbench: status bar navigation uses upstream context-key command registr
     try std.testing.expectEqual(Focus.editor, wb.focus);
     try std.testing.expect(!context.getContextKeyValue("statusBarFocused").boolean);
     try std.testing.expect(!context.getContextKeyValue("statusBarFocus").boolean);
-}
-
-fn findPanelTitleActionCell(wb: *Workbench, id: []const u8) ?usize {
-    const rect = wb.geometry().panelRect();
-    for (panel_part_mod.titleActionsStart(&wb.panel_part, rect)..rect.right().snap()) |x| {
-        if (panel_part_mod.hitTitleAction(&wb.panel_part, rect, x, rect.y.snap())) |hit| {
-            if (std.mem.eql(u8, hit, id)) return x;
-        }
-    }
-    return null;
 }
 
 test "Workbench: panel title menu follows maximization and alignment context events" {

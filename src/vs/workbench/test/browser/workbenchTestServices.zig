@@ -68,6 +68,17 @@ pub fn TestWindow(comptime Window: type, comptime factory: @import("../../browse
             return workbench.window_events.beginPointerInput(.fromMouse(mouse.*));
         }
 
+        pub fn findPanelTitleActionCell(wb: *Window, id: []const u8) ?usize {
+            const panel_part_mod = @import("../../browser/parts/panel/panelPart.zig");
+            const rect = wb.geometry().panelRect();
+            for (panel_part_mod.titleActionsStart(&wb.panel_part, rect)..rect.right().snap()) |x| {
+                if (panel_part_mod.hitTitleAction(&wb.panel_part, rect, x, rect.y.snap())) |hit| {
+                    if (std.mem.eql(u8, hit, id)) return x;
+                }
+            }
+            return null;
+        }
+
         pub fn chooseContextMenuItem(wb: *Window, label: []const u8) !void {
             const service = &wb.context_menu_service;
             try std.testing.expect(service.handleKey(&.{ .key = .home }));
