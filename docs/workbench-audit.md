@@ -24,6 +24,15 @@ result borrow that service. Upstream's authentication and Git workflows
 use richer dialogs and notification paths. The existing one-line terminal
 feedback remains an adaptation.
 
+TerminalGroupService in the pin opens the registered view and checks
+the visible siblings before hiding it. The terminal adapter registers
+one merged view in its own panel container and uses IViewsService for
+show and hide. TerminalRenderer publishes a block caret relative to
+the focused panel split or editor instance. The same inset geometry
+used by PanelPart sizes the PTY. The desktop still supplies callbacks
+for closing editor tabs, updating part focus and arranging the layout.
+The asynchronous focus retry and movable terminal view remain open.
+
 Search uses the descriptor and merged view from `search.contribution.ts`.
 The terminal retains its activity alias and separate SearchWindow body.
 A Search Editor query can create the workspace service without that
@@ -234,7 +243,8 @@ repository is available. Each visible repository owns group subscriptions.
 The inline slot reads the scoped menu as in `menus.ts` and forwards the
 group to the registered action. The native Git provider uses the same
 accept-command and observable button contracts as MainThreadSCM.
-Changes invokes the provider's resource command. Graph opens comparisons
+Changes and Graph use the layout service to restore editor focus. Graph
+anchors its hover to the current sidebar bounds. Changes invokes the provider's resource command. Graph opens comparisons
 through the editor service. The group renderer exposes one inline slot
 and resource rows expose three. Selection forwarding covers one resource.
 
@@ -546,7 +556,13 @@ Shared Action2 and menu registration now lives in `workbench.common.main.zig`, t
 
 EditorFactoryRegistry now retains deferred serializer factories and starts after the Workbench contributions registry, before WorkbenchContextKeysHandler and rendering. Session restore prepares group identities/grid first, then materializes editor inputs after the registry has started. Native profile/session serializers are explicit borrowed factories. The integration test restores an image using a deferred serializer and checks that its factory sees LifecyclePhase.Ready. The five lines added to restore the upstream registry phase were matched by five lines removed from the native window.
 
-The Git extension CommandContribution now constructs its own repository-targeted Commands and resource/confirmation adapters using IEditorService, IConfigurationService and IDialogService. Branch publish/sync decisions and resource-action error reporting have left the native window; only focus, status, file-change and frame callbacks cross the native boundary.
+Git's CommandContribution handles resource actions and discard confirmation
+directly through the model and editor, configuration, dialog, layout and
+status services. The disk provider supplies the listener for changes made
+outside it. The Git command host callback table is gone. As in
+`repository.ts` and `historyProvider.ts`, queued writes publish an
+operation result before command completion. The history provider refreshes
+its refs from that event. Status and ref reads can still block completion.
 
 ViewsRegistry now owns the Explorer, Outline and SCM descriptor registrations at their upstream contribution paths. ViewDescriptorService feeds them into the mounted models, delivers availability/deregistration events and restores default models for workspace state. The SCM contribution creates its own container model; the native window no longer assembles feature-specific view descriptors or mutates SCM availability flags. Open Editors, separate EmptyView, SCM Repositories and extension-generated containers remain portable gaps.
 
@@ -573,8 +589,8 @@ Show All Commands resolves the quick input service through its Action2 handler.
 * Sticky scroll now owns its editor/view-model and controller adapter; the terminal view supplies only resolved colors, cell painting, focus and frame callbacks. Six terminal renderer integration cases (including ANSI syntax painting and scrollbar projection) moved unchanged from the editor/widget and theme-service source files into src/tui/editorView.test.zig. The reverse import allowlist shrinks by four.
 * Focus is now delivered at active editor/group changes, quick input show/hide, explicit part focus, modal dialog transitions, search input focus changes, and terminal active-instance/tab-list focus events. EditorPart updates the editor views; TerminalInstance emits its PTY focus sequence. The host no longer calls a focus synchronization method before rendering. A regression opens and switches editors, quick input and the status bar without painting a frame.
 * Git Model resolves working/index/commit snapshot resources and Repository chooses the original/modified refs for each SCM resource. EditorService now owns diff pane reuse and opening, including group activation, model registration and error cleanup. Regression coverage reopens the partially staged file from SCM and verifies the existing index-to-working diff is reused.
-* Native Git Commands owns stage/unstage (including renamed paths and unborn HEAD), resource/diff opening and the discard dialog result. It resolves the current repository after confirmation and emits file-change notifications through an explicit host adapter. Graph uses ViewChanges and the history multi-diff resolver for commits. For files it opens a single provider revision or a pair through IEditorService. DiffEditorInput starts both model references before starting comparison and cancels pending references on replacement. The single-file discard/cancel, stage and unstage regression uses a temporary repository. Bulk clean, trash and checkout-conflict dialogs remain unported.
-* The SCM contribution owns the SCM service, Changes and Graph views, and quick-diff storage, service and editor controller. It receives generic SCM/quick-diff providers rather than importing the Git repository or Workbench; sidebar registration and the remaining Git command handlers still cross the shell. Native Git supplies checkout and sync commands, and SCMActiveRepositoryController consumes provider statusBarCommands. SCMService retains live provider references instead of stale copied metadata. MainThreadSCM receives input visibility, placeholder and branch actions from the extension. SCMContribution applies provider and configuration events to the views. The Git extension Commands owns the existing smart-commit subset, commit validation, deduplicating selected paths and post-commit remote action ordering. The smart-commit confirmation, signing and branch-protection prompts are not yet ported. The SCMActiveRepositoryController now owns the count badge and listens directly to provider resource and configuration events. With one active repository, focused badge mode retains the count when the sidebar is hidden, matching the upstream active-repository selection rather than sidebar focus.
+* Git CommandContribution owns stage/unstage (including renamed paths and unborn HEAD), resource/diff opening and the discard dialog result. It resolves the current repository after confirmation and reports changes to the disk provider. Graph uses ViewChanges and the history multi-diff resolver for commits. For files it opens a single provider revision or a pair through IEditorService. DiffEditorInput starts both model references before starting comparison and cancels pending references on replacement. The single-file discard/cancel, stage and unstage regression uses a temporary repository. Bulk clean, trash and checkout-conflict dialogs remain unported.
+* The SCM contribution owns the SCM service, Changes and Graph views, and quick-diff storage, service and editor controller. It accepts generic SCM and quick-diff providers. The desktop still supplies view construction options. Native Git supplies checkout and sync commands, and SCMActiveRepositoryController consumes provider statusBarCommands. SCMService retains live provider references instead of stale copied metadata. MainThreadSCM receives input visibility, placeholder and branch actions from the extension. SCMContribution applies provider and configuration events to the views. The Git command contribution owns the existing smart-commit subset, commit validation, deduplicating selected paths and post-commit remote action ordering. Branch-protection prompts remain open. The SCMActiveRepositoryController now owns the count badge and listens directly to provider resource and configuration events. With one active repository, focused badge mode retains the count when the sidebar is hidden, matching the upstream active-repository selection rather than sidebar focus.
 * Git discovery, CLI initialization, repository and Git-service delegate ownership now live in the native extension Model (extensions/git/src/model.zig); the single-root discovery behavior is preserved. Parent-repository consent, ignored/unsafe repository tracking and multiple open repositories remain unported.
 * Markdown and image preview view controllers and their asynchronous rendering/image ownership now live in their contribution directories. The terminal host supplies the ui image runtime and cell geometry. These features no longer require editorPane to import src/tui.
 * TextDiffEditor reads its diff configuration through IConfigurationService rather than the shell.

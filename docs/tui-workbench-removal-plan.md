@@ -453,6 +453,10 @@ diff of the two provider URIs. Changes uses the provider's default command
 and resource menus. Git resolves `git.openDiffOnClick` and calls
 `_workbench.open` or `_workbench.diff` for the active group. Multi-selection,
 open options and target columns remain open.
+Git resource commands now use the active editor or an explicit URI.
+Graph listens for ref changes after repository operations. Escape from
+either SCM view restores editor focus through layout. Completion still
+reads status and refs synchronously.
 The Git extension resolves dependencies, owns its model, commands and
 filesystem provider and starts and stops active-repository tracking. The
 desktop supplies native launch options and still connects editor providers,
@@ -460,10 +464,18 @@ configuration and some feature consumers.
 
 **Status and Extensions** — At `0da12cc61`, the terminal hint and its
 text have moved into StatusbarService. The Extensions controller consumes
-service references directly. Git discard confirmation retains the status
-service for its callback. The combined fast-dev checks, workbench and TUI
+service references directly. Git discard confirmation now uses the
+command contribution’s status service. The combined fast-dev checks, workbench and TUI
 suites passed 138/138 steps with 5,187 tests passed and 104 skipped.
 The installed and performance results below cover earlier revisions.
+
+**Git, SCM and terminal checks** — At `419147a2a` the fast-dev batch
+passed 5,791 tests, skipped 105 and failed two terminal sizing cases.
+The controller had used the outer panel frame for the PTY. The correction
+at `ad06ff2a7` uses the inner panel bounds. At `883e9c165` the
+terminal-filtered TUI run passed 130 tests and skipped 77, including
+platform-dependent cases in the filter. The complete batch and installed
+application have not been rerun since the correction.
 
 ### Phase 5 — Remove centralized frame preparation
 
@@ -532,9 +544,10 @@ The installed and performance results below cover earlier revisions.
 - [x] Remove feature checks from `cursorCell` and `resolveCursor`. The host
   reads the window cursor. The window consults registered overrides,
   the focused element and finally fallback providers.
-- [ ] Finish moving caret geometry into focused elements. The emulator,
-  overlay suppression and some editor controls still use registered
-  cursor providers.
+- [ ] Finish moving caret geometry into focused elements. The terminal
+  panel and terminal editors share a multiline DOM caret. EditorPart
+  owns the fallback for other native editor controls. Their caret
+  geometry and overlay suppression still need review.
 - [x] Menus, dialogs and drag previews own their window overlay
   registrations. The host calls `ui.Window.render` without frame-specific
   selectors. The UI window handles clipping, stacking, modal pointer

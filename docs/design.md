@@ -237,7 +237,11 @@ forwards motion to the split model. `ViewPaneContainer` and
 `TerminalTabbedView` use the same window listener lifetime for their own
 drags. The terminal toolbar, instance list, split handles and emulator panes
 are DOM targets. The terminal host supplies process I/O, sizing and mouse
-reporting to applications running inside the terminal.
+reporting to applications running inside the terminal. Terminal instances
+in the panel and editor share the same renderer. It places a block caret
+relative to the focused container. The active split supplies the offset. The painter clips
+it against the layout boxes. EditorPart owns fallback caret presentation
+for native editor controls and takes its focus from part focus events.
 
 Keydown travels from the focused control through its composite to the
 window keybinding service. A view can consume the event before an enclosing
@@ -840,6 +844,23 @@ commands `_workbench.open` and `_workbench.diff` accept resource URIs
 in the active group. The optional diff label goes on the modified side.
 Separate descriptions, column and option handling, untitled resources
 and external opener delegation remain open on this path.
+
+The native Git command contribution resolves an explicit resource URI or
+the active editor for `git.openChange` and `git.openFile`. Going back to
+the same working file preserves the selection. Comparisons can read a
+live text model even when no ordinary file tab owns it. The Git smoke
+test uses a text file. Notebook comparisons and multi-resource selection
+remain open. A discard prompt retains the repository root and relative
+path. Confirmation rechecks the repository and Git status before a
+restore or permanent file deletion. Both publish disk provider changes.
+Trash support remains open.
+
+Queued writes refresh their own repository before ending the operation.
+The history provider listens for the operation result, including failures,
+before the command completion callback runs. Explicit refresh also emits
+an operation result so the Graph can clear its outdated state even when
+the ref names have not changed. Completion still reads status and refs
+synchronously. Moving those reads off the window remains open.
 
 The native provider carries the SourceControl argument
 through its context. For Commit & Push and Commit & Sync the remaining

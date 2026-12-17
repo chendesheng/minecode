@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `f0e374d4f`.
+This snapshot covers the 2026-12-17 working tree based on `883e9c165`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 1051 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 5103 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 4888 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -117,6 +117,8 @@ entry and the generic workbench test fixture.
 | Extension transport | HostManager signals its frame queue on complete payloads and EOF. Startup borrows the host during Ready, wakes on cancellation and detaches before teardown. The reader posts the RPC task after window attachment. | Legacy launcher, silent-peer timeout and cancellation, slow pinned Node startup and installed transport |
 | Local extension host | ModalExtensions owns Vim and Helix startup and teardown. WindowExtensionHost owns the initial process request and cancellation. ExtensionHostRuntime handles description changes, vetoes, replay and restart. The built-in catalog can start without the management service. | Empty inventory, cancellation before dispatch, async start, veto and restart tests |
 | SCM views and repository actions | SCMContribution mounts Changes and Graph before provider activation. Group subscriptions own the inline menus. Git owns the accept command, the observable button and repository refresh after operations. Graph opens provider revisions through IEditorService. Changes resolves resource menus in group scope. Git supplies default commands and editor commands open provider URIs. | Repeated attach and detach, disabled group action, commit retry, local sync and installed Graph add/delete/rename |
+| Git resource commands | CommandContribution resolves URIs or the active editor. The model re-resolves confirmed paths and the disk provider receives changes. History observes operation results on the affected repository. | `extensions/git/src/test/smoke.test.zig`, operation ordering, discard confirmation and Graph refresh |
+| Editor and terminal caret | EditorPart owns the fallback. TerminalRenderer supplies a clipped caret for the active split or terminal editor through the focused DOM container. | UI clip and blur, terminal cursor position and hide, split editor placement |
 | Git activation dependencies | `extensions/git/src/main.zig` owns the model, commands and filesystem provider. Model tracks SCMViewService selection while enabled. Desktop supplies native options. | Git activation, SCM and Git pager scenarios |
 | Dialog and global keys | The window identifies modal layers. Dialog capture precedes focused controls and the window keybinding listener. WindowKeybindings keeps the subscription when the user file changes and rebuilds its resolver on demand. | Modal interception, bubbling and shortcut tests |
 | Editor bindings and watermark | Editor defaults and clipboard shortcuts register in `editor.all`. WindowKeybindings owns the editor target, both resolver lifetimes and the change event. EditorGroupWatermark owns its subscription. | Both diff sides, scoped soft dispatch, unchanged reload, invalidation order, watermark label and release |
@@ -152,6 +154,7 @@ entry and the generic workbench test fixture.
 | Problems mounting and selection | The panel creates the view on first mount. MarkersView resolves its services, follows list focus and opens through IEditorService. | Direct open and remount, focus loss before paint, multi-root labels and sibling exclusions |
 | Problems quick fixes | MarkerViewModel waits for a text model and owns pending work and results. QuickFixAction signals a picker. | Delayed model, removal, replacement during a pick, command and edit |
 | Problems filters | FilterWidget owns focus, input, history, deadline and badge. MarkersView listens for file exclusions and MarkersFilters changes. MarkersViewModel publishes mode changes to the view and persisted state. | Marker replacement before expiry, disposal, reloading, title actions, table row identity and 48→110 column resize |
+| Terminal panel | The registered merged view handles reveal and close through IViewsService. The controller uses panel layout insets for PTY sizing, and borrows editor focus, keybindings and workspace state. | Reopen with a live service, split sizing and move between editor and panel |
 | Panel key forwarding | PanelPart targets the active mounted view. The Problems filter receives mounted control layout on reveal, resize and theme changes. Its focused node owns keyboard input and the clipped caret. | Problems filter history, switching to Debug Console, Escape and panel shortcuts |
 | Terminal hints | StatusbarService owns the right-hand entry and its borrowed text. The editor, merge result, Graph, Git and extension integrations use the service. GitHub publish and split actions resolve it on demand. | Caller buffer reuse, overflow, clearing, unsupported split, merge conflict changes, missing publish folder |
 | Status keys | The window listener resolves navigation and Escape. StatusbarPart focuses its own container after clearing the entry. | Entry navigation, hover dismissal, two Escape presses and Ctrl-Alt-S |
