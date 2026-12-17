@@ -51,13 +51,36 @@ declaration, including uses as values and callback registrations.
 6,607, grouped by path relative to `src/`. All indexed source files were
 checked against the Git objects, including the uninstrumented benchmark.
 
-`generic_candidates` records 1,098 additional lines matched by receiver
-and member name in `workbenchTestServices.TestWindow` and the 11 generic
-suites instantiated by `tui_tests.zig`. These include the views, hints,
-task system, extension host, Helix and Vim fixtures. The extension host
-root also instantiates the runtime suite. Review those matches against
-their concrete types. For example, the Helix and Vim extensions both
-exercise `switchGroup` through a generic window.
+### Receiver and callback review
+
+The [reference review](workbench-shell-references.csv) joins to the
+original index by file, declaration line and name. It lists the 440
+declarations with a generic candidate, a function used as a value or
+a call through the scheduler field. A dot in a path column means the
+declaration file. Other paths are relative to `src/` at `77bfe5bd2`.
+
+The review followed the type arguments at all eleven `tui_tests.zig`
+instantiations, both `extension_host_tests.zig` instantiations and
+`workbenchTestServices.TestWindow`. The alias in `tui/workbench.zig`
+points at `workbenchWindow.TerminalWorkbench`. The adapter tests,
+Helix and Vim settings helpers and Hints pass that type through the
+fixture, including their `anytype` parameters. Of 1,098 candidate lines,
+1,092 use the concrete window and five use the terminal module passed
+to Hints. These include 436 function references and 661 field references.
+The excluded line is `workbenchTestServices.zig:21`. It creates the
+`ui.Window`. Line 27 constructs the workbench. All 132 generic uses of
+`commands` name the field at line 467, not the nested field at line 4552.
+
+Of the 4,475 indexed references to functions outside the generic column,
+4,087 use call syntax. The other 388 span 344 declarations. They comprise
+228 assignments to named slots, 99 inline struct methods selected directly
+after their definitions, 52 callback arguments and nine aliases. The
+aliases include the two test render helpers and the benchmark. The
+`closeActive` and `requestFrame` pairs in `workbenchServices.zig` bind to
+different local adapters. `TerminalHostLoop.resize` at `app.zig:1015`
+binds to `workbench.zig:214`. The frame scheduler's `request` field is
+invoked at `workbenchWindow.zig:6832`, installed at `workbench.zig:66`
+and replaced in the test at `tui/workbench.test.zig:9401`.
 
 This is a source index. It cannot establish every runtime target of a
 vtable, callback or generic call. Thirty-three declarations have no

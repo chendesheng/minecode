@@ -99,13 +99,13 @@ Keep existing child processes for the PTY host and extension host.
 - [x] Index the six baseline files by declaration and source reference.
   The [baseline inventory](workbench-shell-inventory.md#original-declarations-and-callers)
   includes 793 named functions and 376 named fields.
-- [ ] Verify indirect calls and generic receiver matches for each row.
-  The 33 rows without references were checked for same-name uses in
-  baseline Zig sources. None had an identified direct caller.
-  Include indirect consumers that instantiate generic tests with
-  `TerminalWorkbench`, benchmarks, golden frames and extension-host fixtures.
-  Start with the [workbench audit](workbench-audit.md) and
-  [contribution inventory](workbench-contribution-ownership.md).
+- [x] Verify indirect registrations and generic receiver matches in the
+  baseline index. The [reference review](workbench-shell-inventory.md#receiver-and-callback-review)
+  follows the test roots, imported aliases, callback assignments and
+  arguments. One of 1,098 generic candidates refers to the UI window.
+  The 33 rows without references had no identified direct caller.
+- [ ] Trace downstream invocations through stored callbacks and vtables.
+  A registration site alone cannot establish invocation order or disposal.
 - [ ] For each row, read the upstream registration, implementation, callers,
   CSS and tests. Record the first differing method and its effect. Classify
   each responsibility as a browser API, upstream application behavior,
