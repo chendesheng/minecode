@@ -1200,7 +1200,6 @@ pub fn EditorPart(comptime GroupView: type) type {
             for (self.group_views.items) |view| {
                 if (self.modal.view == view) continue;
                 if (@hasDecl(GroupView, "setVisible")) view.setVisible(self.groupViewVisible(view));
-                if (@hasDecl(GroupView, "updatePartOptions")) view.updatePartOptions(self.part_options.show_tabs, self.part_options.breadcrumbs_enabled);
                 view.layout();
                 if (@hasDecl(GroupView, "layoutDom")) if (self.grid_element) |parent| {
                     const visible = self.maximized_group == null or self.maximized_group == view;
@@ -1447,6 +1446,10 @@ pub fn EditorPart(comptime GroupView: type) type {
             const container = if (self.service.modal_group == group) try self.modal.createContainer() else self.grid_element;
             if (@hasDecl(GroupView, "createContainer")) if (container) |parent| try self.mountGroup(view, parent);
             if (@hasDecl(GroupView, "registerModelListeners")) try view.registerModelListeners();
+            // The modal editor part supplies its own title policy.
+            if (@hasDecl(GroupView, "registerPartOptions") and self.service.modal_group != group) {
+                try view.registerPartOptions(&self.on_did_change_editor_part_options, self.part_options);
+            }
             // Upstream `doCreateGroupView`: a focused group becomes the active
             // group (`doSetGroupActive`); the group view owns the focus event.
             _ = try view.on_did_focus.listen(self, onGroupDidFocus);

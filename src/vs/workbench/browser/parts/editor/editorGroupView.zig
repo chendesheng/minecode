@@ -94,6 +94,8 @@ pub fn EditorGroupView(comptime View: type) type {
         on_did_focus: Emitter(*Self),
         on_did_change_active_editor_pane: Emitter(?View),
         model_listener: ?usize = null,
+        options_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
+        tabs_mode: @import("../../../services/layout/browser/layoutService.zig").EditorTabsMode = .multiple,
 
         /// Project the title and editor areas from EditorGroupView.layout
         /// into the retained document, including groups in the modal part.
@@ -186,7 +188,25 @@ pub fn EditorGroupView(comptime View: type) type {
             self.model_listener = try self.group.model.on_did_model_change.listen(self, onDidModelChange);
         }
 
+        pub fn registerPartOptions(self: *Self, changes: *Emitter(group_contract.EditorPartOptionsChange), options: group_contract.EditorPartOptions) !void {
+            self.options_listener = try changes.listenDisposable(self, onDidChangeEditorPartOptions);
+            self.updatePartOptions(options.show_tabs, options.breadcrumbs_enabled);
+        }
+
+        fn onDidChangeEditorPartOptions(event: group_contract.EditorPartOptionsChange, self: *Self) !void {
+            self.updatePartOptions(event.new.show_tabs, event.new.breadcrumbs_enabled);
+            if (event.old.show_tabs != event.new.show_tabs or event.old.breadcrumbs_enabled != event.new.breadcrumbs_enabled) {
+                if (self.panes.page_position != null) self.layout();
+                if (self.dom) |dom| {
+                    self.layoutTitle(dom);
+                    if (dom.group.ownerDocument().defaultView()) |window| window.requestPresentation();
+                }
+            }
+        }
+
         pub fn disposeModelListeners(self: *Self) void {
+            if (self.options_listener) |listener| listener.dispose();
+            self.options_listener = null;
             if (self.model_listener) |id| self.group.model.on_did_model_change.unlisten(id);
             self.model_listener = null;
         }
@@ -317,13 +337,17 @@ pub fn EditorGroupView(comptime View: type) type {
                 try dom.split_view.addClass(css.splitview.Class.hidden_view);
                 return;
             }
-            const chrome: f64 = @floatFromInt(self.chromeHeight());
             setStyleIfChanged(dom.split_view, .{
                 .left = .{ .cells = @floatCast(self.rect.floatX() - part_bounds.floatX()) },
                 .top = .{ .cells = @floatCast(self.rect.floatY() - part_bounds.floatY()) },
                 .width = .{ .cells = @floatCast(self.rect.floatW()) },
                 .height = .{ .cells = @floatCast(self.rect.floatH()) },
             });
+            self.layoutTitle(dom);
+        }
+
+        fn layoutTitle(self: *Self, dom: GroupDom) void {
+            const chrome: f64 = @floatFromInt(self.chromeHeight());
             setStyleIfChanged(dom.title, .{ .height = .{ .cells = @floatCast(chrome) } });
             setStyleIfChanged(dom.editor_container, .{
                 .position = .absolute,
@@ -947,6 +971,7 @@ pub fn EditorGroupView(comptime View: type) type {
 
         pub fn addTab(self: *Self, tab: View) !void {
             try self.tabs.append(self.allocator, tab);
+            if (self.tabs_mode == .single) self.setTabsVisible(self.tabs.items.len > 1);
             if (@hasDecl(@typeInfo(View).pointer.child, "setControlChangeService")) tab.setControlChangeService(self.group.service);
             if (@hasDecl(@typeInfo(View).pointer.child, "attachWindow")) if (self.window) |window| tab.attachWindow(window);
             if (self.group.model.isActive(.{ .input = tab.editorInput() })) {
@@ -959,7 +984,9 @@ pub fn EditorGroupView(comptime View: type) type {
             const index = self.indexOfTab(tab) orelse return null;
             if (self.panes.activePane() == tab) self.setActivePane(null);
             if (@hasDecl(@typeInfo(View).pointer.child, "setControlChangeService")) tab.setControlChangeService(null);
-            return self.tabs.orderedRemove(index);
+            const removed = self.tabs.orderedRemove(index);
+            if (self.tabs_mode == .single) self.setTabsVisible(self.tabs.items.len > 1);
+            return removed;
         }
 
         /// Upstream `setActive` plus switching the visible editor pane.
@@ -1068,6 +1095,7 @@ pub fn EditorGroupView(comptime View: type) type {
         /// out the title control, the breadcrumb bar and the visible editor
         /// pane. Panes activated later re-use this position.
         pub fn updatePartOptions(self: *Self, show_tabs: @import("../../../services/layout/browser/layoutService.zig").EditorTabsMode, breadcrumbs_enabled: bool) void {
+            self.tabs_mode = show_tabs;
             self.setTabsVisible(switch (show_tabs) {
                 .none => false,
                 .single => self.tabs.items.len > 1,

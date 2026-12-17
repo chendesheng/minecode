@@ -203,12 +203,15 @@ test "EditorPart: tab mode follows enforced options and disposal order" {
     for ([_]@import("../../../../services/layout/browser/layoutService.zig").EditorTabsMode{ .multiple, .none, .single }) |mode| {
         const override = try part.enforcePartOptions(mode);
         try std.testing.expectEqual(mode, part.part_options.show_tabs);
+        try std.testing.expectEqual(mode == .multiple, part.activeView().?.tabs_visible);
         override.dispose();
+        try std.testing.expect(!part.activeView().?.tabs_visible);
         try std.testing.expectEqual(.single, part.part_options.show_tabs);
     }
     const replacement = try part.enforcePartOptions(.none);
     configured.dispose();
     try std.testing.expectEqual(.none, part.part_options.show_tabs);
     replacement.dispose();
+    try std.testing.expect(part.activeView().?.tabs_visible);
     try std.testing.expectEqual(.multiple, part.part_options.show_tabs);
 }
