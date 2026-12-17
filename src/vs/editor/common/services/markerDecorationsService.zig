@@ -1,7 +1,8 @@
 // Port of `src/vs/editor/common/services/markerDecorationsService.ts`.
 //
 // Terminal adaptations:
-// - there is no `IModelService`; models register/unregister explicitly;
+// - window models follow IModelService. Standalone and embedded editors
+//   can also hold explicit registrations until their controls detach;
 // - theme color ids are replaced by fixed dark-theme RGB values because the
 //   terminal cell renderer has no theme-color lookup at the decoration layer;
 // - `MarkerDecorations` maps markers by pointer identity, so a `changeOne`
@@ -134,7 +135,34 @@ const ModelEntry = struct {
     refs: usize,
 };
 
+const Subscription = @import("../../../base/common/event.zig").SignalSubscription;
+const ResolvedModel = @import("resolverService.zig").IResolvedTextEditorModel;
+const model_service = @import("modelService.zig");
+const extensions = @import("../../../platform/instantiation/common/extensions.zig");
+
+pub fn registerSingleton(singletons: *extensions.SingletonRegistry) !void {
+    try extensions.registerSingleton(singletons, marker_decorations.marker_decorations_service_id, .{
+        .create = createService,
+        .dispose = disposeService,
+        .supports_delayed_instantiation = true,
+    });
+}
+
+fn createService(allocator: Allocator, accessor: @import("../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !*MarkerDecorationsService {
+    const models = try accessor.get(model_service.model_service_id);
+    const service = try MarkerDecorationsService.init(allocator, try accessor.get(@import("../../../platform/markers/common/markerService.zig").marker_service_id));
+    errdefer service.deinit();
+    try service.bindModels(models.*);
+    return service;
+}
+
+fn disposeService(_: Allocator, service: *MarkerDecorationsService) void {
+    service.deinit();
+}
+
 pub const MarkerDecorationsService = struct {
+    added: ?Subscription = null,
+    removed: ?Subscription = null,
     allocator: Allocator,
     marker_service: *MarkerService,
     models: std.array_list.Managed(*ModelEntry),
@@ -157,11 +185,44 @@ pub const MarkerDecorationsService = struct {
             .on_did_change_marker = Emitter(*TextModel).init(allocator),
             .on_did_change_marker_limit = Emitter(*TextModel).init(allocator),
         };
+        errdefer self.deinit();
         self.listener = try marker_service.on_marker_changed.listen(self, markerChanged);
         return self;
     }
 
+    pub fn bindModels(self: *MarkerDecorationsService, models: model_service.IModelService) !void {
+        const existing = try models.getModels(self.allocator);
+        defer self.allocator.free(existing);
+        for (existing) |model| try onModelAdded(model, self);
+        self.added = try models.on_model_added.listenDisposable(self, onModelAdded);
+        self.removed = try models.on_model_removed.listenDisposable(self, onModelRemoved);
+    }
+
+    fn onModelAdded(model: ResolvedModel, self: *MarkerDecorationsService) !void {
+        try self.registerModel(model.textEditorModel);
+    }
+
+    fn onModelRemoved(model: ResolvedModel, self: *MarkerDecorationsService) !void {
+        self.unregisterModel(model.textEditorModel);
+        const uri = model.textEditorModel.uri();
+        if (!std.mem.eql(u8, uri.scheme, "inmemory") and !std.mem.eql(u8, uri.scheme, "private") and !std.mem.eql(u8, uri.scheme, "vscode")) return;
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
+        const arena = scratch.allocator();
+        const resource = try markers.Resource.fromUri(arena, uri);
+        const existing = try self.marker_service.read(arena, .{ .resource = resource });
+        // Removing an owner releases every marker it contributed.
+        var owners: std.StringHashMapUnmanaged(void) = .empty;
+        for (existing) |marker| {
+            if (!owners.contains(marker.owner)) try owners.put(arena, try arena.dupe(u8, marker.owner), {});
+        }
+        var it = owners.keyIterator();
+        while (it.next()) |owner| try self.marker_service.remove(owner.*, &.{resource});
+    }
+
     pub fn deinit(self: *MarkerDecorationsService) void {
+        if (self.added) |listener| listener.dispose();
+        if (self.removed) |listener| listener.dispose();
         if (self.listener) |listener| self.marker_service.on_marker_changed.unlisten(listener);
         for (self.models.items) |entry| {
             entry.decorations.deinit();
@@ -198,9 +259,12 @@ pub const MarkerDecorationsService = struct {
             owned.deinit(self.allocator);
         }
         const decorations = try self.allocator.create(MarkerDecorations);
+        errdefer self.allocator.destroy(decorations);
         decorations.* = MarkerDecorations.init(self.allocator, model, key, resource);
+        errdefer decorations.deinit();
         entry.* = .{ .model = model, .key = key, .decorations = decorations, .refs = 1 };
         try self.models.append(entry);
+        errdefer _ = self.models.pop();
         try self.updateEntry(entry);
     }
 

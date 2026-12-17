@@ -1,7 +1,7 @@
 // Port of `src/vs/editor/test/common/services/markerDecorationsService.test.ts`.
 //
-// Adapted to the terminal marker-decoration service: models register
-// explicitly and the resource comes from `TextModel.uri()`.
+// Standalone fixtures exercise both explicit registration and the window
+// model service's initial enumeration and add/remove event sequence.
 
 const std = @import("std");
 const TestModel = @import("../port/testSupport.zig").TestModel;
@@ -92,4 +92,55 @@ test "markerDecorationsService: limit and suppression" {
     const restored = try service.getLiveMarkers(allocator, model.model);
     defer allocator.free(restored);
     try std.testing.expectEqual(@as(usize, 5000), restored.len);
+}
+
+test "markerDecorationsService: initialize existing models and clear transient diagnostics on removal" {
+    const a = std.testing.allocator;
+    const resolved = @import("../../../common/services/resolverService.zig");
+    const Model = resolved.IResolvedTextEditorModel;
+    const Emitter = @import("../../../../base/common/event.zig").Emitter;
+    const Fixture = struct {
+        model: Model,
+        fn get(_: *anyopaque, _: std.Uri) ?Model {
+            return null;
+        }
+        fn list(context: *anyopaque, allocator: std.mem.Allocator) ![]Model {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            return allocator.dupe(Model, &.{self.model});
+        }
+    };
+    var model = try TestModel.init(a, "one", "plaintext");
+    defer model.deinit();
+    var marker_service = MarkerService.init(a);
+    defer marker_service.deinit();
+    var resource = try markers.Resource.fromUri(a, model.model.uri());
+    defer resource.deinit(a);
+    try marker_service.changeOne("test", resource, &.{markerData(1, markers.MarkerSeverity.Error)}, null);
+    var added = Emitter(Model).init(a);
+    defer added.deinit();
+    var removed = Emitter(Model).init(a);
+    defer removed.deinit();
+    var fixture = Fixture{ .model = .{ .context = model.model, .textEditorModel = model.model, .onWillDispose = &model.model._onWillDispose, .readonly = false } };
+    {
+        const service = try MarkerDecorationsService.init(a, &marker_service);
+        defer service.deinit();
+        try service.bindModels(.{ .context = &fixture, .get_model = Fixture.get, .get_models = Fixture.list, .on_model_added = &added, .on_model_removed = &removed });
+        const live = try service.getLiveMarkers(a, model.model);
+        defer a.free(live);
+        try std.testing.expectEqual(1, live.len);
+        try removed.fire(fixture.model);
+        const empty = try service.getLiveMarkers(a, model.model);
+        defer a.free(empty);
+        try std.testing.expectEqual(0, empty.len);
+        const remaining = try marker_service.read(a, .{ .resource = resource });
+        defer a.free(remaining);
+        try std.testing.expectEqual(0, remaining.len);
+        try marker_service.changeOne("test", resource, &.{markerData(1, markers.MarkerSeverity.Warning)}, null);
+        try added.fire(fixture.model);
+        const restored = try service.getLiveMarkers(a, model.model);
+        defer a.free(restored);
+        try std.testing.expectEqual(1, restored.len);
+    }
+    try std.testing.expectEqual(0, added.listenerCount());
+    try std.testing.expectEqual(0, removed.listenerCount());
 }

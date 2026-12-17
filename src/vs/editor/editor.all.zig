@@ -395,8 +395,7 @@ pub const EditorFeatures = struct {
         errdefer self.highlights.dispose();
         self.colors = try Colors.create(allocator, self.api);
         errdefer self.colors.dispose();
-        self.decorations = try Decorations.init(allocator, markers);
-        errdefer self.decorations.deinit();
+        self.decorations = try accessor.get(@import("common/services/markerDecorations.zig").marker_decorations_service_id);
         self.paste_drop = try PasteDropHost.create(accessor, allocator, io, self.api);
         errdefer self.detachEditors();
         // Adapt suggest.ts setSnippetSuggestSupport to the window registry.
@@ -497,7 +496,6 @@ pub const EditorFeatures = struct {
         self.snippet_registration.dispose();
         self.highlights.dispose();
         self.colors.dispose();
-        self.decorations.deinit();
         self.marker_navigation.deinit();
         self.allocator.destroy(self);
     }
