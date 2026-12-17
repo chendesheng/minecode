@@ -62,6 +62,15 @@ pub fn registerEditorTitleContext(registry: *action_mod.MenuRegistry) !void {
     }) |item| try registry.appendMenuItem(menu, item);
 }
 
+/// The terminal contribution supplies actions for a specific editor tab.
+/// Drag destination bounds use the same panel geometry as terminal input.
+pub const TerminalTabActions = struct {
+    context: *anyopaque,
+    panel_rect: *const fn (*anyopaque) ?ui.Rect,
+    move_to_panel: *const fn (*anyopaque, *GroupView, *Tab) anyerror!void,
+    rename: *const fn (*anyopaque, *Tab) anyerror!void,
+};
+
 /// EditorTabsControl.onTabContextMenu uses a scoped context for the picked
 /// editor, not the active editor. The native host supplies only the anchor,
 /// frame invalidation and terminal-pane commands that require native I/O.
@@ -71,11 +80,10 @@ pub const EditorTabsControl = struct {
     menus: *MenuService,
     context_menu: *context_menus.ContextMenuService,
     context_keys: *const contextkey.IContextKeyService,
+    terminal: TerminalTabActions,
     host: struct {
         context: *anyopaque,
         request_frame: *const fn (*anyopaque) void,
-        move_terminal_to_panel: *const fn (*anyopaque, *GroupView, *Tab) anyerror!void,
-        rename_terminal: *const fn (*anyopaque, *Tab) anyerror!void,
     },
 
     const Context = struct {
@@ -146,9 +154,9 @@ pub const EditorTabsControl = struct {
                 pane.focus();
                 try owner.groups.splitActiveInDirection(owner.groups.preferredSideBySideDirection());
             } else if (std.mem.eql(u8, id, "workbench.action.terminal.moveToTerminalPanel")) {
-                try owner.host.move_terminal_to_panel(owner.host.context, pane, tab);
+                try owner.terminal.move_to_panel(owner.terminal.context, pane, tab);
             } else if (std.mem.eql(u8, id, "workbench.action.terminal.rename")) {
-                try owner.host.rename_terminal(owner.host.context, tab);
+                try owner.terminal.rename(owner.terminal.context, tab);
             } else if (owner.menus.command_registry) |registry| {
                 _ = try registry.execute(id);
             }

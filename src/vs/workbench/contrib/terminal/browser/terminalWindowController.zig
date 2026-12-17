@@ -368,6 +368,30 @@ pub const Controller = struct {
         self.revealEditor();
     }
 
+    pub fn editorTabActions(self: *Controller) @import("../../../browser/parts/editor/editorTabsControl.zig").TerminalTabActions {
+        return .{
+            .context = self,
+            .panel_rect = terminalPanelRect,
+            .move_to_panel = moveEditorToPanel,
+            .rename = renameEditor,
+        };
+    }
+
+    fn terminalPanelRect(context: *anyopaque) ?ui.Rect {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        return if (self.panelActive()) self.panelRect() else null;
+    }
+
+    fn moveEditorToPanel(context: *anyopaque, pane: *GroupPane, tab: *Tab) !void {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        try self.moveToPanel(pane, tab);
+    }
+
+    fn renameEditor(context: *anyopaque, tab: *Tab) !void {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        if (TerminalEditorInput.instanceOf(tab.input)) |instance| try self.showRename(instance);
+    }
+
     pub fn moveToPanel(self: *Controller, pane: *GroupPane, tab: *Tab) !void {
         if (tab.terminal_control == null) return;
         const service = self.service orelse return;

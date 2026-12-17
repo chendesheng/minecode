@@ -324,10 +324,9 @@ pub const EditorDropTarget = struct {
         window: *ui.Window,
         /// The active file-icon theme, so the drag image matches the tab strip.
         file_icon_theme: *const fn (*anyopaque) file_icon.FileIconThemeData,
-        terminal_panel_rect: *const fn (*anyopaque) ?ui.Rect,
+        terminal: editor_tabs_control.TerminalTabActions,
         clear_hover: *const fn (*anyopaque) void,
         transfer: EditorPart.TransferHost,
-        move_terminal_to_panel: *const fn (*anyopaque, *GroupPane, *Tab) anyerror!void,
     };
 
     pub fn init(self: *EditorDropTarget, allocator: std.mem.Allocator, part: *EditorPart, queue: *window.Queue, configuration: *?*ConfigurationService, theme_palette: *?*ThemeColors, pointer: *ui.Pointer, host: Host) void {
@@ -429,7 +428,7 @@ pub const EditorDropTarget = struct {
 
     pub fn dragTarget(self: *EditorDropTarget, source: DragSource, mouse: ui.MouseEvent) ?DragTarget {
         if (source.tab) |tab| {
-            if (tab.terminal_control != null and (if (self.host.terminal_panel_rect(self.host.context)) |rect| geometry.contains(rect, mouse.x, mouse.y) else false))
+            if (tab.terminal_control != null and (if (self.host.terminal.panel_rect(self.host.terminal.context)) |rect| geometry.contains(rect, mouse.x, mouse.y) else false))
                 return .terminal_panel;
         }
         const pane = self.part.viewAt(mouse.x, mouse.y) orelse return null;
@@ -728,7 +727,7 @@ pub const EditorDropTarget = struct {
         const copy = event.data_transfer.drop_effect == .copy;
         const source = event.source.pane;
         switch (event.target orelse return) {
-            .terminal_panel => try self.host.move_terminal_to_panel(self.host.context, source, tabs[0]),
+            .terminal_panel => try self.host.terminal.move_to_panel(self.host.terminal.context, source, tabs[0]),
             .tabs => {
                 const strip = self.drag_tab_drop orelse return;
                 try self.dropEditors(source, tabs, strip.pane, strip.index, copy, event.source.tab == null);

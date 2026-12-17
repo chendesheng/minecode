@@ -769,19 +769,8 @@ pub const TerminalWorkbench = struct {
                         host.requestFrame();
                     }
                 }.run,
-                .move_terminal_to_panel = struct {
-                    fn run(context: *anyopaque, pane: *GroupPane, tab: *Tab) !void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        try host.terminal_controller.moveToPanel(pane, tab);
-                    }
-                }.run,
-                .rename_terminal = struct {
-                    fn run(context: *anyopaque, tab: *Tab) !void {
-                        const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        if (@import("../contrib/terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input)) |instance| try host.terminal_controller.showRename(instance);
-                    }
-                }.run,
             },
+            .terminal = self.terminal_controller.editorTabActions(),
         };
         self.part.attachWindow(&self.window_events);
         self.part.attachTheme(&self.theme_controller.on_did_change_colors);
@@ -856,12 +845,7 @@ pub const TerminalWorkbench = struct {
             .context = self,
             .window = self.ui_window,
             .file_icon_theme = currentFileIconTheme,
-            .terminal_panel_rect = struct {
-                fn run(context: *anyopaque) ?ui.Rect {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    return if (host.terminal_controller.panelActive()) host.geometry().panelRect() else null;
-                }
-            }.run,
+            .terminal = self.editor_tab_menus.terminal,
             .clear_hover = struct {
                 fn run(context: *anyopaque) void {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
@@ -869,12 +853,6 @@ pub const TerminalWorkbench = struct {
                 }
             }.run,
             .transfer = self.group_actions.transfer,
-            .move_terminal_to_panel = struct {
-                fn run(context: *anyopaque, pane: *GroupPane, tab: *Tab) !void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    try host.terminal_controller.moveToPanel(pane, tab);
-                }
-            }.run,
         });
         errdefer self.editor_drop_target.deinit();
         self.services = .init(allocator);
