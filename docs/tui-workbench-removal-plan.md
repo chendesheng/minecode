@@ -14,7 +14,8 @@ to the mounted panes. See the [native host](#native-host-and-resolver-checks-on-
 [Markdown settings](#markdown-preview-checks-on-2026-12-17),
 [picker focus](#quick-input-blur-checks-on-2026-12-17),
 [model registration and settings](#model-registration-and-settings-checks-on-2026-12-17)
-and [group input](#group-input-checks-on-2026-12-17) checks
+[group input](#group-input-checks-on-2026-12-17) and
+[diff input and language associations](#diff-input-and-language-associations-on-2026-12-17) checks
 for later desktop changes.
 
 **How to read the checklist** — 54 of 56 boxes are checked. The
@@ -30,9 +31,9 @@ also track work outside the checkbox count.
 | --- | --- | --- |
 | Browser and services | UI queue, timers, capture, presentation, descriptors, strict startup, PTY transport registration, process delivery and extension runtime lifetime | Review reader and writer registration and verify the named-pipe deadline on Windows |
 | Desktop startup | DesktopMain.open, typed Workbench.startup, editor restoration and NativeWindow creation. IWorkbenchHost and workbenchHost.zig have been removed. | Split remaining service construction, feature callbacks and launch setup |
-| Feature owners | Editor and model subscriptions, workspace symbols, JSON and Markdown activation, untitled editor matching, Explorer and Outline construction, composite mounting, Git activation, merge actions | Language associations, configuration consumer bindings and other Phase 4 rows |
+| Feature owners | Editor and model subscriptions, workspace symbols, JSON and Markdown activation, untitled editor matching, Explorer and Outline construction, composite mounting, Git activation, merge actions, language associations | Configuration consumer bindings and other Phase 4 rows |
 | Rendering | Part-owned presentation hooks, registered overlays and cursor providers. The terminal frame entry delegates to ui.Window. | Finish event-driven updates to retained elements and editor hit testing |
-| Input | Dialog, menu and Quick Input capture, window keybindings, per-group tab selection, group transfers, pane input and terminal reports | Remove the nested diff and Multi Diff coordinate adapters |
+| Input | Dialog, menu and Quick Input capture, window keybindings, per-group tab selection, group transfers, pane input, mounted diff editors, Multi Diff headers and terminal reports | Verify clipped rows and drag behavior in installed builds |
 | Launch and pager | CLI, reload loop, TerminalHostLoop.run, native wait-file lifetime, separate streaming and Git patch owners | Linux and Windows verification |
 
 The source inventory uses Minecode `77bfe5bd2` and the pinned
@@ -980,7 +981,9 @@ The UI window targets pointer capture, the modal backdrop or the hit box
 in that order. The host normalizes terminal release reports and passes
 window gestures to the queue. [Group event delivery](workbench-shell-inventory.md#group-pointer-and-tab-dispatch)
 uses the mounted box. Search results use the mounted editor listener.
-Nested diff and Multi Diff surfaces still require a local event.
+Diff and Multi Diff receive the same window event through their mounted
+containers. Editor roots convert coordinates to viewport cells and retain
+the target. Direct widget tests can still dispatch local samples.
 
 ### Phase 7 — Finish process launch and retire the shell
 
@@ -3245,3 +3248,28 @@ At `7cea694e2` the results editor receives its own DOM mouse events.
 `zig build check check-workbench test-tui -Dtest-filter='search editor'
 -Dfast-dev -j2 --summary all` passed 117 steps and both filtered cases
 with zero production exceptions. The full batch was not repeated.
+
+### Diff input and language associations on 2026-12-17
+
+These focused Debug runs used macOS arm64, Zig 0.17.1, `-Dfast-dev -j2`
+and the same upstream pin. The installed and performance checkpoints
+above predate these changes.
+
+* The initial `Diff` batch passed 126 cases, skipped one and failed the
+  glyph hover case. The two extension-host cases in this batch used
+  `-Dinterop-filter='async content hovers'` and passed. A traced run located
+  a missing move after re-enabling hover. A second traced run exposed the
+  missing leave. The [group review](workbench-shell-inventory.md#group-pointer-and-tab-dispatch)
+  records both causes.
+* At `f5540c9bf`, the `files.associations` filter passed three cases,
+  including [unmounted registration](workbench-shell-inventory.md#configured-language-associations).
+  Both `test-extension-host -Dinterop-filter='public reference commands'`
+  cases passed, including selection delivery before the next command.
+* At `87b2d9529`, `zig build check check-workbench test-tui
+  -Dtest-filter=hover -Dtest-workers=4 -Dfast-dev -j2 --summary all`
+  passed all 117 steps, with 76 passes, three skips and zero production
+  import exceptions. This includes the previously failing glyph hover.
+* At `1f598c5c6`, `zig build test-tui -Dtest-filter=diff -Dtest-workers=4
+  -Dfast-dev -j2 --summary all` passed all 93 steps with 140 passes and
+  eight skips. The Git Graph test verifies one trusted press in the
+  modified editor and one collapse or expansion per disclosure click.

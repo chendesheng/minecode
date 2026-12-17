@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `7cea694e2`.
+This snapshot covers the 2026-12-17 working tree based on `1f598c5c6`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 892 | DesktopMain.open, launch setup, restore and reload, initial editor requests | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 257 | Readiness, decoded input, suspend, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 2552 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 2551 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -540,6 +540,19 @@ lines 190–205) uses focus and selection to style graph SVGs. Neither
 stylesheet determines activation order. The lifecycle tests above do
 not establish visual parity for row actions or graph strokes.
 
+### Configured language associations
+
+The baseline `workbenchWindow.zig:453` supplied a group-backed binding.
+The pinned `WorkbenchLanguageService.updateMime` registers patterns and
+fires the language change event. Minecode gives each shared document a
+language registry. The old loop missed models without a tab and applied
+the same change once per split. `ConfiguredLanguageAssociations` observes
+model publication and reads the model service once per configuration
+change. `EditorDocument.applyFileAssociations` owns the pattern strings,
+resolves the MIME type and notifies the registry before detection.
+`configurationService.test.zig` checks that an open file and an unmounted
+reference receive the same pattern and immediately lose it on removal.
+
 ### Group pointer and Tab dispatch
 
 In `editorGroupView.ts`, `layout` assigns the editor container its own
@@ -548,13 +561,23 @@ event. Browser mouse handlers register on their view nodes. The terminal
 formerly walked from the hit node to a group CSS class, searched every
 group for that node, then subtracted the group origin and title rows.
 
-Each mounted group now receives events with its own listener context.
-`editorGroupView.zig` reads the editor container’s `boundingRect` before
-activation. `editorPane.zig` still translates events for embedded diff
-and Multi Diff surfaces. Direct DOM controls receive the
-original event. The existing `editor_instance` height and container styles
-supply the box. The mounted diff hover test dispatches window movements
-across both gutters, and the Settings modal test checks query focus.
+The group handles activation and sequential focus. The old
+`onPaneMouse` intercepted events before the target and discarded document,
+target and trust information. Like `DiffEditorWidget` and
+`DiffEditorItemTemplate` in the pin, the two editors now mount under the
+same parent. Diff controls handle the sash, overview, inline deletion
+and gutter before the event reaches a side. Multi Diff handles the outer
+scroll position, item activation and binary action. Header buttons run
+their own listeners. The widget removes its listener when unbound.
+
+`MouseHandler._createMouseTarget` in the pin uses the event target and
+last render data. Repainting on pointer lookup replaced a gutter cell
+during capture. Repainting while handling the move then lost the hover
+path needed for leave. The terminal now retains the window target through
+both steps. `contentHover.test.zig` checks trusted moves on both sides,
+settings changes, leave and text selection. The Git smoke cases exercise
+the gutter, virtualized editor and disclosure button. Direct widget
+tests can still supply local samples without a document event.
 
 In the pin, `SearchEditor.createEditor` mounts the query and result
 containers as siblings. `SearchWidget` emits `onDidToggleContext`, which
@@ -583,8 +606,8 @@ and double-click source navigation. Its `preview.ts` message handler checks
 the active resource. These handlers depend on the target and the current
 preview, independently of how the theme styles the link.
 
-`EditorGroupView.onPaneMouse` yields to the mounted preview body before
-group coordinate conversion. `ViewBody.mountWithListener` preserves the
+The mounted preview receives the original event.
+`ViewBody.mountWithListener` preserves the
 listener on reparenting. `Surface.onMouse` rejects an obsolete body after
 a source switch. Only the extension translates virtual row coordinates.
 The window resolves the pointer from the rendered link or text box.

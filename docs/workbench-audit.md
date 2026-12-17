@@ -419,11 +419,11 @@ events on the view root, as in `mouseHandler.ts`. The widget hit test uses
 the retained container of the original target, corresponding to the
 fingerprint path in `mouseTarget.ts`. Re-rendering on press can detach a
 selectable hover row before the document performs its default action.
-As in `editorGroupView.ts`, the mounted group receives pointer input.
-EditorPart listens at the editor container, leaving child DOM controls
-to handle the original event. EditorGroupView translates the coordinates
-for embedded surfaces. A toolbar event forwarded by Multi Diff is
-synthetic and skips this conversion. The group clears hover on leave.
+The group handles activation. Diff and Multi Diff listen on their
+mounted nodes. Header buttons receive the window event directly.
+As in `MouseHandler._createMouseTarget`, the editor uses the original
+target with the last rendered geometry. The [pointer review](workbench-shell-inventory.md#group-pointer-and-tab-dispatch)
+records the hover and selection regressions.
 Settings handles unclaimed presses on its body. The search toolbar
 preserves the explicit focus change in `SettingsEditor2.clearSearchResults`.
 Other rows allow the browser's default blur and focus behavior. The main-thread editor listener

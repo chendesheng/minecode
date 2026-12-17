@@ -1700,10 +1700,10 @@ to the view-scoped menu and opens the grouped actions through the context
 menu service. The checked state follows severity, active-file and exclusion
 options. Screen reader announcements remain open.
 
-The window hit-tests native mouse input. Each mounted editor container
-adapts coordinates for embedded surfaces such as Multi Diff. Events
-dispatched by a surface to its own nodes pass through the container
-without being sent back to the surface. Settings uses the original event
+The window hit-tests native mouse input. Embedded diff editors share
+the window event path. Multi Diff handles scrolling and item activation.
+The diff widget handles its own controls, and each editor uses the
+original target with viewport-relative cells. Settings uses the original event
 on its body. Native buttons and checkboxes activate on matching release,
 even if a paint reconstructed the control between samples. The search
 toolbar preserves focus when clearing the query.
@@ -3427,9 +3427,9 @@ disposing a view body.
   at startup and resolves file paths through the ported language associations
   (the old hard-coded extension map is gone). `workbench/services/language/common/languageService.zig`
   ports the workbench registration surface, including `files.associations` →
-  configured associations. The TUI workbench feeds `files.associations` into
-  every opened editor (re-detecting the language and rebuilding comment/bracket
-  support) and re-applies it after a settings reload.
+  configured associations. Each shared document owns its registration
+  strings. The workbench applies patterns on model publication and settings
+  changes, including to documents without a mounted editor.
 - The language-support helpers are ported: rich bracket grouping and
   forward/reversed bracket search (`RichEditBrackets`, `BracketsUtils`),
   `ScopedLineTokens`, electric-character matching, and `OnEnterSupport`
