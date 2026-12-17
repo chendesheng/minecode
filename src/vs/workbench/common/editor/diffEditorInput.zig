@@ -61,8 +61,8 @@ const Labels = struct {
             }
             const left = original.getDescription(.MEDIUM);
             const right = modified.getDescription(.MEDIUM);
-            labels.force_description = labels.force_description and (left orelse "").len != 0 and
-                (right orelse "").len != 0 and !std.mem.eql(u8, left.?, right.?);
+            labels.force_description = labels.force_description and left != null and right != null and
+                left.?.len > 0 and right.?.len > 0 and !std.mem.eql(u8, left.?, right.?);
             if (left != null and right != null and (left.?.len > 0 or right.?.len > 0)) {
                 var scratch = std.heap.ArenaAllocator.init(allocator);
                 defer scratch.deinit();
