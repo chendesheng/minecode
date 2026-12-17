@@ -4814,9 +4814,6 @@ fn terminalWindowHost(workbench: *TerminalWorkbench) terminal_window_controller.
         fn get(context: *anyopaque) *TerminalWorkbench {
             return @ptrCast(@alignCast(context));
         }
-        fn panelRect(context: *anyopaque) ui.Rect {
-            return get(context).geometry().panelRect();
-        }
         fn closeEditorHost(context: *anyopaque) GroupPane.CloseHost {
             return get(context).closeEditorHost();
         }
@@ -4858,7 +4855,6 @@ fn terminalWindowHost(workbench: *TerminalWorkbench) terminal_window_controller.
         .layout_api = &workbench.layout_api,
         .dialogs = &workbench.dialog_api,
         .context_menu = &workbench.context_menu_api,
-        .panel_rect = Adapter.panelRect,
         .tab_focus = &workbench.tab_focus,
         .close_editor_host = Adapter.closeEditorHost,
         .close_tab = Adapter.closeTab,

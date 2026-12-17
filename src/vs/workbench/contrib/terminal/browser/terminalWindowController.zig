@@ -494,10 +494,16 @@ pub const Controller = struct {
         return true;
     }
 
+    fn panelRect(self: *const Controller) ui.Rect {
+        const panel = self.host.panel_part;
+        if (!panel.isVisible() or panel.pane.active_id == null) return .{};
+        return panel.base.bounds orelse .{};
+    }
+
     pub fn syncSize(self: *Controller) void {
         if (!self.terminalVisible()) return self.tabbed_view.cancelDrag();
         const service = self.service orelse return;
-        const rect = self.host.panel_rect(self.host.context);
+        const rect = self.panelRect();
         self.tabbed_view.layoutInstances(rect, service);
 
         const parent = self.host.panel_part.pane.activeContainer() orelse return;
@@ -561,7 +567,7 @@ pub const Controller = struct {
             }
             fn panelRectFn(context: *anyopaque) ui.Rect {
                 const c = get(context);
-                return c.host.panel_rect(c.host.context);
+                return c.panelRect();
             }
             fn panelFocusedFn(context: *anyopaque) bool {
                 const c = get(context);
@@ -619,7 +625,7 @@ pub const Controller = struct {
 
     fn revealActiveTab(self: *Controller) void {
         const service = self.service orelse return;
-        self.tabbed_view.revealActive(service, self.host.panel_rect(self.host.context));
+        self.tabbed_view.revealActive(service, self.panelRect());
     }
 
     fn terminalConfig(self: *const Controller) terminal_configuration.Config {
