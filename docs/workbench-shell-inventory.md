@@ -247,6 +247,30 @@ that a window owns the corresponding feature.
 | 4071, 4118, 4287–4309 | Native | The PTY backend starts processes and delivers exit status. The terminal controller disposes exited instances and updates terminal UI. |
 | 4335–4354, 4365–4374 | Application | Pane lifetime, lookup and active input follow EditorPart and group models. Concrete window helpers still expose these to callers. |
 
+#### Languages, Git and editor opening
+
+| Lines | Responsibility | Original methods and current bindings |
+| --- | --- | --- |
+| 4385, 4797–4808 | Application | The old activation method installed language providers and decorated current panes. Editor registrations follow CodeEditorService and marker events, including editors inside Multi Diff. |
+| 4523–4563, 4697–4703, 4791 | Application | Provider command execution, links and inlay menus used a window callback with its own retained label. Commands, navigation and opener services supply those operations. |
+| 4630–4640, 4814–4858 | Application | JSON, Markdown and declarative defaults formerly queried window configuration helpers. Language adapters follow workspace and configuration events. Extension registration and defaults still have desktop bindings. |
+| 4646–4674, 4738–4786 | Application | Sticky definition lookup and peek ownership used window state. Definition navigation and ReferencesController own pending work, model changes and disposal. |
+| 4862–4870 | Native | The JSON process launch and cancellation belong to the language runtime. The desktop supplies access to the client. |
+| 4888–4950, 5006, 5095 | Application | The shell activated Git, registered revision reads and refreshed status. The extension activates separately from SCM mounting. The provider and model own repository lifetime. |
+| 4963, 5101–5139, 5187–5193 | Application | Changes and Graph formerly called the window for group changes, resource commands, refresh, commit and navigation. SCM commands and the Git command contribution supply these handlers. |
+| 5016–5024, 5085 | Application | Desktop comparison launch uses editor opening and diff inputs. Revision comparison uses live or virtual models. Neither consumes a pager stream. |
+| 5026–5056 | Native | Comparison file reads require owned paths, worker I/O and cleanup. File launch still supplies those bindings independently of the patch parser. |
+| 5145–5181 | Application | The shell mounted, rendered and selected input for Changes and Graph. SCMContribution registers both views and their list and menu lifetimes before provider activation. |
+| 5201–5243 | Application | Configuration, URI conversion and Extensions setup used concrete window helpers. Desktop bindings still supply the extension service. Part and view storage own visibility and restoration. |
+| 5250–5262 | Application | Window wrappers recorded and navigated locations. Registered commands resolve the history service and use the group's navigation host. |
+| 5266–5287, 5300–5304, 5329 | Application | EditorOpening owns resource matching, preview options, group choice and pending opens. ImagePreviewPane uses its bound input. The window still exposes path helpers. |
+| 5293, 5314 | Native | Worker creation and cancellation use the owning window's I/O and event queue. Editor and image requests detach before teardown. |
+| 5308 | Application | StatusbarService supplies hints to callers formerly using the shell. |
+| 5336–5369, 5473–5502 | Application | The old window dispatched provider actions and notified extensions of keys. Symbol navigation uses editor services. BuiltinExtensionHost subscribes to the focused text editor. |
+| 5403–5440 | Application | URL and side editor routing used a window callback. LinkDetector and the Markdown adapter supply target and column preferences through the opener. Native launching remains a boundary. |
+| 5509–5565, 5581–5609, 5618–5642 | Application | GroupActions and editor commands now select, move and close editors through groups. Tab input uses the mounted group. Desktop helpers still expose activation by index, pane focus and some close operations. |
+| 5570, 5614 | Application | Group focus events update the active editor. The desktop still supplies a concrete pane destruction callback. |
+
 ### Pager declaration review
 
 The ranges below refer to declaration lines at `77bfe5bd2`, including
