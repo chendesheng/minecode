@@ -171,7 +171,6 @@ const secret_backend_mod = @import("../../platform/secrets/node/fileSecretBacken
 pub const SplitDirection = grid_mod.Orientation;
 /// Target selector shared by the move/copy editor and group commands, port of
 /// upstream `SelectedEditorsMoveCopyArguments.to`.
-pub const GroupLocation = editor_groups.GroupLocation;
 pub const Focus = enum { editor, sidebar, statusbar, breadcrumbs, panel };
 
 pub const DiffRef = git_mod.DiffRef;
@@ -2718,37 +2717,6 @@ pub const TerminalWorkbench = struct {
         try self.group_actions.switchTab(delta);
     }
 
-    pub fn switchGroup(self: *TerminalWorkbench, delta: isize) !void {
-        self.part.setMaximizedGroup(null);
-        const groups = try self.service.getGroups(self.allocator, .CREATION_TIME);
-        defer self.allocator.free(groups);
-        if (groups.len <= 1) return;
-
-        const current = for (groups, 0..) |group, index| {
-            if (group == self.service.activeGroup()) break index;
-        } else 0;
-
-        const count: isize = @intCast(groups.len);
-        var offset: isize = 1;
-        while (offset <= count) : (offset += 1) {
-            const next_index: usize = @intCast(@mod(@as(isize, @intCast(current)) + delta * offset, count));
-            const candidate = groups[next_index];
-            if (candidate == self.service.activeGroup()) continue;
-            const pane = self.paneForGroup(candidate) orelse continue;
-            if (pane.tabs.items.len == 0) continue;
-            self.service.activateGroup(candidate);
-            pane.syncActivePane();
-            if (self.activeTab()) |tab| try tab.ensureControllers();
-            return;
-        }
-    }
-
-    pub const GroupDirection = enum { left, right, up, down };
-
-    fn findAdjacentPane(self: *TerminalWorkbench, direction: editor_groups.GroupDirection, wrap: bool) !?*GroupPane {
-        return self.part.findGroup(.{ .direction = direction }, self.activePane() orelse return null, wrap);
-    }
-
     fn focusPane(_: *TerminalWorkbench, pane: *GroupPane) !void {
         if (pane.activeTab()) |tab| try tab.ensureControllers();
         pane.focus();
@@ -2761,42 +2729,8 @@ pub const TerminalWorkbench = struct {
         self.focusEditor();
     }
 
-    /// `<C-w>h/j/k/l`: focus the nearest pane in a direction using the laid-out
-    /// grid rectangles. This mirrors VS Code's directional group navigation
-    /// without needing the browser grid's DOM geometry.
-    pub fn navigateGroup(self: *TerminalWorkbench, direction: GroupDirection) !void {
-        const target = try self.findAdjacentPane(switch (direction) {
-            .left => .LEFT,
-            .right => .RIGHT,
-            .up => .UP,
-            .down => .DOWN,
-        }, false) orelse return;
-        self.service.activateGroup(target.group);
-        if (target.activeTab() == null and target.tabs.items.len > 0) {
-            try target.activateTab(target.tabs.items[0]);
-        }
-        target.syncActivePane();
-        if (self.activeTab()) |tab| try tab.ensureControllers();
-    }
-
-    /// Port of the `workbench.action.focus*Group` family. `wrap` matches
-    /// upstream's focus actions, which wrap at the grid edge.
-    pub fn focusGroupLocation(self: *TerminalWorkbench, location: GroupLocation) !void {
-        const source = self.activePane() orelse return;
-        if (try self.part.findGroup(.{ .location = location }, source, true)) |view| try self.focusPane(view);
-    }
-
-    pub fn focusActiveGroup(self: *TerminalWorkbench) !void {
-        const pane = self.activePane() orelse return;
-        try self.focusPane(pane);
-    }
-
     fn destroyPane(self: *TerminalWorkbench, pane: *GroupPane) void {
         self.part.destroyGroup(pane, self.groupTransferHost());
-    }
-
-    pub fn cycleGroup(self: *TerminalWorkbench) !void {
-        try self.focusGroupLocation(.next);
     }
 
     pub fn closeAllEditors(self: *TerminalWorkbench) !void {
@@ -2825,13 +2759,6 @@ pub const TerminalWorkbench = struct {
 
     pub fn showExplorer(self: *TerminalWorkbench) !void {
         if (try self.showActivityById("explorer")) self.focusSidebar();
-    }
-
-    /// Preferred side-by-side split direction from
-    /// `workbench.editor.openSideBySideDirection` (upstream
-    /// `preferredSideBySideGroupDirection`).
-    pub fn preferredSideBySideDirection(self: *TerminalWorkbench) editor_groups.GroupDirection {
-        return editor_groups.preferredSideBySideGroupDirection(if (self.configuration) |config| config.interface() else null);
     }
 
     /// Port of `workbench.action.splitEditor`: duplicate the active editor

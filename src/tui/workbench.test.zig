@@ -1702,7 +1702,7 @@ test "Workbench: splitEditor follows openSideBySideDirection" {
     try workbench.setUserSettingsPaths(&.{settings_path});
     workbench.ensureConfigurationReady();
     try workbench.setUserConfigurationValue("workbench.editor.openSideBySideDirection", .{ .string = "down" });
-    try std.testing.expectEqual(editor_groups.GroupDirection.DOWN, workbench.preferredSideBySideDirection());
+    try std.testing.expectEqual(editor_groups.GroupDirection.DOWN, workbench.group_actions.preferredSideBySideDirection());
 
     const source = workbench.part.group_views.items[0];
     _ = try workbench.commands.execute("workbench.action.splitEditor");
@@ -1728,14 +1728,14 @@ test "Workbench: directional group navigation and join all groups" {
     try workbench.splitActive(.horizontal);
     try std.testing.expectEqualStrings("nav_b.txt", workbench.activeTab().?.input.getName());
 
-    try workbench.navigateGroup(.left);
+    try workbench.commands.execute("workbench.action.focusLeftGroup");
     try std.testing.expectEqualStrings("nav_b.txt", workbench.activeTab().?.input.getName());
     // Switch the source group to its other tab, then navigate across groups.
     try workbench.activateIndex(0);
     try std.testing.expectEqualStrings("nav_a.txt", workbench.activeTab().?.input.getName());
-    try workbench.navigateGroup(.right);
+    try workbench.commands.execute("workbench.action.focusRightGroup");
     try std.testing.expectEqualStrings("nav_b.txt", workbench.activeTab().?.input.getName());
-    try workbench.navigateGroup(.left);
+    try workbench.commands.execute("workbench.action.focusLeftGroup");
     try std.testing.expectEqualStrings("nav_a.txt", workbench.activeTab().?.input.getName());
 
     // Joining drops the split copy whose model is already open in the target.
@@ -12111,12 +12111,12 @@ test "Workbench: markdown preview to the side uses an ordinary editor group and 
         try wb.markdown_previews.showSource();
         _ = try wb.closeActive();
         wb.service.activateGroup(target.group);
-        try wb.focusActiveGroup();
+        try wb.commands.execute("workbench.action.focusActiveEditorGroup");
         try std.testing.expectEqualStrings("Preview source.md", preview.input.getName());
         try wb.markdown_previews.showSource();
         try std.testing.expect(wb.activeTab().?.file_input != null);
         wb.service.activateGroup(target.group);
-        try wb.focusActiveGroup();
+        try wb.commands.execute("workbench.action.focusActiveEditorGroup");
         _ = try wb.closeActive();
         try std.testing.expectEqual(@as(usize, 1), wb.groupCount());
         try std.testing.expect(wb.activeTab().?.isMarkdown());
@@ -12140,7 +12140,7 @@ test "Workbench: markdown side preview reuses a group below and survives closing
     const source_group = wb.activePane().?;
     const below = try wb.group_actions.newEmptyGroup(.DOWN);
     wb.service.activateGroup(source_group.group);
-    try wb.focusActiveGroup();
+    try wb.commands.execute("workbench.action.focusActiveEditorGroup");
     const ctrl_k = ui.KeyEvent{ .key = .{ .char = 'k' }, .mods = .{ .ctrl = true } };
     const v = ui.KeyEvent{ .key = .{ .char = 'v' } };
     try std.testing.expect(dispatchWindowKey(wb, &ctrl_k));
@@ -12201,12 +12201,12 @@ test "Workbench: breadcrumb symbol filtering survives editor group focus changes
     try std.testing.expect(first != second);
     try second.activeTab().?.editor.setCursorPosition(Position.init(2, 1));
     workbench.service.activateGroup(first.group);
-    try workbench.focusActiveGroup();
+    try workbench.commands.execute("workbench.action.focusActiveEditorGroup");
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     for ([_]*GroupPane{ second, first }) |pane| {
-        try workbench.cycleGroup();
+        try workbench.commands.execute("workbench.action.navigateEditorGroups");
         try std.testing.expectEqual(pane, workbench.activePane().?);
         try renderFrame(workbench, &out.writer);
         const row = try workbench.ui_window.grid().rowText(allocator, 1);

@@ -93,7 +93,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(second.editor.cursorStyleOverride() == null);
             try expectCursorShape(split.view, .block);
 
-            try workbench.switchGroup(-1);
+            try workbench.commands.execute("workbench.action.focusPreviousGroup");
             try std.testing.expect(workbench.activeTab().? == second);
             try std.testing.expect(split.editor.cursorStyleOverride() == null);
             try expectCursorShape(second.view, .block);
