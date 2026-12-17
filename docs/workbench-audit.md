@@ -787,8 +787,11 @@ the models and publish affected keys with the workspace target. Folder
 observers see the updated values. Profile selection uses ordered settings
 paths. Application, policy and remote layers are still missing.
 
-The initial service binding publishes affected keys for consumers that
-subscribed before settings loaded. The SCM controller reads the count
+DesktopMain now creates the workspace and loads settings before
+constructing the portable workbench, matching the ordering in
+`desktop.main.ts`. Consumers read initial values directly and subscribe
+to the same service across profile and folder changes. The temporary
+configuration proxy and its initial synthetic change have been removed. The SCM controller reads the count
 badge configuration observable directly. Changes and Graph resolve
 IConfigurationService on mount. The compact folder observable survives
 unrelated configuration changes and is released with the view.

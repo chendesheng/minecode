@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `1f598c5c6`.
+This snapshot covers the 2026-12-17 working tree based on `fa66142f2`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -11,10 +11,10 @@ Paths are relative to `src/vs/workbench/`.
 | File | Lines | Responsibility | Remaining work |
 | --- | ---: | --- | --- |
 | `browser/workbench.zig` | 333 | Strict instantiation, registry startup, context-key handler, lifecycle listeners, part construction, notifications, layout and restore | Separate the cell geometry and editor listener dependencies still reached through Layout |
-| `electron-browser/desktop.main.zig` | 892 | DesktopMain.open, launch setup, restore and reload, initial editor requests | Finish separating launch-only service setup from the renderer |
+| `electron-browser/desktop.main.zig` | 913 | DesktopMain.open, launch setup, restore and reload, initial editor requests | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 257 | Readiness, decoded input, suspend, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 2551 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 2532 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -701,7 +701,7 @@ keeps the window context stable and swaps the workspace data.
 | --- | --- | --- |
 | `setWorkspaceFolders` (2850), `replaceWorkspace` (2865) | Reattaching services disposed the breadcrumb controls, picker and outline. In the pin, `BreadcrumbsModel._onDidChangeWorkspaceFolders` recomputes file info and calls the existing control through `onDidUpdate`. | Each model subscribes to the workspace service. The terminal resolves the relative CLI path against a relative root and keeps the canonical path for other roots. The picker owns its folder inputs. `breadcrumbModel.test.zig` checks the update count and disposal. `breadcrumbsControl.test.zig` changes and removes the root before presentation. |
 | `setUserConfigurationValue` (2933), `setUserSettingsPaths` (2938) | A settings path change tore down listeners, watchers and the service. Profile updates now replace the settings inputs on the existing service. | The controller reads the initial notification position through `IConfigurationService` and subscribes during construction. The layout test checks service identity, changes and reset for the shared center, status and toast position. |
-| `ensureConfiguration` (2976) | The window used to reattach existing consumers, including Search and notifications. At startup those objects do not yet exist. The pin constructs SearchView with configuration and creates notification handlers during Workbench rendering. | `SearchView.init` installs one listener on the same service passed into its controller. Disposal removes it. The notification factory resolves configuration through the accessor. Other initial bindings remain in `TerminalWorkbench.bindConfiguration`. |
+| `ensureConfiguration` (2976) | The window used to reattach existing consumers, including Search and notifications. At startup those objects do not yet exist. The pin constructs SearchView with configuration and creates notification handlers during Workbench rendering. | `SearchView.init` installs one listener on the same service passed into its controller. Disposal removes it. The notification factory resolves configuration through the accessor. At `fa66142f2` DesktopMain creates the workspace and live service before constructing the workbench. The startup-order regression in `src/tui/workbench.test.zig` checks service identity and reads the initial tab mode before startup. The remaining theme, Git, terminal, breadcrumb and migration calls are in `TerminalWorkbench.bindConfiguration`. |
 
 ## Keybinding lookup and invalidation
 

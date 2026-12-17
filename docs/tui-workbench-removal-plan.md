@@ -1,5 +1,7 @@
 # Remove the production TUI workbench shell
 
+**[Remaining work and verification handoff](#remaining-work-and-verification-handoff)**
+
 **Status on 2026-12-17** — The seven baseline production files have been
 retired. The executable has no production import of `src/tui/`. The
 [ownership ledger](workbench-shell-inventory.md) lists the remaining desktop
@@ -39,6 +41,92 @@ also track work outside the checkbox count.
 The source inventory uses Minecode `77bfe5bd2` and the pinned
 [VS Code 1.147.0](https://github.com/microsoft/vscode/tree/e31c2e52f563620846caab877103f630ea361b9c).
 Recheck callers on the implementation branch before each extraction.
+
+## Remaining work and verification handoff
+
+The 2026-12-17 checkpoint through `fa66142f2` removes the temporary
+`ConfigurationServiceBinding`. The original TUI shell and pager files
+are retired. Streaming and Git patch handling remain separate. The two unchecked Phase 0 items cover the full baseline
+review. The work below also remains in the prose exit criteria.
+
+**Local verification at `fa66142f2`** — On macOS arm64, Zig 0.17.1 ran
+`zig build check check-tests check-workbench test-tui -Dfast-dev
+-Dtest-workers=4 -j2 --summary all`. The process exited 0 with 133/133
+steps successful, 2,733 tests passed, 96 skipped and zero production
+import exceptions. The test runner printed warnings and a command line
+labelled “failed command” on stderr, then reported `test-tui success`.
+The other test layers were compile-checked. The full release suite,
+fresh install and performance measurements remain outstanding on this revision.
+
+### Desktop services and feature ownership
+
+1. **Finish initial settings delivery.** Start at
+   `electron-browser/terminalWorkbench.zig`, method `bindConfiguration`.
+   The settings service now exists before construction. Supply it to
+   `WorkbenchThemeController.ensureThemeService`, Git model initialization,
+   `terminalWindowController.Controller` and
+   `BreadcrumbsControlCollection.init`. Each already has listener and
+   disposal code. Reuse it, remove the separate desktop binding pass and
+   ensure the first settings read happens before any command uses the
+   feature. Keep migrations at their registered lifecycle phase. Exercise
+   empty and restored windows, initial profile values, a profile switch,
+   a folder switch and teardown before startup. Verify one subscription
+   per owner and no duplicate refresh on the first real settings edit.
+2. **Finish the service contracts.** Layout and several parts still use
+   the concrete configuration service to read the first workspace root,
+   resource overrides or editor options. Inject the workspace context and
+   `IConfigurationService` separately. Preserve language overrides, the
+   single-folder workspace target, Zen Mode overrides and keyless reloads.
+   Remove nullable startup fallbacks only after checking partial teardown
+   and standalone fixtures. Compare `DesktopMain.initServices` and the
+   corresponding part constructors at the pin.
+3. **Move workspace reactions to subscribers.** In
+   `TerminalWorkbench.replaceWorkspace`, trace Search, Quick Access,
+   Multi Diff, terminal root changes and view state. Stop work that borrows
+   old paths before releasing the old workspace. Publish configuration
+   before the folder event and keep removed folders valid through delivery.
+   Verify failed replacements preserve the previous workspace, terminal
+   root and working settings. Check multi-root additions, removals and
+   switching back to an empty window.
+4. **Review remaining callbacks at their callers.** Follow `setFocus`,
+   `focusedLayoutPart`, `focusLayoutPart`, pane lifecycle and copy callbacks
+   to Layout, EditorPart and the registered panes. Check extension typing,
+   deletion and argument conversions against `MainThreadCommands` and the
+   editor command registrations. Keep terminal capability calls narrow.
+   Verify commands run once, focus returns after dialogs and editor closures
+   release resources while the window stays open.
+
+### Presentation, launch and release
+
+5. **Trace retained view updates.** Start at `EditorPart.beforePaint`,
+   `prepareEditorArea` and `EditorGroupView.layoutEditorArea`. Separate
+   geometry and painting from changes that should follow editor, group,
+   theme or configuration events. Verify idle frames, inactive splits,
+   resize, and hit targets after settings changes. Exercise clipped and
+   recycled Multi Diff rows, inline deleted ranges, scrollbar drags and
+   pointer release outside the pane. The new mounted tests cover an
+   ordinary visible row and disclosure, not the full drag matrix.
+6. **Finish native startup and readiness review.** Follow
+   `desktop.main.zig` from `runWindow` through discovery, extension host
+   start, restart, consumer disposal and reload. Preserve one-shot launch
+   requests, shutdown vetoes, editor wait-file status and backup recovery.
+   Audit reader and writer registration and cancellation in the UI queue.
+   Verify the Windows named-pipe deadline and Linux PTY behavior on those
+   platforms. Keep streaming stdin and Git patch reconstruction independent.
+7. **Complete the baseline audit.** Use
+   [the inventory](workbench-shell-inventory.md) and its CSV. All 1,169
+   declarations have a group classification. Record method, caller, CSS
+   where applicable, upstream test, first divergence and a regression for
+   each uncovered path. The two open boxes are not a count of remaining
+   implementation changes.
+8. **Refresh release evidence.** Follow the
+   [release commands](#verification-and-release-criteria) on the final
+   source revision. Record skips separately. Install to a fresh prefix and
+   run the offline suite, streamed UTF-8 before EOF and cancellation,
+   real single-file and multi-file Git diffs and commit comparisons.
+   Recheck startup, typing, resize and memory using the original
+   `77bfe5bd2` fixture and matching flags. Record platform, commit and
+   timings. The earlier 86-scenario run and benchmark cover `37ed11b92`.
 
 ### Editor and configuration checks after the release checkpoint
 
@@ -427,8 +515,10 @@ and cancels pending work even when the rest of the window remains open.
 service. Its watcher follows the selected files. Reloads emit changed keys
 before workspace folder observers read settings. SCM activity and both
 mounted views use the configuration service from the service collection.
-The desktop still constructs the first service, prepares workspace roots
-and supplies the initial configuration to the theme, Git, terminal and breadcrumb services.
+DesktopMain creates and registers the workspace context and configuration
+before Workbench construction. Layout, parts and editor services consume
+the live settings service. Theme, Git, terminal, breadcrumb and migration
+setup still runs through `TerminalWorkbench.bindConfiguration`.
 
 The Problems quick-fix request, action-set, label, picker-item and
 completion state moved from `TerminalWorkbench` to the markers-owned
