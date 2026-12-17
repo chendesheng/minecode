@@ -668,5 +668,90 @@ pub fn MountedTests(comptime Host: type, comptime createView: anytype) type {
             defer a.free(selections);
             try std.testing.expectEqualSlices(Selection, &.{range}, selections);
         }
+
+        test "Workbench: Multi Diff scrollbar drag releases outside the pane and renders recycled rows" {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            const ui = @import("ui");
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const original_text = "old 1\nold 2\nold 3\nold 4\nold 5\nold 6\nold 7\nold 8\nold 9\nold 10\nold 11\nold 12\nold 13\nold 14\nold 15\nold 16\nold 17\nold 18\nold 19\nold 20\n";
+            const modified_text = "new 1\nnew 2\nnew 3\nnew 4\nnew 5\nnew 6\nnew 7\nnew 8\nnew 9\nnew 10\nnew 11\nnew 12\nnew 13\nnew 14\nnew 15\nnew 16\nnew 17\nnew 18\nnew 19\nnew 20\n";
+            const URIs = @import("../../../../../base/common/uri.zig").URI;
+            var resources = try a.alloc(@import("../../../../common/editor.zig").IMultiDiffEditorResource, 3);
+            defer a.free(resources);
+            var owned_uris: [3]std.Uri = undefined;
+            var owned_strings: [6][]u8 = undefined;
+            var owned_count: usize = 0;
+            defer for (owned_strings[0..owned_count]) |string| a.free(string);
+            for (0..3) |index| {
+                const left_name = try std.fmt.allocPrint(a, "left{d}.txt", .{index});
+                defer a.free(left_name);
+                const right_name = try std.fmt.allocPrint(a, "right{d}.txt", .{index});
+                defer a.free(right_name);
+                try tmp.dir.writeFile(io, .{ .sub_path = left_name, .data = original_text });
+                try tmp.dir.writeFile(io, .{ .sub_path = right_name, .data = modified_text });
+                const left_path = try tmp.dir.realPathFileAlloc(io, left_name, a);
+                defer a.free(left_path);
+                const right_path = try tmp.dir.realPathFileAlloc(io, right_name, a);
+                defer a.free(right_path);
+                var left_file = try URIs.file(a, left_path);
+                defer left_file.deinit();
+                var right_file = try URIs.file(a, right_path);
+                defer right_file.deinit();
+                const left_encoded = try left_file.toStringEncoded(a);
+                const right_encoded = try right_file.toStringEncoded(a);
+                owned_strings[owned_count] = left_encoded;
+                owned_count += 1;
+                owned_strings[owned_count] = right_encoded;
+                owned_count += 1;
+                owned_uris[0] = try std.Uri.parse(left_encoded);
+                owned_uris[1] = try std.Uri.parse(right_encoded);
+                resources[index] = .{ .original = owned_uris[0], .modified = owned_uris[1] };
+            }
+            const window = try TestWindow.init(a, io, &.{}, 90, 16);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.editor_api.openMultiDiffResources(.{ .multiDiffSource = try std.Uri.parse("multi-diff-editor:scroll-drag"), .resources = resources });
+            for (0..6000) |_| {
+                if (wb.activeTab()) |tab| if (multi_diff_editor_mod.fromTab(tab)) |multi| {
+                    if (!multi.widget.getViewModel().?.isLoading()) break;
+                };
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
+            }
+            const tab = wb.activeTab() orelse return error.TestExpectedMultiDiffTab;
+            const multi = multi_diff_editor_mod.fromTab(tab) orelse return error.TestExpectedMultiDiffTab;
+            var out: std.Io.Writer.Allocating = .init(a);
+            defer out.deinit();
+            try wb.ui_window.render(&out.writer, .{});
+            const scroll = multi.widget.impl.scroll_view;
+            try std.testing.expect(scroll.layout.scrollHeight > scroll.height);
+            try std.testing.expect(multi.widget.impl.visibleItems().len < multi.widget.getViewModel().?.items().len);
+
+            var down = ui.MouseEvent{ .kind = .down, .button = .left, .is_trusted = true, .x = multi.widget.impl.origin_x + scroll.width, .y = multi.widget.impl.origin_y + 1 };
+            _ = try wb.window_events.dispatchPointerInput(wb.ui_window, &down);
+            try std.testing.expect(multi.widget.impl.scrollbar_drag);
+            const before = scroll.layout.scrollTop;
+            var move = ui.MouseEvent{ .kind = .move, .button = .left, .is_trusted = true, .x = 0, .y = multi.widget.impl.origin_y + scroll.height + 20 };
+            _ = try wb.window_events.dispatchPointerInput(wb.ui_window, &move);
+            try std.testing.expect(multi.widget.impl.scrollbar_drag);
+            try std.testing.expect(scroll.layout.scrollTop > before);
+            var up = move;
+            up.kind = .up;
+            _ = try wb.window_events.dispatchPointerInput(wb.ui_window, &up);
+            try std.testing.expect(!multi.widget.impl.scrollbar_drag);
+            try std.testing.expect(wb.window_events.pointer_capture == null);
+
+            out.clearRetainingCapacity();
+            try wb.ui_window.render(&out.writer, .{});
+            const items = multi.widget.getViewModel().?.items();
+            try std.testing.expect(multi.widget.impl.visibleItems().len > 0);
+            var last_visible = false;
+            for (multi.widget.impl.visibleItems()) |item| {
+                if (item == items[items.len - 1]) last_visible = true;
+            }
+            try std.testing.expect(last_visible);
+        }
     };
 }

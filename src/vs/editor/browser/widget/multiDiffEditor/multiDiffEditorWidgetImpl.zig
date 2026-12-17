@@ -216,6 +216,7 @@ pub const MultiDiffEditorWidgetImpl = struct {
     }
 
     pub fn destroy(self: *Self) void {
+        self.finishScrollbarDrag();
         self.setFocused(false) catch {};
         self.detachModel();
         if (self.layout_listener) |id| self.scroll_view.on_did_change_layout.unlisten(id);
@@ -959,26 +960,37 @@ pub const MultiDiffEditorWidgetImpl = struct {
     }
 
     pub fn dispatchMouse(self: *Self, event: *ui.MouseEvent) !bool {
+        if (self.scrollbar_drag) {
+            if (event.kind == .move) {
+                try self.setScrollbarDrag(event.y);
+                event.preventDefault();
+                return true;
+            }
+            if (event.kind == .up or event.kind == .click or event.kind == .cancel) {
+                self.finishScrollbarDrag();
+                event.preventDefault();
+                return true;
+            }
+        }
         if (event.x == self.scroll_view.width and event.y < self.scroll_view.height) {
             const content_height = self.scroll_view.layout.scrollHeight;
             const view_height = self.scroll_view.height;
             if (content_height > view_height and view_height > 0) {
-                if (event.kind == .down or (event.kind == .move and self.scrollbar_drag)) {
-                    self.scrollbar_drag = event.kind == .down;
-                    const thumb_height = @max(1, view_height * view_height / content_height);
-                    const desired = (event.y +| (thumb_height / 2)) * content_height / view_height;
-                    try self.setScrollState(@intCast(@min(desired, content_height -| view_height)), @intCast(self.scroll_view.scroll_left));
+                if (event.kind == .down) {
+                    self.scrollbar_drag = true;
+                    self.queue.capturePointer(.{ .context = self, .dispatch = capturedScrollbarPointer, .cancel = cancelScrollbarCapture });
+                    try self.setScrollbarDrag(event.y);
                     event.preventDefault();
                     return true;
                 }
                 if (event.kind == .up) {
-                    self.scrollbar_drag = false;
+                    self.finishScrollbarDrag();
                     event.preventDefault();
                     return true;
                 }
             }
         }
-        if (event.kind == .down) self.scrollbar_drag = false;
+        if (event.kind == .down) self.finishScrollbarDrag();
 
         if (event.kind == .wheel) {
             self.leaveEditorHover();
@@ -1025,6 +1037,49 @@ pub const MultiDiffEditorWidgetImpl = struct {
         };
         if (event.kind == .move) self.leaveEditorHover();
         return false;
+    }
+
+    fn setScrollbarDrag(self: *Self, y: usize) !void {
+        const content_height = self.scroll_view.layout.scrollHeight;
+        const view_height = self.scroll_view.height;
+        if (content_height <= view_height or view_height == 0) return;
+        const thumb_height = @max(1, view_height * view_height / content_height);
+        const desired = (y +| (thumb_height / 2)) * content_height / view_height;
+        try self.setScrollState(@intCast(@min(desired, content_height -| view_height)), @intCast(self.scroll_view.scroll_left));
+    }
+
+    fn finishScrollbarDrag(self: *Self) void {
+        self.queue.releasePointer(self);
+        self.scrollbar_drag = false;
+    }
+
+    fn capturedScrollbarPointer(context: *anyopaque, input: dispatch.PointerInput) bool {
+        const self: *Self = @ptrCast(@alignCast(context));
+        if (!self.scrollbar_drag) return false;
+        var event: ui.MouseEvent = .{
+            .kind = switch (input.kind) {
+                .move => .move,
+                .up => .up,
+                .click => .click,
+                .cancel => .cancel,
+                else => return false,
+            },
+            .x = input.x -| self.origin_x,
+            .y = input.y -| self.origin_y,
+            .button = input.button,
+            .mods = input.mods,
+        };
+        _ = self.dispatchMouse(&event) catch |err| {
+            self.last_error = err;
+            self.finishScrollbarDrag();
+            return false;
+        };
+        return true;
+    }
+
+    fn cancelScrollbarCapture(context: *anyopaque) void {
+        const self: *Self = @ptrCast(@alignCast(context));
+        self.scrollbar_drag = false;
     }
     pub fn pointerAt(self: *Self, x: usize, y: usize) !ui.Pointer {
         const row = self.scroll_view.layout.renderedViewport.start + y;

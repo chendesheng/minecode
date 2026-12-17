@@ -316,6 +316,37 @@ pub fn Tests(comptime View: type) type {
             try testing.expect(try f.widget.dispatchMouse(&up));
         }
 
+        test "View: MultiDiffEditorWidget captures scrollbar drags beyond the pane" {
+            const a = try textItem("/first.txt", "a\nb\nc", "A\nB\nC");
+            defer a.release();
+            const b = try textItem("/second.txt", "x\ny\nz", "X\nY\nZ");
+            defer b.release();
+            const c = try textItem("/third.txt", "one\ntwo\nthree", "ONE\nTWO\nTHREE");
+            defer c.release();
+            var f: Fixture = .{};
+            try f.init(&.{ a, b, c }, .noCardsNonCompact, 80, 5);
+            defer f.deinit();
+            _ = try f.draw(80, 5);
+            var down = ui.MouseEvent{ .kind = .down, .x = 79, .y = 0, .button = .left };
+            try testing.expect(try f.widget.dispatchMouse(&down));
+            try testing.expect(f.widget.impl.scrollbar_drag);
+            try testing.expect(f.queue.pointer_capture != null);
+            const before = f.widget.impl.scroll_view.layout.scrollTop;
+            // Captured motion outside the pane still scrolls to the requested row.
+            try testing.expect(f.queue.beginPointerInput(.{ .kind = .move, .x = 0, .y = 100 }));
+            try testing.expect(f.widget.impl.scrollbar_drag);
+            try testing.expect(f.widget.impl.scroll_view.layout.scrollTop > before);
+            // Releasing outside the pane ends the drag and clears capture.
+            try testing.expect(f.queue.beginPointerInput(.{ .kind = .up, .x = 0, .y = 100 }));
+            try testing.expect(!f.widget.impl.scrollbar_drag);
+            try testing.expect(f.queue.pointer_capture == null);
+
+            // Losing capture also ends the drag.
+            _ = try f.widget.dispatchMouse(&down);
+            try testing.expect(f.queue.cancelPointerCapture());
+            try testing.expect(!f.widget.impl.scrollbar_drag);
+        }
+
         test "View: MultiDiffEditorWidget exposes host view model and only visible templates" {
             const a = try textItem("/first.txt", "a\nb\nc\nd\ne\nf", "A\nB\nC\nD\nE\nF");
             defer a.release();
