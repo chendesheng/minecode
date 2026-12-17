@@ -266,7 +266,7 @@ pub fn Tests(comptime Host: type, comptime createView: anytype, comptime native:
             try input.search_editor.form.setValue(.search, "  1234567😀abc  ");
             try wb.commands.execute("rerunSearchEditorSearch");
             try std.testing.expectEqualStrings("Search", input.base.getName());
-            _ = try wb.window_events.dispatchChecked(input.search_editor.pending_at.?);
+            try waitForSearch(wb);
             try std.testing.expect(observer.before_search);
             try std.testing.expectEqual(1, observer.count);
             try std.testing.expectEqualStrings("Search: 1234567😀...", input.base.getName());
@@ -274,7 +274,7 @@ pub fn Tests(comptime Host: type, comptime createView: anytype, comptime native:
             // Different queries can have the same visible prefix.
             try input.search_editor.form.setValue(.search, "1234567😀xyz");
             try wb.commands.execute("rerunSearchEditorSearch");
-            _ = try wb.window_events.dispatchChecked(input.search_editor.pending_at.?);
+            try waitForSearch(wb);
             try std.testing.expectEqual(1, observer.count);
             try std.testing.expectEqualStrings("1234567😀xyz", input.search_editor.configuration_model.config.query);
             for ([_]struct { []const u8, []const u8 }{
