@@ -872,7 +872,9 @@ pub const Tab = struct {
             if (pane.focus) |focus| focus(pane.context);
             return self.setEditorFocused(true);
         }
-        if (self.markdown_preview != null or self.terminal_control != null) return self.setEditorFocused(true);
+        // EditorGroupView.focus delegates to the pane. A text pane with a
+        // query header restores either its input or its results control.
+        if (self.text_editor_header != null or self.markdown_preview != null or self.terminal_control != null) return self.setEditorFocused(true);
         if (self.multi_diff) |multi| {
             multi.vtable.focus(multi.context) catch {};
             return;

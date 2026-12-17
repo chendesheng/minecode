@@ -33,7 +33,13 @@ pub fn Tests(comptime Host: type, comptime createView: anytype, comptime native:
             try std.testing.expect(wb.search_window.view == null);
             try wb.commands.execute("search.action.openNewEditor");
             const input = SearchEditorInput.fromBase(wb.activeTab().?.input).?;
-            try input.search_editor.form.setValue(.search, "alpha");
+            var rendered: std.Io.Writer.Allocating = .init(allocator);
+            defer rendered.deinit();
+            try renderFrame(wb, &rendered.writer);
+            const query = &input.search_editor.form;
+            try std.testing.expect(query.search.currentNode().? == wb.ui_window.document().focusedElement());
+            for ("alpha") |ch| try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .{ .char = ch } }));
+            try std.testing.expectEqualStrings("alpha", query.value(.search));
             try wb.commands.execute("rerunSearchEditorSearch");
             try std.testing.expect(!input.search_editor.reset_cursor);
             try waitForSearch(wb);
