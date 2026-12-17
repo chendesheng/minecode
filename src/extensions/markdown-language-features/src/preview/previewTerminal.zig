@@ -1476,7 +1476,7 @@ pub fn updateMarkdownPanel(self: *Tab, source: *FileEditorInput, source_editor: 
     if (panel.source == source and fromTab(self).?.editor == source_editor) return;
     const manager: *Manager = @ptrCast(@alignCast(self.markdown_preview.?.delegate));
     const old = fromTab(self).?;
-    const preview = try createMarkdownPreview(self, source.document, source_editor, old.options, old.theme);
+    const preview = try createMarkdownPreview(self, source.document, source_editor, manager.getConfiguration(source.document.path), old.theme);
     errdefer preview.deinit();
     const title = try std.fmt.allocPrint(self.allocator, "Preview {s}", .{source.base.getName()});
     defer self.allocator.free(title);

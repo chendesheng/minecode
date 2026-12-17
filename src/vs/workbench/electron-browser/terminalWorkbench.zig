@@ -723,7 +723,7 @@ pub const TerminalWorkbench = struct {
         self.markdown_previews = .{
             .allocator = allocator,
             .part = self.part,
-            .configuration = &self.configuration,
+            .configuration = self.configuration_api,
             .theme_palette = &self.theme_controller.theme_palette,
             .clipboard = self.clipboard_api,
             .statusbar = &self.statusbar_api,
@@ -2011,7 +2011,6 @@ pub const TerminalWorkbench = struct {
         const themes = try self.theme_controller.ensureThemeService();
         try themes.setConfiguration(configuration);
         try self.workspace_extensions.git.model.setConfiguration(configuration);
-        try self.markdown_previews.attachConfiguration(configuration);
         try self.terminal_controller.setConfiguration(configuration);
         try self.breadcrumbs.attachServices(self.workspace, configuration);
         try self.configuration_migrations.bind(configuration);

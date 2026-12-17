@@ -16,7 +16,7 @@ const EditorPart = @import("../../../../vs/workbench/browser/parts/editor/editor
 const groups = @import("../../../../vs/workbench/services/editor/common/editorGroupsService.zig");
 const EditorInput = @import("../../../../vs/workbench/common/editor/editorInput.zig").EditorInput;
 const FileEditorInput = @import("../../../../vs/workbench/contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorInput;
-const ConfigurationService = @import("../../../../vs/workbench/services/configuration/browser/configurationService.zig").ConfigurationService;
+const IConfigurationService = @import("../../../../vs/platform/configuration/common/configuration.zig").IConfigurationService;
 const ThemeColors = @import("../../../../vs/workbench/browser/themeColors.zig").ThemeColors;
 const MarkdownPreviewConfig = @import("previewConfig.zig").MarkdownPreviewConfig;
 const IDisposable = @import("../../../../vs/base/common/lifecycle.zig").IDisposable;
@@ -37,7 +37,7 @@ pub const MarkdownPreviewManager = struct {
 
     allocator: std.mem.Allocator,
     part: *EditorPart,
-    configuration: *const ?*ConfigurationService,
+    configuration: IConfigurationService,
     theme_palette: *const ?*ThemeColors,
     copy_host: GroupPane.CopyEditorHost,
     link_host: @import("preview.zig").Host,
@@ -47,27 +47,17 @@ pub const MarkdownPreviewManager = struct {
     custom_editor: IDisposable = .none,
     active_editor_listener: ?usize = null,
     visible_editor_listener: ?usize = null,
-    configuration_listener: ?struct { service: *ConfigurationService, id: usize } = null,
+    configuration_listener: ?@import("../../../../vs/base/common/event.zig").SignalSubscription = null,
 
     pub fn reportLinkError(self: *MarkdownPreviewManager, err: anyerror) void {
         var buffer: [256]u8 = undefined;
         self.statusbar.showHint(std.fmt.bufPrint(&buffer, "Cannot open link: {s}", .{@errorName(err)}) catch return);
     }
 
-    pub fn attachConfiguration(self: *MarkdownPreviewManager, service: *ConfigurationService) !void {
-        self.detachConfiguration();
-        self.configuration_listener = .{ .service = service, .id = try service.listenConfigurationChange(self, onConfigurationChanged) };
+    // extension.shared.ts subscribes once and lets each preview compare
+    // settings for its own resource, including changes to folder overrides.
+    fn onConfigurationChanged(_: @import("../../../../vs/platform/configuration/common/configuration.zig").Change, self: *MarkdownPreviewManager) !void {
         self.updateConfiguration();
-    }
-
-    pub fn detachConfiguration(self: *MarkdownPreviewManager) void {
-        if (self.configuration_listener) |listener| listener.service.unlistenConfigurationChange(listener.id);
-        self.configuration_listener = null;
-    }
-
-    fn onConfigurationChanged(change: @import("../../../../vs/platform/configuration/common/configuration.zig").Change, self: *MarkdownPreviewManager) !void {
-        const config = @import("../../../../vs/platform/configuration/common/configuration.zig");
-        if (config.affectsConfiguration(change, "markdown")) self.updateConfiguration();
     }
 
     pub fn registerListeners(self: *MarkdownPreviewManager) !void {
@@ -82,7 +72,8 @@ pub const MarkdownPreviewManager = struct {
     pub fn deinit(self: *MarkdownPreviewManager) void {
         self.custom_editor.dispose();
         self.custom_editor = .none;
-        self.detachConfiguration();
+        if (self.configuration_listener) |listener| listener.dispose();
+        self.configuration_listener = null;
         if (self.visible_editor_listener) |id| self.part.service.on_did_visible_editors_change.unlisten(id);
         self.visible_editor_listener = null;
         if (self.active_editor_listener) |listener| self.part.service.on_did_active_editor_change.unlisten(listener);
@@ -134,25 +125,30 @@ pub const MarkdownPreviewManager = struct {
         pane.focus();
     }
 
-    pub fn getConfiguration(self: *MarkdownPreviewManager) MarkdownPreviewConfig {
-        return MarkdownPreviewConfig.load(self.configuration.*);
+    pub fn getConfiguration(self: *MarkdownPreviewManager, resource: []const u8) MarkdownPreviewConfig {
+        return MarkdownPreviewConfig.load(self.configuration, resource);
     }
 
     pub fn updateConfiguration(self: *MarkdownPreviewManager) void {
-        const config = self.getConfiguration();
         for (self.part.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
-                if (tab.markdown_preview == null) continue;
-                const previous = terminal_markdown_preview.fromTab(tab).?.options;
-                terminal_markdown_preview.fromTab(tab).?.setConfig(config);
-                if (!MarkdownPreviewConfig.eql(previous, config)) {
-                    if (terminal_markdown_preview.fromTab(tab)) |preview| preview.refresh(true);
-                }
+                const preview = terminal_markdown_preview.fromTab(tab) orelse continue;
+                const config = self.getConfiguration(preview.source_document.path);
+                if (MarkdownPreviewConfig.eql(preview.options, config)) continue;
+                preview.setConfig(config);
+                preview.refresh(true);
             }
         }
     }
 
     pub fn registerCustomEditor(self: *MarkdownPreviewManager, resolver: resolver_common.IEditorResolverService) !void {
+        if (self.configuration.on_did_change_configuration) |event| {
+            self.configuration_listener = try event.listenDisposable(self, onConfigurationChanged);
+        }
+        errdefer {
+            if (self.configuration_listener) |listener| listener.dispose();
+            self.configuration_listener = null;
+        }
         self.custom_editor = try resolver.registerEditor(custom_editor_glob, .{
             .id = custom_editor_view_type,
             .label = custom_editor_display_name,
@@ -175,7 +171,7 @@ pub const MarkdownPreviewManager = struct {
         if (preview and !tab.isMarkdown()) return;
         tab.setImageRuntime(self.copy_host.images);
         tab.setAsyncIo(self.copy_host.async_io);
-        try terminal_markdown_preview.toggleMarkdownEditor(self, tab, self.getConfiguration(), self.theme_palette.*);
+        try terminal_markdown_preview.toggleMarkdownEditor(self, tab, self.getConfiguration(tab.editor.document.path), self.theme_palette.*);
         pane.layout();
         try pane.onDidChangePaneControl(tab);
         if (pane == self.part.activeView() and pane.activeTab() == tab) self.layout.focusPart(.editor);
@@ -215,7 +211,7 @@ pub const MarkdownPreviewManager = struct {
         const tab = pane.activeTab() orelse return;
         if (!tab.isMarkdown() or tab.markdown_preview != null) return;
         const source = tab.file_input orelse return;
-        const direction = groups.preferredSideBySideGroupDirection(if (self.configuration.*) |configuration| configuration.interface() else null);
+        const direction = groups.preferredSideBySideGroupDirection(self.configuration);
         self.part.setMaximizedGroup(null);
         if (beside) self.layout.layout();
         const adjacent = if (beside) try self.part.findGroup(.{ .direction = direction }, pane, false) else pane;
@@ -232,7 +228,7 @@ pub const MarkdownPreviewManager = struct {
             try focusPane(target);
             return;
         }
-        const preview = try terminal_markdown_preview.initMarkdownPanel(self, self.copy_host.view_factory, self.allocator, source, tab.editor, pane.group, self.getConfiguration(), self.theme_palette.*, self.copy_host.images, self.copy_host.async_io, self.copy_host.window);
+        const preview = try terminal_markdown_preview.initMarkdownPanel(self, self.copy_host.view_factory, self.allocator, source, tab.editor, pane.group, self.getConfiguration(source.document.path), self.theme_palette.*, self.copy_host.images, self.copy_host.async_io, self.copy_host.window);
         {
             errdefer preview.deinit();
             try target.tabs.ensureUnusedCapacity(target.allocator, 1);

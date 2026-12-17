@@ -82,8 +82,7 @@ const Pending = struct {
     }
 
     fn setting(self: *Pending, key: []const u8, value: []const u8) bool {
-        const configuration = self.manager.configuration.* orelse return false;
-        const setting_value = configuration.getValue(key, .{ .resource = self.preview.source_document.path }) orelse return false;
+        const setting_value = self.manager.configuration.getValueWithOverrides(key, .{ .resource = self.preview.source_document.path }) orelse return false;
         return setting_value.* == .string and std.mem.eql(u8, setting_value.string, value);
     }
 
