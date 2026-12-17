@@ -289,6 +289,7 @@ pub const HideUnchangedRegionsFeature = struct {
             const r = self.region();
             r.is_dragged = if (top) .top else .bottom;
             self.pane.owner.drag = .{ .binding = self, .top = top, .initial_count = if (top) r.visible_line_count_top else r.visible_line_count_bottom };
+            if (event.is_trusted) self.pane.owner.captureDragStart(event.y);
         }
 
         fn onTop(context: ?*anyopaque, event: *ui.MouseEvent) void {

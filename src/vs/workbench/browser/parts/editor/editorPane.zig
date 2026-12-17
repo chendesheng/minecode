@@ -570,18 +570,8 @@ pub const Tab = struct {
     }
 
     pub fn dispatchPaneMouse(self: *Tab, event: *ui.MouseEvent) !bool {
-        if (self.isDiff() or self.isMultiDiff()) {
-            _ = self.handleDiffMouse(event) catch false;
-        } else {
-            if (self.codeEditorControl() == null) return false;
-            try self.ensureControllers();
-            if (self.controllers == null) return false;
-            _ = editor_input_dispatch.handleViewMouse(self.editor, self.view, event) catch |err| {
-                self.editor.setMessage("mouse failed: {s}", .{@errorName(err)});
-                return true;
-            };
-        }
-        return true;
+        const multi = self.multi_diff orelse return false;
+        return multi.vtable.dispatch_mouse(multi.context, event);
     }
 
     pub fn handleEditorKey(self: *Tab, event: *ui.KeyEvent, now_ms: i64, fallback: ?ui.KeyEvent) !void {
@@ -782,6 +772,7 @@ pub const Tab = struct {
         if (self.terminal_control != null or self.multi_diff != null) return;
         if (self.last_width != w or self.last_height != h) self.layoutCells(w, h);
         if (self.diff) |diff| {
+            try self.ensureControllers();
             try diff.widget.mount(element, x, y);
         } else {
             // Search results use the same editor listeners as a file.
@@ -918,28 +909,6 @@ pub const Tab = struct {
             diff.swapSides();
             self.syncDiffViews();
         }
-    }
-
-    pub fn handleDiffMouse(self: *Tab, event: *ui.MouseEvent) !bool {
-        if (self.multi_diff) |multi| return multi.vtable.dispatch_mouse(multi.context, event);
-        const diff = self.diff orelse return false;
-        try self.ensureControllers();
-        return diff.widget.dispatchMouseWith(event, .{ .context = self, .dispatch = dispatchDiffPaneMouse, .leave = leaveDiffPaneMouse });
-    }
-
-    fn dispatchDiffPaneMouse(context: *anyopaque, side: @import("../../../../editor/browser/widget/diffEditor/diffEditorWidget.zig").Side, view: *View, event: *ui.MouseEvent) !bool {
-        const self: *Tab = @ptrCast(@alignCast(context));
-        const controllers = (if (side == .original) self.original_controllers else self.controllers) orelse return view.dispatchMouse(event);
-        if (event.kind == .move) {
-            const other = if (side == .original) self.controllers else self.original_controllers;
-            if (other) |inactive| inactive.hideHovers();
-        }
-        return editor_input_dispatch.handleViewMouse(controllers.editor, view, event);
-    }
-
-    fn leaveDiffPaneMouse(context: *anyopaque) void {
-        const self: *Tab = @ptrCast(@alignCast(context));
-        self.hideEditorHovers();
     }
 
     pub fn focusedControllers(self: *Tab) ?*Controllers {

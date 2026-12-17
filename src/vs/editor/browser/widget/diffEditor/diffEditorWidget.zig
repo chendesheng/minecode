@@ -260,6 +260,7 @@ pub const DiffEditorWidget = struct {
     gutter_toolbar: gutter_feature.DiffGutterToolbar = undefined,
     /// Mounted gutter, toolbar, moved-block connectors and overview ruler.
     chrome: diff_chrome.Chrome,
+    input_container: ?*ui.Node = null,
     revert_buttons: revert_feature.RevertButtonsFeature = undefined,
     screen_x: usize = 0,
     screen_y: usize = 0,
@@ -910,6 +911,7 @@ pub const DiffEditorWidget = struct {
     /// CodeEditorWidget. An unbound template retains only widget-level
     /// state (options, event emitters and native resize subscription).
     fn detachModel(self: *Self, next: ?ModelBinding) RetainedViews {
+        if (next == null) self.detachPointer();
         if (!self.hasModel()) return .{};
         const allocator = self.allocator;
         const retain_original = if (next) |binding| binding.original == self.original_editor.document else false;
@@ -1584,6 +1586,13 @@ pub const DiffEditorWidget = struct {
     }
 
     pub fn mount(self: *Self, container: *ui.Node, x: usize, y: usize) !void {
+        if (self.input_container != container) {
+            self.detachPointer();
+            try container.addEventListener(self.pointerListener());
+            self.input_container = container.retain();
+        }
+        self.original_view.dom_mouse = true;
+        self.modified_view.dom_mouse = true;
         self.screen_x = x;
         self.screen_y = y;
         try self.chrome.body.mount(container);
@@ -1854,8 +1863,41 @@ pub const DiffEditorWidget = struct {
         return false;
     }
 
-    /// Routes a mouse event to the correct pane, handles the split drag and
-    /// keeps both panes aligned after a wheel scroll.
+    // Both CodeEditors are mounted in the same document. Intercept the
+    // diff controls in capture and let the original event reach the editor.
+    fn pointerListener(self: *Self) ui.Listener {
+        return .{ .context = self, .capture = true, .mouse_down = onMouse, .mouse_move = onMouse, .mouse_up = onMouse, .click = onMouse, .dblclick = onMouse, .wheel = onMouse };
+    }
+
+    fn detachPointer(self: *Self) void {
+        const container = self.input_container orelse return;
+        _ = container.removeEventListener(self.pointerListener());
+        container.release();
+        self.input_container = null;
+    }
+
+    fn onMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *Self = @ptrCast(@alignCast(context.?));
+        if (!event.is_trusted or event.default_prevented or !self.hasModel()) return;
+        const container = event.current_target orelse return;
+        if (container != self.input_container) return;
+        const bounds = container.boundingRect();
+        var local = event.*;
+        local.x = ui.cell.snap(@as(f64, @floatFromInt(event.x)) - bounds.floatX());
+        local.y = ui.cell.snap(@as(f64, @floatFromInt(event.y)) - bounds.floatY());
+        if (event.kind == .move) if (container.ownerDocument().defaultView()) |window| {
+            window.pointer = self.pointerAt(local.x, local.y) catch .default;
+        };
+        if (self.hide_unchanged.dispatchDrag(event) or (self.handleMouse(&local, null, true) catch |err| {
+            std.log.warn("Diff mouse input failed: {s}", .{@errorName(err)});
+            return;
+        })) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }
+
+    // Local delivery for embedders without a mounted event path.
     pub const MouseTarget = struct {
         context: *anyopaque,
         dispatch: *const fn (*anyopaque, Side, *View, *ui.MouseEvent) anyerror!bool,
@@ -1867,10 +1909,12 @@ pub const DiffEditorWidget = struct {
     }
 
     pub fn dispatchMouse(self: *Self, event: *ui.MouseEvent) !bool {
-        return self.dispatchMouseWith(event, if (self.native_input_services) |services| services.mouse_target else null);
+        if (self.hide_unchanged.dispatchDrag(event)) return true;
+        defer if (event.kind == .down) self.hide_unchanged.captureDragStart(event.y);
+        return self.handleMouse(event, if (self.native_input_services) |services| services.mouse_target else null, false);
     }
 
-    pub fn dispatchMouseWith(self: *Self, event: *ui.MouseEvent, target: ?MouseTarget) !bool {
+    fn handleMouse(self: *Self, event: *ui.MouseEvent, target: ?MouseTarget, mounted: bool) !bool {
         var dispatched = false;
         defer if (!dispatched and event.kind == .move) if (target) |handler| if (handler.leave) |leave| leave(handler.context);
         if (self.accessible_viewer.visible()) {
@@ -1889,8 +1933,6 @@ pub const DiffEditorWidget = struct {
             }
             return false;
         }
-        if (self.hide_unchanged.dispatchDrag(event)) return true;
-        defer if (event.kind == .down) self.hide_unchanged.captureDragStart(event.y);
         const widths = self.paneWidths();
         if (self.overview.drag != null or (widths.overview > 0 and event.x >= self.currentWidth() - widths.overview and self.sash.drag == null)) {
             if (self.overview.dispatchMouse(self.modified_editor, event)) {
@@ -1940,6 +1982,7 @@ pub const DiffEditorWidget = struct {
             if (adjusted.kind == .up and adjusted.x < view.editor.gutterGlyphWidth()) {
                 if (try self.dispatchFoldGlyph(side == .original, view, &adjusted)) return true;
             }
+            if (mounted) return false;
             dispatched = true;
             const handled = if (target) |handler| try handler.dispatch(handler.context, side, view, &adjusted) else try view.dispatchMouse(&adjusted);
             self.syncScrollFromPane(side);
@@ -1950,7 +1993,11 @@ pub const DiffEditorWidget = struct {
         if (event.x < widths.modifiedLeft() and event.kind != .wheel and !self.zones.draggingDeletedSelection()) {
             const changed = self.zones.updateDeletedHover(null);
             if (changed) self.modified_view.invalidate();
-            return changed;
+            return mounted or changed;
+        }
+        if (mounted and event.kind == .wheel and event.x < widths.modifiedLeft()) {
+            _ = self.modified_editor.setScrollTop(@intCast(@max(0, @as(i64, @intCast(self.modified_editor.scrollTop())) + event.delta_y)));
+            return true;
         }
         var adjusted = event.*;
         adjusted.x -|= widths.modifiedLeft();
@@ -1989,6 +2036,7 @@ pub const DiffEditorWidget = struct {
         if (event.kind == .up and adjusted.x < self.modified_editor.gutterGlyphWidth()) {
             if (try self.dispatchFoldGlyph(false, self.modified_view, &adjusted)) return true;
         }
+        if (mounted) return false;
         dispatched = true;
         const handled = if (target) |handler| try handler.dispatch(handler.context, .modified, self.modified_view, &adjusted) else try self.modified_view.dispatchMouse(&adjusted);
         return handled or hover_changed;
