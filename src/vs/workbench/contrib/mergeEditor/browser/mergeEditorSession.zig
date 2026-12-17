@@ -48,7 +48,7 @@ pub const MergeEditorSession = struct {
         input2_path: []const u8,
         result_path: []const u8,
         result_document: *EditorDocument,
-        configuration: ?*@import("../../../services/configuration/browser/configurationService.zig").ConfigurationService,
+        configuration: ?@import("../../../../platform/configuration/common/configuration.zig").IConfigurationService,
     ) !*MergeEditorSession {
         const self = try allocator.create(MergeEditorSession);
         errdefer allocator.destroy(self);
@@ -79,7 +79,7 @@ pub const MergeEditorSession = struct {
         const computer = try allocator.create(MergeDiffComputer);
         errdefer allocator.destroy(computer);
         computer.* = if (configuration) |service|
-            try MergeDiffComputer.initWithConfiguration(allocator, io, service.interface())
+            try MergeDiffComputer.initWithConfiguration(allocator, io, service)
         else
             try MergeDiffComputer.forAlgorithm(.advanced, io);
         errdefer computer.deinit();

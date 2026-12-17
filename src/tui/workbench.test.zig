@@ -11970,7 +11970,7 @@ test "Workbench: merge commands follow the active result pane and release it on 
     const events = wb.editor_api.on_did_active_editor_change;
     const before = events.listenerCount();
     {
-        const session = try session_mod.MergeEditorSession.create(allocator, io, base, left, right, result, tab.editor.document, wb.configuration);
+        const session = try session_mod.MergeEditorSession.create(allocator, io, base, left, right, result, tab.editor.document, wb.configuration_api);
         errdefer session.deinit();
         try merge.mount(tab, session, wb.editor_api, keys.interface(), wb.statusbar_api);
     }

@@ -623,7 +623,7 @@ fn openInitialEditors(
                     merge_request.input2,
                     merge_request.result,
                     file_input.document,
-                    workbench.configuration,
+                    workbench.configuration_api,
                 );
                 errdefer merge.deinit();
                 try merge_editor.mount(tab, merge, workbench.editor_api, workbench.core.context_keys, workbench.statusbar_api);
