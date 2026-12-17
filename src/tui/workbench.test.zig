@@ -19064,6 +19064,10 @@ test "Diff editor commands: registered accessibility help presents read-only nav
     try std.testing.expect(std.mem.indexOf(u8, content.items, "<keybinding:") == null);
     try std.testing.expect(std.mem.indexOf(u8, content.items, "Disable accessibility verbosity") != null);
     try renderFrame(wb, &frame.writer);
+    const help_root = native_view.nativeView(service.current.?.view).root_node.?;
+    try std.testing.expectEqual(help_root, wb.ui_window.document().focusedElement().?);
+    try std.testing.expectEqual(help_root, wb.ui_window.document().text_cursor.?.owner);
+    try std.testing.expectEqual(help_root.boundingRect().y.snap(), cursorCell(wb).?.row);
     const painted = try frameText(a, wb.ui_window.grid());
     defer a.free(painted);
     try std.testing.expect(std.mem.indexOf(u8, painted, "Accessibility Help") != null);

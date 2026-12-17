@@ -61,7 +61,7 @@ pub const AccessibleView = struct {
         try view.applyLineNumbersOverride(.Off);
         try view.setAriaLabel(if (provider.kind == .Help) "Accessibility Help" else "Accessible View");
         view.setThemeColors(if (theme) |value| value.interface() else null);
-        _ = view.setFocused(true);
+        view.focusEditor();
         return .{ .allocator = allocator, .provider = provider, .editor = editor, .view = view };
     }
 
@@ -111,10 +111,16 @@ pub const AccessibleView = struct {
         while (index >= 0 and index < count) : (index += step) {
             if (self.actionAt(@intCast(index))) |action| if (action.enabled) {
                 self.focused_action = @intCast(index);
+                if (self.caption) |caption| _ = caption.focus();
                 return;
             };
         }
+        self.focusContent();
+    }
+
+    fn focusContent(self: *AccessibleView) void {
         self.focused_action = null;
+        self.view.focusEditor();
     }
 
     fn mount(self: *AccessibleView, parent: *ui.Node) !void {
@@ -128,6 +134,8 @@ pub const AccessibleView = struct {
         _ = try layer.appendChild(container);
         const caption = try doc.createElement(.div);
         _ = try container.appendChild(caption);
+        caption.setFocusable(true);
+        try caption.setTabIndex(-1);
         try caption.setStyle(.{ .position = .absolute, .width = .{ .percent = 100 }, .height = .{ .cells = 1 } });
         const editor = try doc.createElement(.div);
         _ = try container.appendChild(editor);
@@ -189,12 +197,6 @@ pub const AccessibleView = struct {
             });
         }
     }
-
-    fn cursorCell(self: *AccessibleView) ?views.Cell {
-        if (self.focused_action != null) return null;
-        const cursor = self.view.cursorCell() orelse return null;
-        return .{ .row = self.bounds.y.snap() + 1 + cursor.row, .col = self.bounds.x.snap() + cursor.col };
-    }
 };
 
 const SpanStyle = struct {
@@ -244,8 +246,6 @@ pub const AccessibleViewService = struct {
     provider_id: ?contextkey.IContextKey = null,
     config_listener: ?usize = null,
     editor_listener: ?usize = null,
-    ui_window: ?*ui.Window = null,
-    cursor_provider: ?ui.Window.CursorRegistration = null,
     context_view_service: ?context_view.IContextViewService = null,
 
     pub const Host = struct {
@@ -284,21 +284,6 @@ pub const AccessibleViewService = struct {
         self.provider_id = provider;
     }
 
-    pub fn attachWindow(self: *AccessibleViewService, window: ?*ui.Window) void {
-        if (self.cursor_provider) |reg| {
-            self.cursor_provider = null;
-            if (self.ui_window) |prev| prev.removeCursorProvider(reg);
-        }
-        self.ui_window = window;
-        if (window) |win| {
-            self.cursor_provider = win.addCursorProvider(.{
-                .context = self,
-                .resolve = resolveCursor,
-                .priority = 100,
-            }) catch null;
-        }
-    }
-
     fn renderContext(context: *anyopaque, parent: *ui.Node) !void {
         const self: *AccessibleViewService = @ptrCast(@alignCast(context));
         const view = if (self.current) |*value| value else return;
@@ -326,15 +311,7 @@ pub const AccessibleViewService = struct {
         self.close(false);
     }
 
-    fn resolveCursor(context: *anyopaque) ui.Window.CursorResult {
-        const self: *AccessibleViewService = @ptrCast(@alignCast(context));
-        if (!self.visible()) return .pass;
-        const cell = self.cursorCell() orelse return .suppress;
-        return .{ .caret = .{ .row = cell.row, .col = cell.col, .shape = .block } };
-    }
-
     pub fn deinit(self: *AccessibleViewService) void {
-        self.attachWindow(null);
         self.close(false);
         if (self.config_listener) |id| self.configuration.?.on_did_change_configuration.?.unlisten(id);
         if (self.editor_listener) |id| self.editors.?.on_did_active_editor_change.unlisten(id);
@@ -357,7 +334,7 @@ pub const AccessibleViewService = struct {
             if (current.provider.kind == .View and current.provider.live != null and current.provider.live.?.custom_help) {
                 current.provider.kind = .Help;
                 current.showing_custom_help = true;
-                current.focused_action = null;
+                current.focusContent();
                 try self.refreshContent();
                 return;
             }
@@ -429,7 +406,7 @@ pub const AccessibleViewService = struct {
         defer self.allocator.free(content);
         try view.editor.replaceGeneratedContents(content, false);
         if (view.focused_action) |index| if (view.actionAt(index)) |action| {
-            if (!action.enabled) view.focused_action = null;
+            if (!action.enabled) view.focusContent();
         };
         self.updateContextKeys();
         self.host.request_frame(self.host.context);
@@ -471,11 +448,6 @@ pub const AccessibleViewService = struct {
         self.theme = theme;
         if (self.current) |*view| view.view.setThemeColors(if (theme) |value| value.interface() else null);
     }
-    pub fn cursorCell(self: *AccessibleViewService) ?views.Cell {
-        if (self.current) |*view| return view.cursorCell();
-        return null;
-    }
-
     fn onKeyDown(context: ?*anyopaque, event: *ui.KeyEvent) void {
         const self: *AccessibleViewService = @ptrCast(@alignCast(context.?));
         if (event.default_prevented or self.current == null) return;
@@ -527,7 +499,8 @@ pub const AccessibleViewService = struct {
 
     fn onMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
         const self: *AccessibleViewService = @ptrCast(@alignCast(context.?));
-        const window = self.ui_window orelse return;
+        const container = (self.current orelse return).container orelse return;
+        const window = container.ownerDocument().defaultView() orelse return;
         if (self.handleMouse(event, &window.pointer) catch true) {
             event.preventDefault();
             event.stopPropagation();
@@ -559,6 +532,7 @@ pub const AccessibleViewService = struct {
             };
             return true;
         }
+        if (event.kind == .down) view.focusContent();
         pointer.* = try view.view.pointerAt(x, y - 1);
         var local = event.*;
         local.x = x;

@@ -604,7 +604,6 @@ pub const TerminalWorkbench = struct {
         errdefer self.action_widget_service.deinit();
         try self.action_widget_service.bindContextKeys(self.context_keys.interface());
         self.accessible_view = .init(allocator, io, view_factory, .{ .context = self, .request_frame = requestWorkbenchFrame, .lookup_keybinding = accessibilityKeybindingLabel, .visibility_changed = accessibilityVisibilityChanged, .resolve_key = resolveWindowKey, .window = &self.window_events });
-        self.accessible_view.attachWindow(surface);
         errdefer self.accessible_view.deinit();
         try self.accessible_view.bindContextKeys(self.context_keys.interface());
         try @import("../workbench.common.main.zig").registerAccessibleViews(&self.accessible_view.registry);
