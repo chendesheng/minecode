@@ -264,6 +264,23 @@ test "bracket matching: updateBrackets caches and only matches collapsed selecti
     try std.testing.expectEqual(@as(usize, 0), data2.len);
 }
 
+test "bracket matching: always reuses enclosing pairs without overview markers" {
+    var fixture = try Fixture.init(std.testing.allocator, "(abc)");
+    defer fixture.deinit();
+
+    const inside = Selection.init(1, 3, 1, 3);
+    const first = try fixture.controller.updateBrackets(&.{inside});
+    try std.testing.expectEqual(1, first.len);
+    try std.testing.expect(first[0].brackets != null);
+    try std.testing.expectEqual(bracketMatching.DecorationKind.without_overview_ruler, first[0].options);
+    const pair = first[0].brackets.?;
+    const reordered = try fixture.controller.updateBrackets(&.{ inside, Selection.init(1, 1, 1, 1) });
+    try std.testing.expectEqual(2, reordered.len);
+    try std.testing.expectEqual(bracketMatching.DecorationKind.with_overview_ruler, reordered[0].options);
+    try std.testing.expectEqual(pair, reordered[1].brackets.?);
+    try std.testing.expectEqual(bracketMatching.DecorationKind.without_overview_ruler, reordered[1].options);
+}
+
 test "bracket matching: a query does not force syntax tokens outside the viewport" {
     const allocator = std.testing.allocator;
     var text: std.ArrayList(u8) = .empty;

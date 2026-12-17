@@ -36,11 +36,12 @@ pub const BracketsData = struct {
 pub const BracketMatchingController = struct {
     allocator: Allocator,
     model: *TextModel,
-    match_brackets: MatchBracketsMode = .near,
+    match_brackets: MatchBracketsMode = .always,
     has_focus: bool = true,
 
     last_brackets_data: std.ArrayList(BracketsData),
     last_version_id: u32 = 0,
+
     pub fn init(allocator: Allocator, model: *TextModel) BracketMatchingController {
         return .{
             .allocator = allocator,
@@ -177,23 +178,21 @@ pub const BracketMatchingController = struct {
             }.lessThan);
         }
 
-        var previous: std.ArrayList(BracketsData) = .empty;
-        defer previous.deinit(self.allocator);
-        if (self.last_version_id == version_id) {
-            try previous.appendSlice(self.allocator, self.last_brackets_data.items);
-        }
-
+        // Upstream borrows the previous data until the entire replacement
+        // is ready. Never reuse matches across a model version change.
+        const previous: []const BracketsData = if (self.last_version_id == version_id) self.last_brackets_data.items else &.{};
         var new_data: std.ArrayList(BracketsData) = .empty;
         errdefer new_data.deinit(self.allocator);
+        try new_data.ensureTotalCapacity(self.allocator, positions.items.len);
 
         var previous_index: usize = 0;
         for (positions.items) |position| {
-            while (previous_index < previous.items.len and previous.items[previous_index].position.isBefore(position)) {
+            while (previous_index < previous.len and previous[previous_index].position.isBefore(position)) {
                 previous_index += 1;
             }
 
-            if (previous_index < previous.items.len and previous.items[previous_index].position.equals(position)) {
-                try new_data.append(self.allocator, previous.items[previous_index]);
+            if (previous_index < previous.len and previous[previous_index].position.equals(position)) {
+                new_data.appendAssumeCapacity(previous[previous_index]);
                 continue;
             }
 
@@ -203,7 +202,7 @@ pub const BracketMatchingController = struct {
                 brackets = self.modelBrackets().findEnclosingBrackets(position, 20);
                 options = .without_overview_ruler;
             }
-            try new_data.append(self.allocator, .{ .position = position, .brackets = brackets, .options = options });
+            new_data.appendAssumeCapacity(.{ .position = position, .brackets = brackets, .options = options });
         }
 
         self.last_brackets_data.deinit(self.allocator);
