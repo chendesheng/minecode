@@ -2755,7 +2755,9 @@ test "View: overview markers honor the per-decoration flag" {
 
     var markers = std.array_list.Managed(decorationsOverviewRuler.Decoration).init(allocator);
     defer markers.deinit();
-    try view.replaceModelDecorations(DecorationOwner.bracket, &[_]editorBrowser.Decoration{
+    var brackets = editor.createDecorationsCollection();
+    defer brackets.clear() catch {};
+    try brackets.set(&[_]editorBrowser.Decoration{
         .{ .range = Range.init(1, 1, 1, 2), .kind = .bracket_match, .show_in_overview_ruler = false },
         .{ .range = Range.init(2, 1, 2, 2), .kind = .find_scope },
         .{ .range = Range.init(3, 1, 3, 2), .kind = .bracket_match },
