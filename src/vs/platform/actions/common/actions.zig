@@ -611,6 +611,7 @@ pub const ActionRegistries = struct {
 
 pub const MenuRegistration = struct {
     id: MenuId,
+    alt: ?ICommandAction = null,
     group: []const u8 = "",
     order: f64 = 0,
     when: ?*const contextkey.Expr = null,
@@ -719,6 +720,7 @@ pub fn registerAction2(registries: ActionRegistries, action2: Action2) !*ActionR
         if (menu.omit_precondition) menu_command.precondition = null;
         registration.menus.appendAssumeCapacity(try registries.menus.appendMenuItemTracked(menu.id, .{
             .command = menu_command,
+            .alt = menu.alt,
             .when = menu.when,
             .group = menu.group,
             .order = menu.order,
@@ -806,7 +808,7 @@ test "Action2 registers command, keybinding and menu contribution" {
             .weight = 200,
             .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyT) },
         }},
-        .menus = &.{.{ .id = menu_ids.CommandPalette, .group = "navigation", .order = 5 }},
+        .menus = &.{.{ .id = menu_ids.CommandPalette, .group = "navigation", .order = 5, .alt = .{ .id = "test.alt", .title = "Alternate" } }},
     };
     const registration = try registerAction2(registries, descriptor);
     defer registration.dispose();
@@ -820,6 +822,7 @@ test "Action2 registers command, keybinding and menu contribution" {
     try std.testing.expectEqual(@as(usize, 1), items.len);
     try std.testing.expectEqualStrings("Test Action", items[0].command.command.title);
     try std.testing.expectEqual(@as(f64, 5), items[0].command.order);
+    try std.testing.expectEqualStrings("test.alt", items[0].command.alt.?.id);
 
     var hidden = descriptor;
     hidden.command = .{ .id = "test.internal", .title = "Internal" };

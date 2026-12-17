@@ -228,7 +228,7 @@ pub const EditorTitleControl = struct {
         return null;
     }
 
-    pub fn runAction(self: *EditorTitleControl, hit: ToolbarHit, service: context_menus.IContextMenuService, anchor: context_menus.Anchor) !void {
+    pub fn runAction(self: *EditorTitleControl, hit: ToolbarHit, service: context_menus.IContextMenuService, anchor: context_menus.Anchor, alternate: bool) !void {
         if (!hit.enabled) return;
         if (std.mem.eql(u8, hit.id, overflow_id)) {
             const host = self.host orelse return;
@@ -243,6 +243,11 @@ pub const EditorTitleControl = struct {
         }
         for (self.primaryActions()) |action| {
             if (!std.mem.eql(u8, action.id(), hit.id)) continue;
+            // MenuEntryActionViewItem selects the enabled alternate action
+            // on Alt or Shift over the button. Terminal modifiers arrive on click.
+            if (alternate) {
+                if (action.alt) |alt| if (alt.enabled()) return alt.execute(null);
+            }
             if (action.enabled()) try action.execute(null);
             return;
         }

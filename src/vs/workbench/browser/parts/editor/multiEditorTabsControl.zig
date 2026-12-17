@@ -377,7 +377,7 @@ pub const MultiEditorTabsControl = struct {
                 if (event.button != .left or slot >= pane.toolbar_hits.items.len) return;
                 const action = pane.toolbar_hits.items[slot];
                 if (!action.enabled) return;
-                pane.title_control.runAction(action, menu, .mouse(event)) catch |err| self.report_error(host.context, err);
+                pane.title_control.runAction(action, menu, .mouse(event), event.mods.alt or event.mods.shift) catch |err| self.report_error(host.context, err);
                 if (self.menus.context_menu.current == null) self.layout.focusPart(.editor);
                 host.request_frame(host.context);
             },
