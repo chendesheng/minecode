@@ -1012,7 +1012,6 @@ pub const TerminalWorkbench = struct {
             .copy_support = &self.copy_support,
             .themes = &self.theme_controller,
             .window = &self.window_events,
-            .configuration = &self.configuration,
             .quick_input = self.quick_access.inputService(),
         };
         self.quick_diff = .{
@@ -2156,7 +2155,6 @@ pub const TerminalWorkbench = struct {
         const themes = try self.ensureThemeService();
         try themes.setConfiguration(self.configuration.?);
         try self.git_extension.model.setConfiguration(self.configuration);
-        try self.scm.setConfiguration(self.configuration);
         try self.markdown_previews.attachConfiguration(self.configuration.?);
         if (self.search_window.view) |view| try view.attachConfiguration(self.configuration.?);
         if (self.core.notification_controller) |controller| try controller.attachConfiguration(self.configuration);

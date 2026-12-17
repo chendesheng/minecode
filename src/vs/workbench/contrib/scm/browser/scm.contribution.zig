@@ -22,7 +22,6 @@ const scm_view = @import("scmViewPane.zig");
 const scm_history = @import("scmHistoryViewPane.zig");
 const Storage = @import("../../../../platform/storage/common/storage.zig").StorageService;
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
-const ConfigurationService = @import("../../../services/configuration/browser/configurationService.zig").ConfigurationService;
 const ThemeColors = @import("../../../browser/themeColors.zig").ThemeColors;
 const SCMActiveRepositoryController = @import("activity.zig").SCMActiveRepositoryController;
 const autorunModule = @import("../../../../base/common/observableInternal/reactions/autorun.zig");
@@ -60,8 +59,8 @@ pub const SCMContribution = struct {
     changes: ?*scm_view.SCMViewPane = null,
     history: ?*scm_history.SCMHistoryViewPane = null,
     activity: ?*SCMActiveRepositoryController = null,
-    configuration_service: ?*ConfigurationService = null,
-    configuration_listener: ?usize = null,
+    configuration_service: ?configuration.IConfigurationService = null,
+    configuration_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     sidebar_menus: ?*sidebar_part.SidebarViewMenus = null,
 
     const ProviderBinding = struct {
@@ -168,7 +167,6 @@ pub const SCMContribution = struct {
         copy_support: *ui.text_selection.CopySupport,
         themes: *@import("../../../services/themes/browser/workbenchThemeController.zig").Controller,
         window: *WindowQueue,
-        configuration: *const ?*ConfigurationService,
         quick_input: *@import("../../../../platform/quickinput/browser/quickInputService.zig").QuickInputService,
     };
 
@@ -234,19 +232,25 @@ pub const SCMContribution = struct {
         self.changes = view;
         try view.attachRepositories();
 
+        const settings = try accessor.get(configuration.configuration_service_id);
+        try view.setConfiguration(settings.*);
         const history = try scm_history.SCMHistoryViewPane.init(allocator, .{
             .layout = layout,
             .editors = changes_host.editor_service.?,
             .statusbar = (try accessor.get(@import("../../../services/statusbar/browser/statusbar.zig").statusbar_service_id)).*,
             .window = options.window,
-            .configuration = try accessor.get(configuration.configuration_service_id),
+            .configuration = settings,
         }, (try accessor.get(@import("../../../../platform/storage/common/storage.zig").storage_service_id)).*);
         self.history = history;
         history.scm_view_service = scm_views.*;
         history.commands = menus.command_registry;
         history.quick_input = options.quick_input;
         self.active_autorun = try autorunModule.autorun(allocator, self, activeRun, null);
-        try self.setViewConfiguration(options.configuration.*);
+        self.configuration_service = settings.*;
+        if (settings.on_did_change_configuration) |changes| {
+            self.configuration_listener = try changes.listenDisposable(self, onDidChangeConfiguration);
+        }
+        self.applyViewConfiguration();
         self.view_service.?.attachWindow(options.window);
         const colors = @import("../../../browser/themeColors.zig");
         const changes = &options.themes.on_did_change_colors;
@@ -299,25 +303,6 @@ pub const SCMContribution = struct {
         self.applyProviderState();
     }
 
-    pub fn detachConfiguration(self: *SCMContribution) void {
-        if (self.configuration_listener) |listener| self.configuration_service.?.unlistenConfigurationChange(listener);
-        self.configuration_listener = null;
-        self.configuration_service = null;
-        if (self.changes) |view| view.detachConfiguration();
-    }
-
-    pub fn setConfiguration(self: *SCMContribution, service: ?*ConfigurationService) !void {
-        try self.setViewConfiguration(service);
-    }
-
-    fn setViewConfiguration(self: *SCMContribution, service: ?*ConfigurationService) !void {
-        if (self.configuration_listener) |listener| self.configuration_service.?.unlistenConfigurationChange(listener);
-        self.configuration_service = service;
-        self.configuration_listener = null;
-        if (service) |config| self.configuration_listener = try config.listenConfigurationChange(self, onDidChangeConfiguration);
-        self.applyViewConfiguration();
-    }
-
     fn onDidChangeConfiguration(change: configuration.Change, self: *SCMContribution) !void {
         if (configuration.affectsConfiguration(change, "scm") or configuration.affectsConfiguration(change, "git") or
             configuration.affectsConfiguration(change, "explorer.decorations") or configuration.affectsConfiguration(change, "workbench.tree.renderIndentGuides"))
@@ -328,12 +313,10 @@ pub const SCMContribution = struct {
     }
 
     fn applyViewConfiguration(self: *SCMContribution) void {
-        const config = self.configuration_service orelse return;
-        const service = config.interface();
+        const service = self.configuration_service orelse return;
         if (self.view_service) |views| views.setSingleSelection(std.mem.eql(u8, service.getString("scm.repositories.selectionMode") orelse "multiple", "single")) catch {};
         if (self.history) |view| view.setConfig(scm_history.Config.read(service));
         if (self.changes) |view| {
-            view.setConfiguration(if (self.configuration_service) |service_config| service_config.interface() else null) catch {};
             view.setConfig(scm_view.Config.read(service));
         }
     }
@@ -409,7 +392,7 @@ pub const SCMContribution = struct {
             descriptors.setViewAvailable("changes", false);
             descriptors.setViewAvailable("graph", false);
         }
-        if (self.configuration_listener) |listener| self.configuration_service.?.unlistenConfigurationChange(listener);
+        if (self.configuration_listener) |listener| listener.dispose();
         if (self.active_autorun) |reaction| reaction.destroy();
         if (self.history) |view| {
             view.deinit();
