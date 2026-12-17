@@ -998,7 +998,10 @@ Make each checker change in the same change as the corresponding migration.
   The mounted file-open and side-group cases use
   `services/editor/test/browser/editorService.test.zig`. They cover
   pending target identity and focus preservation through completion.
-  Mounted keyboard and terminal cases remain in TUI.
+  Six mounted label, overflow and context menu cases live in
+  `test/browser/parts/editor/multiEditorTabsControl.test.zig`. Its
+  standalone cases stay in the workbench root. The TUI root instantiates
+  the mounted cases. Other keyboard and terminal cases remain in TUI.
 - [x] The benchmark default and help use `src/vs/workbench/browser/workbench.zig`.
 - [x] Run the before/after comparison with the same fixed baseline input.
 - [x] Update [design](design.md), [terminal UI](terminal-ui.md), the
@@ -2465,3 +2468,24 @@ through first frame went from 112.71 to 90.04 ms. The first frame alone
 went from 2,275 allocations to 1,447 and 3,112,319 requested bytes to
 2,873,945. Live bytes after that frame rose from 15,221,337 to 15,442,643
 (+221,306). Both reached zero after disposal.
+
+Eight alternating installed launches per build used matching share and
+lib trees. Comparing the same revisions, median launch to visible text
+was 437.46 → 386.49 ms. Across 512 paced arrow responses per build,
+median latency was 15.42 → 12.64 ms, p95 was 19.75 → 18.02 ms and the
+maximum was 84.64 → 22.49 ms. Launch samples overlapped and the slowest
+candidate launch took 611.46 ms against 594.43 ms on the baseline.
+Four-second idle intervals produced zero bytes, zero median CPU time
+and at most 0.01 s CPU time for either build.
+
+### Tab labels on 2026-12-17
+
+The first architecture check caught a cycle from the title control
+back to the strip. `07f3a3660` separates the common label format and
+title-owned strings. At `4d3ec177e`, the fast-dev check-workbench,
+check-tests and label-filtered workbench and TUI batch passed 73/74.
+The new format case reached NoWritableUserSettings. It now writes to
+a temporary settings file. At `900d64396`,
+`zig build test-tui check-workbench -Dtest-filter=multiEditorTabsControl -Dfast-dev -j3 --summary all`
+passed 114/114 steps and 23/23 tests. These label changes postdate the
+installed checks and timing samples above.

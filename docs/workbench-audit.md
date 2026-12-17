@@ -67,6 +67,19 @@ A single merged pane follows the effective expansion in
 `ViewPaneContainer.updateViewHeaders` even when its stored state was
 collapsed. Removal clears its focus before listeners detach.
 
+In the pin, `MultiEditorTabsControl.computeTabLabels` retains labels
+across redraws. The old terminal strip read input names and shortened
+duplicate descriptions on every paint. The group title now owns the
+strings. Membership, order, capability and label events release the
+group labels. EditorPart supplies the validated format on options changes.
+A window presentation request replaces the zero-delay scheduler in
+`updateEditorLabel`. The next visible strip render computes missing
+labels. Individual tab children still rebuild inside the retained strip.
+`TerminalEditorInput._setupInstanceListeners` forwards title changes
+to the editor label event. The terminal instance emits this event when
+either computed string changes. Icon and primary status events from the
+browser instance remain separate gaps.
+
 In the pin, `SearchResult.onModelAdded` subscribes to the model service
 and `FileMatch.createMatches` looks up the live model. The terminal tree
 uses those paths even when no editor has focus. A relative result keeps
