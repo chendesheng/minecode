@@ -5,6 +5,7 @@
 // terminal workbench. The mounted view and visibility contracts are tested
 // through the actual native factory rather than mock DOM panes.
 const std = @import("std");
+const ui = @import("ui");
 const OutlinePane = @import("../../../../contrib/outline/browser/outlinePane.zig").OutlinePane;
 const SearchView = @import("../../../../contrib/search/browser/searchViewTerminal.zig").SearchView;
 const markers_common = @import("../../../../contrib/markers/common/markers.zig");
