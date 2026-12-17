@@ -96,14 +96,21 @@ pub fn Tests(comptime Window: type, comptime factory: anytype) type {
             try std.testing.expectEqual(0, from_left.count);
             try std.testing.expectEqual(0, from_right.count);
 
-            _ = try left.moveEditor(right, first, .{}, transfer.move);
+            left.focus();
+            _ = try left.moveEditor(right, first, .{ .active = true, .preserve_focus = true }, transfer.move);
+            try std.testing.expectEqual(left, workbench.activePane().?);
+            try std.testing.expectEqual(first, right.activeTab().?);
             try std.testing.expectEqual(1, from_left.count);
             try std.testing.expectEqual(first.input, from_left.last.?.editor);
             try std.testing.expectEqual(0, from_right.count);
-            _ = try left.moveEditor(right, second, .{}, transfer.move);
+            _ = try left.moveEditor(right, second, .{ .active = true }, transfer.move);
+            try std.testing.expectEqual(right, workbench.activePane().?);
+            try std.testing.expectEqual(second, right.activeTab().?);
             try std.testing.expectEqual(2, from_left.count);
             try std.testing.expectEqual(0, from_right.count);
-            _ = try right.moveEditor(left, second, .{}, transfer.move);
+            _ = try right.moveEditor(left, second, .{ .active = true }, transfer.move);
+            try std.testing.expectEqual(left, workbench.activePane().?);
+            try std.testing.expectEqual(second, left.activeTab().?);
             try std.testing.expectEqual(2, from_left.count);
             try std.testing.expectEqual(1, from_right.count);
             try std.testing.expectEqual(second.input, from_right.last.?.editor);
