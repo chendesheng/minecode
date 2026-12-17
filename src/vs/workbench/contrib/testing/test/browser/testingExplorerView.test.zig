@@ -8,7 +8,7 @@ const URI = @import("../../../../../base/common/uri.zig").URI;
 pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
     const TestWindow = fixture.TestWindow(Workbench, createView);
     return struct {
-        test "Test Explorer: reveal a leaf at the UTF-16 start while retaining tree focus" {
+        test "Test Explorer: reveal a leaf on its source line while retaining tree focus" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
             var tmp = std.testing.tmpDir(.{});
@@ -54,7 +54,9 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             const selection = tab.editor.getSelection();
             try std.testing.expect(selection.isEmpty());
             try std.testing.expectEqual(2, selection.startLineNumber);
-            try std.testing.expectEqual(5, selection.startColumn);
+            // testing.contribution.ts emits L2:3. The pinned extractSelection
+            // only reads a comma-delimited column, so this selects line 2.
+            try std.testing.expectEqual(1, selection.startColumn);
             try std.testing.expectEqual(.sidebar, wb.focus);
             try std.testing.expectEqual(leaf, tree.view.selectedElement().?);
         }

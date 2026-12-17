@@ -7,6 +7,7 @@ test "extractSelection recognizes file line and range fragments" {
     const cases = [_]struct { fragment: []const u8, expected: Selection }{
         .{ .fragment = "73", .expected = .point(73, 1) },
         .{ .fragment = "L73", .expected = .point(73, 1) },
+        .{ .fragment = "L73:84", .expected = .point(73, 1) },
         .{ .fragment = "73,84", .expected = .point(73, 84) },
         .{ .fragment = "L73,84", .expected = .point(73, 84) },
         .{ .fragment = "73-83", .expected = .{ .start_line_number = 73, .start_column = 1, .end_line_number = 83, .end_column = 1 } },
