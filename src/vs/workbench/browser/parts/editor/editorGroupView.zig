@@ -45,6 +45,12 @@ const sash = @import("../../../../base/browser/ui/sash/sash.zig");
 const EditorInput = editor_input.EditorInput;
 const EditorsOrder = editor_mod.EditorsOrder;
 
+pub const TabNavigation = struct {
+    layout: @import("../../../services/layout/browser/layoutService.zig").IWorkbenchLayoutService,
+    editors: @import("../../../../editor/browser/services/codeEditorService.zig").ICodeEditorService,
+    mode: *@import("../../../../editor/browser/config/tabFocus.zig").TabFocus,
+};
+
 pub const WatermarkShortcuts = @import("editorGroupWatermark.zig").WatermarkShortcuts;
 
 pub const TabHit = @import("editor.zig").TabHit;
@@ -175,6 +181,7 @@ pub fn EditorGroupView(comptime View: type) type {
         pane_registry: ?*@import("editorPaneRegistry.zig").Registry = null,
         panes: editorPanes.EditorPanes(View) = .{},
         dom: ?GroupDom = null,
+        tab_navigation: ?*const TabNavigation = null,
         /// Retained root of the tab strip's DOM subtree under `dom.title`.
         /// The tab control clears and rebuilds its children on every redraw;
         /// the node itself survives the frame so the group can move and clip
@@ -387,6 +394,9 @@ pub fn EditorGroupView(comptime View: type) type {
             if (comptime @hasDecl(@typeInfo(View).pointer.child, "hideEditorHovers")) {
                 try self.dom.?.editor_container.addEventListener(.{ .context = self, .mouse_leave = onPaneLeave });
             }
+            if (comptime @hasDecl(@typeInfo(View).pointer.child, "hasNativeKeyFocus")) {
+                try self.dom.?.editor_container.setKeyDefaultAction(.{ .context = self, .run = onPaneTab });
+            }
             if (comptime @hasDecl(@typeInfo(View).pointer.child, "dispatchEmbeddedMouse")) {
                 try self.dom.?.editor_container.addEventListener(.{
                     .capture = true,
@@ -400,6 +410,29 @@ pub fn EditorGroupView(comptime View: type) type {
                 });
             }
             try self.updateContainer();
+        }
+
+        // Terminal adaptation of sequential browser focus. The mounted
+        // control gets first refusal. At the edge of its last focus scope,
+        // use the same part order as BaseFocusAction in navigationActions.ts.
+        fn onPaneTab(context: *anyopaque, event: *ui.KeyEvent) bool {
+            if (event.key != .tab and event.key != .backtab) return false;
+            const self: *Self = @ptrCast(@alignCast(context));
+            const node = event.target orelse return false;
+            const tab = self.activeTab() orelse return false;
+            if (!tab.hasNativeKeyFocus(node)) return false;
+            const nav = self.tab_navigation orelse return tab.applyEditorInput(event);
+            if (self.group.service.modal_group != null or event.mods.ctrl or event.mods.alt) return tab.applyEditorInput(event);
+            const editor = nav.editors.getFocusedCodeEditor() orelse nav.editors.getActiveCodeEditor();
+            const configured = if (editor) |control| control.getTabFocusMode() else false;
+            if (!configured and !nav.mode.getTabFocusMode()) return tab.applyEditorInput(event);
+            const direction: ui.dom.FocusDirection = if (event.key == .backtab or event.mods.shift) .backward else .forward;
+            if (tab.dispatchTabFocus(event, direction)) return true;
+            @import("../../actions/navigationActions.zig").focusNextOrPreviousPart(nav.layout, direction == .forward);
+            if (nav.layout.hasFocus(.editor) and self.group.service.activeGroup() == self.group) {
+                if (self.activeTab()) |next| next.focusTabEdge(direction);
+            }
+            return true;
         }
 
         // Only embedded surfaces still need a local event. DOM controls

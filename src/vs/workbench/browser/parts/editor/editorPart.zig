@@ -93,11 +93,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         window: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
         editor_focused: bool = true,
         focus_key: ?@import("../../../../platform/contextkey/common/contextkey.zig").IContextKey = null,
-        tab_navigation: ?struct {
-            layout: layout_service.IWorkbenchLayoutService,
-            editors: @import("../../../../editor/browser/services/codeEditorService.zig").ICodeEditorService,
-            mode: *@import("../../../../editor/browser/config/tabFocus.zig").TabFocus,
-        } = null,
+        tab_navigation: ?@import("editorGroupView.zig").TabNavigation = null,
         pane_registry: ?*@import("editorPaneRegistry.zig").Registry = null,
         title_host: ?@import("editorTitleControl.zig").Host = null,
 
@@ -116,6 +112,7 @@ pub fn EditorPart(comptime GroupView: type) type {
                 .editors = services.code_editor_service,
                 .mode = services.tab_focus,
             };
+            for (self.group_views.items) |view| view.tab_navigation = &self.tab_navigation.?;
         }
 
         fn beforePaint(self: *Self, services: anytype) !void {
@@ -1103,45 +1100,6 @@ pub fn EditorPart(comptime GroupView: type) type {
         fn mountGroup(self: *Self, group: *GroupView, parent: *ui.Node) !void {
             try group.createContainer(parent);
             if (@hasDecl(GroupView, "attachTitleMenu")) if (self.title_host) |host| try group.attachTitleMenu(host);
-            if (comptime @hasField(GroupView, "dom")) {
-                try group.dom.?.editor_container.setKeyDefaultAction(.{ .context = self, .run = onPaneTab });
-            }
-        }
-
-        // Terminal adaptation of sequential browser focus. The mounted
-        // control gets first refusal. At the edge of its last focus scope,
-        // use the same part order as BaseFocusAction in navigationActions.ts.
-        fn onPaneTab(context: *anyopaque, event: *ui.KeyEvent) bool {
-            if (event.key != .tab and event.key != .backtab) return false;
-            const self: *Self = @ptrCast(@alignCast(context));
-            const node = event.target orelse return false;
-            const group = self.viewForNode(node) orelse return false;
-            const tab = group.activeTab() orelse return false;
-            if (!tab.hasNativeKeyFocus(node)) return false;
-            const nav = self.tab_navigation orelse return tab.applyEditorInput(event);
-            if (self.modal.view != null or event.mods.ctrl or event.mods.alt) return tab.applyEditorInput(event);
-            const editor = nav.editors.getFocusedCodeEditor() orelse nav.editors.getActiveCodeEditor();
-            const configured = if (editor) |control| control.getTabFocusMode() else false;
-            if (!configured and !nav.mode.getTabFocusMode()) return tab.applyEditorInput(event);
-            const direction: ui.dom.FocusDirection = if (event.key == .backtab or event.mods.shift) .backward else .forward;
-            if (tab.dispatchTabFocus(event, direction)) return true;
-            @import("../../actions/navigationActions.zig").focusNextOrPreviousPart(nav.layout, direction == .forward);
-            if (nav.layout.hasFocus(.editor)) if (self.activeView()) |active| {
-                if (active.activeTab()) |next| next.focusTabEdge(direction);
-            };
-            return true;
-        }
-
-        pub fn viewForNode(self: *Self, target: *ui.Node) ?*GroupView {
-            const group_class = @import("../../workbenchCss.zig").editor_group.Class.editor_group_container;
-            var current: ?*ui.Node = target;
-            while (current) |node| : (current = node.parent) {
-                if (!node.hasClass(group_class)) continue;
-                for (self.group_views.items) |pane| {
-                    if (pane.dom) |dom_nodes| if (dom_nodes.group == node) return pane;
-                }
-            }
-            return null;
         }
 
         const OutlineColors = struct { border: ui.Color, background: ui.Color, hover: ui.Color, collapsed_sash: ?ui.Rect = null };
@@ -1457,6 +1415,9 @@ pub fn EditorPart(comptime GroupView: type) type {
             if (@hasField(GroupView, "group_index") and self.service.modal_group != group)
                 view.group_index = self.count() - @intFromBool(self.modal.view != null);
             if (@hasField(GroupView, "pane_registry")) view.pane_registry = self.pane_registry;
+            if (@hasField(GroupView, "tab_navigation")) if (self.tab_navigation) |*nav| {
+                view.tab_navigation = nav;
+            };
             if (@hasField(GroupView, "color_changes")) view.color_changes = self.color_changes;
             if (@hasDecl(GroupView, "attachWindow")) if (self.window) |window| view.attachWindow(window);
             errdefer view.deinit();
