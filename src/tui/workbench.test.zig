@@ -12411,6 +12411,40 @@ test "Close All Editors confirms all dirty editors together and records one reop
     try std.testing.expectEqual(@as(usize, 2), wb.tabCount());
 }
 
+test "Built-in window actions switch and force-close only in the active group" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const first = try seedFile(allocator, std.testing.io, &tmp, "first.txt", "first");
+    defer allocator.free(first);
+    const second = try seedFile(allocator, std.testing.io, &tmp, "second.txt", "second");
+    defer allocator.free(second);
+    const window = try TestWindow.init(allocator, std.testing.io, &.{first}, 100, 24);
+    defer window.deinit();
+    const wb = window.workbench;
+    const actions = wb.builtin_host.context.window;
+    const left = wb.activePane().?;
+    try wb.commands.execute("workbench.action.splitEditorRight");
+    const right = wb.activePane().?;
+    try wb.openPath(second);
+    try wb.activeTab().?.editor.insertText("changed");
+    try actions.switchTab(1);
+    try std.testing.expectEqual(right, wb.activePane().?);
+    try std.testing.expectEqualStrings("first.txt", wb.activeTab().?.input.getName());
+    try actions.switchTab(-1);
+    try std.testing.expectEqualStrings("second.txt", wb.activeTab().?.input.getName());
+    try actions.forceCloseActive();
+    try std.testing.expect(!wb.isDialogOpen());
+    try std.testing.expectEqual(1, right.tabs.items.len);
+    try wb.openPath(second);
+    try wb.activeTab().?.editor.insertText("change again");
+    try actions.forceCloseActiveGroup();
+    try std.testing.expect(!wb.isDialogOpen());
+    try std.testing.expectEqual(1, wb.groupCount());
+    try std.testing.expectEqual(left, wb.activePane().?);
+    try std.testing.expectEqualStrings("first.txt", wb.activeTab().?.input.getName());
+}
+
 test "Open Previous and Next Editor traverse groups in grid order and skip empty groups" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
