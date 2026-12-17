@@ -65,7 +65,7 @@ test "MultiDiffEditorConfiguration: maps setting values to compact variants" {
 }
 
 const MockConfig = struct {
-    variant: std.json.Value = .{ .string = "cards" },
+    variant: ?std.json.Value = .{ .string = "cards" },
     enabled: std.json.Value = .{ .bool = true },
     changed: Emitter(config.Change),
 
@@ -74,7 +74,7 @@ const MockConfig = struct {
     }
     fn get(context: *anyopaque, key: []const u8) ?*const std.json.Value {
         const self: *MockConfig = @ptrCast(@alignCast(context));
-        if (std.mem.eql(u8, key, common.multiDiffEditorExperimentalVariantSetting)) return &self.variant;
+        if (std.mem.eql(u8, key, common.multiDiffEditorExperimentalVariantSetting)) return if (self.variant) |*value| value else null;
         if (std.mem.eql(u8, key, common.multiDiffEditorExperimentalFileListSetting)) return &self.enabled;
         return null;
     }
@@ -105,6 +105,24 @@ const Capture = struct {
         self.values.deinit(testing.allocator);
     }
 };
+
+test "MultiDiffEditorConfiguration: binding defaults preserves the initial variant" {
+    var cfg: MockConfig = .{ .variant = null, .changed = .init(testing.allocator) };
+    defer cfg.changed.deinit();
+    var store = try storage.StorageService.init(testing.allocator);
+    defer store.deinit();
+    const prefs = try common.Preferences.create(testing.allocator, cfg.interface(), store.interface());
+    defer prefs.dispose();
+    var captured: Capture = .{};
+    defer captured.deinit();
+    try captured.attach(prefs);
+    try testing.expectEqual(common.MultiDiffEditorVariant.noCards, prefs.state().variant);
+    try cfg.setVariant("noCards");
+    try testing.expectEqual(1, captured.values.items.len);
+    try cfg.setVariant("cards");
+    try testing.expectEqual(2, captured.values.items.len);
+    try testing.expectEqual(common.MultiDiffEditorVariant.cards, captured.values.items[1].variant);
+}
 
 test "MultiDiffEditorConfiguration: updates the resolved variant when configuration changes" {
     var cfg: MockConfig = .{ .changed = .init(testing.allocator) };
