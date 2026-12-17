@@ -2,6 +2,12 @@
 const std = @import("std");
 const stdin = @import("../../node/stdin.zig");
 
+test "stdin: pager uses the running process handles without reading them" {
+    const files = stdin.Input.Files.stdio();
+    try std.testing.expectEqual(std.Io.File.stdin().handle, files.stdin.handle);
+    try std.testing.expectEqual(std.Io.File.stdout().handle, files.stdout.handle);
+}
+
 test "stdin: copies piped input to a non-tty stdout" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

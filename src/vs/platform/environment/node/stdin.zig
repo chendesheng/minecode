@@ -24,15 +24,21 @@ pub const Input = struct {
     first: usize,
 
     pub const Files = struct {
-        stdin: Io.File = .stdin(),
-        stdout: Io.File = .stdout(),
+        stdin: Io.File,
+        stdout: Io.File,
         open_keyboard: *const fn (Io) anyerror!Io.File = ui.tty.openControllingKeyboard,
+
+        // Windows reads the process parameters at runtime. Struct field
+        // defaults would require these handles to be known at compile time.
+        pub fn stdio() Files {
+            return .{ .stdin = .stdin(), .stdout = .stdout() };
+        }
     };
 
     /// Returns null when stdin is a terminal, empty, or a pipe whose bytes
     /// were copied through to a non-interactive stdout.
     pub fn open(allocator: Allocator, io: Io) !?Input {
-        return openFor(allocator, io, .{});
+        return openFor(allocator, io, .stdio());
     }
 
     /// The explicit-file form exists for tests and hosts that supply their
