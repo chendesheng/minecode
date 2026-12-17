@@ -9,11 +9,12 @@ covers the SCM and focus fixes, 86 installed scenarios and performance.
 The [later input checks](#registered-pane-input-at-5ed258d34) cover changes
 to the mounted panes.
 
-**How to read the checklist** — 53 of 56 boxes are checked. The three
-open items span the [baseline review](#phase-0--establish-the-baseline)
-and [test migration](#architecture-checks-and-test-migration). The
-inventory groups 1,169 declarations. Method comparisons and regressions
-are incomplete within those groups. Phases 6–8 use prose exit criteria.
+**How to read the checklist** — 54 of 56 boxes are checked. The
+[mounted test migration](#architecture-checks-and-test-migration)
+moved 204 of the 311 cases in the final review to owner suites and
+kept 107 window scenarios. The two open [baseline review](#phase-0--establish-the-baseline)
+items cover method comparisons and regressions across 1,169 declarations.
+Phases 6–8 use prose exit criteria.
 The table below and the [release criteria](#verification-and-release-criteria)
 also track work outside the checkbox count.
 
