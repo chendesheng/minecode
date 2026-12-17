@@ -7790,10 +7790,12 @@ test "Workbench: search editor shows query controls and reruns with independent 
     try waitForSearch(workbench);
 
     query.setQueryFocused(false);
+    try std.testing.expect(!workbench.context_keys.getValue("inputFocus").boolean);
     try tab.editor.setCursorPosition(.{ .lineNumber = 4, .column = 6 });
     var previous = ui.KeyEvent{ .key = .backtab };
     try std.testing.expect(tab.view.dispatchKey(&previous));
     try std.testing.expect(query.form.focused);
+    try std.testing.expect(workbench.context_keys.getValue("inputFocus").boolean);
     var escape = ui.KeyEvent{ .key = .escape };
     try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &escape, null));
     try std.testing.expect(!query.form.focused);

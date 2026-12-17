@@ -201,7 +201,6 @@ pub const SearchView = struct {
     focus_field: Field = .search,
     results_focused: bool = false,
     list_focus: list_service.ListFocus,
-    on_did_change_focus: @import("../../../../base/common/event.zig").Emitter(void),
     panel_focused: bool = false,
     scope: ?*@import("../../../../platform/contextkey/common/contextkey.zig").ScopedContextKeyService = null,
     started_once: bool = false,
@@ -242,7 +241,6 @@ pub const SearchView = struct {
         for ([_]*ui.InputBox{ &widget.search, &widget.replace, &widget.includes, &widget.excludes }) |box| box.accepts_enter = acceptsEnter;
         self.* = .{
             .allocator = allocator,
-            .on_did_change_focus = .init(allocator),
             .list_focus = .init(allocator),
             .workspace = workspace,
             .configuration = configuration,
@@ -259,7 +257,6 @@ pub const SearchView = struct {
             .collapse_seen = OwnedStringSet.init(allocator),
         };
 
-        errdefer self.on_did_change_focus.deinit();
         errdefer self.list_focus.deinit();
         const controller = try Controller.init(
             allocator,
@@ -341,7 +338,6 @@ pub const SearchView = struct {
         self.depths.deinit(self.allocator);
         self.collapsed.deinit();
         self.collapse_seen.deinit();
-        self.on_did_change_focus.deinit();
         self.allocator.destroy(self);
     }
 
@@ -407,7 +403,6 @@ pub const SearchView = struct {
         if (self.scope) |scope| scope.setValue(SearchContext.search_result_list_focused, .{ .boolean = focused });
         self.tree.setFocus(focused);
         self.list_focus.setFocused(focused);
-        self.on_did_change_focus.fire({}) catch {};
     }
 
     pub fn focusReplace(self: *SearchView) void {
@@ -2578,7 +2573,6 @@ pub const SearchWindow = struct {
         context: *anyopaque,
         ensure_configuration: *const fn (*anyopaque) anyerror!void,
         configure_tab: *const fn (*anyopaque, *NativeTab) void,
-        update_focus: *const fn (*anyopaque) anyerror!void,
         layout: *const fn (*anyopaque) void,
         focus_editor: *const fn (*anyopaque) void,
         focus_result: *const fn (*anyopaque) void,
@@ -2688,12 +2682,6 @@ pub const SearchWindow = struct {
                         window.host.configure_tab(window.host.context, tab);
                     }
                 }.run,
-                .update_focus = struct {
-                    fn run(context: *anyopaque) !void {
-                        const window: *SearchWindow = @ptrCast(@alignCast(context));
-                        try window.host.update_focus(window.host.context);
-                    }
-                }.run,
                 .layout = struct {
                     fn run(context: *anyopaque) void {
                         const window: *SearchWindow = @ptrCast(@alignCast(context));
@@ -2778,13 +2766,8 @@ pub const SearchWindow = struct {
         try view.attachActivity(self.activity_service);
         try view.attachTitleActions(self.title_pane);
         view.model.result.model_host = .{ .context = self, .get = searchTextModel, .queue = self.window };
-        _ = try view.on_did_change_focus.listenSignal(self, onSearchFocusChanged);
         view.model.delivery.attach(self.window, view, SearchView.dispatchSearch);
         self.view = view;
-    }
-
-    fn onSearchFocusChanged(self: *SearchWindow) !void {
-        try self.host.update_focus(self.host.context);
     }
 
     pub fn destroy(self: *SearchWindow) void {

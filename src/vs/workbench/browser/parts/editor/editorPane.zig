@@ -80,6 +80,7 @@ pub const TextEditorHeader = struct {
     context: *anyopaque,
     rows: *const fn (*anyopaque) usize,
     height_listener: @import("../../../../base/common/event.zig").SignalSubscription,
+    focus_listener: @import("../../../../base/common/event.zig").SignalSubscription,
     set_focused: *const fn (*anyopaque, bool) bool,
     configure: *const fn (*anyopaque, *@import("../../../services/configuration/browser/configurationService.zig").ConfigurationService) void,
     dispose: *const fn (*anyopaque) void,
@@ -1294,7 +1295,10 @@ pub const Tab = struct {
         }
         if (self.on_did_change_control) |*event| event.deinit();
         self.on_did_change_control = null;
-        if (self.text_editor_header) |header| header.height_listener.dispose();
+        if (self.text_editor_header) |header| {
+            header.focus_listener.dispose();
+            header.height_listener.dispose();
+        }
         const instance_element = self.element;
         if (instance_element) |element| {
             element.clearKeyDefaultAction();

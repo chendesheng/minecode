@@ -47,6 +47,8 @@ fn createPane(context: *anyopaque, base: *EditorInput, _: pane_registry.PanePlac
     Header.setTheme(input, if (opening.theme_palette) |palette| palette.* else null);
     const height_listener = try input.search_editor.form.on_did_height_change.listenSignal(tab, Header.reLayout);
     errdefer height_listener.dispose();
+    const focus_listener = try input.search_editor.on_did_change_query_focus.listenSignal(tab, Header.onQueryFocusChanged);
+    errdefer focus_listener.dispose();
     tab.* = .{
         .allocator = opening.allocator,
         .editor = input.editor,
@@ -57,6 +59,7 @@ fn createPane(context: *anyopaque, base: *EditorInput, _: pane_registry.PanePlac
             .context = input,
             .rows = Header.rows,
             .height_listener = height_listener,
+            .focus_listener = focus_listener,
             .set_focused = Header.setFocused,
             .configure = Header.configure,
             .dispose = Header.dispose,
@@ -77,6 +80,12 @@ const Header = struct {
     }
     fn rows(ctx: *anyopaque) usize {
         return input(ctx).search_editor.headerRows();
+    }
+    fn onQueryFocusChanged(tab: *Tab) !void {
+        // A completed search in an inactive group changes its next focus
+        // target without taking focus away from the current editor.
+        const query = input(tab.text_editor_header.?.context).search_editor;
+        if (query.form.focused or tab.view.hasWidgetFocus()) tab.setEditorFocused(true);
     }
     fn setFocused(ctx: *anyopaque, active: bool) bool {
         const query = input(ctx).search_editor;
@@ -120,7 +129,6 @@ pub const SearchEditorFactory = struct {
         extra_files: *const fn (*anyopaque, Allocator) anyerror![][]u8,
         ensure_configuration: *const fn (*anyopaque) anyerror!void,
         configure_tab: *const fn (*anyopaque, *Tab) void,
-        update_focus: *const fn (*anyopaque) anyerror!void,
         layout: *const fn (*anyopaque) void,
         focus_editor: *const fn (*anyopaque) void,
         open_match: *const fn (*anyopaque, []const u8, ?Range) anyerror!void,
@@ -144,10 +152,6 @@ pub const SearchEditorFactory = struct {
     fn searchFreePaths(_: *anyopaque, allocator: Allocator, paths: [][]u8) void {
         for (paths) |path| allocator.free(path);
         allocator.free(paths);
-    }
-
-    fn onQueryFocusChanged(self: *SearchEditorFactory) !void {
-        try self.host.update_focus(self.host.context);
     }
 
     pub fn actionDescriptors(self: *SearchEditorFactory) [2]actions.Action2 {
@@ -188,10 +192,6 @@ pub const SearchEditorFactory = struct {
         const configuration = self.configuration.*.?;
         const dims = pane.contentDimensions();
         const query = try search_editor.SearchEditor.init(self.allocator, self.window.io, .{ .context = self, .start_text_search = startSearchEditorJob }, config, configuration);
-        _ = query.on_did_change_query_focus.listenSignal(self, onQueryFocusChanged) catch |err| {
-            query.deinit();
-            return err;
-        };
         const input = SearchEditorInput.init(self.allocator, self.io, config.query, query, snapshot.text, dims.width, dims.height) catch |err| {
             query.deinit();
             return err;
