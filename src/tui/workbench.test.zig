@@ -8093,6 +8093,8 @@ test "Workbench: status bar spans the window and shows editor state" {
     workbench.focusStatusBar();
     try std.testing.expectEqual(Focus.statusbar, workbench.focus);
     try std.testing.expect(workbench.statusbar.main_part.focusedHandle() != null);
+    try std.testing.expect(workbench.ui_window.document().text_cursor == null);
+    try renderFrame(workbench, &out.writer);
     try std.testing.expect(cursorCell(workbench) == null);
 
     _ = try workbench.ensureGlobalService();
@@ -25914,11 +25916,14 @@ test "Workbench: F4 hint overlay owns DOM focus and Tab exits" {
     const doc = workbench.ui_window.document();
     try std.testing.expectEqual(overlay.root.?, doc.focusedElement().?);
     try renderFrame(workbench, &out.writer);
+    try std.testing.expect(cursorCell(workbench) == null);
 
     var tab = ui.KeyEvent{ .key = .tab };
     try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &tab, null));
     try std.testing.expect(!overlay.active);
     try std.testing.expect(doc.focusedElement() != null);
+    try std.testing.expect(workbench.activeTab().?.view.hasWidgetFocus());
+    try renderFrame(workbench, &out.writer);
     try std.testing.expect(cursorCell(workbench) != null);
 }
 
@@ -26067,6 +26072,8 @@ test "Workbench: Escape, scroll and resize close hints and restore the cursor" {
     try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &escape, null));
     try std.testing.expect(!workbench.focus_hints.?.isActive());
     try std.testing.expect(workbench.ui_window.document().focusedElement() != null);
+    try std.testing.expect(workbench.activeTab().?.view.hasWidgetFocus());
+    try renderFrame(workbench, &out.writer);
     try std.testing.expect(cursorCell(workbench) != null);
 
     _ = try workbench.commands.execute("minecode.action.focusHints");
@@ -26075,6 +26082,8 @@ test "Workbench: Escape, scroll and resize close hints and restore the cursor" {
     try std.testing.expect(scroll.default_prevented);
     try std.testing.expect(!workbench.focus_hints.?.isActive());
     try std.testing.expect(workbench.ui_window.document().focusedElement() != null);
+    try std.testing.expect(workbench.activeTab().?.view.hasWidgetFocus());
+    try renderFrame(workbench, &out.writer);
     try std.testing.expect(cursorCell(workbench) != null);
 
     const listeners = workbench.window_events.window_events.?.listenerCount();
@@ -26082,6 +26091,8 @@ test "Workbench: Escape, scroll and resize close hints and restore the cursor" {
     try std.testing.expect(workbench.focus_hints.?.isActive());
     workbench.window_events.fireWindowEvent(.resize);
     try std.testing.expect(!workbench.focus_hints.?.isActive());
+    try std.testing.expect(workbench.activeTab().?.view.hasWidgetFocus());
+    try renderFrame(workbench, &out.writer);
     try std.testing.expect(cursorCell(workbench) != null);
 
     try workbench.focus_hints.?.startWordHints();
@@ -26090,6 +26101,8 @@ test "Workbench: Escape, scroll and resize close hints and restore the cursor" {
     try workbench.resize(82, 21);
     try std.testing.expect(!workbench.focus_hints.?.isActive());
     try std.testing.expectEqual(listeners, workbench.window_events.window_events.?.listenerCount());
+    try std.testing.expect(workbench.activeTab().?.view.hasWidgetFocus());
+    try renderFrame(workbench, &out.writer);
     try std.testing.expect(cursorCell(workbench) != null);
 }
 
