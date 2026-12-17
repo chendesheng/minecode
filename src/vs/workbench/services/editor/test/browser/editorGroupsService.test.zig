@@ -135,6 +135,7 @@ pub fn Tests(comptime Desktop: type, comptime factory: anytype, comptime native:
             try std.testing.expectEqual(second.input, from_right.last.?.editor);
             try std.testing.expect(from_left.before_open and from_right.before_open);
         }
+        // Compare identity with the owned tabs without dereferencing a closed editor.
         fn ownsEditor(workbench: *const Workbench, editor: *const Editor) bool {
             for (workbench.part.group_views.items) |pane| {
                 for (pane.tabs.items) |tab| if (tab.editor == editor) return true;

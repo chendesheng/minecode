@@ -1,7 +1,6 @@
 // Terminal workbench integration tests, driven through the host and service APIs.
 const ITextModel = @import("../vs/editor/common/model.zig").ITextModel;
 const folding_contribution = @import("../vs/editor/contrib/folding/browser/folding.zig").FoldingController;
-const multi_diff_editor_mod = @import("../vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditor.zig");
 const expectLine = window_fixture.expectLine;
 const TestWindow = window_fixture.TestWindow(@import("../vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench, @import("../vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle);
 const DesktopMain = @import("../vs/workbench/electron-browser/desktop.main.zig").DesktopMain;
@@ -20,7 +19,6 @@ const terminal_ids = @import("../vs/workbench/contrib/terminal/common/terminal.z
 const editor_part = @import("../vs/workbench/browser/parts/editor/editorPart.zig");
 const sidebar_part_mod = @import("../vs/workbench/browser/parts/sidebar/sidebarPart.zig");
 const sash_css = @import("../vs/base/browser/ui/sash/sash_css.zig");
-const search_command_ids = @import("../vs/workbench/contrib/search/common/constants.zig").SearchCommandIds;
 const layout_service_mod = @import("../vs/workbench/services/layout/browser/layoutService.zig");
 const workbench_layout = @import("../vs/workbench/browser/layout.zig");
 const WorkbenchGrid = workbench_layout.WorkbenchGrid;
@@ -30,7 +28,6 @@ const OutlinePane = outline_pane_mod.OutlinePane;
 const tui_editor_mod = @import("../vs/editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig");
 const Editor = tui_editor_mod.Editor;
 const std = @import("std");
-const RegisteredFind = @import("../vs/editor/contrib/find/browser/findController.zig").FindController;
 
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
@@ -39,20 +36,12 @@ const ui = @import("ui");
 const editor_css = @import("../vs/editor/browser/editorCss.zig");
 const workbench_css = @import("../vs/workbench/browser/workbenchCss.zig");
 const editor_factory = @import("../vs/workbench/common/editor/editorFactory.zig");
-const editor_options = @import("../vs/editor/common/config/editorOptions.zig");
-const file_icon = @import("../vs/workbench/services/themes/browser/fileIconThemeData.zig");
-const zen_mode_contribution = @import("../vs/workbench/browser/workbench.zenMode.contribution.zig");
 const outline_mod = @import("../vs/workbench/services/outline/browser/outline.zig");
 const OutlineEditor = outline_mod.OutlineEditor;
 const markers_common = @import("../vs/workbench/contrib/markers/common/markers.zig");
 const PROBLEMS_CONTAINER_ID = markers_common.Markers.MARKERS_CONTAINER_ID;
 const TERMINAL_CONTAINER_ID = "terminal";
-const DEBUG_CONTAINER_ID = @import("../vs/workbench/contrib/debug/browser/debug.contribution.zig").DEBUG_PANEL_ID;
-const Repl = @import("../vs/workbench/contrib/debug/browser/repl.zig").Repl;
-const OUTPUT_CONTAINER_ID = @import("../vs/workbench/services/output/common/output.zig").OUTPUT_VIEW_ID;
 const panel_part_mod = @import("../vs/workbench/browser/parts/panel/panelPart.zig");
-const search_widget_mod = @import("../vs/workbench/contrib/search/browser/searchWidget.zig");
-const extensions_registry = @import("../vs/workbench/services/extensions/common/extensionsRegistry.zig");
 const extensions_enablement = @import("../vs/workbench/services/extensionManagement/browser/extensionEnablementService.zig");
 const extensions_service_mod = @import("../vs/workbench/contrib/extensions/browser/extensionsWorkbenchService.zig");
 const time_compat = @import("../vs/base/common/timeCompat.zig");
@@ -62,28 +51,19 @@ const CancellationToken = @import("../vs/base/common/cancellation.zig").Cancella
 const ImagePreviewEditorInput = @import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewEditorInput.zig").ImagePreviewEditorInput;
 const ImagePreviewEditorInputSerializer = @import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewEditorInput.zig").ImagePreviewEditorInputSerializer;
 const std_uri = @import("../vs/base/common/stdUri.zig");
-const markers_mod = @import("../vs/platform/markers/common/markers.zig");
 const Position = @import("../vs/editor/common/core/position.zig").Position;
-const EOL = @import("../vs/editor/common/core/misc/eolCounter.zig").EOL;
 const terminal_service_mod = @import("../vs/workbench/contrib/terminal/browser/terminalService.zig");
 const terminal_view = @import("../vs/workbench/contrib/terminal/browser/terminalRenderer.test.zig");
 const TerminalService = terminal_service_mod.TerminalService;
 const list_service = @import("../vs/platform/list/browser/listService.zig");
 const list_commands = @import("../vs/workbench/browser/actions/listCommands.zig");
 
-// The lifetime test compares an editor pointer against currently owned tabs
-// without dereferencing a closed editor; production listeners use disposal.
-const clickActivity = TestWindow.clickActivity;
-
-const clickStatusEntry = TestWindow.clickStatusEntry;
 const closeQuickAccess = TestWindow.closeQuickAccess;
 const frameText = @import("windowTestFixture.zig").frameText;
 
 const WorkspaceWatcher = @import("../vs/workbench/contrib/files/browser/workspaceWatcher.zig").WorkspaceWatcher;
 
-const waitForContributions = TestWindow.waitForContributions;
 const restoreContributions = TestWindow.restoreContributions;
-const findPanelTitleActionCell = TestWindow.findPanelTitleActionCell;
 const eventuallyContributions = TestWindow.eventuallyContributions;
 
 const dispatchWindowKey = TestWindow.dispatchWindowKey;
@@ -607,8 +587,6 @@ test "Workbench: render emits OSC 22 only when the pointer changes" {
 const setWideSidebar = @import("windowTestFixture.zig").setWideSidebar;
 
 const waitForSaveCompletion = @import("windowTestFixture.zig").waitForSaveCompletion;
-
-const waitForSearch = @import("windowTestFixture.zig").waitForSearch;
 
 test "Workbench: zen mode keybindings toggle and exit" {
     const allocator = std.testing.allocator;
@@ -3801,8 +3779,6 @@ fn sidebarMouseForTest(workbench: *Workbench, kind: ui.MouseKind, x: usize) !voi
     try dispatchWindowPointer(workbench, .{ .kind = kind, .x = x, .y = 2, .button = .left });
 }
 
-const runGitTest = git_fixture.runGitTest;
-
 const launchTestTerminal = @import("windowTestFixture.zig").launchTestTerminal;
 
 test "Simple Browser command and API apply the same URL restrictions before terminal launch" {
@@ -4953,8 +4929,6 @@ test "Workbench: status bar renders Nerd Font codicons and updates on iconMode c
     try std.testing.expect(std.mem.indexOf(u8, plain_row, "\u{21bb}") != null);
     try std.testing.expect(std.mem.indexOf(u8, plain_row, "\u{2716} 0 \u{26a0} 0") != null);
 }
-
-const findPanelTitleRow = @import("windowTestFixture.zig").findPanelTitleRow;
 
 test "Workbench: attaching the terminal service replaces the empty panel message before paint" {
     const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 80, 24);
