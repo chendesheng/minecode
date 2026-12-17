@@ -1030,6 +1030,7 @@ pub const TerminalWorkbench = struct {
             .commands = .{
                 .io = self.io,
                 .snapshot_io = self.worker_io,
+                .statusbar = &self.statusbar_api,
                 .quick_input = self.quick_access.inputService(),
                 .configuration = &self.configuration_api,
                 .editors = &self.editor_api,
@@ -1050,7 +1051,6 @@ pub const TerminalWorkbench = struct {
                             host.disk_resource_provider.emitFileChanges(changes);
                         }
                     }.run,
-                    .report_status = scmViewStatus,
                     .working_text = struct {
                         fn get(context: *anyopaque, allocator_: Allocator, path: []const u8) !?[]u8 {
                             const host: *TerminalWorkbench = @ptrCast(@alignCast(context));

@@ -16,6 +16,7 @@ const git_mod = @import("git.zig");
 const SnapshotSource = @import("../../../vs/editor/browser/widget/diffEditor/diffProviderFactoryService.zig").SnapshotSource;
 const IConfigurationService = @import("../../../vs/platform/configuration/common/configuration.zig").IConfigurationService;
 const ConfigurationTarget = @import("../../../vs/platform/configuration/common/configuration.zig").ConfigurationTarget;
+const IStatusbarService = @import("../../../vs/workbench/services/statusbar/browser/statusbar.zig").IStatusbarService;
 const IEditorService = @import("../../../vs/workbench/services/editor/common/editorService.zig").IEditorService;
 
 const statusbar_mod = @import("statusbar.zig");
@@ -29,11 +30,11 @@ pub const Commands = struct {
     allocator: Allocator,
     repository: *repository_mod.Repository,
     configuration: ?IConfigurationService,
+    statusbar: IStatusbarService,
     host: Host,
 
     pub const Host = struct {
         context: *anyopaque,
-        report_status: *const fn (*anyopaque, []const u8) void,
         did_run_operation: *const fn (*anyopaque) void,
         resources: ?ResourceHost = null,
     };
@@ -194,7 +195,7 @@ pub const Commands = struct {
             if (!result.confirmed) return;
             self.resolve() catch |err| {
                 var buffer: [256]u8 = undefined;
-                self.host.report_status(self.host.context, std.fmt.bufPrint(&buffer, "Discard failed: {s}", .{@errorName(err)}) catch "Discard failed");
+                self.statusbar.showHint(std.fmt.bufPrint(&buffer, "Discard failed: {s}", .{@errorName(err)}) catch "Discard failed");
             };
         }
 
@@ -299,6 +300,7 @@ pub const CommandContribution = struct {
     quick_input: *QuickInputService,
     configuration: *const IConfigurationService,
     editors: *const IEditorService,
+    statusbar: *const IStatusbarService,
     dialogs: *const dialogs.IDialogService,
     publish_arena: std.heap.ArenaAllocator,
     publish_root: ?[]const u8 = null,
@@ -311,7 +313,6 @@ pub const CommandContribution = struct {
         did_run_operation: *const fn (*anyopaque) void,
         files_changed: *const fn (*anyopaque, []const FileChange) void,
         request_frame: *const fn (*anyopaque) void,
-        report_status: *const fn (*anyopaque, []const u8) void,
         working_text: *const fn (*anyopaque, Allocator, []const u8) anyerror!?[]u8,
         has_diff: *const fn (*anyopaque, []const u8, []const u8, []const u8) bool,
         // Consumes the virtual source even when opening fails.
@@ -327,6 +328,7 @@ pub const CommandContribution = struct {
         quick_input: *QuickInputService,
         configuration: *const IConfigurationService,
         editors: *const IEditorService,
+        statusbar: *const IStatusbarService,
         dialogs: *const dialogs.IDialogService,
         host: Host,
     };
@@ -340,6 +342,7 @@ pub const CommandContribution = struct {
             .quick_input = services.quick_input,
             .configuration = services.configuration,
             .editors = services.editors,
+            .statusbar = services.statusbar,
             .dialogs = services.dialogs,
             .publish_arena = std.heap.ArenaAllocator.init(allocator),
             .host = services.host,
@@ -358,14 +361,9 @@ pub const CommandContribution = struct {
             .allocator = self.allocator,
             .repository = repository,
             .configuration = self.configuration.*,
+            .statusbar = self.statusbar.*,
             .host = .{
                 .context = self,
-                .report_status = struct {
-                    fn run(context: *anyopaque, message: []const u8) void {
-                        const owner: *CommandContribution = @ptrCast(@alignCast(context));
-                        owner.host.report_status(owner.host.context, message);
-                    }
-                }.run,
                 .did_run_operation = struct {
                     fn run(context: *anyopaque) void {
                         const owner: *CommandContribution = @ptrCast(@alignCast(context));
@@ -1667,7 +1665,7 @@ pub const CommandContribution = struct {
     fn status(self: *CommandContribution, comptime fmt: []const u8, args: anytype) void {
         var buffer: [256]u8 = undefined;
         const message = std.fmt.bufPrint(&buffer, fmt, args) catch return;
-        self.host.report_status(self.host.context, message);
+        self.statusbar.showHint(message);
     }
 
     /// Terminal snapshot refresh resolves the same Git refs again. Commit
@@ -1869,7 +1867,7 @@ pub const CommandContribution = struct {
             if (matchesResourceGroup(candidate.id, group_id)) break candidate;
         } else return;
         if (group.resources().len == 0) {
-            self.host.report_status(self.host.context, if (std.mem.eql(u8, group_id, "index")) "The repository does not have any staged changes." else "The repository does not have any changes.");
+            self.statusbar.showHint(if (std.mem.eql(u8, group_id, "index")) "The repository does not have any staged changes." else "The repository does not have any changes.");
             return;
         }
         const title = try std.fmt.allocPrint(self.allocator, "{s}: {s}", .{ repository.interface().label, group.label });

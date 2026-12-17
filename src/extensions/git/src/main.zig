@@ -127,10 +127,9 @@ pub const GitExtension = struct {
 
     fn onDisabled(context: ?*anyopaque, reason: []const u8) void {
         const self: *GitExtension = @ptrCast(@alignCast(context orelse return));
-        const host = self.commands.host;
         var buffer: [256]u8 = undefined;
         const text = std.fmt.bufPrint(&buffer, "Source Control disabled: {s}", .{reason}) catch return;
-        host.report_status(host.context, text);
+        self.commands.statusbar.showHint(text);
     }
 
     pub fn interface(self: *GitExtension) api.IBuiltinExtension {
@@ -263,7 +262,7 @@ pub const GitExtension = struct {
             const message = "You are opening a repository from a location that is not trusted. Do you trust the authors of the files in the repository you are opening?";
             prompt.handle = try self.trust_requests.requestResourcesTrust(prompt.folder, message, .{ .context = prompt, .complete = Prompt.complete, .dispose = Prompt.dispose });
         } else if (request.init_branch != null) {
-            self.commands.host.report_status(self.commands.host.context, "Git initialization failed");
+            self.commands.statusbar.showHint("Git initialization failed");
         } else if (request.disabled_reason != null) {
             try publishTrusted(context, request);
         }
