@@ -197,7 +197,7 @@ pub const CommandContribution = struct {
             .open_change => try self.openResourceChange(git_resource),
             .stage, .unstage => {
                 const head = provider.repository.stateRef().head;
-                const has_head = if (head) |branch| branch.ref.commit != null else false;
+                const has_head = if (head) |current| current.ref.commit != null else false;
                 const operation: git_mod.Git.ResourceAction = if (action == .stage) .stage else if (has_head) .unstage else .unstage_unborn;
                 var paths = [_][]const u8{ git_resource.relative_path, "" };
                 var count: usize = 1;
