@@ -23,17 +23,15 @@ const common = @import("../common/markers.zig");
 pub const STATUS_ENTRY_ID = "status.problems";
 
 pub const MarkersStatusBar = struct {
-    pub const Dependencies = struct { allocator: Allocator, statusbar: *StatusbarService, theme: *const ?*@import("../../../browser/themeColors.zig").ThemeColors, instance: *?*MarkersStatusBar };
+    pub const Dependencies = struct { allocator: Allocator, statusbar: *StatusbarService, icons: @import("../../../browser/themeColors.zig").IconSource };
     pub fn createContribution(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, args: *Dependencies) !@import("../../../../base/common/lifecycle.zig").IDisposable {
         const markers = try accessor.get(@import("../../../../platform/markers/common/markerService.zig").marker_service_id);
         const self = try init(args.allocator, args.statusbar, markers);
-        if (args.theme.*) |theme| self.setIconPresenter(theme.icons);
-        self.instance = args.instance;
-        args.instance.* = self;
+        errdefer self.deinit();
+        self.icon_listener = try args.icons.bindIcons(self);
         return .from(MarkersStatusBar, self, deinit);
     }
 
-    instance: ?*?*MarkersStatusBar = null,
     allocator: Allocator,
     statusbar: *StatusbarService,
     service: *MarkerService,
@@ -41,6 +39,7 @@ pub const MarkersStatusBar = struct {
     listener: ?@import("../../../../base/common/event.zig").Emitter(MarkerChangeEvent).ListenerId = null,
     text_buf: [128]u8 = undefined,
     tooltip_buf: [160]u8 = undefined,
+    icon_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     icons: ?icon_presentation.IIconPresenter = null,
 
     pub fn init(allocator: Allocator, statusbar_service: *StatusbarService, service: *MarkerService) !*MarkersStatusBar {
@@ -62,7 +61,7 @@ pub const MarkersStatusBar = struct {
     }
 
     pub fn deinit(self: *MarkersStatusBar) void {
-        if (self.instance) |slot| slot.* = null;
+        if (self.icon_listener) |listener| listener.dispose();
         if (self.listener) |listener| {
             self.service.on_marker_changed.unlisten(listener);
             self.listener = null;

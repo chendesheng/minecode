@@ -68,10 +68,16 @@ pub const Controller = struct {
     scheme_host: ColorSchemeHost = .{},
     theme_palette: ?*ThemeColors = null,
     on_did_change_colors: theme_colors_mod.ColorChanges,
+    on_did_change_icons: theme_colors_mod.IconChanges,
+
+    pub fn iconSource(self: *Controller) theme_colors_mod.IconSource {
+        return .{ .palette = &self.theme_palette, .changes = &self.on_did_change_icons };
+    }
 
     pub fn deinit(self: *Controller) void {
         if (self.configuration_listener) |listener| listener.dispose();
         self.configuration_listener = null;
+        self.on_did_change_icons.deinit();
         self.on_did_change_colors.deinit();
         if (self.theme_palette) |palette| self.host.allocator.destroy(palette);
         self.theme_palette = null;
@@ -145,6 +151,7 @@ pub const Controller = struct {
             if (!config.affectsConfiguration(change, theme_service_mod.ThemeSettings.ICON_MODE)) return;
         }
         self.syncIconPresentation();
+        self.publishIcons();
         self.host.request_frame(self.host.context);
     }
 
@@ -156,8 +163,13 @@ pub const Controller = struct {
         self.host.refresh_icon_entries(self.host.context);
     }
 
+    fn publishIcons(self: *Controller) void {
+        self.on_did_change_icons.fire(if (self.theme_palette) |palette| palette.icons else null) catch {};
+    }
+
     fn onProductIconThemeChanged(self: *Controller) !void {
         self.syncIconPresentation();
+        self.publishIcons();
         self.host.request_frame(self.host.context);
     }
 
@@ -172,6 +184,7 @@ pub const Controller = struct {
         self.theme_palette = palette;
         self.host.apply_theme_to_parts(self.host.context, palette);
         self.on_did_change_colors.fire(palette) catch {};
+        self.publishIcons();
         if (previous) |old| self.host.allocator.destroy(old);
         self.host.request_frame(self.host.context);
     }

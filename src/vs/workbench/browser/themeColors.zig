@@ -22,6 +22,25 @@ const codicons = @import("../../base/common/codicons.zig").Codicon;
 /// replace borrowed colors synchronously before the previous palette is freed.
 pub const ColorChanges = @import("../../base/common/event.zig").Emitter(?*const ThemeColors);
 
+/// Terminal codicon labels are strings. Rebuild them when the product
+/// theme or glyph mode changes, even when the color palette is unchanged.
+pub const IconChanges = @import("../../base/common/event.zig").Emitter(?icon_presentation.IIconPresenter);
+pub const IconSource = struct {
+    palette: *const ?*ThemeColors,
+    changes: *IconChanges,
+
+    pub fn bindIcons(self: IconSource, target: anytype) !@import("../../base/common/event.zig").SignalSubscription {
+        const Listener = struct {
+            fn changed(icons: ?icon_presentation.IIconPresenter, owner: @TypeOf(target)) !void {
+                owner.setIconPresenter(icons);
+            }
+        };
+        const subscription = try self.changes.listenDisposable(target, Listener.changed);
+        if (self.palette.*) |colors| target.setIconPresenter(colors.icons);
+        return subscription;
+    }
+};
+
 /// Themable's initial read followed by synchronous onThemeChange.
 pub fn bind(changes: *ColorChanges, current: ?*const ThemeColors, target: anytype) !@import("../../base/common/event.zig").SignalSubscription {
     const Listener = struct {

@@ -21,10 +21,11 @@ const Allocator = std.mem.Allocator;
 
 pub const LanguageStatusContribution = struct {
     pub const ID = "status.languageStatus";
-    pub const Dependencies = struct { allocator: Allocator, statusbar: *StatusbarService, editors: *EditorService, theme: *const ?*@import("../../../browser/themeColors.zig").ThemeColors };
+    pub const Dependencies = struct { allocator: Allocator, statusbar: *StatusbarService, editors: *EditorService, icons: @import("../../../browser/themeColors.zig").IconSource };
     pub fn createContribution(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, args: *Dependencies) !@import("../../../../base/common/lifecycle.zig").IDisposable {
         const self = try create(args.allocator, (try accessor.get(service_mod.language_status_service_id)).*, args.statusbar, args.editors.*);
-        if (args.theme.*) |theme| self.setIconPresenter(theme.icons);
+        errdefer self.deinit();
+        self.icon_listener = try args.icons.bindIcons(self);
         return .from(LanguageStatusContribution, self, deinit);
     }
     allocator: Allocator,
@@ -41,6 +42,7 @@ pub const LanguageStatusContribution = struct {
     language_listener: ?usize = null,
     accessor: ?EntryAccessor = null,
     tooltip: ?[]u8 = null,
+    icon_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     icons: ?icon_presentation.IIconPresenter = null,
 
     pub fn create(allocator: Allocator, service: service_mod.ILanguageStatusService, status: *StatusbarService, editors: EditorService) !*LanguageStatusContribution {
@@ -55,6 +57,7 @@ pub const LanguageStatusContribution = struct {
     }
 
     pub fn deinit(self: *LanguageStatusContribution) void {
+        if (self.icon_listener) |listener| listener.dispose();
         if (self.service_listener) |listener| self.service.on_did_change.unlisten(listener);
         if (self.active_listener) |listener| self.editors.onDidActiveEditorChange().unlisten(listener);
         if (self.visible_listener) |listener| self.editors.onDidVisibleEditorsChange().unlisten(listener);

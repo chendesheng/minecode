@@ -13,7 +13,6 @@ const ListService = @import("../../../../platform/list/browser/listService.zig")
 const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const storage_mod = @import("../../../../platform/storage/common/storage.zig");
-const MarkersStatusBar = @import("markersStatusBar.zig").MarkersStatusBar;
 const codeeditor = @import("../../../browser/codeeditor.zig");
 
 pub const Controller = struct {
@@ -24,7 +23,6 @@ pub const Controller = struct {
     keys: ?contextkey.IContextKeyService = null,
     state: markers_view_state.State,
     quickfix: markers_quickfix.Controller,
-    markers_status: ?*MarkersStatusBar = null,
     activity: @import("markers.contribution.zig").ActivityUpdater = .{},
     const composite = @import("../../../browser/parts/paneCompositePart.zig");
 

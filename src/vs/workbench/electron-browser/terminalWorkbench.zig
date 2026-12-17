@@ -87,7 +87,6 @@ const configuration_mod = @import("../services/configuration/browser/configurati
 
 const ConfigurationService = configuration_mod.ConfigurationService;
 const contributions_mod = @import("../common/contributions.zig");
-const LanguageStatusContribution = @import("../contrib/languageStatus/browser/languageStatus.zig").LanguageStatusContribution;
 const working_copy_service_mod = @import("../services/workingCopy/common/workingCopyService.zig");
 const WorkingCopyService = working_copy_service_mod.WorkingCopyService;
 const WorkingCopyBackupTracker = @import("../services/workingCopy/electron-browser/workingCopyBackupTracker.zig").WorkingCopyBackupTracker;
@@ -477,6 +476,7 @@ pub const TerminalWorkbench = struct {
         self.theme_controller = .{
             .host = themeLifecycleHost(self),
             .on_did_change_colors = .init(allocator),
+            .on_did_change_icons = .init(allocator),
             .icon_presentation = .{ .registry = &self.icon_registry },
             .configuration = &self.configuration_api,
         };
@@ -1123,9 +1123,9 @@ pub const TerminalWorkbench = struct {
         try @import("../workbench.common.main.zig").registerWorkbenchContributions(&self.contributions, .{
             .quick_diff = &self.quick_diff,
             .watcher = .{ .allocator = allocator, .report = .{ .context = self, .callback = reportWatcherMessage } },
-            .language_status = .{ .allocator = allocator, .statusbar = &self.statusbar, .editors = &self.editors, .theme = &self.theme_controller.theme_palette },
+            .language_status = .{ .allocator = allocator, .statusbar = &self.statusbar, .editors = &self.editors, .icons = self.theme_controller.iconSource() },
             .markers_activity = .{ .instance = &self.markers_controller.activity, .activities = &self.activity_service },
-            .markers = .{ .allocator = allocator, .statusbar = &self.statusbar, .theme = &self.theme_controller.theme_palette, .instance = &self.markers_controller.markers_status },
+            .markers = .{ .allocator = allocator, .statusbar = &self.statusbar, .icons = self.theme_controller.iconSource() },
             .media_status = .{ .allocator = allocator, .statusbar = &self.statusbar },
             .automatic_tasks = .{ .allocator = allocator, .window = &self.window_events, .commands = &self.commands, .output = &self.output_service },
             .tasks = .{ .allocator = allocator, .statusbar = &self.statusbar, .progress = &self.progress_service },
@@ -2822,8 +2822,6 @@ pub const TerminalWorkbench = struct {
         if (self.theme_controller.theme_palette) |palette| {
             const icon_presenter = palette.icons;
             if (self.core.notification_controller) |controller| controller.setIconPresenter(icon_presenter);
-            if (self.markers_controller.markers_status) |status| status.setIconPresenter(icon_presenter);
-            if (self.contributions.getIfCreated(LanguageStatusContribution)) |contribution| contribution.setIconPresenter(icon_presenter);
         }
     }
 
@@ -2834,8 +2832,6 @@ pub const TerminalWorkbench = struct {
         if (self.core.notification_controller) |controller| controller.setThemeColors(palette);
         const icon_presenter = if (palette) |colors| colors.icons else null;
         if (self.markers_controller.view) |*view| view.setIconPresenter(icon_presenter);
-        if (self.markers_controller.markers_status) |status| status.setIconPresenter(icon_presenter);
-        if (self.contributions.getIfCreated(LanguageStatusContribution)) |contribution| contribution.setIconPresenter(icon_presenter);
         self.testing_contribution.view.setIconPresenter(icon_presenter);
     }
 
