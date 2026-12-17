@@ -625,6 +625,11 @@ pub fn EditorGroupView(comptime View: type) type {
         }
 
         pub const CopyEditorHost = struct {
+            pub const Terminal = struct {
+                context: *anyopaque,
+                copy: *const fn (*anyopaque, *Self, *EditorInput) anyerror!View,
+            };
+
             pub const Configuration = struct {
                 context: *anyopaque,
                 configure: *const fn (*anyopaque, View) void,
@@ -637,9 +642,7 @@ pub fn EditorGroupView(comptime View: type) type {
             window: *@import("../../../../base/common/windowDispatch.zig").Queue,
             configuration: Configuration,
             discard: *const fn (*anyopaque, View) void,
-            /// The terminal instance is owned by the terminal contribution; the
-            /// composition root supplies a callback that casts it back.
-            create_terminal: *const fn (*anyopaque, *Self, *anyopaque) anyerror!View,
+            terminal: Terminal,
         };
 
         /// Upstream copyEditor/doMoveOrCopyEditorAcrossGroups, adapted to the
@@ -647,8 +650,8 @@ pub fn EditorGroupView(comptime View: type) type {
         /// the source document while creating a new independent view.
         pub fn copyEditor(self: *Self, tab: View, options: @import("../../../common/editor/editorGroupModel.zig").EditorOpenOptions, host: CopyEditorHost) !View {
             const TabType = @typeInfo(View).pointer.child;
-            if (tab.terminalInstance()) |parent| {
-                const copy = try host.create_terminal(host.context, self, @ptrCast(parent));
+            if (tab.terminal_control != null) {
+                const copy = try host.terminal.copy(host.terminal.context, self, tab.input);
                 if (options.index) |index| _ = try self.group.model.moveEditor(copy.input, index);
                 if (options.sticky) _ = try self.group.model.stick(copy.input);
                 return copy;

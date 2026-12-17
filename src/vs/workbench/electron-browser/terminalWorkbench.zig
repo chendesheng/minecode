@@ -141,7 +141,6 @@ const ImagePreviewEditorInput = @import("../contrib/mediaPreview/browser/imagePr
 const std_uri = @import("../../base/common/stdUri.zig");
 const MarkerService = @import("../../platform/markers/common/markerService.zig").MarkerService;
 const Position = @import("../../editor/common/core/position.zig").Position;
-const terminal_service_mod = @import("../contrib/terminal/browser/terminalService.zig");
 const terminal_actions = @import("../contrib/terminal/browser/terminalActions.zig");
 const terminal_window_controller = @import("../contrib/terminal/browser/terminalWindowController.zig");
 const task_terminal_host = @import("../contrib/tasks/browser/taskTerminalHost.zig");
@@ -2512,14 +2511,8 @@ pub const TerminalWorkbench = struct {
             .window = &self.window_events,
             .configuration = self.editor_opening.copiedEditorConfiguration(),
             .discard = discardTransferPane,
-            .create_terminal = copyTerminalPane,
+            .terminal = self.terminal_controller.editorCopy(),
         };
-    }
-
-    fn copyTerminalPane(context: *anyopaque, target: *GroupPane, parent: *anyopaque) !*Tab {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        const instance: *terminal_service_mod.TerminalInstance = @ptrCast(@alignCast(parent));
-        return self.terminal_controller.createInEditor(target, instance);
     }
 
     pub fn closeActive(self: *TerminalWorkbench) !bool {

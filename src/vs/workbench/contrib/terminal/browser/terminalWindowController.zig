@@ -354,7 +354,15 @@ pub const Controller = struct {
         self.revealEditor();
     }
 
-    pub fn createInEditor(self: *Controller, pane: *GroupPane, parent: ?*TerminalInstance) !*Tab {
+    /// TerminalEditorInput.copy creates an independent instance. The
+    /// terminal service also mounts its persistent pane in the target group.
+    pub fn editorCopy(self: *Controller) GroupPane.CopyEditorHost.Terminal {
+        return .{ .context = self, .copy = copyEditor };
+    }
+
+    fn copyEditor(context: *anyopaque, pane: *GroupPane, source: *@import("../../../common/editor/editorInput.zig").EditorInput) !*Tab {
+        const self: *Controller = @ptrCast(@alignCast(context));
+        const parent = TerminalEditorInput.instanceOf(source) orelse return error.SplitUnsupported;
         const service = try self.ensureService();
         const tab = try service.createEditor(pane, parent);
         self.revealEditor();
