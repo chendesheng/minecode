@@ -29,9 +29,17 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
             const workbench = workbench_window.workbench;
             defer workbench_window.deinit();
             try workbench.setWorkspaceFolders(&.{root});
+            const search = @import("../../../../vs/workbench/contrib/search/common/search.zig");
+            const ref = try workbench.instantiation.getDelayed(search.workspace_symbol_registry_id);
+            const registry = try ref.get();
+            try std.testing.expectEqual(registry, try workbench.quick_access.search_bindings.symbols.?.get());
+            try std.testing.expectEqual(registry, try workbench.extensionHostServices().workspace_symbols.get());
+            const before = registry.registrations.items.len;
             try workbench.language_extensions.enable();
+            try workbench.language_extensions.enable();
+            try std.testing.expectEqual(before + 1, registry.registrations.items.len);
 
-            const providers = try workbench.quick_access.workspace_symbols.all(allocator);
+            const providers = try registry.all(allocator);
             defer allocator.free(providers);
             try std.testing.expect(providers.len >= 1);
 
