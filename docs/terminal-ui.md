@@ -3190,7 +3190,10 @@ test-owned window and read its grid after `paintFrame()`.
    They borrow document roots during the coordinated flush. A ruler change
    requests the shared scrollbar cells. Glyphs and margin overlays share
    retained gutter rows. A failed DOM write schedules another flush.
-   The standalone status row remains a terminal fallback.
+   A widget layout request targets its content or overlay host. A general
+   invalidation only schedules the view. Geometry, theme and an explicit
+   refresh can affect both hosts. The standalone status row remains a
+   terminal fallback.
 5. Generic scrollable viewport (`overflow: auto` boxes) and CSS-style
    `:hover`; cursor blink/timers; row damage bands and the `DECSTBM` +
    `IL`/`DL` scroll shift; hardware-cursor caret. The editor scrollbar and

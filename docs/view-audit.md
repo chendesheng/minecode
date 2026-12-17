@@ -13,8 +13,8 @@ fix (or the documented terminal exception), and the tests that cover it.
 
 | Interaction | Owner and evidence | Remaining work |
 | --- | --- | --- |
-| Mounted editor | `terminalEditorView.zig:1867` captures widget presses and `terminalEditorView.zig:1881` handles bubbling on the view root. `src/tui/workbench.test.zig:912`, `:1365`, `:11934` and `:25538` cover repeat presentation, wheel focus, split caret placement and hover selection. | `editorPart.zig:1084` and `editorGroupView.zig:1262` still resolve local events for composite panes. |
-| Editor keydown | `terminalEditorView.zig:1914` relays the original event through ViewController. `src/tui/workbench.test.zig:8374` checks cancellation of keydown and Tab. | `editorPane.zig:826` applies the uncanceled input. `editorPart.zig:1060` handles sequential focus. The terminal has no separate browser text input event. |
+| Mounted editor | `terminalEditorView.zig:1870` captures widget presses and `terminalEditorView.zig:1884` handles bubbling on the view root. `src/tui/workbench.test.zig:912`, `:1365`, `:11934` and `:25538` cover repeat presentation, wheel focus, split caret placement and hover selection. | `editorPart.zig:1084` and `editorGroupView.zig:1262` still resolve local events for composite panes. |
+| Editor keydown | `terminalEditorView.zig:1917` relays the original event through ViewController. `src/tui/workbench.test.zig:8374` checks cancellation of keydown and Tab. | `editorPane.zig:826` applies the uncanceled input. `editorPart.zig:1060` handles sequential focus. The terminal has no separate browser text input event. |
 | Group order and focus | `editorGroupView.zig:394` observes container focus. `src/tui/workbench.test.zig:1862` verifies group index changes. | Group selection still uses the active workbench part. |
 | Pointer capture | `ui/src/runtime/window_queue.zig:242` delivers reports from DesktopMain and focus hints. `ui/tests/window_queue.zig` checks delivery through capture. | Single terminal pointer. The window cancels capture on blur and geometry changes. |
 | Focus hints | `src/tui/workbench.test.zig:25761` verifies removing and reassigning F4. `:25844` covers wheel and resize dismissal, cursor restoration and listener reuse. `hints.test.zig` checks both Multi Diff sides. | Synthetic clicks still require terminal coordinate conversion. |
@@ -48,7 +48,7 @@ fix (or the documented terminal exception), and the tests that cover it.
 | Search view | `searchViewTerminal.zig:1386` creates the target scope and `:1397` lays out newly visible fields. `src/tui/workbench.test.zig:2503`, `:2534` and `:2581` verify immediate focus, override precedence and removals. | Finish the editable result preconditions and Search Editor query-details context. |
 | Watermark | `editorGroupWatermark.zig:115` subscribes while tips are shown. `src/tui/workbench.test.zig:423` checks replacement before paint and disposal on disable. | Three fixed terminal tips and artwork remain distinct from the upstream selection of entries. |
 | Search Editor | `editorPane.zig:843` respects tab focus and `searchEditor.zig:204` handles form keydown. `src/tui/workbench.test.zig:7703` checks immediate query edits, retained toolbar identity, height events and result controls. | `scripts/e2e/cases/search-editor.e2e` covers immediate typing and result navigation. Result keys still use the editor adapter. |
-| Quick Input | `quickAccess.zig:319` captures input while visible. `src/tui/app.test.zig:133` checks listener lifetime. `scripts/e2e/cases/quick-input.e2e` verifies double and triple clicks. | While open, the picker resolves Quit in capture and keeps Ctrl+P for navigation. |
+| Quick Input | `quickAccess.zig:319` captures input while visible. `src/tui/app.test.zig:134` checks listener lifetime. `scripts/e2e/cases/quick-input.e2e` verifies double and triple clicks. | While open, the picker resolves Quit in capture and keeps Ctrl+P for navigation. |
 | Breadcrumbs | `breadcrumbsControl.zig:1034` registers focus and navigation. `breadcrumbsPicker.zig:1664` yields chord continuations to the window. `src/tui/workbench.test.zig:8844` checks focus, blur and dismissal. | Picker-specific navigation bindings remain open. |
 | Merge result | `mergeEditor/browser/view/mergeEditor.zig:30` binds command scope to a pane. `src/tui/workbench.test.zig:16931` covers activation and close. `scripts/e2e/cases/merge-editor.e2e` checks both choices and Save. | The terminal uses a single result pane. |
 | Editor and model lifecycle | `src/tui/workbench.test.zig:17041` covers unseen models and final release. `:17066` covers editor add and remove, both diff sides and split paste. | Some view callbacks still receive their services from the desktop. |
@@ -224,10 +224,14 @@ option and viewport changes.
 
 The terminal thumb and ruler share cells. The gutter combines its glyphs
 and dynamic overlays. The two parts consult their children in
-`shouldRender`, following the override in `viewOverlays.ts:39`. A
-generic explicit widget invalidation still requests both widget hosts.
-The browser has distinct layout calls and separate overlay containers
-with focus styling. Content overlays still prepare directly from View.
+`shouldRender`, following the override in `viewOverlays.ts:39`.
+As in `CodeEditorWidget.layoutContentWidget` and `layoutOverlayWidget`,
+the widget ID selects the registered widget. The host takes its current
+position and minimum width when applicable. The coordinated pass resolves
+viewport-dependent placement. Ordinary invalidation schedules the view
+without requesting either host. A refresh, theme or geometry change can
+still request both. The browser has separate overlay containers with
+focus styling. Content overlays still prepare directly from View.
 See C7 for the flattened wrappers.
 
 **R3 — The shared line renderer gaps are fixed; bidi reorder remains T.**

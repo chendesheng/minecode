@@ -651,6 +651,9 @@ on allocations and input latency at the next release checkpoint.
   through ViewPart. Zones render through their own part. The separate
   document traversal is gone. The parts borrow retained roots for the
   synchronous flush. A failed part requests another frame.
+- [x] Route changes in Find, hover, suggest, rename, messages, sticky
+  scroll, color picker, inline and observable widgets through content
+  or overlay layout. A general invalidation leaves clean hosts alone.
 - [ ] Finish moving overlay preparation into the view and controller
   lifecycles. Retain their nodes across frames.
 - [x] The generic host label list and `removeHostLabels` are gone.
@@ -2507,3 +2510,7 @@ passed 134/134 steps and 975/975 tests, including that SCM case. The
 margin, scrollbar, widget and zone changes came after the last installed
 offline and latency runs. R2 in the [view audit](view-audit.md) tracks
 the remaining widget invalidation and overlay container differences.
+
+The same batch at `1b0fdb9e2` passed 134/134 steps and 975/975 tests
+after splitting widget layout requests. This run predates the shared
+stdin reader in `d213ae927`.
