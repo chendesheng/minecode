@@ -501,7 +501,7 @@ pub const HistoryService = struct {
         const target = host.navigation.activate_group(host.navigation.context, entry.group_id);
         const active = self.activeTab();
         if (active == null or !text_files.samePath(self.allocator, host.io, active.?.path, entry.path)) {
-            host.editors.openEditor(entry.path, .{}) catch |err| {
+            host.editors.openEditor(entry.path, .{ .preferred_group = .{ .specific = entry.group_id } }) catch |err| {
                 if (self.activeTab()) |tab| tab.report_error(tab.context, err);
                 return;
             };

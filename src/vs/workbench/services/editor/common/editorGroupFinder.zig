@@ -20,7 +20,12 @@ pub fn findGroup(groups: anytype, configuration: ?*IConfigurationService, option
         part.service.activateGroup(view.group);
         return view.group;
     }
-    if (part.modal.view != null) {
+    // A numeric preferred group takes precedence over revealIfOpen, even
+    // when the same input is currently visible in a different group.
+    var specific = if (preferred == .specific) part.service.getGroup(preferred.specific) else null;
+    if (part.modal.view) |modal| {
+        if (preferred == .specific and all) return specific;
+        if (specific == modal.group) specific = part.service.mainGroup();
         if (options.preserve_focus) {
             part.service.activateGroup(part.service.mainGroup());
         } else {
@@ -28,6 +33,7 @@ pub fn findGroup(groups: anytype, configuration: ?*IConfigurationService, option
             if (part.modal.view != null) return error.EditorCloseCancelled;
         }
     }
+    if (preferred == .specific) return specific;
     if (preferred == .side) {
         const direction = groups.preferredSideBySideDirection();
         const source = part.activeView() orelse return error.GroupPaneMissing;
