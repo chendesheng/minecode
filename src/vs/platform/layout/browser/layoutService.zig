@@ -3,7 +3,16 @@
 // A terminal window has a single main container, unavailable until mounted.
 const ui = @import("ui");
 
+const Emitter = @import("../../../base/common/event.zig").Emitter;
+
+/// Dimensions are in terminal cells.
+pub const Dimension = struct { width: usize, height: usize };
+pub const ContainerLayout = struct { container: *ui.Node, dimension: Dimension };
+
 pub const ILayoutService = struct {
+    on_did_layout_main_container: *Emitter(Dimension),
+    on_did_layout_active_container: *Emitter(Dimension),
+    on_did_layout_container: *Emitter(ContainerLayout),
     context: *anyopaque,
     active_container: *const fn (*anyopaque) ?*ui.Node,
     focus_fn: *const fn (*anyopaque) void,

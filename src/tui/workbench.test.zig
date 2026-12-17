@@ -346,6 +346,41 @@ test "Workbench: empty editor renders the watermark and runs its shortcuts" {
     try std.testing.expectEqual(ui.style.Display.block, watermark.root.declaredDisplay());
 }
 
+test "Workbench: container layout publishes main and active dimensions before overlays" {
+    const api = @import("../vs/platform/layout/browser/layoutService.zig");
+    const Probe = struct {
+        stage: usize = 0,
+        dimension: api.Dimension = undefined,
+        container: ?*ui.Node = null,
+
+        fn main(size: api.Dimension, self: *@This()) !void {
+            self.dimension = size;
+            self.stage = 1;
+        }
+
+        fn active(size: api.Dimension, self: *@This()) !void {
+            if (self.stage == 1 and std.meta.eql(size, self.dimension)) self.stage = 2;
+        }
+
+        fn layout(event: api.ContainerLayout, self: *@This()) !void {
+            if (self.stage == 2 and std.meta.eql(event.dimension, self.dimension)) self.container = event.container;
+        }
+    };
+    const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 80, 20);
+    defer window.deinit();
+    const service = window.workbench.layout.interface().base;
+    var probe = Probe{};
+    const main = try service.on_did_layout_main_container.listenDisposable(&probe, Probe.main);
+    defer main.dispose();
+    const active = try service.on_did_layout_active_container.listenDisposable(&probe, Probe.active);
+    defer active.dispose();
+    const layout = try service.on_did_layout_container.listenDisposable(&probe, Probe.layout);
+    defer layout.dispose();
+    try window.workbench.resize(93, 22);
+    try std.testing.expectEqual(api.Dimension{ .width = 93, .height = 22 }, probe.dimension);
+    try std.testing.expectEqual(service.activeContainer().?, probe.container.?);
+}
+
 test "Workbench: watermark tips respond to resized panes, settings, and keybindings" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
