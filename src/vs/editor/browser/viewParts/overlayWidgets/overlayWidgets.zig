@@ -206,7 +206,7 @@ pub const ViewOverlayWidgets = struct {
             var existing: ?WidgetRect = null;
             if (old_index) |index| {
                 const entry = old.orderedRemove(index);
-                if (widget.update != null and entry.node.parent == target_root and entry.node.firstChild() != null) {
+                if (entry.node.parent == target_root and entry.node.firstChild() != null) {
                     existing = entry;
                 } else {
                     if (widget.on_before_node_removed) |callback| callback(widget.context, false);
@@ -224,7 +224,7 @@ pub const ViewOverlayWidgets = struct {
                 .overflow = .hidden,
             });
             if (existing != null) {
-                const changed = try widget.update.?(widget.context, doc, container.firstChild().?);
+                const changed = if (widget.update) |update| try update(widget.context, doc, container.firstChild().?) else false;
                 if (changed or geometry_changed) if (host) |retained| try retained.rebuildSubtree(container);
             } else {
                 const content = try widget.build(widget.context, doc);
@@ -391,6 +391,11 @@ test "overlay widgets places a top-right widget and records its rect" {
     try testing.expectEqual(@as(usize, 0), rect.top);
     try testing.expect(rect.contains(15, 1));
     try testing.expect(!rect.contains(1, 1));
+    const child = widget.node;
+    try part.render(&doc, root, 16, 10);
+    try testing.expectEqual(10, part.entries.items[0].left);
+    try testing.expectEqual(rect.node, part.entries.items[0].node);
+    try testing.expectEqual(child, widget.node);
     try testing.expect(part.remove("fake"));
     try testing.expectEqual(@as(usize, 0), part.widgets.items.len);
 }

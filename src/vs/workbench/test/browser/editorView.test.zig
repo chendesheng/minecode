@@ -1061,8 +1061,10 @@ test "View: overlay widget is placed top-right and takes focused keys" {
     var event = ui.KeyEvent{ .key = .{ .char = 'x' } };
     try std.testing.expect(!view.dispatchKey(&event));
 
+    const mounted = overlay.node;
     overlay.focused = true;
     try view.refresh();
+    try std.testing.expectEqual(mounted, overlay.node);
     try std.testing.expect(view.surface.document().activeElement() != null);
     try std.testing.expect(view.dispatchKey(&event));
     try std.testing.expectEqual(@as(usize, 1), overlay.keys);
