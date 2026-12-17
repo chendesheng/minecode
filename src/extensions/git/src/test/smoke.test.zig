@@ -3047,18 +3047,18 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try wb.commands.execute("scm.setActiveProvider");
             const picker = wb.quick_access.inputService().pickerRef();
             try std.testing.expect(picker.isVisible());
-            try std.testing.expectEqualStrings("auto", picker.selectedItem().?.id);
+            try std.testing.expectEqualStrings("auto", picker.activeItem().?.id);
             for (picker.items.items, 0..) |item, index| {
                 if (item == .item and std.mem.eql(u8, item.item.id, removed_id)) {
                     picker.setActiveIndex(index);
                     break;
                 }
             } else return error.TestExpectedProviderPick;
-            try std.testing.expect(picker.selectedItem().?.id.ptr != choices[0].id.ptr);
+            try std.testing.expect(picker.activeItem().?.id.ptr != choices[0].id.ptr);
             _ = try actor.invoke("$unregisterSourceControl", &.{.{ .json = .{ .integer = 1 } }}, scratch.allocator());
             try std.testing.expect(wb.scm.service_api.?.getRepository(removed_id) == null);
-            try std.testing.expectEqualStrings(removed_name, picker.selectedItem().?.label);
-            try std.testing.expectEqualStrings(removed_id, picker.selectedItem().?.id);
+            try std.testing.expectEqualStrings(removed_name, picker.activeItem().?.label);
+            try std.testing.expectEqualStrings(removed_id, picker.activeItem().?.id);
             picker.accept();
             if (views.activeRepository()) |active| try std.testing.expect(!active.pinned);
             try std.testing.expectEqual(1, probe.removed);
@@ -3218,8 +3218,12 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
                 const selectable = try scm_view_service.repositories(a);
                 defer a.free(selectable);
                 try std.testing.expectEqual(2, selectable.len);
-                try std.testing.expectEqual(first_scm, selectable[0]);
-                try std.testing.expectEqual(second_scm, selectable[1]);
+                // Discovery can finish in either order. The picker follows
+                // the provider registry even in single-selection mode.
+                for (wb.scm.service_api.?.repositories(), selectable) |registered, choice| {
+                    try std.testing.expectEqual(wb.scm.service_api.?.getRepository(registered.id).?, choice);
+                }
+                try std.testing.expect(selectable[0] != selectable[1]);
                 try std.testing.expectEqualStrings(first_scm.id, scm_view_service.visibleRepositories()[0].id);
                 try std.testing.expectEqual(subscriptions - 1, second_group.on_did_change_resources.listenerCount());
                 try std.testing.expectEqual(first_provider.count(), wb.scm.activity.?.count);
