@@ -36,7 +36,7 @@ pub fn Tests(comptime Host: type, comptime createView: anytype, comptime native:
             var rendered: std.Io.Writer.Allocating = .init(allocator);
             defer rendered.deinit();
             try renderFrame(wb, &rendered.writer);
-            const query = &input.search_editor.form;
+            const query = input.search_editor.form;
             try std.testing.expect(query.search.currentNode().? == wb.ui_window.document().focusedElement());
             for ("alpha") |ch| try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .{ .char = ch } }));
             try std.testing.expectEqualStrings("alpha", query.value(.search));
