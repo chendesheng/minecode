@@ -42,6 +42,7 @@ pub const SideBySideEditorInput = struct {
         base.request_save_fn = requestSaveHook;
         base.revert_fn = revertHook;
         base.is_dirty_fn = isDirty;
+        base.get_description_fn = getDescription;
         base.dispose_fn = dispose;
         self.* = .{
             .allocator = allocator,
@@ -120,7 +121,6 @@ pub const SideBySideEditorInput = struct {
 
     fn updateLabels(self: *SideBySideEditorInput) !void {
         const name = self.getPreferredName() orelse "";
-        const description = self.getPreferredDescription() orelse "";
         if (name.len != 0) {
             self.base.name = name;
         } else if (self.has_identical_sides) {
@@ -131,7 +131,14 @@ pub const SideBySideEditorInput = struct {
             self.joined_name = joined;
             self.base.name = joined;
         }
-        self.base.description = if (description.len != 0) description else if (self.has_identical_sides) self.primary.getDescription(.LONG) else null;
+    }
+
+    fn getDescription(base: *const EditorInput, verbosity: editor.Verbosity) ?[]const u8 {
+        const self: *const SideBySideEditorInput = @ptrCast(@alignCast(base.impl.?));
+        if (self.getPreferredDescription()) |description| {
+            if (description.len > 0) return description;
+        }
+        return if (self.has_identical_sides) self.primary.getDescription(verbosity) else null;
     }
 
     pub fn getPreferredName(self: *const SideBySideEditorInput) ?[]const u8 {

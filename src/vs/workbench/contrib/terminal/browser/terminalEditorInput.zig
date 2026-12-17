@@ -86,7 +86,7 @@ pub const TerminalEditorInput = struct {
         return fromBase(base).instance.displayTitle();
     }
 
-    fn getDescription(base: *const EditorInput) ?[]const u8 {
+    fn getDescription(base: *const EditorInput, _: @import("../../../common/editor.zig").Verbosity) ?[]const u8 {
         const description = fromBase(base).instance.labels.description;
         return if (description.len > 0) description else null;
     }

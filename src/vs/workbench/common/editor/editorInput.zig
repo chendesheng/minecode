@@ -82,7 +82,8 @@ pub const EditorInput = struct {
     /// Optional overrides. A concrete input only sets the hooks whose upstream
     /// subclass overrides; everything else falls back to the base behavior.
     get_name_fn: ?*const fn (self: *const EditorInput) []const u8 = null,
-    get_description_fn: ?*const fn (self: *const EditorInput) ?[]const u8 = null,
+    get_description_fn: ?*const fn (self: *const EditorInput, verbosity: Verbosity) ?[]const u8 = null,
+    get_title_fn: ?*const fn (self: *const EditorInput, verbosity: Verbosity) []const u8 = null,
     matches_fn: ?*const fn (self: *EditorInput, other: *EditorInput) bool = null,
     matches_untyped_fn: ?*const fn (self: *const EditorInput, other: editor.UntypedEditorInput) bool = null,
     is_dirty_fn: ?*const fn (self: *const EditorInput) bool = null,
@@ -134,13 +135,12 @@ pub const EditorInput = struct {
     }
 
     pub fn getDescription(self: *const EditorInput, verbosity: Verbosity) ?[]const u8 {
-        _ = verbosity;
-        if (self.get_description_fn) |get| return get(self);
+        if (self.get_description_fn) |get| return get(self, verbosity);
         return self.description;
     }
 
     pub fn getTitle(self: *const EditorInput, verbosity: Verbosity) []const u8 {
-        _ = verbosity;
+        if (self.get_title_fn) |get| return get(self, verbosity);
         return self.getName();
     }
 
