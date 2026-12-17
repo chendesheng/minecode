@@ -269,8 +269,8 @@ pub fn MountedTests(comptime Host: type, comptime createView: anytype, comptime 
             const hint = for (entries) |entry| {
                 if (entry.node.firstChild().?.getAttribute("aria-label")) |label| if (std.mem.eql(u8, label, "Show Whitespace Differences")) break entry;
             } else return error.WhitespaceHintMissing;
-            var click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = widget.paneWidths().modifiedLeft() + hint.left + 1, .y = hint.top };
-            _ = try tab.handleDiffMouse(&click);
+            const bounds = hint.node.boundingRect();
+            try TestWindow.dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = bounds.x.snap() + 1, .y = bounds.y.snap() });
             try finishConfigurationUpdates(wb);
             try std.testing.expect(!widget.currentOptions().ignore_trim_whitespace);
             try std.testing.expect(!wb.configuration.?.getBool("diffEditor.ignoreTrimWhitespace", true));

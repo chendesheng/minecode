@@ -995,10 +995,11 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             // refresh action. Publish both groups before returning to the editor.
             provider.base.refresh_fn = null;
             try std.testing.expectEqual(@as(usize, 0), provider.groups[1].resources.items.len);
-            var click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = col + 1, .y = row };
-            try std.testing.expect(try tab.handleDiffMouse(&click));
+            const pane = tab.element.?.boundingRect();
+            var click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = pane.x.snap() + col + 1, .y = pane.y.snap() + row };
+            try dispatchWindowPointer(workbench, click);
             click.kind = .up;
-            try std.testing.expect(try tab.handleDiffMouse(&click));
+            try dispatchWindowPointer(workbench, click);
             try std.testing.expectEqual(@as(usize, 1), provider.groups[1].resources.items.len);
             try std.testing.expectEqual(@as(usize, 1), provider.groups[2].resources.items.len);
             try pumpDiffForTests(workbench);
@@ -1021,10 +1022,10 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             const hunk = widget.state().?.mappings[widget.gutter_toolbar.currentDiff().?].line_range_mapping;
             const bounds = gutter.hunkBounds(hunk, widget.original_editor, widget.modified_editor);
             const last_row = bounds.startLineNumber - widget.modified_editor.scrollTop();
-            click = .{ .kind = .down, .button = .left, .x = widget.paneWidths().toolbarLeft(widget.sideBySide()) + 1, .y = last_row };
-            try std.testing.expect(try tab.handleDiffMouse(&click));
+            click = .{ .kind = .down, .button = .left, .x = pane.x.snap() + widget.paneWidths().toolbarLeft(widget.sideBySide()) + 1, .y = pane.y.snap() + last_row };
+            try dispatchWindowPointer(workbench, click);
             click.kind = .up;
-            try std.testing.expect(try tab.handleDiffMouse(&click));
+            try dispatchWindowPointer(workbench, click);
             try pumpDiffForTests(workbench);
             const staged_hunk = (try cli.readRef(root, "a.txt", .index)).?;
             defer allocator.free(staged_hunk);
@@ -1040,10 +1041,10 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             const revert_row = for (0..widget.currentHeight()) |r| {
                 if (try widget.pointerAt(revert_col, r) == .pointer) break r;
             } else return error.TestExpectedDiffToolbar;
-            click = .{ .kind = .down, .button = .left, .x = revert_col, .y = revert_row };
-            try std.testing.expect(try tab.handleDiffMouse(&click));
+            click = .{ .kind = .down, .button = .left, .x = pane.x.snap() + revert_col, .y = pane.y.snap() + revert_row };
+            try dispatchWindowPointer(workbench, click);
             click.kind = .up;
-            try std.testing.expect(try tab.handleDiffMouse(&click));
+            try dispatchWindowPointer(workbench, click);
             try expectLine(widget.modifiedModel(), 2, "abc new def stale");
             const after_revert_disk = (try cli.readRef(root, "a.txt", .working)).?;
             defer allocator.free(after_revert_disk);

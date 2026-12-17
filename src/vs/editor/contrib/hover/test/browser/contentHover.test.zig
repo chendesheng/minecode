@@ -532,7 +532,17 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try std.testing.expect(diff.original_editor.getInstantiatedContribution(GlyphHoverController) == null);
             const bounds = tab.element.?.boundingRect();
             var mouse: ui.MouseEvent = .{ .kind = .move, .x = bounds.x.snap(), .y = bounds.y.snap() };
+            const Probe = struct {
+                moves: usize = 0,
+                fn observe(e: @import("../../../../browser/editorBrowser.zig").EditorMouseEvent, self: *@This()) !void {
+                    if (e.event.kind == .move and e.event.is_trusted and e.event.current_target != null and e.event.document != null) self.moves += 1;
+                }
+            };
+            var probe = Probe{};
+            var listener = try diff.original_editor.on_did_mouse_event.listenDisposable(&probe, Probe.observe);
+            defer listener.dispose();
             try dispatchWindowPointer(wb, mouse);
+            try std.testing.expectEqual(@as(usize, 1), probe.moves);
             const original = diff.original_editor.getInstantiatedContribution(GlyphHoverController).?;
             try std.testing.expectEqual(@as(u64, 10), original.settings.delay);
             const original_widget = original.widget.?;

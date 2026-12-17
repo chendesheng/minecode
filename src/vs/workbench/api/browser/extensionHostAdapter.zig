@@ -6321,11 +6321,14 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             for ([_]usize{ 2, 1 }) |line| {
                 if (line == 2) {
                     const pane = wb.activeTab().?;
-                    try pane.view.paint();
-                    var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = source.gutterWidth(), .y = 1 };
-                    try std.testing.expect(try pane.dispatchPaneMouse(&down));
-                    var up = ui.MouseEvent{ .kind = .up, .button = .left, .x = down.x, .y = down.y };
-                    try std.testing.expect(try pane.dispatchPaneMouse(&up));
+                    var frame: std.Io.Writer.Allocating = .init(std.testing.allocator);
+                    defer frame.deinit();
+                    try wb.ui_window.render(&frame.writer, .{});
+                    const bounds = pane.element.?.boundingRect();
+                    const x = bounds.x.snap() + source.gutterWidth();
+                    const y = bounds.y.snap() + 1;
+                    try TestWindow.dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = x, .y = y });
+                    try TestWindow.dispatchWindowPointer(wb, .{ .kind = .up, .button = .left, .x = x, .y = y });
                 } else try source.setCursorPosition(Position.init(line, 1));
                 // Selection deltas must already be in wire order before a
                 // dependent command, without a host pump or window turn.
@@ -8048,8 +8051,12 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                     return error.HoverDidNotComplete;
                 }
             };
-            var mouse: @import("ui").MouseEvent = .{ .kind = .move, .x = diff.original_editor.gutterWidth() + 3, .y = 0 };
-            _ = try tab.handleDiffMouse(&mouse);
+            var diff_frame: std.Io.Writer.Allocating = .init(a);
+            defer diff_frame.deinit();
+            try wb.ui_window.render(&diff_frame.writer, .{});
+            const bounds = tab.element.?.boundingRect();
+            var mouse: @import("ui").MouseEvent = .{ .kind = .move, .x = bounds.x.snap() + diff.original_editor.gutterWidth() + 3, .y = bounds.y.snap() };
+            try TestWindow.dispatchWindowPointer(wb, mouse);
             try Pump.fire(&original.operation_timer);
             try std.testing.expect(!original.isVisible());
             try Pump.waitFor(extensions, arena, command, "HoverOriginal", "start", 1);
@@ -8066,11 +8073,11 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(std.mem.indexOf(u8, original.widget().getWidgetContent().?, "semantic HoverOriginal") != null);
             try std.testing.expect(std.mem.indexOf(u8, original.widget().getWidgetContent().?, "Loading...") == null);
             original.hideContentHover();
-            _ = try tab.handleDiffMouse(&mouse);
+            try TestWindow.dispatchWindowPointer(wb, mouse);
             try Pump.fire(&original.operation_timer);
             try Pump.waitFor(extensions, arena, command, "HoverOriginal", "start", 2);
-            mouse.x = diff.paneWidths().modifiedLeft() + diff.modified_editor.gutterWidth() + 3;
-            _ = try tab.handleDiffMouse(&mouse);
+            mouse.x = bounds.x.snap() + diff.paneWidths().modifiedLeft() + diff.modified_editor.gutterWidth() + 3;
+            try TestWindow.dispatchWindowPointer(wb, mouse);
             try std.testing.expect(original.widget().operation.isIdle() and !original.isVisible());
             try Pump.waitFor(extensions, arena, command, "HoverOriginal", "cancel", 1);
             try Pump.fire(&modified.operation_timer);
