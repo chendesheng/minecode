@@ -1222,6 +1222,34 @@ test "StatusbarPart: window rendering follows layout and workspace state events"
         try std.testing.expectEqual(root, part.element.?);
         try std.testing.expectEqual(status_standard, root.style().background.?);
         try std.testing.expect(root.style().underline.?);
+
+        const a = try part.addEntry(.{ .name = "First", .text = "A" }, "a", .left, .{ .number = 2 });
+        const b = try part.addEntry(.{ .name = "Second", .text = "B" }, "b", .left, .{ .number = 1 });
+        try window.render(&output.writer, .{});
+        _ = part.focusNextEntry();
+        try window.render(&output.writer, .{});
+        try std.testing.expect(!root.style().underline.?);
+        try std.testing.expect(part.nodeFor(a.handle).?.label_node.style().underline.?);
+        _ = part.focusNextEntry();
+        try window.render(&output.writer, .{});
+        try std.testing.expect(!part.nodeFor(a.handle).?.label_node.style().underline.?);
+        try std.testing.expect(part.nodeFor(b.handle).?.label_node.style().underline.?);
+
+        // Context menu actions change visibility directly on the model.
+        part.model.hide("b");
+        try window.render(&output.writer, .{});
+        try std.testing.expect(part.nodeFor(b.handle) == null);
+        try std.testing.expect(root.style().underline.?);
+        part.model.show("b");
+        a.update(.{ .name = "First", .text = "new" });
+        try window.render(&output.writer, .{});
+        try std.testing.expect(part.nodeFor(b.handle) != null);
+        try std.testing.expectEqualStrings("new", part.nodeFor(a.handle).?.text_node.textData());
+        const retained = part.nodeFor(a.handle).?.label_node.retain();
+        defer retained.release();
+        try window.render(&output.writer, .{});
+        try std.testing.expectEqual(retained, part.nodeFor(a.handle).?.label_node);
+        b.dispose();
     }
     try workspace.setConfiguration("project.code-workspace");
     try window.render(&output.writer, .{});
