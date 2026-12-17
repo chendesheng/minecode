@@ -142,18 +142,7 @@ fn closeQuickAccess(workbench: *Workbench) !void {
     try std.testing.expect(!workbench.isQuickAccessOpen());
 }
 
-fn frameText(allocator: Allocator, grid: *const ui.CellGrid) ![]u8 {
-    var text: std.ArrayList(u8) = .empty;
-    errdefer text.deinit(allocator);
-    var row: usize = 0;
-    while (row < grid.rows) : (row += 1) {
-        const line = try grid.rowText(allocator, row);
-        defer allocator.free(line);
-        try text.appendSlice(allocator, line);
-        try text.append(allocator, '\n');
-    }
-    return text.toOwnedSlice(allocator);
-}
+const frameText = @import("windowTestFixture.zig").frameText;
 
 fn paneTextAlloc(allocator: Allocator, pane: *@import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").ImagePreviewPane) ![]u8 {
     const root = pane.body.element orelse return allocator.alloc(u8, 0);
@@ -2670,38 +2659,7 @@ fn waitForSaveCompletion(workbench: *Workbench, completion: enum { closed, next_
     return error.SaveTimeout;
 }
 
-fn waitForSearch(workbench: *Workbench) !void {
-    const Signal = ui.WakeSignal;
-    const clock = @import("../vs/base/common/timeCompat.zig");
-    var signal = try Signal.init();
-    defer signal.deinit();
-    workbench.window_events.setWake(.{ .context = &signal, .signal = Signal.notify });
-    defer workbench.window_events.setWake(null);
-    const end = clock.milliTimestamp(std.testing.io) + 5000;
-    while (true) {
-        const sidebar_busy = if (workbench.search_window.view) |view| view.isSearchPending() else false;
-        const tab = workbench.activeTab();
-        const editor_busy = if (tab != null and SearchEditorInput.fromBase(tab.?.input) != null) SearchEditorInput.fromBase(tab.?.input).?.search_editor.isSearchPending() else false;
-        if (!sidebar_busy and !editor_busy) return;
-        const now = clock.milliTimestamp(std.testing.io);
-        if (now >= end) return error.SearchCompletionTimeout;
-        const timeout = workbench.window_events.nextTimeout(now, @intCast(end - now));
-        if (timeout > 0) {
-            if (@import("builtin").os.tag == .windows) {
-                const native = struct {
-                    extern "kernel32" fn WaitForSingleObject(handle: std.os.windows.HANDLE, milliseconds: u32) callconv(.winapi) u32;
-                };
-                if (native.WaitForSingleObject(signal.handles, @intCast(timeout)) == 0xffffffff) return error.SearchWaitFailed;
-            } else {
-                var fds = [_]std.posix.pollfd{.{ .fd = signal.handles[0], .events = std.posix.POLL.IN, .revents = 0 }};
-                if (try std.posix.poll(&fds, timeout) > 0) signal.drain();
-            }
-        }
-        const ready_at = clock.milliTimestamp(std.testing.io);
-        if (ready_at >= end) return error.SearchCompletionTimeout;
-        _ = workbench.window_events.dispatch(ready_at);
-    }
-}
+const waitForSearch = @import("windowTestFixture.zig").waitForSearch;
 
 test "Workbench: workspace search streams results and opens a match" {
     const allocator = std.testing.allocator;
@@ -14369,14 +14327,7 @@ test "Workbench: SCM headers toggle on click and Load More pages the history" {
 const window_fixture = @import("../vs/workbench/test/browser/workbenchTestServices.zig");
 const seedFile = window_fixture.seedFile;
 
-fn pumpSidebarForTests(workbench: *Workbench) void {
-    const sidebar = workbench.explorer.view orelse return;
-    var guard: usize = 0;
-    while (sidebar.hasPendingLoad() and guard < 1000) : (guard += 1) {
-        _ = sidebar.pollLoad();
-        if (sidebar.hasPendingLoad()) std.Io.sleep(workbench.async_io, .fromMilliseconds(1), .awake) catch {};
-    }
-}
+const pumpSidebarForTests = @import("windowTestFixture.zig").pumpSidebarForTests;
 
 const dispatchWindowPointer = TestWindow.dispatchWindowPointer;
 

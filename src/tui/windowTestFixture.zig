@@ -1,0 +1,65 @@
+// Native event delivery and presented terminal output shared by mounted
+// workbench tests. Production startup never imports this fixture.
+const std = @import("std");
+const ui = @import("ui");
+const Workbench = @import("../vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench;
+const SearchEditorInput = @import("../vs/workbench/contrib/searchEditor/browser/searchEditorInput.zig").SearchEditorInput;
+
+comptime {
+    if (!@import("builtin").is_test) @compileError("Window fixture requires a test build");
+}
+
+pub fn frameText(allocator: std.mem.Allocator, grid: *const ui.CellGrid) ![]u8 {
+    var text: std.ArrayList(u8) = .empty;
+    errdefer text.deinit(allocator);
+    var row: usize = 0;
+    while (row < grid.rows) : (row += 1) {
+        const line = try grid.rowText(allocator, row);
+        defer allocator.free(line);
+        try text.appendSlice(allocator, line);
+        try text.append(allocator, '\n');
+    }
+    return text.toOwnedSlice(allocator);
+}
+
+pub fn pumpSidebarForTests(workbench: *Workbench) void {
+    const sidebar = workbench.explorer.view orelse return;
+    var guard: usize = 0;
+    while (sidebar.hasPendingLoad() and guard < 1000) : (guard += 1) {
+        _ = sidebar.pollLoad();
+        if (sidebar.hasPendingLoad()) std.Io.sleep(workbench.async_io, .fromMilliseconds(1), .awake) catch {};
+    }
+}
+
+pub fn waitForSearch(workbench: *Workbench) !void {
+    const Signal = ui.WakeSignal;
+    const clock = @import("../vs/base/common/timeCompat.zig");
+    var signal = try Signal.init();
+    defer signal.deinit();
+    workbench.window_events.setWake(.{ .context = &signal, .signal = Signal.notify });
+    defer workbench.window_events.setWake(null);
+    const end = clock.milliTimestamp(std.testing.io) + 5000;
+    while (true) {
+        const sidebar_busy = if (workbench.search_window.view) |view| view.isSearchPending() else false;
+        const tab = workbench.activeTab();
+        const editor_busy = if (tab != null and SearchEditorInput.fromBase(tab.?.input) != null) SearchEditorInput.fromBase(tab.?.input).?.search_editor.isSearchPending() else false;
+        if (!sidebar_busy and !editor_busy) return;
+        const now = clock.milliTimestamp(std.testing.io);
+        if (now >= end) return error.SearchCompletionTimeout;
+        const timeout = workbench.window_events.nextTimeout(now, @intCast(end - now));
+        if (timeout > 0) {
+            if (@import("builtin").os.tag == .windows) {
+                const native = struct {
+                    extern "kernel32" fn WaitForSingleObject(handle: std.os.windows.HANDLE, milliseconds: u32) callconv(.winapi) u32;
+                };
+                if (native.WaitForSingleObject(signal.handles, @intCast(timeout)) == 0xffffffff) return error.SearchWaitFailed;
+            } else {
+                var fds = [_]std.posix.pollfd{.{ .fd = signal.handles[0], .events = std.posix.POLL.IN, .revents = 0 }};
+                if (try std.posix.poll(&fds, timeout) > 0) signal.drain();
+            }
+        }
+        const ready_at = clock.milliTimestamp(std.testing.io);
+        if (ready_at >= end) return error.SearchCompletionTimeout;
+        _ = workbench.window_events.dispatch(ready_at);
+    }
+}
