@@ -1246,7 +1246,7 @@ pub const Extensions = struct {
 
     fn terminalShow(context: *anyopaque, id: usize, preserve_focus: bool) !void {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        try self.services.common.terminal_controller.showExtensionTerminal(id, preserve_focus);
+        try self.services.common.terminal_controller.revealTerminal(id, preserve_focus);
     }
 
     fn terminalHide(context: *anyopaque, id: usize) void {
@@ -1256,7 +1256,7 @@ pub const Extensions = struct {
 
     fn terminalDispose(context: *anyopaque, id: usize) !void {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        try self.services.common.terminal_controller.disposeExtensionTerminal(id);
+        try self.services.common.terminal_controller.disposeInstance(id, .extension);
     }
 
     fn invokeTerminalService(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
@@ -10653,7 +10653,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
             const profile_instance = service.active() orelse return error.MissingContributedProfileTerminal;
             try std.testing.expectEqualStrings("Fixture contributed profile", profile_instance.displayTitle());
-            try wb.terminal_controller.disposeExtensionTerminal(profile_instance.id);
+            try wb.terminal_controller.disposeInstance(profile_instance.id, .extension);
         }
 
         test "Host integration: terminal collections restore into a replacement Node host" {

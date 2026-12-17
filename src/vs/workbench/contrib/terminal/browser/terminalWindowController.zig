@@ -377,7 +377,7 @@ pub const Controller = struct {
         try self.showTerminal();
     }
 
-    pub fn showExtensionTerminal(self: *Controller, id: usize, preserve_focus: bool) !void {
+    pub fn revealTerminal(self: *Controller, id: usize, preserve_focus: bool) !void {
         const service = self.service orelse return;
         if (try service.showInstance(id)) {
             self.tabbed_view.setListFocused(false);
@@ -405,14 +405,14 @@ pub const Controller = struct {
         }
     }
 
-    pub fn disposeExtensionTerminal(self: *Controller, id: usize) !void {
+    pub fn disposeInstance(self: *Controller, id: usize, reason: terminal_platform.TerminalExitReason) !void {
         const service = self.service orelse return;
-        if (service.disposePanelInstance(id, .extension)) return self.onPanelTerminalsRemoved(service);
+        if (service.disposePanelInstance(id, reason)) return self.onPanelTerminalsRemoved(service);
         for (self.host.part.*.group_views.items) |pane| {
             for (pane.tabs.items) |tab| {
                 const instance = TerminalEditorInput.instanceOf(tab.input) orelse continue;
                 if (instance.id != id) continue;
-                instance.exit_reason = .extension;
+                instance.exit_reason = reason;
                 return self.host.close_tab(self.host.context, pane, tab);
             }
         }

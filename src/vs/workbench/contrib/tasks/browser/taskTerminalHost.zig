@@ -20,7 +20,7 @@ const editor_group_view = @import("../../../browser/parts/editor/editorGroupView
 const editor_part = @import("../../../browser/parts/editor/editorPart.zig");
 const editor_pane = @import("../../../browser/parts/editor/editorPane.zig");
 const terminal_service_mod = @import("../../terminal/browser/terminalService.zig");
-const TerminalService = terminal_service_mod.TerminalService;
+const TerminalController = @import("../../terminal/browser/terminalWindowController.zig").Controller;
 const TerminalInstance = terminal_service_mod.TerminalInstance;
 const TerminalTaskSystem = @import("terminalTaskSystem.zig");
 const task_types = @import("../common/tasks.zig");
@@ -56,14 +56,11 @@ pub const Host = struct {
     editors: *editor_service_mod.EditorService,
     part: *editor_part.EditorPart(GroupPane),
     user_settings_paths: []const []const u8,
-    ensure_terminal_service: *const fn (*anyopaque) anyerror!*TerminalService,
-    show_extension_terminal: *const fn (*anyopaque, usize, bool) anyerror!void,
+    terminals: *TerminalController,
     request_frame: *const fn (*anyopaque) void,
     is_quick_input_visible: *const fn (*anyopaque) bool,
-    close_tab: *const fn (*anyopaque, *GroupPane, *editor_pane.Tab) anyerror!void,
     open_path_with_options: *const fn (*anyopaque, []const u8, editor_service_mod.OpenOptions) anyerror!void,
     workspace_folder_path: *const fn (*anyopaque) ?[]const u8,
-    on_panel_terminals_removed: *const fn (*anyopaque, *TerminalService) anyerror!void,
 };
 
 pub const Controller = struct {
@@ -261,7 +258,7 @@ pub const Controller = struct {
     fn reuseTaskTerminalHost(context: *anyopaque, arena: std.mem.Allocator, task: Value) anyerror!?*TerminalInstance {
         const self: *Controller = @ptrCast(@alignCast(context));
         const id = task_types.string(task, "_id") orelse return null;
-        const service = try self.host.ensure_terminal_service(self.host.context);
+        const service = try self.host.terminals.ensureService();
         var terminal_id: ?usize = self.task_terminal_ids.get(id);
         var instance: ?*TerminalInstance = if (terminal_id) |candidate| service.getInstanceFromId(candidate) else null;
         if (instance == null or !instance.?.canReuseProcess()) {
@@ -303,14 +300,14 @@ pub const Controller = struct {
         const presentation = task_types.field(task, "presentationOptions");
         const reveal = task_types.field(presentation, "reveal");
         const focus = task_types.field(presentation, "focus");
-        if (reveal != .integer or reveal.integer == 1) try self.host.show_extension_terminal(self.host.context, reused.id, !(focus == .bool and focus.bool));
+        if (reveal != .integer or reveal.integer == 1) try self.host.terminals.revealTerminal(reused.id, !(focus == .bool and focus.bool));
         self.host.request_frame(self.host.context);
         return reused;
     }
 
     fn runTaskInTerminalHost(context: *anyopaque, arena: std.mem.Allocator, task: Value) anyerror!?*TerminalInstance {
         const self: *Controller = @ptrCast(@alignCast(context));
-        const service = try self.host.ensure_terminal_service(self.host.context);
+        const service = try self.host.terminals.ensureService();
         const shell = if (service.profiles.defaultProfile()) |profile| profile.path else if (@import("builtin").os.tag == .windows) "C:\\Windows\\System32\\cmd.exe" else "/bin/sh";
         const launch = try TerminalTaskSystem.launchConfig(arena, task, shell);
         const instance = try service.createExtensionTerminal(launch);
@@ -328,32 +325,19 @@ pub const Controller = struct {
         const reveal = task_types.field(presentation, "reveal");
         const focus = task_types.field(presentation, "focus");
         const show = reveal != .integer or reveal.integer == 1;
-        if (show) try self.host.show_extension_terminal(self.host.context, instance.id, !(focus == .bool and focus.bool));
+        if (show) try self.host.terminals.revealTerminal(instance.id, !(focus == .bool and focus.bool));
         self.host.request_frame(self.host.context);
         return instance;
     }
 
     fn terminateTaskTerminalHost(context: *anyopaque, id: usize) anyerror!void {
         const self: *Controller = @ptrCast(@alignCast(context));
-        const service = try self.host.ensure_terminal_service(self.host.context);
-        if (service.disposePanelInstance(id, .user)) {
-            _ = try self.host.on_panel_terminals_removed(self.host.context, service);
-            return;
-        }
-        for (self.host.part.group_views.items) |pane| {
-            for (pane.tabs.items) |tab| {
-                const instance = @import("../../terminal/browser/terminalEditorInput.zig").TerminalEditorInput.instanceOf(tab.input) orelse continue;
-                if (instance.id != id) continue;
-                instance.exit_reason = .user;
-                try self.host.close_tab(self.host.context, pane, tab);
-                return;
-            }
-        }
+        try self.host.terminals.disposeInstance(id, .user);
     }
 
     fn showTaskTerminalHost(context: *anyopaque, id: usize, focus: bool) anyerror!void {
         const self: *Controller = @ptrCast(@alignCast(context));
-        try self.host.show_extension_terminal(self.host.context, id, !focus);
+        try self.host.terminals.revealTerminal(id, !focus);
     }
 
     fn tasksConfigPath(self: *Controller, file: task_service_mod.TaskConfigFile) !?[]u8 {

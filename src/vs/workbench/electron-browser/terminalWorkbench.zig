@@ -183,7 +183,6 @@ const view_pane_container_mod = @import("../browser/parts/views/viewPaneContaine
 const storage_mod = @import("../../platform/storage/common/storage.zig");
 const secrets_mod = @import("../../platform/secrets/common/secrets.zig");
 const secret_backend_mod = @import("../../platform/secrets/node/fileSecretBackend.zig");
-const TerminalService = terminal_service_mod.TerminalService;
 
 pub const SplitDirection = grid_mod.Orientation;
 /// Target selector shared by the move/copy editor and group commands, port of
@@ -2787,14 +2786,6 @@ pub const TerminalWorkbench = struct {
 
     fn initTaskService(self: *TerminalWorkbench) !void {
         const Adapter = struct {
-            fn ensureTerminal(context: *anyopaque) anyerror!*TerminalService {
-                const window: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                return window.terminal_controller.ensureService();
-            }
-            fn showTerminal(context: *anyopaque, id: usize, preserve_focus: bool) anyerror!void {
-                const window: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                try window.terminal_controller.showExtensionTerminal(id, preserve_focus);
-            }
             fn requestFrame(context: *anyopaque) void {
                 const window: *TerminalWorkbench = @ptrCast(@alignCast(context));
                 window.requestFrame();
@@ -2806,14 +2797,6 @@ pub const TerminalWorkbench = struct {
             fn workspaceFolderPath(context: *anyopaque) ?[]const u8 {
                 const window: *TerminalWorkbench = @ptrCast(@alignCast(context));
                 return window.workspaceFolderPath();
-            }
-            fn panelTerminalsRemoved(context: *anyopaque, service: *TerminalService) anyerror!void {
-                const window: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                try window.terminal_controller.onPanelTerminalsRemoved(service);
-            }
-            fn closeTab(context: *anyopaque, pane: *GroupPane, tab: *Tab) anyerror!void {
-                const window: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                try window.performCloseTab(pane, tab);
             }
             fn quickInputVisible(context: *anyopaque) bool {
                 const window: *TerminalWorkbench = @ptrCast(@alignCast(context));
@@ -2837,14 +2820,11 @@ pub const TerminalWorkbench = struct {
             .editors = &self.editors,
             .part = self.part,
             .user_settings_paths = self.user_settings_paths,
-            .ensure_terminal_service = Adapter.ensureTerminal,
-            .show_extension_terminal = Adapter.showTerminal,
+            .terminals = &self.terminal_controller,
             .request_frame = Adapter.requestFrame,
             .is_quick_input_visible = Adapter.quickInputVisible,
-            .close_tab = Adapter.closeTab,
             .open_path_with_options = Adapter.openPathWithOptions,
             .workspace_folder_path = Adapter.workspaceFolderPath,
-            .on_panel_terminals_removed = Adapter.panelTerminalsRemoved,
         } };
         try self.task_host.?.init();
     }
