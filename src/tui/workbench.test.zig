@@ -12527,6 +12527,14 @@ test "Workbench: zen mode applies configuration changes while active" {
     try workbench.setUserConfigurationValue("zenMode.hideActivityBar", .{ .bool = false });
     try std.testing.expect(workbench.activity_bar_part.visible);
 
+    const rail = &workbench.activity_bar_part;
+    const normal = rail.minimumWidth();
+    try workbench.setUserConfigurationValue("workbench.activityBar.compact", .{ .bool = true });
+    try std.testing.expectEqual(@TypeOf(rail.*).compact_width, rail.minimumWidth());
+    try std.testing.expectEqual(rail.minimumWidth(), rail.maximumWidth());
+    try workbench.setUserConfigurationValue("workbench.activityBar.compact", .{ .bool = false });
+    try std.testing.expectEqual(normal, rail.minimumWidth());
+
     try workbench.setUserConfigurationValue("zenMode.centerLayout", .{ .bool = false });
     try std.testing.expect(!workbench.layout.isMainEditorCenteredEffective());
 

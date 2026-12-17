@@ -6,6 +6,8 @@ const dom_text = @import("../../base/browser/ui/domText.zig");
 const Emitter = @import("../../base/common/event.zig").Emitter;
 const IDisposable = @import("../../base/common/lifecycle.zig").IDisposable;
 const service = @import("../services/layout/browser/layoutService.zig");
+const configuration = @import("../services/configuration/browser/configurationService.zig");
+const config_keys = @import("../../platform/configuration/common/configuration.zig");
 
 pub const Part = struct {
     id: service.Parts,
@@ -23,6 +25,8 @@ pub const Part = struct {
     content_area: ?*ui.Node = null,
     create_content_area: ?*const fn (*Part, *ui.Node) anyerror!*ui.Node = null,
     layout_contents: ?*const fn (*Part) void = null,
+    settings: ?*configuration.ConfigurationServiceBinding = null,
+    settings_listener: ?@import("../../base/common/event.zig").SignalSubscription = null,
     theme_listener: ?@import("../../base/common/event.zig").SignalSubscription = null,
     registration: IDisposable = .none,
     resize_primary: ?*const fn (*Part, usize) anyerror!usize = null,
@@ -191,6 +195,29 @@ pub const Part = struct {
         }
     }
 
+    /// Keep subscriptions on the part across workspace/profile replacements.
+    /// An empty key list signals a new model. Detach has no values to apply.
+    pub fn bindSettings(self: *Part, binding: *configuration.ConfigurationServiceBinding, comptime Owner: type, comptime keys: []const []const u8, comptime apply: anytype) !void {
+        const Listener = struct {
+            fn changed(change: config_keys.Change, base: *Part) !void {
+                const config = base.settings.?.service orelse return;
+                if (change.keys.len > 0) {
+                    for (keys) |key| {
+                        if (config_keys.affectsConfiguration(change, key)) break;
+                    } else return;
+                }
+                const owner: *Owner = @fieldParentPtr("base", base);
+                const folders = config.workspace.getWorkspace().folders.items;
+                try apply(owner, config, if (folders.len == 0) null else folders[0].resource);
+            }
+        };
+        const listener = try binding.on_did_change_configuration.listenDisposable(self, Listener.changed);
+        if (self.settings_listener) |old| old.dispose();
+        self.settings_listener = listener;
+        self.settings = binding;
+        try Listener.changed(.{ .source = .DEFAULT, .keys = &.{} }, self);
+    }
+
     /// Themable.onThemeChange updates retained content after the
     /// controller has installed the new palette.
     pub fn bindTheme(self: *Part, changes: *Emitter(void)) !void {
@@ -210,6 +237,7 @@ pub const Part = struct {
     }
 
     pub fn deinit(self: *Part) void {
+        if (self.settings_listener) |listener| listener.dispose();
         self.unbindTheme();
         self.attachBeforePaint(null, null);
         self.placeholder.deinit();

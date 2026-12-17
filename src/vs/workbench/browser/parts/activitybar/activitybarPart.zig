@@ -248,6 +248,16 @@ pub const ActivityBarPart = struct {
         try self.on_did_change.fire({});
     }
 
+    pub fn bindConfiguration(self: *ActivityBarPart, binding: *@import("../../../services/configuration/browser/configurationService.zig").ConfigurationServiceBinding) !void {
+        const key = @import("../../../services/layout/browser/layoutService.zig").LayoutSettings.activity_bar_compact;
+        try self.base.bindSettings(binding, ActivityBarPart, &.{key}, struct {
+            fn apply(part: *ActivityBarPart, config: anytype, root: ?[]const u8) !void {
+                const value = config.getValue(key, .{ .resource = root });
+                try part.setCompact(if (value != null and value.?.* == .bool) value.?.bool else false);
+            }
+        }.apply);
+    }
+
     pub fn setCompact(self: *ActivityBarPart, compact: bool) !void {
         if (self.compact == compact) return;
         self.compact = compact;

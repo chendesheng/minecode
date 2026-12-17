@@ -109,6 +109,8 @@ pub const DesktopMain = struct {
         // Ready, before the first request for the context key service.
         if (window.user_settings_paths.len > 0) try window.ensureConfiguration();
         try window.part.bindPartOptions(&window.configuration_binding);
+        try window.activity_bar_part.bindConfiguration(&window.configuration_binding);
+        try window.panel_part.bindConfiguration(&window.configuration_binding);
     }
 
     pub fn startup(window: *Workbench) !*@import("../../platform/instantiation/common/instantiationService.zig").InstantiationService {
