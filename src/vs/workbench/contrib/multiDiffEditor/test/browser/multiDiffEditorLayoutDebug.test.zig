@@ -85,7 +85,6 @@ const window_fixture = @import("../../../../test/browser/workbenchTestServices.z
 /// Exercise the installed commands and real group lifecycle through the desktop test window.
 pub fn MountedTests(comptime Host: type, comptime createView: anytype) type {
     const TestWindow = window_fixture.TestWindow(Host.TerminalWorkbench, createView);
-    const Workbench = Host.TerminalWorkbench;
     return struct {
         test "Workbench: serialize and restore multiple diff layout debug log follows the source until disposal" {
             const a = std.testing.allocator;

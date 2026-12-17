@@ -218,7 +218,6 @@ const window_fixture = @import("../../../../test/browser/workbenchTestServices.z
 /// Exercise the installed commands and real group lifecycle through the desktop test window.
 pub fn MountedTests(comptime Host: type, comptime createView: anytype, comptime native: type, comptime git_fixture: type) type {
     const TestWindow = window_fixture.TestWindow(Host.TerminalWorkbench, createView);
-    const Workbench = Host.TerminalWorkbench;
     const pumpSidebarForTests = native.pumpSidebarForTests;
     const runGitTest = git_fixture.runGitTest;
     return struct {
@@ -231,15 +230,15 @@ pub fn MountedTests(comptime Host: type, comptime createView: anytype, comptime 
             defer tmp.cleanup();
             var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
             const root_len = try tmp.dir.realPath(io, &root_buffer);
-            const root = root_buffer[0..root_len];
-            if (!try runGitTest(allocator, root, &.{"init"})) return error.SkipZigTest;
-            try std.testing.expect(try runGitTest(allocator, root, &.{ "config", "core.autocrlf", "false" }));
-            _ = try runGitTest(allocator, root, &.{ "config", "user.name", "Test User" });
-            _ = try runGitTest(allocator, root, &.{ "config", "user.email", "test@example.com" });
+            const workspace_root = root_buffer[0..root_len];
+            if (!try runGitTest(allocator, workspace_root, &.{"init"})) return error.SkipZigTest;
+            try std.testing.expect(try runGitTest(allocator, workspace_root, &.{ "config", "core.autocrlf", "false" }));
+            _ = try runGitTest(allocator, workspace_root, &.{ "config", "user.name", "Test User" });
+            _ = try runGitTest(allocator, workspace_root, &.{ "config", "user.email", "test@example.com" });
             try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "old A\n" });
             try tmp.dir.writeFile(io, .{ .sub_path = "b.txt", .data = "old B\n" });
-            try std.testing.expect(try runGitTest(allocator, root, &.{ "add", "-A" }));
-            try std.testing.expect(try runGitTest(allocator, root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "initial" }));
+            try std.testing.expect(try runGitTest(allocator, workspace_root, &.{ "add", "-A" }));
+            try std.testing.expect(try runGitTest(allocator, workspace_root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "initial" }));
             try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "new A\n" });
             try tmp.dir.writeFile(io, .{ .sub_path = "b.txt", .data = "new B\n" });
 
@@ -247,9 +246,9 @@ pub fn MountedTests(comptime Host: type, comptime createView: anytype, comptime 
             defer registry.deinit();
             var serializer = input_mod.MultiDiffEditorSerializer.init(allocator);
             try registry.registerEditorSerializer(input_mod.ID, serializer.interface());
-            const settings_path = try std.fs.path.join(allocator, &.{ root, ".git", "test-settings.json" });
+            const settings_path = try std.fs.path.join(allocator, &.{ workspace_root, ".git", "test-settings.json" });
             defer allocator.free(settings_path);
-            const session_path = try std.fs.path.join(allocator, &.{ root, ".git", "multi-session.json" });
+            const session_path = try std.fs.path.join(allocator, &.{ workspace_root, ".git", "multi-session.json" });
             defer allocator.free(session_path);
             const desired_selection = Selection.init(1, 2, 1, 4);
             {
@@ -257,7 +256,7 @@ pub fn MountedTests(comptime Host: type, comptime createView: anytype, comptime 
                 defer window.deinit();
                 const wb = window.workbench;
                 try wb.setUserSettingsPaths(&.{settings_path});
-                try wb.initSidebar(root);
+                try wb.initSidebar(workspace_root);
                 pumpSidebarForTests(wb);
                 try git_fixture.init(wb);
                 try wb.commands.execute("git.viewChanges");
@@ -298,7 +297,7 @@ pub fn MountedTests(comptime Host: type, comptime createView: anytype, comptime 
             try std.testing.expect(multi.widget.getViewModel().?.isLoading());
             try std.testing.expect(multi.input.source_binding != null);
             try wb.setUserSettingsPaths(&.{settings_path});
-            try wb.initSidebar(root);
+            try wb.initSidebar(workspace_root);
             pumpSidebarForTests(wb);
             try git_fixture.init(wb);
             for (0..6000) |_| {

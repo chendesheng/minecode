@@ -560,7 +560,6 @@ const window_fixture = @import("../../../../test/browser/workbenchTestServices.z
 /// Exercise the installed commands and real group lifecycle through the desktop test window.
 pub fn MountedTests(comptime Host: type, comptime createView: anytype, comptime native: type) type {
     const TestWindow = window_fixture.TestWindow(Host.TerminalWorkbench, createView);
-    const Workbench = Host.TerminalWorkbench;
     const dispatchWindowKey = TestWindow.dispatchWindowKey;
     const finishConfigurationUpdates = native.finishConfigurationUpdates;
     return struct {
@@ -700,10 +699,8 @@ pub fn MountedTests(comptime Host: type, comptime createView: anytype, comptime 
             defer file_uri.deinit();
             const encoded = try file_uri.toStringEncoded(allocator);
             defer allocator.free(encoded);
-            const input_mod = @import("../../browser/multiDiffEditorInput.zig");
             const registry_mod = @import("../../../../common/editor/editorFactory.zig");
             const session = @import("../../../../browser/parts/editor/editorSession.zig");
-            const common = @import("../../common/multiDiffEditor.zig");
             var registry = registry_mod.EditorFactoryRegistry.init(allocator);
             defer registry.deinit();
             var serializer = input_mod.MultiDiffEditorSerializer.init(allocator);
