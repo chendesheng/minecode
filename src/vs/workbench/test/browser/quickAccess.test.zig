@@ -308,7 +308,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try workbench.setWorkspaceFolders(&.{root});
 
             var ctrl_p = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
-            _ = try workbench.ensureGlobalService();
+            _ = try workbench.window_keybindings.get();
             workbench.ui_window.document().dispatchEvent(&ctrl_p);
             try std.testing.expect(ctrl_p.default_prevented);
 
@@ -381,7 +381,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try std.testing.expect(!workbench.geometry().sidebarShown());
 
             var ctrl_p = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
-            _ = try workbench.ensureGlobalService();
+            _ = try workbench.window_keybindings.get();
             workbench.ui_window.document().dispatchEvent(&ctrl_p);
             try std.testing.expect(ctrl_p.default_prevented);
             try std.testing.expect(workbench.isQuickAccessOpen());

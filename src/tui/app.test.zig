@@ -84,7 +84,7 @@ test "app: quick input owns keyboard focus with an empty editor and extension ho
     try std.testing.expectEqual(.editor, workbench.focus);
     try std.testing.expect(workbench.activeTab() == null);
 
-    _ = try workbench.ensureGlobalService();
+    _ = try workbench.window_keybindings.get();
     const doc = workbench.ui_window.document();
     const listeners = doc.document_listeners.items.len;
 
@@ -119,7 +119,7 @@ test "app: quick input owns keyboard focus with an empty editor and extension ho
     var typed = ui.KeyEvent{ .key = .{ .char = 'x' } };
     doc.dispatchEvent(&typed);
     try std.testing.expect(!typed.default_prevented);
-    const bindings = try workbench.ensureGlobalService();
+    const bindings = try workbench.window_keybindings.get();
     try std.testing.expect(bindings.softDispatch(tab).commandId == null);
     try std.testing.expect(bindings.softDispatch(escape).commandId == null);
 

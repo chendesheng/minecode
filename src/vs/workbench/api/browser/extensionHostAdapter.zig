@@ -6998,7 +6998,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const inline_keys = &workbench.context_keys;
             try std.testing.expect(inline_keys.getValue("inlineSuggestionVisible").boolean);
             var accept_key = @import("ui").KeyEvent{ .key = .tab };
-            const resolver = try workbench.ensureGlobalService();
+            const resolver = try workbench.window_keybindings.get();
             try std.testing.expectEqualStrings("editor.action.inlineSuggest.commit", resolver.softDispatch(accept_key).commandId orelse "");
             workbench.ui_window.document().dispatchEvent(&accept_key);
             try std.testing.expect(accept_key.default_prevented);

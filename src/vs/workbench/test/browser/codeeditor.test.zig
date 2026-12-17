@@ -201,7 +201,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
 
             // Pressing Alt+Z toggles wrapping back on.
             const alt_z = ui.KeyEvent{ .key = .{ .char = 'z' }, .mods = .{ .alt = true } };
-            const global = try wb.ensureGlobalService();
+            const global = try wb.window_keybindings.get();
             try std.testing.expect(global.dispatch(alt_z));
             try std.testing.expect(tab.editor.viewLineCount() > 1);
             try std.testing.expect(keys.getContextKeyValue("editorWordWrap").boolean);

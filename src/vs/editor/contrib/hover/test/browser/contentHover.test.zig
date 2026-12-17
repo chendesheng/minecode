@@ -472,12 +472,12 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             var prefix: ui.KeyEvent = .{ .key = .{ .char = 'k' }, .mods = .{ .ctrl = true } };
             const hover = controllers.editor.getInstantiatedContribution(@import("../../browser/contentHoverController.zig").ContentHoverController).?;
             try std.testing.expect(!hover.onKeyDown(&prefix));
-            try std.testing.expect(!(try workbench.ensureGlobalService()).inChordMode());
+            try std.testing.expect(!(try workbench.window_keybindings.get()).inChordMode());
             try std.testing.expect(keys.getContextKeyValue("hoverVisible").boolean);
             try std.testing.expect(dispatchWindowKey(workbench, &prefix));
             var show: ui.KeyEvent = .{ .key = .{ .char = 'i' }, .mods = .{ .ctrl = true } };
             try std.testing.expect(!hover.onKeyDown(&show));
-            try std.testing.expect((try workbench.ensureGlobalService()).inChordMode());
+            try std.testing.expect((try workbench.window_keybindings.get()).inChordMode());
             try std.testing.expect(keys.getContextKeyValue("hoverVisible").boolean);
             try std.testing.expect(dispatchWindowKey(workbench, &show));
             try std.testing.expect(keys.getContextKeyValue("hoverFocused").boolean);

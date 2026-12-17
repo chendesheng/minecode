@@ -457,7 +457,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
             try std.testing.expect(!workbench.breadcrumbs.pickerVisible());
             const doc = workbench.ui_window.document();
             try std.testing.expectEqual(control.dom_row, doc.focusedElement());
-            const resolver = try workbench.ensureGlobalService();
+            const resolver = try workbench.window_keybindings.get();
             var left = ui.KeyEvent{ .key = .left };
             doc.blur();
             try std.testing.expect(resolver.softDispatch(left).commandId == null);

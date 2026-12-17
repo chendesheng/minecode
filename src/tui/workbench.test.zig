@@ -699,7 +699,7 @@ test "Workbench: Ctrl-P opens a file and Alt-P runs a command" {
     try workbench.setWorkspaceFolders(&.{root});
 
     var ctrl_p = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
-    _ = try workbench.ensureGlobalService();
+    _ = try workbench.window_keybindings.get();
     workbench.ui_window.document().dispatchEvent(&ctrl_p);
     try std.testing.expect(ctrl_p.default_prevented);
     try std.testing.expect(workbench.isQuickAccessOpen());
@@ -727,7 +727,7 @@ test "Workbench: Ctrl-P opens a file and Alt-P runs a command" {
 
     // Alt-P opens the command palette directly; "split" runs the split command.
     var alt_p = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .alt = true } };
-    _ = try workbench.ensureGlobalService();
+    _ = try workbench.window_keybindings.get();
     workbench.ui_window.document().dispatchEvent(&alt_p);
     try std.testing.expect(alt_p.default_prevented);
     try std.testing.expect(workbench.isQuickAccessOpen());
@@ -1227,7 +1227,7 @@ test "Workbench: a menu opened before the first key uses the window shortcut" {
     const item = @import("../vs/platform/actions/common/menuService.zig").MenuItemAction.from(menu.groups[0].actions[0]).?;
     const label = item.keybindingLabel() orelse return error.MissingShortcut;
     try std.testing.expect(label.len > 0);
-    const global = try wb.ensureGlobalService();
+    const global = try wb.window_keybindings.get();
     const resolved = (try global.service.lookupKeybinding(allocator, command, false)).?;
     try std.testing.expectEqualStrings(resolved.getLabel().?, label);
 }
@@ -1244,7 +1244,7 @@ test "Workbench: Ctrl-Alt-S toggles status bar focus" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
 
-    _ = try workbench.ensureGlobalService();
+    _ = try workbench.window_keybindings.get();
     const toggle = ui.KeyEvent{ .key = .{ .char = 's' }, .mods = .{ .ctrl = true, .alt = true } };
     var key = toggle;
     workbench.ui_window.document().dispatchEvent(&key);
@@ -1280,7 +1280,7 @@ test "Workbench: editor keydown can cancel the original key and Tab before defau
     defer tab.editor.on_did_key_down.unlisten(listener);
     var key = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
     const document = window.workbench.ui_window.document();
-    _ = try window.workbench.ensureGlobalService();
+    _ = try window.workbench.window_keybindings.get();
     document.dispatchEvent(&key);
     try std.testing.expectEqual(document, key.document.?);
     try std.testing.expectEqual(document.focusedElement(), key.target);
@@ -1301,7 +1301,7 @@ test "workbench: unhandled keydown bubbles from a child to the window keybinding
     const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 70, 14);
     defer window.deinit();
     const workbench = window.workbench;
-    _ = try workbench.ensureGlobalService();
+    _ = try workbench.window_keybindings.get();
     const doc = workbench.ui_window.document();
     const child = try doc.root.?.appendChild(try doc.createElement(.div));
     var ctrl_p = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
@@ -1609,9 +1609,9 @@ test "Workbench: Vim list keys navigate the breadcrumb picker" {
     var first_g = ui.KeyEvent{ .key = .{ .text = "g" } };
     var second_g = ui.KeyEvent{ .key = .{ .text = "g" } };
     wb.ui_window.document().dispatchEvent(&first_g);
-    try std.testing.expect((try wb.ensureGlobalService()).inChordMode());
+    try std.testing.expect((try wb.window_keybindings.get()).inChordMode());
     wb.ui_window.document().dispatchEvent(&second_g);
-    try std.testing.expect(!(try wb.ensureGlobalService()).inChordMode());
+    try std.testing.expect(!(try wb.window_keybindings.get()).inChordMode());
     try std.testing.expectEqualStrings(path_dir, picker.selectedPath().?);
 
     // `l` expands a folder; `j` enters it, `h` selects the parent and then
@@ -4299,7 +4299,7 @@ test "Workbench listens to window focus and dialog visibility through services" 
     const handle = try wb.dialog_api.confirm(.{ .message = "Confirm" }, .{ .context = &listener, .complete = Listener.confirmed });
     try std.testing.expect(main.hasClass(class));
     try std.testing.expect(wb.ui_window.hasModalOverlay());
-    _ = try wb.ensureGlobalService();
+    _ = try wb.window_keybindings.get();
     var shortcut = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
     wb.ui_window.document().dispatchEvent(&shortcut);
     try std.testing.expect(shortcut.default_prevented and shortcut.propagation_stopped);
@@ -5138,7 +5138,7 @@ test "Workbench: default editor keybindings resolve through the ported registry"
 
     // Workbench defaults stay in the workbench host; the clip chords are
     // editor-owned so focused widgets keep precedence.
-    const global = try wb.ensureGlobalService();
+    const global = try wb.window_keybindings.get();
     try Expect.binding(global, allocator, "workbench.action.files.save", "ctrl+s");
     try Expect.binding(global, allocator, "workbench.action.quickOpen", "ctrl+p");
     try std.testing.expect((try global.service.lookupKeybinding(allocator, "editor.action.clipboardCopyAction", false)) == null);
@@ -5156,7 +5156,7 @@ test "Workbench: suspend is bound to ctrl+z unless the terminal has focus" {
     defer window.deinit();
     const wb = window.workbench;
 
-    const global = try wb.ensureGlobalService();
+    const global = try wb.window_keybindings.get();
     const found = (try global.service.lookupKeybinding(allocator, "workbench.action.suspend", false)) orelse
         return error.MissingDefaultBinding;
     try std.testing.expectEqualStrings("ctrl+z", found.getUserSettingsLabel().?);

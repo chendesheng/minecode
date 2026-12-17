@@ -472,7 +472,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try renderFrame(workbench, &out.writer);
             try std.testing.expect(cursorCell(workbench) == null);
 
-            _ = try workbench.ensureGlobalService();
+            _ = try workbench.window_keybindings.get();
             var right = ui.KeyEvent{ .key = .right };
             try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &right, null));
             try std.testing.expect(right.default_prevented);
@@ -625,7 +625,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             part.setHovered(entry.handle);
             try std.testing.expect(part.hovered != null);
 
-            _ = try workbench.ensureGlobalService();
+            _ = try workbench.window_keybindings.get();
             var escape = ui.KeyEvent{ .key = .escape };
             try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &escape, null));
             try std.testing.expect(part.hovered == null);

@@ -558,13 +558,12 @@ pub const TerminalWorkbench = struct {
             .users = self.user_keybindings,
             .commands = &self.commands,
             .editors = &self.code_editor_api,
-            .context_keys = keybindingContext,
+            .context_keys = &self.context_keys,
             .editor_defaults = .init(allocator),
             .on_did_update_keybindings = .init(allocator),
         };
         errdefer self.window_keybindings.deinit();
         try self.window_keybindings.registerKeyListeners();
-        _ = try self.window_keybindings.on_did_update_keybindings.listen(self, onDidUpdateKeybindings);
         try @import("../workbench.common.main.zig").registerEditorShortcutKeybindings(&self.window_keybindings.editor_defaults);
         self.search_window = undefined;
         self.search_window.view = null;
@@ -799,7 +798,7 @@ pub const TerminalWorkbench = struct {
             .in_chord_mode = struct {
                 fn active(context: *anyopaque) bool {
                     const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    const keybindings = host.ensureGlobalService() catch return false;
+                    const keybindings = host.window_keybindings.get() catch return false;
                     return keybindings.inChordMode();
                 }
             }.active,
@@ -2327,19 +2326,6 @@ pub const TerminalWorkbench = struct {
         self.part.toggleExpandGroup(pane);
     }
 
-    fn onDidUpdateKeybindings(_: void, self: *TerminalWorkbench) !void {
-        self.requestFrame();
-    }
-
-    pub fn ensureGlobalService(self: *TerminalWorkbench) !*keybinding_service.KeybindingService {
-        return self.window_keybindings.get();
-    }
-
-    fn keybindingContext(ctx: *anyopaque) anyerror!*context_key_mod.ContextKeyService {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(ctx));
-        return &self.context_keys;
-    }
-
     /// Port of the window close request: start the lifecycle shutdown. The
     /// host leaves only after `onDidShutdown`; a before-shutdown veto (for
     /// example the working-copy save confirmation) leaves the window open.
@@ -2530,7 +2516,7 @@ fn hasActiveEditor(context: *anyopaque) bool {
 }
 
 fn lookupCommandBinding(self: *TerminalWorkbench, arena: Allocator, id: []const u8) !?@import("../../base/common/keybindings.zig").ResolvedKeybinding {
-    const global = try self.ensureGlobalService();
+    const global = try self.window_keybindings.get();
     return try global.service.lookupKeybinding(arena, id, false) orelse blk: {
         const tab = self.activeTab() orelse return null;
         if (tab.isDiff() or tab.isMultiDiff()) return null;
@@ -2597,7 +2583,7 @@ fn statusFocusEditor(context: *anyopaque) void {
 
 fn resolveWindowKey(context: *anyopaque, event: ui.KeyEvent) ?keybinding_resolver.ResultKind {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    return (self.ensureGlobalService() catch return null).softDispatch(event).kind;
+    return (self.window_keybindings.get() catch return null).softDispatch(event).kind;
 }
 
 fn listSearchHost(workbench: *TerminalWorkbench) list_search_mod.Host {

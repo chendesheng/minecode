@@ -189,7 +189,7 @@ pub fn MountedTests(comptime Workbench: type, comptime createView: anytype) type
             defer merge.deinit();
             const tab = wb.activeTab().?;
             const keys = &wb.context_keys;
-            const resolver = try wb.ensureGlobalService();
+            const resolver = try wb.window_keybindings.get();
             const events = wb.editor_api.on_did_active_editor_change;
             const before = events.listenerCount();
             const missing = try std.fs.path.join(allocator, &.{ std.fs.path.dirname(left).?, "missing.txt" });

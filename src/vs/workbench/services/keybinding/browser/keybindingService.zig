@@ -77,7 +77,7 @@ pub const WindowKeybindings = struct {
     current: ?*KeybindingService = null,
     allocator: Allocator,
     users: *UserKeybindingsLoader,
-    context_keys: *const fn (*anyopaque) anyerror!*contextkey.ContextKeyService,
+    context_keys: *contextkey.ContextKeyService,
     commands: *@import("../../../browser/commands.zig").CommandRegistry,
     editors: *const CodeEditors,
     editor_defaults: registry_module.KeybindingsRegistry,
@@ -87,6 +87,7 @@ pub const WindowKeybindings = struct {
     on_did_update_keybindings: event_mod.Emitter(void),
 
     pub fn registerKeyListeners(self: *WindowKeybindings) !void {
+        _ = try self.on_did_update_keybindings.listen(self.window, onDidUpdateKeybindings);
         self.user_listener = try self.users.on_did_change.listenDisposable(self, onUserKeybindingsChanged);
         try self.window.addEventListener(.{ .context = self, .key_down = onKeyDown });
     }
@@ -97,6 +98,10 @@ pub const WindowKeybindings = struct {
         self.on_did_update_keybindings.deinit();
         self.clearResolvers();
         self.editor_defaults.deinit();
+    }
+
+    fn onDidUpdateKeybindings(_: void, window: *ui.Window) !void {
+        window.requestPresentation();
     }
 
     fn onUserKeybindingsChanged(_: void, self: *WindowKeybindings) !void {
@@ -124,7 +129,7 @@ pub const WindowKeybindings = struct {
         const service = try KeybindingService.initWithOptions(self.allocator, .{
             .rules = &.{},
             .contributions = &self.editor_defaults,
-            .context = try self.context_keys(self.context),
+            .context = self.context_keys,
             .executor = .{ .context = self, .execute = executeEditorCommand },
             .overrides = self.users.removals(),
         });
@@ -163,14 +168,13 @@ pub const WindowKeybindings = struct {
 
     pub fn get(self: *WindowKeybindings) !*KeybindingService {
         if (self.current) |service| return service;
-        const keys = try self.context_keys(self.context);
         const overrides = try self.users.filteredOverrides(self, isKnownCommand);
         defer self.users.allocator.free(overrides);
         const service = try KeybindingService.initWithOptions(self.allocator, .{
             .rules = self.defaults,
             .contributions = &self.commands.bindings,
             .executor = .{ .context = self, .execute = executeCommand },
-            .context = keys,
+            .context = self.context_keys,
             .overrides = overrides,
         });
         self.current = service;
