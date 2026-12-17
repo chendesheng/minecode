@@ -117,6 +117,7 @@ pub const MultiDiffEditor = struct {
     allocator: std.mem.Allocator,
     input: *input_mod.MultiDiffEditorInput,
     widget: *Widget,
+    input_container: ?*ui.Node = null,
     composite: ?*Composite = null,
     preferences: ?*common.Preferences = null,
     preferences_listener: ?*runOnChangeModule.RunOnChange(common.Preferences.State, void) = null,
@@ -159,8 +160,42 @@ pub const MultiDiffEditor = struct {
         self.resolving_listener = try runOnChangeModule.runOnChange(bool, void, self.allocator, input.resolvingDocumentsObservable(), self, onResolvingChanged);
         if (composite) |value| self.composite_listener = try value.changed.listenDisposable(self, onChanged);
         if (preferences) |prefs| self.preferences_listener = try runOnChangeModule.runOnChange(common.Preferences.State, void, self.allocator, prefs.stateObservable(), self, onPreferencesChanged);
+        try host.parent.addEventListener(self.pointerListener());
+        self.input_container = host.parent.retain();
         return self;
     }
+
+    fn pointerListener(self: *Self) ui.Listener {
+        return .{ .context = self, .capture = true, .mouse_down = onMouse, .mouse_move = onMouse, .mouse_up = onMouse, .click = onMouse, .dblclick = onMouse, .wheel = onMouse, .mouse_leave = onLeave };
+    }
+
+    fn onLeave(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *Self = @ptrCast(@alignCast(context.?));
+        if (event.target == self.input_container) self.widget.impl.leaveEditorHover();
+    }
+
+    // The composite handles scrolling, the file list and activation before
+    // the target sees the event. Inner editor and header listeners own input.
+    fn onMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *Self = @ptrCast(@alignCast(context.?));
+        if (!event.is_trusted or event.default_prevented) return;
+        const container = event.current_target orelse return;
+        const bounds = container.boundingRect();
+        var local = event.*;
+        local.x -|= bounds.x.snap();
+        local.y -|= bounds.y.snap();
+        if (event.kind == .move) if (container.ownerDocument().defaultView()) |window| {
+            window.pointer = self.pointerAt(local.x, local.y) catch .default;
+        };
+        if (self.dispatchMouse(&local) catch |err| {
+            std.log.warn("Multi Diff mouse input failed: {s}", .{@errorName(err)});
+            return;
+        }) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }
+
     fn onResolvingChanged(self: *Self, _: bool, _: bool, _: []const void) !void {
         try onChanged({}, self);
     }
@@ -240,6 +275,11 @@ pub const MultiDiffEditor = struct {
         self.preferences = null;
     }
     pub fn destroy(self: *Self) void {
+        if (self.input_container) |container| {
+            _ = container.removeEventListener(self.pointerListener());
+            container.release();
+            self.input_container = null;
+        }
         self.detachServices();
         if (self.composite) |value| value.destroy() else self.widget.destroy();
         self.input.destroy();
@@ -360,13 +400,11 @@ const control_vtable: pane_mod.MultiDiffControl.VTable = .{
     .paint = paintControl,
     .layout = layoutControl,
     .set_theme_colors = setThemeColorsControl,
-    .pointer_at = pointerAtControl,
     .focus = focusControl,
     .set_focused = setFocusedControl,
     .focus_tab_edge = focusTabEdgeControl,
     .dispatch_tab_focus = dispatchTabFocusControl,
     .dispatch_key = dispatchKeyControl,
-    .dispatch_mouse = dispatchMouseControl,
     .compute_editor_view_state = computeEditorViewStateControl,
     .restore_editor_view_state = restoreEditorViewStateControl,
     .destroy = destroyControl,
@@ -394,9 +432,6 @@ fn layoutControl(context: *anyopaque, width: usize, height: usize) void {
 fn setThemeColorsControl(context: *anyopaque, palette: ?*const ThemeColors) void {
     return get(context).setThemeColors(palette);
 }
-fn pointerAtControl(context: *anyopaque, x: usize, y: usize) anyerror!ui.Pointer {
-    return get(context).pointerAt(x, y);
-}
 fn focusControl(context: *anyopaque) anyerror!void {
     return get(context).focus();
 }
@@ -411,9 +446,6 @@ fn dispatchTabFocusControl(context: *anyopaque, input: *ui.KeyEvent, direction: 
 }
 fn dispatchKeyControl(context: *anyopaque, input: *ui.KeyEvent) anyerror!bool {
     return get(context).dispatchKey(input);
-}
-fn dispatchMouseControl(context: *anyopaque, input: *ui.MouseEvent) anyerror!bool {
-    return get(context).dispatchMouse(input);
 }
 fn computeEditorViewStateControl(context: *anyopaque, allocator: std.mem.Allocator) anyerror![]u8 {
     return get(context).computeEditorViewState(allocator);

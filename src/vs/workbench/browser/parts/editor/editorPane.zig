@@ -1,6 +1,4 @@
 // Terminal adaptation of src/vs/workbench/browser/parts/editor/editorPane.ts.
-// Mounted controls receive DOM events. A local pointer sample goes to the
-// pane's own control, including the text editor contribution input binding.
 // One terminal editor tab: an `Editor`, its `View`, the `FileEditorInput`
 // that represents it in the ported `EditorGroupModel`, and the editor
 // contributions that live on that view.
@@ -48,13 +46,11 @@ pub const MultiDiffControl = struct {
         paint: *const fn (*anyopaque, usize, usize, usize, usize) anyerror!void,
         layout: *const fn (*anyopaque, usize, usize) void,
         set_theme_colors: *const fn (*anyopaque, ?*const theme_colors_mod.ThemeColors) void,
-        pointer_at: *const fn (*anyopaque, usize, usize) anyerror!ui.Pointer,
         focus: *const fn (*anyopaque) anyerror!void,
         set_focused: *const fn (*anyopaque, bool) anyerror!void,
         focus_tab_edge: *const fn (*anyopaque, ui.dom.FocusDirection) anyerror!bool,
         dispatch_tab_focus: *const fn (*anyopaque, *ui.KeyEvent, ui.dom.FocusDirection) anyerror!bool,
         dispatch_key: *const fn (*anyopaque, *ui.KeyEvent) anyerror!bool,
-        dispatch_mouse: *const fn (*anyopaque, *ui.MouseEvent) anyerror!bool,
         compute_editor_view_state: *const fn (*anyopaque, std.mem.Allocator) anyerror![]u8,
         restore_editor_view_state: *const fn (*anyopaque, []const u8) anyerror!void,
         destroy: *const fn (*anyopaque) void,
@@ -545,35 +541,6 @@ pub const Tab = struct {
         if (self.multi_diff) |multi| multi.widget.impl.syncScrollAfterInput() catch {};
     }
 
-    /// Terminal adaptation for the nested diff and Multi Diff surfaces. The
-    /// mounted box already accounts for title, breadcrumbs and group insets.
-    pub fn dispatchEmbeddedMouse(self: *Tab, event: *ui.MouseEvent, bounds: ui.Rect) void {
-        if (event.x < bounds.x.snap() or event.y < bounds.y.snap() or
-            event.x >= bounds.right().snap() or event.y >= bounds.bottom().snap()) return;
-        var local = event.*;
-        local.x -= bounds.x.snap();
-        local.y -= bounds.y.snap();
-        local.target = null;
-        local.document = null;
-        local.current_target = null;
-        local.phase = .target;
-        local.is_trusted = false;
-        if (event.kind == .move) if (event.document) |doc| if (doc.defaultView()) |win| {
-            win.pointer = self.pointerAt(local.x, local.y) catch .default;
-        };
-        event.stopPropagation();
-        event.preventDefault();
-        _ = self.dispatchPaneMouse(&local) catch |err| {
-            std.log.warn("Editor mouse input failed: {s}", .{@errorName(err)});
-            return;
-        };
-    }
-
-    pub fn dispatchPaneMouse(self: *Tab, event: *ui.MouseEvent) !bool {
-        const multi = self.multi_diff orelse return false;
-        return multi.vtable.dispatch_mouse(multi.context, event);
-    }
-
     pub fn handleEditorKey(self: *Tab, event: *ui.KeyEvent, now_ms: i64, fallback: ?ui.KeyEvent) !void {
         if (self.isDiff() or self.isMultiDiff()) {
             if (fallback == null) {
@@ -843,13 +810,9 @@ pub const Tab = struct {
         return true;
     }
 
-    /// A pane that accepts window coordinates can receive pointer events
-    /// directly from the box tree without the editor cell conversion.
     pub fn pointerElement(self: *const Tab) ?*ui.Node {
         if (self.markdown_preview) |preview| return preview.body.element;
-        if (self.registered_pane != null) return self.element;
-        if (self.terminal_control != null or self.view.dom_mouse) return self.element;
-        return null;
+        return self.element;
     }
 
     pub fn headerElement(self: *const Tab) ?*ui.Node {
@@ -860,13 +823,6 @@ pub const Tab = struct {
 
     /// Pointer shape for panes that still receive pane-relative cells.
     /// Mounted DOM controls use the window's hit-tested box directly.
-    pub fn pointerAt(self: *Tab, x: usize, y: usize) !ui.Pointer {
-        if (self.terminal_control != null) return .text;
-        if (self.multi_diff) |multi| return multi.vtable.pointer_at(multi.context, x, y);
-        if (self.diff) |diff| return diff.widget.pointerAt(x, y);
-        return self.view.pointerAt(x, y);
-    }
-
     pub fn focusEditor(self: *Tab) void {
         if (self.registered_pane) |pane| {
             if (pane.focus) |focus| focus(pane.context);

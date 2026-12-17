@@ -391,23 +391,8 @@ pub fn EditorGroupView(comptime View: type) type {
             self.dom = try GroupDom.create(grid);
             try self.dom.?.group.addEventListener(.{ .context = self, .capture = true, .mouse_down = onContainerMouseDown, .focus_in = onContainerFocus });
             try self.dom.?.group.addEventListener(.{ .context = self, .mouse_down = onContainerMouseDown });
-            if (comptime @hasDecl(@typeInfo(View).pointer.child, "hideEditorHovers")) {
-                try self.dom.?.editor_container.addEventListener(.{ .context = self, .mouse_leave = onPaneLeave });
-            }
             if (comptime @hasDecl(@typeInfo(View).pointer.child, "hasNativeKeyFocus")) {
                 try self.dom.?.editor_container.setKeyDefaultAction(.{ .context = self, .run = onPaneTab });
-            }
-            if (comptime @hasDecl(@typeInfo(View).pointer.child, "dispatchEmbeddedMouse")) {
-                try self.dom.?.editor_container.addEventListener(.{
-                    .capture = true,
-                    .context = self,
-                    .mouse_down = onPaneMouse,
-                    .mouse_move = onPaneMouse,
-                    .mouse_up = onPaneMouse,
-                    .click = onPaneMouse,
-                    .dblclick = onPaneMouse,
-                    .wheel = onPaneMouse,
-                });
             }
             try self.updateContainer();
         }
@@ -433,32 +418,6 @@ pub fn EditorGroupView(comptime View: type) type {
                 if (self.activeTab()) |next| next.focusTabEdge(direction);
             }
             return true;
-        }
-
-        // Only embedded surfaces still need a local event. DOM controls
-        // receive the original event, including redispatch from a surface.
-        fn onPaneMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
-            const self: *Self = @ptrCast(@alignCast(context.?));
-            if (!event.is_trusted or event.default_prevented or !self.visible) return;
-            const groups = self.group.service;
-            if (groups.modal_group) |modal| if (self.group != modal) return;
-            const tab = self.activeTab() orelse return;
-            // Group activation can replace a descendant during capture.
-            // Its retained event path still belongs to the original control.
-            if (tab.pointerElement() != null) return;
-            const active = groups.activeGroup() == self.group;
-            if (!active and event.kind != .down and event.kind != .wheel) return;
-            const container = event.current_target orelse return;
-            const doc = container.ownerDocument();
-            const bounds = container.boundingRect();
-            if (event.kind == .down and (!active or !container.contains(doc.focusedElement()))) self.focus();
-            tab.dispatchEmbeddedMouse(event, bounds);
-        }
-
-        fn onPaneLeave(context: ?*anyopaque, _: *ui.MouseEvent) void {
-            const self: *Self = @ptrCast(@alignCast(context.?));
-            const tab = self.activeTab() orelse return;
-            if (tab.isMultiDiff()) tab.hideEditorHovers();
         }
 
         // Track entry into the empty group, including by Tab. Moving between
@@ -491,7 +450,7 @@ pub fn EditorGroupView(comptime View: type) type {
                 // A press inside the already focused editor is not a new
                 // group activation. Re-focusing here would blur its widget
                 // and lay out the pane before the target sees the press.
-                if (tab.view.dom_mouse and (element.contains(element.ownerDocument().focusedElement()) or tab.view.hasWidgetFocus() or tab.view.isFocused())) return;
+                if ((tab.view.dom_mouse or tab.isMultiDiff()) and (element.contains(element.ownerDocument().focusedElement()) or tab.view.hasWidgetFocus() or tab.view.isFocused())) return;
                 if (event.button == .left and element.contains(event.target)) self.focus();
             }
         }

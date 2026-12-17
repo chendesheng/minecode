@@ -1006,6 +1006,7 @@ pub const MultiDiffEditorWidgetImpl = struct {
                 if (event.kind == .down) try self.focusItem(binding.item);
                 if (binding.editor) |editor| {
                     if (event.kind == .move) self.leaveEditorHoverExcept(binding.item);
+                    if (event.is_trusted and event.current_target != null) return false;
                     var local = event.*;
                     local.x -|= self.config.variant.horizontalInsets.left;
                     local.y = row - body.start;
