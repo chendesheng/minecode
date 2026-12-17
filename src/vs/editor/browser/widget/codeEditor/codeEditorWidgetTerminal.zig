@@ -2838,27 +2838,8 @@ pub const Editor = struct {
         return self.model.getLanguageId();
     }
 
-    /// Applies configured `files.associations` patterns and re-detects the
-    /// editor's language when the detected id changes. The association strings
-    /// are copied into an editor-owned arena because the language service keeps
-    /// slices into them.
     pub fn applyFileAssociations(self: *Editor, associations: []const languagesAssociations.ILanguageAssociation) !void {
-        _ = self.document.associations_arena.reset(.retain_capacity);
-        const arena = self.document.associations_arena.allocator();
-        self.language_service.clearConfiguredLanguageAssociations();
-        for (associations) |association| {
-            try self.language_service.registerConfiguredLanguageAssociation(.{
-                .id = try arena.dupe(u8, association.id),
-                .mime = try arena.dupe(u8, association.mime),
-                .filename = if (association.filename) |value| try arena.dupe(u8, value) else null,
-                .extension = if (association.extension) |value| try arena.dupe(u8, value) else null,
-                .filepattern = if (association.filepattern) |value| try arena.dupe(u8, value) else null,
-                .firstline = association.firstline,
-            });
-        }
-
-        const language_id = self.language_service.guessLanguageIdByFilepathOrFirstLine(self.path, null) orelse (try document_mod.guessFromFirstLine(self.language_service, self.model)) orelse "plaintext";
-        try self.setLanguage(language_id);
+        try self.document.applyFileAssociations(associations);
     }
 
     /// Switches the active language and refreshes every view of the shared

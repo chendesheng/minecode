@@ -9,6 +9,7 @@ const TextModelCreationOptions = @import("../model.zig").TextModelCreationOption
 const IdentifiedSingleEditOperation = @import("../model.zig").IdentifiedSingleEditOperation;
 const UndoRedoService = @import("../../../platform/undoRedo/common/undoRedoService.zig").UndoRedoService;
 const ModelUndoRedoStore = @import("modelService.zig").ModelUndoRedoStore;
+const languagesAssociations = @import("languagesAssociations.zig");
 const LanguageService = @import("languageService.zig").LanguageService;
 const LanguageIdCodec = @import("../languages.zig").LanguageIdCodec;
 const language_configuration_registry = @import("../languages/languageConfigurationRegistry.zig");
@@ -317,6 +318,30 @@ pub const EditorDocument = struct {
         self.allocator.destroy(self.codec);
         self.allocator.free(self.path);
         self.allocator.destroy(self);
+    }
+
+    /// Applies configured `files.associations` patterns and re-detects the
+    /// shared language when the detected id changes. The association strings
+    /// are copied into a document-owned arena because the language service keeps
+    /// slices into them.
+    pub fn applyFileAssociations(self: *EditorDocument, associations: []const languagesAssociations.ILanguageAssociation) !void {
+        _ = self.associations_arena.reset(.retain_capacity);
+        const arena = self.associations_arena.allocator();
+        self.language_service.clearConfiguredLanguageAssociations();
+        for (associations) |association| {
+            try self.language_service.registerConfiguredLanguageAssociation(.{
+                .id = try arena.dupe(u8, association.id),
+                .mime = if (association.mime.len > 0) try arena.dupe(u8, association.mime) else self.language_service.getMimeType(association.id) orelse try std.fmt.allocPrint(arena, "text/x-{s}", .{association.id}),
+                .filename = if (association.filename) |value| try arena.dupe(u8, value) else null,
+                .extension = if (association.extension) |value| try arena.dupe(u8, value) else null,
+                .filepattern = if (association.filepattern) |value| try arena.dupe(u8, value) else null,
+                .firstline = association.firstline,
+            });
+        }
+
+        self.language_service.notifyLanguageChange();
+        const language_id = self.language_service.guessLanguageIdByFilepathOrFirstLine(self.path, null) orelse (try guessFromFirstLine(self.language_service, self.model)) orelse "plaintext";
+        try self.setLanguage(language_id);
     }
 
     /// Language belongs to the shared document, including unmounted virtual
