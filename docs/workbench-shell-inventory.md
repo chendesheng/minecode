@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `afbcca7f5`.
+This snapshot covers the 2026-12-17 working tree based on `542b6bc66`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 885 | DesktopMain.open, launch setup, restore and reload, initial editor requests | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 257 | Readiness, decoded input, suspend, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 2610 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 2591 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -655,6 +655,23 @@ on restart. Reconnecting a running terminal across reload is still open.
 | `wait` (95), `hostPollingRequired` (114), `waitPosix` (121) | The window rebuilt the descriptor list and inspected terminal state to shorten Windows waits. A connected named pipe can signal before a frame is available. | `PtyHostService.attachReadiness` arms the socket or a cancellable queue task when connected. The Windows task peeks before reading and waits 16 ms on idle. The in-process POSIX fallback updates registrations on instance changes. The IPC test detaches, reattaches and delivers child output and exit via the native loop. |
 | `pumpPtyHost` (151) | The shell scanned all instances after a read. A frame for another ID consumed inside `waitResponse` could stay buffered until an unrelated wakeup. | `PtyHostService.dispatch` queues only the matching process from both read paths. `TerminalInstance` drains data before exit and detaches the task on reuse or disposal. `ptyHostService.test.zig` interleaves a second spawn with data and exit. `terminalInstance.test.zig` checks the replacement process and its exit code. |
 
+## Editor navigation and picker focus
+
+| Baseline method and line in workbenchWindow.zig | First difference from the pin and effect | Owner and coverage |
+| --- | --- | --- |
+| `registerNativeListeners` callbacks (1645, 1651), `goBackInHistory` (5258), `goForwardInHistory` (5262) | `historyService.ts` calls the editor service for stack navigation and reopening. The window supplied functions for opening paths and forcing editor focus. Focus bypassed group activation events. | The history descriptor resolves `IEditorService` and `IWorkbenchLayoutService`. The terminal activates the target group before opening the local resource, restores selection and top line, then focuses the editor part. The mounted group-aware Back and Forward test follows the pinned `historyService.test.ts` case with a shared file in two groups. |
+| `statusFocusEditor` (7298) | The shell forced focus after every picker action. The pinned `editorStatus.ts` focuses the active control before running an indentation action and after encoding and line-ending changes. | `EditorStatus` focuses the active group through its editor service. The picker test in `statusbarPart.test.zig` checks text focus immediately after accepting encoding, line-ending, language, position and indentation choices. |
+
+The mounted case also exposed a second difference. The pinned
+`EditorNavigationStack.doNavigate` supplies the recorded group ID.
+`editorGroupFinder.ts` resolves that ID before considering other open
+copies. Activating the group alone left Minecode free to reveal the file
+in a different split. `restoreNavigation` now passes an explicit group to
+`findGroup` when reopening the path.
+
+These changes use the existing mounted group and picker styles. The terminal
+uses the group's focus event to restore the active part and controller bindings.
+
 ## Mounted test classification
 
 At `455f83f55`, `src/tui/workbench.test.zig` contained 311 top-level
@@ -807,7 +824,7 @@ the base widget. Neither owns workbench list commands or their settings.
 | Explorer filter | FilesFilter listens to visible editor and settings changes. EditorService iterates one active input per group. ExplorerItem follows path components. | Mixed case, trailing separators, nested workspace, tab switches, configuration reload and listener disposal |
 | Panel view lookup | ViewsService resolves the active descriptor and the live single-view body. PaneCompositePart tracks the focused composite. | Problems on first mount, preview lookup before and after activation, Debug Console and Output focus |
 | Title menus | PanelPart creates PanelTitle with the mounted title. The Problems and Refactor Preview bodies declare their menus. EditorGroupView creates actions for a mounted pane and releases them when empty. | Startup before presentation, merged panel actions, close and reopen, Multi Diff toolbar context |
-| Editor history and recents | Navigation and Reopen Closed Editor resolve `IHistoryService` through Action2. `NativeWorkspacesService` owns application recents and publishes changes. The history descriptor resolves storage, workspaces, files and context keys before editor restoration. The window supplies navigation and native callbacks. | Reopen a batch and a moved tab, filtered navigation, cancellation, global before workspace clear, removal of a missing entry |
+| Editor history and recents | Navigation and Reopen Closed Editor resolve `IHistoryService` through Action2. `NativeWorkspacesService` owns application recents and publishes changes. The history descriptor resolves storage, workspaces, files, context keys, editors and layout before restoration. EditorPart supplies group navigation. | Reopen a batch and a moved tab, filtered navigation, cancellation, global before workspace clear, removal of a missing entry |
 | Task lifetime | The delayed `ITaskService` descriptor owns construction. The terminal controller unregisters commands and releases the instance before the context service goes away. `TaskStatusBar` and `RunAutomaticTasks` consume the interface. The extension host still needs concrete attachment and cancellation hooks. | First command before Restored, shared status events, running and finished tasks, build progress, trust change, explicit opt-out, command replacement and shutdown |
 | Snippet completion | Shared composition registers the extension point and delayed service. The service consumes catalog changes and Restored manifests. Desktop composition supplies the local resource loader. EditorFeatures releases the registration before root disposal. | Late lookup, replacement, disposal before Restored, scoped prefixes and live extension updates |
 | Workspace and comparison context | WorkbenchContextKeysHandler listens to folder changes. EditorGroupView follows active panes and visible inputs. DiffEditorWidget publishes both model URIs and comparison state. MultiDiffEditor listens to layout, control, preference and list changes. | Active versus visible across modal open and close, retained model replacement, swap and focused file list |

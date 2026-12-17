@@ -7,8 +7,9 @@ adapters, their direct importers and the tests covering each extraction.
 The [macOS release follow-up](#macos-release-follow-up-at-37ed11b92)
 covers the SCM and focus fixes, 86 installed scenarios and performance.
 The [later input checks](#registered-pane-input-at-5ed258d34) cover changes
-to the mounted panes. See the [native host](#native-host-and-resolver-checks-on-2026-12-17)
-and [PTY transport](#pty-transport-checks-on-2026-12-17) checks for the
+to the mounted panes. See the [native host](#native-host-and-resolver-checks-on-2026-12-17),
+[PTY transport](#pty-transport-checks-on-2026-12-17)
+and [editor navigation](#editor-navigation-checks-on-2026-12-17) checks for the
 latest desktop changes.
 
 **How to read the checklist** — 54 of 56 boxes are checked. The
@@ -3136,3 +3137,17 @@ below used macOS arm64 and Zig 0.17.1.
   cases. The full offline suite and benchmarks remain at their earlier
   checkpoints. The Windows pipe deadline and Linux task script still
   need their native runs.
+
+### Editor navigation checks on 2026-12-17
+
+On macOS arm64 at `7ceed68de`, the new group-aware History case was
+the only failure in 193 mounted cases. The stack contained the shared
+file in groups 0 and 1 followed by a different file in group 1. The
+first Back opened the shared file in group 0. Passing the recorded
+group to the editor service fixed that selection. See the
+[method comparison](workbench-shell-inventory.md#editor-navigation-and-picker-focus)
+for the upstream owners and the status picker focus changes.
+
+At `542b6bc66`, `zig build check check-tests check-workbench test-tui
+-Dtest-filter=MountedTests -Dtest-workers=4 -Dfast-dev -j2 --summary all`
+passed 133/133 steps and all 193 cases with zero production exceptions.

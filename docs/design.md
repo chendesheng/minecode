@@ -3196,7 +3196,9 @@ implementation and records remaining differences.
   stay out of the list, and deleted files/folders are pruned when the file
   watcher reports them. `workbench.editor.navigationScope` chooses the
   default, per-group or per-editor navigation stacks, and changing it starts
-  fresh stacks, as upstream does. Mouse back/forward navigation is not wired
+  fresh stacks, as upstream does. Back and Forward reopen a file in the
+  recorded group even when another split already shows it. Mouse
+  back/forward navigation is not wired
   because terminal pointer events do not report back/forward buttons. The command selector
   opens with the upstream `F1` binding. The terminal also supports `Alt-P`
   because a plain terminal reports `Ctrl-Shift-P` as `Ctrl-P`.
