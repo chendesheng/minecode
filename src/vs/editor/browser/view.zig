@@ -137,10 +137,13 @@ pub const View = struct {
     /// Port of `View.addOverlayWidget`/`removeOverlayWidget`.
     pub fn addOverlayWidget(self: *View, widget: IOverlayWidget) !void {
         try self.overlay_widgets.add(widget);
+        self.scheduleRender();
     }
 
     pub fn removeOverlayWidget(self: *View, id: []const u8) bool {
-        return self.overlay_widgets.remove(id);
+        if (!self.overlay_widgets.remove(id)) return false;
+        self.scheduleRender();
+        return true;
     }
 
     pub fn contentWidgets(self: *View) *ViewContentWidgets {
@@ -174,19 +177,11 @@ pub const View = struct {
     /// and scrollbar update their own DOM in the coordinated ViewPart pass.
     pub const DocumentPartsOptions = struct {
         doc: *ui.Document,
-        tree: *ui.BoxTree,
         zone_content_root: *ui.Node,
         zone_margin_root: *ui.Node,
-        overlay_widgets_root: *ui.Node,
-        /// Upstream overflowing hosts; null keeps overflow widgets in the
-        /// ordinary root while they still escape text-area clamping.
-        overflowing_overlay_widgets_root: ?*ui.Node = null,
-        allow_overflow: bool = false,
         /// Explicit box-tree sync for retained parts; null while a full box
         /// rebuild is pending and the boxes are rebuilt from the DOM instead.
         host: ?*RetainedViewPartHost,
-        cols: usize,
-        text_height: usize,
         text_right: usize,
         gutter: usize,
         scroll_left: usize = 0,
@@ -195,17 +190,6 @@ pub const View = struct {
     pub fn renderDocumentParts(self: *View, options: DocumentPartsOptions) !void {
         const host = options.host;
         try self.view_zones.renderDocument(options.doc, options.zone_content_root, options.zone_margin_root, options.gutter, options.text_right -| options.gutter, options.scroll_left, host);
-        // As in View.ts, content widgets establish the anchors for overlays.
-        try self.overlay_widgets.renderRetainedWithOverflow(
-            options.doc,
-            options.overlay_widgets_root,
-            options.overflowing_overlay_widgets_root,
-            options.allow_overflow,
-            options.cols,
-            options.text_height,
-            options.tree,
-            host,
-        );
     }
 
     /// Port of upstream `View._getViewPartsToRender`. The coordinated

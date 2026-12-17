@@ -779,6 +779,7 @@ pub const View = struct {
         // An explicit widget refresh can change the anchor without a view
         // model event. Ordinary scheduled frames keep the existing placement.
         self.terminal_view_host.viewRef().contentWidgets().forceShouldRender();
+        self.terminal_view_host.viewRef().overlayWidgets().forceShouldRender();
         self.terminal_view_host.viewRef().scheduleRender();
     }
 
@@ -2569,6 +2570,17 @@ pub const View = struct {
                 .host = if (self.needs_full_box_rebuild) null else &chrome_host,
             };
             defer content.target = null;
+            const overlays = self.terminal_view_host.viewRef().overlayWidgets();
+            overlays.target = .{
+                .doc = doc,
+                .tree = tree,
+                .root = self.overlay_widgets_root orelse return error.DocumentRootMissing,
+                .overflow = self.overflowing_overlay_widgets_root,
+                .allow_overflow = self.terminal_view_host.options.get(.allowOverflow),
+                .cols = cols,
+                .host = if (self.needs_full_box_rebuild) null else &chrome_host,
+            };
+            defer overlays.target = null;
             try self.terminal_view_host.renderViewport();
         } else {
             self.terminal_view_host.viewRef().finishPreparingText();
@@ -2656,7 +2668,6 @@ pub const View = struct {
 
         _ = self.content_root orelse return error.DocumentRootMissing;
         const block_root = self.block_root orelse return error.DocumentRootMissing;
-        const overlay_widgets_root = self.overlay_widgets_root orelse return error.DocumentRootMissing;
         const status_root = self.status_root orelse return error.DocumentRootMissing;
         const chrome_host_ptr: ?*editorBrowser.RetainedViewPartHost =
             if (self.needs_full_box_rebuild) null else &chrome_host;
@@ -2729,16 +2740,10 @@ pub const View = struct {
         });
 
         try self.terminal_view_host.viewRef().renderDocumentParts(.{
-            .tree = tree,
             .doc = doc,
             .zone_content_root = self.zone_content_root orelse return error.DocumentRootMissing,
             .zone_margin_root = self.zone_margin_root orelse return error.DocumentRootMissing,
-            .overlay_widgets_root = overlay_widgets_root,
-            .overflowing_overlay_widgets_root = self.overflowing_overlay_widgets_root,
-            .allow_overflow = self.terminal_view_host.options.get(.allowOverflow),
             .host = chrome_host_ptr,
-            .cols = cols,
-            .text_height = text_height,
             .text_right = text_right,
             .gutter = gutter,
             .scroll_left = scroll_left,

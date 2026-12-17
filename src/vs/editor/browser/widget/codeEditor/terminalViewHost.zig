@@ -357,6 +357,8 @@ pub const TerminalViewHost = struct {
         try self.view.addViewPart(&self.view.margin.base);
         self.view.content_widgets.attach(&self.context, self.view.getViewLines());
         try self.view.addViewPart(&self.view.content_widgets.base);
+        self.view.overlay_widgets.attach(&self.context);
+        try self.view.addViewPart(&self.view.overlay_widgets.base);
         try self.view.addViewPart(&self.block_decorations.base);
 
         self.view_model_handler = ViewEventHandler.init(self, .{

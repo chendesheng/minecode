@@ -11,6 +11,10 @@ const Allocator = std.mem.Allocator;
 const ui = @import("ui");
 
 const editorBrowser = @import("../../editorBrowser.zig");
+const events = @import("../../../common/viewEvents.zig");
+const ViewContext = @import("../../../common/viewModel/viewContext.zig").ViewContext;
+const ViewPart = @import("../../view/viewPart.zig").ViewPart;
+const rendering = @import("../../view/renderingContext.zig");
 const IOverlayWidget = editorBrowser.IOverlayWidget;
 
 /// A placed widget rectangle, used by the host for hit testing.
@@ -30,11 +34,45 @@ pub const WidgetRect = struct {
 
 /// Port of `ViewOverlayWidgets` (terminal paint boundary).
 pub const ViewOverlayWidgets = struct {
+    base: ViewPart = undefined,
+    attached: bool = false,
+    target: ?RenderTarget = null,
     allocator: Allocator,
     widgets: std.ArrayList(IOverlayWidget),
     entries: std.ArrayList(WidgetRect),
     tree: ?*ui.BoxTree = null,
     view_layout: ?@import("../../../common/viewModel.zig").IViewLayout = null,
+
+    pub const RenderTarget = struct {
+        doc: *ui.Document,
+        tree: *ui.BoxTree,
+        root: *ui.Node,
+        overflow: ?*ui.Node,
+        allow_overflow: bool,
+        cols: usize,
+        host: ?*editorBrowser.RetainedViewPartHost,
+    };
+
+    pub fn attach(self: *ViewOverlayWidgets, context: *ViewContext) void {
+        self.base.init(context, .{ .onConfigurationChanged = onConfiguration }, prepareRender, renderPart);
+        self.attached = true;
+    }
+
+    fn onConfiguration(_: *anyopaque, _: *const events.ViewConfigurationChangedEvent) bool {
+        return true;
+    }
+
+    pub fn forceShouldRender(self: *ViewOverlayWidgets) void {
+        if (self.attached) self.base.handler.forceShouldRender();
+    }
+
+    fn prepareRender(_: *ViewPart, _: *rendering.RenderingContext) void {}
+
+    fn renderPart(part: *ViewPart, ctx: *rendering.RestrictedRenderingContext) anyerror!void {
+        const self: *ViewOverlayWidgets = @fieldParentPtr("base", part);
+        const target = self.target orelse return;
+        try self.renderRetainedWithOverflow(target.doc, target.root, target.overflow, target.allow_overflow, target.cols, @intFromFloat(ctx.viewportHeight), target.tree, target.host);
+    }
 
     pub fn init(allocator: Allocator) ViewOverlayWidgets {
         return .{
@@ -45,6 +83,8 @@ pub const ViewOverlayWidgets = struct {
     }
 
     pub fn deinit(self: *ViewOverlayWidgets) void {
+        if (self.attached) self.base.deinit();
+        self.attached = false;
         self.prepareNodeReset(true);
         self.widgets.deinit(self.allocator);
         self.entries.deinit(self.allocator);
@@ -52,6 +92,7 @@ pub const ViewOverlayWidgets = struct {
 
     pub fn add(self: *ViewOverlayWidgets, widget: IOverlayWidget) !void {
         try self.widgets.append(self.allocator, widget);
+        self.forceShouldRender();
         self.updateMaxMinWidth();
     }
 
@@ -59,6 +100,7 @@ pub const ViewOverlayWidgets = struct {
         for (self.widgets.items, 0..) |widget, index| {
             if (std.mem.eql(u8, widget.get_id(widget.context), id)) {
                 _ = self.widgets.orderedRemove(index);
+                self.forceShouldRender();
                 if (widget.on_before_node_removed) |callback| callback(widget.context, true);
                 for (self.entries.items, 0..) |entry, entry_index| {
                     if (entry.widget_context != widget.context) continue;
@@ -75,6 +117,7 @@ pub const ViewOverlayWidgets = struct {
     }
 
     pub fn prepareNodeReset(self: *ViewOverlayWidgets, leaving_document: bool) void {
+        self.forceShouldRender();
         for (self.widgets.items) |widget| {
             if (widget.on_before_node_removed) |callback| callback(widget.context, leaving_document);
         }
