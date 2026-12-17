@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `938edf9fc`.
+This snapshot covers the 2026-12-17 working tree based on `31d0ef186`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -504,8 +504,8 @@ These are explicit Zig imports. Paths here are relative to `src/`, with
 | Module | Production | Tests and benchmarks |
 | --- | --- | --- |
 | `desktop/terminalWorkbench.zig` | `desktop/terminalHost.zig`, `desktop/desktop.main.zig` | `tui/workbench.test.zig`, `tui/gitTestFixture.zig` |
-| `desktop/terminalHost.zig` | `desktop/desktop.main.zig` | `tui/app.test.zig`, `tui/benchmark.zig`, `tui/test/goldenFrame.zig`, `tui/windowTestFixture.zig`, `tui/workbench.test.zig`, `tui_tests.zig`, `extension_host_tests.zig`, `vs/workbench/services/editor/test/browser/modalEditorGroup.test.zig`, `vs/workbench/test/browser/workbenchTestServices.zig` |
-| `desktop/desktop.main.zig` | `main.zig`, `vs/code/electron-main/app.zig`, `desktop/terminalWorkbench.zig` | `extensions/git/src/test/smoke.test.zig`, `tui/app.test.zig`, `tui/benchmark.zig`, `tui/workbench.test.zig`, `vs/workbench/test/browser/workbenchTestServices.zig` |
+| `desktop/terminalHost.zig` | `desktop/desktop.main.zig` | `tui/app.test.zig`, `tui/benchmark.zig`, `tui/test/goldenFrame.zig`, `tui/windowTestFixture.zig`, `tui/workbench.test.zig`, `tui_tests.zig`, `extension_host_tests.zig`, `vs/workbench/test/browser/workbenchTestServices.zig` |
+| `desktop/desktop.main.zig` | `main.zig`, `vs/code/electron-main/app.zig`, `desktop/terminalWorkbench.zig` | `tui/app.test.zig`, `tui/benchmark.zig`, `tui/workbench.test.zig`, `vs/workbench/test/browser/workbenchTestServices.zig` |
 | `desktop/window.zig` | `vs/code/electron-main/app.zig`, `desktop/desktop.main.zig`, `desktop/terminalWorkbench.zig`, `vs/workbench/contrib/files/browser/pager.zig` | `tui/app.test.zig` |
 
 The pager and application use the invocation data from `window.zig`.

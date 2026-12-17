@@ -12,7 +12,7 @@ adapters, their direct importers and the tests covering each extraction.
 | Feature owners | Editor and model subscriptions, Explorer and Outline construction, composite mounting, Git activation, merge actions | Native resolver, configuration and theme bindings and other Phase 4 rows |
 | Rendering | Part-owned presentation hooks, registered overlays and cursor providers. The terminal frame entry delegates to ui.Window. | Finish event-driven updates to retained elements and editor hit testing |
 | Input | Dialog, menu and Quick Input capture, window keybindings, per-group tab selection, group transfers, pane input and terminal reports | Remove remaining pane coordinate adapters |
-| Launch and pager | CLI, reload loop, TerminalHostLoop.run, native wait-file lifetime, separate streaming and Git patch owners | Cross-platform verification and repeat performance checks |
+| Launch and pager | CLI, reload loop, TerminalHostLoop.run, native wait-file lifetime, separate streaming and Git patch owners | Linux and Windows verification |
 
 The source inventory uses Minecode `77bfe5bd2` and the pinned
 [VS Code 1.147.0](https://github.com/microsoft/vscode/tree/e31c2e52f563620846caab877103f630ea361b9c).
@@ -1026,10 +1026,13 @@ Make each checker change in the same change as the corresponding migration.
   The mounted file-open and side-group cases use
   `services/editor/test/browser/editorService.test.zig`. They cover
   pending target identity and focus preservation through completion.
-  Six mounted label, overflow and context menu cases live in
-  `test/browser/parts/editor/multiEditorTabsControl.test.zig`. Its
-  standalone cases stay in the workbench root. The TUI root instantiates
-  the mounted cases. The same root runs 21 Settings editor cases in
+  The TUI root instantiates 11 mounted label, overflow, menu, focus,
+  selection and pinning cases in
+  `test/browser/parts/editor/multiEditorTabsControl.test.zig` and eight
+  drag and drop cases in the adjacent `editorDropTarget.test.zig`.
+  Standalone tab cases stay in the workbench root. Git startup uses
+  `TestWindow.initWithOptions` and the modal group fixture renders
+  through its UI window. The same TUI root runs 21 Settings editor cases in
   `settingsEditor2.test.zig` and three Settings JSON renderer lifecycle
   cases in `preferencesContribution.test.zig`. Keyboard and terminal
   integration cases remain in TUI.
@@ -2657,3 +2660,13 @@ through cursor presentation. Timings include terminal I/O.
 Launch ranges overlap. Median and p95 input latency improved in these
 samples while the slowest response increased by 0.55 ms. CPU time
 is reported at the precision of the process timer.
+
+### Test ownership follow-up at `31d0ef186`
+
+The seven affected suites contain the same 464 test names with the
+same multiplicities as at `938edf9fc`. Only tests, fixtures and docs
+changed in this batch. On macOS arm64,
+`zig build check-tests check-workbench -Dfast-dev -j3 --summary all`
+passed all 124 steps. This checked compilation and architecture. The
+runtime results above apply to the unchanged production code at
+`938edf9fc`.
