@@ -16,6 +16,46 @@ pub fn appendDefaultPath(allocator: Allocator, paths: *std.ArrayList([]const u8)
     try paths.append(allocator, ".");
 }
 
+/// Local subset of WindowsMainService.getPathsToOpen. Strings and lists
+/// borrow the launch arena, or the previous window's state during reload.
+pub const PathsToOpen = struct {
+    pub const Diff = struct { original: []const u8, modified: []const u8 };
+    pub const Merge = struct { input1: []const u8, input2: []const u8, base: []const u8, result: []const u8 };
+    pub const Options = struct { editor: bool = false, diff: bool = false, merge: bool = false };
+
+    cwd: []const u8,
+    identity_paths: []const []const u8,
+    folders: []const []const u8,
+    files: []const []const u8 = &.{},
+    diff: ?Diff = null,
+    merge: ?Merge = null,
+
+    pub fn extractPathsFromCLI(arena: Allocator, io: Io, paths: []const []const u8, options: Options) !PathsToOpen {
+        var cwd_buffer: [Io.Dir.max_path_bytes]u8 = undefined;
+        const cwd_len = Io.Dir.cwd().realPath(io, &cwd_buffer) catch 0;
+        const cwd = try arena.dupe(u8, cwd_buffer[0..cwd_len]);
+        var folders: std.ArrayList([]u8) = .empty;
+        var files: std.ArrayList([]const u8) = .empty;
+        try classifyPaths(arena, io, cwd, paths, &folders, &files);
+        if (options.editor and folders.items.len != 0) return error.ExpectedFile;
+        var request = PathsToOpen{ .cwd = cwd, .identity_paths = paths, .folders = folders.items, .files = files.items };
+        // Minecode's single terminal opens mixed folder/file requests as
+        // ordinary editors. A comparison requires exactly its operands.
+        if (request.folders.len == 0) {
+            if (options.diff and request.files.len == 2) {
+                request.diff = .{ .original = request.files[0], .modified = request.files[1] };
+            } else if (options.merge and request.files.len == 4) {
+                request.merge = .{ .input1 = request.files[0], .input2 = request.files[1], .base = request.files[2], .result = request.files[3] };
+            }
+        }
+        return request;
+    }
+
+    pub fn forReload(self: PathsToOpen, restored_folders: []const []const u8) PathsToOpen {
+        return .{ .cwd = self.cwd, .identity_paths = self.identity_paths, .folders = restored_folders };
+    }
+};
+
 /// Splits the command-line paths into workspace folders (existing directories)
 /// and files. A path that does not exist stays a file so opening it reports
 /// the missing-file error instead of silently becoming a folder.
@@ -87,4 +127,32 @@ test "app: a path-less command line resolves the current directory as a folder" 
     try std.testing.expectEqual(@as(usize, 1), folders.items.len);
     try std.testing.expectEqual(@as(usize, 0), files.items.len);
     try std.testing.expect(std.fs.path.isAbsolute(folders.items[0]));
+}
+
+test "local launch keeps missing file operands and consumes comparisons once" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    const files = [_][]const u8{ "before.txt", "after.txt", "base.txt", "result.txt" };
+    const diff = try PathsToOpen.extractPathsFromCLI(a, io, files[0..2], .{ .diff = true });
+    try std.testing.expectEqualStrings(files[0], diff.diff.?.original);
+    try std.testing.expectEqualStrings(files[1], diff.diff.?.modified);
+    const merge = try PathsToOpen.extractPathsFromCLI(a, io, &files, .{ .merge = true });
+    try std.testing.expectEqualStrings(files[0], merge.merge.?.input1);
+    try std.testing.expectEqualStrings(files[1], merge.merge.?.input2);
+    try std.testing.expectEqualStrings(files[2], merge.merge.?.base);
+    try std.testing.expectEqualStrings(files[3], merge.merge.?.result);
+    for ([_]PathsToOpen{ diff, merge }) |request| {
+        const reload = request.forReload(&.{"restored"});
+        try std.testing.expect(reload.diff == null and reload.merge == null);
+        try std.testing.expectEqual(0, reload.files.len);
+        try std.testing.expectEqualStrings("restored", reload.folders[0]);
+        try std.testing.expectEqual(request.identity_paths.ptr, reload.identity_paths.ptr);
+    }
+    const mixed = try PathsToOpen.extractPathsFromCLI(a, io, &.{ ".", "a", "b" }, .{ .diff = true });
+    try std.testing.expectEqual(1, mixed.folders.len);
+    try std.testing.expectEqual(2, mixed.files.len);
+    try std.testing.expect(mixed.diff == null);
+    try std.testing.expectError(error.ExpectedFile, PathsToOpen.extractPathsFromCLI(a, io, &.{"."}, .{ .editor = true }));
 }
