@@ -1118,7 +1118,37 @@ other window listeners before startup. Search and Multi Diff borrow the
 current file icon theme for the service's lifetime.
 
 The controller uses the UI window to request presentation after publishing
-palette and icon changes. It still needs the shared profile settings loader
-for lazy initialization. Syntax colors, the terminal color scheme and
+palette and icon changes. Desktop startup supplies the initial settings.
+Syntax colors, the terminal color scheme and
 cell-based icon selection remain terminal adaptations. This does not provide
 a browser stylesheet or OS color scheme integration.
+
+### Configuration before the first editor
+
+The pinned `DesktopMain.initServices` awaits `createWorkspaceService`,
+including `workspaceService.initialize(workspace)`, before starting the
+workbench. Minecode skipped the initial binding for a window with no
+settings paths. The first editor could then publish all defaults from
+inside its own configuration callback. Desktop startup now binds the
+configuration before Ready. Opening an editor, starting language features,
+opening Search Editor and showing a theme picker no longer trigger that
+initial binding.
+
+* `MultiDiffEditor.createEditor` reads the current variant before creating
+  the widget. The pinned `observableWorkbenchMultiDiffEditorVariant` uses
+  the registered `noCards` default. Minecode fell back to `cards` before
+  settings were available. Publishing defaults changed the variant during
+  `DiffEditorItemTemplate.createBinding`. `MultiDiffEditorWidget.setVariant`
+  destroys the old implementation, leaving the original editor invalid.
+  The F4 fold-glyph regression crashed at the next access to its document.
+  The settings observable and schema now use the same default. An explicit
+  variant change still replaces the widget.
+* `ShowMultipleEditorTabsAction` in `browser/actions/layoutActions.ts`
+  excludes the already active mode. The default in
+  `browser/workbench.contribution.ts` is `multiple`. Only the empty-window
+  availability bit changed in the palette capture. The action's metadata
+  and its availability after opening an editor stayed the same.
+* With defaults loaded, a Problems view with no workspace folders uses
+  the global `files.exclude` expression, following
+  `MarkersView.getFilesExcludeExpressions`. Each filter owns the compiled
+  exclusions and the arena containing its text, sources and patterns.

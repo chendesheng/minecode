@@ -9,7 +9,7 @@ adapters, their direct importers and the tests covering each extraction.
 | --- | --- | --- |
 | Browser and services | UI queue, timers, capture, window listeners, presentation hooks, descriptors, singleton registry and strict startup | Remove application-specific native forwarding and finish extension transport readiness |
 | Desktop startup | DesktopMain.open, typed Workbench.startup, editor restoration and NativeWindow creation. IWorkbenchHost and workbenchHost.zig have been removed. | Split remaining service construction, feature callbacks and launch setup |
-| Feature owners | Editor and model subscriptions, Explorer and Outline construction, composite mounting, Git activation, merge actions | Native resolver, lazy settings loading, document theme styling and other Phase 4 rows |
+| Feature owners | Editor and model subscriptions, Explorer and Outline construction, composite mounting, Git activation, merge actions | Native resolver, configuration service construction, document theme styling and other Phase 4 rows |
 | Rendering | Part-owned presentation hooks, registered overlays and cursor providers. The terminal frame entry delegates to ui.Window. | Finish event-driven updates to retained elements and editor hit testing |
 | Input | Dialog, menu and Quick Input capture, window keybindings, per-group tab selection, group transfers, pane input and terminal reports | Remove remaining pane coordinate adapters |
 | Launch and pager | CLI, reload loop, TerminalHostLoop.run, native wait-file lifetime, separate streaming and Git patch owners | Linux and Windows verification |
@@ -290,7 +290,8 @@ service and starts the contribution and editor factory registries before
 creating WorkbenchContextKeysHandler. The notification factory and editor restoration data
 replace their former host callbacks. The returned instantiation service
 creates `NativeWindow`. The portable Workbench no longer takes a host.
-DesktopMain applies configuration and editor options before Ready and
+DesktopMain initializes configuration even without a settings file,
+applies editor options before Ready and
 attaches native listeners before the registries start. Workbench owns
 WorkbenchContextKeysHandler through a typed descriptor. Panel and editor title
 menus follow title mounting and pane activation. The task service resolves
@@ -402,8 +403,9 @@ WorkbenchThemeController owns service lifetime, syntax colors, icon
 presentation and palette publication. The desktop theme host and its four
 callbacks have been removed. The controller registers extension points,
 uses shared contribution colors, subscribes to the language catalog and
-requests presentation directly. The common settings loader still brings
-up a profile on demand. Document styling and clipboard feedback remain
+requests presentation directly. Pickers, language activation and Search Editor
+use the configuration bound before Ready, even in an empty window.
+Document styling and clipboard feedback remain
 native bindings. Editor panes subscribe when mounted and
 unsubscribe before disposal. The Problems view, its persisted filter/view-mode state
 and quick-fix controller now live in the markers-owned

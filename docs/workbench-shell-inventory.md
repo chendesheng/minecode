@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `bf797a080`.
+This snapshot covers the 2026-12-17 working tree based on `7c1892da9`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 1061 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 3029 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 3021 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -282,7 +282,7 @@ that a window owns the corresponding feature.
 | 5743–5754 | Product | Modal extension force-close bypasses dirty confirmation. GroupActions cancels drags and closes within the captured group through the same EditorPart close path. |
 | 5828 | Application | Reopening closed editors resolves the history service in the registered action. |
 | 5853–5910, 6582–6613 | Application | The old window refreshed unrelated context keys on focus, list, scroll and activity events. Scoped services, parts, lists and tree controls now update their keys. Desktop dialog and part focus bindings remain. |
-| 6005–6009, 6056–6195, 7110 | Application | The shell used to refresh all open views on a theme change. WorkbenchThemeController and the icon presenter deliver theme changes to consumers. The window installs document colors and theme sources. |
+| 6005–6009, 6056–6195, 7110 | Application | The shell used to refresh all open views on a theme change. WorkbenchThemeController and the icon presenter deliver theme changes to consumers. The window installs document colors. The controller registers theme sources. |
 | 6014–6048, 6203–6221 | Application | KeybindingService and editor scopes resolve removals, overrides and command context. The concrete window still wires keybinding updates and global access. |
 | 6242–6248, 6894 | Native | Reload, shutdown and suspend requests cross the desktop lifetime boundary. |
 | 6254, 6305–6311, 6353 | Browser | Sash cancellation and hover clearing follow capture and leave events. The desktop still cancels pointer interactions. EditorDropTarget clears tab and breadcrumb hover at drag start. |
@@ -477,6 +477,9 @@ handler behavior in every possible context.
 The [palette fixture](../src/tui/fixtures/workbench-palette.jsonl)
 also captures commands outside the palette. The 80×24 test takes
 picks before and after opening `palette.txt` containing `palette`.
+The empty window now has the same default tab setting as an editing
+window. The precondition on Show Multiple Editor Tabs excludes the
+command from both lists until a different tab mode is selected.
 The registration metadata for both breadcrumb focus actions and
 `rerunSearchEditorSearch` changed. The [frame fixtures](../src/tui/test/golden/)
 for the empty window, workspace and dirty close dialog are byte-identical
