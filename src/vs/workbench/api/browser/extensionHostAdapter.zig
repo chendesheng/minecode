@@ -2705,24 +2705,11 @@ pub const Extensions = struct {
         return ext_host_proxy.unsupportedActorReply(protocol.MainThreadLanguageModelTools.nid, method, arena);
     }
 
-    fn applyType(self: *Extensions, arena: Allocator, editor: *Editor, text: []const u8) !void {
-        try editor.typeCharacter(text);
-        // The content listener mirrors real edits; a cursor-only type (for
-        // example overtyping an auto-closing pair) fires no model event.
-        try self.sendSelection(arena, .command);
-        self.requestRender();
-    }
-
     /// Mirrors the selection/scroll result of a command. Content changes are
     /// handled once, by the model's document mirror.
     fn syncAfterEditorCommand(self: *Extensions, _: Allocator, _: *Editor) !void {
         try self.syncSelection();
         self.sendVisibleRanges() catch {};
-        self.requestRender();
-    }
-
-    fn applyCommandEdit(self: *Extensions, arena: Allocator, _: *Editor) !void {
-        try self.sendSelection(arena, .command);
         self.requestRender();
     }
 
@@ -2925,63 +2912,8 @@ fn executeHostCommand(context: *anyopaque, command: []const u8, command_args: st
         self.requestRender();
         return null;
     }
-    if (std.mem.eql(u8, command, "default:type")) {
-        const editor = if (self.active) |active| active.editor else return null;
-        if (args.len > 0 and args[0] == .object) {
-            if (args[0].object.get("text")) |value| {
-                if (value == .string) try self.applyType(arena, editor, value.string);
-            }
-        }
-        return null;
-    }
-    // Some extensions delegate Backspace/Delete to the editor's core
-    // `deleteLeft`/`deleteRight` commands.
-    if (std.mem.eql(u8, command, "deleteLeft") or std.mem.eql(u8, command, "deleteRight")) {
-        const editor = if (self.active) |active| active.editor else return null;
-        _ = try runEditorCommand(editor, command);
-        try self.applyCommandEdit(arena, editor);
-        return null;
-    }
-    if (std.mem.eql(u8, command, "editor.action.insertLineAfter") or std.mem.eql(u8, command, "editor.action.insertLineBefore")) {
-        const editor = if (self.active) |active| active.editor else return null;
-        if (std.mem.eql(u8, command, "editor.action.insertLineAfter")) {
-            try editor.insertLineAfter();
-        } else {
-            try editor.insertLineBefore();
-        }
-        try self.applyCommandEdit(arena, editor);
-        return null;
-    }
     if (std.mem.eql(u8, command, "search.action.focusSearchList")) {
         findInFiles(self.services.views) catch {};
-        self.requestRender();
-        return null;
-    }
-    if (std.mem.eql(u8, command, "editor.action.showReferences") or std.mem.eql(u8, command, "editor.action.peekLocations") or std.mem.eql(u8, command, "editor.action.goToLocations")) {
-        if (args.len < 3 or args[1] != .object or args[2] != .array) return error.InvalidArguments;
-        const resource = try std_uri.resourceKeyFromComponents(arena, try std_uri.componentsFromJson(args[0], arena));
-        const line = integerField(args[1].object, "lineNumber") orelse return error.InvalidArguments;
-        const column = integerField(args[1].object, "column") orelse return error.InvalidArguments;
-        if (line == 0 or column == 0) return error.InvalidArguments;
-        const LocationLink = @import("../../../editor/common/languages.zig").LocationLink;
-        const locations = try arena.alloc(LocationLink, args[2].array.items.len);
-        for (args[2].array.items, locations) |value, *target| {
-            if (value != .object) return error.InvalidArguments;
-            const uri = value.object.get("uri") orelse return error.InvalidArguments;
-            const range = rangeFromJson(value.object.get("range") orelse return error.InvalidArguments) orelse return error.InvalidArguments;
-            const selection = if (value.object.get("targetSelectionRange")) |dto| rangeFromJson(dto) orelse range else range;
-            target.* = .{ .uri = try std_uri.resourceKeyFromComponents(arena, try std_uri.componentsFromJson(uri, arena)), .range = range, .target_selection_range = selection, .range_utf16 = range, .target_selection_range_utf16 = selection };
-        }
-        const request: go_to_commands.GenericLocationsArgs = .{
-            .resource = resource,
-            .position = Position.init(line, column),
-            .locations = locations,
-            .multiple = if (args.len > 3 and args[3] == .string) if (std.mem.eql(u8, args[3].string, "goto")) .goto else if (std.mem.eql(u8, args[3].string, "gotoAndPeek")) .goto_and_peek else .peek else .peek,
-            .no_results_message = if (args.len > 4 and args[4] == .string) args[4].string else null,
-            .open_in_peek = args.len > 5 and args[5] == .bool and args[5].bool,
-        };
-        const registered = self.services.common.commands.get(command) orelse return error.CommandNotFound;
-        try registered.executeWithArgument(@import("../../../platform/commands/common/commands.zig").CommandArgument.from(go_to_commands.GenericLocationsArgs, &request));
         self.requestRender();
         return null;
     }
@@ -3038,21 +2970,6 @@ fn executeHostCommand(context: *anyopaque, command: []const u8, command_args: st
         return null;
     }
     return null;
-}
-
-/// Applies a core editor command the extension host delegates back to the
-/// TUI. Extensions may delegate Backspace/Delete to these core commands; the
-/// caller mirrors the resulting edit.
-fn runEditorCommand(editor: *Editor, command: []const u8) !bool {
-    if (std.mem.eql(u8, command, "deleteLeft")) {
-        try editor.deleteLeft();
-        return true;
-    }
-    if (std.mem.eql(u8, command, "deleteRight")) {
-        try editor.deleteRight();
-        return true;
-    }
-    return false;
 }
 
 const WaitFlag = struct {
@@ -6170,16 +6087,23 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         test "insert-mode Backspace and Delete run the core editor commands" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
-            var editor = try Editor.createFromText(allocator, io, "abc", "test.zig", 40, 8);
-            defer {
-                editor.deinit();
-                allocator.destroy(editor);
-            }
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.writeFile(io, .{ .sub_path = "commands.zig", .data = "abc" });
+            var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const path_len = try tmp.dir.realPathFile(io, "commands.zig", &path_buffer);
+            const window = try TestWindow.init(allocator, io, &.{path_buffer[0..path_len]}, 40, 8);
+            defer window.deinit();
+            const workbench = window.workbench;
+            workbench.focusEditor();
+            const tab = workbench.activeTab().?;
+            try tab.ensureControllers();
+            const editor = tab.editor;
 
             // Some editor actions delegate to `deleteLeft`; the key is not an edit by
-            // itself, so the TUI must run the command.
+            // itself, so the registered core command must perform the edit.
             try editor.setSelections(&[_]Selection{Selection.init(1, 4, 1, 4)});
-            try std.testing.expect(try runEditorCommand(editor, "deleteLeft"));
+            try workbench.commands.execute("deleteLeft");
             const after_backspace = try editor.model.getValue(.TextDefined, false);
             defer after_backspace.deinit();
             try std.testing.expectEqualStrings("ab", after_backspace.items);
@@ -6187,13 +6111,23 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
             // DeleteInInsertMode delegates to `deleteRight`.
             try editor.setSelections(&[_]Selection{Selection.init(1, 1, 1, 1)});
-            try std.testing.expect(try runEditorCommand(editor, "deleteRight"));
+            try workbench.commands.execute("deleteRight");
             const after_delete = try editor.model.getValue(.TextDefined, false);
             defer after_delete.deinit();
             try std.testing.expectEqualStrings("b", after_delete.items);
             try std.testing.expectEqual(Position.init(1, 1), editor.modelCursorPosition());
 
-            try std.testing.expect(!try runEditorCommand(editor, "unhandled.command"));
+            // The extension host's `default:type` command takes the JSON payload
+            // through the same registered command path as other executeCommand calls.
+            var parsed = try std.json.parseFromSlice(std.json.Value, allocator, "[{\"text\":\"X\"}]", .{});
+            defer parsed.deinit();
+            _ = try workbench.commands.platform.executeWithArgument(
+                "default:type",
+                @import("../../../platform/commands/common/commands.zig").CommandArgument.from(std.json.Value, &parsed.value),
+            );
+            const after_type = try editor.model.getValue(.TextDefined, false);
+            defer after_type.deinit();
+            try std.testing.expectEqualStrings("Xb", after_type.items);
         }
 
         // The Node host serializes VS Code URIs (including lower-cased,

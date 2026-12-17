@@ -206,6 +206,52 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try std.testing.expectEqual("😀 ".len + 1, editor.modelCursorPosition().column);
         }
 
+        test "Workbench: showReferences accepts JSON location arguments from extension hosts" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const seeded = try seedFile(allocator, io, &tmp, "json-refs.txt", "first\nsecond");
+            defer allocator.free(seeded);
+            const path = try tmp.dir.realPathFileAlloc(io, "json-refs.txt", allocator);
+            defer allocator.free(path);
+            const window = try TestWindow.init(allocator, io, &.{}, 90, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            var arena_state = std.heap.ArenaAllocator.init(allocator);
+            defer arena_state.deinit();
+            const arena = arena_state.allocator();
+            const uri_components = try std_uri.jsonComponents(arena, try std.Uri.parse(try std_uri.resourceKeyFromComponents(arena, .{ .scheme = "file", .path = path })));
+            var range: std.json.ObjectMap = .empty;
+            try range.put(arena, "startLineNumber", .{ .integer = 2 });
+            try range.put(arena, "startColumn", .{ .integer = 2 });
+            try range.put(arena, "endLineNumber", .{ .integer = 2 });
+            try range.put(arena, "endColumn", .{ .integer = 5 });
+            var location: std.json.ObjectMap = .empty;
+            try location.put(arena, "uri", uri_components);
+            try location.put(arena, "range", .{ .object = range });
+            var location_array = std.json.Array.init(arena);
+            try location_array.append(.{ .object = location });
+            var position: std.json.ObjectMap = .empty;
+            try position.put(arena, "lineNumber", .{ .integer = 2 });
+            try position.put(arena, "column", .{ .integer = 2 });
+            var arguments = std.json.Array.init(arena);
+            try arguments.append(uri_components);
+            try arguments.append(.{ .object = position });
+            try arguments.append(.{ .array = location_array });
+            try arguments.append(.{ .string = "goto" });
+            var arguments_value: std.json.Value = .{ .array = arguments };
+            try std.testing.expect(try wb.commands.platform.executeWithArgument("editor.action.showReferences", @import("../../../../../platform/commands/common/commands.zig").CommandArgument.from(std.json.Value, &arguments_value)));
+            const deadline = time_compat.milliTimestamp(io) + 5000;
+            while ((wb.symbol_navigation.pending_locations != null or wb.activeTab() == null) and time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 1);
+            }
+            const editor = wb.activeTab().?.editor;
+            try std.testing.expect(std.mem.endsWith(u8, editor.model.uri().path.raw, "json-refs.txt"));
+            try std.testing.expectEqual(Position.init(2, 2), editor.modelCursorPosition());
+        }
+
         test "Workbench: definitions peek lists targets with source previews" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;

@@ -224,6 +224,39 @@ fn coreAction(comptime id: []const u8, comptime title: []const u8, comptime oper
     return action;
 }
 
+fn deleteLeftAction(editor: ICodeEditor) !void {
+    const concrete = Editor.fromInterface(editor) orelse return error.UnsupportedEditor;
+    try concrete.deleteLeft();
+}
+
+fn deleteRightAction(editor: ICodeEditor) !void {
+    const concrete = Editor.fromInterface(editor) orelse return error.UnsupportedEditor;
+    try concrete.deleteRight();
+}
+
+fn typeAction(comptime id: []const u8) actions.Action2 {
+    return .{
+        .command = .{ .id = id, .title = "Type" },
+        .f1 = false,
+        .context = @constCast(&{}),
+        .run_fn = struct {
+            fn run(_: *anyopaque, _: Accessor) !void {}
+        }.run,
+        .run_with_argument_fn = struct {
+            fn run(_: *anyopaque, accessor: Accessor, argument: CommandArgument) !void {
+                const args = argument.jsonArguments() orelse return error.InvalidCommandArgument;
+                if (args.len == 0 or args[0] != .object) return;
+                const text = args[0].object.get("text") orelse return;
+                if (text != .string) return;
+                const service = try accessor.get(@import("services/codeEditorService.zig").code_editor_service_id);
+                const control = service.getFocusedCodeEditor() orelse service.getActiveCodeEditor() orelse return;
+                const editor = Editor.fromInterface(control) orelse return;
+                try editor.typeCharacter(text.string);
+            }
+        }.run,
+    };
+}
+
 const ColumnOperation = enum { left, right, up, down, page_up, page_down };
 
 const column_selection_mode = contextkey.Expr{ .Defined = "config.editor.columnSelection" };
@@ -266,6 +299,10 @@ pub const editor_actions = [_]actions.Action2{
     EditorCommand.action(.{ .id = "undo", .title = "Undo" }, true, ICodeEditor.undo),
     EditorCommand.action(.{ .id = "redo", .title = "Redo" }, true, ICodeEditor.redo),
     EditorCommand.action(.{ .id = "editor.action.selectAll", .title = "Select All" }, false, ICodeEditor.selectAll),
+    coreAction("deleteLeft", "Delete Left", deleteLeftAction, null),
+    coreAction("deleteRight", "Delete Right", deleteRightAction, null),
+    typeAction("default:type"),
+    typeAction("type"),
     coreAction("cursorHome", "Go to Home", movement(ICodeEditor.moveLineStart, false), null),
     coreAction("cursorHomeSelect", "Select to Home", movement(ICodeEditor.moveLineStart, true), null),
     coreAction("cursorEnd", "Go to End", movement(ICodeEditor.moveLineEnd, false), null),

@@ -194,6 +194,7 @@ const QuickPickItem = @import("../../../../platform/quickinput/common/quickInput
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const LanguageFeaturesService = @import("../../../common/services/languageFeaturesService.zig").LanguageFeaturesService;
 const Position = @import("../../../common/core/position.zig").Position;
+const Range = @import("../../../common/core/range.zig").Range;
 const references_model = @import("referencesModel.zig");
 const ReferencesModel = references_model.ReferencesModel;
 const std_uri = @import("../../../../base/common/stdUri.zig");
@@ -219,6 +220,22 @@ pub const GenericLocationsArgs = struct {
     no_results_message: ?[]const u8 = null,
     open_in_peek: bool = false,
 };
+
+fn genericLocationsInteger(object: std.json.ObjectMap, name: []const u8) ?usize {
+    const value = object.get(name) orelse return null;
+    if (value != .integer or value.integer < 0) return null;
+    return @intCast(value.integer);
+}
+
+fn genericLocationsRange(value: std.json.Value) ?Range {
+    if (value != .object) return null;
+    const object = value.object;
+    const start_line = genericLocationsInteger(object, "startLineNumber") orelse return null;
+    const start_column = genericLocationsInteger(object, "startColumn") orelse return null;
+    const end_line = genericLocationsInteger(object, "endLineNumber") orelse return null;
+    const end_column = genericLocationsInteger(object, "endColumn") orelse return null;
+    return Range.init(start_line, start_column, end_line, end_column);
+}
 
 const ReferencesController = @import("peek/referencesController.zig").ReferencesController;
 const resolver = @import("../../../common/services/resolverService.zig");
@@ -375,9 +392,51 @@ pub const SymbolNavigationActionHost = struct {
             .run_with_argument_fn = struct {
                 fn run(context: *anyopaque, _: ServicesAccessor, argument: @import("../../../../platform/commands/common/commands.zig").CommandArgument) !void {
                     const owner: *SymbolNavigationActionHost = @ptrCast(@alignCast(context));
-                    var args = (argument.as(GenericLocationsArgs) orelse return error.InvalidArgument).*;
-                    if (peek) args.open_in_peek = true;
-                    try owner.showLocations(args);
+                    if (argument.as(GenericLocationsArgs)) |typed| {
+                        var args = typed.*;
+                        if (peek) args.open_in_peek = true;
+                        try owner.showLocations(args);
+                        return;
+                    }
+                    const values = argument.jsonArguments() orelse return error.InvalidArgument;
+                    if (values.len < 3 or values[1] != .object or values[2] != .array) return error.InvalidArgument;
+                    var scratch = std.heap.ArenaAllocator.init(owner.allocator);
+                    defer scratch.deinit();
+                    const a = scratch.allocator();
+                    const resource = try std_uri.resourceKeyFromComponents(a, try std_uri.componentsFromJson(values[0], a));
+                    const line = genericLocationsInteger(values[1].object, "lineNumber") orelse return error.InvalidArgument;
+                    const column = genericLocationsInteger(values[1].object, "column") orelse return error.InvalidArgument;
+                    if (line == 0 or column == 0) return error.InvalidArgument;
+                    const links = try a.alloc(LocationLink, values[2].array.items.len);
+                    for (values[2].array.items, links) |value, *target| {
+                        if (value != .object) return error.InvalidArgument;
+                        const uri = value.object.get("uri") orelse return error.InvalidArgument;
+                        const range = genericLocationsRange(value.object.get("range") orelse return error.InvalidArgument) orelse return error.InvalidArgument;
+                        const selection = if (value.object.get("targetSelectionRange")) |dto| genericLocationsRange(dto) orelse range else range;
+                        target.* = .{
+                            .uri = try std_uri.resourceKeyFromComponents(a, try std_uri.componentsFromJson(uri, a)),
+                            .range = range,
+                            .target_selection_range = selection,
+                            .range_utf16 = range,
+                            .target_selection_range_utf16 = selection,
+                        };
+                    }
+                    try owner.showLocations(.{
+                        .resource = resource,
+                        .position = Position.init(line, column),
+                        .locations = links,
+                        .multiple = if (values.len > 3 and values[3] == .string)
+                            if (std.mem.eql(u8, values[3].string, "goto"))
+                                .goto
+                            else if (std.mem.eql(u8, values[3].string, "gotoAndPeek"))
+                                .goto_and_peek
+                            else
+                                .peek
+                        else
+                            .peek,
+                        .no_results_message = if (values.len > 4 and values[4] == .string) values[4].string else null,
+                        .open_in_peek = peek or (values.len > 5 and values[5] == .bool and values[5].bool),
+                    });
                 }
             }.run,
         };
@@ -389,7 +448,6 @@ pub const SymbolNavigationActionHost = struct {
         self.pending_references = null;
         _ = self.arena.reset(.retain_capacity);
         const arena = self.arena.allocator();
-        const Range = @import("../../../common/core/range.zig").Range;
         const start = Range.fromPositions(args.position, args.position);
         // Command arguments are borrowed until dispatch returns. Retain
         // reference data before openCodeEditor can start an asynchronous read.
