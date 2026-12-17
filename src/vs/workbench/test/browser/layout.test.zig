@@ -498,7 +498,13 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try workbench.setUserConfigurationValue("zenMode.silentNotifications", .{ .bool = true });
             try std.testing.expect(workbench.notification_api.getFilter(null) == .ERROR);
             try workbench.setUserConfigurationValue("workbench.notifications.position", .{ .string = "bottom-left" });
-            try std.testing.expect(workbench.core.notification_controller.?.position == .bottom_left);
+            const notifications = workbench.core.notification_controller.?;
+            try std.testing.expectEqual(&workbench.configuration_api, notifications.configuration);
+            try std.testing.expectEqual(.bottom_left, notifications.position);
+            try std.testing.expectEqual(.bottom_left, notifications.status.position);
+            try workbench.setUserConfigurationValue("workbench.notifications.position", null);
+            try std.testing.expectEqual(.bottom_right, notifications.position);
+            try std.testing.expectEqual(.bottom_right, notifications.status.position);
             try std.testing.expectEqual(editor_options.RenderLineNumbersType.Off, tab.view.terminal_view_host.options.get(.lineNumbers).render_type);
             try std.testing.expect(workbench.layout.isMainEditorCentered());
             try std.testing.expect(!workbench.geometry().statusBarVisible());

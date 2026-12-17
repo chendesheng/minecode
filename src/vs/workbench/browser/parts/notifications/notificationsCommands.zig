@@ -21,7 +21,7 @@ const contextkey = @import("../../../../platform/contextkey/common/contextkey.zi
 const instantiation = @import("../../../../platform/instantiation/common/instantiation.zig");
 const actions = @import("../../../../platform/actions/common/actions.zig");
 const registry = @import("../../commands.zig");
-const configuration_mod = @import("../../../services/configuration/browser/configurationService.zig");
+const configuration_mod = @import("../../../../platform/configuration/common/configuration.zig");
 const keys = @import("../../../../base/common/keyCodes.zig");
 const bindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
 
@@ -33,18 +33,29 @@ pub const Factory = struct {
     service: *Service,
     statusbar: *Statusbar,
     window: *Queue,
-    configuration: *const ?*configuration_mod.ConfigurationService,
     colors: *@import("../../themeColors.zig").ColorChanges,
     icons: @import("../../themeColors.zig").IconSource,
 
     pub fn create(self: Factory, allocator: std.mem.Allocator, context_keys: contextkey.IContextKeyService, accessor: instantiation.ServicesAccessor) !*NotificationsController {
-        const controller = try NotificationsController.create(allocator, self.service, self.statusbar, self.window, context_keys, try accessor.get(opener.opener_service_id), try accessor.get(editor_groups.editor_groups_service_id));
+        const controller = try NotificationsController.create(
+            allocator,
+            self.service,
+            self.statusbar,
+            self.window,
+            context_keys,
+            try accessor.get(opener.opener_service_id),
+            try accessor.get(editor_groups.editor_groups_service_id),
+            try accessor.get(configuration_mod.configuration_service_id),
+        );
         errdefer controller.deinit();
         const layout_service = try accessor.get(layout.layout_service_id);
         controller.layout_listener = try layout_service.base.on_did_layout_main_container.listenDisposable(controller, NotificationsController.onLayout);
         controller.color_listener = try @import("../../themeColors.zig").bind(self.colors, self.icons.palette.*, controller);
         controller.icon_listener = try self.icons.bindIcons(controller.status);
-        try controller.attachConfiguration(self.configuration.*);
+        if (controller.configuration.on_did_change_configuration) |changes| {
+            controller.configuration_listener = try changes.listenDisposable(controller, NotificationsController.onConfigurationChange);
+        }
+        controller.setPosition(model.getNotificationsPosition(controller.configuration.*));
         return controller;
     }
 };
@@ -67,8 +78,8 @@ pub const NotificationsController = struct {
     focus_key: contextkey.IContextKey,
     center_focus: bool = false,
     position: model.NotificationsPosition = .bottom_right,
-    configuration: ?*configuration_mod.ConfigurationService = null,
-    configuration_listener: ?usize = null,
+    configuration: *const configuration_mod.IConfigurationService,
+    configuration_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     host_focus_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     ui_window: ?*ui.Window = null,
     cursor_provider: ?ui.Window.CursorRegistration = null,
@@ -83,7 +94,16 @@ pub const NotificationsController = struct {
     center_listener: usize,
     toasts_listener: usize,
 
-    pub fn create(allocator: std.mem.Allocator, service: *Service, statusbar: *Statusbar, window: *Queue, context_keys: contextkey.IContextKeyService, opener_service: *const opener.IOpenerService, editor_group_service: *const editor_groups.IEditorGroupsService) !*NotificationsController {
+    pub fn create(
+        allocator: std.mem.Allocator,
+        service: *Service,
+        statusbar: *Statusbar,
+        window: *Queue,
+        context_keys: contextkey.IContextKeyService,
+        opener_service: *const opener.IOpenerService,
+        editor_group_service: *const editor_groups.IEditorGroupsService,
+        configuration: *const configuration_mod.IConfigurationService,
+    ) !*NotificationsController {
         const self = try allocator.create(NotificationsController);
         errdefer allocator.destroy(self);
         const center = try Center.create(allocator, &service.model);
@@ -92,7 +112,24 @@ pub const NotificationsController = struct {
         errdefer toasts.deinit();
         const status = try Status.create(allocator, service, statusbar, window);
         errdefer status.deinit();
-        self.* = .{ .allocator = allocator, .service = service, .center = center, .toasts = toasts, .status = status, .list = .init(allocator), .opener_service = opener_service, .editor_group_service = editor_group_service, .center_key = try context_keys.createKey("notificationCenterVisible", .{ .boolean = false }), .toasts_key = undefined, .focus_key = undefined, .center_visibility = undefined, .toasts_visibility = undefined, .center_listener = undefined, .toasts_listener = undefined };
+        self.* = .{
+            .allocator = allocator,
+            .service = service,
+            .center = center,
+            .toasts = toasts,
+            .status = status,
+            .list = .init(allocator),
+            .opener_service = opener_service,
+            .editor_group_service = editor_group_service,
+            .configuration = configuration,
+            .center_key = try context_keys.createKey("notificationCenterVisible", .{ .boolean = false }),
+            .toasts_key = undefined,
+            .focus_key = undefined,
+            .center_visibility = undefined,
+            .toasts_visibility = undefined,
+            .center_listener = undefined,
+            .toasts_listener = undefined,
+        };
         self.list.listener = .{
             .context = self,
             .key_down = onKeyDown,
@@ -197,7 +234,7 @@ pub const NotificationsController = struct {
         if (self.layout_listener) |listener| listener.dispose();
         self.attachWindow(null, null);
         if (self.host_focus_listener) |listener| listener.dispose();
-        self.attachConfiguration(null) catch {};
+        if (self.configuration_listener) |listener| listener.dispose();
         self.center.on_did_change_visibility.unlisten(self.center_visibility);
         self.toasts.on_did_change_visibility.unlisten(self.toasts_visibility);
         self.center.on_did_change.unlisten(self.center_listener);
@@ -248,20 +285,9 @@ pub const NotificationsController = struct {
     pub fn hide(self: *NotificationsController) void {
         self.center.hide();
     }
-    pub fn attachConfiguration(self: *NotificationsController, configuration: ?*configuration_mod.ConfigurationService) !void {
-        if (self.configuration == configuration) return;
-        if (self.configuration_listener) |listener| self.configuration.?.unlistenConfigurationChange(listener);
-        self.configuration = null;
-        self.configuration_listener = null;
-        if (configuration) |service| {
-            self.configuration_listener = try service.listenConfigurationChange(self, onConfigurationChange);
-            self.configuration = service;
-        }
-        self.setPosition(model.getNotificationsPosition(if (configuration) |service| service.interface() else null));
-    }
     fn onConfigurationChange(change: configuration_mod.Change, self: *NotificationsController) !void {
-        if (@import("../../../../platform/configuration/common/configuration.zig").affectsConfiguration(change, model.NotificationsSettings.notifications_position)) {
-            self.setPosition(model.getNotificationsPosition(self.configuration.?.interface()));
+        if (configuration_mod.affectsConfiguration(change, model.NotificationsSettings.notifications_position)) {
+            self.setPosition(model.getNotificationsPosition(self.configuration.*));
         }
     }
     pub fn setPosition(self: *NotificationsController, position: model.NotificationsPosition) void {

@@ -1001,7 +1001,6 @@ pub const TerminalWorkbench = struct {
             .service = self.notification_service,
             .statusbar = &self.statusbar,
             .window = &self.window_events,
-            .configuration = &self.configuration,
         };
         _ = try self.services.set(notifications.factory_id, &self.notification_factory);
         // BlockRestore contributions can inject the root service before
@@ -2047,7 +2046,6 @@ pub const TerminalWorkbench = struct {
         try self.workspace_extensions.git.model.setConfiguration(configuration);
         try self.markdown_previews.attachConfiguration(configuration);
         if (self.search_window.view) |view| try view.attachConfiguration(configuration);
-        if (self.core.notification_controller) |controller| try controller.attachConfiguration(configuration);
         try self.terminal_controller.setConfiguration(configuration);
         try self.breadcrumbs.attachServices(self.workspace, configuration);
         try self.configuration_migrations.bind(configuration);
