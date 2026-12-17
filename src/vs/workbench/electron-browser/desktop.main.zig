@@ -105,9 +105,10 @@ pub const DesktopMain = struct {
         _ = try window.services.set(@import("../browser/commands.zig").commands_id, &window.commands);
         try window.registerActions();
         try @import("../workbench.common.main.zig").registerMenus(&window.commands.menus);
-        // Contributions can read settings as soon as the workbench reaches
-        // Ready, before the first request for the context key service.
-        if (window.user_settings_paths.len > 0) try window.ensureConfiguration();
+        // DesktopMain.createWorkspaceService initializes even an empty
+        // workspace. Publishing defaults during an editor binding would
+        // re-enter its layout through configuration change listeners.
+        try window.ensureConfiguration();
         try window.part.bindPartOptions(&window.configuration_binding);
         try window.activity_bar_part.bindConfiguration(&window.configuration_binding);
         try window.panel_part.bindConfiguration(&window.configuration_binding);
@@ -131,7 +132,6 @@ pub const DesktopMain = struct {
                 .resolver = &window.text_model_resolver,
                 .symbols = &window.quick_access.workspace_symbols,
                 .configuration = &window.configuration_binding,
-                .load_settings = .{ .context = window, .run = Workbench.loadSettings },
             },
         });
         return instantiation;

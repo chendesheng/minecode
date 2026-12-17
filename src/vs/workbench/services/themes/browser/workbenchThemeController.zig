@@ -1,7 +1,6 @@
 // Terminal adaptation of src/vs/workbench/services/themes/browser/workbenchThemeService.ts.
 // The window supplies its queue, worker I/O and UI surface. Theme creation,
 // subscriptions, palette and syntax theme lifetime belong to the controller.
-// Profile settings can still be loaded lazily before opening a picker.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -48,10 +47,6 @@ pub const Controller = struct {
     async_io: Io,
     window_events: *dispatch.Queue,
     window: *@import("ui").Window,
-    load_settings: struct {
-        context: *anyopaque,
-        run: *const fn (*anyopaque) anyerror!void,
-    },
     configuration: *const config.IConfigurationService,
     extension_points: *extensions_registry.ExtensionsRegistry,
     language_catalog: *const ?*@import("../../language/common/languageCatalog.zig").WorkbenchLanguageCatalog,
@@ -122,15 +117,11 @@ pub const Controller = struct {
     }
 
     pub fn applyThemeSettings(self: *Controller) void {
-        self.load_settings.run(self.load_settings.context) catch {};
         const service = self.ensureThemeService() catch return;
         service.restoreColorTheme();
     }
 
-    /// Ensures the configuration service (and its attached theme service)
-    /// exists before a theme picker reads or writes theme settings.
     pub fn ensureThemesForPicker(self: *Controller) !*ThemeService {
-        self.load_settings.run(self.load_settings.context) catch {};
         return self.ensureThemeService();
     }
 

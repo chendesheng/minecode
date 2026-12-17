@@ -471,7 +471,6 @@ pub const TerminalWorkbench = struct {
             .async_io = self.async_io,
             .window_events = &self.window_events,
             .window = surface,
-            .load_settings = .{ .context = self, .run = loadSettings },
             .language_catalog = &self.language_catalog,
             .extension_points = &self.extension_points,
             .register_colors = @import("../workbench.common.main.zig").registerColors,
@@ -902,7 +901,6 @@ pub const TerminalWorkbench = struct {
                 .configure_editor = struct {
                     fn configure(context: *anyopaque, editor: *Editor) void {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                        host.ensureConfiguration() catch {};
                         // File lifecycle (encoding/save/working copy) is attached
                         // by the workbench text model resolver when this editor's
                         // document is registered.

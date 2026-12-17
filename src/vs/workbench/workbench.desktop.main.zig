@@ -67,10 +67,6 @@ pub const LanguageExtensions = struct {
         resolver: *Resolver,
         symbols: *Symbols,
         configuration: *@import("services/configuration/browser/configurationService.zig").ConfigurationServiceBinding,
-        load_settings: struct {
-            context: *anyopaque,
-            run: *const fn (*anyopaque) anyerror!void,
-        },
     };
 
     pub fn start(accessor: Accessor, self: *LanguageExtensions, options: Options) !void {
@@ -86,8 +82,6 @@ pub const LanguageExtensions = struct {
     pub fn enable(self: *LanguageExtensions) !void {
         const owner = self.owner orelse return error.LanguageFeaturesUnavailable;
         if (self.editor_features != null) return;
-        const settings = self.options.load_settings;
-        try settings.run(settings.context);
         try owner.invokeFunction(activate, .{self});
     }
 
