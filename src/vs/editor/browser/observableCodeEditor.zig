@@ -152,7 +152,7 @@ pub const OverlayWidget = struct {
             if (target) |next| try next.addOverlayWidget(self.widget);
             self.attached = target;
         }
-        if (target) |next| next.invalidate();
+        if (target) |next| next.layoutOverlayWidget(self.widget);
     }
     pub fn setVisible(self: *@This(), value: bool) !void {
         self.visible = value;

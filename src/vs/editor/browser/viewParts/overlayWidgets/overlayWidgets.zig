@@ -102,6 +102,8 @@ pub const ViewOverlayWidgets = struct {
         for (self.widgets.items) |registered| {
             const widget = registered;
             if (!std.mem.eql(u8, widget.get_id(widget.context), id)) continue;
+            // Position can stay fixed while the requested minimum changes.
+            self.updateMaxMinWidth();
             self.forceShouldRender();
             return true;
         }

@@ -970,6 +970,7 @@ test "View: refresh keeps the frame diff and the cursor visible" {
 }
 
 const TestOverlay = struct {
+    minimum_width: usize = 50,
     focused: bool = false,
     node: ?*ui.Node = null,
     keys: usize = 0,
@@ -1057,12 +1058,16 @@ test "View: registering and removing an overlay sizes content before painting" {
     var overlay = TestOverlay{};
     var widget = overlay.overlay();
     widget.get_min_content_width = struct {
-        fn get(_: *anyopaque) usize {
-            return 50;
+        fn get(context: *anyopaque) usize {
+            const target: *TestOverlay = @ptrCast(@alignCast(context));
+            return target.minimum_width;
         }
     }.get;
     try view.addOverlayWidget(widget);
     try std.testing.expectEqual(50, editor.viewLayout().overlay_min_width);
+    overlay.minimum_width = 60;
+    view.terminal_view_host.viewRef().layoutOverlayWidget(widget);
+    try std.testing.expectEqual(60, editor.viewLayout().overlay_min_width);
     try view.removeOverlayWidget("test.overlay");
     try std.testing.expectEqual(0, editor.viewLayout().overlay_min_width);
 }
