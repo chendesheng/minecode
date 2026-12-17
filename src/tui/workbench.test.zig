@@ -23481,9 +23481,12 @@ test "Workbench: list-search and empty-view host overlays render through DOM" {
     const text = try frameText(allocator, wb.ui_window.grid());
     defer allocator.free(text);
     try std.testing.expect(std.mem.indexOf(u8, text, "/abc") != null);
-    try std.testing.expect(wb.list_search_controller.label.node.?.parent == wb.layout.getContainer(.sidebar));
     const search_label = wb.list_search_controller.label.node.?;
+    const content = wb.sidebar_part.pane.content_area.?;
+    try std.testing.expect(content.parent == wb.layout.getContainer(.sidebar));
+    try std.testing.expect(search_label.parent == content);
     const search_segment = search_label.firstChild().?;
+    try std.testing.expect(wb.ui_window.document().focusedElement() == search_segment.nextSibling().?);
     const query_bounds = search_segment.nextSibling().?.boundingRect();
     const cursor = terminal_workbench.cursorCell(wb) orelse return error.MissingSearchCursor;
     try std.testing.expectEqual(query_bounds.y.snap(), cursor.row);
