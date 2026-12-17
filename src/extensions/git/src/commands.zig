@@ -77,11 +77,11 @@ pub const CommandContribution = struct {
     publish_arena: std.heap.ArenaAllocator,
     publish_root: ?[]const u8 = null,
     picking_fetch: bool = false,
+    layout: *const @import("../../../vs/workbench/services/layout/browser/layoutService.zig").IWorkbenchLayoutService,
     host: Host,
 
     pub const Host = struct {
         context: *anyopaque,
-        focus_editor: *const fn (*anyopaque) void,
         files_changed: *const fn (*anyopaque, []const FileChange) void,
         request_frame: *const fn (*anyopaque) void,
     };
@@ -95,6 +95,7 @@ pub const CommandContribution = struct {
         opening: *EditorOpening,
         statusbar: *const IStatusbarService,
         dialogs: *const dialogs.IDialogService,
+        layout: *const @import("../../../vs/workbench/services/layout/browser/layoutService.zig").IWorkbenchLayoutService,
         host: Host,
     };
 
@@ -111,6 +112,7 @@ pub const CommandContribution = struct {
             .statusbar = services.statusbar,
             .dialogs = services.dialogs,
             .publish_arena = std.heap.ArenaAllocator.init(allocator),
+            .layout = services.layout,
             .host = services.host,
         };
     }
@@ -151,7 +153,7 @@ pub const CommandContribution = struct {
                 .discard => return execute(resource.context, "git.clean"),
                 .open_file => if (!resource.decorations.strike_through) {
                     try self.editors.openEditor(resource.source_path, .{});
-                    return self.host.focus_editor(self.host.context);
+                    return self.layout.focusPart(.editor);
                 },
                 .open_change => {},
             }
@@ -195,7 +197,7 @@ pub const CommandContribution = struct {
                     try self.openResourceChange(git_resource);
                 } else {
                     try self.editors.openEditor(git_resource.absolute_path, .{});
-                    self.host.focus_editor(self.host.context);
+                    self.layout.focusPart(.editor);
                 }
             },
             .open_change => try self.openResourceChange(git_resource),

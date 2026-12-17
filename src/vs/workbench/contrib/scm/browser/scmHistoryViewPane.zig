@@ -110,9 +110,8 @@ pub const Config = struct {
 };
 
 pub const Host = struct {
-    context: *anyopaque,
+    layout: ?*const @import("../../../services/layout/browser/layoutService.zig").IWorkbenchLayoutService = null,
     editors: @import("../../../services/editor/common/editorService.zig").IEditorService,
-    focus_editor: *const fn (context: *anyopaque) void,
     statusbar: ?@import("../../../services/statusbar/browser/statusbar.zig").IStatusbarService = null,
     window: ?*dispatch.Queue = null,
 };
@@ -1366,7 +1365,8 @@ pub const SCMHistoryViewPane = struct {
             },
             .enter => try self.toggleSelected(),
             .escape => {
-                self.host.focus_editor(self.host.context);
+                const layout = self.host.layout orelse return false;
+                layout.focusPart(.editor);
                 return true;
             },
             .char => |ch| {

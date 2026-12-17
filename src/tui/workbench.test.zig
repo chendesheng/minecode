@@ -20133,6 +20133,22 @@ test "Workbench: git scm integration deletion conflicts compare the base and sur
     }
 }
 
+test "Workbench: SCM Escape restores an editor hidden by the panel" {
+    const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 100, 30);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.initSCM();
+    for ([_]bool{ false, true }) |history| {
+        try wb.layout_api.setPartHidden(true, .editor);
+        try std.testing.expect(wb.layout_api.isPanelMaximized());
+        var escape = ui.KeyEvent{ .key = .escape };
+        const handled = if (history) try wb.scm.history.?.handleKey(&escape) else try wb.scm.changes.?.handleKey(&escape);
+        try std.testing.expect(handled);
+        try std.testing.expect(wb.layout_api.isVisible(.editor));
+        try std.testing.expect(wb.layout_api.hasFocus(.editor));
+    }
+}
+
 test "Workbench: SCM owns both list registrations before provider activation" {
     const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 100, 30);
     defer window.deinit();

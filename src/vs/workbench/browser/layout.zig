@@ -393,7 +393,9 @@ pub const Layout = struct {
 
     fn focusPartContext(context: *anyopaque, part: Parts) void {
         const self: *Layout = @ptrCast(@alignCast(context));
-        if (!self.isVisible(part)) return;
+        // The active editor group can restore an editor hidden by a
+        // maximized panel when it receives focus.
+        if (part != .editor and !self.isVisible(part)) return;
         const host = self.zen_host orelse return;
         host.focus_part(host.context, part);
     }

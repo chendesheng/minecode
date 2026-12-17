@@ -1035,9 +1035,9 @@ pub const TerminalWorkbench = struct {
                 .configuration = &self.configuration_api,
                 .editors = &self.editor_api,
                 .dialogs = &self.dialog_api,
+                .layout = &self.layout_api,
                 .host = .{
                     .context = self,
-                    .focus_editor = scmFocusEditor,
                     .request_frame = requestWorkbenchFrame,
                     .files_changed = struct {
                         fn run(context: *anyopaque, changes: []const @import("../../platform/files/common/files.zig").FileChange) void {
@@ -3219,10 +3219,6 @@ pub const TerminalWorkbench = struct {
             .hover = scmHistoryHoverHost(self),
             .window = &self.window_events,
             .configuration = self.configuration,
-            .changes_host = .{
-                .context = self,
-                .focus_editor = scmFocusEditor,
-            },
             .quick_input = self.quick_access.inputService(),
         } });
         self.requestFrame();
@@ -3237,11 +3233,6 @@ pub const TerminalWorkbench = struct {
 
     pub fn openFileDiff(self: *TerminalWorkbench, original_path: []const u8, modified_path: []const u8) !void {
         try self.editor_opening.openFileDiff(if (self.configuration) |config| config.interface() else null, original_path, modified_path);
-    }
-
-    fn scmFocusEditor(context: *anyopaque) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        self.focusEditor();
     }
 
     const ShowTabs = layout_service_mod.EditorTabsMode;

@@ -174,7 +174,6 @@ pub const SCMContribution = struct {
         hover: scm_history.SCMHistoryViewPane.HoverHost,
         window: *WindowQueue,
         configuration: ?*ConfigurationService,
-        changes_host: scm_view.Host,
         quick_input: *@import("../../../../platform/quickinput/browser/quickInputService.zig").QuickInputService,
     };
 
@@ -210,7 +209,8 @@ pub const SCMContribution = struct {
         const keys = (try accessor.get(contextkey.context_key_service_id)).*;
         self.context_keys = keys;
         try self.service.?.setContextKeys(keys);
-        var changes_host = options.changes_host;
+        const layout = try accessor.get(@import("../../../services/layout/browser/layoutService.zig").layout_service_id);
+        var changes_host = scm_view.Host{ .layout = layout };
         const menus = try accessor.get(@import("../../../../platform/actions/common/menuService.zig").menu_service_id);
         changes_host.group_menus = .{ .service = menus, .keys = keys };
         changes_host.command_service = (try accessor.get(@import("../../../../editor/common/languages.zig").provider_command_host_id)).*;
@@ -232,9 +232,8 @@ pub const SCMContribution = struct {
         try view.attachRepositories();
 
         const history = try scm_history.SCMHistoryViewPane.init(allocator, .{
-            .context = changes_host.context,
+            .layout = layout,
             .editors = changes_host.editor_service.?,
-            .focus_editor = changes_host.focus_editor,
             .statusbar = (try accessor.get(@import("../../../services/statusbar/browser/statusbar.zig").statusbar_service_id)).*,
             .window = options.window,
         }, self.storage);

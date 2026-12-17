@@ -23,7 +23,6 @@ const command_api = @import("../../../../../platform/commands/common/commands.zi
 
 const TestHost = struct {
     opened: usize = 0,
-    focused: usize = 0,
     opened_history: usize = 0,
 
     fn editors(self: *TestHost) editor_service.IEditorService {
@@ -53,11 +52,6 @@ const TestHost = struct {
         try testing.expectEqualStrings("commit-0", request.item.id);
         const self: *TestHost = @ptrCast(@alignCast(context));
         self.opened_history += 1;
-    }
-
-    fn focusEditor(context: *anyopaque) void {
-        const self: *TestHost = @ptrCast(@alignCast(context));
-        self.focused += 1;
     }
 };
 
@@ -204,9 +198,7 @@ fn testRect() ui.Rect {
 
 fn createView(allocator: Allocator, host: *TestHost, provider: *TestHistoryProvider) !*scm_history.SCMHistoryViewPane {
     const view = try scm_history.SCMHistoryViewPane.init(allocator, .{
-        .context = host,
         .editors = host.editors(),
-        .focus_editor = TestHost.focusEditor,
     }, null);
     view.setConfig(.{ .page_size = 2, .page_on_scroll = false });
     view.setProvider(provider.interface());

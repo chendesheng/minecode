@@ -162,11 +162,10 @@ pub const Config = struct {
 
 pub const Host = struct {
     const Menus = struct { service: *MenuService, keys: keys.IContextKeyService };
-    context: *anyopaque,
+    layout: ?*const @import("../../../services/layout/browser/layoutService.zig").IWorkbenchLayoutService = null,
     command_service: ?@import("../../../../editor/common/languages.zig").CommandHost = null,
     group_menus: ?Menus = null,
     editor_service: ?@import("../../../services/editor/common/editorService.zig").IEditorService = null,
-    focus_editor: *const fn (context: *anyopaque) void,
     context_menu: ?@import("../../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService = null,
     views_service: ?@import("../../../services/views/common/viewsService.zig").IViewsService = null,
 };
@@ -793,7 +792,7 @@ pub const SCMViewPane = struct {
         const self: *SCMViewPane = @ptrCast(@alignCast(context orelse return));
         self.setInputFocused(false);
         self.input_box.focused = false;
-        self.host.focus_editor(self.host.context);
+        if (self.host.layout) |layout| layout.focusPart(.editor);
     }
 
     fn buildRows(self: *SCMViewPane) !void {
@@ -1415,7 +1414,8 @@ pub const SCMViewPane = struct {
                 return false;
             },
             .escape => {
-                self.host.focus_editor(self.host.context);
+                const layout = self.host.layout orelse return false;
+                layout.focusPart(.editor);
                 return true;
             },
             .char => |ch| {
@@ -2854,7 +2854,6 @@ const GroupSpec = struct {
 const TestHost = struct {
     opened: usize = 0,
     action_path: ?[]const u8 = null,
-    focused: usize = 0,
     committed: usize = 0,
     commit_should_fail: bool = false,
     last_opened: ?[]const u8 = null,
@@ -2873,11 +2872,6 @@ const TestHost = struct {
     fn runAction(context: *anyopaque, argument: @import("../../../../platform/commands/common/commands.zig").CommandArgument) anyerror!void {
         const self: *TestHost = @ptrCast(@alignCast(context));
         self.action_path = (argument.as(ISCMResource) orelse return error.InvalidArgument).source_path;
-    }
-
-    fn focusEditor(context: *anyopaque) void {
-        const self: *TestHost = @ptrCast(@alignCast(context));
-        self.focused += 1;
     }
 
     fn commit(self: *TestHost, message: []const u8) anyerror!void {
@@ -3062,9 +3056,7 @@ const Fixture = struct {
         }
         self.interface = self.service.interface();
         self.view = SCMViewPane.init(allocator, &self.interface, .{
-            .context = &self.host,
             .group_menus = services,
-            .focus_editor = TestHost.focusEditor,
         });
         try self.view.attachRepositories();
         try self.view.mountInput(self.window.document().root.?);
@@ -3195,11 +3187,7 @@ test "scmView: welcome text without providers" {
     var service = scm_service_mod.SCMService.init(allocator);
     defer service.deinit();
     var interface = service.interface();
-    var host = TestHost{};
-    var view = SCMViewPane.init(allocator, &interface, .{
-        .context = &host,
-        .focus_editor = TestHost.focusEditor,
-    });
+    var view = SCMViewPane.init(allocator, &interface, .{});
     defer view.deinit();
     try view.mountInput(parent);
     view.refresh();
