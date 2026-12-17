@@ -3358,6 +3358,55 @@ fn applyProblemsInput(workbench: anytype) !void {
     return error.FilterDeadlineWasNotDelivered;
 }
 
+test "Workbench: Problems filter toolbar opens scoped actions and returns to the query" {
+    const allocator = std.testing.allocator;
+    const window = try TestWindow.init(allocator, std.testing.io, &.{}, 110, 18);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.showProblems();
+    const view = &wb.markers_controller.view.?;
+    const widget = &view.filter_widget;
+    try wb.commands.execute(markers_common.Markers.MARKERS_VIEW_FOCUS_FILTER);
+    try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .{ .text = "abc" } }));
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(wb, &out.writer);
+    const doc = wb.ui_window.document();
+    const input = widget.input.currentNode().?;
+    const button = widget.button orelse return error.ExpectedFilterToolbar;
+    try std.testing.expectEqualStrings("More Filters...", button.getAttribute("aria-label").?);
+    try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .tab }));
+    try std.testing.expectEqual(button, doc.focusedElement().?);
+    try std.testing.expect(!wb.context_keys.getValue("problemsFilterFocus").boolean);
+    try std.testing.expect(button.hasClass(workbench_css.views.Class.focused));
+    try renderFrame(wb, &out.writer);
+    try std.testing.expect(cursorCell(wb) == null);
+    try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .enter }));
+    const menu = wb.context_menu_service.current orelse return error.ExpectedFilterMenu;
+    const items = menu.items.items;
+    try std.testing.expectEqual(6, items.len);
+    try std.testing.expectEqualStrings("Show Errors", items[0].label);
+    try std.testing.expect(items[0].checked);
+    try std.testing.expectEqualStrings("Show Warnings", items[1].label);
+    try std.testing.expectEqualStrings("Show Infos", items[2].label);
+    try std.testing.expectEqual(.separator, items[3].type);
+    try std.testing.expectEqualStrings("Show Active File Only", items[4].label);
+    try std.testing.expectEqualStrings("Show Excluded Files", items[5].label);
+    try std.testing.expect(!items[4].checked and items[5].checked);
+    try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .enter }));
+    try std.testing.expect(wb.context_menu_service.current == null);
+    try std.testing.expect(!view.filters.get(.show_errors));
+    try std.testing.expect(button.hasClass(workbench_css.views.Class.checked));
+    try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .{ .char = ' ' } }));
+    try std.testing.expect(!wb.context_menu_service.current.?.items.items[0].checked);
+    try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .escape }));
+    try std.testing.expect(dispatchWindowKey(wb, &.{ .key = .backtab }));
+    try std.testing.expectEqual(input, doc.focusedElement().?);
+    try std.testing.expectEqualStrings("abc", widget.getFilterText());
+    try renderFrame(wb, &out.writer);
+    try std.testing.expectEqual(input.boundingRect().x.snap() + 3, cursorCell(wb).?.col);
+}
+
 test "Workbench: Problems table mode renders rows and follows filter and tree switching" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
