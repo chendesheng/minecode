@@ -708,15 +708,8 @@ pub const TerminalTabbedView = struct {
                     if (paint) {
                         const emulator = &service.at(index).?.emulator;
                         try terminal_view.render(emulator, node, 0, 0, pane.w.snap(), pane.h.snap());
-                        if (index == service.group.active and doc.focusedElement() == container) {
-                            if (terminal_view.cursorCell(emulator, pane)) |cursor| {
-                                doc.text_cursor = .{
-                                    .owner = container,
-                                    .column = cursor.col - l.terminal.x.snap(),
-                                    .row = cursor.row - l.terminal.y.snap(),
-                                    .shape = .block,
-                                };
-                            }
+                        if (index == service.group.active) {
+                            terminal_view.publishCursor(emulator, container, pane.x.snap() -| l.terminal.x.snap(), pane.y.snap() -| l.terminal.y.snap(), pane.w.snap(), pane.h.snap());
                         }
                     }
                 }

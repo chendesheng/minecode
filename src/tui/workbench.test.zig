@@ -13632,6 +13632,11 @@ test "Workbench: terminal editor moves the live instance between hosts and close
     const line = try workbench.ui_window.grid().rowText(allocator, pane.rect.y.snap() + pane.chromeHeight());
     defer allocator.free(line);
     try std.testing.expect(std.mem.indexOf(u8, line, "session state") != null);
+    const caret = workbench.ui_window.textCursor() orelse return error.MissingTerminalEditorCaret;
+    try std.testing.expectEqual(ui.screen.CursorShape.block, caret.shape);
+    try std.testing.expectEqual(pane.rect.y.snap() + pane.chromeHeight(), caret.row);
+    try std.testing.expectEqual(pane.rect.x.snap() + "session state".len, caret.col);
+    try std.testing.expect(doc.text_cursor.?.owner == tab.element.?);
 
     // The same element receives reports after repaint. Moving back to
     // the panel must detach the old listener even if its node is retained.

@@ -1,5 +1,6 @@
 // Port of terminalEditor.ts layout and terminal attachment to an editor pane.
 // The terminal renderer mounts styled runs in the editor container.
+// The focused instance supplies a block caret relative to that same node.
 
 const std = @import("std");
 const ui = @import("ui");
@@ -11,15 +12,10 @@ pub fn layout(instance: *TerminalInstance, width: usize, height: usize) void {
     instance.layout(@intCast(@min(width, std.math.maxInt(u16))), @intCast(@min(height, std.math.maxInt(u16))));
 }
 
-pub fn cursorCell(instance: *const TerminalInstance, rect: ui.Rect) ?renderer.Cursor {
-    return renderer.cursorCell(&instance.emulator, rect);
-}
-
 const pane = @import("../../../browser/parts/editor/editorPane.zig");
 const Opening = @import("../../../services/editor/browser/editorService.zig").EditorOpening;
 const Input = @import("terminalEditorInput.zig").TerminalEditorInput;
 const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
-const Cell = @import("../../../../editor/browser/widget/codeEditor/terminalEditorView.zig").Cell;
 
 pub fn descriptor(opening: *Opening) @import("../../../browser/parts/editor/editorPaneRegistry.zig").Descriptor {
     return .{ .id = Input.editor_id, .input_type_id = Input.ID, .context = opening, .create = createTab };
@@ -43,7 +39,6 @@ fn createTab(context: *anyopaque, base: *EditorInput, _: @import("../../../brows
         },
         .render = renderControl,
         .layout = layoutControl,
-        .cursor = cursorControl,
         .release_input = releaseInput,
     };
     return tab;
@@ -83,9 +78,5 @@ fn renderControl(context: *anyopaque, parent: *ui.Node, width: usize, height: us
     layout(instance, width, height);
     parent.clearChildren();
     try renderer.render(&instance.emulator, parent, 0, 0, width, height);
-}
-
-fn cursorControl(context: *anyopaque, width: usize, height: usize) ?Cell {
-    const cursor = cursorCell(@ptrCast(@alignCast(context)), ui.Rect.fromFloats(0, 0, @floatFromInt(width), @floatFromInt(height))) orelse return null;
-    return .{ .row = cursor.row, .col = cursor.col };
+    renderer.publishCursor(&instance.emulator, parent, 0, 0, width, height);
 }

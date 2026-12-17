@@ -93,7 +93,6 @@ pub const TerminalControl = struct {
     instance: *anyopaque,
     layout: *const fn (*anyopaque, usize, usize) void,
     render: *const fn (*anyopaque, *ui.Node, usize, usize) anyerror!void,
-    cursor: *const fn (*anyopaque, usize, usize) ?Cell,
     release_input: *const fn (*EditorInput) void,
 };
 
@@ -883,8 +882,7 @@ pub const Tab = struct {
     }
 
     pub fn cursorCell(self: *Tab) ?Cell {
-        if (self.terminal_control) |control| return control.cursor(control.instance, self.last_width, self.last_height);
-        if (self.hasCustomControl() or self.markdown_preview != null) return null;
+        if (self.terminal_control != null or self.hasCustomControl() or self.markdown_preview != null) return null;
         if (self.multi_diff) |multi| {
             const cell = multi.vtable.cursor(multi.context) orelse return null;
             return .{ .row = cell.row, .col = cell.col };

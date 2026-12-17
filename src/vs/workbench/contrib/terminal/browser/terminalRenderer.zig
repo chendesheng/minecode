@@ -1,6 +1,7 @@
 // Terminal adaptation of the xterm.js renderer. Publish styled text runs
 // at emulator column offsets under the terminal container. The UI document
-// owns clipping, ordering and painting. Report the cursor separately.
+// owns clipping, ordering and painting. Panel and editor instances publish
+// a hardware caret relative to the focused terminal container.
 const std = @import("std");
 const abi = @import("terminal-vt");
 const ui = @import("ui");
@@ -98,7 +99,17 @@ pub const Cursor = struct {
     row: usize,
 };
 
-/// Reports the shell cursor in global cells when it is visible in the viewport.
+/// A split terminal paints into its own subtree but shares a focus target
+/// with the other panes. Only the active pane may publish a caret.
+pub fn publishCursor(emulator: *const TerminalEmulator, owner: *ui.Node, left: usize, top: usize, width: usize, height: usize) void {
+    const doc = owner.ownerDocument();
+    if (doc.focusedElement() != owner) return;
+    const rect = ui.Rect.fromFloats(@floatFromInt(left), @floatFromInt(top), @floatFromInt(width), @floatFromInt(height));
+    const cursor = cursorCell(emulator, rect) orelse return doc.clearTextCursor(owner);
+    doc.text_cursor = .{ .owner = owner, .column = cursor.col, .row = cursor.row, .shape = .block };
+}
+
+/// Reports the shell cursor in the supplied rectangle when visible in the viewport.
 /// The caller decides whether the terminal owns focus.
 pub fn cursorCell(emulator: *const TerminalEmulator, rect: ui.Rect) ?Cursor {
     const state = &emulator.frame;
