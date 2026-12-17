@@ -8,6 +8,71 @@ pub fn Tests(comptime Window: type, comptime factory: @import("../../browser/par
     return struct {
         const TestWindow = @import("workbenchTestServices.zig").TestWindow(Window, factory);
 
+        test "Workbench: notification links activate by mouse, Enter and Space" {
+            const Opener = @import("../../../platform/opener/common/opener.zig");
+            const NotificationText = @import("../../../platform/notification/common/notificationMessage.zig").NotificationText;
+            const Recorder = struct {
+                calls: usize = 0,
+                expected: []const u8 = "",
+
+                fn open(context: *anyopaque, url: []const u8, options: Opener.OpenOptions) !void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    try std.testing.expect(options.allow_commands);
+                    try std.testing.expectEqualStrings(self.expected, url);
+                    self.calls += 1;
+                }
+            };
+            const allocator = std.testing.allocator;
+            var recorder = Recorder{};
+            const window = try TestWindow.init(allocator, std.testing.io, &.{}, 90, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            wb.opener_api = .{ .context = &recorder, .open_url = Recorder.open };
+            const controller = wb.core.notification_controller.?;
+            var output: std.Io.Writer.Allocating = .init(allocator);
+            defer output.deinit();
+            const filename = "README [Open](command:unexpected)";
+            var link = try NotificationText.link(allocator, "Logs", "command:showLogs", null);
+            defer link.deinit();
+            var message = try NotificationText.concat(allocator, &.{ .{ .text = filename ++ " " }, .{ .content = &link } });
+            defer message.deinit();
+            for ([_]?[]const u8{ null, "command:showLogs", "command:unexpected" }, 0..) |expected, index| {
+                const handle = try wb.notification_service.model.addNotification(.{
+                    .severity = .Info,
+                    .message = if (index == 1) .{ .content = &message } else .{ .text = filename },
+                    .legacy_extension_link_parsing = if (index == 2) .legacyExtensionLinkParsing else null,
+                });
+                defer handle.release();
+                defer handle.close();
+                try wb.commands.execute("notifications.showList");
+                try wb.ui_window.render(&output.writer, .{});
+                const list = &controller.list;
+                const item = controller.focusedItem() orelse return error.MissingNotification;
+                const rendered = try item.message.linked_text.toString(allocator);
+                defer allocator.free(rendered);
+                try std.testing.expectEqualStrings(if (index == 1) filename ++ " Logs" else if (index == 2) "README Open" else filename, rendered);
+                try std.testing.expectEqual(@as(usize, @intFromBool(expected != null)), list.links.items.len);
+                recorder.expected = expected orelse continue;
+                recorder.calls = 0;
+                const hit = for (list.hits.items) |candidate| {
+                    if (candidate.action == .link) break candidate;
+                } else return error.MissingLink;
+                var press = ui.MouseEvent{ .kind = .down, .button = .left, .x = hit.rect.x.snap(), .y = hit.rect.y.snap() };
+                try std.testing.expect(try TestWindow.dispatchOverlayPointer(wb, &press));
+                try std.testing.expectEqual(1, recorder.calls);
+                const doc = wb.ui_window.document();
+                for ([_]ui.KeyEvent{ .{ .key = .enter }, .{ .key = .{ .char = ' ' } } }) |key| {
+                    var tab: ui.KeyEvent = .{ .key = .tab };
+                    try std.testing.expect(ui.event.dispatchEventInFocusScope(doc, &tab, null));
+                    try wb.ui_window.render(&output.writer, .{});
+                    try std.testing.expect(list.focusedAction(item).?.action == .link);
+                    var activate = key;
+                    try std.testing.expect(ui.event.dispatchEventInFocusScope(doc, &activate, null));
+                }
+                try std.testing.expectEqual(3, recorder.calls);
+            }
+        }
+
         test "Workbench: notification center and toast input use the mounted list" {
             const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 80, 24);
             defer window.deinit();

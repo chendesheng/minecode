@@ -395,7 +395,10 @@ pub const NotificationsController = struct {
                 if (self.list.focusedAction(item)) |hit| self.runHit(hit) catch {} else item.toggle();
             },
             .char => |cp| if (cp == ' ') {
-                if (self.focusedItem()) |item| item.toggle();
+                if (self.focusedItem()) |item| {
+                    const hit = self.list.focusedAction(item);
+                    if (hit != null and hit.?.action == .link) self.runHit(hit.?) catch {} else item.toggle();
+                }
             } else return false,
             else => return false,
         }
