@@ -5,7 +5,6 @@ const std = @import("std");
 const Io = std.Io;
 const ui = @import("ui");
 const input = ui.input;
-const app = @import("../vs/workbench/electron-browser/desktop.main.zig");
 const View = @import("../vs/editor/standalone/browser/terminalEditorView.zig").View;
 const stdin = @import("../vs/platform/environment/node/stdin.zig");
 const pager = @import("../vs/workbench/contrib/files/browser/pager.zig");
@@ -230,13 +229,17 @@ test "app: Find takes focus before the next decoded key in a batch" {
     const wb = window.workbench;
     const editor = wb.activeTab().?.editor;
     var render = false;
-    var failure: ?anyerror = null;
-    var delivery = app.InputDelivery{ .workbench = wb, .needs_render = &render, .failure = &failure };
+    var out: Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    var host = try TerminalHostLoop.init(wb, &out.writer, null, null);
+    defer host.deinit();
+    host.scheduleFrames(&render);
+    defer wb.window_events.joinHandlers();
     var keys = try input.decodeKeys(allocator, "\x06\x01needle");
     defer keys.deinit(allocator);
     for (keys.items) |key| {
-        try delivery.dispatch(.{ .key = key }, 0);
-        if (failure) |err| return err;
+        try host.dispatchInput(.{ .key = key }, 0);
+        if (host.failure) |err| return err;
     }
     const find = editor.getContribution(@import("../vs/editor/contrib/find/browser/findController.zig").FindController).?;
     try std.testing.expectEqualStrings("needle", find.state.search_string);
@@ -258,8 +261,12 @@ test "app: decoded editor keydown can cancel a window shortcut before dispatch" 
     defer window.deinit();
     const wb = window.workbench;
     var render = false;
-    var failure: ?anyerror = null;
-    var delivery = app.InputDelivery{ .workbench = wb, .needs_render = &render, .failure = &failure };
+    var out: Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    var host = try TerminalHostLoop.init(wb, &out.writer, null, null);
+    defer host.deinit();
+    host.scheduleFrames(&render);
+    defer wb.window_events.joinHandlers();
     const editor = wb.activeTab().?.editor;
     var count: usize = 0;
     const listener = try editor.on_did_key_down.listen(&count, struct {
@@ -271,19 +278,19 @@ test "app: decoded editor keydown can cancel a window shortcut before dispatch" 
     defer editor.on_did_key_down.unlisten(listener);
     var keys = try input.decodeKeys(a, "\x10x\x10");
     defer keys.deinit(a);
-    try delivery.dispatch(.{ .key = keys.items[0] }, 0);
-    if (failure) |err| return err;
+    try host.dispatchInput(.{ .key = keys.items[0] }, 0);
+    if (host.failure) |err| return err;
     try std.testing.expect(render);
     try std.testing.expectEqual(1, count);
     try std.testing.expect(!wb.quick_access.isOpen());
-    try delivery.dispatch(.{ .key = keys.items[1] }, 1);
-    if (failure) |err| return err;
+    try host.dispatchInput(.{ .key = keys.items[1] }, 1);
+    if (host.failure) |err| return err;
     try std.testing.expectEqual(2, count);
     const typed = try editor.model.getLineContent(1);
     defer typed.deinit();
     try std.testing.expectEqualStrings("xtest", typed.items);
-    try delivery.dispatch(.{ .key = keys.items[2] }, 2);
-    if (failure) |err| return err;
+    try host.dispatchInput(.{ .key = keys.items[2] }, 2);
+    if (host.failure) |err| return err;
     try std.testing.expectEqual(3, count);
     try std.testing.expect(wb.quick_access.isOpen());
 }

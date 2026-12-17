@@ -3,7 +3,7 @@
 //
 // The terminal document is ready synchronously. The native host drives the
 // readiness loop and NativeWindow observes shutdown and editor wait files.
-// Launch setup and the remaining input adapters are still assembled here.
+// Launch setup and the desktop service graph are assembled here.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -317,15 +317,12 @@ pub fn workspaceStoragePath(
     return storage_mod.workspaceStatePath(allocator, io, profile, workspace_folders.items, session_path, "state.vscdb");
 }
 
-// Terminal renderer bootstrap: the window lifecycle and input delivery that
-// upstream DesktopMain.open owns. Retained here temporarily while feature
-// ownership moves to the portable workbench owners.
+// Terminal renderer bootstrap for DesktopMain.open.
 const stdin = @import("../../platform/environment/node/stdin.zig");
 const pager = @import("../contrib/files/browser/pager.zig");
 const word_character_classifier = @import("../../editor/common/core/wordCharacterClassifier.zig");
 const ui = @import("ui");
 const tui = ui.tty;
-const input = ui.input;
 const vscode_profile = @import("../../platform/environment/node/userDataPath.zig");
 const terminal_workbench = @import("./terminalHost.zig");
 const TerminalHostLoop = terminal_workbench.TerminalHostLoop;
@@ -885,11 +882,6 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     const shutdown_exit = &native.shutdown;
     workbench.input_failure = &terminal_host.failure;
     defer workbench.input_failure = null;
-    var delivery = InputDelivery{
-        .workbench = workbench,
-        .needs_render = &needs_render,
-        .failure = &terminal_host.failure,
-    };
     var suspend_host = terminal_workbench.SuspendHost{
         .terminal_session = &terminal_session,
         .workbench = workbench,
@@ -900,52 +892,6 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     defer workbench.setSuspendHandler(null);
     if (page) |*value| try value.start(.stdin(), &workbench.window_events, &terminal_host.failure);
     defer if (page) |*value| value.stop();
-    try terminal_host.run(&restore_timer, &shutdown_exit.requested, &needs_render, &delivery);
+    try terminal_host.run(&restore_timer, &shutdown_exit.requested, &needs_render);
     return finishWindow(workbench.lifecycle.shutdown_reason, workbench.workspace, workbench.working_copy_backups, workbench.layout, workbench.part, &session_boot.registry.?, next_reload_state, allocator);
 }
-
-pub const InputDelivery = struct {
-    workbench: *Workbench,
-    needs_render: *bool,
-    failure: *?anyerror,
-    click_tracker: ui.ClickTracker = .{},
-
-    pub fn dispatch(self: *InputDelivery, decoded: input.Item, now_ms: i64) !void {
-        var item = decoded;
-        if (item == .key and item.key.key == .text)
-            item.key.key.text = try self.workbench.allocator.dupe(u8, item.key.key.text);
-        errdefer if (item == .key and item.key.key == .text) self.workbench.allocator.free(item.key.key.text);
-        try self.workbench.window_events.dispatchEvent(handle, .{ self, item, now_ms });
-    }
-
-    fn handle(self: *InputDelivery, decoded: input.Item, now_ms: i64) void {
-        defer if (decoded == .key and decoded.key.key == .text) self.workbench.allocator.free(decoded.key.key.text);
-        var item = decoded;
-        if (item == .mouse) self.click_tracker.stamp(now_ms, &item.mouse);
-        var context = @import("../../base/common/windowDispatch.zig").Queue.InputContext{ .source = switch (item) {
-            .key => .keyboard,
-            .mouse => .mouse,
-            .focus => null,
-        } };
-        const scheduler = &self.workbench.async_io_state;
-        scheduler.setEventContext(&context);
-        defer scheduler.setEventContext(null);
-        defer self.needs_render.* = true;
-        const workbench = self.workbench;
-        switch (item) {
-            .focus => |focused| {
-                if (!focused) self.click_tracker.reset();
-                workbench.host_service.setFocus(focused) catch |err| {
-                    self.failure.* = err;
-                };
-            },
-            .key => |*event| workbench.ui_window.document().dispatchEvent(event),
-            .mouse => |*event| {
-                _ = workbench.window_events.dispatchPointerInput(workbench.ui_window, event) catch |err| {
-                    self.failure.* = err;
-                    return;
-                };
-            },
-        }
-    }
-};

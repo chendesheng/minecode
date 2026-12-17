@@ -24,6 +24,8 @@ pub const TerminalHostLoop = struct {
     workbench: *Workbench,
     output: *std.Io.Writer,
     failure: ?anyerror = null,
+    click_tracker: ui.ClickTracker = .{},
+
     pub fn init(workbench: *Workbench, output: *std.Io.Writer, border_probe_bytes: ?[]const u8, image_probe_bytes: ?[]const u8) !TerminalHostLoop {
         var loop = try ui.HostLoop.init(workbench.allocator, border_probe_bytes);
         errdefer loop.deinit();
@@ -71,9 +73,8 @@ pub const TerminalHostLoop = struct {
     }
 
     /// Wait on the native handles until the lifecycle has finished shutdown.
-    /// The receiver only needs dispatch(item, now_ms). Drain its handlers
-    /// before returning so no task can outlive the desktop launch state.
-    pub fn run(self: *TerminalHostLoop, restore_timer: *WindowTimer, shutdown: *const bool, needs_render: *bool, receiver: anytype) !void {
+    /// Drain handlers before returning so suspended events cannot outlive the host.
+    pub fn run(self: *TerminalHostLoop, restore_timer: *WindowTimer, shutdown: *const bool, needs_render: *bool) !void {
         const workbench = self.workbench;
         defer workbench.window_events.joinHandlers();
         while (true) {
@@ -96,7 +97,7 @@ pub const TerminalHostLoop = struct {
                 var events = batch.items;
                 defer events.deinit(workbench.allocator);
                 for (events.items) |item| {
-                    try receiver.dispatch(item, now_ms);
+                    try self.dispatchInput(item, now_ms);
                     if (self.failure != null or shutdown.*) break;
                 }
                 self.consume(batch.consumed);
@@ -108,6 +109,47 @@ pub const TerminalHostLoop = struct {
                 needs_render.* = false;
                 try self.render();
             }
+        }
+    }
+
+    /// The decoder borrows the read buffer. Only text can outlive that
+    /// buffer when a listener suspends and the next read replaces its bytes.
+    pub fn dispatchInput(self: *TerminalHostLoop, decoded: ui.input.Item, now_ms: i64) !void {
+        var item = decoded;
+        if (item == .key and item.key.key == .text)
+            item.key.key.text = try self.workbench.allocator.dupe(u8, item.key.key.text);
+        errdefer if (item == .key and item.key.key == .text) self.workbench.allocator.free(item.key.key.text);
+        try self.workbench.window_events.dispatchEvent(handleInput, .{ self, item, now_ms });
+    }
+
+    fn handleInput(self: *TerminalHostLoop, decoded: ui.input.Item, now_ms: i64) void {
+        defer if (decoded == .key and decoded.key.key == .text) self.workbench.allocator.free(decoded.key.key.text);
+        var item = decoded;
+        if (item == .mouse) self.click_tracker.stamp(now_ms, &item.mouse);
+        var context = @import("../../base/common/windowDispatch.zig").Queue.InputContext{ .source = switch (item) {
+            .key => .keyboard,
+            .mouse => .mouse,
+            .focus => null,
+        } };
+        const scheduler = &self.workbench.async_io_state;
+        scheduler.setEventContext(&context);
+        defer scheduler.setEventContext(null);
+        defer self.workbench.ui_window.requestPresentation();
+        const workbench = self.workbench;
+        switch (item) {
+            .focus => |focused| {
+                if (!focused) self.click_tracker.reset();
+                workbench.host_service.setFocus(focused) catch |err| {
+                    self.failure = err;
+                };
+            },
+            .key => |*event| workbench.ui_window.document().dispatchEvent(event),
+            .mouse => |*event| {
+                _ = workbench.window_events.dispatchPointerInput(workbench.ui_window, event) catch |err| {
+                    self.failure = err;
+                    return;
+                };
+            },
         }
     }
 
