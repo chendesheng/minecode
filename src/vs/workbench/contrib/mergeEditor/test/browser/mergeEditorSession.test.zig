@@ -135,6 +135,30 @@ test "mergeEditorSession: toggling the accepted input and resetting follows the 
     try std.testing.expect(std.mem.indexOf(u8, saved, "b") != null);
 }
 
+test "merge editor creates a missing result and preserves existing data" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buffer: [Io.Dir.max_path_bytes]u8 = undefined;
+    const dir = buffer[0..try tmp.dir.realPath(io, &buffer)];
+    const result = try std.fs.path.join(a, &.{ dir, "result.txt" });
+    const resources = @import("../../browser/mergeEditorInput.zig").MergeEditorInput.Resources{
+        .input1 = "left",
+        .input2 = "right",
+        .base = "base",
+        .result = result,
+    };
+    try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "result.txt", .{}));
+    try resources.ensureResultFile(io);
+    try std.testing.expectEqual(0, (try tmp.dir.statFile(io, "result.txt", .{})).size);
+    try tmp.dir.writeFile(io, .{ .sub_path = "result.txt", .data = "resolved" });
+    try resources.ensureResultFile(io);
+    try std.testing.expectEqualStrings("resolved", try tmp.dir.readFile(io, "result.txt", &buffer));
+}
+
 pub fn MountedTests(comptime Workbench: type, comptime createView: anytype) type {
     const fixture = @import("../../../../test/browser/workbenchTestServices.zig");
     const TestWindow = fixture.TestWindow(Workbench, createView);

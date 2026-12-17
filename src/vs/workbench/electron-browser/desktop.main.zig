@@ -610,7 +610,6 @@ fn openInitialEditors(
         page.* = try pager.Page.open(allocator, io, stream, workbench.text_model_api, workbench.editor_api);
     } else if (!restored) {
         if (request.merge) |merge_request| {
-            try merge_request.ensureResultFile(io);
             try merge_editor.setInput(.{
                 .base = merge_request.base,
                 .input1 = merge_request.input1,

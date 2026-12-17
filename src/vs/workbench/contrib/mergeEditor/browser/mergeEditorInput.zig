@@ -13,6 +13,21 @@ pub const MergeEditorInput = struct {
         input1: []const u8,
         input2: []const u8,
         result: []const u8,
+
+        /// The terminal merge editor needs a file-backed document even for
+        /// a new output. Never truncate an output supplied by another writer.
+        pub fn ensureResultFile(self: Resources, io: std.Io) !void {
+            const cwd = std.Io.Dir.cwd();
+            if (cwd.statFile(io, self.result, .{}) catch |err| switch (err) {
+                error.FileNotFound => null,
+                else => return err,
+            }) |_| return;
+            const file = cwd.createFile(io, self.result, .{ .exclusive = true }) catch |err| switch (err) {
+                error.PathAlreadyExists => return,
+                else => return err,
+            };
+            file.close(io);
+        }
     };
 
     resources: Resources,
