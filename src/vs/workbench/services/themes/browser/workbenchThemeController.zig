@@ -50,6 +50,7 @@ pub const Controller = struct {
     configuration: *const config.IConfigurationService,
     extension_points: *extensions_registry.ExtensionsRegistry,
     language_catalog: *const ?*@import("../../language/common/languageCatalog.zig").WorkbenchLanguageCatalog,
+    update_dynamic_css_rules: *const fn (*@import("ui").Document, ?theme.IColorTheme) anyerror!void,
     register_colors: *const fn (*@import("../../../../platform/theme/common/colorUtils.zig").ColorRegistry) anyerror!void,
     configuration_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     icon_presentation: IconPresentation,
@@ -169,6 +170,11 @@ pub const Controller = struct {
         const palette = try self.allocator.create(ThemeColors);
         palette.* = ThemeColors.init(service.getActiveTheme());
         palette.icons = self.icon_presentation.interface();
+        // WorkbenchThemeService.applyTheme installs dynamic rules before
+        // publishing the new theme. A shared document needs one update,
+        // including when there are no mounted editors yet.
+        // A sheet allocation failure must not strand consumers on the old theme.
+        self.update_dynamic_css_rules(self.window.document(), palette.interface()) catch {};
         const previous = self.theme_palette;
         self.theme_palette = palette;
         self.on_did_change_colors.fire(palette) catch {};

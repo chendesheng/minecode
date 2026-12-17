@@ -65,6 +65,11 @@ pub fn bindColorTheme(changes: *ColorChanges, current: ?*const ThemeColors, targ
     return subscription;
 }
 
+/// Copy feedback retains the native scheduler supplied at attachment.
+pub fn updateCopyFeedback(palette: ?*const ThemeColors, support: *ui.text_selection.CopySupport) !void {
+    if (support.feedback) |*feedback| feedback.colors = ThemeColors.flashColors(palette);
+}
+
 pub fn treeTwistie(palette: ?*const ThemeColors, expanded: bool) []const u8 {
     return icon_presentation.disclosureGlyph(if (palette) |colors| colors.icons else null, expanded);
 }

@@ -33,7 +33,6 @@
 //! Explorer and Markdown workers still have separate completion paths.
 
 const ViewBinding = @import("../../editor/browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
-const editor_contrib_css = @import("../../editor/contrib/editorContribCss.zig");
 const std = @import("std");
 const editor_resolver_common = @import("../services/editor/common/editorResolverService.zig");
 const editor_resolver_impl = @import("../services/editor/browser/editorResolverService.zig");
@@ -464,6 +463,7 @@ pub const TerminalWorkbench = struct {
             .window = surface,
             .language_catalog = &self.language_catalog,
             .extension_points = &self.extension_points,
+            .update_dynamic_css_rules = @import("../workbench.common.main.zig").updateDynamicCSSRules,
             .register_colors = @import("../workbench.common.main.zig").registerColors,
             .on_did_change_colors = .init(allocator),
             .on_did_change_icons = .init(allocator),
@@ -1036,7 +1036,7 @@ pub const TerminalWorkbench = struct {
         accessible_colors: ?Subscription = null,
         picker_colors: ?Subscription = null,
         layout_colors: ?Subscription = null,
-        document_colors: ?Subscription = null,
+        copy_colors: ?Subscription = null,
         menu_colors: ?Subscription = null,
         menu_icons: ?Subscription = null,
         testing_icons: ?Subscription = null,
@@ -1064,8 +1064,7 @@ pub const TerminalWorkbench = struct {
         try self.statusbar.main_part.bindWorkspace(self.workspace);
         const changes = &self.theme_controller.on_did_change_colors;
         const palette = self.theme_controller.theme_palette;
-        listeners.document_colors = try changes.listenDisposable(self, onDocumentThemeChanged);
-        if (palette != null) try onDocumentThemeChanged(palette, self);
+        listeners.copy_colors = try changes.listenDisposable(&self.copy_support, theme_colors_mod.updateCopyFeedback);
         listeners.menu_colors = try theme_colors_mod.bindColorTheme(changes, palette, &self.context_menu_service);
         listeners.menu_icons = try self.theme_controller.iconSource().bindIcons(&self.context_menu_service);
         listeners.testing_icons = try self.theme_controller.iconSource().bindIcons(self.testing_contribution.view);
@@ -2363,11 +2362,6 @@ pub const TerminalWorkbench = struct {
     /// exists before a theme picker reads or writes theme settings.
     pub fn ensureThemesForPicker(self: *TerminalWorkbench) !*theme_service_mod.ThemeService {
         return self.theme_controller.ensureThemesForPicker();
-    }
-
-    fn onDocumentThemeChanged(palette: ?*const theme_colors_mod.ThemeColors, self: *TerminalWorkbench) !void {
-        self.copy_support.feedback = theme_colors_mod.ThemeColors.flashFeedback(palette, &self.window_events);
-        editor_contrib_css.registerTheme(self.ui_window.document(), if (palette) |colors| colors.interface() else null) catch {};
     }
 
     pub fn ensureGlobalService(self: *TerminalWorkbench) !*keybinding_service.KeybindingService {

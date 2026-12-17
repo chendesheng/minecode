@@ -489,11 +489,17 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
             var colors: std.json.ObjectMap = .empty;
             defer colors.deinit(allocator);
             try colors.put(allocator, "editor.background", .{ .string = "#123456" });
+            try colors.put(allocator, "editorHoverWidget.background", .{ .string = "#730000" });
+            try colors.put(allocator, "editor.copyHighlightBackground", .{ .string = "#480000" });
             try colors.put(allocator, "list.hoverBackground", .{ .string = "#420000" });
             try colors.put(allocator, "list.hoverForeground", .{ .string = "#00bb00" });
             try colors.put(allocator, "editorWidget.border", .{ .string = "#00006f" });
             try workbench.setUserConfigurationValue("workbench.colorCustomizations", .{ .object = colors });
             try std.testing.expectEqual(@as(u8, 0x12), workbench.theme_controller.theme_palette.?.background.r);
+            const hover_css = @import("../../../../../editor/contrib/hover/browser/hover_css.zig");
+            const hover_style = workbench.ui_window.document().classStyle(@backingInt(hover_css.Class.monaco_hover)).?;
+            try std.testing.expectEqual(@as(u8, 0x73), hover_style.background.?.r);
+            try std.testing.expectEqual(@as(u8, 0x48), workbench.copy_support.feedback.?.colors.background.r);
             const menu = workbench.context_menu_service.theme;
             try std.testing.expectEqual(@as(u8, 0x42), menu.selection_background.r);
             try std.testing.expectEqual(@as(u8, 0xbb), menu.selection_foreground.g);

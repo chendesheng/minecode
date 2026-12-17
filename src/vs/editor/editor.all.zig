@@ -321,6 +321,7 @@ pub fn registerBuiltInContributions() void {
     @import("browser/editorExtensions.zig").EditorExtensionsRegistry(Editor).registerDefaultContributions(installContributions);
 }
 
+pub const updateDynamicCSSRules = @import("contrib/editorContribCss.zig").registerTheme;
 pub const registerStylesheets = @import("contrib/editorContribCss.zig").register;
 
 pub fn attachDiffBreadcrumbs(accessor: @import("../platform/instantiation/common/instantiation.zig").ServicesAccessor, diff: *@import("browser/widget/diffEditor/diffEditorWidget.zig").DiffEditorWidget) !void {

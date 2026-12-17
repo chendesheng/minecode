@@ -13,6 +13,10 @@ pub const EditorFeatures = editor_all.EditorFeatures;
 /// effects upstream. Register them in the window's own color registry.
 pub const registerColors = @import("contrib/preferences/common/settingsEditorColorRegistry.zig").register;
 
+/// The shared editor contributions supply the dynamic stylesheet participant.
+/// Standalone views install the same ranges on their own documents.
+pub const updateDynamicCSSRules = editor_all.updateDynamicCSSRules;
+
 pub fn registerExtensionPoints(points: *@import("services/extensions/common/extensionsRegistry.zig").ExtensionsRegistry) !void {
     try snippet_contribution.registerExtensionPoint(points);
 }
