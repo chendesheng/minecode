@@ -9,6 +9,7 @@
 // used for every ruler.
 
 const std = @import("std");
+const ui = @import("ui");
 const editor_options = @import("../../../common/config/editorOptions.zig");
 const IRulerOption = editor_options.IRulerOption;
 
@@ -32,6 +33,24 @@ pub fn columns(allocator: std.mem.Allocator, rulers: []const IRulerOption, text_
         try result.append(allocator, column);
     }
     return result.toOwnedSlice(allocator);
+}
+
+/// Whether a rendered line's cell column is occupied by a non-whitespace glyph.
+/// Uses the cell-width mapping instead of indexing UTF-8 bytes (R10).
+pub fn renderedCellOccupied(rendered: *const @import("../../../common/viewLayout/viewLineRenderer.zig").RenderedLine, cell: usize) bool {
+    var column: usize = 0;
+    for (rendered.parts) |part| {
+        var view = std.unicode.Utf8View.init(part.text) catch continue;
+        var iterator = view.iterator();
+        while (iterator.nextCodepoint()) |cp| {
+            const width = ui.dom.defaultMeasureWidth(cp);
+            if (cell >= column and cell < column + width) {
+                return cp != ' ' and cp != '\t';
+            }
+            column += width;
+        }
+    }
+    return false;
 }
 
 test "rulers: filters and converts visible columns" {

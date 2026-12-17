@@ -1,8 +1,8 @@
 // Port of `src/vs/editor/browser/viewParts/indentGuides/indentGuides.ts`.
 //
 // Terminal adaptation: `prepareRender` returns structured `IndentGuide` data
-// instead of positioned `<div>` HTML; the terminal compositor maps the class
-// names to palette colors and paints cells. The terminal cell grid cannot draw
+// instead of positioned `<div>` HTML. GuidePalette maps the class names to
+// terminal colors at the line paint boundary. The terminal cell grid cannot draw
 // a multi-cell horizontal line, so the compositor skips guides that carry a
 // `horizontalLine`; the vertical segments and their class names are ported
 // unchanged.
@@ -15,6 +15,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const ui = @import("ui");
 const dynamic_overlay = @import("../../view/dynamicViewOverlay.zig");
 const rendering_context = @import("../../view/renderingContext.zig");
 const view_context = @import("../../../common/viewModel/viewContext.zig");
@@ -36,6 +37,37 @@ const LineGuides = text_model_guides.LineGuides;
 /// `false` disables the active indent guide, `true` disables it when the line
 /// also has bracket guides, and `'always'` keeps it in both cases.
 pub const HighlightActiveIndentation = enum { disabled, enabled, always };
+
+pub const GuideColors = struct {
+    inactive: ui.Color,
+    active: ui.Color,
+};
+
+/// Resolve the level and active class emitted by the dynamic overlay
+/// against the palettes supplied by the mounted editor's theme.
+pub const GuidePalette = struct {
+    indent: []const GuideColors,
+    bracket: []const GuideColors,
+
+    /// Extracts the `lvl-N` suffix from an upstream guide class name.
+    fn guideLevel(class_name: []const u8) usize {
+        const marker = "lvl-";
+        const index = std.mem.lastIndexOf(u8, class_name, marker) orelse return 0;
+        var value: usize = 0;
+        var i = index + marker.len;
+        while (i < class_name.len and class_name[i] >= '0' and class_name[i] <= '9') : (i += 1) {
+            value = value * 10 + (class_name[i] - '0');
+        }
+        return value;
+    }
+
+    pub fn colorFor(self: GuidePalette, class_name: []const u8) ?ui.Color {
+        const palette = if (std.mem.startsWith(u8, class_name, "core-guide-indent")) self.indent else self.bracket;
+        if (palette.len == 0) return null;
+        const colors = palette[guideLevel(class_name) % palette.len];
+        return if (std.mem.indexOf(u8, class_name, "indent-active") != null) colors.active else colors.inactive;
+    }
+};
 
 /// Port of `IndentGuidesOverlay`.
 pub const IndentGuidesOverlay = struct {

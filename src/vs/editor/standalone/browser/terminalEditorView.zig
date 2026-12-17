@@ -1628,26 +1628,11 @@ pub const View = struct {
         return self.fadedColor(foreground, whitespace_fallback_alpha);
     }
 
-    /// Extracts the `lvl-N` suffix from an upstream guide class name.
-    fn guideLevel(class_name: []const u8) usize {
-        const marker = "lvl-";
-        const index = std.mem.lastIndexOf(u8, class_name, marker) orelse return 0;
-        var value: usize = 0;
-        var i = index + marker.len;
-        while (i < class_name.len and class_name[i] >= '0' and class_name[i] <= '9') : (i += 1) {
-            value = value * 10 + (class_name[i] - '0');
-        }
-        return value;
-    }
-
-    fn bracketGuideColors(self: *const View, level: usize, active: bool) ?ui.Color {
-        if (self.bracket_guide_color_count == 0) return null;
-        const colors = self.bracket_guide_colors[level % self.bracket_guide_color_count];
-        return if (active) colors.active else colors.inactive;
-    }
-
-    fn indentGuideColors(self: *const View, level: usize) GuideColors {
-        return self.indent_guide_colors[level % self.indent_guide_color_count];
+    fn guidePalette(self: *const View) indent_guides.GuidePalette {
+        return .{
+            .indent = self.indent_guide_colors[0..self.indent_guide_color_count],
+            .bracket = self.bracket_guide_colors[0..self.bracket_guide_color_count],
+        };
     }
 
     /// Each mounted editor configuration listens to the global TabFocus
@@ -2633,12 +2618,7 @@ pub const View = struct {
                     // the scroll/content width instead of testing every one.
                     if (column >= text_width) break;
                     if (indent_width) |width| if (column >= width) break;
-                    const level = guideLevel(guide.className);
-                    const active = std.mem.indexOf(u8, guide.className, "indent-active") != null;
-                    const guide_color = if (std.mem.startsWith(u8, guide.className, "core-guide-indent"))
-                        rgbOf(if (active) self.indentGuideColors(level).active else self.indentGuideColors(level).inactive)
-                    else
-                        rgbOf(self.bracketGuideColors(level, active) orelse continue);
+                    const guide_color = rgbOf(self.guidePalette().colorFor(guide.className) orelse continue);
                     try guide_specs.append(.{
                         .row = row,
                         .col = column,
@@ -2664,7 +2644,7 @@ pub const View = struct {
                 while (ruler_row < text_height) : (ruler_row += 1) {
                     const view_line = editor.viewLineAtViewportRow(ruler_row) orelse continue;
                     if (self.terminal_view_host.getRenderedLine(view_line)) |rendered| {
-                        if (renderedCellOccupied(&rendered.rendered, column)) continue;
+                        if (rulers_mod.renderedCellOccupied(&rendered.rendered, column)) continue;
                     }
                     try guide_specs.append(.{
                         .row = ruler_row,
@@ -3027,10 +3007,8 @@ const BracketFallbackPalette = struct {
     unexpected: [3]u8,
 };
 
-const GuideColors = struct {
-    inactive: ui.Color,
-    active: ui.Color,
-};
+const indent_guides = @import("../../browser/viewParts/indentGuides/indentGuides.zig");
+const GuideColors = indent_guides.GuideColors;
 
 fn bracketFallbackPalette(theme: ?IColorTheme) BracketFallbackPalette {
     const theme_type = if (theme) |t| t.theme_type else .DARK;
@@ -3340,24 +3318,6 @@ pub fn applyFlagPaint(style: *ui.style.PaintStyle, flag: u32, palette: ?IColorTh
             color(cursor_background_fallback);
         style.reverse = false;
     }
-}
-
-/// Whether a rendered line's cell column is occupied by a non-whitespace glyph.
-/// Uses the cell-width mapping instead of indexing UTF-8 bytes (R10).
-fn renderedCellOccupied(rendered: *const @import("../../common/viewLayout/viewLineRenderer.zig").RenderedLine, cell: usize) bool {
-    var column: usize = 0;
-    for (rendered.parts) |part| {
-        var view = std.unicode.Utf8View.init(part.text) catch continue;
-        var iterator = view.iterator();
-        while (iterator.nextCodepoint()) |cp| {
-            const width = ui.dom.defaultMeasureWidth(cp);
-            if (cell >= column and cell < column + width) {
-                return cp != ' ' and cp != '\t';
-            }
-            column += width;
-        }
-    }
-    return false;
 }
 
 fn cursorShapeOf(style: editor_options.TextEditorCursorStyle) ui.screen.CursorShape {
