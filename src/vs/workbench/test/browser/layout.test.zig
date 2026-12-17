@@ -262,3 +262,29 @@ test "refreshes cell sash endpoints immediately after panel alignment changes, n
         try std.testing.expectEqual(@as(usize, 3), harness.alignment_events);
     }
 }
+
+test "Layout: initial editors prefer a complete merge then a complete diff then ordinary files" {
+    const paths = [_]@import("../../../platform/window/common/window.zig").IPath{
+        .{ .path = "left" }, .{ .path = "right" }, .{ .path = "base" }, .{ .path = "result" },
+    };
+    var state = layout_mod.IInitialEditorsState{
+        .files_to_merge = &paths,
+        .files_to_diff = paths[0..2],
+        .files_to_open_or_create = paths[2..],
+    };
+    const merge = LayoutModel.resolveEditorsToOpen(state).merge;
+    try std.testing.expectEqualStrings("left", merge.input1);
+    try std.testing.expectEqualStrings("right", merge.input2);
+    try std.testing.expectEqualStrings("base", merge.base);
+    try std.testing.expectEqualStrings("result", merge.result);
+    state.files_to_merge = paths[0..3];
+    const diff = LayoutModel.resolveEditorsToOpen(state).diff;
+    try std.testing.expectEqualStrings("left", diff.original);
+    try std.testing.expectEqualStrings("right", diff.modified);
+    state.files_to_diff = &paths;
+    const ordinary = LayoutModel.resolveEditorsToOpen(state).files;
+    try std.testing.expectEqual(2, ordinary.len);
+    try std.testing.expectEqualStrings("base", ordinary[0].path);
+    try std.testing.expectEqualStrings("result", ordinary[1].path);
+    try std.testing.expectEqual(0, LayoutModel.resolveEditorsToOpen(.{}).files.len);
+}

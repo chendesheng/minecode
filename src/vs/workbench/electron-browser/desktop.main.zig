@@ -596,36 +596,21 @@ const SessionBootstrap = struct {
     }
 };
 
-fn openInitialEditors(
-    allocator: Allocator,
-    io: Io,
-    workbench: *Workbench,
-    request: PathsToOpen,
-    restored: bool,
-    source: *?stdin.Input,
-    page: *?pager.Page,
-    merge_editor: *MergeEditor,
-) !void {
-    if (source.*) |*stream| {
-        page.* = try pager.Page.open(allocator, io, stream, workbench.text_model_api, workbench.editor_api);
-    } else if (!restored) {
-        if (request.merge) |merge_request| {
-            try merge_editor.setInput(.{
-                .base = merge_request.base,
-                .input1 = merge_request.input1,
-                .input2 = merge_request.input2,
-                .result = merge_request.result,
-            }, &workbench.editor_opening, workbench.editor_api, workbench.core.context_keys);
-        } else if (request.diff) |diff_request| {
-            try workbench.editor_opening.openFileDiff(diff_request.original, diff_request.modified);
-        } else {
-            for (request.files) |file| {
-                try workbench.editor_opening.openPathWithOptions(file.path, .{
-                    .force_text = file.force_text,
-                    .selection_utf16 = if (file.selection) |pos| .init(pos.start_line_number, pos.start_column) else null,
-                });
-            }
-        }
+fn openInitialEditors(workbench: *Workbench, request: PathsToOpen, merge_editor: *MergeEditor) !void {
+    const editors = Layout.resolveEditorsToOpen(.{
+        .files_to_merge = request.files_to_merge,
+        .files_to_diff = request.files_to_diff,
+        .files_to_open_or_create = request.files_to_open_or_create,
+    });
+    switch (editors) {
+        .merge => |resource| try merge_editor.setInput(resource, &workbench.editor_opening, workbench.editor_api, workbench.core.context_keys),
+        .diff => |resource| try workbench.editor_opening.openFileDiff(resource.original, resource.modified),
+        .files => |files| for (files) |file| {
+            try workbench.editor_opening.openPathWithOptions(file.path, .{
+                .force_text = file.force_text,
+                .selection_utf16 = if (file.selection) |pos| .init(pos.start_line_number, pos.start_column) else null,
+            });
+        },
     }
 }
 
@@ -682,7 +667,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     if (reloading) {
         workbench = try startWorkbenchWithOptions(allocator, io, &surface, &.{}, .{ .data = reload_state.part, .registry = &session_boot.registry.? }, startup_options);
         restored = true;
-    } else if (session_boot.session_path != null and (args.session != null or request.files.len == 0 or (session_boot.backup_service != null and session_boot.backup_service.?.backupCount() > 0))) {
+    } else if (session_boot.session_path != null and (args.session != null or !request.hasFiles() or (session_boot.backup_service != null and session_boot.backup_service.?.backupCount() > 0))) {
         const loaded = session.loadPart(allocator, io, session_boot.session_path.?) catch |err| blk: {
             report(log_service, "session load failed: {s}", .{@errorName(err)});
             break :blk null;
@@ -707,7 +692,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
         infoLog(log_service, "session restored: {d} tab(s)", .{workbench.tabCount()});
     }
     if (!restored) {
-        if (!args.pager and request.files.len == 0 and request.folders.len == 0 and !reloading and (session_boot.backup_service == null or session_boot.backup_service.?.backupCount() == 0)) {
+        if (!args.pager and !request.hasFiles() and request.folders.len == 0 and !reloading and (session_boot.backup_service == null or session_boot.backup_service.?.backupCount() == 0)) {
             report(log_service, "no files or folders to open and no restorable session", .{});
             return 0;
         }
@@ -805,7 +790,11 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     defer merge_editor.deinit();
     var page: ?pager.Page = null;
     defer if (page) |*value| value.deinit();
-    try openInitialEditors(allocator, io, workbench, request, restored, &source, &page, &merge_editor);
+    if (source) |*stream| {
+        page = try pager.Page.open(allocator, io, stream, workbench.text_model_api, workbench.editor_api);
+    } else if (!restored) {
+        try openInitialEditors(workbench, request, &merge_editor);
+    }
 
     if (session_boot.backup_service) |*backups| {
         try recoverWorkingCopies(workbench.allocator, backups, &workbench.working_copy_service, workbench.editor_api, &session_boot.registry.?);

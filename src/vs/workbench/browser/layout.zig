@@ -195,7 +195,36 @@ pub const ZenModeExitInfo = struct {
     } = .{},
 };
 
+const IPath = @import("../../platform/window/common/window.zig").IPath;
+
+pub const IInitialEditorsState = struct {
+    files_to_open_or_create: []const IPath = &.{},
+    files_to_diff: []const IPath = &.{},
+    files_to_merge: []const IPath = &.{},
+};
+
+/// A local launch resolves to one pinned comparison or a borrowed list of
+/// ordinary files. The terminal has no initial view-column option.
+pub const EditorsToOpen = union(enum) {
+    merge: @import("../common/editor.zig").IResourceMergeEditorInput,
+    diff: @import("../common/editor.zig").IResourceDiffEditorInput,
+    files: []const IPath,
+};
+
 pub const Layout = struct {
+    pub fn resolveEditorsToOpen(state: IInitialEditorsState) EditorsToOpen {
+        const merge = state.files_to_merge;
+        if (merge.len == 4) return .{ .merge = .{
+            .input1 = merge[0].path,
+            .input2 = merge[1].path,
+            .base = merge[2].path,
+            .result = merge[3].path,
+        } };
+        const diff = state.files_to_diff;
+        if (diff.len == 2) return .{ .diff = .{ .original = diff[0].path, .modified = diff[1].path } };
+        return .{ .files = state.files_to_open_or_create };
+    }
+
     const Barrier = @import("../../base/common/async.zig").Barrier;
 
     const Binding = struct {

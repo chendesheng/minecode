@@ -20,20 +20,17 @@ pub fn appendDefaultPath(allocator: Allocator, paths: *std.ArrayList([]const u8)
 /// borrow the launch arena, or the previous window's state during reload.
 pub const PathsToOpen = struct {
     pub const File = @import("../../window/common/window.zig").IPath;
-    pub const Diff = struct { original: []const u8, modified: []const u8 };
-    pub const Merge = struct {
-        input1: []const u8,
-        input2: []const u8,
-        base: []const u8,
-        result: []const u8,
-    };
     pub const Options = struct { editor: bool = false, goto: bool = false, diff: bool = false, merge: bool = false };
 
     empty_window_id: []const u8,
     folders: []const []const u8,
-    files: []const File = &.{},
-    diff: ?Diff = null,
-    merge: ?Merge = null,
+    files_to_open_or_create: []const File = &.{},
+    files_to_diff: []const File = &.{},
+    files_to_merge: []const File = &.{},
+
+    pub fn hasFiles(self: PathsToOpen) bool {
+        return self.files_to_open_or_create.len != 0 or self.files_to_diff.len != 0 or self.files_to_merge.len != 0;
+    }
 
     pub fn extractPathsFromCLI(arena: Allocator, io: Io, paths: []const []const u8, options: Options) !PathsToOpen {
         var cwd_buffer: [Io.Dir.max_path_bytes]u8 = undefined;
@@ -46,16 +43,14 @@ pub const PathsToOpen = struct {
         var request = PathsToOpen{
             .empty_window_id = try emptyWindowId(arena, cwd, paths),
             .folders = folders.items,
-            .files = files.items,
         };
-        // Minecode's single terminal opens mixed folder/file requests as
-        // ordinary editors. A comparison requires exactly its operands.
-        if (request.folders.len == 0) {
-            if (options.diff and request.files.len == 2) {
-                request.diff = .{ .original = request.files[0].path, .modified = request.files[1].path };
-            } else if (options.merge and request.files.len == 4) {
-                request.merge = .{ .input1 = request.files[0].path, .input2 = request.files[1].path, .base = request.files[2].path, .result = request.files[3].path };
-            }
+        // Minecode requires exactly the comparison operands in this window.
+        if (request.folders.len == 0 and options.diff and files.items.len == 2) {
+            request.files_to_diff = files.items;
+        } else if (request.folders.len == 0 and options.merge and files.items.len == 4) {
+            request.files_to_merge = files.items;
+        } else {
+            request.files_to_open_or_create = files.items;
         }
         return request;
     }
@@ -179,17 +174,18 @@ test "local launch keeps missing file operands and consumes comparisons once" {
     const io = std.testing.io;
     const files = [_][]const u8{ "before.txt", "after.txt", "base.txt", "result.txt" };
     const diff = try PathsToOpen.extractPathsFromCLI(a, io, files[0..2], .{ .diff = true });
-    try std.testing.expectEqualStrings(files[0], diff.diff.?.original);
-    try std.testing.expectEqualStrings(files[1], diff.diff.?.modified);
+    try std.testing.expectEqualStrings(files[0], diff.files_to_diff[0].path);
+    try std.testing.expectEqualStrings(files[1], diff.files_to_diff[1].path);
     const merge = try PathsToOpen.extractPathsFromCLI(a, io, &files, .{ .merge = true });
-    try std.testing.expectEqualStrings(files[0], merge.merge.?.input1);
-    try std.testing.expectEqualStrings(files[1], merge.merge.?.input2);
-    try std.testing.expectEqualStrings(files[2], merge.merge.?.base);
-    try std.testing.expectEqualStrings(files[3], merge.merge.?.result);
+    try std.testing.expectEqualStrings(files[0], merge.files_to_merge[0].path);
+    try std.testing.expectEqualStrings(files[1], merge.files_to_merge[1].path);
+    try std.testing.expectEqualStrings(files[2], merge.files_to_merge[2].path);
+    try std.testing.expectEqualStrings(files[3], merge.files_to_merge[3].path);
     for ([_]PathsToOpen{ diff, merge }) |request| {
         const reload = request.forReload(&.{"restored"});
-        try std.testing.expect(reload.diff == null and reload.merge == null);
-        try std.testing.expectEqual(0, reload.files.len);
+        try std.testing.expect(request.hasFiles());
+        try std.testing.expectEqual(0, request.files_to_open_or_create.len);
+        try std.testing.expect(!reload.hasFiles());
         try std.testing.expectEqualStrings("restored", reload.folders[0]);
         try std.testing.expect(reload.storageIdentity(null) == null);
         try std.testing.expectEqualStrings("explicit", reload.storageIdentity("explicit").?);
@@ -197,8 +193,8 @@ test "local launch keeps missing file operands and consumes comparisons once" {
     }
     const mixed = try PathsToOpen.extractPathsFromCLI(a, io, &.{ ".", "a", "b" }, .{ .diff = true });
     try std.testing.expectEqual(1, mixed.folders.len);
-    try std.testing.expectEqual(2, mixed.files.len);
-    try std.testing.expect(mixed.diff == null);
+    try std.testing.expectEqual(2, mixed.files_to_open_or_create.len);
+    try std.testing.expect(mixed.files_to_diff.len == 0);
     try std.testing.expectError(error.ExpectedFile, PathsToOpen.extractPathsFromCLI(a, io, &.{"."}, .{ .editor = true }));
 }
 
@@ -222,14 +218,14 @@ test "local launch resolves goto before classifying folders and keeps one-based 
     };
     const request = try PathsToOpen.extractPathsFromCLI(a, io, &paths, .{ .goto = true });
     try std.testing.expectEqual(1, request.folders.len);
-    try std.testing.expectEqual(4, request.files.len);
-    for (request.files) |file| try std.testing.expectEqualStrings(file_path, file.path);
-    try std.testing.expectEqual(33, request.files[0].selection.?.start_line_number);
-    try std.testing.expectEqual(34, request.files[0].selection.?.start_column);
-    try std.testing.expectEqual(7, request.files[1].selection.?.start_line_number);
-    try std.testing.expectEqual(1, request.files[1].selection.?.start_column);
-    try std.testing.expectEqual(1, request.files[2].selection.?.start_column);
-    try std.testing.expect(request.files[3].selection == null);
+    try std.testing.expectEqual(4, request.files_to_open_or_create.len);
+    for (request.files_to_open_or_create) |file| try std.testing.expectEqualStrings(file_path, file.path);
+    try std.testing.expectEqual(33, request.files_to_open_or_create[0].selection.?.start_line_number);
+    try std.testing.expectEqual(34, request.files_to_open_or_create[0].selection.?.start_column);
+    try std.testing.expectEqual(7, request.files_to_open_or_create[1].selection.?.start_line_number);
+    try std.testing.expectEqual(1, request.files_to_open_or_create[1].selection.?.start_column);
+    try std.testing.expectEqual(1, request.files_to_open_or_create[2].selection.?.start_column);
+    try std.testing.expect(request.files_to_open_or_create[3].selection == null);
     const alternate = try PathsToOpen.extractPathsFromCLI(a, io, &.{ paths[0], file_path, paths[2], paths[3], paths[4] }, .{ .goto = true });
     try std.testing.expect(!std.mem.eql(u8, request.empty_window_id, alternate.empty_window_id));
 }
