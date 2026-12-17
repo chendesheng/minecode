@@ -1,9 +1,8 @@
 // Port of the portable visibility/selection cases of
 // `src/vs/workbench/test/browser/parts/editor/breadcrumbsControl.test.ts`.
 //
-// Browser-only cases (context-view pickers, DOM focus, editor-type dropdown,
-// untitled inputs) are replaced by the terminal host callbacks and the quick
-// pick; this file covers item construction and the control's visibility.
+// The mounted cases use the workbench document to cover focus, symbol
+// filtering across groups and the lifetime of the breadcrumb control.
 
 const std = @import("std");
 const WorkspaceContextService = @import("../../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
@@ -153,7 +152,6 @@ test "BreadcrumbsControl: focus, selection and escape return focus to the editor
 
 test "BreadcrumbsControl: editor-type dropdown appears for markdown files and handles hover/click" {
     const allocator = std.testing.allocator;
-    const ui = @import("ui");
     const configuration = @import("../../../../../platform/configuration/common/configuration.zig");
     const DEFAULT_EDITOR_ASSOCIATION = @import("../../../../common/editor.zig").DEFAULT_EDITOR_ASSOCIATION;
     const resolver_common = @import("../../../../services/editor/common/editorResolverService.zig");
@@ -297,4 +295,441 @@ test "BreadcrumbsControl: editor-type dropdown appears for markdown files and ha
     state.resource = "/repo/notes.txt";
     try control.setSettings(hidden_settings);
     try std.testing.expect(control.editor_type_label == null);
+}
+
+const ITextModel = @import("../../../../../editor/common/model.zig").ITextModel;
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
+const ui = @import("ui");
+const outline_mod = @import("../../../../services/outline/browser/outline.zig");
+const Range = @import("../../../../../editor/common/core/range.zig").Range;
+const languages = @import("../../../../../editor/common/languages.zig");
+const CancellationToken = @import("../../../../../base/common/cancellation.zig").CancellationToken;
+const Position = @import("../../../../../editor/common/core/position.zig").Position;
+const seedFile = window_fixture.seedFile;
+const window_fixture = @import("../../workbenchTestServices.zig");
+
+/// Exercise the installed commands and real group lifecycle through the desktop test window.
+pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
+    const TestWindow = window_fixture.TestWindow(Desktop.TerminalWorkbench, createView);
+    const renderFrame = Desktop.renderFrame;
+    const cursorCell = Desktop.cursorCell;
+    const eventuallyContributions = TestWindow.eventuallyContributions;
+    const dispatchDomPointer = TestWindow.dispatchDomPointer;
+    return struct {
+        test "Workbench: breadcrumb row shows the workspace-relative path" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            const path = try seedFile(allocator, io, &tmp, "crumbs/src/http-proxy.js", "function parseAuthority() {}");
+            defer allocator.free(path);
+            const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/crumbs", .{tmp.sub_path});
+            defer allocator.free(root);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{}, 60, 10);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            try workbench.setWorkspaceFolders(&.{root});
+            try workbench.openPath(path);
+            try workbench.activeTab().?.ensureControllers();
+
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(workbench, &out.writer);
+
+            const pane = workbench.activePane().?;
+            try std.testing.expectEqual(@as(usize, 2), pane.chromeHeight());
+            const row = try workbench.ui_window.grid().rowText(allocator, 1);
+            defer allocator.free(row);
+            try std.testing.expect(std.mem.indexOf(u8, row, "src") != null);
+            try std.testing.expect(std.mem.indexOf(u8, row, "http-proxy.js") != null);
+            try std.testing.expect(std.mem.indexOf(u8, row, ">") != null);
+            try std.testing.expectEqual(@as(usize, 2), cursorCell(workbench).?.row);
+
+            // The first breadcrumb item opens the folder picker.
+            const control = workbench.breadcrumbs.activeControl().?;
+            try std.testing.expect(control.widget.itemCount() >= 2);
+
+            var host = try @import("../../../../electron-browser/terminalHost.zig").TerminalHostLoop.init(workbench, &out.writer, null, null);
+            try host.attachReadiness();
+            defer host.deinit();
+            host.scheduleFrames();
+            try control.model.?.refresh();
+            try std.testing.expect(host.frame_requested);
+            try host.render();
+
+            // The tab header and the breadcrumb file segment use the Explorer's icon.
+            const expected_icon = workbench.theme_controller.theme_service.?.getFileIconTheme().forFile("http-proxy.js", "javascript").?;
+            const tab_row = pane.rect.y.snap();
+            const tab_icon_cell = pane.hits.items[0].start + 1;
+            try std.testing.expectEqual(
+                @as(u32, expected_icon.glyph),
+                workbench.ui_window.grid().cluster[workbench.ui_window.grid().index(tab_icon_cell, tab_row)],
+            );
+            try std.testing.expectEqual(
+                ui.cell.packColor(expected_icon.color),
+                workbench.ui_window.grid().fg[workbench.ui_window.grid().index(tab_icon_cell, tab_row)],
+            );
+            const file_item = control.widget.items.items[control.widget.itemCount() - 1];
+            const breadcrumb_icon = switch (file_item.icon) {
+                .glyph => |glyph| glyph,
+                else => return error.TestUnexpectedResult,
+            };
+            try std.testing.expectEqual(expected_icon.glyph, breadcrumb_icon.codepoint);
+            try std.testing.expectEqual(expected_icon.color, breadcrumb_icon.color);
+
+            const start = control.widget.hitStart(0).?;
+            // A model change can publish items before the next frame is drawn.
+            try control.rebuildItems();
+            var click = ui.MouseEvent{ .kind = .down, .x = start, .y = 1, .button = .left };
+            try std.testing.expect(dispatchDomPointer(workbench, &click));
+            try std.testing.expect(!workbench.quick_access.inputService().isVisible());
+            try std.testing.expect(workbench.breadcrumbs.pickerVisible());
+            try std.testing.expect(workbench.breadcrumbs.picker.?.file != null);
+            const picker = workbench.breadcrumbs.picker.?.file.?;
+            try std.testing.expect(picker.selectedPath() != null);
+            const rounded = ui.cell_border.parseReply("\x1bP1+bcell-border;ok;1;pen,rect,round,outside,radius\x1b\\").?;
+            for ([_]?ui.cell_border.Capabilities{ null, rounded }) |caps| {
+                workbench.setCellBorderCapabilities(caps);
+                try renderFrame(workbench, &out.writer);
+                const left = picker.rect.x.snap();
+                const right = picker.rect.right().snap() - 1;
+                const top = picker.rect.y.snap();
+                const bottom = picker.rect.bottom().snap() - 1;
+                const cells = workbench.ui_window.grid();
+                const top_edge = cells.cluster[cells.index(left + 1, top)..cells.index(right, top)];
+                try std.testing.expect(std.mem.indexOfScalar(u32, top_edge, '▲') == null);
+                if (caps != null) {
+                    const joint = ui.cell_border.Joint;
+                    try std.testing.expectEqual(joint.top_left, cells.borderSetAt(left, top).joints);
+                    try std.testing.expectEqual(joint.top_right, cells.borderSetAt(right, top).joints);
+                    try std.testing.expectEqual(joint.bottom_left, cells.borderSetAt(left, bottom).joints);
+                    try std.testing.expectEqual(joint.bottom_right, cells.borderSetAt(right, bottom).joints);
+                } else {
+                    try std.testing.expectEqual(@as(u32, '╭'), cells.cluster[cells.index(left, top)]);
+                    try std.testing.expectEqual(@as(u32, '╮'), cells.cluster[cells.index(right, top)]);
+                    try std.testing.expectEqual(@as(u32, '╰'), cells.cluster[cells.index(left, bottom)]);
+                    try std.testing.expectEqual(@as(u32, '╯'), cells.cluster[cells.index(right, bottom)]);
+                }
+            }
+            var escape = ui.KeyEvent{ .key = .escape };
+            try std.testing.expectEqual(picker.rootNode(), workbench.ui_window.document().focusedElement());
+            workbench.ui_window.document().dispatchEvent(&escape);
+            try std.testing.expect(escape.default_prevented);
+            try std.testing.expect(!workbench.breadcrumbs.pickerVisible());
+            try std.testing.expect(!picker.rootNode().?.contains(workbench.ui_window.document().focusedElement()));
+            // Reopening creates a fresh data tree before reclaiming the old nodes.
+            try std.testing.expect(dispatchDomPointer(workbench, &click));
+            try std.testing.expect(workbench.breadcrumbs.pickerVisible());
+            try std.testing.expect(workbench.breadcrumbs.picker.?.file.?.selectedPath() != null);
+            var outside = ui.MouseEvent{ .kind = .down, .button = .left, .x = 0, .y = 0 };
+            try std.testing.expect(try TestWindow.dispatchOverlayPointer(workbench, &outside));
+            try std.testing.expect(outside.default_prevented);
+            try std.testing.expect(!workbench.breadcrumbs.pickerVisible());
+            try std.testing.expect(dispatchDomPointer(workbench, &click));
+            try std.testing.expect(workbench.breadcrumbs.pickerVisible());
+            const other = try workbench.ui_window.document().createElement(.div);
+            _ = try workbench.layout.main_container.?.appendChild(other);
+            other.setFocusable(true);
+            try std.testing.expect(other.focus());
+            try std.testing.expect(workbench.ui_window.document().focusedElement() == other);
+            try std.testing.expect(!workbench.breadcrumbs.pickerVisible());
+            try std.testing.expect(dispatchDomPointer(workbench, &click));
+            try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &escape, null));
+            try std.testing.expect(!workbench.breadcrumbs.pickerVisible());
+            try workbench.commands.execute("breadcrumbs.focus");
+            try std.testing.expectEqual(.breadcrumbs, workbench.focus);
+            try std.testing.expectEqual(control.widget.itemCount() - 1, control.widget.getFocused().?);
+            try std.testing.expect(!workbench.breadcrumbs.pickerVisible());
+            const doc = workbench.ui_window.document();
+            try std.testing.expectEqual(control.dom_row, doc.focusedElement());
+            const resolver = try workbench.ensureGlobalService();
+            var left = ui.KeyEvent{ .key = .left };
+            doc.blur();
+            try std.testing.expect(resolver.softDispatch(left).commandId == null);
+            try workbench.commands.execute("breadcrumbs.focus");
+            try std.testing.expectEqualStrings("breadcrumbs.focusPrevious", resolver.softDispatch(left).commandId.?);
+            doc.dispatchEvent(&left);
+            try std.testing.expect(left.default_prevented);
+            try std.testing.expectEqual(control.widget.itemCount() - 2, control.widget.getFocused().?);
+            var right = ui.KeyEvent{ .key = .right };
+            doc.dispatchEvent(&right);
+            try std.testing.expectEqual(control.widget.itemCount() - 1, control.widget.getFocused().?);
+            var exit_bar = ui.KeyEvent{ .key = .escape };
+            doc.dispatchEvent(&exit_bar);
+            try std.testing.expectEqual(.editor, workbench.focus);
+            try std.testing.expect(resolver.softDispatch(.{ .key = .left }).commandId == null);
+            try workbench.commands.execute("breadcrumbs.focus");
+            var enter = ui.KeyEvent{ .key = .enter };
+            doc.dispatchEvent(&enter);
+            try std.testing.expect(enter.default_prevented);
+            try std.testing.expect(workbench.breadcrumbs.pickerVisible());
+            workbench.breadcrumbs.closePicker();
+            try workbench.commands.execute("breadcrumbs.focusAndSelect");
+            try std.testing.expect(workbench.breadcrumbs.pickerVisible());
+            try std.testing.expect(workbench.breadcrumbs.picker.?.file.?.selectedPath() != null);
+            workbench.ui_window.document().dispatchEvent(&escape);
+        }
+
+        test "Workbench: breadcrumb picker highlights tree find matches" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "src/alpha.ts", "alpha");
+            defer allocator.free(path);
+            const alphabet = try seedFile(allocator, io, &tmp, "src/alphabet.ts", "alphabet");
+            defer allocator.free(alphabet);
+            const beta = try seedFile(allocator, io, &tmp, "src/beta.ts", "beta");
+            defer allocator.free(beta);
+
+            const window = try TestWindow.init(allocator, io, &.{path}, 90, 20);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.commands.execute("breadcrumbs.focusAndSelect");
+            try std.testing.expect(wb.breadcrumbs.pickerVisible());
+            const picker = wb.breadcrumbs.picker.?.file.?;
+            const view = picker.tree.tree.view;
+            try view.setFindPattern("alpha");
+            try std.testing.expectEqual(@as(usize, 2), view.find_match_count);
+            try std.testing.expectEqual(@as(usize, 2), view.widget.view.find_matches.len);
+            try std.testing.expect(view.widget.view.find_current != null);
+            try std.testing.expect(wb.breadcrumbs.picker.?.render_request != null);
+
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(wb, &out.writer);
+            const layer = picker.dom.node orelse return error.TestUnexpectedResult;
+            try std.testing.expect(wb.breadcrumbs.picker.?.render_request == null);
+            try std.testing.expect(wb.breadcrumbs.pickerVisible());
+            try std.testing.expect(wb.ui_window.document().focusedElement() == layer);
+
+            const RowLookup = struct {
+                fn find(node: *ui.Node, index: usize) ?*ui.Node {
+                    if (node.getAttribute("data-index")) |value| {
+                        if (std.fmt.parseInt(usize, value, 10) catch null) |parsed| {
+                            if (parsed == index) return node;
+                        }
+                    }
+                    var child = node.firstChild();
+                    while (child) |current| : (child = current.nextSibling()) {
+                        if (find(current, index)) |found| return found;
+                    }
+                    return null;
+                }
+            };
+
+            const current_index = view.widget.view.find_current.?;
+            const other_index = for (view.widget.view.find_matches) |index| {
+                if (index != current_index) break index;
+            } else return error.TestUnexpectedResult;
+            var regular_index: usize = 0;
+            while (regular_index < picker.count()) : (regular_index += 1) {
+                if (std.mem.indexOfScalar(usize, view.widget.view.find_matches, regular_index) == null) break;
+            }
+            try std.testing.expect(regular_index < picker.count());
+            const current_row = RowLookup.find(layer, current_index) orelse return error.TestUnexpectedResult;
+            const other_row = RowLookup.find(layer, other_index) orelse return error.TestUnexpectedResult;
+            const regular_row = RowLookup.find(layer, regular_index) orelse return error.TestUnexpectedResult;
+            const regular_bg = regular_row.style().background orelse return error.TestUnexpectedResult;
+            try std.testing.expect(current_row.style().background != null);
+            try std.testing.expect(!current_row.style().background.?.eql(regular_bg));
+            try std.testing.expect(other_row.style().background != null);
+            try std.testing.expect(!other_row.style().background.?.eql(regular_bg));
+        }
+
+        test "Workbench: breadcrumb symbols come from a registered outline provider" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            const path = try seedFile(allocator, io, &tmp, "symbols/file.ts", "class A {}");
+            defer allocator.free(path);
+
+            const Fake = struct {
+                var labels = [_][]const u8{ "parseAuthority", "port" };
+                var elements: [2]outline_mod.OutlineElement = undefined;
+                var outline: outline_mod.IOutline = undefined;
+
+                fn matches(_: *anyopaque, _: OutlineEditor) bool {
+                    return true;
+                }
+                fn create(_: *anyopaque, _: OutlineEditor, _: outline_mod.OutlineTarget) !?*outline_mod.IOutline {
+                    return &outline;
+                }
+                fn getElements(_: *anyopaque) []const outline_mod.OutlineElement {
+                    return &elements;
+                }
+                fn reveal(_: *anyopaque, _: *anyopaque, _: outline_mod.RevealOptions) !void {}
+                fn dispose(_: *anyopaque) void {}
+            };
+            var context: u8 = 0;
+            Fake.elements[0] = .{ .element = @ptrCast(@constCast(&Fake.labels[0])), .label = Fake.labels[0] };
+            Fake.elements[1] = .{ .element = @ptrCast(@constCast(&Fake.labels[1])), .label = Fake.labels[1] };
+            Fake.outline = .{
+                .context = @ptrCast(&context),
+                .uri = path,
+                .outline_kind = "test",
+                .config = .{ .breadcrumbs_data_source = .{
+                    .context = @ptrCast(&context),
+                    .get_breadcrumb_elements = Fake.getElements,
+                } },
+                .on_did_change = null,
+                .revealFn = Fake.reveal,
+                .disposeFn = Fake.dispose,
+            };
+
+            // The initial reveal must keep the symbol chain visible even when the
+            // absolute file path overflows the breadcrumb row.
+            const workbench_window = try TestWindow.init(allocator, io, &.{}, 60, 10);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            const outlines = try workbench.instantiation.invokeFunction(outline_mod.getOutlineService, .{});
+            const registration = try outlines.registerOutlineCreator(.{
+                .context = @ptrCast(&context),
+                .matches = Fake.matches,
+                .create_outline = Fake.create,
+            });
+            defer registration.dispose();
+            try workbench.openPath(path);
+            try workbench.activeTab().?.ensureControllers();
+
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(workbench, &out.writer);
+
+            const row = try workbench.ui_window.grid().rowText(allocator, 1);
+            defer allocator.free(row);
+            try std.testing.expect(std.mem.indexOf(u8, row, "parseAuthority") != null);
+            try std.testing.expect(std.mem.indexOf(u8, row, "port") != null);
+        }
+
+        test "Workbench: disabling breadcrumbs removes the row and shifts content" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            var settings_file = try tmp.dir.createFile(io, "settings.json", .{});
+            try settings_file.writeStreamingAll(io, "{\"breadcrumbs.enabled\":false}");
+            settings_file.close(io);
+            var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const dir_len = try tmp.dir.realPath(io, &buffer);
+            const settings_path = try std.fs.path.join(allocator, &.{ buffer[0..dir_len], "settings.json" });
+            defer allocator.free(settings_path);
+
+            const path = try seedFile(allocator, io, &tmp, "no_crumbs.txt", "alpha");
+            defer allocator.free(path);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 40, 9);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            try workbench.setUserSettingsPaths(&.{settings_path});
+            try workbench.activeTab().?.ensureControllers();
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(workbench, &out.writer);
+
+            const pane = workbench.activePane().?;
+            try std.testing.expectEqual(@as(usize, 1), pane.chromeHeight());
+            try std.testing.expectEqual(@as(usize, 1), cursorCell(workbench).?.row);
+        }
+
+        test "Workbench: inactive breadcrumbs reuse a persistent control" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            const path_a = try seedFile(allocator, io, &tmp, "crumb_a.txt", "alpha");
+            defer allocator.free(path_a);
+            const path_b = try seedFile(allocator, io, &tmp, "crumb_b.txt", "beta");
+            defer allocator.free(path_b);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{ path_a, path_b }, 60, 10);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            // The group factory and model update before any terminal frame is drawn.
+            const original = workbench.breadcrumbs.activeControl().?;
+            try workbench.group_actions.activateIndex(0);
+            try std.testing.expectEqual(original, workbench.breadcrumbs.activeControl().?);
+            // A relative launch argument still has an absolute file resource.
+            const absolute = try tmp.dir.realPathFileAlloc(io, "crumb_a.txt", allocator);
+            defer allocator.free(absolute);
+            try std.testing.expectEqualStrings(absolute, original.model.?.resource);
+            try std.testing.expect(!original.model.?.isRelative());
+            try workbench.group_actions.activateIndex(1);
+            try workbench.commands.execute("workbench.action.splitEditorRight");
+            try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
+
+            try std.testing.expectEqual(@as(usize, 2), workbench.breadcrumbs.factories.count());
+            const inactive = workbench.part.group_views.items[0];
+            const first = workbench.breadcrumbs.getControl(inactive).?;
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(workbench, &out.writer);
+
+            try renderFrame(workbench, &out.writer);
+            try std.testing.expectEqual(@as(usize, 2), workbench.breadcrumbs.factories.count());
+            try std.testing.expectEqual(first, workbench.breadcrumbs.getControl(inactive).?);
+        }
+
+        test "Workbench: breadcrumb symbol filtering survives editor group focus changes" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            const path = try seedFile(allocator, io, &tmp, "focus.ts", "one\ntwo");
+            defer allocator.free(path);
+            const settings = try seedFile(allocator, io, &tmp, "settings.json",
+                \\{"breadcrumbs.filePath":"off","breadcrumbs.showFunctions":false}
+            );
+            defer allocator.free(settings);
+
+            const Symbols = struct {
+                fn provide(_: *anyopaque, arena: Allocator, _: ITextModel, _: CancellationToken) ![]languages.DocumentSymbol {
+                    return arena.dupe(languages.DocumentSymbol, &.{
+                        .{ .name = "VisibleClass", .kind = 5, .range = Range.init(1, 1, 1, 4), .selection_range = Range.init(1, 1, 1, 4) },
+                        .{ .name = "HiddenFunction", .kind = 12, .range = Range.init(2, 1, 2, 4), .selection_range = Range.init(2, 1, 2, 4) },
+                    });
+                }
+            };
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 100, 12);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            try eventuallyContributions(workbench);
+            try workbench.setUserSettingsPaths(&.{settings});
+            try workbench.language_extensions.enable();
+            const registration = try workbench.language_extensions.features.?.document_symbol_provider.register(.{ .language = "*" }, .{
+                .context = workbench,
+                .provide_document_symbols = Symbols.provide,
+            });
+            defer registration.dispose();
+
+            const first = workbench.activePane().?;
+            try workbench.commands.execute("workbench.action.splitEditorRight");
+            const second = workbench.activePane().?;
+            try std.testing.expect(first != second);
+            try second.activeTab().?.editor.setCursorPosition(Position.init(2, 1));
+            workbench.service.activateGroup(first.group);
+            try workbench.commands.execute("workbench.action.focusActiveEditorGroup");
+
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            for ([_]@TypeOf(first){ second, first }) |pane| {
+                try workbench.commands.execute("workbench.action.navigateEditorGroups");
+                try std.testing.expectEqual(pane, workbench.activePane().?);
+                try renderFrame(workbench, &out.writer);
+                const row = try workbench.ui_window.grid().rowText(allocator, 1);
+                defer allocator.free(row);
+                try std.testing.expect(std.mem.indexOf(u8, row, "VisibleClass") != null);
+                try std.testing.expect(std.mem.indexOf(u8, row, "HiddenFunction") == null);
+            }
+        }
+    };
 }
