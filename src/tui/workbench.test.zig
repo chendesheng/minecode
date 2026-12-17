@@ -6693,9 +6693,9 @@ test "Workbench: Settings wraps linked descriptions, reveals the target and comm
     // The host routes the popup above the pane, while the control itself
     // still belongs to the pane.
     var move = ui.MouseEvent{ .kind = .move, .x = 5, .y = 2 + ctrl };
-    try std.testing.expect(!try dispatchOverlayPointer(wb, &move));
+    try std.testing.expect(!try TestWindow.dispatchOverlayPointer(wb, &move));
     move = .{ .kind = .move, .x = x, .y = y };
-    try std.testing.expect(try dispatchOverlayPointer(wb, &move));
+    try std.testing.expect(try TestWindow.dispatchOverlayPointer(wb, &move));
     try std.testing.expectEqual(ui.Pointer.pointer, wb.ui_window.pointer);
     try paintSettingsPane(wb, pane, 46, 36);
     try std.testing.expectEqual(@as(?usize, 2), select.active);
@@ -6722,7 +6722,7 @@ test "Workbench: Settings wraps linked descriptions, reveals the target and comm
     const choice = try allocator.dupe(u8, reopened.items.items[2].value.?);
     defer allocator.free(choice);
     var click = ui.MouseEvent{ .kind = .down, .button = .left, .x = option.x.snap() + 1, .y = option.y.snap() };
-    try std.testing.expect(try dispatchOverlayPointer(wb, &click));
+    try std.testing.expect(try TestWindow.dispatchOverlayPointer(wb, &click));
     try std.testing.expect(!reopened.isOpen());
     try std.testing.expectEqualStrings(choice, wb.configuration_api.getString("editor.renderWhitespace").?);
 }
@@ -9102,7 +9102,7 @@ test "Workbench: breadcrumb row shows the workspace-relative path" {
     try std.testing.expect(workbench.breadcrumbs.pickerVisible());
     try std.testing.expect(workbench.breadcrumbs.picker.?.file.?.selectedPath() != null);
     var outside = ui.MouseEvent{ .kind = .down, .button = .left, .x = 0, .y = 0 };
-    try std.testing.expect(try dispatchOverlayPointer(workbench, &outside));
+    try std.testing.expect(try TestWindow.dispatchOverlayPointer(workbench, &outside));
     try std.testing.expect(outside.default_prevented);
     try std.testing.expect(!workbench.breadcrumbs.pickerVisible());
     try std.testing.expect(dispatchDomPointer(workbench, &click));
@@ -15945,13 +15945,6 @@ fn dispatchWindowPointer(workbench: *Workbench, sample: ui.MouseEvent) !void {
     _ = try workbench.ui_window.dispatchMouseAt(&event);
 }
 
-fn dispatchOverlayPointer(workbench: *Workbench, event: *ui.MouseEvent) !bool {
-    const target = try workbench.ui_window.elementFromPoint(event.x, event.y) orelse return false;
-    if (!workbench.layout.isOverlayTarget(target)) return false;
-    _ = try workbench.ui_window.dispatchMouseAt(event);
-    return true;
-}
-
 // Keep the caller's sample intact for tests that reuse coordinates.
 fn dispatchDomPointer(workbench: *Workbench, sample: *const ui.MouseEvent) bool {
     var event = sample.*;
@@ -16560,104 +16553,6 @@ test "line actions resolve the active code editor when focus leaves it and honor
     try std.testing.expectEqualStrings("one\none\n", read_only_value.items);
     try workbench.commands.execute("expandLineSelection");
     try std.testing.expect(!tab.editor.modelSelection().isEmpty());
-}
-
-test "Workbench: notification center and toast input use the mounted list" {
-    const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 80, 24);
-    defer window.deinit();
-    const wb = window.workbench;
-    const controller = wb.core.notification_controller.?;
-    const doc = wb.ui_window.document();
-    try controller.toasts.start();
-    const handle = try wb.notification_service.model.addNotification(.{ .severity = .Info, .message = .{ .text = "Temporary notice" } });
-    defer handle.release();
-    _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io) + 1);
-    var output: std.Io.Writer.Allocating = .init(std.testing.allocator);
-    defer output.deinit();
-    try wb.ui_window.render(&output.writer, .{});
-    try std.testing.expect(controller.list.hits.items.len > 0);
-    try std.testing.expect(controller.before_paint == null);
-    const retained = controller.list.dom_root.?.firstChild().?.retain();
-    defer retained.release();
-    try wb.ui_window.render(&output.writer, .{});
-    try std.testing.expect(retained == controller.list.dom_root.?.firstChild());
-    const row = controller.list.hits.items[0];
-    try std.testing.expect(row.item != null);
-    try std.testing.expect(doc.focusedElement() != controller.list.dom_root);
-    var move = ui.MouseEvent{ .kind = .move, .x = row.rect.x.snap(), .y = row.rect.y.snap() };
-    try std.testing.expect(try dispatchOverlayPointer(wb, &move));
-    try std.testing.expect(controller.toasts.hovered == row.item);
-    var leave = ui.MouseEvent{ .kind = .move, .x = 0, .y = 0 };
-    _ = try wb.ui_window.dispatchMouseAt(&leave);
-    try std.testing.expect(controller.toasts.hovered == null);
-    const expanded = row.item.?.expanded;
-    var click = ui.MouseEvent{ .kind = .click, .button = .left, .detail = 2, .x = move.x, .y = move.y };
-    try std.testing.expect(try dispatchOverlayPointer(wb, &click));
-    try std.testing.expect(row.item.?.expanded != expanded);
-    try wb.commands.execute("notifications.focusToasts");
-    try std.testing.expect(doc.focusedElement() == controller.list.dom_root);
-    var escape: ui.KeyEvent = .{ .key = .escape };
-    try std.testing.expect(ui.event.dispatchEventInFocusScope(wb.ui_window.document(), &escape, null));
-    try std.testing.expect(!controller.toasts.is_visible);
-    try std.testing.expect(doc.focusedElement() != controller.list.dom_root);
-}
-
-test "Workbench: notification center takes focus before painting and releases it on blur" {
-    const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 80, 24);
-    defer window.deinit();
-    const wb = window.workbench;
-    const controller = wb.core.notification_controller.?;
-    const doc = wb.ui_window.document();
-    try wb.commands.execute("notifications.showList");
-    try std.testing.expect(controller.list.dom_root != null);
-    try std.testing.expect(doc.focusedElement() == controller.list.dom_root);
-    var escape: ui.KeyEvent = .{ .key = .escape };
-    try std.testing.expect(ui.event.dispatchEventInFocusScope(wb.ui_window.document(), &escape, null));
-    try std.testing.expect(!controller.center.is_visible);
-    try std.testing.expect(doc.focusedElement() != controller.list.dom_root);
-
-    try wb.commands.execute("notifications.showList");
-    const other = try doc.createElement(.div);
-    _ = try wb.layout.main_container.?.appendChild(other);
-    other.setFocusable(true);
-    try std.testing.expect(other.focus());
-    try std.testing.expect(!controller.center_focus);
-    try wb.commands.execute("notifications.hideList");
-    try std.testing.expect(doc.focusedElement() == other);
-}
-
-test "Workbench: notification center commands render an actionable notification and close it" {
-    const allocator = std.testing.allocator;
-    const window = try TestWindow.init(allocator, std.testing.io, &.{}, 80, 24);
-    defer window.deinit();
-    const wb = window.workbench;
-    const controller = wb.core.notification_controller.?;
-    var count: usize = 0;
-    const handle = wb.notification_api.prompt(.Info, .{ .text = "Complete the operation" }, &.{.{ .label = "Complete", .context = &count, .run_fn = struct {
-        fn run(ctx: *anyopaque) void {
-            const calls: *usize = @ptrCast(@alignCast(ctx));
-            calls.* += 1;
-        }
-    }.run }}, null);
-    defer handle.release();
-    try wb.commands.execute("notifications.showList");
-    try std.testing.expect(controller.center.is_visible);
-    try std.testing.expectEqual(true, handle.visible().?);
-    var output: std.Io.Writer.Allocating = .init(std.testing.allocator);
-    defer output.deinit();
-    try wb.ui_window.render(&output.writer, .{});
-    var hit: ?@import("../vs/workbench/browser/parts/notifications/notificationsList.zig").NotificationsList.Hit = null;
-    for (controller.list.hits.items) |candidate| if (candidate.action == .primary) {
-        hit = candidate;
-        break;
-    };
-    const action = hit orelse return error.MissingNotificationAction;
-    var press = ui.MouseEvent{ .kind = .down, .button = .left, .x = action.rect.x.snap(), .y = action.rect.y.snap() };
-    try std.testing.expect(try dispatchOverlayPointer(wb, &press));
-    try std.testing.expect(press.default_prevented);
-    try std.testing.expectEqual(@as(usize, 1), count);
-    try std.testing.expectEqual(@as(usize, 0), wb.notification_service.model.notifications.items.len);
-    try std.testing.expect(!controller.center.is_visible);
 }
 
 test "built-in extension active editor event follows mounted controls without an input pump" {
@@ -19254,18 +19149,18 @@ test "Diff editor commands: registered accessibility help presents read-only nav
     try renderFrame(wb, &frame.writer);
     const bounds = service.current.?.bounds;
     var body = ui.MouseEvent{ .kind = .down, .button = .left, .x = bounds.x.snap() + 2, .y = bounds.y.snap() + 1 };
-    try std.testing.expect(try dispatchOverlayPointer(wb, &body));
+    try std.testing.expect(try TestWindow.dispatchOverlayPointer(wb, &body));
     try std.testing.expect(service.visible());
     try std.testing.expectEqual(3, service.current.?.editor.modelSelection().startColumn);
     var up = ui.MouseEvent{ .kind = .up, .button = .left, .x = body.x, .y = body.y };
-    try std.testing.expect(try dispatchOverlayPointer(wb, &up));
+    try std.testing.expect(try TestWindow.dispatchOverlayPointer(wb, &up));
     var close = ui.MouseEvent{ .kind = .down, .button = .left, .x = bounds.right().snap() - 1, .y = bounds.y.snap() };
-    try std.testing.expect(try dispatchOverlayPointer(wb, &close));
+    try std.testing.expect(try TestWindow.dispatchOverlayPointer(wb, &close));
     try std.testing.expect(!service.visible());
     try wb.commands.execute("editor.action.accessibilityHelp");
     try renderFrame(wb, &frame.writer);
     var outside = ui.MouseEvent{ .kind = .down, .button = .left, .x = 0, .y = 0 };
-    try std.testing.expect(try dispatchOverlayPointer(wb, &outside));
+    try std.testing.expect(try TestWindow.dispatchOverlayPointer(wb, &outside));
     try std.testing.expect(!service.visible());
     try std.testing.expectEqual(.modified, widget.focused);
     try wb.commands.execute("editor.action.accessibilityHelp");

@@ -22,6 +22,7 @@ comptime {
     _ = @import("./extensions/git/src/test/util.test.zig");
     _ = @import("./tui/benchmark.zig");
     _ = @import("./vs/workbench/services/views/test/browser/viewsService.test.zig").Tests(@import("./vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createHandle);
+    _ = @import("./vs/workbench/test/browser/notificationsList.test.zig").Tests(@import("./vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle);
     _ = @import("./tui/workbench.test.zig");
     _ = @import("./vs/workbench/contrib/markers/browser/markersView.zig");
     _ = @import("./vs/workbench/contrib/markers/browser/markersFilterOptions.zig");

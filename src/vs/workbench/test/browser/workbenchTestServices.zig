@@ -25,6 +25,13 @@ pub fn TestWindow(comptime Window: type, comptime factory: @import("../../browse
             return .{ .ui_window = ui_window, .workbench = workbench };
         }
 
+        pub fn dispatchOverlayPointer(workbench: *Window, event: *ui.MouseEvent) !bool {
+            const target = try workbench.ui_window.elementFromPoint(event.x, event.y) orelse return false;
+            if (!workbench.layout.isOverlayTarget(target)) return false;
+            _ = try workbench.ui_window.dispatchMouseAt(event);
+            return true;
+        }
+
         pub fn waitForContributions(wb: *Window) !void {
             const deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
             while (wb.contributions.idle_phase != null) {
