@@ -175,7 +175,7 @@ pub const TerminalWorkbench = struct {
     list_api: @import("../../platform/list/browser/listService.zig").IListService,
     list_search_api: list_service.IListSearchService,
     list_search_controller: list_search_mod.Controller,
-    host_service: @import("../services/host/browser/browserHostService.zig").BrowserHostService,
+    host_service: @import("../services/host/electron-browser/nativeHostService.zig").WorkbenchHostService,
     host_api: @import("../services/host/browser/host.zig").IHostService,
     code_editors: CodeEditorService,
     word_highlight_session: @import("../../editor/contrib/wordHighlighter/browser/wordHighlighter.zig").WordHighlighterSession,
@@ -574,6 +574,8 @@ pub const TerminalWorkbench = struct {
         self.search_window.view = null;
         self.search_window.service = null;
         self.settings_editor_factory = null;
+        self.lifecycle = .init(allocator);
+        errdefer self.lifecycle.deinit();
         try self.initShellModels(options);
         errdefer self.core.dispose();
         errdefer self.deinitShellModels();
@@ -647,8 +649,6 @@ pub const TerminalWorkbench = struct {
         try self.configuration_context.registerListeners();
         self.language_extensions = .{};
         self.contributions = contributions_mod.WorkbenchContributions.init(allocator);
-        self.lifecycle = .init(allocator);
-        errdefer self.lifecycle.deinit();
         errdefer self.contributions.deinit();
         try @import("../workbench.common.main.zig").registerExtensionPoints(&self.extension_points);
         self.contributions.attachWindow(&self.window_events);
@@ -1247,7 +1247,6 @@ pub const TerminalWorkbench = struct {
         try self.accessible_view.bindServices(self.configuration_api, self.editor_api, self.clipboard_api);
         _ = try self.services.set(@import("../../platform/accessibility/browser/accessibleView.zig").accessible_view_service_id, &self.accessible_view_api);
         self.host_api = self.host_service.interface();
-        self.host_api.request_reload = .{ .context = self, .run = requestReload };
         if (self.working_copy_backups) |backups| {
             const tracker = try @import("../services/workingCopy/common/workingCopyBackupTracker.zig").BackupTracker.init(self.allocator, &self.working_copy_service, backups, &self.window_events, &self.files_configuration);
             try self.shutdown_tracker.?.attachBackups(tracker, self.notification_api);
@@ -1345,10 +1344,10 @@ pub const TerminalWorkbench = struct {
         try self.terminal_controller.attachList();
         errdefer self.list_search_controller.deinit();
         try self.list_search_controller.registerListeners();
-        self.host_service = .init(self.allocator, .{ .context = self, .run = requestQuit });
-        errdefer self.host_service.deinit();
         self.dialog_service = .init(self.allocator);
         errdefer self.dialog_service.deinit();
+        self.host_service = .init(self.allocator, &self.lifecycle, self.dialog_service.interface());
+        errdefer self.host_service.deinit();
         self.dialog_handler = try @import("../browser/parts/dialogs/dialog.web.contribution.zig").DialogHandlerContribution.create(self.allocator, &self.dialog_service.model);
         errdefer self.dialog_handler.destroy();
         try self.dialog_handler.attachWindow(self.ui_window, &self.ui_window.pointer);
@@ -2326,21 +2325,6 @@ pub const TerminalWorkbench = struct {
 
     pub fn toggleExpandGroup(self: *TerminalWorkbench, pane: *GroupPane) void {
         self.part.toggleExpandGroup(pane);
-    }
-
-    /// Port of the window close request: start the lifecycle shutdown. The
-    /// host leaves only after `onDidShutdown`; a before-shutdown veto (for
-    /// example the working-copy save confirmation) leaves the window open.
-    fn requestReload(context: *anyopaque) !void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        if (self.isDialogOpen()) return;
-        self.lifecycle.shutdown(.reload);
-    }
-
-    fn requestQuit(context: *anyopaque) !void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        if (self.isDialogOpen()) return;
-        self.lifecycle.shutdown(.quit);
     }
 
     pub fn activeSidebarViewContainer(self: *const TerminalWorkbench) ?*view_pane_container_mod.ViewPaneContainer {
