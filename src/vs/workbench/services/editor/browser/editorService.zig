@@ -779,7 +779,6 @@ pub const EditorOpening = struct {
         configure_editor: *const fn (*anyopaque, *Editor) void,
         configure_tab: *const fn (*anyopaque, *Tab) void,
         configure_diff_widget: ?*const fn (*anyopaque, *editor_pane.DiffWidget) anyerror!void = null,
-        discard_tab: *const fn (*anyopaque, *Tab) void,
         focus_editor: *const fn (*anyopaque) void,
         request_frame: *const fn (*anyopaque) void,
     },
@@ -2066,7 +2065,8 @@ pub const EditorOpening = struct {
                 const active = view.activeTab() == tab;
                 _ = view.removeTab(tab);
                 if (active) view.syncActivePane();
-                self.host.discard_tab(self.host.context, tab);
+                const move = self.group_actions.transfer.move;
+                move.discard(move.context, tab);
                 break;
             } else return;
         }
