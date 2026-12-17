@@ -351,7 +351,7 @@ test "app: vim motions reach the hover before the extension key handler" {
     const registration = try workbench.language_features.?.hover_provider.register(.{ .language = "*" }, .{ .context = &context, .provide_hover = TestHoverProvider.provide });
     defer registration.dispose();
     try tab.editor.setCursorPosition(Position.init(1, 7));
-    try std.testing.expect(try workbench.showHover());
+    try std.testing.expect(try workbench.commands.platform.execute("editor.action.showHover"));
     try std.testing.expect(tab.editor.getInstantiatedContribution(@import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?.isVisible());
 
     const FakeHost = struct {
@@ -388,8 +388,8 @@ test "app: vim motions reach the hover before the extension key handler" {
 
     // A focused hover owns the keyboard: the extension handler is skipped and
     // the normal view dispatch gives the key to the hover box.
-    try std.testing.expect(try workbench.showHover());
-    try std.testing.expect(try workbench.showHover());
+    try std.testing.expect(try workbench.commands.platform.execute("editor.action.showHover"));
+    try std.testing.expect(try workbench.commands.platform.execute("editor.action.showHover"));
     try std.testing.expect(tab.editor.getInstantiatedContribution(@import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?.isFocused());
     host.calls = 0;
     workbench.ui_window.document().dispatchEvent(&motion);

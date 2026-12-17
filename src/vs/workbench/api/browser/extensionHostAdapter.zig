@@ -2871,27 +2871,18 @@ pub const Extensions = struct {
 /// actions. Returns true when the command was recognized, even when the
 /// action produced no result.
 pub fn runLspCommand(services: Services, command: []const u8) bool {
-    if (std.mem.eql(u8, command, "editor.action.showHover")) {
-        _ = services.show_hover(services.common.context) catch false;
-        return true;
-    }
-    if (std.mem.eql(u8, command, "outline.focus")) {
-        services.common.commands.execute(command) catch return false;
-        return true;
-    }
-    if (std.mem.eql(u8, command, "workbench.action.gotoSymbol")) {
-        _ = services.goto_symbol(services.common.context) catch false;
-        return true;
-    }
-
     const id = if (std.mem.eql(u8, command, "editor.action.goToDeclaration"))
         go_to_commands.definition.id
     else if (std.mem.eql(u8, command, "editor.action.findReferences"))
         go_to_commands.peek_references.id
     else
         command;
-    if (go_to_commands.find(id) == null) return false;
-    _ = services.run_lsp_action(services.common.context, id) catch false;
+    if (go_to_commands.find(id) == null and
+        !std.mem.eql(u8, id, "editor.action.showHover") and
+        !std.mem.eql(u8, id, "outline.focus") and
+        !std.mem.eql(u8, id, "workbench.action.gotoSymbol")) return false;
+    const action = services.common.commands.get(id) orelse return false;
+    action.execute() catch return false;
     return true;
 }
 
@@ -7907,7 +7898,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var navigated = false;
             while (!navigated and time_compat.milliTimestamp(std.testing.io) < navigation_deadline) {
                 _ = extension_host.pump();
-                navigated = workbench.revealDefinition() catch false;
+                navigated = workbench.symbol_navigation.runEditorCommand(&go_to_commands.definition) catch false;
                 if (navigated) try waitNavigation(workbench);
                 if (!navigated) time_compat.sleepMillis(std.testing.io, 20);
             }
@@ -9640,7 +9631,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             var found_definition = false;
             while (!found_definition and time_compat.milliTimestamp(std.testing.io) < deadline) {
                 _ = extension_host.pump();
-                if (try workbench.revealDefinition()) {
+                if (try workbench.symbol_navigation.runEditorCommand(&go_to_commands.definition)) {
                     try waitNavigation(workbench);
                     if (workbench.activeTab()) |opened| {
                         const target = opened.editor.modelCursorPosition();
@@ -9798,7 +9789,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             // severity/message rows.
             try tab.ensureControllers();
             try tab.editor.setCursorPosition(Position.init(marker_line, marker_column));
-            try std.testing.expect(try workbench.showHover());
+            try std.testing.expect(try workbench.commands.platform.execute("editor.action.showHover"));
             const controllers = tab.controllers orelse return error.TestUnexpectedResult;
             try std.testing.expect(controllers.editor.getInstantiatedContribution(@import("../../../editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?.isVisible());
             const content = controllers.editor.getInstantiatedContribution(@import("../../../editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?.widget().getWidgetContent() orelse return error.TestUnexpectedResult;

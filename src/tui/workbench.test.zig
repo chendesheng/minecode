@@ -9933,7 +9933,7 @@ test "Workbench: LSP navigation, references and symbol picker" {
 
     const tab = workbench.activeTab().?;
     try tab.editor.setCursorPosition(Position.init(3, 1));
-    try std.testing.expect(try workbench.revealDefinition());
+    try std.testing.expect(try workbench.symbol_navigation.runEditorCommand(&@import("../vs/editor/contrib/gotoSymbol/browser/goToCommands.zig").definition));
     try std.testing.expectEqual(@as(usize, 2), tab.editor.modelCursorPosition().lineNumber);
 
     const editor = tab.editor;
@@ -9982,7 +9982,7 @@ test "Workbench: LSP navigation, references and symbol picker" {
     const control = workbench.editor_api.activeTextEditorControl() orelse return error.MissingTextControl;
     try std.testing.expect(control == .code);
     try std.testing.expect(control.getCodeEditor().?.context == tab.editor.interface().context);
-    try std.testing.expect(try workbench.gotoSymbolInEditor());
+    try std.testing.expect(try workbench.commands.platform.execute("workbench.action.gotoSymbol"));
     try std.testing.expect(workbench.quick_access.isOpen());
     try std.testing.expectEqual(@as(usize, 1), context);
     const picker = workbench.quick_access.inputService().pickerRef();
@@ -9991,7 +9991,7 @@ test "Workbench: LSP navigation, references and symbol picker" {
     try std.testing.expectEqual(@as(usize, 2), tab.editor.modelCursorPosition().lineNumber);
 
     try tab.editor.setCursorPosition(Position.init(3, 1));
-    try std.testing.expect(try workbench.goToReferences());
+    try std.testing.expect(try workbench.symbol_navigation.runEditorCommand(&@import("../vs/editor/contrib/gotoSymbol/browser/goToCommands.zig").go_to_references));
     try std.testing.expect(workbench.quick_access.isOpen());
     const reference_picker = workbench.quick_access.inputService().pickerRef();
     try std.testing.expectEqual(@as(usize, 3), reference_picker.items.items.len);
@@ -10010,7 +10010,7 @@ test "Workbench: LSP navigation, references and symbol picker" {
     try workbench.commands.execute("references-view.clearHistory");
     try std.testing.expectEqual(@as(usize, 0), workbench.references_view.history.entries.items.len);
 
-    try std.testing.expect(try workbench.showHover());
+    try std.testing.expect(try workbench.commands.platform.execute("editor.action.showHover"));
     // A language with other providers but no hover provider must not synthesize a hover.
     try std.testing.expect(!tab.editor.getInstantiatedContribution(@import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?.isVisible());
 }
@@ -10041,7 +10041,7 @@ test "Workbench: LSP no-result message keeps the word" {
     });
     defer registration.dispose();
 
-    try std.testing.expect(!(try workbench.revealDefinition()));
+    try std.testing.expect(!(try workbench.symbol_navigation.runEditorCommand(&@import("../vs/editor/contrib/gotoSymbol/browser/goToCommands.zig").definition)));
     try std.testing.expect(std.mem.indexOf(u8, workbench.activeTab().?.editor.message(), "No definition found for 'value'") != null);
 }
 
@@ -10146,7 +10146,7 @@ test "Workbench: same-file navigation reuses the current editor across path form
     });
     defer registration.dispose();
 
-    try std.testing.expect(try workbench.revealDefinition());
+    try std.testing.expect(try workbench.symbol_navigation.runEditorCommand(&@import("../vs/editor/contrib/gotoSymbol/browser/goToCommands.zig").definition));
     try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
     try std.testing.expectEqualStrings(path, workbench.activeTab().?.editor.path);
     try std.testing.expectEqual(@as(usize, 2), workbench.activeTab().?.editor.modelCursorPosition().lineNumber);
@@ -11442,7 +11442,7 @@ test "Workbench: content widgets show diagnostics in a rounded hover" {
     try tab.editor.setCursorPosition(Position.init(2, 2));
     const keys = workbench.context_keys.interface();
     try std.testing.expect(!keys.getContextKeyValue("hoverVisible").boolean);
-    try std.testing.expect(try workbench.showHover());
+    try std.testing.expect(try workbench.commands.platform.execute("editor.action.showHover"));
     const controllers = tab.controllers orelse return error.TestUnexpectedResult;
     try std.testing.expect(controllers.editor.getInstantiatedContribution(@import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?.isVisible());
     try std.testing.expect(keys.getContextKeyValue("hoverVisible").boolean);
@@ -25603,7 +25603,7 @@ test "Workbench: language hover preserves provider content and copies only the s
     try editor.setCursorPosition(Position.init(1, 2));
     const controller = editor.getContribution(HoverController).?;
     try std.testing.expect(!wb.language_features.?.hover_provider.has(editor.model));
-    try std.testing.expect(try wb.showHover());
+    try std.testing.expect(try wb.commands.platform.execute("editor.action.showHover"));
     try std.testing.expect(!controller.isVisible());
     controller.hideContentHover();
 
@@ -25611,7 +25611,7 @@ test "Workbench: language hover preserves provider content and copies only the s
     var zls: Provider = .{ .contents = &.{.{ .value = "```zig\ntype\n```\n```zig\n(type)\n```" }} };
     const registration = try wb.language_features.?.hover_provider.register(.{ .language = "zig" }, .{ .context = &zls, .provide_hover = Provider.provide });
     defer registration.dispose();
-    try std.testing.expect(try wb.showHover());
+    try std.testing.expect(try wb.commands.platform.execute("editor.action.showHover"));
     const widget = controller.widget().widget;
     const rendered = widget.rendered orelse return error.MissingZlsHover;
     try std.testing.expectEqual(@as(usize, 1), rendered.parts.len);
@@ -25633,7 +25633,7 @@ test "Workbench: language hover preserves provider content and copies only the s
     var extra: Provider = .{ .contents = &.{.{ .value = "Second provider documentation" }} };
     const extra_registration = try wb.language_features.?.hover_provider.register(.{ .language = "zig" }, .{ .context = &extra, .provide_hover = Provider.provide });
     defer extra_registration.dispose();
-    try std.testing.expect(try wb.showHover());
+    try std.testing.expect(try wb.commands.platform.execute("editor.action.showHover"));
     try renderFrame(wb, &frame.writer);
     const multi = widget.rendered orelse return error.MissingMultipleProviderHover;
     try std.testing.expectEqual(@as(usize, 2), multi.parts.len);
@@ -25723,7 +25723,7 @@ test "Workbench: markdown selection in hover excludes controls and copies partia
     defer frame.deinit();
     try renderFrame(wb, &frame.writer);
     try editor.setCursorPosition(Position.init(1, 2));
-    try std.testing.expect(try wb.showHover());
+    try std.testing.expect(try wb.commands.platform.execute("editor.action.showHover"));
     try renderFrame(wb, &frame.writer);
     const controller = editor.getContribution(HoverController).?;
     const widget = controller.widget().widget;

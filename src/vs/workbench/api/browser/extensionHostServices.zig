@@ -66,9 +66,6 @@ pub const Services = struct {
     split_active: *const fn (*anyopaque, EditorGroups.GroupDirection) anyerror!void,
     move_active_editor: *const fn (*anyopaque, []const u8, []const u8, usize) anyerror!void,
     activate_index: *const fn (*anyopaque, usize) anyerror!void,
-    show_hover: *const fn (*anyopaque) anyerror!bool,
-    goto_symbol: *const fn (*anyopaque) anyerror!bool,
-    run_lsp_action: *const fn (*anyopaque, []const u8) anyerror!bool,
     /// Platform secret store used by `context.secrets` and the authentication
     /// service. Null keeps the extension host usable in narrow unit fixtures.
     secrets: ?*secrets.SecretStorageService = null,

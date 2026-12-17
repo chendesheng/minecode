@@ -146,7 +146,6 @@ const EditorInput = editor_input.EditorInput;
 const LanguageFeaturesService = @import("../../editor/common/services/languageFeaturesService.zig").LanguageFeaturesService;
 const go_to_commands = @import("../../editor/contrib/gotoSymbol/browser/goToCommands.zig");
 const goto_symbol_quick_access = @import("../contrib/codeEditor/browser/quickaccess/gotoSymbolQuickAccess.zig");
-const hover_actions = @import("../../editor/contrib/hover/browser/hoverActions.zig");
 const MarkdownPreviewManager = @import("../../../extensions/markdown-language-features/src/preview/previewManager.zig").MarkdownPreviewManager;
 const ImagePreviewEditorInput = @import("../contrib/mediaPreview/browser/imagePreviewEditorInput.zig").ImagePreviewEditorInput;
 const std_uri = @import("../../base/common/stdUri.zig");
@@ -1837,15 +1836,6 @@ pub const TerminalWorkbench = struct {
             fn activateIndex(context: *anyopaque, index: usize) !void {
                 try get(context).activateIndex(index);
             }
-            fn showHover(context: *anyopaque) !bool {
-                return get(context).showHover();
-            }
-            fn gotoSymbol(context: *anyopaque) !bool {
-                return get(context).gotoSymbolInEditor();
-            }
-            fn runLspAction(context: *anyopaque, id: []const u8) !bool {
-                return get(context).runLspAction(id);
-            }
         };
         var common = self.builtinExtensionServices();
         // The Node host starts after the workbench service registrations, unlike
@@ -1892,9 +1882,6 @@ pub const TerminalWorkbench = struct {
             .split_active = Adapter.splitActive,
             .move_active_editor = Adapter.moveActiveEditor,
             .activate_index = Adapter.activateIndex,
-            .show_hover = Adapter.showHover,
-            .goto_symbol = Adapter.gotoSymbol,
-            .run_lsp_action = Adapter.runLspAction,
             .secrets = self.secrets_service,
             .storage = self.storage_service.api,
         };
@@ -2820,55 +2807,6 @@ pub const TerminalWorkbench = struct {
                 tab.cancelImageLoads();
             }
         }
-    }
-
-    /// Opens the first definition target for the cursor. Ports the action
-    /// behind upstream's `editor.action.revealDefinition` (F12 in VS Code);
-    /// the terminal surfaces it as `Ctrl-]` and through the command bridge.
-    pub fn revealDefinition(self: *TerminalWorkbench) !bool {
-        return self.runLspAction(go_to_commands.definition.id);
-    }
-
-    pub fn revealDeclaration(self: *TerminalWorkbench) !bool {
-        return self.runLspAction(go_to_commands.declaration.id);
-    }
-
-    pub fn goToTypeDefinition(self: *TerminalWorkbench) !bool {
-        return self.runLspAction(go_to_commands.type_definition.id);
-    }
-
-    pub fn goToImplementation(self: *TerminalWorkbench) !bool {
-        return self.runLspAction(go_to_commands.implementation.id);
-    }
-
-    pub fn goToReferences(self: *TerminalWorkbench) !bool {
-        return self.runLspAction(go_to_commands.go_to_references.id);
-    }
-
-    pub fn showReferences(self: *TerminalWorkbench) !bool {
-        return self.runLspAction(go_to_commands.find_references.id);
-    }
-
-    pub fn runLspAction(self: *TerminalWorkbench, id: []const u8) !bool {
-        const action = go_to_commands.find(id) orelse return false;
-        return self.executeSymbolNavigation(action);
-    }
-
-    pub fn executeSymbolNavigation(self: *TerminalWorkbench, action: *const go_to_commands.ActionDescriptor) !bool {
-        return self.symbol_navigation.runEditorCommand(action);
-    }
-
-    pub fn gotoSymbolInEditor(self: *TerminalWorkbench) !bool {
-        return self.symbol_quick_access.provide();
-    }
-
-    /// Shows or focuses the content hover at the cursor, matching upstream's
-    /// `editor.action.showHover`.
-    pub fn showHover(self: *TerminalWorkbench) !bool {
-        const tab = self.activeTab() orelse return false;
-        try tab.ensureControllers();
-        const controllers = tab.focusedControllers() orelse return false;
-        return hover_actions.showOrFocusHover(controllers.editor.interface(), .FocusIfVisible);
     }
 
     pub fn activateIndex(self: *TerminalWorkbench, index: usize) !void {
