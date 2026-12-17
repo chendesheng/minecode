@@ -625,12 +625,17 @@ pub fn EditorGroupView(comptime View: type) type {
         }
 
         pub const CopyEditorHost = struct {
+            pub const Configuration = struct {
+                context: *anyopaque,
+                configure: *const fn (*anyopaque, View) void,
+            };
+
             context: *anyopaque,
             view_factory: @import("editorPane.zig").EditorViewFactory,
             async_io: std.Io,
             images: *ui.image.Runtime,
             window: *@import("../../../../base/common/windowDispatch.zig").Queue,
-            configure: *const fn (*anyopaque, View) void,
+            configuration: Configuration,
             discard: *const fn (*anyopaque, View) void,
             /// The terminal instance is owned by the terminal contribution; the
             /// composition root supplies a callback that casts it back.
@@ -723,7 +728,7 @@ pub fn EditorGroupView(comptime View: type) type {
             try tab.view.setStatusBarVisible(false);
             try self.addTab(tab);
             errdefer _ = self.removeTab(tab);
-            host.configure(host.context, tab);
+            host.configuration.configure(host.configuration.context, tab);
             try tab.ensureControllers();
             try self.activateTab(tab);
             try tab.refresh();

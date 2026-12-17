@@ -511,8 +511,7 @@ pub const EditorService = struct {
         try pane.addTab(tab);
         registered = true;
         if (self.opening) |opening| {
-            opening.host.configure_tab(opening.host.context, tab);
-            opening.registerWorkingCopy(tab);
+            opening.configureNewTab(tab);
         }
         tab.layoutCells(dims.width, dims.height);
         tab.focusEditor();
@@ -984,6 +983,22 @@ pub const EditorOpening = struct {
         _ = self.working_copies.releaseWorkingCopy(text_file_model.workingCopyInterface(document));
     }
 
+    /// A new mounted pane takes one reference to each writable document.
+    /// Updating a comparison in place only refreshes its contribution bindings.
+    pub fn configureNewTab(self: *EditorOpening, tab: *Tab) void {
+        self.host.configure_tab(self.host.context, tab);
+        self.registerWorkingCopy(tab);
+    }
+
+    pub fn copiedEditorConfiguration(self: *EditorOpening) GroupView.CopyEditorHost.Configuration {
+        return .{ .context = self, .configure = struct {
+            fn run(context: *anyopaque, tab: *Tab) void {
+                const opening: *EditorOpening = @ptrCast(@alignCast(context));
+                opening.configureNewTab(tab);
+            }
+        }.run };
+    }
+
     pub fn registerWorkingCopy(self: *EditorOpening, tab: *Tab) void {
         for (0..tab.workingCopyCount()) |index| {
             const document = tab.workingCopyAt(index) orelse continue;
@@ -1071,8 +1086,7 @@ pub const EditorOpening = struct {
             self.host.configure_editor(self.host.context, tab.editor);
             if (tab.file_input != null) try self.text_model_resolver.registerDocument(tab.editor.document, false);
         }
-        self.host.configure_tab(self.host.context, tab);
-        self.registerWorkingCopy(tab);
+        self.configureNewTab(tab);
     }
 
     /// Fresh, restored and refreshed diff panes configure both actual
@@ -1508,8 +1522,7 @@ pub const EditorOpening = struct {
         try pane.addTab(tab);
         tab_owned = false;
         mounted = true;
-        self.host.configure_tab(self.host.context, tab);
-        self.registerWorkingCopy(tab);
+        self.configureNewTab(tab);
         tab.ensureControllers() catch {};
         tab.focusEditor();
         self.host.focus_editor(self.host.context);
@@ -1579,8 +1592,7 @@ pub const EditorOpening = struct {
             tab.setOptions(paneOptions(options));
             tab.setImageRuntime(self.images);
             if (opened.is_new) {
-                self.host.configure_tab(self.host.context, tab);
-                self.registerWorkingCopy(tab);
+                self.configureNewTab(tab);
             }
             try tab.ensureControllers();
             if (options.selection_utf16) |position| try revealUtf16Position(tab.editor, position);

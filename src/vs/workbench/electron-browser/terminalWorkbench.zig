@@ -2510,17 +2510,10 @@ pub const TerminalWorkbench = struct {
             .async_io = self.async_io,
             .images = &self.images,
             .window = &self.window_events,
-            .configure = configureCopiedPane,
+            .configuration = self.editor_opening.copiedEditorConfiguration(),
             .discard = discardTransferPane,
             .create_terminal = copyTerminalPane,
         };
-    }
-
-    fn configureCopiedPane(context: *anyopaque, tab: *Tab) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        self.editor_configuration.applyToTab(tab);
-        self.instantiation.invokeFunction(@import("../workbench.common.main.zig").attachDiffEditorContributions, .{tab}) catch {};
-        if (!tab.isImage()) self.editor_opening.registerWorkingCopy(tab);
     }
 
     fn copyTerminalPane(context: *anyopaque, target: *GroupPane, parent: *anyopaque) !*Tab {

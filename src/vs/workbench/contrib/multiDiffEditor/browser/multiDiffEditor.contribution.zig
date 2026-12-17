@@ -129,8 +129,7 @@ pub const MultiDiffEditorOpening = struct {
         try pane.addTab(tab);
         tab_owned = false;
         added_model = false;
-        self.opening.host.configure_tab(self.opening.host.context, tab);
-        self.opening.registerWorkingCopy(tab);
+        self.opening.configureNewTab(tab);
         tab.layoutCells(dims.width, dims.height);
         if (!preserve_focus) {
             tab.focusEditor();
