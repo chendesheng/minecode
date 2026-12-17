@@ -2718,3 +2718,33 @@ workbench tests, all passing. The mounted tests check profile replacement
 and workspace folder notifications. The checker reported zero production
 import exceptions. These focused results do not refresh the installed
 SCM, startup or performance evidence at `938edf9fc`.
+
+### First settings bind at `02c6edf28`
+
+The first configuration event includes the keys that actually changed.
+For a model added or removed as a whole, the event copies the normalized
+keys once. In the pinned `configurationModels.ts`, `compare` collects
+added and removed override identifiers separately and calls
+`getKeysForOverrideIdentifier` directly. The Zig comparison used to
+build two temporary models per identifier even when only one existed.
+It now compares values only for identifiers present on both sides.
+The event arena retains the keys after the source models are released.
+
+On macOS arm64 with Zig 0.17.1 Debug, the configuration filter in
+`test-platform` passed 124 cases through `cf1b031a5`. At `02c6edf28`,
+`zig build bench-open -Dbench-filter='benchmark: startup' -Dbench-file="$fixture/app.zig" -j2 --summary all`
+passed both benchmark cases. Using the same 1,507-line input as the
+earlier comparison, the cached binaries ran once in each of six build
+orders with seed `0x42`. Times are medians through the first frame.
+Allocation counts and byte totals were constant within each revision.
+
+| Revision | ms | Allocations | Requested bytes | Live bytes | After disposal |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `938edf9fc` | 91.68 | 15,212 | 22,932,693 | 15,445,611 | 0 |
+| `a2769c79b` | 91.95 | 15,222 | 23,144,885 | 15,446,219 | 0 |
+| `02c6edf28` | 90.71 | 15,215 | 22,816,481 | 15,446,219 | 0 |
+
+The two changes saved 328,404 requested bytes relative to the first
+implementation of the new event. The 608 additional live bytes relative
+to `938edf9fc` remain. Timing ranges overlap, so these samples do not
+establish a speedup. They measure startup only.
