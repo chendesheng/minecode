@@ -269,5 +269,5 @@ fn moveOne(groups: *GroupActions, source: *GroupView, target: *GroupView, input:
         .pinned = true,
         .sticky = source.group.model.isSticky(.{ .editor = input }),
         .active = active,
-    }, groups.transfer.move);
+    }, groups.transfer.copy.lifecycle);
 }

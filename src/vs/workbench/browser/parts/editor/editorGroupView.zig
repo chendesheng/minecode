@@ -761,16 +761,10 @@ pub fn EditorGroupView(comptime View: type) type {
             try tab.refresh();
         }
 
-        pub const MoveEditorHost = struct {
-            context: *anyopaque,
-            lifecycle: PaneLifecycle,
-            focus_editor: *const fn (*anyopaque) void,
-        };
-
         /// Upstream moveEditor/doMoveOrCopyEditorAcrossGroups: open in the
         /// target before closing the source. The terminal drop target listens
         /// for the source event to release pointer capture before the open.
-        pub fn moveEditor(self: *Self, dest: *Self, tab: View, options: @import("../../../common/editor/editorGroupModel.zig").EditorOpenOptions, host: MoveEditorHost) !View {
+        pub fn moveEditor(self: *Self, dest: *Self, tab: View, options: @import("../../../common/editor/editorGroupModel.zig").EditorOpenOptions, lifecycle: PaneLifecycle) !View {
             if (self == dest) {
                 if (options.index) |index| {
                     if (try self.group.model.moveEditor(tab.input, index) != null) _ = try self.group.model.pin(tab.input);
@@ -806,10 +800,7 @@ pub fn EditorGroupView(comptime View: type) type {
                             "Move blocked: {s} is already open with unsaved changes in the target group",
                             .{tab.input.getName()},
                         );
-                        if (!options.preserve_focus) {
-                            self.group.service.activateGroup(dest.group);
-                            host.focus_editor(host.context);
-                        }
+                        if (!options.preserve_focus) dest.focus();
                         return target_tab;
                     }
                 }
@@ -828,23 +819,15 @@ pub fn EditorGroupView(comptime View: type) type {
             if (!opened.is_new) {
                 const existing = dest.tabForInput(opened.editor) orelse return error.EditorAlreadyOpen;
                 try dest.activateTab(existing);
-                if (!options.preserve_focus) existing.focusEditor();
                 // The moved view loses to the already-open tab; detach every
                 // workbench registration before destroying it.
-                host.lifecycle.discard(tab);
-                if (!options.preserve_focus) {
-                    self.group.service.activateGroup(dest.group);
-                    host.focus_editor(host.context);
-                }
+                lifecycle.discard(tab);
+                if (!options.preserve_focus) dest.focus();
                 return existing;
             }
 
             try dest.addTab(tab);
-            if (!options.preserve_focus) {
-                self.group.service.activateGroup(dest.group);
-                tab.focusEditor();
-                host.focus_editor(host.context);
-            }
+            if (!options.preserve_focus) dest.focus();
             return tab;
         }
 

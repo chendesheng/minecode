@@ -2080,7 +2080,7 @@ pub const EditorOpening = struct {
                 const active = view.activeTab() == tab;
                 _ = view.removeTab(tab);
                 if (active) view.syncActivePane();
-                self.group_actions.transfer.move.lifecycle.discard(tab);
+                self.group_actions.transfer.copy.lifecycle.discard(tab);
                 break;
             } else return;
         }

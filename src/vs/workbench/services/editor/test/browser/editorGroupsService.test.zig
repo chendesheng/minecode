@@ -92,23 +92,23 @@ pub fn Tests(comptime Window: type, comptime factory: anytype) type {
             defer right_listener.dispose();
 
             _ = try right.copyEditor(third, .{ .index = 0 }, transfer.copy);
-            _ = try left.moveEditor(left, first, .{ .index = 1 }, transfer.move);
+            _ = try left.moveEditor(left, first, .{ .index = 1 }, transfer.copy.lifecycle);
             try std.testing.expectEqual(0, from_left.count);
             try std.testing.expectEqual(0, from_right.count);
 
             left.focus();
-            _ = try left.moveEditor(right, first, .{ .active = true, .preserve_focus = true }, transfer.move);
+            _ = try left.moveEditor(right, first, .{ .active = true, .preserve_focus = true }, transfer.copy.lifecycle);
             try std.testing.expectEqual(left, workbench.activePane().?);
             try std.testing.expectEqual(first, right.activeTab().?);
             try std.testing.expectEqual(1, from_left.count);
             try std.testing.expectEqual(first.input, from_left.last.?.editor);
             try std.testing.expectEqual(0, from_right.count);
-            _ = try left.moveEditor(right, second, .{ .active = true }, transfer.move);
+            _ = try left.moveEditor(right, second, .{ .active = true }, transfer.copy.lifecycle);
             try std.testing.expectEqual(right, workbench.activePane().?);
             try std.testing.expectEqual(second, right.activeTab().?);
             try std.testing.expectEqual(2, from_left.count);
             try std.testing.expectEqual(0, from_right.count);
-            _ = try right.moveEditor(left, second, .{ .active = true }, transfer.move);
+            _ = try right.moveEditor(left, second, .{ .active = true }, transfer.copy.lifecycle);
             try std.testing.expectEqual(left, workbench.activePane().?);
             try std.testing.expectEqual(second, left.activeTab().?);
             try std.testing.expectEqual(2, from_left.count);

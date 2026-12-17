@@ -511,7 +511,7 @@ pub const GroupActions = struct {
         if (copy) {
             _ = try destination.copyEditor(tab, .{ .pinned = true, .active = true }, self.transfer.copy);
         } else {
-            _ = try source.moveEditor(destination, tab, .{ .pinned = true, .active = true }, self.transfer.move);
+            _ = try source.moveEditor(destination, tab, .{ .pinned = true, .active = true }, self.transfer.copy.lifecycle);
             if (source.tabs.items.len == 0) self.part.collapseGroup(source, self.transfer);
         }
         try focusPane(destination);

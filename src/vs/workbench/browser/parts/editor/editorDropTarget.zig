@@ -847,7 +847,7 @@ pub const EditorDropTarget = struct {
             const result = if (copy)
                 try target.copyEditor(tab, options, self.transfer.copy)
             else
-                try source.moveEditor(target, tab, options, self.transfer.move);
+                try source.moveEditor(target, tab, options, self.transfer.copy.lifecycle);
             if (preferred == null or (is_active and group_active == null)) preferred = result;
             if (index != null) index = (target.group.model.indexOf(.{ .input = result.input }) orelse index.?) + 1;
         }

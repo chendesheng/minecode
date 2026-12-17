@@ -2426,7 +2426,6 @@ pub const TerminalWorkbench = struct {
     fn groupTransferHost(self: *TerminalWorkbench) @import("../browser/parts/editor/editorPart.zig").EditorPart(GroupPane).TransferHost {
         return .{
             .copy = self.copyEditorHost(),
-            .move = .{ .context = self, .lifecycle = self.paneLifecycle(), .focus_editor = focusEditorAfterTransfer },
             .drop_target = self.editor_drop_target.interface(),
         };
     }
@@ -2524,11 +2523,6 @@ pub const TerminalWorkbench = struct {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         if (self.isDialogOpen()) return;
         self.lifecycle.shutdown(.quit);
-    }
-
-    fn focusEditorAfterTransfer(context: *anyopaque) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        self.setFocus(.editor);
     }
 
     pub fn activeSidebarViewContainer(self: *const TerminalWorkbench) ?*view_pane_container_mod.ViewPaneContainer {

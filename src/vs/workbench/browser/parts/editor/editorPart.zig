@@ -822,11 +822,10 @@ pub fn EditorPart(comptime GroupView: type) type {
         };
 
         /// Terminal adapter for the native editor-pane lifecycle. The group
-        /// operations themselves belong to EditorPart, while view disposal,
-        /// PTY creation and input focus cross the window boundary.
+        /// operations belong to EditorPart. Copies need view factories and
+        /// PTY creation. A move only needs the pane disposal bindings.
         pub const TransferHost = struct {
             copy: GroupView.CopyEditorHost,
-            move: GroupView.MoveEditorHost,
             drop_target: IEditorDropTarget,
         };
 
@@ -890,7 +889,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             defer ordered.deinit(self.allocator);
             try source.orderedTabs(self.allocator, &ordered);
             for (ordered.items) |tab| {
-                _ = try source.moveEditor(target, tab, .{ .pinned = true, .active = true }, host.move);
+                _ = try source.moveEditor(target, tab, .{ .pinned = true, .active = true }, host.copy.lifecycle);
             }
             self.service.activateGroup(target.group);
             target.syncActivePane();
