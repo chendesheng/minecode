@@ -337,6 +337,26 @@ pub const EditorDropTarget = struct {
         self.invalidateDragTab(pane, tab);
     }
 
+    pub fn interface(self: *EditorDropTarget) EditorPart.IEditorDropTarget {
+        const Adapter = struct {
+            fn target(context: *anyopaque) *EditorDropTarget {
+                return @ptrCast(@alignCast(context));
+            }
+            fn invalidatePane(context: *anyopaque, pane: *GroupPane) void {
+                target(context).invalidateDragPane(pane);
+            }
+            fn invalidateTab(context: *anyopaque, pane: *GroupPane, tab: *Tab) void {
+                target(context).invalidateDragTab(pane, tab);
+            }
+            fn clearDrag(context: *anyopaque, reset_click: bool) void {
+                const owner = target(context);
+                owner.clearTabDrag();
+                if (reset_click) owner.last_tab_click = null;
+            }
+        };
+        return .{ .context = self, .invalidate_pane = Adapter.invalidatePane, .invalidate_tab = Adapter.invalidateTab, .clear_drag = Adapter.clearDrag };
+    }
+
     pub fn tabDrag(self: *EditorDropTarget) tab_bar.TabDrag {
         return .{
             .context = self,

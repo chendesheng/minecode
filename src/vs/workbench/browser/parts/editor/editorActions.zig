@@ -625,7 +625,7 @@ pub const GroupActions = struct {
 
     fn forceClose(self: *GroupActions, all_in_group: bool) !void {
         self.part.cancelSashDrag();
-        self.transfer.drop_target.clearTabDrag();
+        self.transfer.drop_target.clearTabDrag(false);
         const pane = self.part.activeView() orelse return;
         const count = if (all_in_group) pane.tabs.items.len else 1;
         for (0..count) |_| {

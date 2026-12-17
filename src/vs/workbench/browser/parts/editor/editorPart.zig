@@ -800,13 +800,34 @@ pub fn EditorPart(comptime GroupView: type) type {
             return self.removeView(view);
         }
 
+        /// Terminal capture must end before the captured group or tab is
+        /// released. The part only needs the drop target's cancellation API.
+        pub const IEditorDropTarget = struct {
+            context: *anyopaque,
+            invalidate_pane: *const fn (*anyopaque, *GroupView) void,
+            invalidate_tab: *const fn (*anyopaque, *GroupView, *@import("editorPane.zig").Tab) void,
+            clear_drag: *const fn (*anyopaque, bool) void,
+
+            pub fn clearTabDrag(target: IEditorDropTarget, reset_click: bool) void {
+                target.clear_drag(target.context, reset_click);
+            }
+
+            pub fn invalidateDragPane(target: IEditorDropTarget, pane: *GroupView) void {
+                target.invalidate_pane(target.context, pane);
+            }
+
+            pub fn invalidateDragTab(target: IEditorDropTarget, pane: *GroupView, tab: *@import("editorPane.zig").Tab) void {
+                target.invalidate_tab(target.context, pane, tab);
+            }
+        };
+
         /// Terminal adapter for the native editor-pane lifecycle. The group
         /// operations themselves belong to EditorPart, while view disposal,
         /// PTY creation and input focus cross the window boundary.
         pub const TransferHost = struct {
             copy: GroupView.CopyEditorHost,
             move: GroupView.MoveEditorHost,
-            drop_target: *@import("editorDropTarget.zig").EditorDropTarget,
+            drop_target: IEditorDropTarget,
             focus_editor: *const fn (*anyopaque) void,
         };
 
@@ -832,8 +853,7 @@ pub fn EditorPart(comptime GroupView: type) type {
 
             pub fn prepareDialog(ctx: CloseContext) void {
                 ctx.part.cancelSashDrag();
-                ctx.transfer.drop_target.clearTabDrag();
-                ctx.transfer.drop_target.last_tab_click = null;
+                ctx.transfer.drop_target.clearTabDrag(true);
             }
 
             fn activePaneTab(ctx: CloseContext) ?View {
@@ -1003,7 +1023,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         pub fn splitEditor(self: *Self, source: *GroupView, direction: GroupDirection, host: TransferHost) !void {
             self.cancelSashDrag();
             self.setMaximizedGroup(null);
-            host.drop_target.clearTabDrag();
+            host.drop_target.clearTabDrag(false);
             const tab = source.activeTab() orelse return;
 
             const orientation: Orientation = switch (direction) {

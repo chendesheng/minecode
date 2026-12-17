@@ -2498,7 +2498,7 @@ pub const TerminalWorkbench = struct {
         return .{
             .copy = self.copyEditorHost(),
             .move = .{ .context = self, .discard = discardTransferPane, .focus_editor = focusEditorAfterTransfer },
-            .drop_target = &self.editor_drop_target,
+            .drop_target = self.editor_drop_target.interface(),
             .focus_editor = focusWindowEditor,
         };
     }
