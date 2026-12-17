@@ -1056,6 +1056,7 @@ pub const TerminalWorkbench = struct {
         try self.editor_opening.bindWorkingCopyFileService(self.working_copy_file_api, self.file_service_api);
         errdefer self.editor_opening.unbindWorkingCopyFileService();
         self.search_window = .{
+            .models = self.model_service_api,
             .context_keys = &self.core.context_keys,
             .bulk_edit = self.bulk_edit_api,
             .working_copies = &self.working_copy_service,
@@ -2303,9 +2304,6 @@ pub const TerminalWorkbench = struct {
 
     fn acquireWorkingDocument(self: *TerminalWorkbench, document: *@import("../../editor/common/services/editorDocument.zig").EditorDocument) void {
         document.undo_redo.setNotificationService(self.notification_api);
-        if (!self.working_copy_service.hasResource(document.path)) {
-            if (self.search_window.view) |view| view.model.result.onModelAdded(document.path, document.model) catch {};
-        }
         self.working_copy_service.acquireWorkingCopy(@import("../services/textfile/common/textFileEditorModel.zig").workingCopyInterface(document)) catch {};
     }
 

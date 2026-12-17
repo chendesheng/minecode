@@ -18,6 +18,9 @@ const TextQuery = search.TextQuery;
 const TextSearchMatch = search.TextSearchMatch;
 const SearchRange = search.SearchRange;
 const ReplacePattern = @import("../../../../services/search/common/replace.zig").ReplacePattern;
+const IModelService = @import("../../../../../editor/common/services/modelService.zig").IModelService;
+const ResolvedModel = @import("../../../../../editor/common/services/resolverService.zig").IResolvedTextEditorModel;
+const Queue = @import("../../../../../base/common/windowDispatch.zig").Queue;
 const Emitter = @import("../../../../../base/common/event.zig").Emitter;
 const Range = @import("../../../../../editor/common/core/range.zig").Range;
 const time_compat = @import("../../../../../base/common/timeCompat.zig");
@@ -747,14 +750,19 @@ pub const SearchResult = struct {
     id: []u8,
     heading: *TextSearchHeading,
     query: ?*const TextQuery = null,
-    model_host: ?ModelHost = null,
+    models: ?IModelService = null,
+    model_listener: ?@import("../../../../../base/common/event.zig").SignalSubscription = null,
+    queue: ?*Queue = null,
     on_change: Emitter(ChangeEvent),
 
-    pub const ModelHost = struct {
-        context: *anyopaque,
-        get: *const fn (*anyopaque, []const u8) ?*TextModel,
-        queue: *@import("../../../../../base/common/windowDispatch.zig").Queue,
-    };
+    pub fn bindModels(self: *SearchResult, models: IModelService, queue: *Queue) !void {
+        self.models = models;
+        self.queue = queue;
+        const existing = try models.getModels(self.allocator);
+        defer self.allocator.free(existing);
+        for (existing) |model| try onModelAdded(model, self);
+        self.model_listener = try models.on_model_added.listenDisposable(self, onModelAdded);
+    }
 
     pub fn create(allocator: Allocator, io: std.Io) !*SearchResult {
         const self = try allocator.create(SearchResult);
@@ -771,6 +779,7 @@ pub const SearchResult = struct {
     }
 
     pub fn deinit(self: *SearchResult) void {
+        if (self.model_listener) |listener| listener.dispose();
         self.heading.deinit();
         self.on_change.deinit();
         self.allocator.free(self.id);
@@ -790,7 +799,13 @@ pub const SearchResult = struct {
         self.heading.clear();
     }
 
-    pub fn onModelAdded(self: *SearchResult, path: []const u8, model: *TextModel) !void {
+    fn onModelAdded(added: ResolvedModel, self: *SearchResult) !void {
+        const model = added.textEditorModel;
+        const uri = model.uri();
+        if (!std.mem.eql(u8, uri.scheme, "file")) return;
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
+        const path = try @import("../../../../../base/common/stdUri.zig").fsPath(uri, scratch.allocator());
         const folder = self.heading.getFolderMatch(path) orelse return;
         if (folder.getDownstreamFileMatch(path)) |file| try file.bindModel(model);
     }

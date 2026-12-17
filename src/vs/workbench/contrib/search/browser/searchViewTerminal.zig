@@ -2550,7 +2550,6 @@ const NativeSearchService = @import("../../../services/search/common/searchServi
 const NativeTab = @import("../../../browser/parts/editor/editorPane.zig").Tab;
 const NativeGroupView = @import("../../../browser/parts/editor/editorGroupView.zig").EditorGroupView(*NativeTab);
 const NativeEditorPart = @import("../../../browser/parts/editor/editorPart.zig").EditorPart(NativeGroupView);
-const EditorService = @import("../../../services/editor/browser/editorService.zig").EditorService;
 const EditorOpening = @import("../../../services/editor/browser/editorService.zig").EditorOpening;
 const SearchEditorFactory = @import("../../searchEditor/browser/searchEditor.contribution.zig").SearchEditorFactory;
 const NativeDialogs = @import("../../../../platform/dialogs/common/dialogs.zig");
@@ -2561,6 +2560,7 @@ const NativeEditorBrowser = @import("../../../../editor/browser/editorBrowser.zi
 /// focus/layout/configuration dependencies; the Search view owns its service,
 /// editor factory, activity registration and editor/file query adapters.
 pub const SearchWindow = struct {
+    models: @import("../../../../editor/common/services/modelService.zig").IModelService,
     context_keys: *const @import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService,
     bulk_edit: BulkEditService,
     working_copies: *WorkingCopyService,
@@ -2769,7 +2769,7 @@ pub const SearchWindow = struct {
         try view.registerList(self.lists);
         try view.attachActivity(self.activity_service);
         try view.attachTitleActions(self.title_pane);
-        view.model.result.model_host = .{ .context = self, .get = searchTextModel, .queue = self.window };
+        try view.model.result.bindModels(self.models, self.window);
         view.model.delivery.attach(self.window, view, SearchView.dispatchSearch);
         self.view = view;
     }
@@ -2906,12 +2906,8 @@ pub const SearchWindow = struct {
     }
 
     fn searchModelVersion(context: *anyopaque, path: []const u8) ?u32 {
-        return if (searchTextModel(context, path)) |model| model.getVersionId() else null;
-    }
-
-    fn searchTextModel(context: *anyopaque, path: []const u8) ?*@import("../../../../editor/common/model/textModel.zig").TextModel {
         const self: *SearchWindow = @ptrCast(@alignCast(context));
-        const input = (EditorService{ .part = self.part }).findOpenFileInput(self.io, path) orelse return null;
-        return input.document.model;
+        const model = self.models.getModel(.{ .scheme = "file", .path = .{ .raw = path } }) orelse return null;
+        return model.textEditorModel.getVersionId();
     }
 };

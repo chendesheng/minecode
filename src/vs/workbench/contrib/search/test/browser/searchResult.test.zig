@@ -71,53 +71,71 @@ test "SearchResult: surrounding contexts are attached to the file match" {
 }
 
 test "SearchResult: initial file match uses the live model rather than stale disk results" {
+    try checkModelBinding(true);
+}
+
+test "SearchResult: bind a model registered after a file match without an editor" {
+    try checkModelBinding(false);
+}
+
+fn checkModelBinding(existing: bool) !void {
     const allocator = std.testing.allocator;
-    const TestModel = @import("../../../../../editor/test/common/port/testSupport.zig").TestModel;
-    const TextModel = @import("../../../../../editor/common/model/textModel.zig").TextModel;
     const dispatch = @import("../../../../../base/common/windowDispatch.zig");
-    var model = try TestModel.init(allocator, "unmatched", "plaintext");
-    defer model.deinit();
+    const Resolver = @import("../../../../services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService;
+    const updateModel = @import("../../../../../editor/common/services/modelService.zig").updateModel;
     var queue = dispatch.Queue{ .io = std.testing.io };
-    var query = try search.TextQuery.init(allocator, "foo", &.{"/root"}, "", "", &.{});
+    var resolver = Resolver.init(allocator, std.testing.io, &queue);
+    defer resolver.deinit();
+    const root = try std.Io.Dir.cwd().realPathFileAlloc(std.testing.io, ".", allocator);
+    defer allocator.free(root);
+    const path = try std.fs.path.join(allocator, &.{ root, "a.txt" });
+    defer allocator.free(path);
+    const uri: std.Uri = .{ .scheme = "file", .path = .{ .raw = path } };
+    var ref: ?@import("../../../../../editor/common/services/resolverService.zig").ModelReference =
+        if (existing) try resolver.createResolvedModelReference(uri, path, "unmatched", false) else null;
+    defer if (ref) |*owned| owned.dispose();
+    var query = try search.TextQuery.init(allocator, "foo", &.{root}, "", "", &.{});
     defer query.deinit();
     const result = try tree.SearchResult.create(allocator, std.testing.io);
-    defer result.deinit();
-    result.model_host = .{
-        .context = model.model,
-        .queue = &queue,
-        .get = struct {
-            fn get(context: *anyopaque, path: []const u8) ?*TextModel {
-                if (!std.mem.eql(u8, path, "/root/a.txt")) return null;
-                return @ptrCast(@alignCast(context));
-            }
-        }.get,
-    };
-    result.setQuery(&query);
-    const ranges = [_]search.SearchRange{search.SearchRange.init(0, 0, 0, 3)};
-    var raw = try search.TextSearchMatch.init(allocator, "foo", &ranges, .{ .match_lines = 1, .chars_per_line = 1000 });
-    defer raw.deinit();
-    var files = [_]search.SearchFileResult{.{
-        .allocator = allocator,
-        .resource = try allocator.dupe(u8, "/root/a.txt"),
-        .results = try allocator.alloc(search.TextSearchMatch, 1),
-    }};
-    defer allocator.free(files[0].resource);
-    defer allocator.free(files[0].results);
-    files[0].results[0] = raw;
-    try result.add(&files, false);
-    try std.testing.expectEqual(@as(usize, 0), result.count());
-    const folder = result.heading.getFolderMatch("/root/a.txt").?;
-    const file = folder.getDownstreamFileMatch("/root/a.txt").?;
-    try std.testing.expect(file.model == model.model);
-    try model.applyEdit(.init(1, 1, 1, 10), "foo foo");
-    try std.testing.expect(queue.dispatch(file.scheduler.at.?));
-    try std.testing.expectEqual(@as(usize, 2), result.count());
-    // Dismiss both matches; subsequent model changes can return new matches.
-    file.remove(file.matches()[0]);
-    file.remove(file.matches()[0]);
-    try std.testing.expectEqual(@as(usize, 0), result.count());
-    try std.testing.expect(folder.getDownstreamFileMatch("/root/a.txt") == file);
-    try model.applyEdit(.init(1, 1, 1, 1), "x ");
-    try std.testing.expect(queue.dispatch(file.scheduler.at.?));
-    try std.testing.expectEqual(@as(usize, 2), result.count());
+    const models = resolver.modelService();
+    const initial = models.on_model_added.listenerCount();
+    {
+        defer result.deinit();
+        try result.bindModels(models, &queue);
+        result.setQuery(&query);
+        const ranges = [_]search.SearchRange{search.SearchRange.init(0, 0, 0, 3)};
+        var raw = try search.TextSearchMatch.init(allocator, "foo", &ranges, .{ .match_lines = 1, .chars_per_line = 1000 });
+        defer raw.deinit();
+        var files = [_]search.SearchFileResult{.{
+            .allocator = allocator,
+            .resource = try allocator.dupe(u8, path),
+            .results = try allocator.alloc(search.TextSearchMatch, 1),
+        }};
+        defer allocator.free(files[0].resource);
+        defer allocator.free(files[0].results);
+        files[0].results[0] = raw;
+        try result.add(&files, false);
+        if (existing) {
+            try std.testing.expectEqual(0, result.count());
+        } else {
+            try std.testing.expectEqual(1, result.count());
+            ref = try resolver.createResolvedModelReference(uri, path, "foo", false);
+        }
+        const model = ref.?.object.textEditorModel;
+        const folder = result.heading.getFolderMatch(path).?;
+        const file = folder.getDownstreamFileMatch(path).?;
+        try std.testing.expect(file.model == model);
+        try updateModel(model, "foo foo");
+        try std.testing.expect(queue.dispatch(file.scheduler.at.?));
+        try std.testing.expectEqual(@as(usize, 2), result.count());
+        // Dismiss both matches; subsequent model changes can return new matches.
+        file.remove(file.matches()[0]);
+        file.remove(file.matches()[0]);
+        try std.testing.expectEqual(@as(usize, 0), result.count());
+        try std.testing.expect(folder.getDownstreamFileMatch(path) == file);
+        try updateModel(model, "x foo foo");
+        try std.testing.expect(queue.dispatch(file.scheduler.at.?));
+        try std.testing.expectEqual(@as(usize, 2), result.count());
+    }
+    try std.testing.expectEqual(initial, models.on_model_added.listenerCount());
 }

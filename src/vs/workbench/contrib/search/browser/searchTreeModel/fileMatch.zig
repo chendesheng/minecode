@@ -82,14 +82,14 @@ pub const FileMatch = struct {
 
     pub fn bindModel(self: *FileMatch, model: *TextModel) !void {
         if (self.model == model) return;
-        const host = self.parent_folder.heading.parent_result.model_host orelse return;
+        const queue = self.parent_folder.heading.parent_result.queue orelse return;
         self.unbindModel();
         const content = try model.onDidChangeContentWithContextId(self, contentChanged);
         errdefer model.removeDidChangeContentListener(content);
         self.dispose_listener = try model._onWillDispose.listen(self, modelWillDispose);
         self.content_listener = content;
         self.model = model;
-        self.scheduler = .{ .queue = host.queue, .context = self, .run = updateScheduled };
+        self.scheduler = .{ .queue = queue, .context = self, .run = updateScheduled };
     }
 
     fn unbindModel(self: *FileMatch) void {
@@ -181,8 +181,8 @@ pub const FileMatch = struct {
 
     pub fn createMatches(self: *FileMatch, results: []const TextSearchMatch) !void {
         if (self.model == null) {
-            if (self.parent_folder.heading.parent_result.model_host) |host| {
-                if (host.get(host.context, self.path)) |model| try self.bindModel(model);
+            if (self.parent_folder.heading.parent_result.models) |models| {
+                if (models.getModel(.{ .scheme = "file", .path = .{ .raw = self.path } })) |model| try self.bindModel(model.textEditorModel);
             }
         }
         if (self.model != null) {
