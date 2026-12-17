@@ -121,6 +121,30 @@ their own styles, focus targets and hit regions.
 | 1401, 1424–1453 | Application | `BreadcrumbsControl` and its picker own keyboard focus and tree targeting. ContextView handles outside presses. | Breadcrumb input |
 | 1478, 1531 | Browser | Browser editors share a document. Embedded terminal views convert cells at the editor mount and forward the event through the editor view. The old host synchronized the target and assembled a second event. | Mounted editor, editor keydown |
 
+### Service declaration review
+
+The 65 functions of `workbenchServices.zig` adapted service calls.
+There were no styles or view nodes in this adapter. Ranges include
+nested context casts. Removing the file left several callbacks at the
+composition boundary in `TerminalWorkbench`. Those are identified below.
+
+| Lines | Responsibility | First difference from the pin and current effect | Evidence in the migration ledger |
+| --- | --- | --- | --- |
+| 25–33 | Application | Theme selection used a shell callback to initialize themes or open extension search. Theme actions now call the theme and Extensions controllers directly. The product gallery uses Open VSX. | Delayed services, shared view lookup |
+| 45–54, 60–66, 78–84 | Application | Terminal actions used to query panel geometry and control visibility through host callbacks. The terminal controller coordinates reveal, visibility, removal and layout with the panel and views services. | Terminal panel |
+| 57, 69–75 | Application | Editor and panel focus used to select a terminal from the host. The active terminal surface and editor bindings provide the focused instance. | Sidebar and panel keyboard input, terminal panel |
+| 114–122, 132 | Product | The in-process modal extensions use a compiled API. `builtinExtensionServices` supplies the language and configuration services directly and retains a configuration readiness callback. | Local extension host, window-owned language registrations |
+| 125–128, 137 | Product | The compiled API formerly supplied terminal launch, lookup and messages via host functions. It now borrows the terminal controller and status bar. | Extension prompts, terminal hints |
+| 140–149 | Product | Built-in navigation uses editor opening and group services. Force-close and relative switching still enter the window via callbacks. | Group actions, extension input |
+| 152–161 | Product | The compiled word hint and navigation operations used callback wrappers. Their service bundle now borrows focus hints and history directly. | Focus hints, editor history and recents |
+| 192–207, 222 | Application | Main-thread extension adapters use service dependencies upstream. The port supplies a shared binding plus window-specific services. Configuration readiness, context keys and editor focus retain callbacks. | Local extension host, editor command scope |
+| 210–219 | Application | Extension terminals previously reached the window for service creation, visibility and disposal. Terminal operations share the controller used by built-in actions. | Terminal panel |
+| 225–237 | Application | Extension commands manipulated the active tab directly. Command registrations now resolve group operations, movement and tab index arguments. | Extension command forwarding, group actions |
+| 240–246 | Application | Hover, symbol and language actions previously selected an editor in the host. Editor commands resolve their text target and language providers. | Window link and symbol callbacks, window-owned language registrations |
+| 309–320 | Native | The local RPC runtime now borrows the event queue, configuration and window services. A factory still assembles the extension API when the runtime starts. | Extension transport, local extension host |
+| 338–385 | Application | The old adapter attached workspace, status, theme and frame callbacks while constructing the Extensions view. Mounted view ownership now follows the registered container and service lifetimes. | Shared view lookup, view lifetime |
+| 394 | Application | The adapter used to open the extension editor and theme the active tab unconditionally. Extension editor opening goes through the editor service and presentation follows the mounted pane. | Shared view lookup, pane input |
+
 ### Pager declaration review
 
 The ranges below refer to declaration lines at `77bfe5bd2`, including
