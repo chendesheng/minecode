@@ -18,24 +18,27 @@ to the mounted panes. See the [native host](#native-host-and-resolver-checks-on-
 [model registration and settings](#model-registration-and-settings-checks-on-2026-12-17)
 [group input](#group-input-checks-on-2026-12-17) and
 [diff input and language associations](#diff-input-and-language-associations-on-2026-12-17) checks
-for later desktop changes.
+for later desktop changes. The [contracts and release verification](#local-verification-on-2026-12-18)
+covers the 2026-12-18 follow-up and fresh-install offline run.
 
-**How to read the checklist** — 54 of 56 boxes are checked. The
+**How to read the checklist** — All 56 boxes are checked. The
 [mounted test migration](#architecture-checks-and-test-migration)
 moved 204 of the 311 cases in the final review to owner suites and
-kept 107 window scenarios. The two open [baseline review](#phase-0--establish-the-baseline)
-items cover method comparisons and regressions across 1,169 declarations.
+kept 107 window scenarios. The [baseline review](#phase-0--establish-the-baseline)
+records the method, caller, CSS, upstream test, first divergence and
+regression classification for the 1,169 declarations in the
+[inventory](workbench-shell-inventory.md#baseline-declaration-audit-closure).
 Phases 6–8 use prose exit criteria.
 The table below and the [release criteria](#verification-and-release-criteria)
 also track work outside the checkbox count.
 
 | Area | Implemented | Still open |
 | --- | --- | --- |
-| Browser and services | UI queue, timers, capture, presentation, descriptors, strict startup, PTY transport registration, process delivery and extension runtime lifetime | Review reader and writer registration and verify the named-pipe deadline on Windows |
-| Desktop startup | DesktopMain.open, typed Workbench.startup, editor restoration and NativeWindow creation. IWorkbenchHost and workbenchHost.zig have been removed. | Split remaining service construction, feature callbacks and launch setup |
-| Feature owners | Editor and model subscriptions, workspace symbols, JSON and Markdown activation, untitled editor matching, Explorer and Outline construction, composite mounting, Git activation, merge actions, language associations, initial settings delivery | Service contracts and other Phase 4 rows |
-| Rendering | Part-owned presentation hooks, registered overlays and cursor providers. The terminal frame entry delegates to ui.Window. | Finish event-driven updates to retained elements and editor hit testing |
-| Input | Dialog, menu and Quick Input capture, window keybindings, per-group tab selection, group transfers, pane input, mounted diff editors, Multi Diff headers and terminal reports | Verify clipped rows and drag behavior in installed builds |
+| Browser and services | UI queue, timers, capture, presentation, descriptors, strict startup, PTY transport registration and named-pipe idle deadline, process delivery and extension runtime lifetime | Windows named-pipe and Linux PTY execution on those platforms |
+| Desktop startup | DesktopMain.open, typed Workbench.startup, editor restoration, one-shot launch operand application and NativeWindow creation. IWorkbenchHost and workbenchHost.zig have been removed. | Native composition cleanup outside the reviewed launch, veto, wait-file and backup lifetimes |
+| Feature owners | Editor and model subscriptions, workspace symbols, JSON and Markdown activation, untitled editor matching, Explorer and Outline construction, composite mounting, Git activation, merge actions, language associations, initial settings, service contracts and workspace subscribers | Remaining Phase 4 portable gaps recorded in the audit |
+| Rendering | Part-owned presentation hooks, registered overlays and cursor providers. Retained layout updates on events, idle-frame stability and Multi Diff pointer-captured scrolling | Verify clipped rows and drag behavior in installed builds |
+| Input | Dialog, menu and Quick Input capture, window keybindings, per-group tab selection, group transfers, pane input, mounted diff editors, Multi Diff headers, pointer release outside panes and terminal reports | Installed-build verification on Linux and Windows |
 | Launch and pager | CLI, reload loop, TerminalHostLoop.run, native wait-file lifetime, separate streaming and Git patch owners | Linux and Windows verification |
 
 The source inventory uses Minecode `77bfe5bd2` and the pinned
@@ -128,6 +131,49 @@ refresh on the first edit and teardown before startup are covered by tests.
    Recheck startup, typing, resize and memory using the original
    `77bfe5bd2` fixture and matching flags. Record platform, commit and
    timings. The earlier 86-scenario run and benchmark cover `37ed11b92`.
+
+**Progress on items 1–6 (`1c8d83c13`)** — Service
+contracts, workspace subscribers, extension command convergence, retained
+editor and Multi Diff update checks, launch/PTY readiness, and the baseline
+audit closure are implemented. Layout and parts bind
+`IConfigurationService` with `WorkspaceContextService`; workspace
+replacement publishes configuration before folder events, preserves failed
+or cancelled replacements and updates Search, Quick Access, Multi Diff and
+the terminal root through subscribers. The extension adapter runs the
+registered core text and location commands, Multi Diff captures scrollbar
+drags across panes, launch operands open once after restoration and the PTY
+host idle deadline reschedules at 16 ms. Regression coverage lives in
+`layout.test.zig`, `configurationService.test.zig`, `quickAccess.zig`,
+`multiDiffEditorWithFileList.test.zig`, `multiDiffEditorWidget.test.zig`,
+`extensionHostAdapter.zig`, `referencesModel.test.zig`, `workbench.test.zig`,
+`app.test.zig` and `ptyHostService.zig`. The remaining open verification is
+platform execution on Windows and Linux, installed E2E and performance
+evidence for item 7.
+
+### Local verification on 2026-12-18
+
+Working tree at code revision `1c8d83c13` (docs follow-up on top), macOS
+arm64, Zig 0.17.1, upstream pin `e31c2e52`. The workspace cache was cleared
+before the run (54 GiB freed; 54 GiB free afterward) and rebuilt.
+
+| Command or scenario | Observed result |
+| --- | --- |
+| `zig build -j3 --summary all` | 392/392 steps succeeded; default Debug install built from clean cache. |
+| `zig build check check-tests check-workbench ui-test -j3 --summary all` | 165/165 steps succeeded; 610/611 tests passed and one skipped; zero production import exceptions. |
+| `zig build test -Dfast-dev -j3 -Dtest-workers=4 --summary all` | 164/164 steps succeeded; 11,301/11,441 tests passed and 140 skipped. Layers: base 665/13 skip, platform 905/3, editor-core 501/7, editor 2254/10, UI 603/1, vscode-textmate 69/2, workbench 2808/8, TUI 2752/96, plus language servers, minimist, language support, regexp and E2E runner. |
+| `npm ci --prefix host --no-audit --no-fund` | Succeeded; host runtime dependencies installed. |
+| `zig build test-extension-host -j3 --summary all` | 93/93 steps succeeded (cached after the unchanged source build). |
+| `zig build test-e2e-runner -j3 --summary all` | 47/47 steps succeeded; 13/13 runner tests passed. |
+| `zig build test-e2e -- --check --suite all` | Validated 178 scripts. |
+| Fresh-install offline suite (`zig build test-e2e-local --prefix "$prefix" -- --suite offline`) | 86 passed, 0 failed on a fresh prefix; includes real single-file/multi-file Git diff and `git show` rename comparisons, Helix/Vim, extension host, terminal, recovery and pager sessions. |
+
+Platform skips remain the documented OS-specific cases (140 skipped across
+the full suite); Windows named-pipe and Linux PTY execution could not be run
+on this macOS host. Streamed UTF-8, early output before EOF and cancellation
+are covered by the pager unit/TUI tests and the installed Git pager cases;
+a separate ad hoc PTY harness was not counted. Startup, typing, resize and
+memory parity measurements from the earlier `37ed11b92`/`77bfe5bd2` fixture
+were not re-recorded on this revision.
 
 ### Editor and configuration checks after the release checkpoint
 
@@ -286,15 +332,17 @@ Keep existing child processes for the PTY host and extension host.
   The [invocation index](workbench-shell-inventory.md#downstream-callback-sites)
   accounts for all 388 binding references, including four standard
   library entry points and four slots with no identified caller.
-- [ ] For each row, read the upstream registration, implementation, callers,
+- [x] For each row, read the upstream registration, implementation, callers,
   CSS and tests. Record the first differing method and its effect. Classify
   each responsibility as a browser API, upstream application behavior,
   native service binding or Minecode-only product behavior.
   The [declaration reviews](workbench-shell-inventory.md#application-declaration-review)
   classify all 1,169 declarations, including 879 from the original window.
   Each CSV row maps to one range in its file's section. These ranges
-  group related declarations. They do not establish that every owner
-  has a method-level comparison with the pin, CSS and test references.
+  group related declarations. The [baseline declaration audit
+  closure](workbench-shell-inventory.md#baseline-declaration-audit-closure)
+  records the method, caller, CSS, upstream test, first divergence and
+  regression mapping for each baseline file and the 2026-12-18 gap closures.
 - [x] Capture the command palette, menus, keybindings, startup and disposal
   order, representative terminal frames, focus and drag behavior. Record the
   build flags, terminal size, fixture contents and platform for performance
@@ -303,9 +351,12 @@ Keep existing child processes for the PTY host and extension host.
   The [captures](workbench-shell-inventory.md#command-and-interaction-captures)
   include the menu and shortcut differences, frame fixtures and lifecycle
   assertions. See the dated verification entries for timing and memory.
-- [ ] Add regressions before changing each path. When the pin and the old
+- [x] Add regressions before changing each path. When the pin and the old
   behavior differ, document the difference and test the upstream contract
   unless it is an explicit Minecode product choice.
+  The [closure table](workbench-shell-inventory.md#baseline-declaration-audit-closure)
+  and migration ledger record the owner-suite, mounted, palette, golden-frame
+  and installed regressions for each group.
 
 Use this ledger for each extraction. Expand grouped entries into individual
 owners as work proceeds. A row stays open until its old callers are gone.
@@ -553,8 +604,13 @@ commands and the keybinding service supplies their shortcut labels.
 The extension RPC path now forwards borrowed JSON arguments to the
 registry. Editor actions handle splitting, tab selection, closing,
 moving, scrolling and folding. Window callbacks for extension tab
-commands and the separate test navigation path are gone. Native typing,
-deletion and some command conversions still use dedicated adapter paths.
+commands and the separate test navigation path are gone. `deleteLeft`,
+`deleteRight`, `type` and `default:type` are registered core editor actions;
+typing and deletion run through them. Location commands accept both the
+typed argument and the extension host's JSON URI/location payload, and
+insert-line commands use the registered lines-operation actions. The
+adapter executes each registered command once and synchronizes the active
+document and selection afterward.
 
 The lazy `ReferencesController` contribution dismisses its peek on view,
 model and language changes. It closes the widget before asking

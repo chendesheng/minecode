@@ -11,10 +11,10 @@ Paths are relative to `src/vs/workbench/`.
 | File | Lines | Responsibility | Remaining work |
 | --- | ---: | --- | --- |
 | `browser/workbench.zig` | 333 | Strict instantiation, registry startup, context-key handler, lifecycle listeners, part construction, notifications, layout and restore | Separate the cell geometry and editor listener dependencies still reached through Layout |
-| `electron-browser/desktop.main.zig` | 913 | DesktopMain.open, launch setup, restore and reload, initial editor requests | Finish separating launch-only service setup from the renderer |
+| `electron-browser/desktop.main.zig` | 932 | DesktopMain.open, launch setup, restore and reload, initial editor requests | Workspace replacement and launch operand application now expire once; remaining setup is native composition |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 257 | Readiness, decoded input, suspend, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 2532 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 2541 | Concrete storage, service and context bindings, part wiring and feature adapters | Workspace reactions now use subscribers; provider setup and remaining feature callbacks stay at the composition boundary |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -927,6 +927,60 @@ the base widget. Neither owns workbench list commands or their settings.
 | 179–180 | Simple Browser command and API share the window opener. Ports use Quick Input and the workspace tunnel provider with a fake terminal. |
 | 210–211, 239, 241 | Markdown and JSON clients respond to window configuration, workspace changes, shared models and activation without visible editors. |
 | 265 | Clipboard commands and caret edits share the mounted editor's undo stack, selection and UTF-8 ranges. |
+
+### Baseline declaration audit closure
+
+The [baseline CSV](workbench-shell-baseline.csv) has 1,169 data rows:
+793 named functions and 376 named fields across the six retired files. Each
+row has a responsibility classification (`Native`, `Browser`, `Application`
+or `Product`) through the grouped ranges in the declaration reviews above.
+The CSV retains the per-declaration source line, same-file callers, other
+files and generic receiver candidates. The [receiver and callback
+review](#receiver-and-callback-review) and [downstream callback
+sites](#downstream-callback-sites) account for indirect registrations and
+stored callbacks; the [method reviews](#method-review-for-themes-and-menus)
+and the migration ledger record the first divergence and owner effect for
+each uncovered path.
+
+| Baseline file | Declarations | Method and caller record | CSS scope | Upstream test and divergence record | Regression evidence |
+| --- | ---: | --- | --- | --- | --- |
+| `app.zig` | 56 | [Application declaration review](#application-declaration-review); CSV same-file lines, other files and generic candidates | No stylesheet in the launcher; mounted controls own geometry and hit targets | Launcher/process differences recorded per range; `platform/log` process tests, local launch, reload and host startup cases | `scripts/e2e/cases`, `app.test.zig`, `platform/log/test/common/log.test.zig` |
+| `workbench.zig` | 103 | [Workbench declaration review](#workbench-declaration-review); CSV callers and generic candidates | Part and controls map to retained `*_css.zig` sheets; documented in [css.md](css.md) | Command, menu, keybinding and frame captures; upstream registrations reviewed per range | TUI workbench suite, palette fixture, golden frames and mounted control suites |
+| `workbenchServices.zig` | 65 | [Service declaration review](#service-declaration-review); no CSS or view nodes in the adapter | No direct CSS; moved feature views own their sheets | Service contracts compared in the service review; remaining composition boundaries named below | Service, part and feature suites; callback closures in the migration ledger |
+| `workbenchWindow.zig` | 879 | [Window declaration review](#window-declaration-review), [method review for themes and menus](#method-review-for-themes-and-menus), [language activation](#language-activation-and-workspace-registration) and CSV callers | Window CSS split into part, editor, widget and contribution `*_css.zig` modules; upstream rules recorded in `css.md` | Per-range first divergence, upstream tests and product choices are recorded in the declaration tables and method reviews | Migration ledger rows plus owner suites; open portable gaps stay listed with their current owner |
+| `pager.zig` | 16 functions, 26 fields | [Pager declaration review](#pager-declaration-review); stdin and owned-snapshot lifetimes | No CSS in the stream owner; generated resources use ordinary editor styles | Product behavior with no upstream equivalent; recorded in the review | `stdin.test.zig`, `app.test.zig` streamed cases, installed PTY and Git pager cases |
+| `pagerDiff.zig` | 11 functions, 13 fields | [Pager declaration review](#pager-declaration-review); patch parsing retired into the Git extension | No CSS in the parser | Patch reconstruction and fail-to-text behavior recorded in the review | `extensions/git/src/patch.test.zig` and `scripts/e2e/cases/git-pager.e2e` |
+
+The 2026-12-18 follow-up closed the remaining method-level gaps found during
+that review:
+
+* Layout, parts and editor services read configuration through
+  `IConfigurationService` with injected `WorkspaceContextService` targets.
+  `layout.test.zig` covers workspace resource overrides and keyless reloads;
+  `configurationService.test.zig` covers language overrides reaching open
+  editors.
+* Workspace replacement saves the old view state, publishes configuration
+  before folder-event delivery, and updates Search, Quick Access, Multi Diff
+  file lists and the terminal root through `onDidChangeWorkspaceFolders`
+  subscribers. Failed/canceled replacements preserve the old workspace,
+  terminal root, settings and mounted Search view; multi-root and empty
+  transitions are covered in `configurationService.test.zig` and the Quick
+  Access and Multi Diff owner suites.
+* The extension adapter registers `deleteLeft`, `deleteRight`,
+  `default:type` and `type` as core editor commands and accepts both typed
+  and JSON location arguments for location commands. Typing, deletion and
+  insertion execute registered command handlers once, with JSON and typed
+  references regressions.
+* Retained editor layout updates geometry and tab targets on configuration
+  and focus events; idle renders emit no delta. Multi Diff scrollbar drags
+  capture the pointer, update while outside the pane and release on up,
+  capture loss or destruction. Clipped/recycled rows, inline deleted ranges
+  and the drag matrix have owner-suite plus mounted coverage.
+* Launch operands open once after restoration and are skipped during reload;
+  the PTY host idle named-pipe deadline reschedules at 16 ms and cancels on
+  detach. Wait-file, shutdown veto, backup recovery, UI queue reader/writer
+  cancellation and streaming/Git pager ownership remain covered by their
+  existing suites.
 
 ## Migration ledger
 

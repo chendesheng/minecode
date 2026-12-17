@@ -9,6 +9,53 @@ The reference is `vscode/src/vs/workbench/browser/workbench.ts` at
 The [shell inventory](workbench-shell-inventory.md) tracks the remaining
 desktop adapters, importers, tests and ownership gaps.
 
+## Contract, workspace and retained-view review on 2026-12-18
+
+Layout and the parts now receive `IConfigurationService` and
+`WorkspaceContextService` separately when they bind settings. Resource
+overrides, keyless reloads, single-folder workspace targets and Zen Mode
+overrides flow through `getValueWithOverrides`; editor configuration,
+breadcrumbs, diff options and the search query builder consume the
+configuration interface. `layout.test.zig` checks workspace-root and
+language overrides through the mock interface, and
+`configurationService.test.zig` checks language overrides on open editors.
+
+`TerminalWorkbench.replaceWorkspace` stages the new workspace, saves the old
+view state before the swap, updates configuration before emitting the folder
+event, and keeps the previous workspace alive through event delivery.
+Search, Quick Access, Multi Diff file lists and the terminal root now react
+through `onDidChangeWorkspaceFolders` subscribers instead of direct shell
+calls. Even a same-folder replacement publishes an empty change set so
+list-focused and search state reset consistently. A cancelled or failed
+configuration replacement rolls back the workspace and its configuration and
+leaves the terminal root, settings and mounted Search view untouched.
+Multi-root additions, removals and empty-window transitions are covered in
+the configuration, Quick Access and Multi Diff owner suites.
+
+The extension adapter now uses the registered core editor commands for
+`deleteLeft`, `deleteRight`, `type` and `default:type`, accepts both typed
+and JSON location arguments, and runs the generic command branch once before
+synchronizing the active document and selection. Focus returns to the active
+pane after a cancelled close dialog or split removal, and closing a dirty
+editor releases its working copy while the window remains open.
+
+Retained editor layout keeps geometry updates on configuration and group
+events while `EditorPart.beforePaint` prepares the mounted area before
+presentation; idle frames emit no frame delta and inactive splits retain
+their bounds and tab hit targets. Multi Diff scrollbar drags now capture the
+window pointer, continue while the pointer is outside the pane, and release
+cleanly on pointer up, capture loss or widget destruction. Clipped and
+recycled rows remain owner-suite and mounted regressions, and inline deleted
+ranges keep their diff-editor view-zone tests.
+
+Launch operands are applied once after restoration (and skipped during
+reload or pager launches) by `DesktopMain.openLaunchEditors`, including when
+a session is restored for backup recovery. The PTY transport's idle named-pipe
+deadline reschedules itself for 16 ms and cancels on detach, matching the
+headless scheduling contract on every platform. Reader/writer cancellation,
+wait-file exit status, shutdown vetoes and backup recovery retain their
+existing lifecycle tests.
+
 ## Startup and input ownership on 2026-12-17
 
 The [native host review](workbench-shell-inventory.md#native-host-requests)
