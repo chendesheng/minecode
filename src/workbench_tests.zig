@@ -219,6 +219,7 @@ comptime {
     _ = @import("./vs/workbench/contrib/bulkEdit/test/browser/bulkEditPreview.test.zig");
     _ = @import("./vs/workbench/contrib/bulkEdit/test/browser/bulkFileEdits.test.zig");
     _ = @import("./vs/workbench/test/browser/parts/editor/editorGroupModel.test.zig");
+    _ = @import("./vs/workbench/test/browser/parts/editor/sideBySideEditorInput.test.zig");
     _ = @import("./vs/workbench/common/editor/diffEditorInput.zig");
     _ = @import("./vs/workbench/test/browser/parts/editor/editor.test.zig");
     _ = @import("./vs/workbench/common/memento.zig");
