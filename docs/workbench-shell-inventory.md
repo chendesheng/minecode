@@ -582,6 +582,36 @@ Settings, Extension Details and Image Preview use body listeners.
   alone never opens an editor. The link opens asynchronously on release.
   Individual header action targets and retained document updates remain open.
 
+## Mounted test classification
+
+At `455f83f55`, `src/tui/workbench.test.zig` contained 311 top-level
+tests. A first pass by test name identifies 222 candidates for owner
+review and 89 likely window integration cases. These are review queues.
+Check each test body and the pinned suite before moving it. Some exercise
+more than one service. A mounted test can still use TestWindow and run
+in the TUI root after it moves.
+
+Numbers below are one-based test ordinals at that revision, independent
+of later line edits. To look up an entry, run
+
+```sh
+git show 455f83f55:src/tui/workbench.test.zig | awk '/^test "/ {print ++n, NR, $0}'
+```
+
+| Initial destination for review | Cases | Ordinals |
+| --- | ---: | --- |
+| Owner · Editor groups, commands, models and transfers | 34 | 11–12, 14, 18–26, 30–33, 35, 52, 107–108, 115, 134–135, 168, 203–204, 206–207, 223–224, 259, 270, 273, 304 |
+| Owner · Explorer, reveal and file commands | 16 | 36, 46–47, 49–51, 91, 98, 127–131, 277, 297–298 |
+| Owner · Layout, composites, bars and context keys | 48 | 1, 3–4, 37–39, 42–44, 77, 81–82, 85–86, 103, 105–106, 116, 132, 137, 139, 147–150, 161–164, 174–178, 181–183, 193, 199–200, 208, 225–227, 272, 278, 290–291 |
+| Owner · Quick access, lists and history | 24 | 53–56, 61–63, 151–160, 197–198, 209, 246, 274, 301, 305 |
+| Owner · Editor contributions, actions and navigation | 38 | 6, 10, 79, 117–118, 122, 133, 136, 194, 201, 213–214, 229–235, 243–244, 254–255, 258, 260–265, 269, 271, 275–276, 280, 296, 299–300 |
+| Owner · Files, providers, workspace and services | 31 | 2, 8–9, 34, 45, 65, 67–73, 75–76, 80, 87, 92–96, 99, 165, 179–180, 210–211, 239, 241, 302 |
+| Owner · Bulk edits, comparison and workspace undo | 10 | 215–222, 228, 252 |
+| Owner · Extension, terminal and task owners | 21 | 123–124, 169, 236, 281–289, 292–295, 303, 309–311 |
+| Window · Window lifecycle, bootstrap and native event order | 27 | 5, 13, 66, 97, 110–114, 138, 184–192, 195–196, 202, 205, 237–238, 240, 245 |
+| Window · Window input, modal editing, capture and clipboard | 36 | 16–17, 27–29, 40–41, 48, 57–60, 64, 78, 83–84, 88–90, 100–102, 104, 109, 121, 125, 140, 142, 171–173, 212, 266–268, 306 |
+| Window · Presentation, integrated providers and installed services | 26 | 7, 15, 74, 119–120, 126, 141, 143–146, 166–167, 170, 242, 247–251, 253, 256–257, 279, 307–308 |
+
 ## Migration ledger
 
 | Previous entry point | Current owner and lifetime | Verification |

@@ -1145,8 +1145,10 @@ Make each checker change in the same change as the corresponding migration.
   restored Multi Diff scenarios follow the SCM resolver, input, file list
   and layout debug suites. All 25 still use the TUI root and desktop test
   window. The image editor, viewer and media input suites now own five
-  more cases plus a new fallback button test. The remaining 311 cases in `src/tui/workbench.test.zig` include
-  integration scenarios and owner-specific tests still to classify.
+  more cases plus a new fallback button test. The
+  [mounted test classification](workbench-shell-inventory.md#mounted-test-classification)
+  at `455f83f55` identifies 222 candidates for owner review and 89 likely
+  integration tests by name. These counts are a starting point for review.
 - [x] The benchmark default and help use `src/vs/workbench/browser/workbench.zig`.
 - [x] Run the before/after comparison with the same fixed baseline input.
 - [x] Update [design](design.md), [terminal UI](terminal-ui.md), the
