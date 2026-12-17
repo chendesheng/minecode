@@ -83,3 +83,25 @@ pub fn finishConfigurationUpdates(workbench: *Workbench) !void {
     }
     return error.ConfigurationUpdateTimedOut;
 }
+
+pub fn waitForSaveCompletion(workbench: *Workbench, completion: enum { closed, next_dialog, quit }) !void {
+    const clock = @import("../vs/base/common/timeCompat.zig");
+    const deadline = clock.milliTimestamp(std.testing.io) + 5000;
+    while (clock.milliTimestamp(std.testing.io) < deadline) {
+        const done = switch (completion) {
+            .closed => workbench.tabCount() == 0,
+            .next_dialog => workbench.isDialogOpen(),
+            .quit => workbench.lifecycle.will_shutdown,
+        };
+        if (done) return;
+        _ = workbench.window_events.dispatch(clock.milliTimestamp(std.testing.io));
+        std.testing.io.sleep(.fromMilliseconds(1), .awake) catch {};
+    }
+    return error.SaveTimeout;
+}
+
+pub fn dispatchWindowShortcut(workbench: *Workbench, key: *const ui.KeyEvent) bool {
+    var event = key.*;
+    workbench.ui_window.document().dispatchEvent(&event);
+    return event.default_prevented;
+}
