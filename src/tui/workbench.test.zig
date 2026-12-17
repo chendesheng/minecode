@@ -4024,6 +4024,12 @@ test "desktop JSON activation observes existing models and releases trust on shu
         try @TypeOf(wb.text_model_resolver).documentOf(reference).setLanguage("json");
         _ = try DesktopMain.startup(wb);
         const json = &wb.language_extensions.json.?;
+        const registry_id = @import("../vs/platform/configuration/common/configurationRegistry.zig").configuration_registry_id;
+        const registry = try (try wb.instantiation.getDelayed(registry_id)).get();
+        try std.testing.expectEqual(registry, wb.preferences.registry.?);
+        try std.testing.expectEqual(registry, json.registry);
+        try std.testing.expectEqual(wb.configuration_api.context, json.settings.context);
+        try std.testing.expectEqual(wb.model_service_api.context, json.model_service.context);
         try std.testing.expect(json.activation != null or json.client != null);
         try std.testing.expect(json.trust_listener != null);
         try changes.fire(true);
