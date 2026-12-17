@@ -1812,7 +1812,18 @@ pub const CommandContribution = struct {
         };
     }
 
-    pub fn multiDiffActions(self: *CommandContribution) [4]platform_actions.Action2 {
+    /// The built-in extension supplies descriptors before activation. The
+    /// terminal palette interleaves these three groups with SCM actions.
+    pub fn repositoryActions(self: *CommandContribution) [28]platform_actions.Action2 {
+        return self.stashActions() ++ self.refreshActions() ++ self.checkoutActions() ++
+            [_]platform_actions.Action2{self.cancelOperationAction()};
+    }
+
+    pub fn resourceActions(self: *CommandContribution) [16]platform_actions.Action2 {
+        return self.openActions() ++ self.diffActions() ++ self.multiDiffActions();
+    }
+
+    fn multiDiffActions(self: *CommandContribution) [4]platform_actions.Action2 {
         return .{
             .{
                 .command = .{ .id = "git.viewChanges", .title = "View Changes", .category = "Git", .icon = "diff-multiple", .precondition = &not_operation },
@@ -1851,7 +1862,7 @@ pub const CommandContribution = struct {
         };
     }
 
-    pub fn diffActions(self: *CommandContribution) [6]platform_actions.Action2 {
+    fn diffActions(self: *CommandContribution) [6]platform_actions.Action2 {
         return .{
             .{
                 .command = .{ .id = "git.diff.stageHunk", .title = "Stage Block", .category = "Git", .icon = "plus", .precondition = &stageable_diff_palette },
@@ -2141,7 +2152,7 @@ pub const CommandContribution = struct {
     }
 
     /// Terminal affordance for the progress-notification Cancel button.
-    pub fn cancelOperationAction(self: *CommandContribution) platform_actions.Action2 {
+    fn cancelOperationAction(self: *CommandContribution) platform_actions.Action2 {
         var action = self.actionDescriptor("git.cancelOperation", "Cancel Git Operation", cancelOperation, .{});
         action.command.category = "Git";
         action.command.precondition = &operation_running;
@@ -2153,7 +2164,7 @@ pub const CommandContribution = struct {
         _ = repository.cancelOperation();
     }
 
-    pub fn checkoutActions(self: *CommandContribution) [8]platform_actions.Action2 {
+    fn checkoutActions(self: *CommandContribution) [8]platform_actions.Action2 {
         var merge_abort = self.visibleActionDescriptor("git.mergeAbort", "Abort Merge", abortMerge);
         merge_abort.command.precondition = &merge_active;
         var rebase_abort = self.visibleActionDescriptor("git.rebaseAbort", "Abort Rebase", abortRebase);
@@ -2238,7 +2249,7 @@ pub const CommandContribution = struct {
         self.scheduleOperation(provider.root, operation_mod.stash, if (pop) .{ .stash_pop = null } else .{ .stash_apply = null }, handler);
     }
 
-    pub fn stashActions(self: *CommandContribution) [5]platform_actions.Action2 {
+    fn stashActions(self: *CommandContribution) [5]platform_actions.Action2 {
         var actions = [_]platform_actions.Action2{
             self.actionDescriptor("git.stash", "Stash", stash, .{StashMode.tracked}),
             self.actionDescriptor("git.stashStaged", "Stash Staged", stash, .{StashMode.staged}),
@@ -2279,7 +2290,7 @@ pub const CommandContribution = struct {
         }
     }
 
-    pub fn refreshActions(self: *CommandContribution) [14]platform_actions.Action2 {
+    fn refreshActions(self: *CommandContribution) [14]platform_actions.Action2 {
         var initialize = self.visibleActionDescriptor("git.init", "Initialize Repository", initRepository);
         initialize.command.precondition = &can_init;
         return .{
@@ -2374,7 +2385,7 @@ pub const CommandContribution = struct {
         };
     }
 
-    pub fn openActions(self: *CommandContribution) [6]platform_actions.Action2 {
+    fn openActions(self: *CommandContribution) [6]platform_actions.Action2 {
         var change = platform_actions.Action2{
             .command = .{ .id = "git.openChange", .title = "Open Change", .category = "Source Control", .precondition = &git_command_visible },
             .f1 = true,

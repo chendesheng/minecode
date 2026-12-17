@@ -244,13 +244,9 @@ pub const ActionContributions = struct {
     github_publish: Action2,
     scm_set_active_provider: Action2,
     simple_browser: []const Action2,
-    git_stash: []const Action2,
-    git_refresh: []const Action2,
-    git_checkout: []const Action2,
-    git_cancel_operation: Action2,
+    git_repository: []const Action2,
     git_remote: []const Action2,
-    git_open: []const Action2,
-    git_diff: []const Action2,
+    git_resources: []const Action2,
     markdown: []const Action2,
     themes: []const Action2,
 };
@@ -329,10 +325,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     for (@import("browser/actions/layoutActions.zig").appearance_actions) |action| try commands.registerAction(instantiation, action);
     for (@import("browser/actions/layoutActions.zig").zen_tabs_actions) |action| try commands.registerAction(instantiation, action);
     for (panel_actions.focus_and_switch_actions) |action| try commands.registerAction(instantiation, action);
-    for (contributions.git_stash) |action| try commands.registerAction(instantiation, action);
-    for (contributions.git_refresh) |action| try commands.registerAction(instantiation, action);
-    for (contributions.git_checkout) |action| try commands.registerAction(instantiation, action);
-    try commands.registerAction(instantiation, contributions.git_cancel_operation);
+    for (contributions.git_repository) |action| try commands.registerAction(instantiation, action);
     try commands.registerAction(instantiation, scm_view_mod.changes_menu_action);
     try commands.registerAction(instantiation, scm_history_view_mod.graph_menu_action);
     try commands.registerAction(instantiation, scm_history_view_mod.view_changes_action);
@@ -340,8 +333,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     try commands.registerAction(instantiation, contributions.scm_set_active_provider);
     for (contributions.git_remote) |action| try commands.registerAction(instantiation, action);
     for (scm_contribution.view_actions) |action| try commands.registerAction(instantiation, action);
-    for (contributions.git_open) |action| try commands.registerAction(instantiation, action);
-    for (contributions.git_diff) |action| try commands.registerAction(instantiation, action);
+    for (contributions.git_resources) |action| try commands.registerAction(instantiation, action);
     const quick_diff_widget = @import("contrib/scm/browser/quickDiffWidget.zig");
     for (quick_diff_widget.editor_actions) |action| try commands.registerEditorAction(instantiation, action);
     for (quick_diff_widget.widget_actions) |action| try commands.registerAction(instantiation, action);
