@@ -6703,14 +6703,31 @@ test "Workbench: a capable terminal uploads and paints the image" {
     picker.accept();
     try std.testing.expectEqual(@as(f64, 2), tagScale(@import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").fromTab(tab).?.currentScale()));
 
-    // Activating the pane must not zoom it until the next click.
-    const click = ui.MouseEvent{ .kind = .down, .button = .left, .x = 2, .y = 2 };
-    const registered = tab.registered_pane.?;
+    // The viewer records focus and modifiers before the group takes focus.
+    try renderFrame(workbench, &out.writer);
     const image = @import("../vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig").fromTab(tab).?;
-    try std.testing.expect(try registered.mouse.?(registered.context, &click, true));
+    const body = image.body.element.?;
+    const origin = body.boundingRect();
+    const x = origin.x.snap() + 2;
+    const y = origin.y.snap() + 2;
+    const down = ui.MouseEvent{ .kind = .down, .button = .left, .x = x, .y = y };
+    const up = ui.MouseEvent{ .kind = .up, .button = .left, .x = x, .y = y };
+    workbench.ui_window.document().blur();
+    try dispatchWindowPointer(workbench, down);
+    try std.testing.expect(body.contains(workbench.ui_window.document().focusedElement()));
+    try dispatchWindowPointer(workbench, up);
     try std.testing.expectEqual(@as(f64, 2), tagScale(image.currentScale()));
-    try std.testing.expect(try registered.mouse.?(registered.context, &click, false));
+    try dispatchWindowPointer(workbench, down);
+    try std.testing.expectEqual(@as(f64, 2), tagScale(image.currentScale()));
+    try dispatchWindowPointer(workbench, up);
     try std.testing.expect(tagScale(image.currentScale()) > 2);
+    var zoom_out = down;
+    zoom_out.mods = .{ .alt = true, .ctrl = true };
+    try dispatchWindowPointer(workbench, zoom_out);
+    try dispatchWindowPointer(workbench, up);
+    try std.testing.expectEqual(@as(f64, 2), tagScale(image.currentScale()));
+    try dispatchWindowPointer(workbench, .{ .kind = .wheel, .x = x, .y = y, .mods = .{ .ctrl = true }, .delta_y = 1 });
+    try std.testing.expectApproxEqAbs(@as(f64, 1.85), tagScale(image.currentScale()), 0.0001);
 }
 
 test "Workbench: image files reload on change and open in a text editor" {
