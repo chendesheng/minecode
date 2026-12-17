@@ -1591,7 +1591,12 @@ The window’s top layer identifies modal input for the native menu and
 dialog widgets. Other overlays use a viewport sibling or a direct child
 of the workbench marked with `data-overlay`. A Settings pane mounted
 directly in the same container still uses pane coordinates. The breadcrumb
-picker and Accessible View use ContextView. A picker can own focus before
+picker and Accessible View use ContextView. It renders the delegate on
+show and subscribes to container layout until dismissal. File, outline
+and tree find interactions request one picker update at the next paint.
+Accessible View updates its toolbar on provider, focus, layout and theme
+changes. Its embedded editor participates in editor rendering.
+A picker can own focus before
 the title row exists. Mounting that row leaves the picker focused.
 The notification center and toasts share a focusable list. Only opening
 the center, focusing a toast or clicking the list takes keyboard focus.
@@ -4100,13 +4105,14 @@ a palette item.
   `DecorationsOverlay`, and an opaque highlight leaves the selection color in
   place. The selection therefore stays visible under the highlight in both
   cases.
-- `src/vs/editor/contrib/bracketMatching` ports the controller logic: jump to
-  bracket, select to bracket, remove brackets, and the cached bracket-match
-  data used for visual highlighting. The TUI turns that data into model
-  decorations and paints them through the ported `LineDecoration.filter` /
-  `extractWrapped` path, the same route find ranges take; matches that use the
-  with-overview-ruler mode also paint a marker in the overview-ruler column,
-  while CSS decoration classes remain unpainted.
+- `src/vs/editor/contrib/bracketMatching` owns the jump, select and remove
+  actions. After first render, the controller schedules a 50 ms update on
+  cursor, model, language configuration, content and focus changes.
+  Changing `editor.matchBrackets` clears the current matches immediately.
+  The default `always` finds enclosing pairs as well as adjacent pairs.
+  Each editor owns a decoration collection. View lines consume the ranges
+  through `LineDecoration.filter` and `extractWrapped`. Enclosing pairs
+  omit the overview ruler marker.
 - `src/vs/editor/contrib/multicursor` ports cursor insertion above/below,
   cursors at line ends/top/bottom, occurrence search sessions, and
   add/move/select-all occurrence actions. The TUI renders secondary cursors and

@@ -619,6 +619,9 @@ on allocations and input latency at the next release checkpoint.
 - [x] Present the first frame, input batches and background updates through
   the same window. The loop no longer forces the active view to refresh.
   EditorPart hit tests mounted groups without laying them out on motion.
+- [x] Mount ContextView delegates on show. Deliver layout after sash
+  endpoints and part geometry are current. Retain the Accessible View
+  caption and schedule picker tree updates from input and theme events.
 - [ ] Finish moving overlay preparation into the view and controller
   lifecycles. Retain their nodes across frames.
 - [x] The generic host label list and `removeHostLabels` are gone.
@@ -671,6 +674,10 @@ on allocations and input latency at the next release checkpoint.
 - [ ] Keep layout policy in Layout, Grid, SplitView and the registered parts.
   Port CSS by hand following the [stylesheet rules](css.md). Check class ID
   ranges across the shared editor and workbench document.
+- [x] Move bracket matching out of paint. The editor contribution owns
+  the 50 ms deadline and the decoration collection. A full redraw
+  invalidates every part. Release the scheduled request at the end of
+  text preparation so events raised later survive a frame.
 - [ ] Preserve the editor's `View`, `ViewPart`, `shouldRender`,
   `prepareRender`, `render` and scheduled flush sequence. Resize the existing
   window in place and keep inactive panes and tab state alive.
@@ -2262,3 +2269,19 @@ pressed Enter without selecting a menu row. At `d9d612762` the corrected
 test used Home before Enter and also activated the button by mouse.
 The focused Debug run passed both tests. These batches did not repeat
 the installed application or benchmark runs.
+
+### Editor scheduling and overlay layout on 2026-12-17
+
+The macOS arm64 Debug fast-dev batch through `c6d544b84` passed
+2,248 editor tests and skipped ten. It exposed a stale test owner,
+a missing layout event on a cell border change and an extra startup
+render. The initial bracket colorization tree emits a decoration
+change. TerminalViewHost now resolves the visible collection while the
+current frame still owns its request. The line pass reads the same
+collection. Later events still request another frame. Bracket matching
+tests now advance the contribution deadline before checking the grid.
+
+At `b217c64ed`, `zig build test-workbench test-tui -Dfast-dev -j4 -Dtest-workers=4`
+passed 2,785 workbench tests and 2,418 TUI tests with eight and 96 skips
+respectively. The earlier installed and timing results remain scoped to
+their recorded revisions.

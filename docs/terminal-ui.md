@@ -1695,12 +1695,13 @@ The terminal view currently has no minimap surface that can display it.
     selected spaces become `·` and tabs `→` while the selection is active. The
     other modes (`all`, `boundary`, `trailing`) and `none` are honored when the
     setting is present.
-  - Turns the cached bracket-matching data into model decorations and paints
-    them through `LineDecoration.filter`/`extractWrapped`, the same per-wrapped-
-    line route as find ranges. Highlights are hidden while a widget owns focus
-    and update on typing or cursor movement.
-  - Builds the editor tree as one surface; `Document.clear` rebuilds the tree
-    between frames while keeping the previous grid for the diff.
+  - The bracket contribution uses a window deadline to publish editor-owned
+    decorations. The line renderer consumes them through
+    `LineDecoration.filter` and `extractWrapped`.
+  - The editor retains the line window and chrome across frames.
+    `View.prepareRenderText` releases the scheduled request. Subsequent
+    events request the next pass. After rendering text the view collects
+    dirty parts once, prepares them and renders the same set.
   - The vertical scroll position is the editor's line-granular port of
     upstream `ViewLayout` (`src/vs/editor/common/viewLayout/viewLayout.zig`),
     built on the ported `LinesLayout` and `Scrollable`. It emits upstream's

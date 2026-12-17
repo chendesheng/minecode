@@ -286,6 +286,14 @@ message on layout and color changes. Body registration, removal,
 activation and terminal attachment update it directly. The text for
 an unavailable view differs from the browser's drag target prompt.
 
+After arranging parts and sash endpoints, Layout publishes the main
+container dimension, the active dimension and the container event,
+in that order. ContextView renders on show and follows the container
+event only while visible. The breadcrumb tree schedules a single update
+for pending input or theme changes. Accessible View keeps its caption
+mounted while the editor flushes. The single terminal container is
+both main and active.
+
 The same layout and reveal path supplies bounds to retained controls.
 The Problems filter follows `FilterViewPane.layoutBody` and
 `MarkersView.reInitialize` for positioning. `viewFilter.zig` mounts
