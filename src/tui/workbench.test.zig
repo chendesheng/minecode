@@ -16292,12 +16292,13 @@ test "Workbench: suspend is bound to ctrl+z unless the terminal has focus" {
     // The native window supplies the real SIGTSTP stop; the command only
     // routes to it, so a counting handler proves the whole path.
     var suspends: usize = 0;
-    wb.setSuspendHandler(.{ .context = &suspends, .run = struct {
+    wb.host_api.request_suspend = .{ .context = &suspends, .run = struct {
         fn run(context: *anyopaque) !void {
             const count: *usize = @ptrCast(@alignCast(context));
             count.* += 1;
         }
-    }.run });
+    }.run };
+    defer wb.host_api.request_suspend = null;
 
     const ctrl_z = ui.KeyEvent{ .key = .{ .char = 'z' }, .mods = .{ .ctrl = true } };
     try std.testing.expect(dispatchWindowShortcut(wb, &ctrl_z));

@@ -2613,13 +2613,6 @@ pub const TerminalWorkbench = struct {
     pub fn pointerShape(self: *const TerminalWorkbench) ui.Pointer {
         return self.ui_window.pointer;
     }
-
-    /// Native windows supply the POSIX job-control stop for
-    /// `workbench.action.suspend`; a workbench without a native terminal
-    /// (tests) leaves the host request unset.
-    pub fn setSuspendHandler(self: *TerminalWorkbench, handler: ?@import("../../base/common/async.zig").Continuation) void {
-        self.host_api.request_suspend = handler;
-    }
 };
 
 fn openTestingLocation(context: *anyopaque, item: std.json.Value) !void {

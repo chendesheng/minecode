@@ -878,18 +878,8 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     // The native host closes only after the lifecycle reports that every
     // veto and will-shutdown joiner is done, exactly like Electron closes the
     // window after the renderer acknowledges `onWillUnload`.
-    const shutdown_exit = &native.shutdown;
-    workbench.input_failure = &terminal_host.failure;
-    defer workbench.input_failure = null;
-    var suspend_host = terminal_workbench.SuspendHost{
-        .terminal_session = &terminal_session,
-        .workbench = workbench,
-        .terminal_host = &terminal_host,
-    };
-    workbench.setSuspendHandler(.{ .context = &suspend_host, .run = terminal_workbench.suspendToBackground });
-    defer workbench.setSuspendHandler(null);
     if (page) |*value| try value.start(.stdin(), &workbench.window_events, &terminal_host.failure);
     defer if (page) |*value| value.stop();
-    try terminal_host.run(&restore_timer, &shutdown_exit.requested);
+    try terminal_host.run(&terminal_session, &restore_timer, &native.shutdown.requested);
     return finishWindow(workbench.lifecycle.shutdown_reason, workbench.workspace, workbench.working_copy_backups, workbench.layout, workbench.part, &session_boot.registry.?, next_reload_state, allocator);
 }

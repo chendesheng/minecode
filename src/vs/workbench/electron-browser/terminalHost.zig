@@ -76,8 +76,15 @@ pub const TerminalHostLoop = struct {
 
     /// Wait on the native handles until the lifecycle has finished shutdown.
     /// Drain handlers before returning so suspended events cannot outlive the host.
-    pub fn run(self: *TerminalHostLoop, restore_timer: *WindowTimer, shutdown: *const bool) !void {
+    pub fn run(self: *TerminalHostLoop, session: *ui.TerminalSession, restore_timer: *WindowTimer, shutdown: *const bool) !void {
         const workbench = self.workbench;
+        var suspend_host = SuspendHost{ .terminal_session = session, .terminal_host = self };
+        const previous_suspend = workbench.host_api.request_suspend;
+        workbench.host_api.request_suspend = .{ .context = &suspend_host, .run = suspendToBackground };
+        defer workbench.host_api.request_suspend = previous_suspend;
+        const previous_failure = workbench.input_failure;
+        workbench.input_failure = &self.failure;
+        defer workbench.input_failure = previous_failure;
         defer workbench.window_events.joinHandlers();
         while (true) {
             const now_ms = time_compat.milliTimestamp(workbench.async_io);
@@ -262,22 +269,22 @@ pub fn setCellPixelSize(self: *Workbench, width_px: usize, height_px: usize) voi
 
 /// Native terminal state for the POSIX job-control stop behind
 /// `workbench.action.suspend`.
-pub const SuspendHost = struct {
+const SuspendHost = struct {
     terminal_session: *ui.TerminalSession,
-    workbench: *Workbench,
     terminal_host: *TerminalHostLoop,
 };
 
 /// Returns the terminal to the shell, stops the process with `SIGTSTP` and
 /// rebuilds the interactive screen when `fg` resumes it.
-pub fn suspendToBackground(context: *anyopaque) !void {
+fn suspendToBackground(context: *anyopaque) !void {
     const host: *SuspendHost = @ptrCast(@alignCast(context));
     if (builtin.os.tag == .windows) return;
-    try host.workbench.ui_window.resetPointer(host.terminal_session.writer());
+    const surface = host.terminal_host.workbench.ui_window;
+    try surface.resetPointer(host.terminal_session.writer());
     if (try host.terminal_session.suspendAndResume()) |size| host.terminal_host.resize(size);
     // The terminal no longer holds the previous frame; present every cell.
-    host.workbench.ui_window.invalidate();
-    host.workbench.ui_window.requestPresentation();
+    surface.invalidate();
+    surface.requestPresentation();
 }
 
 pub fn workbenchSashHighlighted(self: *const Workbench, sash: WorkbenchGrid.Sash) bool {
