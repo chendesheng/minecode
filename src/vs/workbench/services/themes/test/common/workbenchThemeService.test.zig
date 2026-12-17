@@ -489,8 +489,15 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
             var colors: std.json.ObjectMap = .empty;
             defer colors.deinit(allocator);
             try colors.put(allocator, "editor.background", .{ .string = "#123456" });
+            try colors.put(allocator, "list.hoverBackground", .{ .string = "#420000" });
+            try colors.put(allocator, "list.hoverForeground", .{ .string = "#00bb00" });
+            try colors.put(allocator, "editorWidget.border", .{ .string = "#00006f" });
             try workbench.setUserConfigurationValue("workbench.colorCustomizations", .{ .object = colors });
             try std.testing.expectEqual(@as(u8, 0x12), workbench.theme_controller.theme_palette.?.background.r);
+            const menu = workbench.context_menu_service.theme;
+            try std.testing.expectEqual(@as(u8, 0x42), menu.selection_background.r);
+            try std.testing.expectEqual(@as(u8, 0xbb), menu.selection_foreground.g);
+            try std.testing.expectEqual(@as(u8, 0x6f), menu.border.b);
             try workbench.setUserConfigurationValue("workbench.colorCustomizations", null);
             try std.testing.expectEqual(@as(u8, 0xff), workbench.theme_controller.theme_palette.?.background.r);
         }

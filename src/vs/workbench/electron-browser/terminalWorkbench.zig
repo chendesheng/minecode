@@ -100,7 +100,6 @@ const textmate_feature_mod = @import("../services/textMate/browser/textMateToken
 const TokenizationRegistry = @import("../../editor/common/tokenizationRegistry.zig").TokenizationRegistry;
 const theme_colors_mod = @import("../browser/themeColors.zig");
 const icon_registry_mod = @import("../../platform/theme/common/iconRegistry.zig");
-const codicons = @import("../../base/common/codicons.zig");
 const IDisposable = @import("../../base/common/lifecycle.zig").IDisposable;
 const breadcrumbs_control_mod = @import("../browser/parts/editor/breadcrumbsControl.zig");
 const outline = @import("../services/outline/browser/outline.zig");
@@ -1038,6 +1037,8 @@ pub const TerminalWorkbench = struct {
         picker_colors: ?Subscription = null,
         layout_colors: ?Subscription = null,
         document_colors: ?Subscription = null,
+        menu_colors: ?Subscription = null,
+        menu_icons: ?Subscription = null,
         testing_icons: ?Subscription = null,
         status_icons: ?Subscription = null,
         editor_icons: ?Subscription = null,
@@ -1065,6 +1066,8 @@ pub const TerminalWorkbench = struct {
         const palette = self.theme_controller.theme_palette;
         listeners.document_colors = try changes.listenDisposable(self, onDocumentThemeChanged);
         if (palette != null) try onDocumentThemeChanged(palette, self);
+        listeners.menu_colors = try theme_colors_mod.bindColorTheme(changes, palette, &self.context_menu_service);
+        listeners.menu_icons = try self.theme_controller.iconSource().bindIcons(&self.context_menu_service);
         listeners.testing_icons = try self.theme_controller.iconSource().bindIcons(self.testing_contribution.view);
         listeners.search_colors = try theme_colors_mod.bind(changes, palette, &self.search_window);
         listeners.breadcrumbs_colors = try theme_colors_mod.bind(changes, palette, &self.breadcrumbs);
@@ -1689,23 +1692,6 @@ pub const TerminalWorkbench = struct {
     fn reportMenuError(context: *anyopaque, err: anyerror) void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         if (self.activeTab()) |tab| tab.editor.setMessage("Menu action failed: {s}", .{@errorName(err)});
-    }
-
-    fn applyContextMenuTheme(self: *TerminalWorkbench, palette: ?*const theme_colors_mod.ThemeColors) void {
-        var theme = ui.ContextMenuTheme{};
-        if (palette) |colors| {
-            theme.background = colors.colorOr("menu.background", theme.background);
-            theme.foreground = colors.colorOr("menu.foreground", theme.foreground);
-            theme.border = colors.colorOr("menu.border", theme.border);
-            theme.separator = colors.colorOr("menu.separatorBackground", theme.separator);
-            theme.selection_background = colors.colorOr("menu.selectionBackground", theme.selection_background);
-            theme.selection_foreground = colors.colorOr("menu.selectionForeground", theme.selection_foreground);
-            theme.disabled = colors.colorOr("disabledForeground", theme.disabled);
-            theme.check_text = colors.icon(.{ .theme_icon = codicons.Codicon.check, .fallback = "✓" });
-            theme.radio_text = colors.icon(.{ .theme_icon = codicons.Codicon.circleFilled, .fallback = "●" });
-            theme.submenu_text = colors.icon(.{ .theme_icon = codicons.Codicon.chevronRight, .fallback = "›" });
-        }
-        self.context_menu_service.theme = theme;
     }
 
     pub fn isDialogOpen(self: *const TerminalWorkbench) bool {
@@ -2382,7 +2368,6 @@ pub const TerminalWorkbench = struct {
     fn onDocumentThemeChanged(palette: ?*const theme_colors_mod.ThemeColors, self: *TerminalWorkbench) !void {
         self.copy_support.feedback = theme_colors_mod.ThemeColors.flashFeedback(palette, &self.window_events);
         editor_contrib_css.registerTheme(self.ui_window.document(), if (palette) |colors| colors.interface() else null) catch {};
-        self.applyContextMenuTheme(palette);
     }
 
     pub fn ensureGlobalService(self: *TerminalWorkbench) !*keybinding_service.KeybindingService {

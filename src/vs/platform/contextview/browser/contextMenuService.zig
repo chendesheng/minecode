@@ -3,6 +3,10 @@
 // cell popup and the host focus event for browser window blur.
 const std = @import("std");
 const ui = @import("ui");
+const defaultMenuStyles = @import("../../theme/browser/defaultStyles.zig").defaultMenuStyles;
+const IColorTheme = @import("../../theme/common/themeService.zig").IColorTheme;
+const IIconPresenter = @import("../../theme/common/iconPresentation.zig").IIconPresenter;
+const Codicon = @import("../../../base/common/codicons.zig").Codicon;
 const Emitter = @import("../../../base/common/event.zig").Emitter;
 pub const Menu = @import("contextMenuHandler.zig").Menu;
 pub const Anchor = @import("contextMenuHandler.zig").Anchor;
@@ -42,12 +46,31 @@ pub const ContextMenuService = struct {
     overlay: ?ui.Window.OverlayRegistration = null,
     cursor_provider: ?ui.Window.CursorRegistration = null,
     theme: ui.ContextMenuTheme = .{},
+    icons: ?IIconPresenter = null,
     on_did_show_context_menu: Emitter(void),
     on_did_hide_context_menu: Emitter(void),
     errors: struct { context: *anyopaque, report: *const fn (*anyopaque, anyerror) void },
 
     pub fn init(allocator: std.mem.Allocator, context: *anyopaque, report: *const fn (*anyopaque, anyerror) void) ContextMenuService {
         return .{ .errors = .{ .context = context, .report = report }, .on_did_show_context_menu = .init(allocator), .on_did_hide_context_menu = .init(allocator) };
+    }
+
+    pub fn setColorTheme(self: *ContextMenuService, colors: ?IColorTheme) void {
+        self.theme = defaultMenuStyles(colors);
+        self.setIconPresenter(self.icons);
+    }
+
+    // MenuActionViewItem and SubmenuMenuActionViewItem use live icon classes
+    // in the browser. Replace the terminal glyphs without reopening the popup.
+    pub fn setIconPresenter(self: *ContextMenuService, presenter: ?IIconPresenter) void {
+        self.icons = presenter;
+        const defaults = ui.ContextMenuTheme{};
+        self.theme.check_text = if (presenter) |p| p.resolveIcon(.{ .theme_icon = Codicon.menuSelection, .fallback = defaults.check_text }) else defaults.check_text;
+        self.theme.radio_text = if (presenter) |p| p.resolveIcon(.{ .theme_icon = Codicon.circleFilled, .fallback = defaults.radio_text }) else defaults.radio_text;
+        self.theme.submenu_text = if (presenter) |p| p.resolveIcon(.{ .theme_icon = Codicon.menuSubmenu, .fallback = defaults.submenu_text }) else defaults.submenu_text;
+        if (self.current) |menu| {
+            if (menu.popup) |popup| popup.options.theme = self.theme;
+        }
     }
 
     pub fn attachWindow(self: *ContextMenuService, window: *ui.Window, focus: *Emitter(bool)) !void {

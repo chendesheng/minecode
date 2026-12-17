@@ -53,6 +53,18 @@ pub fn bind(changes: *ColorChanges, current: ?*const ThemeColors, target: anytyp
     return subscription;
 }
 
+/// Platform consumers receive IColorTheme without importing the workbench palette.
+pub fn bindColorTheme(changes: *ColorChanges, current: ?*const ThemeColors, target: anytype) !@import("../../base/common/event.zig").SignalSubscription {
+    const Listener = struct {
+        fn changed(palette: ?*const ThemeColors, owner: @TypeOf(target)) !void {
+            owner.setColorTheme(if (palette) |colors| colors.interface() else null);
+        }
+    };
+    const subscription = try changes.listenDisposable(target, Listener.changed);
+    try Listener.changed(current, target);
+    return subscription;
+}
+
 pub fn treeTwistie(palette: ?*const ThemeColors, expanded: bool) []const u8 {
     return icon_presentation.disclosureGlyph(if (palette) |colors| colors.icons else null, expanded);
 }
