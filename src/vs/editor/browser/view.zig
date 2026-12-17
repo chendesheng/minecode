@@ -88,6 +88,7 @@ pub const View = struct {
         // shared view context (theme, layout) before the other parts read it.
         self.handler = ViewEventHandler.init(self, handlerCallbacks());
         context.addEventHandler(&self.handler);
+        self.overlay_widgets.view_layout = context.view_layout;
         self.view_lines.init(allocator, context);
     }
 
@@ -272,7 +273,6 @@ pub const View = struct {
             options.text_height,
             host,
         );
-        self.context.view_layout.setOverlayMinWidth(self.overlay_widgets.maxMinContentWidth());
     }
 
     /// Port of upstream `View._getViewPartsToRender`. The coordinated

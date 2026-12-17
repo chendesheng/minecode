@@ -33,6 +33,7 @@ pub const ViewOverlayWidgets = struct {
     allocator: Allocator,
     widgets: std.ArrayList(IOverlayWidget),
     entries: std.ArrayList(WidgetRect),
+    view_layout: ?@import("../../../common/viewModel.zig").IViewLayout = null,
 
     pub fn init(allocator: Allocator) ViewOverlayWidgets {
         return .{
@@ -50,6 +51,7 @@ pub const ViewOverlayWidgets = struct {
 
     pub fn add(self: *ViewOverlayWidgets, widget: IOverlayWidget) !void {
         try self.widgets.append(self.allocator, widget);
+        self.updateMaxMinWidth();
     }
 
     pub fn remove(self: *ViewOverlayWidgets, id: []const u8) bool {
@@ -62,6 +64,7 @@ pub const ViewOverlayWidgets = struct {
                     if (entry.widget_context == widget.context) entry.widget_context = null;
                 }
                 _ = self.widgets.orderedRemove(index);
+                self.updateMaxMinWidth();
                 return true;
             }
         }
@@ -73,6 +76,10 @@ pub const ViewOverlayWidgets = struct {
             if (widget.on_before_node_removed) |callback| callback(widget.context, leaving_document);
         }
         if (leaving_document) self.entries.clearRetainingCapacity();
+    }
+
+    fn updateMaxMinWidth(self: *const ViewOverlayWidgets) void {
+        if (self.view_layout) |layout| layout.setOverlayMinWidth(self.maxMinContentWidth());
     }
 
     /// Upstream `_overlayWidgetsMinWidth`: the editor content is at least this

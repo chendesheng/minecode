@@ -1012,6 +1012,29 @@ const TestOverlay = struct {
     }
 };
 
+test "View: registering and removing an overlay sizes content before painting" {
+    const allocator = std.testing.allocator;
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "abc", "test.txt", 20, 4);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+
+    var overlay = TestOverlay{};
+    var widget = overlay.overlay();
+    widget.get_min_content_width = struct {
+        fn get(_: *anyopaque) usize {
+            return 50;
+        }
+    }.get;
+    try view.addOverlayWidget(widget);
+    try std.testing.expectEqual(50, editor.viewLayout().overlay_min_width);
+    try view.removeOverlayWidget("test.overlay");
+    try std.testing.expectEqual(0, editor.viewLayout().overlay_min_width);
+}
+
 test "View: overlay widget is placed top-right and takes focused keys" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
