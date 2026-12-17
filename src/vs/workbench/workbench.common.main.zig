@@ -183,6 +183,7 @@ pub fn attachDiffWidgetContributions(accessor: @import("../platform/instantiatio
     try widget.attachCodeEditorService((try accessor.get(@import("../editor/browser/services/codeEditorService.zig").code_editor_service_id)).*);
     try widget.attachContributions(&diff_editor_contributions, accessor);
     try editor_all.attachDiffBreadcrumbs(accessor, widget);
+    try widget.attachMenuServices(accessor);
 }
 
 pub fn registerViewContainers(registry: *@import("common/views.zig").ViewContainersRegistry, keys: @import("../platform/contextkey/common/contextkey.zig").IContextKeyService, icons: *@import("../platform/theme/common/iconRegistry.zig").IconRegistry) !void {

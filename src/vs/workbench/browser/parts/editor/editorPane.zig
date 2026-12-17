@@ -487,10 +487,6 @@ pub const Tab = struct {
         if (self.original_controllers) |controllers| controllers.attachWindow(window);
     }
 
-    pub fn attachDiffActionServices(self: *Tab, clipboard: @import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService, menu: @import("../../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService) void {
-        if (self.diff) |diff| diff.widget.attachActionServices(clipboard, menu);
-    }
-
     pub fn saveEditorViewState(self: *Tab, allocator: Allocator, group: u32) !?groups.SerializedEditorViewState {
         if (self.multi_diff) |multi| {
             const resource = try allocator.dupe(u8, multi.source_uri);
@@ -505,10 +501,6 @@ pub const Tab = struct {
 
     pub fn detachDiffBreadcrumbs(self: *Tab) void {
         if (self.diff) |diff| diff.widget.detachBreadcrumbs();
-    }
-
-    pub fn attachDiffGutterServices(self: *Tab, menus: *@import("../../../../platform/actions/common/menuService.zig").MenuService, context: @import("../../../../platform/contextkey/common/contextkey.zig").IContext, menu: @import("../../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService) void {
-        if (self.diff) |diff| diff.widget.attachGutterServices(menus, context, menu) catch {};
     }
 
     /// Multi-diff templates may have subscribed to shared services after the

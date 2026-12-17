@@ -1670,6 +1670,17 @@ pub const DiffEditorWidget = struct {
         return self.modified_view.pointerAt(modified_x, y);
     }
 
+    /// Both the standalone diff pane and embedded Multi Diff templates use
+    /// the widget's instantiation scope for clipboard and gutter actions.
+    pub fn attachMenuServices(self: *Self, accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !void {
+        const clipboard = try accessor.get(@import("../../../../platform/clipboard/common/clipboardService.zig").clipboard_service_id);
+        const menu = try accessor.get(@import("../../../../platform/contextview/browser/contextMenuService.zig").context_menu_service_id);
+        const menus = try accessor.get(@import("../../../../platform/actions/common/menuService.zig").menu_service_id);
+        const keys = try accessor.get(@import("../../../../platform/contextkey/common/contextkey.zig").context_key_service_id);
+        self.attachActionServices(clipboard.*, menu.*);
+        try self.attachGutterServices(menus, keys.getContext(), menu.*);
+    }
+
     pub fn attachActionServices(self: *Self, clipboard: Clipboard, menu: ContextMenu) void {
         self.inline_margin_menu.attach(clipboard, menu);
     }

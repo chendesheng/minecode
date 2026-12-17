@@ -910,10 +910,6 @@ pub const TerminalWorkbench = struct {
                         const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
                         host.editor_configuration.applyToTab(tab);
                         host.instantiation.invokeFunction(@import("../workbench.common.main.zig").attachDiffEditorContributions, .{tab}) catch {};
-                        tab.attachDiffActionServices(host.clipboard_api, host.context_menu_api);
-                        if (tab.diff != null) {
-                            tab.attachDiffGutterServices(&host.menu_service, host.core.context_keys.getContext(), host.context_menu_api);
-                        }
                     }
                 }.configure,
                 .configure_diff_widget = struct {
@@ -924,8 +920,6 @@ pub const TerminalWorkbench = struct {
                             widget.attachNativeInputServices(try @import("../browser/parts/editor/editorPane.zig").MultiDiffBindingServices.create(host.allocator, widget, &host.window_events));
                         }
                         try host.instantiation.invokeFunction(@import("../workbench.common.main.zig").attachDiffWidgetContributions, .{widget});
-                        widget.attachActionServices(host.clipboard_api, host.context_menu_api);
-                        try widget.attachGutterServices(&host.menu_service, host.core.context_keys.getContext(), host.context_menu_api);
                     }
                 }.configure,
                 .focus_editor = focusWindowEditor,
