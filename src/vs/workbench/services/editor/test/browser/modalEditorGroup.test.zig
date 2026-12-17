@@ -4,7 +4,6 @@
 const std = @import("std");
 const fixtures = @import("../../../../test/browser/workbenchTestServices.zig");
 const seedFile = fixtures.seedFile;
-const renderFrame = @import("../../../../electron-browser/terminalHost.zig").renderFrame;
 const FileEditorInput = @import("../../../../contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorInput;
 const editor_factory = @import("../../../../common/editor/editorFactory.zig");
 
@@ -40,7 +39,7 @@ pub fn Tests(comptime Window: type, comptime factory: @import("../../../../brows
             try std.testing.expectEqualSlices(@TypeOf(main.group.id), &.{main.group.id}, state.most_recent_active_groups);
             var out: std.Io.Writer.Allocating = .init(a);
             defer out.deinit();
-            try renderFrame(wb, &out.writer);
+            try wb.ui_window.render(&out.writer, .{});
             try std.testing.expectEqual(@as(usize, 0), modal.chromeHeight());
             try std.testing.expect(modal.rect.x.snap() > 0 and modal.rect.y.snap() > 0);
             try std.testing.expect(modal.rect.right().snap() < wb.cols and modal.rect.bottom().snap() < wb.rows);
@@ -113,11 +112,11 @@ pub fn Tests(comptime Window: type, comptime factory: @import("../../../../brows
             const settings = wb.activeTab().?;
             var out: std.Io.Writer.Allocating = .init(a);
             defer out.deinit();
-            try renderFrame(wb, &out.writer);
+            try wb.ui_window.render(&out.writer, .{});
             try wb.commands.execute("workbench.action.moveModalEditorToMain");
             try std.testing.expect(wb.part.modal.view == null);
             try std.testing.expectEqual(settings, main.activeTab().?);
-            try renderFrame(wb, &out.writer);
+            try wb.ui_window.render(&out.writer, .{});
             try std.testing.expect(main.tabs_visible);
         }
     };
