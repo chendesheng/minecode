@@ -353,6 +353,8 @@ pub const TerminalViewHost = struct {
         try self.view.addMarginOverlay(&self.line_decorations.base);
         try self.view.addMarginOverlay(&self.line_numbers.base);
         try self.view.addViewPart(&self.glyph_margin.base);
+        self.view.margin.attach(&self.context, &self.view.margin_overlays, &self.glyph_margin);
+        try self.view.addViewPart(&self.view.margin.base);
         try self.view.addViewPart(&self.block_decorations.base);
 
         self.view_model_handler = ViewEventHandler.init(self, .{
@@ -714,6 +716,11 @@ pub const TerminalViewHost = struct {
         ruler.setHeight(if (self.editor.scrollbar_width > 0) self.editor.textHeight() else 0);
         const scrollbar = &self.view.scrollbar;
         try self.view.flushAccumulatedAndRenderNow(&viewport, null);
+        if (self.view.margin.render_error) |err| {
+            self.view.margin.render_error = null;
+            self.view.margin.forceShouldRender();
+            return err;
+        }
         if (scrollbar.render_error) |err| {
             scrollbar.render_error = null;
             scrollbar.forceShouldRender();
@@ -1938,6 +1945,11 @@ pub fn EditorTests(comptime editor_factory: type) type {
                 if (overlay == &host.decorations_overlay.base) found_whole_line = true;
             }
             try std.testing.expect(found_line_decorations);
+            try std.testing.expect(!host.view.margin.base.shouldRender());
+            host.line_decorations.base.handler.forceShouldRender();
+            try std.testing.expect(host.view.margin.base.shouldRender());
+            try host.renderRange(1, 2);
+            try std.testing.expect(!host.view.margin.base.shouldRender());
             try std.testing.expect(found_whole_line);
             try std.testing.expect(host.lineDecorations(1) != null);
             try std.testing.expectEqual(@as(usize, 1), host.decorationsForLine(1).len);

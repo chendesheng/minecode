@@ -785,6 +785,8 @@ pub const View = struct {
         self.editor.setTopInset(clamped);
         if (clamped == self.top_inset_rows) return;
         self.top_inset_rows = clamped;
+        self.terminal_view_host.viewRef().marginPart().forceShouldRender();
+        self.terminal_view_host.viewRef().scrollbarPart().forceShouldRender();
         self.applyTopInset();
         self.needs_full_box_rebuild = true;
         self.invalidate();
@@ -867,6 +869,8 @@ pub const View = struct {
         if (self.status_bar_visible == visible) return;
         self.status_bar_visible = visible;
         self.editor.setStatusRow(visible);
+        self.terminal_view_host.viewRef().marginPart().forceShouldRender();
+        self.terminal_view_host.viewRef().scrollbarPart().forceShouldRender();
         self.invalidate();
     }
 
@@ -1417,6 +1421,7 @@ pub const View = struct {
         if (self.viewport_width == width and self.viewport_height == height) return;
 
         self.terminal_view_host.viewRef().scrollbarPart().endDrag();
+        self.terminal_view_host.viewRef().marginPart().forceShouldRender();
         if (self.mount == null) {
             try self.surface.resize(width, height);
             self.surface.document().tab_size = self.editor.tabSize();
@@ -2533,6 +2538,21 @@ pub const View = struct {
                 .host = if (self.needs_full_box_rebuild) null else &chrome_host,
             };
             defer scrollbar.target = null;
+            const margin = self.terminal_view_host.viewRef().marginPart();
+            margin.target = .{
+                .doc = doc,
+                .root = self.gutter_root orelse return error.DocumentRootMissing,
+                .context = self.terminal_view_host.marginContext(),
+                .gutter = gutter,
+                .area_height = editor.scrollableAreaHeight(),
+                .host = if (self.needs_full_box_rebuild) null else &chrome_host,
+                .line_numbers = &self.terminal_view_host.line_numbers,
+                .line_decorations = &self.terminal_view_host.line_decorations,
+                .line_highlight = self.terminal_view_host.currentLineMargin(),
+                .margin_decorations = self.terminal_view_host.marginDecorations(),
+                .folding = self.terminal_view_host.foldingDecorations(),
+            };
+            defer margin.target = null;
             try self.terminal_view_host.renderViewport();
         } else {
             self.terminal_view_host.viewRef().finishPreparingText();
@@ -2620,7 +2640,6 @@ pub const View = struct {
 
         _ = self.content_root orelse return error.DocumentRootMissing;
         const block_root = self.block_root orelse return error.DocumentRootMissing;
-        const gutter_root = self.gutter_root orelse return error.DocumentRootMissing;
         const overlay_widgets_root = self.overlay_widgets_root orelse return error.DocumentRootMissing;
         const content_widgets_root = self.content_widgets_root orelse return error.DocumentRootMissing;
         const status_root = self.status_root orelse return error.DocumentRootMissing;
@@ -2697,7 +2716,6 @@ pub const View = struct {
         try self.terminal_view_host.viewRef().renderDocumentParts(.{
             .tree = tree,
             .doc = doc,
-            .gutter_root = gutter_root,
             .zone_content_root = self.zone_content_root orelse return error.DocumentRootMissing,
             .zone_margin_root = self.zone_margin_root orelse return error.DocumentRootMissing,
             .overlay_widgets_root = overlay_widgets_root,
@@ -2706,19 +2724,11 @@ pub const View = struct {
             .overflowing_overlay_widgets_root = self.overflowing_overlay_widgets_root,
             .allow_overflow = self.terminal_view_host.options.get(.allowOverflow),
             .host = chrome_host_ptr,
-            .margin_context = self.terminal_view_host.marginContext(),
             .cols = cols,
             .text_height = text_height,
             .text_right = text_right,
             .gutter = gutter,
-            .tab_size = tab_size,
             .scroll_left = scroll_left,
-            .line_numbers = &self.terminal_view_host.line_numbers,
-            .line_decorations = &self.terminal_view_host.line_decorations,
-            .glyph_margin = self.terminal_view_host.glyphMargin(),
-            .line_highlight = self.terminal_view_host.currentLineMargin(),
-            .margin_decorations = self.terminal_view_host.marginDecorations(),
-            .folding = self.terminal_view_host.foldingDecorations(),
         });
         try updateStatus(self, doc, chrome_host_ptr, status_root, rows, cols);
         self.perf.chrome_subtrees_added += chrome_host.ops.added;

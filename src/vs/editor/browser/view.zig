@@ -19,9 +19,6 @@ const view_lines_mod = @import("./viewParts/viewLines/viewLines.zig");
 const content_widgets_mod = @import("./viewParts/contentWidgets/contentWidgets.zig");
 const overlay_widgets_mod = @import("./viewParts/overlayWidgets/overlayWidgets.zig");
 const margin_mod = @import("./viewParts/margin/margin.zig");
-const glyph_margin_mod = @import("./viewParts/glyphMargin/glyphMargin.zig");
-const current_line_mod = @import("./viewParts/currentLineHighlight/currentLineHighlight.zig");
-const margin_decorations_mod = @import("./viewParts/marginDecorations/marginDecorations.zig");
 const editor_scrollbar_mod = @import("./viewParts/editorScrollbar/editorScrollbar.zig");
 const view_zones_mod = @import("./viewParts/viewZones/viewZones.zig");
 const view_event_handler = @import("../common/viewEventHandler.zig");
@@ -30,9 +27,6 @@ const ViewEvent = view_events.ViewEvent;
 const Position = @import("../common/core/position.zig").Position;
 const ui = @import("ui");
 
-const LineNumbersOverlay = @import("./viewParts/lineNumbers/lineNumbers.zig").LineNumbersOverlay;
-const LinesDecorationsOverlay = @import("./viewParts/linesDecorations/linesDecorations.zig").LinesDecorationsOverlay;
-const FoldingDecorationProvider = @import("./viewParts/margin/foldingDecorations.zig").FoldingDecorationProvider;
 const PositionAffinity = @import("../common/model.zig").PositionAffinity;
 
 const RenderingContext = render_ctx.RenderingContext;
@@ -173,18 +167,11 @@ pub const View = struct {
         return &self.scrollbar;
     }
 
-    /// Terminal paint-boundary assembly: paints the margin,
-    /// overlay widgets and content widgets into the document. The line pass is
-    /// driven separately through `ViewLines.paintViewport`.
-    ///
-    /// Each chrome part owns a stable container, so the parts that retain their
-    /// DOM (margin rows, scrollbar cells, widget containers) can update only
-    /// their own subtree. Widgets are rebuilt per frame, as upstream does, but
-    /// only their containers are replaced and re-added to the box tree.
+    /// Terminal projection of view zones and widget containers. The margin
+    /// and scrollbar update their own DOM in the coordinated ViewPart pass.
     pub const DocumentPartsOptions = struct {
         doc: *ui.Document,
         tree: *ui.BoxTree,
-        gutter_root: *ui.Node,
         zone_content_root: *ui.Node,
         zone_margin_root: *ui.Node,
         overlay_widgets_root: *ui.Node,
@@ -197,19 +184,11 @@ pub const View = struct {
         /// Explicit box-tree sync for retained parts; null while a full box
         /// rebuild is pending and the boxes are rebuilt from the DOM instead.
         host: ?*RetainedViewPartHost,
-        margin_context: margin_mod.MarginContext,
         cols: usize,
         text_height: usize,
         text_right: usize,
         gutter: usize,
-        tab_size: usize,
         scroll_left: usize = 0,
-        line_numbers: *const LineNumbersOverlay,
-        line_decorations: *const LinesDecorationsOverlay,
-        glyph_margin: *const glyph_margin_mod.GlyphMarginWidgets,
-        line_highlight: ?*const current_line_mod.AbstractLineHighlightOverlay,
-        margin_decorations: *const margin_decorations_mod.MarginViewLineDecorationsOverlay,
-        folding: *const FoldingDecorationProvider,
     };
 
     pub fn renderDocumentParts(self: *View, options: DocumentPartsOptions) !void {
@@ -225,20 +204,6 @@ pub const View = struct {
             options.allow_overflow,
         );
         try self.view_zones.renderDocument(options.doc, options.zone_content_root, options.zone_margin_root, options.gutter, options.text_right -| options.gutter, options.scroll_left, host);
-        try self.margin.render(
-            options.doc,
-            options.gutter_root,
-            options.margin_context,
-            options.line_numbers,
-            options.line_decorations,
-            options.glyph_margin,
-            options.line_highlight,
-            options.margin_decorations,
-            options.folding,
-            options.gutter,
-            options.text_height,
-            host,
-        );
         try self.content_widgets.render(
             options.doc,
             options.tree,
@@ -397,8 +362,7 @@ pub const View = struct {
         if (self.view_lines.shouldRender()) return true;
         for (self.view_parts.items) |part| if (part.shouldRender()) return true;
         // Dynamic overlays are registered separately in the terminal view.
-        return ViewOverlays.shouldRenderChildren(self.content_overlays.items) or
-            ViewOverlays.shouldRenderChildren(self.margin_overlays.items);
+        return ViewOverlays.shouldRenderChildren(self.content_overlays.items);
     }
 
     /// Upstream coordinated-rendering stage 2: render the text lines and
@@ -418,7 +382,6 @@ pub const View = struct {
     pub fn prepareRender(self: *View, viewport: *const ViewportData) void {
         var rendering = RenderingContext.init(self.context.view_layout, viewport, self.view_lines.interface());
         ViewOverlays.prepareChildren(self.content_overlays.items, &rendering);
-        ViewOverlays.prepareChildren(self.margin_overlays.items, &rendering);
         for (self.pending_parts.items) |part| part.prepareRender(&rendering);
     }
 

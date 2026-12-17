@@ -25,6 +25,12 @@ const icon_presentation = @import("../../../../platform/theme/common/iconPresent
 const ui = @import("ui");
 
 const editorBrowser = @import("../../editorBrowser.zig");
+const events = @import("../../../common/viewEvents.zig");
+const ViewContext = @import("../../../common/viewModel/viewContext.zig").ViewContext;
+const ViewPart = @import("../../view/viewPart.zig").ViewPart;
+const ViewOverlays = @import("../../view/viewOverlays.zig").ViewOverlays;
+const DynamicViewOverlay = @import("../../view/dynamicViewOverlay.zig").DynamicViewOverlay;
+const rendering = @import("../../view/renderingContext.zig");
 const RetainedViewPartHost = editorBrowser.RetainedViewPartHost;
 /// Borrowed terminal gutter geometry and line projection for the current render.
 pub const MarginContext = struct {
@@ -119,6 +125,11 @@ const QuickDiffMarker = struct {
 /// whose number/fold/quick-diff paint changed rewrites its retained text nodes
 /// and rebuilds only that row's box subtree. Geometry changes reset the row set.
 pub const TerminalMargin = struct {
+    base: ViewPart = undefined,
+    overlays: ?*const std.array_list.Managed(*DynamicViewOverlay) = null,
+    glyphs: *const GlyphMarginWidgets = undefined,
+    target: ?RenderTarget = null,
+    render_error: ?anyerror = null,
     allocator: std.mem.Allocator,
     rows: std.array_list.Managed(*Row),
     next_rows: std.array_list.Managed(*Row),
@@ -192,6 +203,74 @@ pub const TerminalMargin = struct {
         }
     };
 
+    pub const RenderTarget = struct {
+        doc: *ui.Document,
+        root: *ui.Node,
+        context: MarginContext,
+        line_numbers: *const LineNumbersOverlay,
+        line_decorations: *const LinesDecorationsOverlay,
+        line_highlight: ?*const current_line_mod.AbstractLineHighlightOverlay,
+        margin_decorations: *const margin_decorations_mod.MarginViewLineDecorationsOverlay,
+        folding: *const FoldingDecorationProvider,
+        gutter: usize,
+        area_height: usize,
+        host: ?*RetainedViewPartHost,
+    };
+
+    // The terminal projects MarginViewOverlays and the glyph widgets onto
+    // the same rows. Collect the margin before either clears its request.
+    pub fn attach(self: *TerminalMargin, context: *ViewContext, overlays: *const std.array_list.Managed(*DynamicViewOverlay), glyphs: *const GlyphMarginWidgets) void {
+        self.overlays = overlays;
+        self.glyphs = glyphs;
+        self.base.init(context, .{
+            .onConfigurationChanged = onConfiguration,
+            .onScrollChanged = onScroll,
+            .onZonesChanged = onZones,
+            .onDecorationsChanged = onDecorations,
+        }, prepareRender, renderPart);
+        self.base.should_render_children = shouldRenderChildren;
+    }
+
+    fn onConfiguration(_: *anyopaque, _: *const events.ViewConfigurationChangedEvent) bool {
+        return true;
+    }
+
+    fn onScroll(_: *anyopaque, event: *const events.ViewScrollChangedEvent) bool {
+        return event.scrollTopChanged or event.scrollHeightChanged;
+    }
+
+    fn onZones(_: *anyopaque, _: *const events.ViewZonesChangedEvent) bool {
+        return true;
+    }
+
+    fn onDecorations(_: *anyopaque, _: *const events.ViewDecorationsChangedEvent) bool {
+        // Folding controls are projected from the folding model in this row.
+        return true;
+    }
+
+    fn shouldRenderChildren(part: *const ViewPart) bool {
+        const self: *const TerminalMargin = @fieldParentPtr("base", part);
+        return self.glyphs.base.shouldRender() or ViewOverlays.shouldRenderChildren(self.overlays.?.items);
+    }
+
+    fn prepareRender(part: *ViewPart, ctx: *rendering.RenderingContext) void {
+        const self: *TerminalMargin = @fieldParentPtr("base", part);
+        ViewOverlays.prepareChildren(self.overlays.?.items, ctx);
+    }
+
+    fn renderPart(part: *ViewPart, _: *rendering.RestrictedRenderingContext) void {
+        const self: *TerminalMargin = @fieldParentPtr("base", part);
+        const target = self.target orelse return;
+        const height = @max(1, target.area_height -| target.context.layout.horizontal_scrollbar_height);
+        self.render(target.doc, target.root, target.context, target.line_numbers, target.line_decorations, self.glyphs, target.line_highlight, target.margin_decorations, target.folding, target.gutter, height, target.host) catch |err| {
+            self.render_error = err;
+        };
+    }
+
+    pub fn forceShouldRender(self: *TerminalMargin) void {
+        if (self.overlays != null) self.base.handler.forceShouldRender();
+    }
+
     pub fn init(allocator: std.mem.Allocator) TerminalMargin {
         return .{
             .allocator = allocator,
@@ -205,9 +284,12 @@ pub const TerminalMargin = struct {
     pub fn setTheme(self: *TerminalMargin, theme: Theme) void {
         self.theme = theme;
         self.theme_dirty = true;
+        self.forceShouldRender();
     }
 
     pub fn deinit(self: *TerminalMargin) void {
+        if (self.overlays != null) self.base.deinit();
+        self.overlays = null;
         self.resetNodes();
         self.rows.deinit();
         self.next_rows.deinit();
@@ -216,6 +298,7 @@ pub const TerminalMargin = struct {
     /// Drops the retained row pointers when the document that owns their nodes
     /// is being cleared or replaced. The nodes are not touched.
     pub fn resetNodes(self: *TerminalMargin) void {
+        self.forceShouldRender();
         for (self.rows.items) |row| {
             self.allocator.destroy(row);
         }
