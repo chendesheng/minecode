@@ -40,7 +40,8 @@ const deprecated_tag: u32 = 2;
 const Service = @import("../../../../../editor/contrib/documentSymbols/browser/outlineModel.zig").OutlineModelService;
 const TextModel = @import("../../../../../editor/common/model/textModel.zig").TextModel;
 const ContentEvent = @import("../../../../../editor/common/textModelEvents.zig").InternalModelContentChangeEvent;
-const Features = @import("../../../../../editor/common/services/languageFeaturesService.zig").LanguageFeaturesService;
+const language_features = @import("../../../../../editor/common/services/languageFeatures.zig");
+const Features = language_features.ILanguageFeaturesService;
 const Disposable = @import("../../../../../base/common/lifecycle.zig").IDisposable;
 
 const Editor = @import("../../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
@@ -74,7 +75,7 @@ pub const DocumentSymbolsOutline = struct {
     cursor_listener: ?usize = null,
     cursor_timer: CursorTimer,
     published_version: ?u32 = null,
-    features: ?*Features = null,
+    features: ?*const Features = null,
     content_listener: ?usize = null,
     provider_listener: ?usize = null,
     markers: ?*MarkerDecorationsService = null,
@@ -155,12 +156,12 @@ pub const DocumentSymbolsOutline = struct {
         };
     }
 
-    pub fn bind(self: *DocumentSymbolsOutline, service: *Service, editor: *Editor, features: *Features) !void {
+    pub fn bind(self: *DocumentSymbolsOutline, service: *Service, editor: *Editor, features: *const Features, markers: *MarkerDecorationsService) !void {
         self.service = service;
         self.editor = editor;
         self.buffer = editor.model;
         self.features = features;
-        self.markers = editor.marker_decorations;
+        self.markers = markers;
         self.content_listener = try editor.model.onDidChangeContentWithContextId(self, onContent);
         self.provider_listener = try features.document_symbol_provider.on_did_change.listen(self, onProvidersChanged);
         self.cursor_listener = try editor.on_did_change_cursor_position.listen(self, onCursorPositionChanged);
@@ -490,12 +491,17 @@ pub const DocumentSymbolsOutlineCreator = struct {
         const models = try outline_model_mod.getOutlineModelService(accessor);
         const self = try models.allocator.create(DocumentSymbolsOutlineCreator);
         errdefer models.allocator.destroy(self);
-        self.* = .{ .models = models, .configuration = try accessor.get(config.configuration_service_id) };
+        self.* = .{
+            .models = models,
+            .configuration = try accessor.get(config.configuration_service_id),
+            .instantiation = try accessor.get(@import("../../../../../platform/instantiation/common/instantiationService.zig").instantiation_service_id),
+        };
         try self.register((try outline.getOutlineService(accessor)).*);
         return .from(DocumentSymbolsOutlineCreator, self, dispose);
     }
 
     models: *Service,
+    instantiation: *@import("../../../../../platform/instantiation/common/instantiationService.zig").InstantiationService,
     configuration: *config.IConfigurationService,
     references: usize = 1,
     registration: ?Disposable = null,
@@ -525,9 +531,9 @@ pub const DocumentSymbolsOutlineCreator = struct {
     fn createOutline(context: *anyopaque, pane: outline.OutlineEditor, target: outline.OutlineTarget) !?*IOutline {
         const self: *@This() = @ptrCast(@alignCast(context));
         const editor = pane.control orelse return null;
-        // Resolve against the selected control, including embedded editors.
-        // Language services can be attached after the creator is registered.
-        const features = editor.language_features orelse return null;
+        // The creator can run before extension activation. Resolve the
+        // registries at outline creation and observe provider registration.
+        const services = try self.instantiation.invokeFunction(resolveServices, .{});
         const model = try OutlineModel.empty(self.models.allocator);
         const instance = DocumentSymbolsOutline.create(self.models.allocator, model, .{
             .context = editor,
@@ -549,8 +555,20 @@ pub const DocumentSymbolsOutlineCreator = struct {
         instance.creator = self;
         result.uri = pane.resource;
         result.config.collapse_by_default = target == .Breadcrumbs or (target == .OutlinePane and self.initiallyCollapsed(pane.resource));
-        try instance.bind(self.models, editor, features);
+        try instance.bind(self.models, editor, services.features, services.markers);
         return result;
+    }
+
+    const Services = struct {
+        features: *const Features,
+        markers: *MarkerDecorationsService,
+    };
+
+    fn resolveServices(accessor: @import("../../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !Services {
+        return .{
+            .features = try accessor.get(language_features.language_features_service_id),
+            .markers = try accessor.get(@import("../../../../../editor/common/services/markerDecorations.zig").marker_decorations_service_id),
+        };
     }
 
     fn initiallyCollapsed(self: *@This(), resource: ?[]const u8) bool {

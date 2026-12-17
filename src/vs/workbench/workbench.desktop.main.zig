@@ -66,7 +66,6 @@ pub const LanguageExtensions = struct {
 
     pub fn activate(accessor: Accessor, self: *LanguageExtensions, io: std.Io, worker_io: std.Io, resolver: *Resolver, symbols: *Symbols) !void {
         if (self.editor_features != null) return;
-        const outlines = try @import("services/outline/browser/outline.zig").getOutlineService(accessor);
         const instantiation = try accessor.get(@import("../platform/instantiation/common/instantiationService.zig").instantiation_service_id);
         const window = instantiation.idle_queue orelse return error.MissingWindowQueue;
         const providers = try common.createEditorFeatures(accessor, instantiation.allocator, io);
@@ -90,7 +89,6 @@ pub const LanguageExtensions = struct {
         try common.EditorFeatures.registerServices(accessor, providers);
         self.editor_features = providers;
         self.features = providers.features;
-        outlines.notifyOutlineChanged();
     }
 
     pub fn markdownClient(self: *LanguageExtensions) !*@import("services/language/common/markdownLanguageClient.zig").Client {

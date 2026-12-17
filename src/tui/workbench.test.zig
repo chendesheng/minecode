@@ -577,8 +577,6 @@ test "Workbench: native markdown outline, sticky sections and folding" {
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
     try eventuallyContributions(workbench);
-    try workbench.enableLanguageFeatures();
-    try std.testing.expect(workbench.language_extensions.markdown_extension != null);
 
     const tab = workbench.activeTab().?;
     try tab.ensureControllers();
@@ -594,6 +592,9 @@ test "Workbench: native markdown outline, sticky sections and folding" {
     const outline = (try outlines.createOutline(pane, .OutlinePane)).?;
     defer outline.dispose();
 
+    try std.testing.expect(outline.is_empty);
+    try workbench.enableLanguageFeatures();
+    try std.testing.expect(workbench.language_extensions.markdown_extension != null);
     const deadline = time_compat.milliTimestamp(io) + 10000;
     var roots: []const outline_mod.TreeElement = &.{};
     while (time_compat.milliTimestamp(io) < deadline) {
