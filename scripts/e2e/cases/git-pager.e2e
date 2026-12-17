@@ -76,8 +76,11 @@ sh "git mv original.txt renamed.txt && git commit -qam PagerCommit"
 # The comparison must use the committed snapshot even after another edit.
 file alpha.txt "uncommitted\n"
 launch --git-pager show --cols 160
+# The retained stream and the comparison share the tab strip.
 expect-all
-    expect screen(:2) "Multi Diff Editor"
+    expect screen(:2) "stdin"
+    expect screen(:2) "PagerCommit (2 files)"
+    expect screen(:3) "Multi Diff Editor"
     expect screen(on-row="alpha.txt") "▾"
     expect screen(on-row="beta.txt") "▾"
     expect screen(on-row="alphaNew", ltrb=[,,80,]) "-alphaOld"
