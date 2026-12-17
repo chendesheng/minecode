@@ -867,7 +867,6 @@ pub const TerminalWorkbench = struct {
         try self.text_model_resolver.bindWorkingCopyService(&self.working_copy_service);
         self.git_extension.init(allocator, .{
             .builtin_host = self.builtin_host,
-            .scm = &self.scm,
             .window = &self.window_events,
             .trust = self.trust_requests.management,
             .open_documents = .forResolver(&self.text_model_resolver),
@@ -1837,7 +1836,7 @@ pub const TerminalWorkbench = struct {
         }
         // View bindings borrow repository objects, including those created
         // outside built-in extension activation.
-        self.scm.detachProvider();
+        self.scm.unmountViews();
         self.git_extension.deinit();
         self.search_window.destroy();
         self.deinitShellModels();

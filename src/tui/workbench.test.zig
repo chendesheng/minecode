@@ -14119,7 +14119,7 @@ test "Workbench: SCM owns both list registrations before provider activation" {
         try std.testing.expect(wb.scm.sidebar_menus == &wb.sidebar_menus);
         try std.testing.expect(wb.scm.changes.?.input_box.copy_support == &wb.copy_support);
         try std.testing.expectError(error.ProviderAlreadyExists, wb.scm.mount());
-        wb.scm.detachProvider();
+        wb.scm.unmountViews();
         try std.testing.expectEqual(before, wb.lists.lists.items.len);
         try std.testing.expect(wb.sidebar_part.getViewPaneContainer("scm") == null);
     }

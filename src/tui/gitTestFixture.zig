@@ -83,14 +83,13 @@ fn registerOpenedGitRepository(self: *TerminalWorkbench, provider: *repository_m
     if (scm_api.getRepository(provider.id) != null) return;
     const first = self.scm.changes == null;
     errdefer {
-        if (first) self.scm.detachProvider();
+        if (first) self.scm.unmountViews();
         self.git_extension.provider.detachSingleRepository(provider);
         self.git_extension.model.closeRepository(provider);
     }
     try self.git_extension.provider.attachRepository(provider, &self.window_events, self.host_api);
     if (first) try self.scm.mount();
-    const quick = provider.quickDiffProviders();
-    try self.scm.registerProvider(provider.interface(), &quick);
+    try provider.registerSourceControl(scm_api.*, self.scm.quick_diff_api.?.*);
     provider.watch(self.file_service_api) catch {};
     self.requestFrame();
 }

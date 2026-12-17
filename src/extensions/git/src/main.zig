@@ -13,7 +13,7 @@ const files = @import("../../../vs/platform/files/common/files.zig");
 const config = @import("../../../vs/platform/configuration/common/configuration.zig");
 const CommandContribution = @import("commands.zig").CommandContribution;
 const scm_common = @import("../../../vs/workbench/contrib/scm/common/scm.zig");
-const SCMContribution = @import("../../../vs/workbench/contrib/scm/browser/scm.contribution.zig").SCMContribution;
+const quick_diff = @import("../../../vs/workbench/contrib/scm/common/quickDiff.zig");
 const Model = @import("model.zig").Model;
 const Request = @import("model.zig").RepositoryOpenRequest;
 const repository = @import("repository.zig");
@@ -33,6 +33,8 @@ pub const Environment = struct {
 /// The extension host owns deactivation and provider disposables.
 fn registerBuiltins(accessor: @import("../../../vs/platform/instantiation/common/instantiation.zig").ServicesAccessor, extension: *GitExtension, environment: ?Environment) !void {
     const host = extension.builtin_host;
+    extension.scm = try accessor.get(scm_common.scm_service_id);
+    extension.quick_diff_service = try accessor.get(quick_diff.quick_diff_service_id);
     extension.views = try accessor.get(scm_common.scm_view_service_id);
     extension.workspace = try accessor.get(workspace.workspace_context_service_id);
     extension.trust_requests = (try accessor.get(@import("../../../vs/platform/workspace/common/workspaceTrust.zig").workspace_trust_request_service_id)).*;
@@ -73,7 +75,8 @@ pub const GitExtension = struct {
     model: Model,
     commands: CommandContribution,
     provider: FileSystem,
-    scm: *SCMContribution,
+    scm: *scm_common.ISCMService = undefined,
+    quick_diff_service: *quick_diff.IQuickDiffService = undefined,
     builtin_host: *BuiltinHost,
     window: *@import("../../../vs/base/common/windowDispatch.zig").Queue,
     trust: trust.WorkspaceTrustManagementService,
@@ -89,7 +92,6 @@ pub const GitExtension = struct {
 
     pub const Options = struct {
         builtin_host: *BuiltinHost,
-        scm: *SCMContribution,
         window: *@import("../../../vs/base/common/windowDispatch.zig").Queue,
         trust: trust.WorkspaceTrustManagementService,
         open_documents: FileSystem.OpenDocuments,
@@ -103,7 +105,6 @@ pub const GitExtension = struct {
             .model = Model.init(allocator),
             .commands = CommandContribution.init(allocator, &self.model, services.commands),
             .provider = FileSystem.init(allocator, &self.model, services.commands.snapshot_io),
-            .scm = services.scm,
             .builtin_host = services.builtin_host,
             .window = services.window,
             .trust = services.trust,
@@ -280,10 +281,7 @@ pub const GitExtension = struct {
         provider.base.accept_input_command = .{ .id = "git.commit", .title = "Commit" };
         provider.base.execute_command = executeCommand;
         provider.base.is_hidden = !self.workspace.hasWorkspaceData();
-        const quick = provider.quickDiffProviders();
-        try self.scm.registerProvider(provider.interface(), if (provider.base.is_hidden) &.{} else &quick);
-        errdefer self.scm.unregisterProvider(provider.interface());
-        if (self.scm.service_api.?.getRepository(provider.id)) |registered| try provider.attachInput(registered.input);
+        try provider.registerSourceControl(self.scm.*, self.quick_diff_service.*);
         provider.watch(self.file_service) catch |err| std.log.warn("Git repository watch failed: {s}", .{@errorName(err)});
     }
 
@@ -298,8 +296,7 @@ pub const GitExtension = struct {
     fn close(context: *anyopaque, provider: *Repository) void {
         const self: *GitExtension = @ptrCast(@alignCast(context));
         self.provider.detachSingleRepository(provider);
-        provider.detachInput();
-        self.scm.unregisterProvider(provider.interface());
+        provider.unregisterSourceControl();
         self.model.closeRepository(provider);
     }
 };

@@ -53,6 +53,8 @@ pub const SCMContribution = struct {
     quick_diff_api: ?*quick_diff.IQuickDiffService = null,
     quick_diff_model_service: ?*quick_models.QuickDiffModelService = null,
     quick_diff_model_api: ?*quick_models.IQuickDiffModelService = null,
+    repository_added: ?Subscription = null,
+    repository_removed: ?Subscription = null,
     provider_bindings: std.ArrayList(ProviderBinding) = .empty,
     resource_events: ?*@import("../../../../base/common/event.zig").Emitter(void) = null,
 
@@ -63,18 +65,15 @@ pub const SCMContribution = struct {
     configuration_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     sidebar_menus: ?*sidebar_part.SidebarViewMenus = null,
 
+    const Subscription = @import("../../../../base/common/event.zig").SignalSubscription;
     const ProviderBinding = struct {
-        repository: *scm.ISCMRepository,
-        quick_registrations: []quick_diff.IDisposable,
-        resource_listener: @import("../../../../base/common/event.zig").SignalSubscription,
-        provider_listener: ?@import("../../../../base/common/event.zig").SignalSubscription,
+        provider: *scm.ISCMProvider,
+        resource_listener: Subscription,
+        provider_listener: ?Subscription,
 
-        fn dispose(self: ProviderBinding, allocator: Allocator) void {
+        fn dispose(self: ProviderBinding) void {
             self.resource_listener.dispose();
             if (self.provider_listener) |listener| listener.dispose();
-            for (self.quick_registrations) |registration| registration.dispose();
-            allocator.free(self.quick_registrations);
-            self.repository.dispose();
         }
     };
 
@@ -205,7 +204,7 @@ pub const SCMContribution = struct {
         if (self.changes != null) return error.ProviderAlreadyExists;
         const themes = try options.themes.ensureThemeService();
         const file_icons = &themes.current_file_icon_theme;
-        errdefer self.detachProvider();
+        errdefer self.unmountViews();
         self.sidebar_menus = try accessor.get(sidebar_part.sidebar_view_menus_id);
         const api = try self.ensureService();
         const keys = (try accessor.get(contextkey.context_key_service_id)).*;
@@ -264,38 +263,34 @@ pub const SCMContribution = struct {
         try history.registerList(options.lists);
         history.attachHoverWindow(options.surface);
         try self.attachContainer(options.sidebar, options.descriptors, history.provider != null);
-    }
-
-    /// All repositories share the same views and Quick Diff model collection,
-    /// with independently disposable provider registrations.
-    pub fn registerProvider(self: *SCMContribution, provider: *scm.ISCMProvider, quick_providers: []const *quick_diff.QuickDiffProvider) !void {
-        const api = try self.ensureService();
-        const quick_service = self.quick_diff_service orelse return error.QuickDiffUnavailable;
-        const repository = try api.registerSCMProvider(provider);
-        errdefer repository.dispose();
-        const registrations = try self.allocator.alloc(quick_diff.IDisposable, quick_providers.len);
-        @memset(registrations, quick_diff.IDisposable.none);
-        errdefer {
-            for (registrations) |registration| registration.dispose();
-            self.allocator.free(registrations);
-        }
-        for (quick_providers, registrations) |quick, *registration| registration.* = try quick_service.addQuickDiffProvider(quick);
-        const resource_listener = try provider.on_did_change_resources.listenDisposable(self, onRepositoryResourcesChanged);
-        errdefer resource_listener.dispose();
-        const provider_listener = if (provider.on_did_change) |metadata| try metadata.listenDisposable(self, onProviderChanged) else null;
-        errdefer if (provider_listener) |listener| listener.dispose();
-        try self.provider_bindings.append(self.allocator, .{ .repository = repository, .quick_registrations = registrations, .resource_listener = resource_listener, .provider_listener = provider_listener });
+        // The service can already contain providers when a view is mounted.
+        // Bind the same listeners for native and extension-host repositories.
+        self.repository_added = try api.on_did_add_repository.listenDisposable(self, repositoryAdded);
+        self.repository_removed = try api.on_did_remove_repository.listenDisposable(self, repositoryRemoved);
+        for (api.repositories()) |repository| try self.observeProvider(repository.provider);
         self.applyProviderState();
     }
 
-    pub fn unregisterProvider(self: *SCMContribution, provider: *scm.ISCMProvider) void {
+    fn observeProvider(self: *SCMContribution, provider: *scm.ISCMProvider) !void {
+        const resources = try provider.on_did_change_resources.listenDisposable(self, onRepositoryResourcesChanged);
+        errdefer resources.dispose();
+        const metadata = if (provider.on_did_change) |event| try event.listenDisposable(self, onProviderChanged) else null;
+        errdefer if (metadata) |listener| listener.dispose();
+        try self.provider_bindings.append(self.allocator, .{ .provider = provider, .resource_listener = resources, .provider_listener = metadata });
+    }
+
+    fn repositoryAdded(repository: *scm.ISCMRepository, self: *SCMContribution) !void {
+        try self.observeProvider(repository.provider);
+        self.applyProviderState();
+    }
+
+    fn repositoryRemoved(repository: *scm.ISCMRepository, self: *SCMContribution) !void {
         for (self.provider_bindings.items, 0..) |binding, index| {
-            if (binding.repository.provider != provider) continue;
-            _ = self.provider_bindings.orderedRemove(index);
-            binding.dispose(self.allocator);
-            self.applyProviderState();
-            return;
+            if (binding.provider != repository.provider) continue;
+            self.provider_bindings.orderedRemove(index).dispose();
+            break;
         }
+        self.applyProviderState();
     }
 
     fn onRepositoryResourcesChanged(_: void, self: *SCMContribution) !void {
@@ -377,10 +372,13 @@ pub const SCMContribution = struct {
         }
     }
 
-    /// The attached providers are borrowed. Tear down their listeners and
-    /// destroy all views and services before the extension releases them.
-    pub fn detachProvider(self: *SCMContribution) void {
+    /// Unmount the views without closing any extension-owned repository.
+    pub fn unmountViews(self: *SCMContribution) void {
         const allocator = self.allocator;
+        if (self.repository_added) |listener| listener.dispose();
+        if (self.repository_removed) |listener| listener.dispose();
+        for (self.provider_bindings.items) |binding| binding.dispose();
+        self.provider_bindings.deinit(allocator);
         if (self.container) |container| self.sidebar.?.disposeViewPaneContainer(self.view_descriptors.?, container);
         if (self.view_model) |model| {
             model.deinit();
@@ -403,8 +401,6 @@ pub const SCMContribution = struct {
             allocator.destroy(view);
         }
         if (self.quick_diff_model_service) |models| models.setRepositoryResources(null) catch {};
-        for (self.provider_bindings.items) |binding| binding.dispose(allocator);
-        self.provider_bindings.deinit(allocator);
         const resource_events = self.resource_events;
         const activity = self.activity;
         const service = self.service;
@@ -559,7 +555,7 @@ pub const SCMContribution = struct {
     }
 
     pub fn deinit(self: *SCMContribution) void {
-        self.detachProvider();
+        self.unmountViews();
         if (self.resource_events) |events| {
             events.deinit();
             self.allocator.destroy(events);
