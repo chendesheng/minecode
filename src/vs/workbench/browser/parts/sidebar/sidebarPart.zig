@@ -228,7 +228,18 @@ pub const SidebarPart = struct {
         const self: *SidebarPart = @ptrCast(@alignCast(context));
         const menus = self.view_menus orelse return false;
         const destination = self.dropDestination(self.base.bounds orelse return false, event.x, event.y);
-        return container.handleHeaderDrop(event, destination, menus.descriptors);
+        const press = container.header_press orelse return false;
+        if (!container.handleHeaderDrop(event, destination, menus.descriptors)) return false;
+        if (event.kind == .up) {
+            if (destination) |target| self.openMovedView(target.container, press.id) catch {};
+        }
+        return true;
+    }
+
+    // A terminal drop on an activity and the Move View menu action both
+    // reveal the destination. A descriptor change alone must not steal focus.
+    fn openMovedView(self: *SidebarPart, destination: *ViewPaneContainer, id: []const u8) !void {
+        if (try self.openPaneCompositeWithFocus(destination.model.container.id, true)) destination.setActive(id);
     }
 
     pub fn registerViewPaneContainer(self: *SidebarPart, container: *ViewPaneContainer) !void {
@@ -574,7 +585,7 @@ pub const SidebarPart = struct {
         if (self.activity_bar == null) {
             if (self.prepare) |setup| try setup.run(setup.context);
         }
-        if (self.layout_service_api) |layout| if (!try self.pane.reveal(layout)) return true;
+        if (self.layout_service_api) |service| if (!try self.pane.reveal(service)) return true;
         if (self.activity_bar) |bar| _ = try bar.setActive(id);
         if (self.pane.active_id != null and !std.mem.eql(u8, self.pane.active_id.?, id)) {
             self.focusActiveContainer(false);
@@ -599,7 +610,7 @@ pub const SidebarPart = struct {
         }
         self.updateTitleArea();
         if (focus) {
-            if (self.layout_service_api) |layout| layout.focusPart(.sidebar);
+            if (self.layout_service_api) |service| service.focusPart(.sidebar);
         }
         return true;
     }
@@ -1453,7 +1464,10 @@ pub const SidebarViewMenus = struct {
         const self = action.service;
         const container = self.sidebar.getViewPaneContainer(action.container_id) orelse return self.commands.execute(id);
         if (std.mem.eql(u8, id, "moveView")) {
-            if (self.otherContainer(container)) |destination| _ = self.descriptors.moveViewsToContainer(&.{action.view_id.?}, destination.model);
+            if (self.otherContainer(container)) |destination| {
+                const view_id = action.view_id orelse return;
+                if (self.descriptors.moveViewsToContainer(&.{view_id}, destination.model)) try self.sidebar.openMovedView(destination, view_id);
+            }
             return;
         }
         if (std.mem.eql(u8, id, "hideView")) {

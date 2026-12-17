@@ -228,6 +228,7 @@ pub const ViewDescriptorService = struct {
         for (ids) |id| if (!source.canMoveTo(id, destination)) return false;
         for (ids) |id| _ = source.moveTo(id, destination);
         self.on_did_change_container.fire(.{ .views = ids, .from = source, .to = destination }) catch {};
+        self.saveSidebarState() catch {};
         return true;
     }
 

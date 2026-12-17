@@ -1514,7 +1514,6 @@ pub const TerminalWorkbench = struct {
         self.view_descriptor_service.views_registry = &self.views_registry;
         self.view_descriptor_service.context = self.context_keys.asContext();
         try self.view_descriptor_service.attach();
-        _ = try self.view_descriptor_service.on_did_change_container.listen(self, onViewContainerChanged);
         self.debug_service = .init(self.allocator, self.io);
         errdefer self.debug_service.deinit();
         self.testing_service = .init(self.allocator, self.io);
@@ -2930,13 +2929,6 @@ pub const TerminalWorkbench = struct {
     pub fn activeSidebarViewContainer(self: *const TerminalWorkbench) ?*view_pane_container_mod.ViewPaneContainer {
         const id = self.activity_bar_part.active_id orelse return null;
         return self.sidebar_part.getViewPaneContainer(id);
-    }
-
-    fn onViewContainerChanged(change: @import("../services/views/browser/viewDescriptorService.zig").ViewContainerChange, self: *TerminalWorkbench) !void {
-        const destination = self.sidebar_part.getViewPaneContainer(change.to.container.id) orelse return;
-        _ = try self.showActivityById(change.to.container.id);
-        destination.setActive(change.views[0]);
-        try self.view_descriptor_service.saveSidebarState();
     }
 
     fn reportTitleActionError(context: *anyopaque, err: anyerror) void {
