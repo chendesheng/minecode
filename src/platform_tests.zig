@@ -89,6 +89,7 @@ comptime {
     _ = @import("./vs/platform/log/test/common/log.test.zig");
     _ = @import("./vs/platform/log/common/bufferLog.zig");
     _ = @import("./vs/platform/log/common/fileLog.zig");
+    _ = @import("./vs/platform/hover/test/browser/hoverService.test.zig");
     _ = @import("./vs/platform/quickinput/common/quickInput.zig");
     _ = @import("./vs/platform/quickinput/browser/quickInput.zig");
 }

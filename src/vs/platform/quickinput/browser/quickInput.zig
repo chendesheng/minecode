@@ -27,44 +27,30 @@ const IConfigurationService = @import("../../configuration/common/configuration.
 /// a borrowed provider description or a node from the virtualized list.
 pub const QuickInputHoverDelegate = struct {
     configuration: ?*const IConfigurationService = null,
-    deadline: dispatch.Task = .{},
+    delayed: @import("../../hover/browser/hoverService.zig").DelayedHover = .{},
     target: ?usize = null,
     x: usize = 0,
     y: usize = 0,
-    visible: bool = false,
 
     pub fn bind(self: *QuickInputHoverDelegate, window: ?*dispatch.Queue, configuration: ?*const IConfigurationService) void {
         self.configuration = configuration;
-        self.deadline = .{ .queue = window, .context = self, .run = show };
+        self.delayed.bind(window, self, null);
     }
 
     pub fn enter(self: *QuickInputHoverDelegate, index: usize, x: usize, y: usize) void {
-        const queue = self.deadline.queue orelse return;
+        if (self.delayed.deadline.queue == null) return;
         if (self.target == index) return;
         self.hide();
         self.target = index;
         self.x = x;
         self.y = y;
-        var delay: i64 = if (@import("builtin").os.tag == .macos) 1500 else 500;
-        if (self.configuration) |config| {
-            if (config.getValue("workbench.hover.delay")) |value| {
-                if (value.* == .integer) delay = @max(0, value.integer);
-            }
-        }
-        self.deadline.schedule(@import("../../../base/common/timeCompat.zig").milliTimestamp(queue.io) +| delay);
-    }
-
-    fn show(context: *anyopaque, _: i64, _: bool) bool {
-        const self: *QuickInputHoverDelegate = @ptrCast(@alignCast(context));
-        self.visible = true;
-        return true;
+        self.delayed.showDelayedHover(self.configuration);
     }
 
     pub fn hide(self: *QuickInputHoverDelegate) void {
         if (self.target == null) return;
-        self.deadline.cancel();
+        self.delayed.hideHover();
         self.target = null;
-        self.visible = false;
     }
 };
 

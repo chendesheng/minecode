@@ -420,7 +420,7 @@ pub const QuickPickWidget = struct {
         // Full-width list rows would otherwise paint over the frame edges.
         try self.buildFrame(doc, root, layout);
         const hover = &self.description_hover;
-        if (hover.visible and layout.list_rows > 1) {
+        if (hover.delayed.visible and layout.list_rows > 1) {
             const index = hover.target orelse return;
             if (index >= picker.items.items.len or picker.items.items[index] != .item) return;
             const text = picker.items.items[index].item.description;
@@ -906,7 +906,7 @@ pub const QuickPickWidget = struct {
         fp.addInt(picker.checked_ids.items.len);
         fp.addBool(self.ok_focused);
         fp.addBool(self.list_focused);
-        fp.addBool(self.description_hover.visible);
+        fp.addBool(self.description_hover.delayed.visible);
         fp.addBool(picker.password);
         fp.addBool(picker.enabled);
         if (picker.active_index) |index| {
@@ -2432,9 +2432,9 @@ test "QuickPickWidget: description hover is delayed and canceled when leaving th
     const description = findPart(doc.root.?, "description").?;
     var event = ui.MouseEvent{ .kind = .move, .x = ui.cell.snap(description.boundingRect().floatX()) + 2, .y = layout.inputContent().y + 1 };
     try std.testing.expect(widget.handleMouse(&picker, &event));
-    const deadline = widget.description_hover.deadline.at orelse return error.MissingHover;
+    const deadline = widget.description_hover.delayed.deadline.at orelse return error.MissingHover;
     _ = queue.dispatch(deadline - 1);
-    try std.testing.expect(!widget.description_hover.visible);
+    try std.testing.expect(!widget.description_hover.delayed.visible);
     _ = queue.dispatch(deadline);
     _ = try renderTestWidget(widget, &window, &picker, deadline);
     const tooltip = try window.grid().rowText(a, event.y + 1);
@@ -2442,11 +2442,11 @@ test "QuickPickWidget: description hover is delayed and canceled when leaving th
     try std.testing.expect(std.mem.indexOf(u8, tooltip, "abc1234") != null);
     event.y += 1;
     try std.testing.expect(widget.handleMouse(&picker, &event));
-    try std.testing.expect(!widget.description_hover.visible);
+    try std.testing.expect(!widget.description_hover.delayed.visible);
     event.y -= 1;
     try std.testing.expect(widget.handleMouse(&picker, &event));
     widget.leaveList();
-    try std.testing.expect(widget.description_hover.deadline.at == null);
+    try std.testing.expect(widget.description_hover.delayed.deadline.at == null);
 }
 
 test "QuickPickWidget: registers quick input list focus with IListService" {
