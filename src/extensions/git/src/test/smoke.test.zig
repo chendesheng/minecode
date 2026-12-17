@@ -9,10 +9,17 @@ const time_compat = @import("../../../../vs/base/common/timeCompat.zig");
 const Allocator = std.mem.Allocator;
 const Range = @import("../../../../vs/editor/common/core/range.zig").Range;
 const Tab = @import("../../../../vs/workbench/browser/parts/editor/editorPane.zig").Tab;
-const fixture = @import("../../../../vs/workbench/test/browser/workbenchTestServices.zig");
+const FileEditorInput = @import("../../../../vs/workbench/contrib/files/browser/editors/fileEditorInputTerminal.zig").FileEditorInput;
+const editor_factory = @import("../../../../vs/workbench/common/editor/editorFactory.zig");
+const multi_diff_editor_mod = @import("../../../../vs/workbench/contrib/multiDiffEditor/browser/multiDiffEditor.zig");
+const scm_common = @import("../../../../vs/workbench/contrib/scm/common/scm.zig");
+const scm_history_view_mod = @import("../../../../vs/workbench/contrib/scm/browser/scmHistoryViewPane.zig");
+const scm_view_mod = @import("../../../../vs/workbench/contrib/scm/browser/scmViewPane.zig");
+const std_uri = @import("../../../../vs/base/common/stdUri.zig");
+const window_fixture = @import("../../../../vs/workbench/test/browser/workbenchTestServices.zig");
 
 pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixture: type, comptime native: type) type {
-    const TestWindow = fixture.TestWindow(Host.TerminalWorkbench, factory);
+    const TestWindow = window_fixture.TestWindow(Host.TerminalWorkbench, factory);
     const clickStatusEntry = TestWindow.clickStatusEntry;
     const closeQuickAccess = TestWindow.closeQuickAccess;
     const dispatchWindowPointer = TestWindow.dispatchWindowPointer;
@@ -22,9 +29,14 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
     const pumpGitOperations = git_fixture.pumpGitOperations;
     const pumpSidebarForTests = native.pumpSidebarForTests;
     const Workbench = Host.TerminalWorkbench;
-    const seedFile = fixture.seedFile;
-    const expectLine = fixture.expectLine;
+    const seedFile = window_fixture.seedFile;
+    const expectLine = window_fixture.expectLine;
     const pumpDiffForTests = git_fixture.pumpDiffForTests;
+    const pumpHistoryForTests = git_fixture.pumpHistoryForTests;
+    const pumpOpenForTests = TestWindow.pumpOpenForTests;
+    const dispatchWindowKey = TestWindow.dispatchWindowKey;
+    const frameText = native.frameText;
+    const cursorCell = Host.cursorCell;
     const renderFrame = Host.renderFrame;
 
     return struct {
@@ -1290,6 +1302,1302 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             var restored = try tab.editor.model.getValue(null, false);
             defer restored.deinit();
             try std.testing.expectEqualStrings(modified, restored.items);
+        }
+
+        test "Workbench: git scm integration, shared working files and read-only revision snapshots" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const root_len = try tmp.dir.realPath(io, &root_buffer);
+            const root = root_buffer[0..root_len];
+
+            if (!try runGitTest(allocator, root, &.{"init"})) return error.SkipZigTest;
+            try std.testing.expect(try runGitTest(allocator, root, &.{ "config", "core.autocrlf", "false" }));
+            _ = try runGitTest(allocator, root, &.{ "symbolic-ref", "HEAD", "refs/heads/main" });
+            _ = try runGitTest(allocator, root, &.{ "config", "user.name", "Test User" });
+            _ = try runGitTest(allocator, root, &.{ "config", "user.email", "test@example.com" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "one\ntwo\nthree\n" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "published.txt", .data = "published\n" });
+            if (!try runGitTest(allocator, root, &.{ "add", "a.txt", "published.txt" })) return error.SkipZigTest;
+            if (!try runGitTest(allocator, root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "initial" })) return error.SkipZigTest;
+
+            // Working-tree modification (two change blocks), staged addition and
+            // untracked file.
+            try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "one\nTWO\nthree\nFOUR\n" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "staged.txt", .data = "staged\n" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "untracked.txt", .data = "untracked\n" });
+            if (!try runGitTest(allocator, root, &.{ "add", "staged.txt" })) return error.SkipZigTest;
+
+            const path = try std.fmt.allocPrint(allocator, "{s}/a.txt", .{root});
+            defer allocator.free(path);
+            const staged_path = try std.fmt.allocPrint(allocator, "{s}/staged.txt", .{root});
+            defer allocator.free(staged_path);
+            const untracked_path = try std.fmt.allocPrint(allocator, "{s}/untracked.txt", .{root});
+            defer allocator.free(untracked_path);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 100, 30);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            const settings_path = try std.fs.path.join(allocator, &.{ root, ".git", "test-settings.json" });
+            defer allocator.free(settings_path);
+            try workbench.setUserSettingsPaths(&.{settings_path});
+            try workbench.layout.setSize(.sidebar, 28);
+            try workbench.initSidebar(root);
+            pumpSidebarForTests(workbench);
+            try restoreContributions(workbench);
+            try git_fixture.init(workbench);
+
+            try std.testing.expect(workbench.git_extension.model.repository != null);
+            try std.testing.expect(workbench.scm.changes != null);
+            try std.testing.expect(workbench.quick_diff.instance != null);
+            const quick_diff = &workbench.quick_diff.instance.?;
+            try std.testing.expectEqual(@as(usize, 1), quick_diff.count());
+            try std.testing.expect(!quick_diff.ignore_trim_whitespace);
+            try std.testing.expect(!quick_diff.config.gutter_pattern.added);
+            try std.testing.expect(quick_diff.config.gutter_pattern.modified);
+            try workbench.setUserConfigurationValue("scm.diffDecorationsGutterPattern.added", .{ .bool = true });
+            try std.testing.expect(quick_diff.config.gutter_pattern.added);
+            try workbench.setUserConfigurationValue("scm.diffDecorationsIgnoreTrimWhitespace", .{ .string = "inherit" });
+            try std.testing.expect(quick_diff.entries.items[0].model.ignore_trim_whitespace);
+            try workbench.setUserConfigurationValue("diffEditor.ignoreTrimWhitespace", .{ .bool = false });
+            try std.testing.expect(!quick_diff.entries.items[0].model.ignore_trim_whitespace);
+            try workbench.setUserConfigurationValue("scm.diffDecorationsIgnoreTrimWhitespace", .{ .string = "true" });
+            try std.testing.expect(quick_diff.entries.items[0].model.ignore_trim_whitespace);
+            // The change peek is a real embedded diff editor inside the file's ViewZone.
+            {
+                try workbench.setUserConfigurationValue("scm.diffDecorationsIgnoreTrimWhitespace", .{ .string = "false" });
+                const entry = quick_diff.entries.items[0];
+                var spins: usize = 0;
+                while (entry.model.changes.items.len < 2 and spins < 5000) : (spins += 1) {
+                    _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                    std.Io.sleep(workbench.async_io, .fromMilliseconds(1), .awake) catch {};
+                }
+                try std.testing.expectEqual(@as(usize, 2), entry.model.changes.items.len);
+                // Upstream only offers the staged provider for paths in the index group.
+                try std.testing.expectEqual(@as(usize, 1), entry.model.quick_diffs.len);
+                try std.testing.expectEqual(.primary, entry.model.quick_diffs[0].kind);
+                const controller = entry.peek_controller orelse return error.TestExpectedQuickDiffController;
+                const tab = workbench.activeTab().?;
+                var peek_frame: std.Io.Writer.Allocating = .init(allocator);
+                defer peek_frame.deinit();
+                try renderFrame(workbench, &peek_frame.writer);
+                const start_row = tab.view.visibleRowOf(.{ .lineNumber = 2, .column = 1 }).? + tab.editor.top_inset_rows;
+                var mouse: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = tab.editor.quickDiffCellColumn(), .y = start_row };
+                try std.testing.expect(try tab.view.dispatchMouse(&mouse));
+                mouse.kind = .up;
+                mouse.default_prevented = false;
+                try std.testing.expect(try tab.view.dispatchMouse(&mouse));
+                const peek = controller.widget.?;
+                const embedded = peek.embedded.?;
+                try std.testing.expectEqual(tab.editor.document, embedded.widget.modified_editor.document);
+                const baseline = entry.model.getDiffEditorModel(peek.provider_id).?;
+                try std.testing.expectEqual(baseline.original_document, embedded.widget.original_editor.document);
+                try std.testing.expectEqualStrings("git", (try std.Uri.parse(baseline.resource_uri)).scheme);
+                var original_reference = try workbench.text_model_api.acquireModelReference(embedded.widget.original_editor.model.uri());
+                defer original_reference.dispose();
+                try std.testing.expectEqual(embedded.widget.original_editor.model, original_reference.object.textEditorModel);
+                try std.testing.expectEqualStrings("git", embedded.widget.original_editor.model.uri().scheme);
+                try std.testing.expect(!embedded.widget.sideBySide());
+                try std.testing.expect(tab.editor.dirty_diff_visible);
+                try renderFrame(workbench, &peek_frame.writer);
+                try std.testing.expect(embedded.widget.modified_view.isMounted());
+                try std.testing.expect(peek.peek.zone.zone_id != null);
+                try std.testing.expect(std.mem.indexOf(u8, peek.peek.detail, "1 of 2 changes") != null);
+                try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .f3, .mods = .{ .alt = true } }));
+                try std.testing.expectEqual(@as(usize, 1), peek.index);
+                try std.testing.expectEqual(embedded, peek.embedded.?);
+                try renderFrame(workbench, &peek_frame.writer);
+                try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .f3, .mods = .{ .alt = true, .shift = true } }));
+                try std.testing.expectEqual(@as(usize, 0), peek.index);
+                try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .{ .char = 'k' }, .mods = .{ .ctrl = true } }));
+                try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .f2 }));
+                try std.testing.expect(peek.child_focused);
+                try std.testing.expectEqual(embedded.widget.modified_editor.interface(), workbench.code_editor_api.getFocusedCodeEditor().?);
+                try std.testing.expectEqual(embedded.widget.modified_editor.interface(), workbench.code_editor_api.getFocusedDiffEditor().?.getModifiedControl().?.editor);
+                try renderFrame(workbench, &peek_frame.writer);
+                const caret = cursorCell(workbench) orelse return error.TestExpectedEmbeddedCursor;
+                const inner = embedded.widget.modified_view.surfaceContext();
+                try std.testing.expect(caret.row >= inner.y);
+                try std.testing.expect(caret.row > tab.view.surfaceContext().y + @as(usize, @intFromFloat(@max(0, peek.peek.zone.top))));
+                var escape: ui.KeyEvent = .{ .key = .escape };
+                try std.testing.expect(tab.view.dispatchKey(&escape));
+                try std.testing.expect(controller.widget == null);
+                try std.testing.expect(!tab.editor.dirty_diff_visible);
+                try renderFrame(workbench, &peek_frame.writer);
+
+                // Only providers intersecting the current change appear in the base
+                // selector. Selecting another baseline replaces only the original.
+                const Quick = @import("../../../../vs/workbench/contrib/scm/common/quickDiff.zig");
+                const Alternate = struct {
+                    const resource = "test-quickdiff:/alternate";
+                    fn original(_: *anyopaque, a: std.mem.Allocator, _: std.Uri) !?Quick.Original {
+                        const uri = try a.dupe(u8, resource);
+                        errdefer a.free(uri);
+                        return .{ .resource_uri = uri, .ref_label = try a.dupe(u8, "Alternate") };
+                    }
+                };
+                var alternate_reference = try workbench.text_model_resolver.createResolvedModelReference(try std.Uri.parse(Alternate.resource), "alternate.txt", "one\nalt\nthree\n", true);
+                defer alternate_reference.dispose();
+                var alternate: Quick.QuickDiffProvider = .{ .context = @constCast(&{}), .id = "alternate", .label = "Alternate", .get_original_fn = Alternate.original };
+                const service = workbench.scm.quick_diff_service.?;
+                const registration = try service.addQuickDiffProvider(&alternate);
+                defer registration.dispose();
+                spins = 0;
+                while (entry.model.quick_diffs.len < 2 and spins < 5000) : (spins += 1) {
+                    _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                    std.Io.sleep(workbench.async_io, .fromMilliseconds(1), .awake) catch {};
+                }
+                try std.testing.expectEqual(@as(usize, 2), entry.model.quick_diffs.len);
+                try controller.navigate(true, 2);
+                const multi = controller.widget.?;
+                try std.testing.expect(multi.peek.picker_label.len != 0);
+                const switch_action = multi.peek.picker_action.?;
+                switch_action.run(switch_action.context);
+                const picker = workbench.quick_access.inputService().pickerRef();
+                try std.testing.expect(picker.isVisible());
+                for (picker.items.items, 0..) |item, index| if (std.mem.eql(u8, item.id(), "alternate")) {
+                    picker.setActiveIndex(index);
+                    break;
+                };
+                picker.accept();
+                try std.testing.expectEqualStrings("alternate", multi.provider_id);
+                try std.testing.expectEqual(alternate_reference.object.textEditorModel, multi.embedded.?.widget.original_editor.model);
+                try std.testing.expectEqual(tab.editor.document, multi.embedded.?.widget.modified_editor.document);
+                try renderFrame(workbench, &peek_frame.writer);
+                try workbench.commands.execute("closeQuickDiff");
+                try std.testing.expect(controller.widget == null);
+                try workbench.setUserConfigurationValue("scm.diffDecorationsIgnoreTrimWhitespace", .{ .string = "true" });
+            }
+            const initial_tabs = workbench.tabCount();
+            const provider = workbench.git_extension.model.repository.?;
+            try std.testing.expect(provider.count() >= 3);
+            try std.testing.expect(workbench.scm.changes.?.resourceCount() >= 3);
+
+            // Direct configuration edits reach both views before the host polls files.
+            const graph = workbench.scm.history.?;
+            try workbench.setUserConfigurationValue("scm.graph.pageSize", .{ .integer = 1001 });
+            try std.testing.expectEqual(@as(usize, 1000), graph.config.page_size);
+            try workbench.setUserConfigurationValue("scm.graph.pageSize", .{ .integer = 0 });
+            try std.testing.expectEqual(@as(usize, 1), graph.config.page_size);
+            try workbench.setUserConfigurationValue("scm.graph.pageSize", null);
+            try std.testing.expectEqual(@as(usize, 50), graph.config.page_size);
+            try workbench.setUserConfigurationValue("scm.defaultViewMode", .{ .string = "tree" });
+            try std.testing.expectEqual(scm_common.ViewMode.tree, workbench.scm.changes.?.viewMode());
+            try std.testing.expectEqual(.tree, graph.viewMode());
+            graph.setViewMode(.list);
+            graph.setViewMode(.tree);
+            try workbench.setUserConfigurationValue("scm.defaultViewMode", null);
+            try std.testing.expectEqual(.tree, graph.viewMode());
+            graph.setViewMode(.list);
+
+            // The Changes view honors the upstream view-mode and sort commands.
+            {
+                const view = workbench.scm.changes.?;
+                try std.testing.expectEqual(scm_common.ViewMode.list, view.viewMode());
+                try std.testing.expectEqual(scm_view_mod.ViewSortKey.path, view.viewSortKey());
+                _ = try workbench.commands.execute(scm_view_mod.SET_SORT_BY_NAME_ACTION_ID);
+                try std.testing.expectEqual(scm_view_mod.ViewSortKey.name, view.viewSortKey());
+                _ = try workbench.commands.execute(scm_view_mod.SET_SORT_BY_PATH_ACTION_ID);
+                try std.testing.expectEqual(scm_view_mod.ViewSortKey.path, view.viewSortKey());
+                _ = try workbench.commands.execute(scm_view_mod.SET_TREE_VIEW_MODE_ACTION_ID);
+                try std.testing.expectEqual(scm_common.ViewMode.tree, view.viewMode());
+                try std.testing.expect(view.resourceCount() >= 3);
+                _ = try workbench.commands.execute(scm_view_mod.SET_LIST_VIEW_MODE_ACTION_ID);
+                try std.testing.expectEqual(scm_common.ViewMode.list, view.viewMode());
+            }
+
+            // The SCM container stacks the Changes and Graph sections and the Graph
+            // lists the repository commits.
+            try std.testing.expect(workbench.scm.container != null);
+            try std.testing.expect(workbench.scm.view_model != null);
+            try std.testing.expect(workbench.scm.history != null);
+            const visible_views = try workbench.scm.view_model.?.visibleViews(allocator);
+            defer allocator.free(visible_views);
+            try std.testing.expectEqual(@as(usize, 2), visible_views.len);
+            try std.testing.expectEqualStrings("changes", visible_views[0].id);
+            try std.testing.expectEqualStrings("graph", visible_views[1].id);
+
+            const history_view = workbench.scm.history.?;
+            history_view.scroll = 1;
+            history_view.onHistoryItemRefsChanged(true);
+            try std.testing.expect(history_view.isOutdated());
+            try workbench.commands.execute("git.refresh");
+            try std.testing.expect(!history_view.isOutdated());
+            try pumpHistoryForTests(workbench);
+            try std.testing.expect(history_view.view_models.len > 0);
+            try std.testing.expect(history_view.rows.items.len > 0);
+            try std.testing.expect(history_view.hasCurrentHistoryItem() or history_view.view_models.len > 0);
+
+            // Collapsing the Graph section keeps the header and gives the space to
+            // Changes; rendering both states must not crash.
+            _ = try workbench.showActivityById("scm");
+            workbench.scm.view_model.?.setCollapsed("graph", true);
+            try std.testing.expect(workbench.scm.view_model.?.isCollapsed("graph"));
+            var scm_frame: std.Io.Writer.Allocating = .init(allocator);
+            defer scm_frame.deinit();
+            try renderFrame(workbench, &scm_frame.writer);
+            try std.testing.expect(std.mem.indexOf(u8, scm_frame.written(), "Source Control") != null);
+            try std.testing.expect(std.mem.indexOf(u8, scm_frame.written(), "Graph") != null);
+            // Changes renders the staged and working groups and their file names.
+            try std.testing.expect(std.mem.indexOf(u8, scm_frame.written(), "Staged Changes") != null);
+            try std.testing.expect(std.mem.indexOf(u8, scm_frame.written(), "staged.txt") != null);
+            try std.testing.expect(std.mem.indexOf(u8, scm_frame.written(), "untracked.txt") != null);
+            // The Changes tree starts with the branch-aware message input and Commit button.
+            try std.testing.expect(std.mem.indexOf(u8, scm_frame.written(), "Message (Enter to") != null);
+            try std.testing.expect(std.mem.indexOf(u8, scm_frame.written(), "\u{2713} Commit") != null);
+            try std.testing.expectEqualStrings(
+                "Message (Enter to commit on \"main\")",
+                workbench.scm.service_api.?.repositories()[0].input.placeholder(),
+            );
+            workbench.scm.view_model.?.setCollapsed("graph", false);
+
+            // A mode-1003 idle motion over a section header must not toggle it or run
+            // its title actions; only a press does.
+            {
+                const container = workbench.scm.container.?;
+                var changes_header: ?ui.Rect = null;
+                for (container.sections.items) |section| {
+                    if (std.mem.eql(u8, section.id, "changes")) changes_header = section.header_rect;
+                }
+                const header = changes_header orelse return error.TestExpectedChangesHeader;
+                var hover = ui.MouseEvent{
+                    .kind = .move,
+                    .x = header.x.snap() + 2,
+                    .y = header.y.snap(),
+                };
+                try dispatchWindowPointer(workbench, hover);
+                try std.testing.expect(!workbench.scm.view_model.?.isCollapsed("changes"));
+                hover.kind = .click;
+                hover.button = .left;
+                try dispatchWindowPointer(workbench, hover);
+                try std.testing.expect(workbench.scm.view_model.?.isCollapsed("changes"));
+                try dispatchWindowPointer(workbench, hover);
+                try std.testing.expect(!workbench.scm.view_model.?.isCollapsed("changes"));
+            }
+
+            // Dragging the separator increases Changes and leaves the Graph expanded.
+            try renderFrame(workbench, &scm_frame.writer);
+            const scm_container = workbench.scm.container.?;
+            const sash = scm_container.sashes.items[0].rect;
+            const before = scm_container.bodyRect("changes").?.h;
+            var drag_sash = ui.MouseEvent{
+                .kind = .down,
+                .x = sash.x.snap() + 3,
+                .y = sash.y.snap(),
+                .button = .left,
+            };
+            try dispatchWindowPointer(workbench, drag_sash);
+            drag_sash.kind = .move;
+            drag_sash.y += 2;
+            try dispatchWindowPointer(workbench, drag_sash);
+            drag_sash.kind = .up;
+            try dispatchWindowPointer(workbench, drag_sash);
+            try renderFrame(workbench, &scm_frame.writer);
+            try std.testing.expectEqual(before.add(ui.LayoutUnit.fromInt(2)), scm_container.bodyRect("changes").?.h);
+            try std.testing.expect(!workbench.scm.view_model.?.isCollapsed("graph"));
+
+            // Pointer motion over the Graph body still drives the row hover: body
+            // moves are forwarded to the pane while header moves only track the
+            // hovered title action.
+            var hover_frame: std.Io.Writer.Allocating = .init(allocator);
+            defer hover_frame.deinit();
+            try renderFrame(workbench, &hover_frame.writer);
+            const graph_body = workbench.scm.container.?.bodyRect("graph") orelse return error.TestExpectedGraphBody;
+            const body_move = ui.MouseEvent{ .kind = .move, .x = graph_body.x.snap() + 2, .y = graph_body.y.snap() };
+            try dispatchWindowPointer(workbench, body_move);
+            try std.testing.expect(history_view.hoveredRow() != null);
+            try std.testing.expect(history_view.hoverContent() != null);
+            const hover_deadline = history_view.delayed_hover.deadline.at orelse return error.MissingHoverDeadline;
+            try renderFrame(workbench, &hover_frame.writer);
+            try std.testing.expect(history_view.hover.element == null);
+            try std.testing.expect(history_view.hover_before_paint == null);
+            for (0..256) |_| {
+                if (history_view.delayed_hover.deadline.at == null) break;
+                _ = workbench.window_events.dispatch(hover_deadline);
+            }
+            try std.testing.expect(history_view.hover_before_paint != null);
+
+            // The history hover keeps all four rounded corners and the same content
+            // inset with either kind of border.
+            allocator.free(history_view.hover_content.?);
+            history_view.hover_content = null;
+            history_view.hover_content = try allocator.dupe(u8, "7d272ae workbench: report Explorer open failures on click\nA single click opened a preview editor and discarded the change.\nthat Enter and the async open path use, and keep focus in the editor.");
+            var hovered_frame: std.Io.Writer.Allocating = .init(allocator);
+            defer hovered_frame.deinit();
+            const caps = ui.cell_border.parseReply("\x1bP1+bcell-border;ok;1;pen,rect,round,outside,radius\x1b\\").?;
+            for ([_]bool{ false, true }) |native| {
+                workbench.setCellBorderCapabilities(if (native) caps else null);
+                try renderFrame(workbench, &hovered_frame.writer);
+                const hover = history_view.hover.element orelse return error.TestExpectedHover;
+                const bounds = hover.boundingRect();
+                try std.testing.expect(bounds.w.snap() >= 12 and bounds.h.snap() >= 5);
+                const cells = workbench.ui_window.grid();
+                const left = ui.cell.snap(workbench.activity_bar_part.base.bounds.?.w) + workbench.layout.size(.sidebar) + 1;
+                const top = ui.cell.snap(history_view.hoverRect().?.y);
+                const right = left + bounds.w.snap() - 1;
+                const bottom = top + bounds.h.snap() - 1;
+                const joint = ui.cell_border.Joint;
+                for ([_]usize{ left, right, left, right }, [_]usize{ top, top, bottom, bottom }, [_]u32{ '╭', '╮', '╰', '╯' }, [_]u8{ joint.top_left, joint.top_right, joint.bottom_left, joint.bottom_right }) |x, y, glyph, round_joint| {
+                    if (native) {
+                        try std.testing.expectEqual(round_joint, cells.borderSetAt(x, y).joints);
+                    } else {
+                        try std.testing.expectEqual(glyph, cells.cluster[cells.index(x, y)]);
+                    }
+                }
+                try std.testing.expectEqual(@as(u32, '7'), cells.cluster[cells.index(left + 2, top + 2)]);
+            }
+            workbench.setCellBorderCapabilities(null);
+            history_view.clearHover();
+            try std.testing.expect(history_view.hover_before_paint == null);
+
+            // A press on Graph transfers focus from the Changes input. Right
+            // expands the commit immediately, before another presentation.
+            try renderFrame(workbench, &scm_frame.writer);
+            const message = workbench.scm.changes.?.input_box.currentNode() orelse return error.ExpectedCommitInput;
+            const input_rect = message.boundingRect();
+            try dispatchWindowPointer(workbench, .{ .kind = .down, .button = .left, .x = input_rect.x.snap() + 1, .y = input_rect.y.snap() });
+            try dispatchWindowPointer(workbench, .{ .kind = .up, .button = .left, .x = input_rect.x.snap() + 1, .y = input_rect.y.snap() });
+            const doc = workbench.ui_window.document();
+            try std.testing.expect(message.contains(doc.focusedElement()));
+            const graph_rect = scm_container.bodyRect("graph").?;
+            try dispatchWindowPointer(workbench, body_move);
+            try std.testing.expect(history_view.delayed_hover.deadline.at != null);
+            try dispatchWindowPointer(workbench, .{ .kind = .down, .button = .left, .x = graph_rect.x.snap() + 5, .y = graph_rect.y.snap() });
+            try dispatchWindowPointer(workbench, .{ .kind = .up, .button = .left, .x = graph_rect.x.snap() + 5, .y = graph_rect.y.snap() });
+            try std.testing.expectEqualStrings("graph", scm_container.bodyForTarget(doc.focusedElement()) orelse return error.ExpectedGraphFocus);
+            try std.testing.expect(history_view.delayed_hover.deadline.at == null);
+            const rows_before_expand = history_view.rows.items.len;
+            try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .right }));
+            try std.testing.expect(history_view.rows.items.len > rows_before_expand);
+
+            // An unused Graph shortcut reaches the window without changing selection.
+            const before_open = history_view.selection;
+            try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } }));
+            try std.testing.expect(workbench.quick_access.isOpen());
+            try std.testing.expectEqual(before_open, history_view.selection);
+            try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .escape }));
+            try std.testing.expect(!workbench.quick_access.isOpen());
+
+            // The branch/status entry and activity badge follow the repository. The
+            // repository has no remotes, so only the checkout entry is published.
+            const status_entry = workbench.statusbar.main_part.model.findEntry("status.scm.0") orelse return error.TestExpectedStatusEntry;
+            try std.testing.expect(std.mem.indexOf(u8, status_entry.item.text(), "main") != null);
+            try std.testing.expectEqual(@as(usize, 1), workbench.scm.activity.?.status_entries.items.len);
+            try std.testing.expectEqual(@as(usize, provider.count()), workbench.scm.activity.?.count);
+            // Count mode follows configuration events, and a selected repository is
+            // still active while the Source Control view is not shown.
+            try workbench.setUserConfigurationValue("scm.countBadge", .{ .string = "off" });
+            try std.testing.expectEqual(@as(usize, 0), workbench.scm.activity.?.count);
+            try std.testing.expect(workbench.activity_service.getContainerBadgeDescription("scm") == null);
+            const sidebar_was_shown = workbench.geometry().sidebarShown();
+            if (sidebar_was_shown) try workbench.toggleSidebar();
+            try std.testing.expect(!workbench.geometry().sidebarShown());
+            try workbench.setUserConfigurationValue("scm.countBadge", .{ .string = "focused" });
+            try std.testing.expectEqual(@as(usize, provider.count()), workbench.scm.activity.?.count);
+            if (sidebar_was_shown) try workbench.toggleSidebar();
+            try workbench.setUserConfigurationValue("scm.countBadge", .{ .string = "all" });
+
+            // Open the working-tree diff from SCM, which owns the resource path only
+            // until the next refresh.
+            try workbench.setUserConfigurationValue("diffEditor.useInlineViewWhenSpaceIsLimited", .{ .bool = false });
+            try workbench.setUserConfigurationValue("git.openDiffOnClick", .{ .bool = false });
+            try workbench.scm.changes.?.openResource(&provider.groups[2].resources.items[0].iface);
+            pumpOpenForTests(workbench);
+            try std.testing.expect(!workbench.activeTab().?.isDiff());
+            try std.testing.expectEqualStrings(path, workbench.activeTab().?.editor.path);
+            try workbench.setUserConfigurationValue("git.openDiffOnClick", .{ .bool = true });
+            const working_resource = provider.groups[2].resources.items[0];
+            const working_input = workbench.findOpenInput(path).?;
+            try std.testing.expectEqualStrings("a.txt", working_resource.relative_path);
+            // A queued status refresh can replace every resource while the
+            // diff opens. Keep the address for the ownership check only.
+            const resource_path_address = @intFromPtr(working_resource.absolute_path.ptr);
+            try workbench.scm.changes.?.openResource(&working_resource.iface);
+            try pumpDiffForTests(workbench);
+            var tab = workbench.activeTab() orelse return error.TestExpectedTab;
+            try std.testing.expect(tab.isDiff());
+            try std.testing.expectEqual(@as(usize, 2), tab.diff.?.widget.changeCount());
+            try std.testing.expect(!tab.editor.isReadOnly());
+            try std.testing.expect(tab.diff.?.widget.original_editor.isReadOnly());
+            try std.testing.expectEqual(working_input.document.model, tab.editor.model);
+            try std.testing.expectEqualStrings("git", tab.diff.?.widget.originalModel().uri().scheme);
+            try std.testing.expectEqualStrings("file", tab.editor.model.uri().scheme);
+            try std.testing.expectEqualStrings(path, tab.diff.?.model.modified_path);
+            try std.testing.expect(@intFromPtr(tab.diff.?.model.modified_path.ptr) != resource_path_address);
+
+            // The diff tab composites both panes, the center gutter and its title.
+            try std.testing.expect(tab.diff.?.widget.sideBySide());
+            var diff_frame: std.Io.Writer.Allocating = .init(allocator);
+            defer diff_frame.deinit();
+            workbench.focusEditor();
+            try renderFrame(workbench, &diff_frame.writer);
+            try std.testing.expect(std.mem.indexOf(u8, diff_frame.written(), "Index") != null);
+            try std.testing.expect(std.mem.indexOf(u8, diff_frame.written(), "Working Tree") != null);
+            try std.testing.expect(cursorCell(workbench) != null);
+
+            // The active diff exposes its modified control. An editor command uses
+            // the focused side when the user moves focus to the original control.
+            const widget = tab.diff.?.widget;
+            try std.testing.expect(!widget.currentOptions().ignore_trim_whitespace);
+            try std.testing.expectEqual(@as(usize, 0), quick_diff.count());
+            try std.testing.expectEqual(widget.modified_editor.interface(), workbench.code_editor_api.getActiveCodeEditor().?);
+            widget.setFocus(.original);
+            try std.testing.expectEqual(widget.original_editor.interface(), workbench.code_editor_api.getFocusedCodeEditor().?);
+            try workbench.commands.execute("editor.action.copyLinesDownAction");
+            try std.testing.expect(!widget.original_editor.isDirty());
+            widget.setFocus(.modified);
+
+            // Navigation keys are TUI-specific (Alt-Up/Alt-Down).
+            const before_change = tab.diff.?.widget.current_change;
+            const next_key = ui.KeyEvent{ .key = .down, .mods = .{ .alt = true } };
+            try std.testing.expect(dispatchWindowKey(workbench, &next_key));
+            try std.testing.expect(tab.diff.?.widget.current_change != before_change);
+            const previous_key = ui.KeyEvent{ .key = .up, .mods = .{ .alt = true } };
+            try std.testing.expect(dispatchWindowKey(workbench, &previous_key));
+            try std.testing.expectEqual(before_change, tab.diff.?.widget.current_change);
+
+            // A comparison edits the same working resource and forwards dirty state;
+            // the revision side remains immutable. Undo restores the file contents.
+            try std.testing.expectError(error.ReadOnly, widget.original_editor.save());
+            try widget.modified_editor.setCursorPosition(.{ .lineNumber = 1, .column = 1 });
+            try widget.modified_editor.insertText("x");
+            try std.testing.expect(tab.input.isDirty());
+            try std.testing.expect(working_input.document.isDirty());
+            try expectLine(working_input.document.model, 1, "xone");
+            try widget.modified_editor.undo();
+            try std.testing.expect(!tab.input.isDirty());
+            try std.testing.expect(!working_input.document.isDirty());
+            _ = try tab.input.save(0);
+            try expectLine(working_input.document.model, 1, "one");
+
+            // Staged and untracked diffs open with distinct titles/keys.
+            try workbench.openDiff(staged_path, .head, .index);
+            try pumpDiffForTests(workbench);
+            const staged_tab = workbench.activeTab().?;
+            try std.testing.expect(staged_tab.isDiff());
+            try std.testing.expect(staged_tab.editor.isReadOnly());
+            try std.testing.expectEqualStrings("git", staged_tab.editor.model.uri().scheme);
+            try std.testing.expect(std.mem.indexOf(u8, staged_tab.input.getName(), "HEAD") != null);
+            try std.testing.expect(std.mem.indexOf(u8, staged_tab.input.getName(), "Index") != null);
+
+            // Index <-> working tree diff for a file that was staged and then edited.
+            try tmp.dir.writeFile(io, .{ .sub_path = "staged.txt", .data = "staged\nmore\n" });
+            try workbench.openDiff(staged_path, .index, .working);
+            try pumpDiffForTests(workbench);
+            const index_working_tab = workbench.activeTab().?;
+            try std.testing.expect(index_working_tab.isDiff());
+            try std.testing.expect(!index_working_tab.editor.isReadOnly());
+            try std.testing.expectEqualStrings("file", index_working_tab.editor.model.uri().scheme);
+            try std.testing.expect(std.mem.indexOf(u8, index_working_tab.input.getName(), "Index") != null);
+            try std.testing.expect(std.mem.indexOf(u8, index_working_tab.input.getName(), "Working Tree") != null);
+            // Snapshot identities use the filesystem path, not its spelling.
+            const staged_alias = try std.fmt.allocPrint(allocator, "{s}/./staged.txt", .{root});
+            defer allocator.free(staged_alias);
+            try std.testing.expect(index_working_tab.diff.?.matches(staged_alias, "Index", "Working Tree"));
+
+            try workbench.openDiff(untracked_path, .empty, .working);
+            try pumpDiffForTests(workbench);
+            const untracked_tab = workbench.activeTab().?;
+            try std.testing.expect(untracked_tab.isDiff());
+            try std.testing.expectEqual(initial_tabs + 4, workbench.tabCount());
+
+            // Reopening from the rebuilt SCM rows refreshes and activates the same tab.
+            workbench.scm.refreshActiveRepository();
+            const refreshed_resource = provider.groups[2].resources.items[0];
+            try std.testing.expectEqualStrings("a.txt", refreshed_resource.relative_path);
+            try workbench.scm.changes.?.openResource(&refreshed_resource.iface);
+            try pumpDiffForTests(workbench);
+            try std.testing.expectEqual(tab, workbench.activeTab().?);
+            try std.testing.expectEqual(initial_tabs + 4, workbench.tabCount());
+
+            // Git chooses index -> working for a partially staged resource, and the
+            // editor service reuses its already-open snapshot pane.
+            var partially_staged: ?*@import("../repository.zig").GitScmResource = null;
+            for (provider.groups[2].resources.items) |resource| {
+                if (std.mem.eql(u8, resource.relative_path, "staged.txt")) {
+                    partially_staged = resource;
+                    break;
+                }
+            }
+            const staged_resource = partially_staged orelse return error.TestExpectedPartiallyStagedResource;
+            try workbench.scm.changes.?.openResource(&staged_resource.iface);
+            try pumpDiffForTests(workbench);
+            try std.testing.expectEqual(index_working_tab, workbench.activeTab().?);
+            try std.testing.expectEqual(initial_tabs + 4, workbench.tabCount());
+
+            // A root commit supplies only a modified URI. As in _onDidOpen,
+            // Graph opens that revision directly, even with a live working file.
+            var change_row: ?usize = null;
+            for (history_view.rows.items, 0..) |row, row_index| {
+                if (std.meta.activeTag(row) == .change) {
+                    change_row = row_index;
+                    break;
+                }
+            }
+            try std.testing.expect(change_row != null);
+            history_view.selection = change_row.?;
+            const added_change = history_view.rows.items[change_row.?].change.change;
+            try std.testing.expect(added_change.original_uri == null);
+            const added_key = try std_uri.resourceKey(allocator, try std.Uri.parse(added_change.modified_uri.?));
+            defer allocator.free(added_key);
+            _ = try history_view.handleKey(&.{ .key = .enter });
+            try std.testing.expect(workbench.editor_opening.pending_resource_open != null);
+            for (0..5000) |_| {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (workbench.editor_opening.pending_resource_open == null) break;
+                try std.Io.sleep(workbench.async_io, .fromMilliseconds(1), .awake);
+            }
+            const commit_tab = workbench.activeTab() orelse return error.TestExpectedTab;
+            try std.testing.expect(commit_tab.text_resource_input != null);
+            try std.testing.expect(commit_tab.editor.isReadOnly());
+            const opened_key = try std_uri.resourceKey(allocator, commit_tab.editor.model.uri());
+            defer allocator.free(opened_key);
+            try std.testing.expectEqualStrings(added_key, opened_key);
+
+            // Git resource inputs have no upstream text-resource serializer.
+            var registry = editor_factory.EditorFactoryRegistry.init(allocator);
+            defer registry.deinit();
+            var file_serializer = TestWindow.createFileSerializer(workbench);
+            defer file_serializer.deinit();
+            try registry.registerEditorSerializer(FileEditorInput.TYPE_ID, file_serializer.interface());
+            const diff_input = @import("../../../../vs/workbench/common/editor/diffEditorInput.zig");
+            var diff_serializer = diff_input.DiffEditorSerializer.init(allocator, &registry);
+            try registry.registerEditorSerializer(diff_input.ID, diff_serializer.interface());
+            var serialized = try workbench.part.createState(allocator, &registry);
+            defer serialized.deinit(allocator);
+            var serialized_editors: usize = 0;
+            for (serialized.groups) |group_data| serialized_editors += group_data.editors.len;
+            // Only the normal file tab is serialized. Both the history resource
+            // and comparisons with virtual sides lack a serializer.
+            try std.testing.expectEqual(initial_tabs, serialized_editors);
+
+            // A working file that was first resolved by a comparison can be opened
+            // separately without a duplicate working copy.
+            const working_model = index_working_tab.editor.model;
+            try workbench.openPath(staged_path);
+            const staged_file_tab = workbench.activeTab().?;
+            try std.testing.expect(!staged_file_tab.isDiff());
+            try std.testing.expectEqual(working_model, staged_file_tab.editor.model);
+            try std.testing.expect(workbench.workingCopyService().hasResource(staged_file_tab.editor.path));
+            _ = try workbench.closeActive();
+            try std.testing.expect(workbench.workingCopyService().hasResource(index_working_tab.editor.path));
+
+            // Quick-diff decorations can be disabled and detach the gutter cell.
+            try workbench.openPath(path);
+            const file_tab = workbench.activeTab().?;
+            try std.testing.expect(!file_tab.isDiff());
+            try std.testing.expect(quick_diff.contains(file_tab.editor));
+            try workbench.setUserConfigurationValue("scm.diffDecorations", .{ .string = "none" });
+            try std.testing.expectEqual(@as(usize, 0), file_tab.editor.lineDecorationsWidth());
+            try std.testing.expectEqual(@as(usize, 0), quick_diff.count());
+            try workbench.setUserConfigurationValue("scm.diffDecorations", .{ .string = "overview" });
+            try std.testing.expect(quick_diff.contains(file_tab.editor));
+            try std.testing.expectEqual(@as(usize, 0), file_tab.editor.lineDecorationsWidth());
+            try workbench.setUserConfigurationValue("scm.diffDecorations", .{ .string = "all" });
+            try std.testing.expectEqual(@as(usize, 1), file_tab.editor.lineDecorationsWidth());
+
+            // The commit input commits the index. The `git.commit` command reads the
+            // SCM input model, like upstream's command.
+            {
+                var input = workbench.scm.service_api.?.repositories()[0].input;
+                input.setValue("scm commit message", false);
+                workbench.scm.changes.?.refresh();
+                try std.testing.expect(provider.repository.stateRef().index_changes.len > 0);
+                // SCMActionButton now consumes the Git provider's grouped secondary
+                // commands, rather than building Git-specific rows in Workbench.
+                try workbench.scm.changes.?.showCommitMenu(.{ .x = 1, .y = 1 });
+                const commit_rows = workbench.context_menu_service.current.?.items.items;
+                try std.testing.expectEqual(@as(usize, 5), commit_rows.len);
+                try std.testing.expectEqualStrings("Commit", commit_rows[0].label);
+                try std.testing.expectEqualStrings("Commit (Amend)", commit_rows[1].label);
+                try std.testing.expectEqual(ui.ContextMenuItemType.separator, commit_rows[2].type);
+                try std.testing.expectEqualStrings("Commit & Push", commit_rows[3].label);
+                try std.testing.expectEqualStrings("Commit & Sync", commit_rows[4].label);
+                workbench.context_menu_service.hideContextMenu();
+                _ = try workbench.commands.execute("git.commit");
+                try pumpGitOperations(workbench);
+                const after_commit = provider.repository.stateRef();
+                try std.testing.expectEqual(@as(usize, 0), after_commit.index_changes.len);
+                try std.testing.expect(after_commit.working_tree_changes.len > 0);
+                try std.testing.expectEqualStrings("", input.value());
+                const subject = try captureGitTest(allocator, root, &.{ "log", "-1", "--pretty=%s" });
+                defer if (subject) |text| allocator.free(text);
+                try std.testing.expect(subject != null);
+                try std.testing.expect(std.mem.indexOf(u8, subject.?, "scm commit message") != null);
+
+                // With an empty index the smart-commit prompt stages the changed
+                // files before committing.
+                input.setValue("smart commit", false);
+                workbench.scm.changes.?.refresh();
+                _ = try workbench.commands.execute("git.commit");
+                try std.testing.expect(workbench.isDialogOpen());
+                const smart_prompt = workbench.dialog_handler.current orelse return error.TestExpectedDialog;
+                try std.testing.expect(std.mem.indexOf(u8, smart_prompt.message, "There are no staged changes to commit.") != null);
+                var accept_smart = ui.KeyEvent{ .key = .enter };
+                workbench.ui_window.document().dispatchEvent(&accept_smart);
+                try std.testing.expect(accept_smart.default_prevented);
+                try pumpGitOperations(workbench);
+                const after_smart = provider.repository.stateRef();
+                try std.testing.expectEqual(@as(usize, 0), after_smart.index_changes.len);
+                try std.testing.expectEqual(@as(usize, 0), after_smart.working_tree_changes.len);
+                try std.testing.expectEqual(@as(usize, 0), after_smart.untracked_changes.len);
+                const smart_subject = try captureGitTest(allocator, root, &.{ "log", "-1", "--pretty=%s" });
+                defer if (smart_subject) |text| allocator.free(text);
+                try std.testing.expect(smart_subject != null);
+                try std.testing.expect(std.mem.indexOf(u8, smart_subject.?, "smart commit") != null);
+            }
+        }
+
+        test "Workbench: SCM headers toggle on click and Load More pages the history" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const root_len = try tmp.dir.realPath(io, &root_buffer);
+            const root = root_buffer[0..root_len];
+
+            if (!try runGitTest(allocator, root, &.{"init"})) return error.SkipZigTest;
+            _ = try runGitTest(allocator, root, &.{ "symbolic-ref", "HEAD", "refs/heads/main" });
+            _ = try runGitTest(allocator, root, &.{ "config", "user.name", "Test User" });
+            _ = try runGitTest(allocator, root, &.{ "config", "user.email", "test@example.com" });
+            var number: usize = 0;
+            while (number < 4) : (number += 1) {
+                const contents = try std.fmt.allocPrint(allocator, "commit {d}\n", .{number});
+                defer allocator.free(contents);
+                try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = contents });
+                if (!try runGitTest(allocator, root, &.{ "add", "a.txt" })) return error.SkipZigTest;
+                const message = try std.fmt.allocPrint(allocator, "commit {d}", .{number});
+                defer allocator.free(message);
+                if (!try runGitTest(allocator, root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", message })) return error.SkipZigTest;
+            }
+
+            const path = try std.fmt.allocPrint(allocator, "{s}/a.txt", .{root});
+            defer allocator.free(path);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 100, 30);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            try workbench.initSidebar(root);
+            pumpSidebarForTests(workbench);
+            try git_fixture.init(workbench);
+            _ = try workbench.showActivityById("scm");
+            try workbench.layout.setSize(.sidebar, 40);
+
+            const view = workbench.scm.history orelse return error.TestExpectedHistoryView;
+            view.setConfig(.{ .page_size = 2, .page_on_scroll = false });
+            try view.refresh(.reload);
+            try pumpHistoryForTests(workbench);
+            try std.testing.expectEqual(@as(usize, 3), view.rows.items.len);
+
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(workbench, &out.writer);
+
+            const container = workbench.scm.container orelse return error.TestExpectedScmContainer;
+
+            const keys = workbench.core.context_keys;
+            try std.testing.expect(keys.getContextKeyValue("view.workbench.scm.visible").boolean);
+            try std.testing.expect(keys.getContextKeyValue("view.workbench.scm.history.visible").boolean);
+            try std.testing.expectEqual(view, workbench.views_api.getActiveViewWithId(@TypeOf(view.*)).?);
+            try std.testing.expect(workbench.views_api.isViewVisible("workbench.scm.history"));
+            try std.testing.expect(keys.getContextKeyValue("view.graph.visible") == .undefined_value);
+
+            // Pointer motion over the Graph header never collapses the section and
+            // never runs a title action; only a left click does. Hovering a title
+            // action marks it in the ui surface's hover chain, which paints its
+            // declared hover style.
+            const header = container.sections.items[1].header_rect;
+            const graph_header_y = header.y.snap();
+            const header_start = header.x.snap();
+            const header_end = header_start + header.w.snap();
+            const header_element = container.headers.items[3].body.element orelse return error.TestExpectedScmContainer;
+            const over_title = ui.MouseEvent{ .kind = .move, .x = header_start + 1, .y = graph_header_y };
+            try dispatchWindowPointer(workbench, over_title);
+            try std.testing.expect(!container.model.isCollapsed("graph"));
+            for (container.headers.items[3].nodes.items) |entry| {
+                if (entry.id.len != 0) try std.testing.expect(!entry.node.isHovered());
+            }
+            var action_x: ?usize = null;
+            var scan = header_end;
+            while (scan > header_start) {
+                scan -= 1;
+                const hit = container.hitTest(header, scan, graph_header_y) orelse continue;
+                if (hit == .action and std.mem.eql(u8, hit.action.action, scm_history_view_mod.GRAPH_MENU_ACTION_ID)) {
+                    action_x = scan;
+                    break;
+                }
+            }
+            try std.testing.expect(action_x != null);
+            const mode_before = view.view_mode;
+            const over_action = ui.MouseEvent{ .kind = .move, .x = action_x.?, .y = graph_header_y };
+            try dispatchWindowPointer(workbench, over_action);
+            try std.testing.expectEqual(mode_before, view.view_mode);
+            try std.testing.expect(!container.model.isCollapsed("graph"));
+            const hovered = header_element.ownerDocument().hoverTarget();
+            try std.testing.expect(hovered != null);
+            var on_action = false;
+            for (container.headers.items[3].nodes.items) |entry| {
+                if (entry.id.len != 0 and entry.node == hovered.?) on_action = true;
+            }
+            try std.testing.expect(on_action);
+
+            const graph_press = ui.MouseEvent{ .kind = .down, .button = .left, .x = action_x.?, .y = graph_header_y };
+            try dispatchWindowPointer(workbench, graph_press);
+            try std.testing.expect(workbench.context_menu_service.current != null);
+            const graph_menu = workbench.context_menu_service.current.?.popup.?;
+            try std.testing.expect(!workbench.isQuickAccessOpen());
+            try std.testing.expectEqual(graph_press.x, graph_menu.options.x.?);
+            try std.testing.expectEqual(graph_press.y, graph_menu.options.y.?);
+            try std.testing.expectEqualStrings("View as List", graph_menu.items[0].label);
+            try std.testing.expectEqual(mode_before == .list, graph_menu.items[0].checked);
+            try std.testing.expect(workbench.context_menu_service.handleKey(&.{ .key = .end }));
+            try std.testing.expect(workbench.context_menu_service.handleKey(&.{ .key = .enter }));
+            try std.testing.expectEqual(.tree, view.viewMode());
+            view.setViewMode(mode_before);
+
+            const changes = workbench.scm.changes.?;
+            changes.setViewMode(.tree);
+            try workbench.commands.execute(scm_view_mod.CHANGES_MENU_ACTION_ID);
+            const changes_menu = workbench.context_menu_service.current.?.popup.?;
+            try std.testing.expectEqualStrings("View & Sort", changes_menu.items[0].label);
+            try std.testing.expect(changes_menu.items[0].submenu[1].checked);
+            try std.testing.expect(!changes_menu.items[0].submenu[3].enabled);
+            try std.testing.expect(workbench.context_menu_service.handleKey(&.{ .key = .home }));
+            try std.testing.expect(workbench.context_menu_service.handleKey(&.{ .key = .right }));
+            try std.testing.expect(workbench.context_menu_service.handleKey(&.{ .key = .enter }));
+            try std.testing.expectEqual(.list, changes.viewMode());
+
+            const header_context = ui.MouseEvent{ .kind = .down, .button = .right, .x = header_start + 1, .y = graph_header_y };
+            try dispatchWindowPointer(workbench, header_context);
+            const view_items = workbench.context_menu_service.current.?.popup.?.items;
+            try std.testing.expectEqualStrings("Graph", view_items[view_items.len - 1].label);
+            try std.testing.expect(view_items[view_items.len - 1].checked);
+            try std.testing.expect(workbench.context_menu_service.handleKey(&.{ .key = .escape }));
+
+            // Moving back over the title clears the action hover.
+            try dispatchWindowPointer(workbench, over_title);
+            for (container.headers.items[3].nodes.items) |entry| {
+                if (entry.id.len != 0) try std.testing.expect(!entry.node.isHovered());
+            }
+
+            // The left click toggles the section; a second click restores it for the
+            // Load More click below.
+            const header_click = ui.MouseEvent{ .kind = .click, .x = header_start + 1, .y = graph_header_y, .button = .left };
+            try dispatchWindowPointer(workbench, header_click);
+            try std.testing.expect(container.model.isCollapsed("graph"));
+            try std.testing.expect(!keys.getContextKeyValue("view.workbench.scm.history.visible").boolean);
+            try renderFrame(workbench, &out.writer);
+            const collapsed_y = ui.cell.snap(container.sections.items[1].header_rect.floatY());
+            const expand_click = ui.MouseEvent{ .kind = .click, .x = header_start + 1, .y = collapsed_y, .button = .left };
+            try dispatchWindowPointer(workbench, expand_click);
+            try std.testing.expect(!container.model.isCollapsed("graph"));
+            try renderFrame(workbench, &out.writer);
+
+            const body = container.bodyRect("graph") orelse return error.TestExpectedGraphBody;
+            try std.testing.expect(body.h.snap() >= 3);
+            const x = body.x.snap() + 2;
+            const y = body.y.snap() + 2;
+            const click = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
+            try dispatchWindowPointer(workbench, click);
+            try std.testing.expectEqual(@as(usize, 3), view.rows.items.len);
+            try pumpHistoryForTests(workbench);
+            try std.testing.expectEqual(@as(usize, 4), view.rows.items.len);
+        }
+
+        test "Workbench: git scm integration opens Graph Open Changes as a real virtualized multi-diff pane" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const root_len = try tmp.dir.realPath(io, &root_buffer);
+            const root = root_buffer[0..root_len];
+            if (!try runGitTest(allocator, root, &.{"init"})) return error.SkipZigTest;
+            try std.testing.expect(try runGitTest(allocator, root, &.{ "config", "core.autocrlf", "false" }));
+            _ = try runGitTest(allocator, root, &.{ "config", "user.name", "Test User" });
+            _ = try runGitTest(allocator, root, &.{ "config", "user.email", "test@example.com" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "old\nend\n" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "b.txt", .data = "deleted\n" });
+            try std.testing.expect(try runGitTest(allocator, root, &.{ "add", "a.txt", "b.txt" }));
+            try std.testing.expect(try runGitTest(allocator, root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "initial" }));
+            try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "new\nend\n" });
+            try tmp.dir.deleteFile(io, "b.txt");
+            try tmp.dir.writeFile(io, .{ .sub_path = "new.txt", .data = "added\n" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "binary.dat", .data = "\x00\x01\x02" });
+            try std.testing.expect(try runGitTest(allocator, root, &.{ "add", "-A" }));
+            try std.testing.expect(try runGitTest(allocator, root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "four changes" }));
+
+            const window = try TestWindow.init(allocator, io, &.{}, 120, 25);
+            defer window.deinit();
+            const wb = window.workbench;
+            const settings_path = try std.fs.path.join(allocator, &.{ root, ".git", "test-settings.json" });
+            defer allocator.free(settings_path);
+            try wb.setUserSettingsPaths(&.{settings_path});
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            try git_fixture.init(wb);
+            try wb.language_extensions.enable();
+            try wb.setUserConfigurationValue("diffEditor.codeLens", .{ .bool = true });
+            const graph = wb.scm.history orelse return error.TestExpectedHistoryView;
+            try graph.refresh(.reload);
+            try pumpHistoryForTests(wb);
+            graph.config.always_show_actions = true;
+            const rect: ui.Rect = ui.Rect.fromFloats(0, 0, 80, 10);
+            try graph.body.mount(wb.layout.main_container.?);
+            try graph.render(rect, true);
+            try wb.ui_window.paintFrame();
+            const graph_grid = wb.ui_window.grid();
+            const action = for (graph_grid.cluster, 0..) |cp, index| {
+                if (cp == scm_history_view_mod.open_changes_glyph) break index;
+            } else return error.TestExpectedGraphOpenChangesAction;
+            graph.body.element.?.remove();
+            var event: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = action % graph_grid.cols, .y = action / graph_grid.cols };
+            const cached = graph.changes.count();
+            try std.testing.expect(try graph.handleMouse(&event, rect));
+            try std.testing.expectEqual(cached, graph.changes.count());
+            for (0..6000) |_| {
+                if (wb.activeTab()) |tab| if (multi_diff_editor_mod.fromTab(tab)) |multi| {
+                    if (!multi.widget.getViewModel().?.isLoading()) break;
+                };
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
+            }
+            const tab = wb.activeTab() orelse return error.TestExpectedMultiDiffTab;
+            const multi = multi_diff_editor_mod.fromTab(tab) orelse return error.TestExpectedMultiDiffTab;
+            const vm = multi.widget.getViewModel().?;
+            try std.testing.expect(!vm.isLoading());
+            try std.testing.expectEqual(@as(usize, 4), vm.items().len);
+            try std.testing.expectEqual(@as(usize, 4), multi.input.entries.len);
+            try std.testing.expect(std.mem.endsWith(u8, multi.input.base.getName(), "(4 files)"));
+            try std.testing.expect(!wb.quick_access.isPickOpen());
+            var added = false;
+            var deleted = false;
+            var binary = false;
+            var changed = false;
+            for (vm.items()) |item| {
+                if (item.isBinary()) {
+                    binary = true;
+                    try std.testing.expect(item.documentDiffItem.modified != null);
+                } else if (item.documentDiffItem.original == null) {
+                    added = true;
+                    try expectLine(item.modified.model, 1, "added");
+                } else if (item.documentDiffItem.modified == null) {
+                    deleted = true;
+                    try expectLine(item.original.model, 1, "deleted");
+                } else {
+                    changed = true;
+                    try expectLine(item.original.model, 1, "old");
+                    try expectLine(item.modified.model, 1, "new");
+                    var resource_arena = std.heap.ArenaAllocator.init(allocator);
+                    defer resource_arena.deinit();
+                    try std.testing.expect(!std.mem.eql(u8, try std_uri.query(item.original.model.uri(), resource_arena.allocator()), try std_uri.query(item.modified.model.uri(), resource_arena.allocator())));
+                }
+            }
+            try std.testing.expect(added and deleted and binary and changed);
+            try std.testing.expect(multi.widget.activeControl() != null);
+            try std.testing.expectEqual(multi.widget.activeControl().?.modified_editor.interface(), wb.code_editor_api.getActiveCodeEditor().?);
+            const widget = multi.widget.activeControl().?;
+            try std.testing.expect(widget.native_input_services != null);
+            try std.testing.expect(widget.currentOptions().diff_code_lens);
+            const Find = @import("../../../../vs/editor/contrib/find/browser/findController.zig").FindController;
+            const modified_find = widget.modified_editor.getContribution(Find).?;
+            const original_find = widget.original_editor.getContribution(Find).?;
+            var find_key: ui.KeyEvent = .{ .key = .{ .char = 'f' }, .mods = .{ .ctrl = true } };
+            try std.testing.expect(tab.handleDiffKey(&find_key));
+            try std.testing.expect(modified_find.isOpen() and !original_find.isOpen());
+            var escape_key: ui.KeyEvent = .{ .key = .escape };
+            try std.testing.expect(tab.handleDiffKey(&escape_key));
+            try wb.commands.execute("workbench.action.compareEditor.focusSecondarySide");
+            try std.testing.expect(tab.handleDiffKey(&find_key));
+            try std.testing.expect(original_find.isOpen() and !modified_find.isOpen());
+            try std.testing.expect(tab.handleDiffKey(&escape_key));
+            try wb.commands.execute("workbench.action.compareEditor.focusPrimarySide");
+            const keys_service = &wb.context_keys;
+            try std.testing.expectEqualStrings("multiDiffEditor", keys_service.getValue("activeEditor").string);
+            const first_item = vm.activeDiffItem().?;
+            const next_key: ui.KeyEvent = .{ .key = .f5, .mods = .{ .alt = true } };
+            try std.testing.expect(dispatchWindowKey(wb, &next_key));
+            try std.testing.expect(vm.activeDiffItem().? != first_item);
+            const previous_key: ui.KeyEvent = .{ .key = .f5, .mods = .{ .alt = true, .shift = true } };
+            try std.testing.expect(dispatchWindowKey(wb, &previous_key));
+            try std.testing.expectEqual(first_item, vm.activeDiffItem().?);
+            try wb.commands.execute("multiDiffEditor.collapseAll");
+            try std.testing.expect(multi.widget.impl.allCollapsed());
+            try std.testing.expect(keys_service.getValue("multiDiffEditorAllCollapsed").boolean);
+            try wb.commands.execute("multiDiffEditor.expandAll");
+            try std.testing.expect(!multi.widget.impl.allCollapsed());
+            try std.testing.expect(!keys_service.getValue("multiDiffEditorAllCollapsed").boolean);
+            try wb.commands.execute("diffEditor.setViewMode.inline");
+            try std.testing.expect(multi.widget.activeControl().?.inlineMode());
+            try wb.commands.execute("diffEditor.setViewMode.sideBySide");
+            try std.testing.expect(multi.widget.activeControl().?.sideBySide());
+            var output: std.Io.Writer.Allocating = .init(allocator);
+            defer output.deinit();
+            try renderFrame(wb, &output.writer);
+            const rendered = try frameText(allocator, wb.ui_window.grid());
+            defer allocator.free(rendered);
+            try std.testing.expect(std.mem.indexOf(u8, rendered, "a.txt") != null);
+            try std.testing.expectEqual(@as(usize, 1), wb.tabCount());
+            try std.testing.expect(try graph.handleMouse(&event, rect));
+            try std.testing.expectEqual(tab, wb.activeTab().?);
+            try std.testing.expectEqual(@as(usize, 1), wb.tabCount());
+        }
+
+        test "Workbench: git scm integration opens live Changes group and retains surviving multi-diff documents" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const root_len = try tmp.dir.realPath(io, &root_buffer);
+            const root = root_buffer[0..root_len];
+            if (!try runGitTest(allocator, root, &.{"init"})) return error.SkipZigTest;
+            try std.testing.expect(try runGitTest(allocator, root, &.{ "config", "core.autocrlf", "false" }));
+            _ = try runGitTest(allocator, root, &.{ "config", "user.name", "Test User" });
+            _ = try runGitTest(allocator, root, &.{ "config", "user.email", "test@example.com" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "a old\n" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "b.txt", .data = "b old\n" });
+            try std.testing.expect(try runGitTest(allocator, root, &.{ "add", "a.txt", "b.txt" }));
+            try std.testing.expect(try runGitTest(allocator, root, &.{ "-c", "commit.gpgsign=false", "commit", "-m", "initial" }));
+            try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "a new\n" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "b.txt", .data = "b new\n" });
+            const window = try TestWindow.init(allocator, io, &.{}, 120, 25);
+            defer window.deinit();
+            const wb = window.workbench;
+            const settings_path = try std.fs.path.join(allocator, &.{ root, ".git", "test-settings.json" });
+            defer allocator.free(settings_path);
+            try wb.setUserSettingsPaths(&.{settings_path});
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            try git_fixture.init(wb);
+            const changes = wb.scm.changes orelse return error.TestExpectedChangesView;
+            changes.config.always_show_actions = true;
+            const rect: ui.Rect = ui.Rect.fromFloats(0, 0, 60, 20);
+            // The fixed-size SCM fixture is independent of the selected sidebar.
+            // Detach it before displaying the live workbench, as CompositePart does.
+            const main = wb.layout.main_container.?;
+            const fixture = try main.appendChild(try main.ownerDocument().createElement(.div));
+            try fixture.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = 0 },
+                .width = .{ .cells = 60 },
+                .height = .{ .cells = 20 },
+            });
+            try changes.mountInput(fixture);
+            try changes.render(rect, true, .{});
+            try wb.ui_window.paintFrame();
+            const changes_grid = wb.ui_window.grid();
+            const changes_cols = changes_grid.cols;
+            fixture.remove();
+            const glyph = @import("../../../../vs/workbench/contrib/scm/browser/scmViewPane.zig").SCMViewPane.open_group_changes_glyph;
+            var action: ?usize = null;
+            var b_click: ?usize = null;
+            var a_click: ?usize = null;
+            for (0..@min(20, changes_grid.rows)) |row| {
+                for (0..@min(60, changes_cols)) |col| {
+                    const index = changes_grid.index(col, row);
+                    if (action == null and changes_grid.cluster[index] == glyph) action = index;
+                    if (col + 5 < @min(60, changes_cols)) {
+                        if (b_click == null and changes_grid.cluster[index] == 'b' and changes_grid.cluster[index + 1] == '.' and changes_grid.cluster[index + 2] == 't' and changes_grid.cluster[index + 3] == 'x' and changes_grid.cluster[index + 4] == 't') b_click = index;
+                        if (a_click == null and changes_grid.cluster[index] == 'a' and changes_grid.cluster[index + 1] == '.' and changes_grid.cluster[index + 2] == 't' and changes_grid.cluster[index + 3] == 'x' and changes_grid.cluster[index + 4] == 't') a_click = index;
+                    }
+                }
+            }
+            const action_index = action orelse return error.TestExpectedScmGroupAction;
+            const b_index = b_click orelse return error.TestExpectedScmResource;
+            const a_index = a_click orelse return error.TestExpectedScmResource;
+            wb.setFocus(.sidebar);
+            // The group toolbar observes the registered command precondition even
+            // after the row has been rendered. A disabled click must not open a tab.
+            const busy = try wb.context_keys.interface().createKey("operationInProgress", .{ .boolean = false });
+            defer busy.dispose();
+            busy.set(.{ .boolean = true });
+            const before_group_click = wb.activeTab();
+            var mouse: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = action_index % changes_cols, .y = action_index / changes_cols };
+            try std.testing.expect(try changes.handleMouse(&mouse, rect));
+            try std.testing.expectEqual(before_group_click, wb.activeTab());
+            busy.set(.{ .boolean = false });
+            mouse = .{ .kind = .down, .button = .middle, .x = b_index % changes_cols, .y = b_index / changes_cols };
+            try std.testing.expect(try changes.handleMouse(&mouse, rect));
+            try std.testing.expect(multi_diff_editor_mod.fromTab(wb.activeTab().?).?.input.isResolvingDocuments());
+            for (0..6000) |_| {
+                if (wb.activeTab()) |tab| if (multi_diff_editor_mod.fromTab(tab)) |multi| {
+                    if (!multi.widget.getViewModel().?.isLoading() and multi.input.entries.len == 2) break;
+                };
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
+            }
+            const tab = wb.activeTab() orelse return error.TestExpectedMultiDiffTab;
+            const multi = multi_diff_editor_mod.fromTab(tab) orelse return error.TestExpectedMultiDiffTab;
+            try std.testing.expect(multi.input.source_binding != null);
+            try std.testing.expect(std.mem.startsWith(u8, multi.input.source_uri, "scm-multi-diff-source:"));
+            try std.testing.expectEqual(@as(usize, 2), multi.input.entries.len);
+            try std.testing.expect(!multi.input.isResolvingDocuments());
+            const initial_vm = multi.widget.getViewModel().?;
+            try std.testing.expectEqual(initial_vm.items()[1], initial_vm.activeDiffItem().?);
+            try std.testing.expectEqual(.sidebar, wb.focus);
+            // Reopening an existing source still reveals the explicitly clicked item.
+            mouse = .{ .kind = .down, .button = .middle, .x = a_index % changes_cols, .y = a_index / changes_cols };
+            try std.testing.expect(try changes.handleMouse(&mouse, rect));
+            try std.testing.expectEqual(tab, wb.activeTab().?);
+            try std.testing.expectEqual(initial_vm.items()[0], initial_vm.activeDiffItem().?);
+            try std.testing.expectEqual(.sidebar, wb.focus);
+            const target_item = initial_vm.items()[0];
+            const binding = multi.widget.impl.bindingFor(target_item) orelse return error.TestExpectedMultiDiffControl;
+            const original_editor = binding.editor.?.original_editor;
+            const selection = @import("../../../../vs/editor/common/core/selection.zig").Selection.init(1, 1, 1, 1);
+            try original_editor.setSelections(&.{selection});
+            const highlight = @import("../../../../vs/editor/common/core/range.zig").Range.init(1, 2, 1, 5);
+            try multi.widget.reveal(.{ .original = target_item.documentDiffItem.original.?.uri, .modified = target_item.documentDiffItem.modified.?.uri }, highlight);
+            const selected = try original_editor.getSelections();
+            defer allocator.free(selected);
+            try std.testing.expectEqualSlices(@TypeOf(selection), &.{selection}, selected);
+            const owner = @intFromPtr(binding);
+            {
+                const decorations = try original_editor.model.getAllDecorations(owner, false);
+                defer original_editor.model.getAllocator().free(decorations);
+                const found = for (decorations) |decoration| {
+                    if (std.mem.eql(u8, decoration.options.description, "symbol-navigate-action-highlight")) break decoration;
+                } else return error.TestExpectedSymbolHighlight;
+                try std.testing.expectEqual(highlight, found.range);
+                try std.testing.expectEqualStrings("symbolHighlight", found.options.className.?);
+            }
+            const deadline = binding.highlight_timeout.at.?;
+            for (0..1000) |_| {
+                if (binding.highlight_timeout.at == null) break;
+                _ = wb.window_events.dispatch(deadline);
+            }
+            try std.testing.expect(binding.highlight_timeout.at == null);
+            const after_highlight = try original_editor.model.getAllDecorations(owner, false);
+            defer allocator.free(after_highlight);
+            for (after_highlight) |decoration| try std.testing.expect(!std.mem.eql(u8, decoration.options.description, "symbol-navigate-action-highlight"));
+            // The actual registered per-file menu sees source and item context,
+            // resolves a contribution made after binding, and forwards the URI.
+            const source_context = multi.widget.impl.getContextKey("scmResourceGroup").?;
+            try std.testing.expect(source_context == .string);
+            const title_context = wb.activePane().?.title_control.menu.?.context;
+            try std.testing.expectEqualStrings(source_context.string, title_context.getValue("scmResourceGroup").string);
+            const actions_mod = @import("../../../../vs/platform/actions/common/actions.zig");
+            const ContextExpr = @import("../../../../vs/platform/contextkey/common/contextkey.zig").Expr;
+            const CommandArgument = @import("../../../../vs/platform/commands/common/commands.zig").CommandArgument;
+            const Probe = struct {
+                runs: usize = 0,
+                correct_resource: bool = false,
+                fn run(_: *anyopaque) !void {
+                    return error.MissingURIArgument;
+                }
+                fn runArg(context: *anyopaque, argument: CommandArgument) !void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    const resource = argument.as(std.Uri) orelse return error.MissingURIArgument;
+                    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+                    defer arena.deinit();
+                    self.correct_resource = std.mem.eql(u8, std.fs.path.basename(try std_uri.path(resource.*, arena.allocator())), "a.txt");
+                    self.runs += 1;
+                }
+            };
+            var probe: Probe = .{};
+            try wb.commands.platform.register(.{ .id = "test.multiDiffFileAction", .context = &probe, .run = Probe.run, .run_with_argument = Probe.runArg });
+            defer wb.commands.platform.unregister("test.multiDiffFileAction");
+            const source_group_id = try allocator.dupe(u8, source_context.string);
+            defer allocator.free(source_group_id);
+            const source_when: ContextExpr = .{ .Equals = .{ .key = "scmResourceGroup", .value = .{ .string = source_group_id } } };
+            const item_when: ContextExpr = .{ .Defined = "test.itemScope" };
+            const when: ContextExpr = .{ .And = @constCast(&[_]*const ContextExpr{ &source_when, &item_when }) };
+            const registration = try wb.commands.menus.appendMenuItemTracked(actions_mod.menu_ids.MultiDiffEditorFileToolbar, .{ .command = .{ .id = "test.multiDiffFileAction", .title = "Scoped File Action", .icon = "check" }, .group = "navigation", .order = 50, .when = &when });
+            defer registration.dispose();
+            try target_item.documentDiffItem.setContextKeys(&.{.{ .key = "test.itemScope", .value = .{ .boolean = true } }});
+            const toolbar = binding.toolbar_menu orelse return error.TestExpectedMultiDiffToolbar;
+            try std.testing.expectEqualStrings(source_context.string, toolbar.context.getValue("scmResourceGroup").string);
+            try std.testing.expect(toolbar.context.getValue("test.itemScope").boolean);
+            var rendered_frame: std.Io.Writer.Allocating = .init(allocator);
+            defer rendered_frame.deinit();
+            try multi.widget.setRenderSideBySide(false);
+            try renderFrame(wb, &rendered_frame.writer);
+            wb.focusEditor();
+            try renderFrame(wb, &rendered_frame.writer);
+            const start_cell = Host.cursorCell(wb) orelse return error.TestExpectedMultiDiffCursor;
+            try std.testing.expectEqual(wb.ui_window.document().focusedElement().?, wb.ui_window.document().text_cursor.?.owner);
+            try std.testing.expectEqual(@as(u32, 'a'), wb.ui_window.grid().cluster[wb.ui_window.grid().index(start_cell.col, start_cell.row)]);
+            try std.testing.expectEqual(@as(u32, '1'), wb.ui_window.grid().cluster[wb.ui_window.grid().index(start_cell.col - 2, start_cell.row)]);
+            const added_sign = wb.ui_window.grid().index(start_cell.col - 1, start_cell.row);
+            const sign = wb.ui_window.grid().cluster[added_sign];
+            try std.testing.expect(sign == '+' or sign == 0xea60);
+            try std.testing.expect(wb.ui_window.grid().bg[added_sign] != wb.ui_window.grid().fg[added_sign]);
+            var arrow: ui.KeyEvent = .{ .key = .right };
+            try std.testing.expect(dispatchWindowKey(wb, &arrow));
+            try renderFrame(wb, &rendered_frame.writer);
+            try std.testing.expectEqual(start_cell.col + 1, (Host.cursorCell(wb) orelse return error.TestLostMultiDiffCursor).col);
+            try std.testing.expectEqual(@as(usize, 1), binding.headerRange().length());
+            const header_text = try wb.ui_window.grid().rowText(allocator, binding.template.primary_path.boundingRect().y.snap());
+            defer allocator.free(header_text);
+            try std.testing.expect(std.mem.indexOf(u8, header_text, "a.txt") != null);
+            try std.testing.expect(std.mem.indexOf(u8, header_text, root) == null);
+            const open_file = for (binding.toolbar_buttons) |entry| {
+                if (std.mem.eql(u8, entry.node.getAttribute("aria-label") orelse "", "Open File")) break entry.node;
+            } else return error.TestExpectedOpenFileAction;
+            const open_rect = open_file.boundingRect();
+            const open_x = open_rect.x.snap() + 1;
+            const open_y = open_rect.y.snap();
+            const icon = wb.ui_window.grid().index(open_x, open_y);
+            try std.testing.expectEqualStrings("Stage Changes", binding.toolbar_buttons[0].node.getAttribute("aria-label").?);
+            try std.testing.expectEqual(open_file, binding.toolbar_buttons[1].node);
+            const open_glyph = wb.ui_window.grid().cluster[icon];
+            try std.testing.expect(open_glyph == '↗' or open_glyph == 0xea94);
+            const idle = wb.ui_window.grid().bg[icon];
+            for ([_]usize{ open_x, open_rect.x.snap() - 1 }) |x| {
+                try dispatchWindowPointer(wb, .{ .kind = .move, .x = x, .y = open_y });
+                try renderFrame(wb, &rendered_frame.writer);
+                if (x == open_x) {
+                    try std.testing.expect(wb.ui_window.grid().bg[icon] != idle);
+                    try std.testing.expectEqual(idle, wb.ui_window.grid().bg[wb.ui_window.grid().index(open_rect.x.snap() - 1, open_y)]);
+                } else {
+                    try std.testing.expectEqual(idle, wb.ui_window.grid().bg[icon]);
+                }
+            }
+            var button = binding.template.actions.firstChild();
+            const node = while (button) |child| : (button = child.next) {
+                if (std.mem.eql(u8, child.getAttribute("aria-label") orelse "", "Scoped File Action")) break child;
+            } else return error.TestExpectedScopedFileAction;
+            const button_rect = node.boundingRect();
+            mouse = .{ .kind = .down, .button = .left, .x = button_rect.x.snap() - multi.widget.impl.origin_x + 1, .y = button_rect.y.snap() - multi.widget.impl.origin_y };
+            try std.testing.expect(try multi.widget.dispatchMouse(&mouse));
+            try std.testing.expectEqual(@as(usize, 1), probe.runs);
+            try std.testing.expect(probe.correct_resource);
+            try std.testing.expectEqual(node, binding.template.root.ownerDocument().focusedElement().?);
+            // The retained header DOM routes keyboard activation to the same typed
+            // menu action rather than forwarding the keystroke to the code editor.
+            var header_key: ui.KeyEvent = .{ .key = .enter };
+            try std.testing.expect(try multi.widget.dispatchKey(&header_key));
+            try std.testing.expectEqual(@as(usize, 2), probe.runs);
+            header_key = .{ .key = .{ .char = ' ' } };
+            try std.testing.expect(try multi.widget.dispatchKey(&header_key));
+            try std.testing.expectEqual(@as(usize, 3), probe.runs);
+            try std.testing.expect(probe.correct_resource);
+            const first_enabled = for (binding.toolbar_buttons) |button_info| {
+                if (button_info.enabled) break button_info.node;
+            } else return error.TestExpectedEnabledToolbarAction;
+            const last_enabled = for (0..binding.toolbar_buttons.len) |offset| {
+                const button_info = binding.toolbar_buttons[binding.toolbar_buttons.len - 1 - offset];
+                if (button_info.enabled) break button_info.node;
+            } else return error.TestExpectedEnabledToolbarAction;
+            header_key = .{ .key = .home };
+            try std.testing.expect(try multi.widget.dispatchKey(&header_key));
+            try std.testing.expectEqual(first_enabled, binding.template.root.ownerDocument().focusedElement().?);
+            header_key = .{ .key = .end };
+            try std.testing.expect(try multi.widget.dispatchKey(&header_key));
+            try std.testing.expectEqual(last_enabled, binding.template.root.ownerDocument().focusedElement().?);
+            // Tab Focus is the actual registered editor action and window context,
+            // not a special multi-diff keyboard shortcut. Traverse the real header
+            // and inner editor focus stops without changing either document.
+            wb.focusEditor();
+            _ = binding.focusHeader(true);
+            try wb.commands.execute("editor.action.toggleTabFocusMode");
+            try std.testing.expect(wb.tab_focus.getTabFocusMode());
+            const tab_keys = &wb.context_keys;
+            try std.testing.expect(tab_keys.getValue("editorTabMovesFocus").boolean);
+            const version = binding.editor.?.modified_editor.model.getVersionId();
+            var focus_key: ui.KeyEvent = .{ .key = .tab };
+            try std.testing.expect(dispatchWindowKey(wb, &focus_key));
+            try std.testing.expect(!binding.hasHeaderFocus());
+            const two_panes = binding.editor.?.sideBySide();
+            if (two_panes) {
+                try std.testing.expectEqual(.original, binding.editor.?.focused);
+                focus_key = .{ .key = .tab };
+                try std.testing.expect(dispatchWindowKey(wb, &focus_key));
+                try std.testing.expectEqual(.modified, binding.editor.?.focused);
+                focus_key = .{ .key = .backtab };
+                try std.testing.expect(dispatchWindowKey(wb, &focus_key));
+                try std.testing.expectEqual(.original, binding.editor.?.focused);
+            }
+            focus_key = .{ .key = .backtab };
+            try std.testing.expect(dispatchWindowKey(wb, &focus_key));
+            try std.testing.expect(binding.hasHeaderFocus());
+            focus_key = .{ .key = .tab };
+            try std.testing.expect(dispatchWindowKey(wb, &focus_key));
+            if (two_panes) {
+                focus_key = .{ .key = .tab };
+                try std.testing.expect(dispatchWindowKey(wb, &focus_key));
+            }
+            focus_key = .{ .key = .tab };
+            try std.testing.expect(dispatchWindowKey(wb, &focus_key));
+            try std.testing.expectEqual(initial_vm.items()[1], initial_vm.activeDiffItem().?);
+            const other_binding = multi.widget.impl.bindingFor(initial_vm.items()[1]) orelse return error.TestExpectedMultiDiffControl;
+            try std.testing.expect(other_binding.hasHeaderFocus());
+            try std.testing.expectEqual(version, target_item.modified.model.getVersionId());
+            try wb.commands.execute("editor.action.toggleTabFocusMode");
+            try std.testing.expect(!tab_keys.getValue("editorTabMovesFocus").boolean);
+            focus_key = .{ .key = .tab };
+            try std.testing.expect(dispatchWindowKey(wb, &focus_key));
+            try std.testing.expectEqual(version, target_item.modified.model.getVersionId());
+            try target_item.documentDiffItem.setContextKeys(&.{});
+            var child = binding.template.actions.firstChild();
+            while (child) |value| : (child = value.next) try std.testing.expect(!std.mem.eql(u8, value.getAttribute("aria-label") orelse "", "Scoped File Action"));
+            // The normal group action follows the same input matching path.
+            mouse = .{ .kind = .down, .button = .left, .x = action_index % changes_cols, .y = action_index / changes_cols };
+            try std.testing.expect(try changes.handleMouse(&mouse, rect));
+            try std.testing.expectEqual(tab, wb.activeTab().?);
+            const a_path = try std.fs.path.join(allocator, &.{ root, "a.txt" });
+            defer allocator.free(a_path);
+            const b_path = try std.fs.path.join(allocator, &.{ root, "b.txt" });
+            defer allocator.free(b_path);
+            try std.testing.expect(wb.workingCopyService().hasResource(a_path));
+            try std.testing.expect(wb.workingCopyService().hasResource(b_path));
+            const surviving = multi.input.entries[1].item;
+            const b_document = surviving.modified.?.textModel.?;
+            try std.testing.expectEqualStrings("b.txt", std.fs.path.basename(b_document.path));
+            try expectLine(b_document.model, 1, "b new");
+            try expectLine(surviving.original.?.textModel.?.model, 1, "b old");
+            try renderFrame(wb, &rendered_frame.writer);
+            const stage_rect = binding.toolbar_buttons[0].node.boundingRect();
+            // Deliver a native sample to the mounted pane. Its forwarded toolbar
+            // event must reach the button without re-entering the editor container.
+            try dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = stage_rect.x.snap() + 1, .y = stage_rect.y.snap() });
+            for (0..6000) |_| {
+                if (multi.input.entries.len == 1 and !multi.widget.getViewModel().?.isLoading()) break;
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
+            }
+            try std.testing.expectEqual(tab, wb.activeTab().?);
+            try std.testing.expectEqual(@as(usize, 1), multi.input.entries.len);
+            try std.testing.expectEqual(surviving, multi.input.entries[0].item);
+            try std.testing.expectEqual(b_document, multi.input.entries[0].item.modified.?.textModel.?);
+            try std.testing.expect(!wb.workingCopyService().hasResource(a_path));
+            try std.testing.expect(wb.workingCopyService().hasResource(b_path));
+            try wb.commands.execute("git.viewStagedChanges");
+            for (0..6000) |_| {
+                if (wb.activeTab()) |active| if (active != tab and multi_diff_editor_mod.fromTab(active) != null) {
+                    if (!multi_diff_editor_mod.fromTab(active).?.widget.getViewModel().?.isLoading()) break;
+                };
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
+            }
+            const staged = multi_diff_editor_mod.fromTab((wb.activeTab() orelse return error.TestExpectedMultiDiffTab)) orelse return error.TestExpectedMultiDiffTab;
+            try std.testing.expect(staged != multi);
+            try std.testing.expectEqual(@as(usize, 1), staged.input.entries.len);
+            try expectLine(staged.input.entries[0].item.original.?.textModel.?.model, 1, "a old");
+            try expectLine(staged.input.entries[0].item.modified.?.textModel.?.model, 1, "a new");
+            try std.testing.expect(staged.input.entries[0].item.options.read_only);
+            try renderFrame(wb, &rendered_frame.writer);
+            const staged_binding = staged.widget.impl.bindingFor(staged.widget.getViewModel().?.items()[0]).?;
+            try std.testing.expectEqual(@as(usize, 2), staged_binding.toolbar_buttons.len);
+            const unstage = staged_binding.toolbar_buttons[0].node;
+            try std.testing.expectEqualStrings("Unstage Changes", unstage.getAttribute("aria-label").?);
+            const unstage_rect = unstage.boundingRect();
+            mouse = .{ .kind = .down, .button = .left, .x = unstage_rect.x.snap() - staged.widget.impl.origin_x + 1, .y = unstage_rect.y.snap() - staged.widget.impl.origin_y };
+            try std.testing.expect(try staged.widget.dispatchMouse(&mouse));
+            for (0..6000) |_| {
+                if (staged.input.entries.len == 0 and multi.input.entries.len == 2) break;
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
+            }
+            try std.testing.expectEqual(@as(usize, 0), staged.input.entries.len);
+            try std.testing.expectEqual(@as(usize, 2), multi.input.entries.len);
         }
     };
 }
