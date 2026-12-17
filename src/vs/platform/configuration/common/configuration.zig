@@ -126,10 +126,24 @@ pub const IConfigurationService = struct {
     get_value_with_overrides: ?*const fn (*anyopaque, []const u8, Overrides) ?*const Value = null,
     inspect_fn: ?*const fn (*anyopaque, []const u8, Overrides) ConfigurationValue = null,
     keys_fn: ?*const fn (*anyopaque) Keys = null,
+    configuration_data: ?*const fn (*anyopaque, std.mem.Allocator) anyerror!Value = null,
+    reload_all: ?*const fn (*anyopaque) anyerror!void = null,
     update_value: ?*const fn (*anyopaque, []const u8, ?Value, ConfigurationTarget) anyerror!void = null,
     update_resource_value: ?*const fn (*anyopaque, []const u8, ?Value, Overrides, ?ConfigurationTarget) anyerror!void = null,
     request_update: ?*const fn (*anyopaque, []const u8, ?Value, Overrides, ?ConfigurationTarget, ?UpdateListener) anyerror!?UpdateDisposable = null,
     on_did_change_configuration: ?*@import("../../../base/common/event.zig").Emitter(Change) = null,
+
+    /// Serialized configuration belongs to the caller's message arena.
+    pub fn getConfigurationData(self: IConfigurationService, arena: std.mem.Allocator) !Value {
+        const serialize = self.configuration_data orelse return .null;
+        return serialize(self.context, arena);
+    }
+
+    /// The no-target overload reloads every scope supported in this window.
+    pub fn reloadConfiguration(self: IConfigurationService) !void {
+        const reload = self.reload_all orelse return error.ConfigurationUnavailable;
+        try reload(self.context);
+    }
 
     /// A null target represents VS Code's updateValue(key, value) overload.
     /// With no resource or language overrides the writable scopes are the

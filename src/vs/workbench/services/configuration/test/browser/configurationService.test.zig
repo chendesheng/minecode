@@ -259,7 +259,8 @@ test "ConfigurationService: reload emits a change event" {
     }.changed);
 
     try writeFile(&tmp, io, ".minecode/settings.json", "{\"editor.tabSize\": 6}");
-    try service.reload();
+    try service.interface().reloadConfiguration();
+    try service.interface().reloadConfiguration(); // unchanged scopes do not fire twice
 
     try std.testing.expectEqual(@as(usize, 1), changes);
     try std.testing.expectEqual(

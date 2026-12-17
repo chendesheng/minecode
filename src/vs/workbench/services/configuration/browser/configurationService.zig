@@ -609,8 +609,18 @@ pub const ConfigurationService = struct {
         return ConfigurationModel.fromValue(self.allocator, settings);
     }
 
+    fn serializeForInterface(context: *anyopaque, arena: Allocator) !Value {
+        const self: *ConfigurationService = @ptrCast(@alignCast(context));
+        return self.getConfigurationData(arena);
+    }
+
+    fn reloadForInterface(context: *anyopaque) !void {
+        const self: *ConfigurationService = @ptrCast(@alignCast(context));
+        try self.reload();
+    }
+
     pub fn interface(self: *ConfigurationService) configuration.IConfigurationService {
-        return .{ .context = self, .get_value = getValueForInterface, .get_value_with_overrides = getValueWithOverridesForInterface, .get_scope = getScopeForInterface, .inspect_fn = inspectForInterface, .keys_fn = keysForInterface, .update_value = updateValueForInterface, .update_resource_value = updateResourceValueForInterface, .request_update = requestUpdate, .on_did_change_configuration = &self.change_emitter };
+        return .{ .context = self, .configuration_data = serializeForInterface, .reload_all = reloadForInterface, .get_value = getValueForInterface, .get_value_with_overrides = getValueWithOverridesForInterface, .get_scope = getScopeForInterface, .inspect_fn = inspectForInterface, .keys_fn = keysForInterface, .update_value = updateValueForInterface, .update_resource_value = updateResourceValueForInterface, .request_update = requestUpdate, .on_did_change_configuration = &self.change_emitter };
     }
 
     fn inspectForInterface(context: *anyopaque, key: []const u8, overrides: configuration.Overrides) configuration.ConfigurationValue {
@@ -1136,8 +1146,20 @@ pub const ConfigurationServiceBinding = struct {
         self.on_did_change_configuration.fire(change.event(.DEFAULT)) catch {};
     }
 
+    fn serializeForInterface(context: *anyopaque, arena: Allocator) !Value {
+        const self: *ConfigurationServiceBinding = @ptrCast(@alignCast(context));
+        const service = self.service orelse return .null;
+        return service.getConfigurationData(arena);
+    }
+
+    fn reloadForInterface(context: *anyopaque) !void {
+        const self: *ConfigurationServiceBinding = @ptrCast(@alignCast(context));
+        const service = self.service orelse return error.ConfigurationUnavailable;
+        try service.reload();
+    }
+
     pub fn interface(self: *ConfigurationServiceBinding) configuration.IConfigurationService {
-        return .{ .context = self, .get_value = getValue, .get_value_with_overrides = getValueWithOverrides, .get_scope = getScope, .inspect_fn = inspect, .keys_fn = keys, .update_value = updateValue, .update_resource_value = updateResourceValue, .request_update = requestUpdate, .on_did_change_configuration = &self.on_did_change_configuration };
+        return .{ .context = self, .configuration_data = serializeForInterface, .reload_all = reloadForInterface, .get_value = getValue, .get_value_with_overrides = getValueWithOverrides, .get_scope = getScope, .inspect_fn = inspect, .keys_fn = keys, .update_value = updateValue, .update_resource_value = updateResourceValue, .request_update = requestUpdate, .on_did_change_configuration = &self.on_did_change_configuration };
     }
 
     fn getValue(context: *anyopaque, key: []const u8) ?*const Value {
