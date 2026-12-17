@@ -8080,9 +8080,13 @@ test "Workbench: duplicate tab labels show their directories" {
     const path_b = try seedFile(allocator, io, &tmp, "b/same.txt", "beta");
     defer allocator.free(path_b);
 
+    const settings = try seedFile(allocator, io, &tmp, "settings.json", "{}");
+    defer allocator.free(settings);
     const workbench_window = try TestWindow.init(allocator, io, &.{ path_a, path_b }, 80, 10);
     const workbench = workbench_window.workbench;
     defer workbench_window.deinit();
+    try workbench.setUserSettingsPaths(&.{settings});
+    workbench.ensureConfigurationReady();
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
