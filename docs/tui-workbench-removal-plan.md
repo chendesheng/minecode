@@ -386,16 +386,14 @@ notifications now live in a `listSearch.Controller` in the platform list
 owner. The controller supplies the command interface and handles printable
 keys. The keybinding service resolves shortcuts. InputContextKeys observes
 focused fields and ListService applies the focused registration's scope.
-Theme service lifetime,
-palette/syntax-theme state, color/file/product icon theme listeners and
-palette change notifications moved to a theme controller in the themes service
-owner (`services/themes/browser/workbenchThemeController.zig`); the window
-supplies a narrow host for part palette application, view refresh and semantic
-token theme updates. The Problems view, its persisted filter/view-mode state
+WorkbenchThemeController owns service lifetime, syntax colors, icon
+presentation and palette publication. Document styling and clipboard
+feedback remain native bindings. Editor panes subscribe when mounted and
+unsubscribe before disposal. The Problems view, its persisted filter/view-mode state
 and quick-fix controller now live in the markers-owned
-`markersWindowController.Controller`; the controller also owns the Problems
-status-bar instance binding, the editor range-highlight decoration and the
-marker-change listener lifetime. The window passes its live view host when the
+`markersWindowController.Controller`; the controller also owns the editor
+range-highlight decoration and the marker-change listener lifetime.
+The Problems status entry owns its icon subscription. The window passes its live view host when the
 panel first reveals the view.
 
 The editor entry point owns provider registration and disposal.
@@ -988,6 +986,9 @@ Make each checker change in the same change as the corresponding migration.
   toast and link cases run in `notificationsList.test.zig` from the TUI
   root. The Settings modal's restoration, group selection, tabs and
   transfer cases use `services/editor/test/browser/modalEditorGroup.test.zig`.
+  The mounted file-open and side-group cases use
+  `services/editor/test/browser/editorService.test.zig`. They cover
+  pending target identity and focus preservation through completion.
   Mounted keyboard and terminal cases remain in TUI.
 - [x] The benchmark default and help use `src/vs/workbench/browser/workbench.zig`.
 - [x] Run the before/after comparison with the same fixed baseline input.
@@ -2399,4 +2400,7 @@ and one failure. The live editor list case still expected the diff
 breadcrumb factory to be absent until provider activation. The delayed
 registry now allows it to attach with the other diff contributions.
 `c371d6875` removes late attachment and checks the original factory
-survives activation. That assertion awaits the next runtime batch.
+survives activation. The macOS fast-dev TUI batch at `887a1efa6`
+passed 2,427 tests with 96 skips. This includes the factory assertion
+and asynchronous side-group test. The fast-dev compile and architecture
+checks passed all 127 steps at `a92f85049`.

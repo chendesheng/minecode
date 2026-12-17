@@ -87,6 +87,31 @@ service event. SCMContribution requests presentation after applying
 configuration to its views. The desktop's duplicate settings listener
 has been removed.
 
+The pin’s `EditorPane` inherits `Themable` through `Composite` and
+`Component`. Its `ViewModelImpl` emits a view theme change. The old
+window applied colors to all tabs, freed the old palette and then
+invalidated every ordinary editor again. Each pane now subscribes for
+its own lifetime. The terminal view already schedules the flush when
+it changes colors. A move within the window retains the subscription.
+The palette event is synchronous so callbacks replace borrowed colors
+before the controller frees the previous allocation. Native document
+styles and menu colors are still terminal adaptations.
+
+`EditorPart.registerListeners` observes file icons separately from
+colors. Breadcrumbs and Quick Access rebuild their file presentation
+through the same service event. The Graph binds at mount and releases
+its listener on disposal. Upstream scopes the Graph reaction to visibility.
+Here the mounted Graph can still receive icon changes while hidden.
+The terminal materializes codicon labels as strings, so Problems,
+notifications, Testing and language status observe the glyph presenter.
+
+In `editorGroupFinder.ts`, SIDE_GROUP resolves relative to the active
+group. The asynchronous open previously selected a neighbour and then
+resolved the read again using the still-focused source. The request
+now carries its preferred group to the common resolver. The service
+tests check both the pending read and the final editors. The terminal
+does not implement all locked-group and editor capability rules.
+
 The old panel check conflated the Problems view and its filtered tree.
 `MarkersTree.toggleVisibility` updates the tree key when markers or
 filters change. `MarkersTable.toggleVisibility` only changes its own

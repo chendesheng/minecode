@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `78fe78482`.
+This snapshot covers the 2026-12-17 working tree based on `450996b4f`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 1060 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 3433 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 3401 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -313,8 +313,9 @@ entry and the generic workbench test fixture.
 | Composite opening | PaneCompositePartService delegates to SidebarPart and PanelPart. Layout reveals a hidden part before opening. A synchronous nested restore returns to the original caller. Menu and drag actions reveal moved views. ViewDescriptorService saves moves. | Hidden sidebar and panel, opening a different composite, preserveFocus, restoration |
 | Late language activation | Delayed language and marker decoration singletons serve Problems and Outline. Model events update decorations. DocumentSymbolsOutline observes the provider registry even before activation. | Early diagnostics, deferred quick fixes, Markdown outline created before activation, transient model removal |
 | Search model lifetime | SearchResult subscribes to IModelService and binds existing and newly registered models. FileMatch observes edits and model disposal. SearchWindow still collects open paths and manages highlights through groups. | Inactive model, relative paths and late registration |
-| File opening | EditorOpening tracks pending reads by target group. A replacement cancels the read for that group. Closed groups drop their completions. | Overlapping requests in adjacent groups and Markdown navigation |
-| Icon presentation | WorkbenchThemeController observes product icons and terminal font mode. The window still refreshes icon-bearing status entries. SCMContribution requests presentation after applying settings. | Status bar glyph changes, Changes and Graph configuration |
+| File opening | EditorOpening uses findGroup once for side requests, including asynchronous reads with preserveFocus. It tracks pending reads by target group. A replacement cancels the read for that group. Closed groups drop their completions. | Overlapping requests in adjacent groups and Markdown navigation |
+| Color theme | WorkbenchThemeController publishes the cell palette synchronously. Parts, editor panes and mounted views own subscriptions. Window listeners bind document styles, copy feedback, menu colors and controls. | Change colors with two open tabs, dispose one and update the survivor |
+| Icon presentation | WorkbenchThemeController observes product icons and terminal font mode. Problems, language status, notifications and Testing subscribe to the presenter. SCM history subscribes to file icons while mounted. SCMContribution requests presentation after applying settings. | Status bar glyph changes, Changes and Graph configuration |
 | Terminal reports | TerminalEditor binds its instance element. TerminalTabbedView receives panel input. TerminalInstance resolves shortcuts before encoding keys, ordered paste and local mouse reports. TerminalConfigurationService detaches its settings listener before replacement. | Repaint, scroll without focus, resize, move between hosts and detached node |
 | Native wait and input loop | NativeWindow observes shutdown and owns WaitWindow. TerminalHostLoop drives readiness and joins handlers before returning. | Dirty close, external editor, streamed pager and installed PTY cases |
 
