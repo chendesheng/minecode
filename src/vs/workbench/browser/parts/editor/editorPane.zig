@@ -1011,12 +1011,16 @@ pub const Tab = struct {
 
     /// The tab's entry in the ported `EditorGroupModel`; the group view maps
     /// model editors to tab views through this accessor.
-    pub fn interface(self: *Tab) editor_common.IVisibleEditorPane {
+    fn willDisposeEvent(self: *Tab) *@import("../../../../base/common/event.zig").Emitter(void) {
         if (self.on_will_dispose == null) self.on_will_dispose = .init(self.allocator);
+        return &self.on_will_dispose.?;
+    }
+
+    pub fn interface(self: *Tab) editor_common.IVisibleEditorPane {
         if (self.on_did_change_control == null) self.on_did_change_control = .init(self.allocator);
         return .{
             .custom_editor_view_type = if (self.markdown_preview) |surface| surface.custom_editor_view_type else null,
-            .on_will_dispose = &self.on_will_dispose.?,
+            .on_will_dispose = self.willDisposeEvent(),
             .on_did_change_control = &self.on_did_change_control.?,
             .context = self,
             .input = self.input,
@@ -1168,6 +1172,7 @@ pub const Tab = struct {
     pub fn navigationPane(self: *Tab) NavigationPane {
         return .{
             .context = self,
+            .on_will_dispose = self.willDisposeEvent(),
             .path = self.editor.path,
             .top_line = self.editor.topViewLine(),
             .selection = navigationSelection,
@@ -1275,8 +1280,7 @@ pub const Tab = struct {
     }
 
     pub fn listenWillDispose(self: *Tab, ctx: anytype, callback: fn (void, @TypeOf(ctx)) anyerror!void) !usize {
-        if (self.on_will_dispose == null) self.on_will_dispose = .init(self.allocator);
-        return self.on_will_dispose.?.listen(ctx, callback);
+        return self.willDisposeEvent().listen(ctx, callback);
     }
     pub fn unlistenWillDispose(self: *Tab, id: usize) void {
         if (self.on_will_dispose) |*event| event.unlisten(id);

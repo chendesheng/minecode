@@ -260,6 +260,7 @@ pub const HistoryService = struct {
     close_listener: ?usize = null,
     visible_listener: ?usize = null,
     history_pane: ?NavigationPane = null,
+    pane_disposal: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     history_navigating: bool = false,
     can_navigate_back: ?keys.IContextKey = null,
     can_navigate_forward: ?keys.IContextKey = null,
@@ -300,7 +301,7 @@ pub const HistoryService = struct {
         if (self.active_listener) |id| host.navigation.active_changed.unlisten(id);
         if (self.visible_listener) |id| host.navigation.visible_changed.unlisten(id);
         if (self.close_listener) |id| host.navigation.closed.unlisten(id);
-        if (self.history_pane) |pane| self.detachHistoryTab(pane.context);
+        self.detachHistoryTab();
         self.active_listener = null;
         self.visible_listener = null;
         self.close_listener = null;
@@ -343,11 +344,14 @@ pub const HistoryService = struct {
         const host = self.editor_host.?.navigation;
         const next = host.active_pane(host.context, .mounted);
         if (self.history_pane) |previous| {
-            if (next == null or next.?.context != previous.context) self.detachHistoryTab(previous.context);
+            if (next == null or next.?.context != previous.context) self.detachHistoryTab();
         }
         if (self.history_pane == null) {
             if (next) |pane| {
+                const disposal = try pane.on_will_dispose.listenSignal(self, onPaneWillDispose);
+                errdefer disposal.dispose();
                 try pane.subscribe(pane.context, self.selectionListener(), self.contentListener());
+                self.pane_disposal = disposal;
                 self.history_pane = pane;
                 self.recordActiveNavigation(.PROGRAMMATIC);
             }
@@ -363,9 +367,14 @@ pub const HistoryService = struct {
         return .{ .context = self, .callback = onHistoryContentChanged };
     }
 
-    pub fn detachHistoryTab(self: *HistoryService, identity: *anyopaque) void {
+    fn onPaneWillDispose(self: *HistoryService) !void {
+        self.detachHistoryTab();
+    }
+
+    fn detachHistoryTab(self: *HistoryService) void {
         const pane = self.history_pane orelse return;
-        if (pane.context != identity) return;
+        if (self.pane_disposal) |listener| listener.dispose();
+        self.pane_disposal = null;
         pane.unsubscribe(pane.context, self.selectionListener(), self.contentListener());
         self.history_pane = null;
     }

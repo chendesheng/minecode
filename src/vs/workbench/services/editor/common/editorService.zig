@@ -239,6 +239,7 @@ test "editor service: text editor selections keep points and ranges" {
 /// Mounted pane operations used by history to track and restore navigation.
 pub const NavigationPane = struct {
     context: *anyopaque,
+    on_will_dispose: *Emitter(void),
     path: []const u8,
     top_line: usize,
     selection: *const fn (*anyopaque, std.mem.Allocator, bool) anyerror!?editor.IEditorPaneSelection,

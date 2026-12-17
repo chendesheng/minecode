@@ -2597,7 +2597,6 @@ pub const TerminalWorkbench = struct {
     fn discardTab(self: *TerminalWorkbench, tab: *Tab) void {
         self.editor_tab_menus.invalidateTab(tab);
         if (self.tabs_input.hovered_tab == tab) self.tabs_input.clearHover();
-        self.history.detachHistoryTab(tab);
         self.editor_opening.unregisterWorkingCopy(tab);
         self.requestFrame();
         tab.deinit();
