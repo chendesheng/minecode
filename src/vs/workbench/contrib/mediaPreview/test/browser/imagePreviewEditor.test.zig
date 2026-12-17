@@ -207,6 +207,33 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
             try std.testing.expect(other.activeTab().?.isImage());
         }
 
+        test "Workbench: image preview opens the bound text input on button click" {
+            const allocator = std.testing.allocator;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedBinary(allocator, std.testing.io, &tmp, "message.png", &test_png_1x1);
+            defer allocator.free(path);
+            const window = try TestWindow.init(allocator, std.testing.io, &.{path}, 72, 18);
+            defer window.deinit();
+            const wb = window.workbench;
+            var frame: std.Io.Writer.Allocating = .init(allocator);
+            defer frame.deinit();
+            try renderFrame(wb, &frame.writer);
+            const pane = @import("../../browser/imagePreviewPane.zig").fromTab(wb.activeTab().?).?;
+            const button = pane.button_node.?.boundingRect();
+            const x = button.x.snap() + button.w.snap() / 2;
+            const y = button.y.snap() + button.h.snap() / 2;
+            const down = ui.MouseEvent{ .kind = .down, .button = .left, .x = x, .y = y };
+            try TestWindow.dispatchWindowPointer(wb, down);
+            try TestWindow.dispatchWindowPointer(wb, .{ .kind = .up, .button = .left, .x = 0, .y = 0 });
+            try std.testing.expect(wb.activeTab().?.isImage());
+            try TestWindow.dispatchWindowPointer(wb, down);
+            try std.testing.expect(wb.activeTab().?.isImage());
+            try TestWindow.dispatchWindowPointer(wb, .{ .kind = .up, .button = .left, .x = x, .y = y });
+            try std.testing.expect(!wb.activeTab().?.isImage());
+            try std.testing.expectEqualStrings("message.png", wb.activeTab().?.input.getName());
+        }
+
         test "Workbench: image files reload on change and open in a text editor" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
