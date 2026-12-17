@@ -1166,6 +1166,12 @@ test "Workbench: split duplicates the active editor and shares its buffer" {
     try std.testing.expect(second_pane.activeTab() != null);
     try std.testing.expectEqualStrings("split_b.txt", first_pane.activeTab().?.input.getName());
     try std.testing.expectEqualStrings("split_b.txt", second_pane.tabs.items[0].input.getName());
+
+    // The inactive tab in the original group is open but not visible.
+    var visible = workbench.editor_api.visibleEditors();
+    try std.testing.expect(visible.next() == first_pane.activeEditor().?);
+    try std.testing.expect(visible.next() == second_pane.activeEditor().?);
+    try std.testing.expect(visible.next() == null);
     try std.testing.expect(first_pane.tabs.items[1].editor.model == second_pane.tabs.items[0].editor.model);
 
     // Editing either pane updates the shared model and dirty state.

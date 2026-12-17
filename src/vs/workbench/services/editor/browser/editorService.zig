@@ -625,6 +625,18 @@ pub const EditorService = struct {
                     return service.getEditors(allocator);
                 }
             }.get,
+            .next_visible_editor = struct {
+                fn next(context: *anyopaque, index: *usize) ?*EditorInput {
+                    const service: *EditorService = @ptrCast(@alignCast(context));
+                    const groups = service.part.group_views.items;
+                    while (index.* < groups.len) {
+                        const group = groups[index.*];
+                        index.* += 1;
+                        if (group.activeEditor()) |input| return input;
+                    }
+                    return null;
+                }
+            }.next,
             .get_visible_text_resources = struct {
                 fn get(context: *anyopaque, allocator: std.mem.Allocator) ![]std.Uri {
                     const service: *EditorService = @ptrCast(@alignCast(context));

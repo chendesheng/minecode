@@ -94,6 +94,7 @@ pub const IEditorService = struct {
     request_close_editor: ?*const fn (*anyopaque, editor.GroupIdentifier, *EditorInput, bool) anyerror!void = null,
     request_open_editor: *const fn (*anyopaque, []const u8, OpenOptions, EditorTarget) anyerror!void,
     get_editors: *const fn (*anyopaque, std.mem.Allocator) anyerror![]IEditorIdentifier,
+    next_visible_editor: ?*const fn (*anyopaque, *usize) ?*EditorInput = null,
     get_visible_text_resources: ?*const fn (*anyopaque, std.mem.Allocator) anyerror![]std.Uri = null,
     replace_editors: *const fn (*anyopaque, []const EditorReplacement, editor.GroupIdentifier) anyerror!void,
     on_did_active_editor_change: *Emitter(?*EditorInput),
@@ -158,6 +159,23 @@ pub const IEditorService = struct {
     pub fn getEditors(self: IEditorService, allocator: std.mem.Allocator) ![]IEditorIdentifier {
         return self.get_editors(self.context, allocator);
     }
+
+    /// One active input per nonempty group. Iterate synchronously so a
+    /// tree filter can query visibleEditors without allocating per item.
+    pub fn visibleEditors(self: IEditorService) VisibleEditors {
+        return .{ .context = self.context, .next_fn = self.next_visible_editor };
+    }
+
+    pub const VisibleEditors = struct {
+        context: *anyopaque,
+        next_fn: ?*const fn (*anyopaque, *usize) ?*EditorInput,
+        index: usize = 0,
+
+        pub fn next(self: *VisibleEditors) ?*EditorInput {
+            const advance = self.next_fn orelse return null;
+            return advance(self.context, &self.index);
+        }
+    };
 
     /// URI projection of the mounted visible text editor controls. The
     /// caller owns the slice; URI components remain borrowed from the models.
