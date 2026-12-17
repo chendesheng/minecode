@@ -2023,6 +2023,25 @@ responses per build, the median was 15.93 → 15.64 ms, p95 was
 idle samples produced no output. Process CPU time had a median of
 zero and a maximum of 0.01 seconds for both builds.
 
+### Search, Problems and contributed containers on 2026-12-17
+
+At `bbe33e764` the same macOS arm64 Debug environment and commands as
+the preceding panel run gave these results.
+
+| Check | Result |
+| --- | --- |
+| Combined release checks | 218/218 steps, 5,226 tests passed and 106 skipped in uncached steps. This includes 43 passes and two skips for the extension host. All 178 scripts validated. |
+| Default install | 392/392 steps |
+| Fresh offline install | 86/86 passed, including test-controller, tree-view, Search, Git pager, SCM and panel scenarios |
+| Separate PTYs | Empty input, redirected bytes, output before EOF, later chunks, split UTF-8, cancellation with a pending read, normal EOF and both merge saves passed. The sources were untouched. |
+
+The first extension-host run at `3bf73accc` hit a duplicate Testing
+model registration. A sidebar or panel contribution now borrows the
+descriptor service's model, including one obtained before the first
+controller arrives. The remount regression and the original integration
+case both passed on the rerun. These results precede the Explorer
+ownership changes. No additional performance samples were taken here.
+
 **Done** means all seven baseline production files are retired, the pager and
 Git patch parser remain separately testable, and the executable uses
 the same startup and event paths as integration tests. The final review must
