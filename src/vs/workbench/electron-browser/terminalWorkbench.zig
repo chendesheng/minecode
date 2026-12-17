@@ -1685,8 +1685,6 @@ pub const TerminalWorkbench = struct {
             .repository = &self.git_extension.model.repository,
             .workspace = &self.workspace,
             .terminal = &self.terminal_controller.action_services,
-            .status_context = self,
-            .report_status = scmViewStatus,
         };
         _ = try self.services.set(terminal_actions.terminal_action_services_id, &self.terminal_controller.action_services);
         _ = try self.services.set(lifecycle_mod.lifecycle_service_id, &self.lifecycle_api);
@@ -3310,11 +3308,6 @@ pub const TerminalWorkbench = struct {
     fn scmFocusEditor(context: *anyopaque) void {
         const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
         self.focusEditor();
-    }
-
-    fn scmViewStatus(context: *anyopaque, message: []const u8) void {
-        const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-        self.statusbar.showHint(message);
     }
 
     const ShowTabs = layout_service_mod.EditorTabsMode;

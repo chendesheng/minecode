@@ -26100,3 +26100,12 @@ test "Workbench: unsupported split reports through the registered status bar" {
     const hint = wb.statusbar.model().findEntry("workbench.hint").?;
     try std.testing.expectEqualStrings("Split Editor is unavailable for this editor type", hint.item.text());
 }
+
+test "Workbench: GitHub publish reports a missing folder without starting a terminal" {
+    const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 100, 24);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.commands.execute("github.publish");
+    const hint = wb.statusbar.model().findEntry("workbench.hint").?;
+    try std.testing.expectEqualStrings("Open a folder to publish to GitHub", hint.item.text());
+}
