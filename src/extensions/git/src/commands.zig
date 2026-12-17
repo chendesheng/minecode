@@ -2160,9 +2160,41 @@ pub const CommandContribution = struct {
         self.runRemoteCommand(action);
     }
 
-    fn openChange(self: *CommandContribution) !void {
-        const resource = self.host.selected_resource(self.host.context) orelse return;
-        self.runResourceAction(.open_change, resource);
+    fn activeUri(accessor: ServicesAccessor) !?std.Uri {
+        const service = @import("../../../vs/editor/browser/services/codeEditorService.zig");
+        const editors = try accessor.get(service.code_editor_service_id);
+        const active = editors.getFocusedCodeEditor() orelse editors.getActiveCodeEditor() orelse return null;
+        return (active.getModel() orelse return null).uri();
+    }
+
+    fn filePath(arena: Allocator, uri: std.Uri) !?[]const u8 {
+        if (std.mem.eql(u8, uri.scheme, "git")) return (try @import("uri.zig").fromGitUri(arena, uri)).path;
+        if (!std.mem.eql(u8, uri.scheme, "file")) return null;
+        return try @import("../../../vs/base/common/stdUri.zig").fsPath(uri, arena);
+    }
+
+    /// CommandCenter.getSCMResource resolves the editor's URI. The same
+    /// file can have both staged and working changes.
+    fn getSCMResource(self: *CommandContribution, uri: std.Uri) !?*const scm.ISCMResource {
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
+        const path = try filePath(scratch.allocator(), uri) orelse return null;
+        const repository = self.model.getRepository(path) orelse return null;
+        for ([_][]const u8{ "working", "index", "merge" }) |id| {
+            for (repository.interface().groups()) |group| {
+                if (!matchesResourceGroup(group.id, id)) continue;
+                for (group.resources()) |*resource| {
+                    if (std.mem.eql(u8, resource.source_path, path)) return resource;
+                }
+            }
+        }
+        return null;
+    }
+
+    fn openChange(context: *anyopaque, accessor: ServicesAccessor) !void {
+        const self: *CommandContribution = @ptrCast(@alignCast(context));
+        const uri = try activeUri(accessor) orelse return;
+        self.runResourceAction(.open_change, try self.getSCMResource(uri) orelse return);
     }
 
     fn openFile(self: *CommandContribution) !void {
@@ -2409,6 +2441,12 @@ pub const CommandContribution = struct {
 
             fn runWithArgument(context: *anyopaque, _: ServicesAccessor, argument: CommandArgument) !void {
                 const self: *CommandContribution = @ptrCast(@alignCast(context));
+                if (action == .open_change) {
+                    if (argument.as(std.Uri)) |uri| {
+                        self.runResourceAction(action, try self.getSCMResource(uri.*) orelse return);
+                        return;
+                    }
+                }
                 self.runResourceAction(action, argument.as(scm.ISCMResource) orelse return error.InvalidArgument);
             }
         };
@@ -2425,7 +2463,12 @@ pub const CommandContribution = struct {
     }
 
     pub fn openActions(self: *CommandContribution) [6]platform_actions.Action2 {
-        var change = self.actionDescriptor("git.openChange", "Open Change", openChange, .{});
+        var change = platform_actions.Action2{
+            .command = .{ .id = "git.openChange", .title = "Open Change", .category = "Source Control", .precondition = &git_command_visible },
+            .f1 = true,
+            .context = self,
+            .run_fn = openChange,
+        };
         change.command.icon = "compare-changes";
         change.run_with_argument_fn = ResourceCommand(.open_change).runWithArgument;
         change.menus = &.{.{ .id = platform_actions.menu_ids.SCMResourceContext, .group = "inline", .order = 1, .when = &change_visible, .omit_precondition = true }};
