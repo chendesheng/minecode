@@ -467,6 +467,7 @@ pub const TerminalWorkbench = struct {
         try self.icon_registry.seedCatalog();
         self.theme_controller = .{
             .host = themeLifecycleHost(self),
+            .language_catalog = &self.language_catalog,
             .extension_points = &self.extension_points,
             .register_colors = @import("../workbench.common.main.zig").registerColors,
             .on_did_change_colors = .init(allocator),
@@ -1120,7 +1121,14 @@ pub const TerminalWorkbench = struct {
         inline for (.{ self.part, &self.titlebar_part, &self.activity_bar_part, self.statusbar.main_part }) |part| {
             try part.base.bindColors(changes, palette, part);
         }
-        const icons = &(try self.theme_controller.ensureThemeService()).onDidFileIconThemeChange;
+        const themes = try self.theme_controller.ensureThemeService();
+        try self.sidebar_part.base.bindTheme(&themes.onDidColorThemeChange);
+        errdefer self.sidebar_part.base.unbindTheme();
+        try self.panel_part.base.bindTheme(&themes.onDidColorThemeChange);
+        errdefer self.panel_part.base.unbindTheme();
+        self.search_window.file_icons = &themes.current_file_icon_theme;
+        self.multi_diff_opening.services.file_icons = &themes.current_file_icon_theme;
+        const icons = &themes.onDidFileIconThemeChange;
         listeners.status_icons = try self.theme_controller.on_did_change_icons.listenSignal(self.statusbar.main_part, statusbar_mod.StatusbarPart.onIconsChanged);
         listeners.editor_icons = try icons.listenSignal(self.part, @TypeOf(self.part.*).onFileIconThemeChanged);
         listeners.picker_icons = try icons.listenSignal(self.quick_access, QuickAccessService.onFileIconThemeChanged);
@@ -2861,16 +2869,6 @@ fn statusFocusEditor(context: *anyopaque) void {
     self.focusEditor();
 }
 
-fn themeAttachService(context: *anyopaque, service: *theme_service_mod.ThemeService) anyerror!void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    try self.sidebar_part.base.bindTheme(&service.onDidColorThemeChange);
-    errdefer self.sidebar_part.base.unbindTheme();
-    try self.panel_part.base.bindTheme(&service.onDidColorThemeChange);
-    self.search_window.file_icons = &service.current_file_icon_theme;
-    self.multi_diff_opening.services.file_icons = &service.current_file_icon_theme;
-    if (self.language_catalog) |catalog| service.attachLanguageCatalog(catalog) catch {};
-}
-
 fn themeEnsureConfiguration(context: *anyopaque) void {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     self.ensureConfiguration() catch {};
@@ -2888,7 +2886,6 @@ fn themeLifecycleHost(workbench: *TerminalWorkbench) theme_controller_mod.Host {
         .worker_io = &workbench.worker_io,
         .async_io = &workbench.async_io,
         .window_events = &workbench.window_events,
-        .attach_theme_service = themeAttachService,
         .ensure_configuration = themeEnsureConfiguration,
         .request_frame = themeRequestFrame,
     };

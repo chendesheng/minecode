@@ -48,7 +48,6 @@ pub const Host = struct {
     worker_io: *const Io,
     async_io: *const Io,
     window_events: *dispatch.Queue,
-    attach_theme_service: *const fn (*anyopaque, *ThemeService) anyerror!void,
     ensure_configuration: *const fn (*anyopaque) void,
     request_frame: *const fn (*anyopaque) void,
 };
@@ -57,6 +56,7 @@ pub const Controller = struct {
     host: Host,
     configuration: *const config.IConfigurationService,
     extension_points: *extensions_registry.ExtensionsRegistry,
+    language_catalog: *const ?*@import("../../language/common/languageCatalog.zig").WorkbenchLanguageCatalog,
     register_colors: *const fn (*@import("../../../../platform/theme/common/colorUtils.zig").ColorRegistry) anyerror!void,
     configuration_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     icon_presentation: IconPresentation,
@@ -114,7 +114,7 @@ pub const Controller = struct {
             listener.dispose();
             self.configuration_listener = null;
         };
-        try self.host.attach_theme_service(self.host.context, service);
+        if (self.language_catalog.*) |catalog| try service.attachLanguageCatalog(catalog);
         self.syncIconPresentation();
         return service;
     }
