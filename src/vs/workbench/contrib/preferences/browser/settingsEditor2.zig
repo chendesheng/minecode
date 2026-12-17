@@ -35,7 +35,7 @@ pub const SettingsEditor2 = struct {
 
     allocator: Allocator,
     input: *preferencesEditorInput.SettingsEditor2Input,
-    context_changed: ?ContextChanged = null,
+    factory: ?*PaneFactory = null,
     catalog: *preferencesModels.Settings2EditorModel,
     tree: *treeModels.SettingsTreeModel,
     arena: std.heap.ArenaAllocator,
@@ -179,6 +179,7 @@ pub const SettingsEditor2 = struct {
             self.pending_query.clearRetainingCapacity();
             self.pending_query.appendSlice(self.allocator, value) catch return;
             self.setQuery(value) catch return;
+            self.contextChanged();
         }
         self.target = target;
         self.rebuild() catch {};
@@ -1295,7 +1296,7 @@ pub const SettingsEditor2 = struct {
     }
 
     fn contextChanged(self: *SettingsEditor2) void {
-        if (self.context_changed) |listener| listener.run(listener.context);
+        if (self.factory) |factory| if (factory.activePane() == self) factory.update(self);
     }
 
     pub fn searchFocused(self: *const SettingsEditor2) bool {
@@ -2032,16 +2033,61 @@ pub fn fromTab(tab: *pane_mod.Tab) ?*SettingsEditor2 {
     return @ptrCast(@alignCast((tab.registered_pane orelse return null).context));
 }
 
-const ContextChanged = struct {
-    context: *anyopaque,
-    run: *const fn (*anyopaque) void,
-};
+const contextkeys = @import("../../../../platform/contextkey/common/contextkey.zig");
 
+// The terminal shares a command context across editor groups. Project the
+// active pane's keys when switching editors, including between two Settings
+// panes. Hidden panes must not publish pending search changes into this scope.
 pub const PaneFactory = struct {
     opening: *@import("../../../services/editor/browser/editorService.zig").EditorOpening,
-    context_changed: *const fn (*anyopaque) void,
+    editors: @import("../../../services/editor/common/editorService.zig").IEditorService,
+    keys: contextkeys.IContextKeyService,
+    in_editor: contextkeys.IContextKey = undefined,
+    search_focus: contextkeys.IContextKey = undefined,
+    has_value: contextkeys.IContextKey = undefined,
+    suggest_visible: contextkeys.IContextKey = undefined,
+    editor_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
+    focus_listener: ?usize = null,
+
+    fn activePane(self: *PaneFactory) ?*SettingsEditor2 {
+        const pane = self.editors.activeEditorPane() orelse return null;
+        return fromTab(pane_mod.Tab.fromInterface(pane) orelse return null);
+    }
+
+    fn update(self: *PaneFactory, pane: ?*SettingsEditor2) void {
+        self.in_editor.set(.{ .boolean = if (pane) |p| !p.show_defaults else false });
+        self.has_value.set(.{ .boolean = if (pane) |p| p.search_box.getValue().len != 0 else false });
+        self.suggest_visible.set(.{ .boolean = if (pane) |p| p.suggestion_visible else false });
+        self.updateFocus(pane);
+    }
+
+    fn updateFocus(self: *PaneFactory, pane: ?*SettingsEditor2) void {
+        const focused = self.keys.getContextKeyValue("editorFocus");
+        self.search_focus.set(.{ .boolean = focused == .boolean and focused.boolean and pane != null and pane.?.searchFocused() });
+    }
+
+    fn onActiveEditorChanged(self: *PaneFactory) !void {
+        self.update(self.activePane());
+    }
+
+    fn onContextChanged(event: contextkeys.ContextKeyChangeEvent, context: *anyopaque) !void {
+        if (!event.affectsSome(&.{"editorFocus"})) return;
+        const self: *PaneFactory = @ptrCast(@alignCast(context));
+        self.updateFocus(self.activePane());
+    }
+
+    pub fn dispose(self: *PaneFactory) void {
+        if (self.editor_listener) |listener| listener.dispose();
+        if (self.focus_listener) |listener| self.keys.unlisten(listener);
+    }
 
     pub fn register(self: *PaneFactory, registry: *@import("../../../browser/parts/editor/editorPaneRegistry.zig").Registry, icon_registry: *@import("../../../../platform/theme/common/iconRegistry.zig").IconRegistry) !void {
+        self.in_editor = try self.keys.createKey(preferences.CONTEXT_SETTINGS_EDITOR, .{ .boolean = false });
+        self.search_focus = try self.keys.createKey(preferences.CONTEXT_SETTINGS_SEARCH_FOCUS, .{ .boolean = false });
+        self.has_value = try self.keys.createKey("settingsSearchHasValue", .{ .boolean = false });
+        self.suggest_visible = try self.keys.createKey("suggestWidgetVisible", .{ .boolean = false });
+        self.editor_listener = try self.editors.on_did_active_editor_change.listenSignal(self, onActiveEditorChanged);
+        self.focus_listener = try self.keys.listen(.{ .context = self, .callback = onContextChanged });
         try icons.register(icon_registry);
         try registry.registerEditorPane(.{ .id = SettingsEditor2.ID, .input_type_id = preferencesEditorInput.SettingsEditor2Input.ID, .context = self, .create = createTab });
     }
@@ -2071,7 +2117,7 @@ fn createTab(context: *anyopaque, input: *EditorInput, placement: @import("../..
     if (opening.language_catalog.*) |catalog| try tab.editor.applyLanguageCatalog(catalog);
     pane.tree.languages = tab.editor.language_service;
     setInputOptions(pane, input);
-    pane.context_changed = .{ .context = opening.host.context, .run = factory.context_changed };
+    pane.factory = factory;
     return tab;
 }
 

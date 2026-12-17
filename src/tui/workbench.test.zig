@@ -6145,6 +6145,13 @@ test "Workbench: Settings editor opens, renders and persists a setting" {
     const tab = workbench.activeTab().?;
     const pane = @import("../vs/workbench/contrib/preferences/browser/settingsEditor2.zig").fromTab(tab) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqualStrings("Settings", tab.input.getName());
+    const settings_keys = workbench.core.context_keys;
+    try std.testing.expect(settings_keys.getContextKeyValue("inSettingsEditor").boolean);
+    try std.testing.expect(settings_keys.getContextKeyValue("inSettingsSearch").boolean);
+    pane.setOptions("font", .user);
+    try std.testing.expect(settings_keys.getContextKeyValue("settingsSearchHasValue").boolean);
+    try pane.clearSearchResults();
+    try std.testing.expect(!settings_keys.getContextKeyValue("settingsSearchHasValue").boolean);
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();

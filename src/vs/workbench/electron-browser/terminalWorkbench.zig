@@ -260,7 +260,7 @@ pub const TerminalWorkbench = struct {
     /// descriptor).
     editor_panes: editor_pane_registry.Registry,
     editor_pane_api: @import("../services/editor/common/editorPaneService.zig").IEditorPaneService,
-    settings_editor_factory: @import("../contrib/preferences/browser/settingsEditor2.zig").PaneFactory,
+    settings_editor_factory: ?@import("../contrib/preferences/browser/settingsEditor2.zig").PaneFactory,
     terminal_editor_factory: @import("../contrib/terminal/browser/terminalEditor.zig").PaneFactory,
     image_editor_factory: @import("../contrib/mediaPreview/browser/imagePreviewPane.zig").PaneFactory,
     extension_editor_factory: @import("../contrib/extensions/browser/extensionEditor.zig").PaneFactory,
@@ -592,6 +592,7 @@ pub const TerminalWorkbench = struct {
         self.search_window = undefined;
         self.search_window.view = null;
         self.search_window.service = null;
+        self.settings_editor_factory = null;
         try self.initShellModels(options);
         errdefer self.core.dispose();
         errdefer self.deinitShellModels();
@@ -1377,14 +1378,10 @@ pub const TerminalWorkbench = struct {
         try self.extension_editor_factory.register(&self.editor_panes, &self.icon_registry);
         self.settings_editor_factory = .{
             .opening = &self.editor_opening,
-            .context_changed = struct {
-                fn changed(context: *anyopaque) void {
-                    const host: *TerminalWorkbench = @ptrCast(@alignCast(context));
-                    host.updateContextKeys();
-                }
-            }.changed,
+            .editors = self.editor_api,
+            .keys = self.core.context_keys,
         };
-        try self.settings_editor_factory.register(&self.editor_panes, &self.icon_registry);
+        try self.settings_editor_factory.?.register(&self.editor_panes, &self.icon_registry);
         self.language_status_api = self.language_status.interface();
         _ = try self.services.set(@import("../services/languageStatus/common/languageStatusService.zig").language_status_service_id, &self.language_status_api);
         _ = try self.services.set(@import("../services/editor/common/editorService.zig").editor_service_id, &self.editor_api);
@@ -1660,6 +1657,7 @@ pub const TerminalWorkbench = struct {
     }
 
     fn deinitShellModels(self: *TerminalWorkbench) void {
+        if (self.settings_editor_factory) |*factory| factory.dispose();
         self.explorer.deinit();
         self.extensions_controller.detach();
         self.testing_contribution.deinit();
@@ -3138,7 +3136,6 @@ pub const TerminalWorkbench = struct {
         const text_editor = target != null;
         const active_diff_widget = if (active) |tab| tab.activeDiffWidget() else null;
         const multi_diff = if (active) |tab| multi_diff_editor_mod.fromTab(tab) else null;
-        const settings_pane = if (active) |tab| @import("../contrib/preferences/browser/settingsEditor2.zig").fromTab(tab) else null;
         const geometry_value = self.geometry();
         const visible_diff = blk: {
             for (self.part.group_views.items) |pane| {
@@ -3152,10 +3149,6 @@ pub const TerminalWorkbench = struct {
             .active_diff = if (active) |tab| tab.isDiff() else false,
             .active_multi_diff = multi_diff != null,
             .editor_part_modal = self.part.modal.view != null and self.focus == .editor,
-            .in_settings_editor = if (settings_pane) |pane| !pane.show_defaults else false,
-            .settings_search_has_value = if (settings_pane) |pane| pane.search_box.getValue().len != 0 else false,
-            .in_settings_search = self.focus == .editor and if (settings_pane) |pane| pane.searchFocused() else false,
-            .suggest_widget_visible = if (settings_pane) |pane| pane.suggestion_visible else false,
             .active_pane_id = if (multi_diff != null) @import("../contrib/multiDiffEditor/common/multiDiffEditor.zig").MULTI_DIFF_EDITOR_ID else if (active) |tab| tab.pane_id orelse tab.input.editor_id orelse tab.input.type_id else "",
             .multi_diff_all_collapsed = if (multi_diff) |multi| multi.widget.impl.allCollapsed() else false,
             .multi_diff_render_side_by_side = if (multi_diff) |multi| multi.widget.impl.config.render_side_by_side orelse true else true,
