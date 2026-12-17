@@ -22,7 +22,7 @@ comptime {
     _ = @import("./extensions/git/src/test/util.test.zig");
     _ = @import("./tui/benchmark.zig");
     _ = @import("./vs/workbench/services/views/test/browser/viewsService.test.zig").Tests(@import("./vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createHandle);
-    _ = @import("./vs/workbench/services/configuration/test/browser/configurationService.test.zig").MountedTests(@import("./vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle);
+    _ = @import("./vs/workbench/services/configuration/test/browser/configurationService.test.zig").MountedTests(@import("./vs/workbench/electron-browser/terminalHost.zig"), @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle, @import("./tui/windowTestFixture.zig"));
     _ = @import("./vs/workbench/contrib/mergeEditor/test/browser/mergeEditorSession.test.zig").MountedTests(@import("./vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle);
     _ = @import("./vs/workbench/contrib/testing/test/browser/testingExplorerView.test.zig").Tests(@import("./vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle);
     _ = @import("./vs/workbench/test/browser/notificationsList.test.zig").Tests(@import("./vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle);
@@ -73,7 +73,7 @@ comptime {
     _ = @import("./vs/workbench/test/browser/parts/editor/editorDropTarget.test.zig").Tests(@import("./vs/workbench/electron-browser/terminalHost.zig"), @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle, @import("./tui/windowTestFixture.zig"));
     _ = @import("./vs/workbench/contrib/search/test/browser/searchView.test.zig").Tests(@import("./vs/workbench/electron-browser/terminalHost.zig"), @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle, @import("./tui/windowTestFixture.zig"));
     _ = @import("./vs/workbench/contrib/markers/test/browser/markersView.test.zig").Tests(@import("./vs/workbench/electron-browser/terminalHost.zig"), @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle, @import("./tui/windowTestFixture.zig"));
-    _ = @import("./vs/workbench/test/browser/parts/editor/multiEditorTabsControl.test.zig").Tests(@import("./vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle);
+    _ = @import("./vs/workbench/test/browser/parts/editor/multiEditorTabsControl.test.zig").Tests(@import("./vs/workbench/electron-browser/terminalHost.zig"), @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createWorkbenchHandle, @import("./tui/windowTestFixture.zig"));
     _ = @import("./tui/workbench.test.zig");
     _ = @import("./vs/workbench/contrib/markers/browser/markersView.zig");
     _ = @import("./vs/workbench/contrib/markers/browser/markersFilterOptions.zig");

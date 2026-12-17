@@ -458,11 +458,14 @@ test "Workbench: tab close button honors the off setting" {
 
 /// Exercise the mounted group with the same desktop bootstrap as the TUI.
 /// The standalone strip tests above remain in the workbench test layer.
-pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
+pub fn Tests(comptime Desktop: type, comptime createView: anytype, comptime native: type) type {
+    const Workbench = Desktop.TerminalWorkbench;
     const fixture = @import("../../workbenchTestServices.zig");
     const TestWindow = fixture.TestWindow(Workbench, createView);
     const seedFile = fixture.seedFile;
     const EditorInput = @import("../../../../common/editor/editorInput.zig").EditorInput;
+    const renderFrame = Desktop.renderFrame;
+    const finishConfigurationUpdates = native.finishConfigurationUpdates;
     return struct {
         const dispatchDomPointer = TestWindow.dispatchDomPointer;
 
@@ -961,5 +964,109 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             try std.testing.expectEqual(@as(usize, 2), workbench.tabCount());
             try std.testing.expectEqualStrings("right_b.txt", workbench.activeTab().?.input.getName());
         }
+
+        test "Workbench: hiding the tab row reclaims it for content" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            const path = try seedFile(allocator, io, &tmp, "hidden_tabs.txt", "alpha");
+            defer allocator.free(path);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 50, 10);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            const pane = workbench.part.group_views.items[0];
+            pane.setBreadcrumbsVisible(false);
+            pane.setTabsVisible(false);
+            pane.layout();
+
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(workbench, &out.writer);
+
+            const row = try workbench.ui_window.grid().rowText(allocator, pane.rect.y.snap());
+            defer allocator.free(row);
+            try std.testing.expect(std.mem.indexOf(u8, row, "alpha") != null);
+            try std.testing.expect(std.mem.indexOf(u8, row, "hidden_tabs.txt") == null);
+        }
+
+        test "duplicate tab names with identical parent names show their distinguishing directory" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const left = try seedFile(allocator, io, &tmp, "left/src/main.txt", "left");
+            defer allocator.free(left);
+            const right = try seedFile(allocator, io, &tmp, "right/src/main.txt", "right");
+            defer allocator.free(right);
+            const workbench_window = try TestWindow.init(allocator, io, &.{ left, right }, 180, 24);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            var writer: std.Io.Writer.Allocating = .init(allocator);
+            defer writer.deinit();
+            try renderFrame(workbench, &writer.writer);
+            const title_y = ui.cell.snap(workbench.part.activeView().?.rect.floatY());
+            const titles = try workbench.ui_window.grid().rowText(allocator, title_y);
+            defer allocator.free(titles);
+            try std.testing.expect(std.mem.indexOf(u8, titles, "left") != null);
+            try std.testing.expect(std.mem.indexOf(u8, titles, "right") != null);
+            _ = try workbench.closeActive();
+            try renderFrame(workbench, &writer.writer);
+            const remaining = try workbench.ui_window.grid().rowText(allocator, title_y);
+            defer allocator.free(remaining);
+            try std.testing.expect(std.mem.indexOf(u8, remaining, "main.txt") != null);
+            try std.testing.expect(std.mem.indexOf(u8, remaining, "left") == null);
+            try std.testing.expect(std.mem.indexOf(u8, remaining, "right") == null);
+        }
+
+        test "Missing commands: tab navigation uses the group actions and layout settings" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const first = try seedFile(allocator, io, &tmp, "first.txt", "first");
+            defer allocator.free(first);
+            const second = try seedFile(allocator, io, &tmp, "second.txt", "second");
+            defer allocator.free(second);
+            const settings = try seedFile(allocator, io, &tmp, "settings.json", "{}");
+            defer allocator.free(settings);
+            const window = try TestWindow.init(allocator, io, &.{ first, second }, 80, 20);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.setUserSettingsPaths(&.{settings});
+            try wb.commands.execute("workbench.action.firstEditorInGroup");
+            try std.testing.expectEqualStrings(first, wb.activeTab().?.editor.path);
+            try wb.commands.execute("workbench.action.nextEditor");
+            try std.testing.expectEqualStrings(second, wb.activeTab().?.editor.path);
+            try wb.commands.execute("workbench.action.nextEditorInGroup");
+            try std.testing.expectEqualStrings(first, wb.activeTab().?.editor.path);
+            try wb.commands.execute("workbench.action.openEditorAtIndex2");
+            try std.testing.expectEqualStrings(second, wb.activeTab().?.editor.path);
+            try wb.commands.execute("workbench.action.previousEditorInGroup");
+            try std.testing.expectEqualStrings(first, wb.activeTab().?.editor.path);
+            const keys = &wb.context_keys;
+            try wb.commands.execute("workbench.action.hideEditorTabs");
+            try finishConfigurationUpdates(wb);
+            try std.testing.expectEqualStrings("none", keys.getValue("config.workbench.editor.showTabs").string);
+            try wb.commands.execute("workbench.action.showEditorTab");
+            try finishConfigurationUpdates(wb);
+            try std.testing.expectEqualStrings("single", keys.getValue("config.workbench.editor.showTabs").string);
+            try wb.commands.execute("workbench.action.showMultipleEditorTabs");
+            try finishConfigurationUpdates(wb);
+            try std.testing.expectEqualStrings("multiple", keys.getValue("config.workbench.editor.showTabs").string);
+            try wb.commands.execute("workbench.action.moveSideBarRight");
+            try finishConfigurationUpdates(wb);
+            try std.testing.expectEqualStrings("right", keys.getValue("config.workbench.sideBar.location").string);
+            try wb.commands.execute("workbench.action.toggleSidebarPosition");
+            try finishConfigurationUpdates(wb);
+            try std.testing.expectEqualStrings("left", keys.getValue("config.workbench.sideBar.location").string);
+            try wb.commands.execute("workbench.action.toggleStatusbarVisibility");
+            try finishConfigurationUpdates(wb);
+            try std.testing.expect(!keys.getValue("config.workbench.statusBar.visible").boolean);
+        }
     };
 }
+
+const Io = std.Io;

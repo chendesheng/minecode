@@ -347,90 +347,6 @@ test "Workbench: native markdown outline, sticky sections and folding" {
     try std.testing.expect(std.mem.indexOfScalar(usize, state.?.start_line_numbers, 10) == null);
 }
 
-test "Workbench: declarative markdown configuration applies to open tabs" {
-    const allocator = std.testing.allocator;
-    var registry = extensions_registry.scan(allocator, std.testing.io, &.{"vscode/extensions/markdown-basics"}) catch return error.SkipZigTest;
-    defer registry.deinit();
-    if (registry.language("markdown") == null) return error.SkipZigTest;
-
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "README.md", .data = "# Hello\n" });
-    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const length = try tmp.dir.realPathFile(std.testing.io, "README.md", &buffer);
-
-    const workbench_window = try TestWindow.init(allocator, std.testing.io, &.{buffer[0..length]}, 40, 9);
-    const workbench = workbench_window.workbench;
-    defer workbench_window.deinit();
-    workbench.setDeclarativeExtensions(&registry);
-
-    const key = "diffEditor.ignoreTrimWhitespace";
-    const markdown = @import("../vs/platform/configuration/common/configuration.zig").Overrides{ .override_identifier = "markdown" };
-    try std.testing.expectEqual(false, workbench.configuration.?.getValue(key, markdown).?.bool);
-    try workbench.setUserSettingsPaths(&.{});
-    try std.testing.expectEqual(false, workbench.configuration.?.getValue(key, markdown).?.bool);
-
-    const tab = workbench.activeTab().?;
-    try std.testing.expectEqualStrings("markdown", tab.editor.languageId());
-    const config = tab.editor.language_service.getLanguageConfiguration("markdown") orelse return error.TestUnexpectedResult;
-    try std.testing.expect(config.comments != null);
-    try std.testing.expectEqualStrings("<!--", config.comments.?.blockComment.?[0]);
-    try std.testing.expect(config.folding.?.offSide orelse false);
-}
-
-test "Workbench: extension configuration contributions reload as one delta" {
-    const a = std.testing.allocator;
-    const window = try TestWindow.init(a, std.testing.io, &.{}, 40, 9);
-    defer window.deinit();
-    const workbench = window.workbench;
-    const config = workbench.configuration.?;
-    const Change = @import("../vs/platform/configuration/common/configuration.zig").Change;
-    const Listener = struct {
-        count: usize = 0,
-        fn changed(_: Change, self: *@This()) !void {
-            self.count += 1;
-        }
-    };
-    var listener = Listener{};
-    const id = try config.listenConfigurationChange(&listener, Listener.changed);
-    var listening = true;
-    defer if (listening) config.unlistenConfigurationChange(id);
-    const first = try std.json.parseFromSlice(std.json.Value, a, "{\"contributes\":{\"configuration\":{\"properties\":{\"test.first\":{\"type\":\"boolean\",\"default\":true}}}}}", .{});
-    defer first.deinit();
-    const second = try std.json.parseFromSlice(std.json.Value, a, "{\"contributes\":{\"configuration\":{\"properties\":{\"test.second\":{\"type\":\"boolean\",\"default\":true}}}}}", .{});
-    defer second.deinit();
-    const Description = @import("../vs/workbench/services/extensions/common/extensionHostManager.zig").ExtensionDescription;
-    const descriptions = [_]Description{
-        .{ .path = "", .parsed = first, .manifest = first.value, .identifier = "test.one", .activation_events = &.{} },
-        .{ .path = "", .parsed = second, .manifest = second.value, .identifier = "test.two", .activation_events = &.{} },
-    };
-    try @import("../vs/workbench/services/extensions/common/abstractExtensionService.zig").doHandleExtensionPoints(&workbench.extension_points, null, &descriptions);
-    try config.reload();
-    try std.testing.expectEqual(@as(usize, 1), listener.count);
-    try std.testing.expect(config.getBool("test.first", false));
-    try std.testing.expect(config.getBool("test.second", false));
-    // The same extension-point handler removes the first extension's
-    // properties without disturbing the other extension.
-    try @import("../vs/workbench/services/extensions/common/abstractExtensionService.zig").doHandleExtensionPoints(&workbench.extension_points, &descriptions, descriptions[1..]);
-    try config.reload();
-    try std.testing.expectEqual(@as(usize, 2), listener.count);
-    try std.testing.expect(!config.getBool("test.first", false));
-    try std.testing.expect(config.getBool("test.second", false));
-
-    // Rebuilding the configuration models for a different settings path or
-    // workspace does not recreate the window's extension-point registry.
-    config.unlistenConfigurationChange(id);
-    listening = false;
-    const registry = config.registry;
-    try workbench.setUserSettingsPaths(&.{});
-    try std.testing.expect(workbench.configuration.?.registry == registry);
-    try std.testing.expect(!workbench.configuration.?.getBool("test.first", false));
-    try std.testing.expect(workbench.configuration.?.getBool("test.second", false));
-    try workbench.setWorkspaceFolders(&.{});
-    try std.testing.expect(workbench.configuration.?.registry == registry);
-    try std.testing.expect(workbench.configuration.?.getBool("test.second", false));
-}
-
 test "Workbench: resource tab focus option is ORed with the global toggle" {
     const a = std.testing.allocator;
     const io = std.testing.io;
@@ -1840,63 +1756,6 @@ test "Find reads language options before paint and observes settings changes imm
     try std.testing.expect(find.state.loop);
 }
 
-test "Workbench: editor settings apply to open editors and reload" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const path = try seedFile(allocator, io, &tmp, "settings_editor.txt", "alpha beta\nbeta\n");
-    defer allocator.free(path);
-    var settings_file = try tmp.dir.createFile(io, "editor-settings.json", .{});
-    try settings_file.writeStreamingAll(io, "{\"editor.lineNumbers\":\"relative\",\"editor.renderWhitespace\":\"all\",\"editor.matchBrackets\":\"never\"}");
-    settings_file.close(io);
-
-    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const root_len = try tmp.dir.realPath(io, &buffer);
-    const settings_path = try std.fmt.allocPrint(allocator, "{s}/editor-settings.json", .{buffer[0..root_len]});
-    defer allocator.free(settings_path);
-
-    const workbench_window = try TestWindow.init(allocator, io, &.{path}, 60, 12);
-    const workbench = workbench_window.workbench;
-    defer workbench_window.deinit();
-    try workbench.setUserSettingsPaths(&.{settings_path});
-
-    const tab = workbench.activeTab().?;
-    try std.testing.expectEqual(
-        editor_options.RenderLineNumbersType.Relative,
-        tab.view.terminal_view_host.options.get(.lineNumbers).render_type,
-    );
-    try std.testing.expectEqual(
-        editor_options.RenderWhitespace.all,
-        tab.view.terminal_view_host.options.get(.renderWhitespace),
-    );
-    try std.testing.expectEqual(
-        editor_options.MatchBrackets.never,
-        tab.view.terminal_view_host.options.get(.matchBrackets),
-    );
-    try std.testing.expectEqual(editor_options.MatchBrackets.never, tab.editor.contribution_options.get(.matchBrackets));
-
-    // The settings change must reach the view-line options, not just the
-    // computed-options store: the open editor renders middle dots for spaces.
-    var rendered: std.Io.Writer.Allocating = .init(allocator);
-    defer rendered.deinit();
-    try renderFrame(workbench, &rendered.writer);
-    const frame = try frameText(allocator, workbench.ui_window.grid());
-    defer allocator.free(frame);
-    try std.testing.expect(std.mem.indexOf(u8, frame, "\u{00B7}") != null);
-
-    // Editing the file and re-applying the layer updates the open editor.
-    var reloaded_settings = try tmp.dir.createFile(io, "editor-settings.json", .{ .truncate = true });
-    try reloaded_settings.writeStreamingAll(io, "{\"editor.lineNumbers\":\"off\"}");
-    reloaded_settings.close(io);
-    try workbench.setUserSettingsPaths(&.{settings_path});
-    try std.testing.expectEqual(
-        editor_options.RenderLineNumbersType.Off,
-        tab.view.terminal_view_host.options.get(.lineNumbers).render_type,
-    );
-}
-
 test "Workbench: a menu opened before the first key uses the window shortcut" {
     const allocator = std.testing.allocator;
     const window = try TestWindow.init(allocator, std.testing.io, &.{}, 80, 8);
@@ -2079,36 +1938,6 @@ test "workbench: global shortcuts dispatch through the keybinding registry" {
     // The open picker owns Ctrl+P for navigation.
     try std.testing.expect(dispatchWindowKey(workbench, &ctrl_p));
     try std.testing.expect(workbench.isQuickAccessOpen());
-}
-
-test "Workbench: files.associations change the opened editor language" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var settings_file = try tmp.dir.createFile(io, "settings.json", .{});
-    try settings_file.writeStreamingAll(io, "{\"files.associations\":{\"*.custom\":\"zig\"}}");
-    settings_file.close(io);
-    var settings_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const settings_dir_len = try tmp.dir.realPath(io, &settings_buffer);
-    const settings_path = try std.fs.path.join(allocator, &.{ settings_buffer[0..settings_dir_len], "settings.json" });
-    defer allocator.free(settings_path);
-
-    const path = try seedFile(allocator, io, &tmp, "sample.custom", "body");
-    defer allocator.free(path);
-
-    const workbench_window = try TestWindow.init(allocator, io, &.{}, 40, 9);
-    const workbench = workbench_window.workbench;
-    defer workbench_window.deinit();
-    try workbench.setUserSettingsPaths(&.{settings_path});
-    try workbench.openPath(path);
-
-    try std.testing.expectEqualStrings("zig", workbench.activeTab().?.editor.languageId());
-    // Removing the key reclassifies the already-open editor immediately,
-    // before a key press, frame or filesystem watcher notification.
-    try workbench.setUserConfigurationValue("files.associations", null);
-    try std.testing.expectEqualStrings("plaintext", workbench.activeTab().?.editor.languageId());
 }
 
 test "Workbench: starts a workspace file watcher for absolute folders" {
@@ -3407,33 +3236,6 @@ test "Workbench: content widgets show diagnostics in a rounded hover" {
     try std.testing.expect(!keys.getContextKeyValue("hoverFocused").boolean);
 }
 
-test "Workbench: hiding the tab row reclaims it for content" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const path = try seedFile(allocator, io, &tmp, "hidden_tabs.txt", "alpha");
-    defer allocator.free(path);
-
-    const workbench_window = try TestWindow.init(allocator, io, &.{path}, 50, 10);
-    const workbench = workbench_window.workbench;
-    defer workbench_window.deinit();
-    const pane = workbench.part.group_views.items[0];
-    pane.setBreadcrumbsVisible(false);
-    pane.setTabsVisible(false);
-    pane.layout();
-
-    var out: std.Io.Writer.Allocating = .init(allocator);
-    defer out.deinit();
-    try renderFrame(workbench, &out.writer);
-
-    const row = try workbench.ui_window.grid().rowText(allocator, pane.rect.y.snap());
-    defer allocator.free(row);
-    try std.testing.expect(std.mem.indexOf(u8, row, "alpha") != null);
-    try std.testing.expect(std.mem.indexOf(u8, row, "hidden_tabs.txt") == null);
-}
-
 test "Workbench: the find bar reserves a view-zone row" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -4492,35 +4294,6 @@ test "terminal host flushes final output and fires one exit before removing pane
         try std.testing.expect(observer.saw_final_output);
         try std.testing.expect(observer.still_registered);
     }
-}
-
-test "duplicate tab names with identical parent names show their distinguishing directory" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const left = try seedFile(allocator, io, &tmp, "left/src/main.txt", "left");
-    defer allocator.free(left);
-    const right = try seedFile(allocator, io, &tmp, "right/src/main.txt", "right");
-    defer allocator.free(right);
-    const workbench_window = try TestWindow.init(allocator, io, &.{ left, right }, 180, 24);
-    const workbench = workbench_window.workbench;
-    defer workbench_window.deinit();
-    var writer: std.Io.Writer.Allocating = .init(allocator);
-    defer writer.deinit();
-    try renderFrame(workbench, &writer.writer);
-    const title_y = ui.cell.snap(workbench.part.activeView().?.rect.floatY());
-    const titles = try workbench.ui_window.grid().rowText(allocator, title_y);
-    defer allocator.free(titles);
-    try std.testing.expect(std.mem.indexOf(u8, titles, "left") != null);
-    try std.testing.expect(std.mem.indexOf(u8, titles, "right") != null);
-    _ = try workbench.closeActive();
-    try renderFrame(workbench, &writer.writer);
-    const remaining = try workbench.ui_window.grid().rowText(allocator, title_y);
-    defer allocator.free(remaining);
-    try std.testing.expect(std.mem.indexOf(u8, remaining, "main.txt") != null);
-    try std.testing.expect(std.mem.indexOf(u8, remaining, "left") == null);
-    try std.testing.expect(std.mem.indexOf(u8, remaining, "right") == null);
 }
 
 test "Workbench: sidebar and single editor have outlines with and without cell borders" {
@@ -7734,52 +7507,6 @@ test "Missing commands: core editing, comment and folding dispatch through the r
     try std.testing.expect(!editor.isModelLineVisible(5));
     try wb.commands.execute("editor.toggleFoldRecursively");
     try std.testing.expect(editor.isModelLineVisible(5));
-}
-
-test "Missing commands: tab navigation uses the group actions and layout settings" {
-    const allocator = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const first = try seedFile(allocator, io, &tmp, "first.txt", "first");
-    defer allocator.free(first);
-    const second = try seedFile(allocator, io, &tmp, "second.txt", "second");
-    defer allocator.free(second);
-    const settings = try seedFile(allocator, io, &tmp, "settings.json", "{}");
-    defer allocator.free(settings);
-    const window = try TestWindow.init(allocator, io, &.{ first, second }, 80, 20);
-    defer window.deinit();
-    const wb = window.workbench;
-    try wb.setUserSettingsPaths(&.{settings});
-    try wb.commands.execute("workbench.action.firstEditorInGroup");
-    try std.testing.expectEqualStrings(first, wb.activeTab().?.editor.path);
-    try wb.commands.execute("workbench.action.nextEditor");
-    try std.testing.expectEqualStrings(second, wb.activeTab().?.editor.path);
-    try wb.commands.execute("workbench.action.nextEditorInGroup");
-    try std.testing.expectEqualStrings(first, wb.activeTab().?.editor.path);
-    try wb.commands.execute("workbench.action.openEditorAtIndex2");
-    try std.testing.expectEqualStrings(second, wb.activeTab().?.editor.path);
-    try wb.commands.execute("workbench.action.previousEditorInGroup");
-    try std.testing.expectEqualStrings(first, wb.activeTab().?.editor.path);
-    const keys = &wb.context_keys;
-    try wb.commands.execute("workbench.action.hideEditorTabs");
-    try finishConfigurationUpdates(wb);
-    try std.testing.expectEqualStrings("none", keys.getValue("config.workbench.editor.showTabs").string);
-    try wb.commands.execute("workbench.action.showEditorTab");
-    try finishConfigurationUpdates(wb);
-    try std.testing.expectEqualStrings("single", keys.getValue("config.workbench.editor.showTabs").string);
-    try wb.commands.execute("workbench.action.showMultipleEditorTabs");
-    try finishConfigurationUpdates(wb);
-    try std.testing.expectEqualStrings("multiple", keys.getValue("config.workbench.editor.showTabs").string);
-    try wb.commands.execute("workbench.action.moveSideBarRight");
-    try finishConfigurationUpdates(wb);
-    try std.testing.expectEqualStrings("right", keys.getValue("config.workbench.sideBar.location").string);
-    try wb.commands.execute("workbench.action.toggleSidebarPosition");
-    try finishConfigurationUpdates(wb);
-    try std.testing.expectEqualStrings("left", keys.getValue("config.workbench.sideBar.location").string);
-    try wb.commands.execute("workbench.action.toggleStatusbarVisibility");
-    try finishConfigurationUpdates(wb);
-    try std.testing.expect(!keys.getValue("config.workbench.statusBar.visible").boolean);
 }
 
 test "Missing commands: render whitespace and control characters update the editor options" {

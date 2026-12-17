@@ -565,11 +565,14 @@ test "ConfigurationService: queued window updates preserve order and publish aft
 }
 
 // The terminal selects ordered settings files in place of browser profiles.
-pub fn MountedTests(comptime Window: type, comptime factory: anytype) type {
+pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, comptime native: type) type {
     const fixture = @import("../../../../test/browser/workbenchTestServices.zig");
-    const TestWindow = fixture.TestWindow(Window, factory);
+    const TestWindow = fixture.TestWindow(Desktop.TerminalWorkbench, createView);
     const configuration = @import("../../../../../platform/configuration/common/configuration.zig");
 
+    const renderFrame = Desktop.renderFrame;
+    const frameText = native.frameText;
+    const seedFile = fixture.seedFile;
     return struct {
         test "configuration: empty windows bind defaults before opening the first editor" {
             const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 100, 28);
@@ -670,5 +673,179 @@ pub fn MountedTests(comptime Window: type, comptime factory: anytype) type {
             try wb.setUserConfigurationValue("editor.tabSize", .{ .integer = 8 });
             try std.testing.expectEqual(8, wb.configuration_api.getValue("editor.tabSize").?.integer);
         }
+
+        test "Workbench: declarative markdown configuration applies to open tabs" {
+            const allocator = std.testing.allocator;
+            var registry = extensions_registry.scan(allocator, std.testing.io, &.{"vscode/extensions/markdown-basics"}) catch return error.SkipZigTest;
+            defer registry.deinit();
+            if (registry.language("markdown") == null) return error.SkipZigTest;
+
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "README.md", .data = "# Hello\n" });
+            var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const length = try tmp.dir.realPathFile(std.testing.io, "README.md", &buffer);
+
+            const workbench_window = try TestWindow.init(allocator, std.testing.io, &.{buffer[0..length]}, 40, 9);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            workbench.setDeclarativeExtensions(&registry);
+
+            const key = "diffEditor.ignoreTrimWhitespace";
+            const markdown = @import("../../../../../platform/configuration/common/configuration.zig").Overrides{ .override_identifier = "markdown" };
+            try std.testing.expectEqual(false, workbench.configuration.?.getValue(key, markdown).?.bool);
+            try workbench.setUserSettingsPaths(&.{});
+            try std.testing.expectEqual(false, workbench.configuration.?.getValue(key, markdown).?.bool);
+
+            const tab = workbench.activeTab().?;
+            try std.testing.expectEqualStrings("markdown", tab.editor.languageId());
+            const config = tab.editor.language_service.getLanguageConfiguration("markdown") orelse return error.TestUnexpectedResult;
+            try std.testing.expect(config.comments != null);
+            try std.testing.expectEqualStrings("<!--", config.comments.?.blockComment.?[0]);
+            try std.testing.expect(config.folding.?.offSide orelse false);
+        }
+
+        test "Workbench: extension configuration contributions reload as one delta" {
+            const a = std.testing.allocator;
+            const window = try TestWindow.init(a, std.testing.io, &.{}, 40, 9);
+            defer window.deinit();
+            const workbench = window.workbench;
+            const config = workbench.configuration.?;
+            const Change = @import("../../../../../platform/configuration/common/configuration.zig").Change;
+            const Listener = struct {
+                count: usize = 0,
+                fn changed(_: Change, self: *@This()) !void {
+                    self.count += 1;
+                }
+            };
+            var listener = Listener{};
+            const id = try config.listenConfigurationChange(&listener, Listener.changed);
+            var listening = true;
+            defer if (listening) config.unlistenConfigurationChange(id);
+            const first = try std.json.parseFromSlice(std.json.Value, a, "{\"contributes\":{\"configuration\":{\"properties\":{\"test.first\":{\"type\":\"boolean\",\"default\":true}}}}}", .{});
+            defer first.deinit();
+            const second = try std.json.parseFromSlice(std.json.Value, a, "{\"contributes\":{\"configuration\":{\"properties\":{\"test.second\":{\"type\":\"boolean\",\"default\":true}}}}}", .{});
+            defer second.deinit();
+            const Description = @import("../../../extensions/common/extensionHostManager.zig").ExtensionDescription;
+            const descriptions = [_]Description{
+                .{ .path = "", .parsed = first, .manifest = first.value, .identifier = "test.one", .activation_events = &.{} },
+                .{ .path = "", .parsed = second, .manifest = second.value, .identifier = "test.two", .activation_events = &.{} },
+            };
+            try @import("../../../extensions/common/abstractExtensionService.zig").doHandleExtensionPoints(&workbench.extension_points, null, &descriptions);
+            try config.reload();
+            try std.testing.expectEqual(@as(usize, 1), listener.count);
+            try std.testing.expect(config.getBool("test.first", false));
+            try std.testing.expect(config.getBool("test.second", false));
+            // The same extension-point handler removes the first extension's
+            // properties without disturbing the other extension.
+            try @import("../../../extensions/common/abstractExtensionService.zig").doHandleExtensionPoints(&workbench.extension_points, &descriptions, descriptions[1..]);
+            try config.reload();
+            try std.testing.expectEqual(@as(usize, 2), listener.count);
+            try std.testing.expect(!config.getBool("test.first", false));
+            try std.testing.expect(config.getBool("test.second", false));
+
+            // Rebuilding the configuration models for a different settings path or
+            // workspace does not recreate the window's extension-point registry.
+            config.unlistenConfigurationChange(id);
+            listening = false;
+            const registry = config.registry;
+            try workbench.setUserSettingsPaths(&.{});
+            try std.testing.expect(workbench.configuration.?.registry == registry);
+            try std.testing.expect(!workbench.configuration.?.getBool("test.first", false));
+            try std.testing.expect(workbench.configuration.?.getBool("test.second", false));
+            try workbench.setWorkspaceFolders(&.{});
+            try std.testing.expect(workbench.configuration.?.registry == registry);
+            try std.testing.expect(workbench.configuration.?.getBool("test.second", false));
+        }
+
+        test "Workbench: editor settings apply to open editors and reload" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            const path = try seedFile(allocator, io, &tmp, "settings_editor.txt", "alpha beta\nbeta\n");
+            defer allocator.free(path);
+            var settings_file = try tmp.dir.createFile(io, "editor-settings.json", .{});
+            try settings_file.writeStreamingAll(io, "{\"editor.lineNumbers\":\"relative\",\"editor.renderWhitespace\":\"all\",\"editor.matchBrackets\":\"never\"}");
+            settings_file.close(io);
+
+            var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const root_len = try tmp.dir.realPath(io, &buffer);
+            const settings_path = try std.fmt.allocPrint(allocator, "{s}/editor-settings.json", .{buffer[0..root_len]});
+            defer allocator.free(settings_path);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 60, 12);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            try workbench.setUserSettingsPaths(&.{settings_path});
+
+            const tab = workbench.activeTab().?;
+            try std.testing.expectEqual(
+                editor_options.RenderLineNumbersType.Relative,
+                tab.view.terminal_view_host.options.get(.lineNumbers).render_type,
+            );
+            try std.testing.expectEqual(
+                editor_options.RenderWhitespace.all,
+                tab.view.terminal_view_host.options.get(.renderWhitespace),
+            );
+            try std.testing.expectEqual(
+                editor_options.MatchBrackets.never,
+                tab.view.terminal_view_host.options.get(.matchBrackets),
+            );
+            try std.testing.expectEqual(editor_options.MatchBrackets.never, tab.editor.contribution_options.get(.matchBrackets));
+
+            // The settings change must reach the view-line options, not just the
+            // computed-options store: the open editor renders middle dots for spaces.
+            var rendered: std.Io.Writer.Allocating = .init(allocator);
+            defer rendered.deinit();
+            try renderFrame(workbench, &rendered.writer);
+            const frame = try frameText(allocator, workbench.ui_window.grid());
+            defer allocator.free(frame);
+            try std.testing.expect(std.mem.indexOf(u8, frame, "\u{00B7}") != null);
+
+            // Editing the file and re-applying the layer updates the open editor.
+            var reloaded_settings = try tmp.dir.createFile(io, "editor-settings.json", .{ .truncate = true });
+            try reloaded_settings.writeStreamingAll(io, "{\"editor.lineNumbers\":\"off\"}");
+            reloaded_settings.close(io);
+            try workbench.setUserSettingsPaths(&.{settings_path});
+            try std.testing.expectEqual(
+                editor_options.RenderLineNumbersType.Off,
+                tab.view.terminal_view_host.options.get(.lineNumbers).render_type,
+            );
+        }
+
+        test "Workbench: files.associations change the opened editor language" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            var settings_file = try tmp.dir.createFile(io, "settings.json", .{});
+            try settings_file.writeStreamingAll(io, "{\"files.associations\":{\"*.custom\":\"zig\"}}");
+            settings_file.close(io);
+            var settings_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const settings_dir_len = try tmp.dir.realPath(io, &settings_buffer);
+            const settings_path = try std.fs.path.join(allocator, &.{ settings_buffer[0..settings_dir_len], "settings.json" });
+            defer allocator.free(settings_path);
+
+            const path = try seedFile(allocator, io, &tmp, "sample.custom", "body");
+            defer allocator.free(path);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{}, 40, 9);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            try workbench.setUserSettingsPaths(&.{settings_path});
+            try workbench.openPath(path);
+
+            try std.testing.expectEqualStrings("zig", workbench.activeTab().?.editor.languageId());
+            // Removing the key reclassifies the already-open editor immediately,
+            // before a key press, frame or filesystem watcher notification.
+            try workbench.setUserConfigurationValue("files.associations", null);
+            try std.testing.expectEqualStrings("plaintext", workbench.activeTab().?.editor.languageId());
+        }
     };
 }
+
+const editor_options = @import("../../../../../editor/common/config/editorOptions.zig");
+const extensions_registry = @import("../../../extensions/common/extensionsRegistry.zig");
