@@ -157,3 +157,32 @@ test "ContextKeyService: binding publishes its default once through the service"
     try std.testing.expect(!visible.get().boolean);
     try std.testing.expectEqual(2, observer.count);
 }
+
+test "ContextKeyService: input focus follows the window through transitions and disposal" {
+    const a = std.testing.allocator;
+    var window = try @import("ui").Window.init(a, .{ .cols = 16, .rows = 3 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const input = try root.appendChild(try doc.createElement(.input));
+    const button = try root.appendChild(try doc.createElement(.button));
+    input.setFocusable(true);
+    button.setFocusable(true);
+    var service = contextkey.ContextKeyService.init(a);
+    defer service.deinit();
+    try std.testing.expect(input.focus());
+    {
+        var tracker: @import("../../browser/contextKeyService.zig").InputContextKeys = undefined;
+        try tracker.attach(&window, service.interface());
+        defer tracker.deinit();
+        try std.testing.expect(service.getValue("inputFocus").boolean);
+        try std.testing.expect(button.focus());
+        try std.testing.expect(!service.getValue("inputFocus").boolean);
+        try std.testing.expect(input.focus());
+        input.blur();
+        try std.testing.expect(!service.getValue("inputFocus").boolean);
+    }
+    try std.testing.expect(input.focus());
+    try std.testing.expect(!service.getValue("inputFocus").boolean);
+}

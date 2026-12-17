@@ -5185,6 +5185,7 @@ test "Workbench: slash search jumps through the focused Explorer" {
     try std.testing.expect(dispatchWindowKey(wb, &slash));
     try std.testing.expect(wb.list_search_controller.listSearchActive());
     try std.testing.expect(wb.ui_window.document().focusedElement().?.isTag(.input));
+    try std.testing.expect(wb.context_keys.getValue("inputFocus").boolean);
 
     var ga = ui.KeyEvent{ .key = .{ .text = "ga" } };
     try std.testing.expect(dispatchWindowKey(wb, &ga));
@@ -5193,6 +5194,7 @@ test "Workbench: slash search jumps through the focused Explorer" {
     var enter = ui.KeyEvent{ .key = .enter };
     try std.testing.expect(dispatchWindowKey(wb, &enter));
     try std.testing.expect(!wb.list_search_controller.listSearchActive());
+    try std.testing.expect(!wb.context_keys.getValue("inputFocus").boolean);
     try std.testing.expectEqualStrings("gamma.txt", wb.explorer.view.?.selectedNode().?.name);
 
     // Escape restores the selection from before the search.

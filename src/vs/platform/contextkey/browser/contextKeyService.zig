@@ -1,6 +1,47 @@
-// Port of ConfigAwareContextValuesContainer and OverlayContext in src/vs/platform/contextkey/browser/contextKeyService.ts.
+// Port of input focus, ConfigAwareContextValuesContainer and OverlayContext
+// in src/vs/platform/contextkey/browser/contextKeyService.ts.
 const std = @import("std");
 const keys = @import("../common/contextkey.zig");
+
+const ui = @import("ui");
+
+/// ContextKeyService.updateInputContextKeys. The terminal has a single
+/// document and uses input elements for editable controls. Focus transitions
+/// are synchronous, so focusout can clear a blurred field without a timer.
+pub const InputContextKeys = struct {
+    window: *ui.Window,
+    input_focused: keys.IContextKey,
+
+    pub fn attach(self: *@This(), window: *ui.Window, service: keys.IContextKeyService) !void {
+        self.* = .{
+            .window = window,
+            .input_focused = try service.createKey("inputFocus", .{ .boolean = false }),
+        };
+        try window.addEventListener(self.listener());
+        self.update();
+    }
+
+    pub fn deinit(self: *@This()) void {
+        _ = self.window.removeEventListener(self.listener());
+        self.input_focused.reset();
+        self.input_focused.dispose();
+    }
+
+    fn listener(self: *@This()) ui.Listener {
+        return .{ .context = self, .capture = true, .focus_in = onFocusChange, .focus_out = onFocusChange };
+    }
+
+    fn onFocusChange(context: ?*anyopaque, event: *ui.event.FocusEvent) void {
+        const self: *@This() = @ptrCast(@alignCast(context.?));
+        if (event.document != self.window.document()) return;
+        self.update();
+    }
+
+    fn update(self: *@This()) void {
+        const element = self.window.document().focusedElement();
+        self.input_focused.set(.{ .boolean = if (element) |node| node.isTag(.input) else false });
+    }
+};
 
 /// Port of getContext(target) and findContextAttr. Resolve the closest
 /// registered element without writing service data into the UI document.

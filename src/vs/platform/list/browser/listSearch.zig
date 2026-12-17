@@ -252,14 +252,13 @@ pub fn isPrintableInput(event: *const ui.KeyEvent) bool {
 
 /// Workbench window adapter for the terminal type-navigation and tree-find
 /// inputs. The list owner keeps both input states and their key handling;
-/// the adapter supplies key resolution and input context updates.
+/// the adapter supplies key resolution. Focus follows the input element.
 pub const Host = struct {
     context: *anyopaque,
     lists: *list_service.ListService,
     window: *ui.Window,
     resolve_key: *const fn (*anyopaque, ui.KeyEvent) ?keybinding_resolver.ResultKind,
     context_keys: *contextkey.ContextKeyService,
-    update_context_keys: *const fn (*anyopaque) void,
 };
 
 pub const Controller = struct {
@@ -319,7 +318,6 @@ pub const Controller = struct {
         }
         try self.renderTitle();
         if (open) _ = self.focusInput();
-        self.host.update_context_keys(self.host.context);
         self.requestFrame();
     }
 
@@ -473,7 +471,6 @@ pub const Controller = struct {
         if (!self.list_search.start(widget, self.title_layout != null)) return false;
         self.renderTitle() catch {};
         _ = self.focusInput();
-        self.host.update_context_keys(self.host.context);
         self.requestFrame();
         return true;
     }
@@ -552,7 +549,6 @@ pub const Controller = struct {
         switch (self.tree_find.handleKey(event)) {
             .unhandled => return false,
             .updated => {
-                self.host.update_context_keys(self.host.context);
                 self.requestFrame();
                 return true;
             },
@@ -571,7 +567,6 @@ pub const Controller = struct {
             },
             .closed => {
                 self.renderTitle() catch {};
-                self.host.update_context_keys(self.host.context);
                 self.requestFrame();
                 return true;
             },
@@ -581,7 +576,6 @@ pub const Controller = struct {
     pub fn stopListSearch(self: *Controller, restore: bool) void {
         if (!self.list_search.stop(restore)) return;
         self.renderTitle() catch {};
-        self.host.update_context_keys(self.host.context);
         self.requestFrame();
     }
 };

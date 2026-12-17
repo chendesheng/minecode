@@ -343,6 +343,7 @@ pub const TerminalWorkbench = struct {
     window_keybindings: keybinding_service.WindowKeybindings,
     context_keys: context_key_mod.ContextKeyService,
     tab_focus: @import("../../editor/browser/config/tabFocus.zig").TabFocus,
+    input_context: @import("../../platform/contextkey/browser/contextKeyService.zig").InputContextKeys,
     configuration_context: @import("../../platform/contextkey/browser/contextKeyService.zig").ConfigAwareContextValuesContainer,
     terminal_controller: terminal_window_controller.Controller,
     user_keybindings: *user_keybindings_mod.UserKeybindingsLoader,
@@ -476,6 +477,8 @@ pub const TerminalWorkbench = struct {
         self.focus_hints = .{ .allocator = allocator, .host = focusHintsHost(self) };
         self.context_keys = .init(allocator);
         errdefer self.context_keys.deinit();
+        try self.input_context.attach(surface, self.context_keys.interface());
+        errdefer self.input_context.deinit();
         self.secret_backend = null;
         self.editor_status = null;
         self.tunnel_view = null;
@@ -2124,6 +2127,7 @@ pub const TerminalWorkbench = struct {
         self.menu_service.deinit();
         self.commands.deinit();
         self.configuration_context.deinit();
+        self.input_context.deinit();
         self.context_keys.deinit();
         // Editor contributions borrow root singletons. CodeLensCache, in
         // turn, removes its storage subscription when that root is released.
@@ -3136,8 +3140,6 @@ pub const TerminalWorkbench = struct {
             .sidebar_focused = self.focus == .sidebar and geometry_value.sidebarShown(),
             .sidebar_visible = geometry_value.sidebarShown(),
             .active_activity = self.activity_bar_part.active_id orelse "",
-            .search_results_focused = if (self.search_window.view) |view| view.results_focused else false,
-            .list_search_active = self.list_search_controller.list_search.active or self.list_search_controller.tree_find.active,
             .breadcrumbs_picker_focused = self.breadcrumbs.pickerVisible(),
             .statusbar_focused = self.focus == .statusbar,
             .terminal_focused = self.terminal_controller.terminalFocused(),
@@ -3714,11 +3716,6 @@ fn themeLifecycleHost(workbench: *TerminalWorkbench) theme_controller_mod.Host {
     };
 }
 
-fn listSearchUpdateContextKeys(context: *anyopaque) void {
-    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
-    self.updateContextKeys();
-}
-
 fn resolveWindowKey(context: *anyopaque, event: ui.KeyEvent) ?keybinding_resolver.ResultKind {
     const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
     return (self.ensureGlobalService() catch return null).softDispatch(event).kind;
@@ -3731,7 +3728,6 @@ fn listSearchHost(workbench: *TerminalWorkbench) list_search_mod.Host {
         .window = workbench.ui_window,
         .resolve_key = resolveWindowKey,
         .context_keys = &workbench.context_keys,
-        .update_context_keys = listSearchUpdateContextKeys,
     };
 }
 
