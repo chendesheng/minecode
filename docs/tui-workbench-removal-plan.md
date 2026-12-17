@@ -343,7 +343,14 @@ native capabilities through narrow service interfaces.
 Disposing an editor, pane, contribution or extension detaches its listeners
 and cancels pending work even when the rest of the window remains open.
 
-**Progress** — Problems quick-fix request, action-set, label, picker-item and
+**Progress** — Profile and workspace switches preserve the configuration
+service. Its watcher follows the selected files. Reloads emit changed keys
+before workspace folder observers read settings. SCM activity and both
+mounted views use the configuration service from the service collection.
+The desktop still constructs the first service, prepares workspace roots
+and binds the settings editor, theme and language services.
+
+The Problems quick-fix request, action-set, label, picker-item and
 completion state moved from `TerminalWorkbench` to the markers-owned
 `markersQuickFix.Controller` in
 `src/vs/workbench/contrib/markers/browser/markersQuickFix.zig`. The window now
@@ -2700,3 +2707,14 @@ checks that a failed mount leaves the source registration intact.
 On macOS arm64 with Zig 0.17.1, the same group-filtered command as at
 `aefc90d15` passed 133/133 steps and 82/82 tests. The installed and
 performance measurements still refer to `938edf9fc`.
+
+### Configuration and SCM follow-up at `649a20662`
+
+On macOS arm64 with Zig 0.17.1, the first batch found a shadowed SCM
+service parameter. After fixing it,
+`zig build check check-workbench check-tests test-tui test-workbench -Dtest-filter=configuration -Dfast-dev -j3 --summary all`
+passed all 138 steps. The configuration filter ran 72 TUI and 66
+workbench tests, all passing. The mounted tests check profile replacement
+and workspace folder notifications. The checker reported zero production
+import exceptions. These focused results do not refresh the installed
+SCM, startup or performance evidence at `938edf9fc`.

@@ -1,6 +1,6 @@
 # Workbench shell inventory
 
-This snapshot covers the 2026-12-17 working tree based on `e46108866`.
+This snapshot covers the 2026-12-17 working tree based on `649a20662`.
 Line counts help locate large owners. Completion depends on the responsibilities
 and event paths in the [removal plan](tui-workbench-removal-plan.md).
 
@@ -14,7 +14,7 @@ Paths are relative to `src/vs/workbench/`.
 | `electron-browser/desktop.main.zig` | 1061 | DesktopMain.open, launch setup, restore and reload, launch options, input delivery | Finish separating launch-only service setup from the renderer |
 | `electron-browser/window.zig` | 143 | NativeWindow shutdown subscription and editor wait lifetime | Bind remaining native lifecycle hooks through services |
 | `electron-browser/terminalHost.zig` | 243 | Readiness, decoding, resize, presentation and image reports | Keep terminal report normalization at the boundary |
-| `electron-browser/terminalWorkbench.zig` | 3102 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
+| `electron-browser/terminalWorkbench.zig` | 3072 | Concrete storage, service and context bindings, part wiring and feature adapters | Separate provider setup, configuration changes and remaining feature callbacks |
 
 The production import graph has no `src/tui/` exceptions. The earlier
 `terminalServices.zig` adapter and `browser/workbenchHost.zig` have been
@@ -231,8 +231,8 @@ that a window owns the corresponding feature.
 | --- | --- | --- |
 | 2766–2787, 2804–2820, 3185–3256 | Application | The window toggled and selected sidebar activities, estimated preferred width and reported visibility. Layout, SidebarPart and PaneCompositePart own geometry, visibility and mounting. Desktop methods still prepare the workspace and reveal composites. |
 | 2795–2799, 4316–4323 | Browser | Terminal cell geometry substitutes for client rectangles. Part placement drives editor and terminal resize before paint. |
-| 2831, 2850–2865, 4359 | Application | Open-path checks and workspace replacement previously selected feature recipients in the window. Workspace services emit folder changes. Desktop bindings still install a new root and open launch targets. |
-| 2933–2986, 3044 | Application | Settings, defaults and keybindings use the configuration and keybinding services. Initial settings precede Ready. Window callbacks still bridge user settings to native watchers and editor options. |
+| 2831, 2850–2865, 4359 | Application | Open-path checks and workspace replacement previously selected feature recipients in the window. ConfigurationService swaps the workspace and reloads its models before folder notifications. The desktop still prepares folder descriptors, resets the view workspace and opens launch targets. |
+| 2933–2986, 3044 | Application | Settings, defaults and keybindings use the configuration and keybinding services. Initial settings precede Ready. ConfigurationService owns SettingsWatcher and updates profile paths in place. Desktop bindings still initialize the service and wire editor options. |
 | 3039, 3270–3316 | Browser | The old window selected a part on Tab. Focus now follows the mounted node, the UI default action and focus events. Commands can still explicitly focus a part. |
 | 3096, 3172–3179 | Native | Watcher batches enter through the disk provider and file service. The window reports watcher diagnostics. History and language services observe files independently. |
 | 3142–3165 | Application | Shared working documents and registration use working copy and model services. EditorOpening and resolver entries hold independent references to the same registration. Multi Diff retains unchanged file identities across resource updates. |

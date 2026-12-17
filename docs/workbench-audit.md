@@ -686,10 +686,19 @@ Final local validation: `zig build` and `zig build test install check-workbench
 ## Implemented since the baseline
 
 Configuration reloads now compare the old and new scope contents and language
-overrides before emitting changes, including removed settings. The search and
-Markdown preview owners subscribe directly to configuration events and rebind
-their listeners when the native workspace configuration service is replaced.
-The native settings-watcher callback no longer dispatches feature reloads.
+overrides before emitting changes, including removed settings. Profile and workspace changes retain the configuration service, its
+registry and its listeners. The native watcher belongs to that service.
+As in the pin's `onUserDataProfileChanged` and
+`updateWorkspaceAndInitializeConfiguration`, complete reloads compare
+the models and publish affected keys with the workspace target. Folder
+observers see the updated values. Profile selection uses ordered settings
+paths. Application, policy and remote layers are still missing.
+
+The initial service binding publishes affected keys for consumers that
+subscribed before settings loaded. The SCM controller reads the count
+badge configuration observable directly. Changes and Graph resolve
+IConfigurationService on mount. The compact folder observable survives
+unrelated configuration changes and is released with the view.
 JSON preferences now use IPreferencesService, TextFileService and the
 IEditorService resource-opening method. The Preferences contribution owns
 the Action2 registrations. Command quick access uses the mounted FindController

@@ -2040,9 +2040,13 @@ remains separate from the service's optional delegate.
   `<appdata>/minecode`, `--user-data-dir <dir>`, then the platform
   application-data directory (`~/Library/Application Support/minecode`,
   `$XDG_CONFIG_HOME/minecode`, `%APPDATA%\minecode`).
-  `src/vs/platform/environment/node/userDataPath.zig` owns the discovery. The TUI watches every user
-  layer, the workspace file, each folder's `.minecode/settings.json` and the
-  keybinding files, and reloads automatically. "Preferences: Open User Settings
+  `src/vs/platform/environment/node/userDataPath.zig` owns the discovery. The
+  configuration service watches each settings layer. User keybindings
+  have their own watcher. Replacing the profile paths or workspace keeps
+  the settings service alive, joins outstanding work against the previous
+  sources and reloads the models. Folder observers receive their event
+  after configuration initialization. The service reports changed keys
+  and overrides, including removed values. "Preferences: Open User Settings
   (JSON)" in the command palette opens the terminal layer and creates it when
   missing.
   The Settings UI and JSON use the preferences service's preferred group.
