@@ -102,7 +102,7 @@ pub const ParameterHintsController = struct {
             try view.removeContentWidget(ParameterHintsWidget.ID);
             self.widget_mounted = false;
         }
-        view.invalidate();
+        if (self.widget_mounted) view.layoutContentWidget(self.widget.interface());
     }
 
     pub fn trigger(self: *ParameterHintsController) !void {

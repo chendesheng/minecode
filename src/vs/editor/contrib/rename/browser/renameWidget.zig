@@ -45,12 +45,10 @@ pub const RenameWidget = struct {
         self.visible = true;
         errdefer self.hide();
         try view.addContentWidget(self.interface());
-        view.invalidate();
     }
     pub fn hide(self: *RenameWidget) void {
         if (self.visible) if (self.view) |view| {
             view.removeContentWidget(ID) catch {};
-            view.invalidate();
         };
         self.visible = false;
         self.input.focused = false;
@@ -112,7 +110,7 @@ pub const RenameWidget = struct {
     }
     fn changed(context: ?*anyopaque, _: []const u8) void {
         const self: *RenameWidget = @ptrCast(@alignCast(context orelse return));
-        if (self.view) |view| view.invalidate();
+        if (self.view) |view| view.layoutContentWidget(self.interface());
     }
     fn onKey(context: ?*anyopaque, event: *ui.KeyEvent) void {
         const self: *RenameWidget = @ptrCast(@alignCast(context orelse return));

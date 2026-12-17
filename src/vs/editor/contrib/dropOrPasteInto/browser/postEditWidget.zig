@@ -248,12 +248,12 @@ pub fn PostEditWidgetManager(
             }
             fn onEnter(context: ?*anyopaque, event: *ui.MouseEvent) void {
                 const self: *Widget = @ptrCast(@alignCast(context orelse return));
-                if (self.view) |view| view.invalidate();
+                if (self.view) |view| view.layoutContentWidget(self.interface());
                 if (event.current_target) |node| node.addClass(css.Class.hover) catch {};
             }
             fn onLeave(context: ?*anyopaque, event: *ui.MouseEvent) void {
                 const self: *Widget = @ptrCast(@alignCast(context orelse return));
-                if (self.view) |view| view.invalidate();
+                if (self.view) |view| view.layoutContentWidget(self.interface());
                 if (event.current_target) |node| node.removeClass(css.Class.hover);
             }
 

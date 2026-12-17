@@ -83,7 +83,6 @@ pub const MessageController = struct {
         self.mouse_listener = try self.editor.on_did_mouse_event.listen(self, onMouse);
         self.view_listener = try binding.changed.listen(self, onView);
         self.editor.setInlineMessageVisible(true);
-        view.invalidate();
     }
 
     pub fn closeMessage(self: *MessageController) void {
@@ -95,7 +94,6 @@ pub const MessageController = struct {
         self.mouse_over_message = false;
         if (self.view) |view| {
             view.removeContentWidget("messageoverlay") catch {};
-            view.invalidate();
         }
         self.view = null;
         self.allocator.free(message);

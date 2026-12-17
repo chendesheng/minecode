@@ -103,7 +103,7 @@ pub const LightBulbWidget = struct {
         self.info_observable.set(null, null, null);
         if (self.title) |title| self.editor.allocator.free(title);
         self.title = null;
-        if (changed) self.view.?.invalidate();
+        if (changed) self.view.?.layoutContentWidget(self.contentWidget());
     }
 
     fn emptyOrIndented(text_model: *TextModel, line: usize) bool {
@@ -186,7 +186,7 @@ pub const LightBulbWidget = struct {
                 return;
             };
         } else self.position = Position.init(effective, column);
-        self.view.?.invalidate();
+        self.view.?.layoutContentWidget(self.contentWidget());
     }
 
     fn id(_: *anyopaque) []const u8 {
