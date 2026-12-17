@@ -174,7 +174,7 @@ pub const Commands = struct {
         errdefer self.allocator.free(path);
         const pending = try self.allocator.create(DiscardConfirmation);
         errdefer self.allocator.destroy(pending);
-        pending.* = .{ .allocator = self.allocator, .host = self.host, .root = root, .path = path, .untracked = untracked };
+        pending.* = .{ .allocator = self.allocator, .host = self.host, .statusbar = self.statusbar, .root = root, .path = path, .untracked = untracked };
         _ = try host.dialogs.confirm(.{
             .message = message,
             .detail = if (untracked) "This deletes the file from disk." else "This restores the file from the Git index.",
@@ -186,6 +186,7 @@ pub const Commands = struct {
     const DiscardConfirmation = struct {
         allocator: Allocator,
         host: Host,
+        statusbar: IStatusbarService,
         root: []u8,
         path: []u8,
         untracked: bool,
