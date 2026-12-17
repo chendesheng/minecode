@@ -152,6 +152,14 @@ test "pty host client dispatches response, data and exit frames" {
             object.put(arena.allocator(), "id", .{ .integer = 7 }) catch return;
             object.put(arena.allocator(), "code", .{ .integer = 0 }) catch return;
             protocol.writeValue(a, std.testing.io, connection, .{ .object = object }) catch return;
+            // The first process's frames precede the next spawn response.
+            // No later descriptor event is needed to announce the first exit.
+            _ = (protocol.readValue(arena.allocator(), std.testing.io, connection) catch return) orelse return;
+            object = .empty;
+            object.put(arena.allocator(), "type", .{ .string = "response" }) catch return;
+            object.put(arena.allocator(), "requestId", .{ .integer = 2 }) catch return;
+            object.put(arena.allocator(), "id", .{ .integer = 8 }) catch return;
+            protocol.writeValue(a, std.testing.io, connection, .{ .object = object }) catch return;
         }
     };
     const thread = try std.Thread.spawn(.{}, Server.run, .{endpoint});
@@ -169,8 +177,30 @@ test "pty host client dispatches response, data and exit frames" {
     const process = try client.spawn(.{ .shell = "/bin/sh" });
     defer process.deinit();
     try std.testing.expectEqual(@as(?u32, 1234), process.pid);
-    _ = try client.poll();
+    const dispatch = @import("../../../../base/common/windowDispatch.zig");
+    var queue: dispatch.Queue = .{ .io = io };
+    const Probe = struct {
+        calls: usize = 0,
+        fn run(context: *anyopaque, _: i64, _: bool) bool {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.calls += 1;
+            return true;
+        }
+    };
+    var probe = Probe{};
+    var ready: dispatch.Task = .{ .queue = &queue, .context = &probe, .run = Probe.run, .progress = true };
+    process.attachReady(&ready);
+    const other = try client.spawn(.{ .shell = "/bin/sh" });
+    defer other.deinit();
+    try std.testing.expectEqual(0, probe.calls);
+    try std.testing.expect(queue.dispatch(std.math.maxInt(i64)));
+    try std.testing.expectEqual(1, probe.calls);
+    try std.testing.expect(!queue.dispatch(std.math.maxInt(i64)));
     try std.testing.expectEqualStrings("hello", process.takeData());
-    _ = try client.poll();
     try std.testing.expectEqual(@as(?i32, 0), process.takeExit().?.code);
+    try std.testing.expectEqual(0, other.takeData().len);
+    try std.testing.expect(other.takeExit() == null);
+    ready.post();
+    process.deinit();
+    try std.testing.expect(!queue.dispatch(std.math.maxInt(i64)));
 }

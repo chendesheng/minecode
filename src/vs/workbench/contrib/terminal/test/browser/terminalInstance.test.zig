@@ -81,7 +81,9 @@ test "TerminalInstance: host-backed process streams output and exits" {
         break;
     } else return error.HostNotReady;
     defer client.deinit();
+    var window: @import("../../../../../base/common/windowDispatch.zig").Queue = .{ .io = io };
     const instance = TerminalInstance.create(allocator, io, 42, .{
+        .window = &window,
         .shell = "/bin/sh",
         .args = &.{ "-c", "printf host-output; exit 0" },
         .profile_name = "sh",
@@ -106,4 +108,22 @@ test "TerminalInstance: host-backed process streams output and exits" {
     try std.testing.expect(saw_output);
     try std.testing.expect(instance.exit != null);
     try std.testing.expectEqual(@as(?i32, 0), instance.exit.?.code);
+
+    // Replacing the host process must retire outstanding notifications.
+    try instance.reuseProcess(.{
+        .shell = "/bin/sh",
+        .args = &.{ "-c", "printf replacement; exit 3" },
+        .profile_name = "sh",
+    });
+    try std.testing.expect(!window.dispatch(std.math.maxInt(i64)));
+    polls = 0;
+    var received = false;
+    while (instance.exit == null and polls < 50) : (polls += 1) {
+        var fds = [_]std.posix.pollfd{.{ .fd = client.fd().?, .events = std.posix.POLL.IN, .revents = 0 }};
+        if (try std.posix.poll(&fds, 100) == 0) continue;
+        if (!try client.poll()) break;
+        received = window.dispatch(std.math.maxInt(i64)) or received;
+    }
+    try std.testing.expect(received);
+    try std.testing.expectEqual(@as(?i32, 3), (instance.exit orelse return error.MissingExit).code);
 }
