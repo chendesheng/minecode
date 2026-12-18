@@ -1,7 +1,10 @@
 // Port of `src/vs/workbench/contrib/extensions/browser/extensionEditor.ts`.
 // Terminal adaptation: header, action bar, navbar, feature column and the
-// visible Markdown rows are DOM nodes in the owning `ui.Window`; the shared
-// Markdown document layout replaces the README/changelog webviews. Local
+// visible Markdown rows are DOM nodes in the owning `ui.Window`; the header
+// action bar keeps upstream's `.actions-status-container > .monaco-action-bar
+// > .actions-container > .action-item` hierarchy, with `<button>` action labels
+// because terminal activation tracking only synthesizes clicks for controls.
+// The shared Markdown document layout replaces the README/changelog webviews. Local
 // or gallery manifest/README/changelog data is displayed without executing HTML.
 // README images are published as replaced `img` elements over the row layout
 // through a pane-owned image store; as in the details webview's `renderBody`,
@@ -97,6 +100,8 @@ pub const ExtensionEditor = struct {
     focused_action: usize = 0,
     action_origin_x: usize = 0,
     action_origin_y: usize = 0,
+    action_bindings: [6]ActionBinding = undefined,
+    action_nodes: [6]?*ui.Node = @splat(null),
     window: ?*dispatch.Queue = null,
     body: ?*ui.Node = null,
     asset_job: ?*AssetJob = null,
@@ -731,12 +736,18 @@ pub const ExtensionEditor = struct {
                 errdefer menu.deinit();
                 try @import("extensionsActions.zig").addManagementActions(menu, self.service, extension, null);
                 var available: [6]Action = undefined;
-                var column: usize = 1;
-                for (self.actions(&available)) |item| {
-                    if (item == .manage) break;
-                    column += ui.text.width(item.label()) + 3;
+                var anchor_x = self.action_origin_x;
+                var anchor_y = self.action_origin_y;
+                for (self.actions(&available), 0..) |item, index| {
+                    if (item != .manage) continue;
+                    if (self.action_nodes[index]) |node| {
+                        const rect = node.boundingRect();
+                        anchor_x = rect.x.snap();
+                        anchor_y = rect.y.snap();
+                    }
+                    break;
                 }
-                try context.showContextMenu(menu, .{ .x = self.action_origin_x + @min(column, self.width -| 1), .y = self.action_origin_y });
+                try context.showContextMenu(menu, .{ .x = @min(anchor_x, self.width -| 1), .y = anchor_y });
             },
             .restart_extensions => try self.service.restartExtensions(),
             .enable, .disable, .enable_workspace, .disable_workspace => {
@@ -755,6 +766,19 @@ pub const ExtensionEditor = struct {
 
     pub fn pointerAt(_: *ExtensionEditor, _: usize, y: usize) !?ui.Pointer {
         return if (y == 3 or y == 5) .pointer else .default;
+    }
+
+    fn onActionClick(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const binding: *ActionBinding = @ptrCast(@alignCast(context.?));
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.button != .left) return;
+        const self = binding.editor;
+        self.focus_area = .actions;
+        self.focused_action = binding.index;
+        self.runAction(binding.action) catch {
+            self.status = "Unable to manage extension.";
+        };
     }
 
     fn selectionDocument(self: *ExtensionEditor) ?*document.Document {
@@ -836,22 +860,7 @@ pub const ExtensionEditor = struct {
             },
             .down => {
                 if (event.button != .left) return false;
-                if (event.y == 3 and event.x >= 1) {
-                    var available: [6]Action = undefined;
-                    var col: usize = 1;
-                    for (self.actions(&available), 0..) |action, i| {
-                        const end = col + ui.text.width(action.label()) + 2;
-                        if (event.x >= col and event.x < end) {
-                            self.focus_area = .actions;
-                            self.focused_action = i;
-                            self.runAction(action) catch {
-                                self.status = "Unable to manage extension.";
-                            };
-                            return true;
-                        }
-                        col = end + 1;
-                    }
-                } else if (event.y == 5) {
+                if (event.y == 5) {
                     self.focus_area = .navbar;
                     var x: usize = 1;
                     for (self.tabs[0..self.tab_count]) |tab| {
@@ -1005,22 +1014,77 @@ pub const ExtensionEditor = struct {
         } else _ = try appendEllipsizedText(doc, header, 0, 0, width, self.input.base.getName(), strong);
 
         if (height > 3) {
+            const actions_status = try doc.createElement(.div);
+            try actions_status.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 1 },
+                .top = .{ .cells = 3 },
+                .width = .{ .cells = @floatFromInt(width -| 1) },
+                .height = .{ .cells = 1 },
+                .overflow = .hidden,
+            });
+            _ = try header.appendChild(actions_status);
+            const action_bar = try doc.createElement(.div);
+            try action_bar.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = 0 },
+                .width = .{ .percent = 100 },
+                .height = .{ .cells = 1 },
+                .overflow = .hidden,
+            });
+            _ = try actions_status.appendChild(action_bar);
+            const action_list = try doc.createElement(.ul);
+            try action_list.setAttribute("role", "toolbar");
+            try action_list.setStyle(.{
+                .display = .flex,
+                .flex_direction = .row,
+                .align_items = .center,
+                .gap = .{ .column = 1 },
+                .margin = .all(0),
+                .padding = .all(0),
+                .width = .{ .percent = 100 },
+                .height = .{ .cells = 1 },
+                .white_space = .nowrap,
+                .overflow = .hidden,
+            });
+            _ = try action_bar.appendChild(action_list);
             var available: [6]Action = undefined;
-            var col: usize = 1;
             for (self.actions(&available), 0..) |action, i| {
-                if (col >= width) break;
-                var label_buffer: [64]u8 = undefined;
                 const action_text = if (action == .manage)
                     self.iconText(icon_presentation.codicon(codicons.Codicon.gear, "⚙"))
                 else
                     action.label();
-                const label = std.fmt.bufPrint(&label_buffer, " {s} ", .{action_text}) catch action_text;
                 const focused = self.focus_area == .actions and self.focused_action == i;
-                _ = try appendEllipsizedText(doc, header, col, 3, width - col, label, .{
+                self.action_bindings[i] = .{ .editor = self, .action = action, .index = i };
+                self.action_nodes[i] = null;
+                const action_item = try doc.createElement(.li);
+                try action_item.setAttribute("role", "presentation");
+                try action_item.setStyle(.{
+                    .display = .block,
+                    .flex_shrink = 0,
+                    .overflow = .hidden,
+                });
+                _ = try action_list.appendChild(action_item);
+                const button = try doc.createElement(.button);
+                try button.setAttribute("type", "button");
+                try button.setAttribute("aria-label", action_text);
+                try button.setStyle(.{
+                    .display = .flex,
+                    .align_items = .center,
+                    .height = .{ .cells = 1 },
+                    .padding = .{ .left = 1, .right = 1 },
+                    .white_space = .pre,
+                    .overflow = .hidden,
+                    .user_select = .none,
+                    .pointer = .pointer,
                     .color = colors.selection_foreground,
                     .background = if (focused) focus_background else colors.active_selection,
                 });
-                col += ui.text.width(label) + 1;
+                try button.setTextContent(action_text);
+                try button.addEventListener(.{ .context = &self.action_bindings[i], .click = onActionClick });
+                _ = try action_item.appendChild(button);
+                self.action_nodes[i] = button;
             }
         }
         if (height > 4) _ = try appendEllipsizedText(doc, header, 1, 4, width -| 1, if (self.service.management_error != null) "Extension management operation failed." else if (self.service.runtimeState(self.input.identifier)) |action| switch (action) {
@@ -1128,6 +1192,12 @@ const TextStyle = struct {
     bold: bool = false,
     italic: bool = false,
     underline: bool = false,
+};
+
+const ActionBinding = struct {
+    editor: *ExtensionEditor,
+    action: ExtensionEditor.Action,
+    index: usize,
 };
 
 fn resolveExtensionMarkdownColor(context: *anyopaque, id: []const u8) ?ui.Color {

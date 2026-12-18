@@ -4,6 +4,15 @@ const std = @import("std");
 const Input = @import("../../common/extensionsInput.zig").ExtensionsInput;
 const IExtension = @import("../../common/extensions.zig").IExtension;
 
+fn collectTag(node: *ui.Node, tag: ui.dom.Tag, out: []*ui.Node, count: *usize) void {
+    if (node.isElement() and node.tag() == tag and count.* < out.len) {
+        out[count.*] = node;
+        count.* += 1;
+    }
+    var child = node.firstChild();
+    while (child) |next| : (child = next.nextSibling()) collectTag(next, tag, out, count);
+}
+
 test "ExtensionsInput: owns gallery identity across result replacement" {
     const allocator = std.testing.allocator;
     const first_id = try allocator.dupe(u8, "Pub.Example");
@@ -241,6 +250,36 @@ test "ExtensionEditor: mounted pane renders, scrolls, switches tabs and detaches
     defer allocator.free(tabs);
     try std.testing.expect(std.mem.indexOf(u8, tabs, "Details") != null);
     try std.testing.expect(std.mem.indexOf(u8, tabs, "Features") != null);
+    // Action buttons paint only their own label width; the trailing row
+    // background stays the editor background.
+    const action_grid = window.grid();
+    try std.testing.expectEqual(ui.cell.packColor(ui.Color{ .r = 30, .g = 30, .b = 33 }), action_grid.bg[action_grid.index(0, 3)]);
+    try std.testing.expect(action_grid.bg[action_grid.index(1, 3)] != action_grid.bg[action_grid.index(0, 3)]);
+    try std.testing.expectEqual(action_grid.bg[action_grid.index(0, 3)], action_grid.bg[action_grid.index(69, 3)]);
+    // Upstream's ActionBar hierarchy renders each action item as a button.
+    var action_buttons: [8]*ui.Node = undefined;
+    var action_button_count: usize = 0;
+    collectTag(pane.body.?, .button, &action_buttons, &action_button_count);
+    try std.testing.expectEqual(@as(usize, 3), action_button_count);
+    for (action_buttons[0..action_button_count]) |button| {
+        try std.testing.expect(button.getAttribute("aria-label") != null);
+        try std.testing.expect(button.boundingRect().floatW() < 20);
+    }
+    // Buttons activate on the terminal's synthesized click, like upstream
+    // ActionViewItem's click listener.
+    const disable_button = action_buttons[0];
+    try std.testing.expectEqualStrings("Disable", disable_button.getAttribute("aria-label").?);
+    const disable_rect = disable_button.boundingRect();
+    const click_x = disable_rect.x.snap();
+    const click_y = disable_rect.y.snap();
+    var action_down = ui.MouseEvent{ .kind = .down, .button = .left, .x = click_x, .y = click_y };
+    _ = try window.dispatchMouseAt(&action_down);
+    var action_up = action_down;
+    action_up.kind = .up;
+    _ = try window.dispatchMouseAt(&action_up);
+    try std.testing.expect(!service.isEnabled("pub.sample"));
+    try std.testing.expect(try service.setEnablement("pub.sample", .EnabledGlobally));
+    try std.testing.expect(service.isEnabled("pub.sample"));
 
     // The README rows are visible below the header and scroll without losing
     // the document; every repaint reads the freshly presented window grid.
