@@ -1211,6 +1211,14 @@ test "app: pager opens streamed git diff and git show in the native read-only co
         }
         const tab = wb.activeTab().?;
         if (multiple) {
+            try std.testing.expect(wb.breadcrumbs.activeControl() == null);
+        } else {
+            const breadcrumbs = wb.breadcrumbs.activeControl() orelse return error.ExpectedBreadcrumbs;
+            try std.testing.expectEqual(@as(usize, 1), breadcrumbs.widget.items.items.len);
+            try std.testing.expectEqualStrings("x", breadcrumbs.widget.items.items[0].label);
+            try std.testing.expectEqual(@as(usize, 2), wb.activePane().?.chromeHeight());
+        }
+        if (multiple) {
             const multi = multi_diff.fromTab(tab).?;
             try std.testing.expectEqual(2, multi.widget.getViewModel().?.items().len);
             const control = multi.widget.activeControl() orelse return error.ExpectedDiffControl;

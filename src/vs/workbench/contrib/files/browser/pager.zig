@@ -5,6 +5,8 @@
 // window-queue services. The controlling terminal is exclusively for UI input.
 const std = @import("std");
 const stdin = @import("../../../../platform/environment/node/stdin.zig");
+const file_types = @import("../../../../platform/files/common/files.zig");
+const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const patch = @import("../../../../../extensions/git/src/patch.zig");
@@ -17,6 +19,78 @@ const EditorInvocation = @import("../../../electron-browser/window.zig").EditorI
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const strings = @import("../../../../base/common/strings.zig");
 const tokenizer = @import("../../../services/textMate/browser/textMateTokenizationFeature.zig");
+
+/// Pager snapshots live under the virtual `minecode-pager` scheme, backed by
+/// text models rather than disk files. Registering a read-only provider makes
+/// upstream consumers that require a file service provider—such as breadcrumbs'
+/// `_canShowBreadcrumbsFor`—accept snapshot resources. Snapshot content is
+/// created through the model resolver, so filesystem operations are unavailable
+/// and watches never emit changes.
+pub const ResourceProvider = struct {
+    pub fn interface(self: *ResourceProvider) file_types.IFileSystemProvider {
+        return .{
+            .context = self,
+            .capabilities = capabilities,
+            .stat = stat,
+            .mkdir = mkdir,
+            .readdir = readdir,
+            .delete = delete,
+            .rename = rename,
+            .read_file = readFile,
+            .write_file = writeFile,
+            .open = open,
+            .close = close,
+            .read = read,
+            .write = write,
+            .watch = watch,
+            .add_change_listener = addChangeListener,
+            .remove_change_listener = removeChangeListener,
+        };
+    }
+
+    fn capabilities(_: *anyopaque) u32 {
+        return file_types.FileSystemProviderCapabilities.Readonly | file_types.FileSystemProviderCapabilities.PathCaseSensitive;
+    }
+    fn stat(_: *anyopaque, _: []const u8) file_types.FileSystemProviderError!file_types.IStat {
+        return error.Unavailable;
+    }
+    fn mkdir(_: *anyopaque, _: []const u8) file_types.FileSystemProviderError!void {
+        return error.Unavailable;
+    }
+    fn readdir(_: *anyopaque, _: []const u8) file_types.FileSystemProviderError![]file_types.DirectoryEntry {
+        return error.Unavailable;
+    }
+    fn delete(_: *anyopaque, _: []const u8, _: file_types.IFileDeleteOptions) file_types.FileSystemProviderError!void {
+        return error.Unavailable;
+    }
+    fn rename(_: *anyopaque, _: []const u8, _: []const u8, _: file_types.IFileOverwriteOptions) file_types.FileSystemProviderError!void {
+        return error.Unavailable;
+    }
+    fn readFile(_: *anyopaque, _: []const u8) file_types.FileSystemProviderError![]u8 {
+        return error.Unavailable;
+    }
+    fn writeFile(_: *anyopaque, _: []const u8, _: []const u8, _: file_types.IFileWriteOptions) file_types.FileSystemProviderError!void {
+        return error.Unavailable;
+    }
+    fn open(_: *anyopaque, _: []const u8, _: file_types.IFileOpenOptions) file_types.FileSystemProviderError!u32 {
+        return error.Unavailable;
+    }
+    fn close(_: *anyopaque, _: u32) file_types.FileSystemProviderError!void {
+        return error.Unavailable;
+    }
+    fn read(_: *anyopaque, _: u32, _: usize, _: []u8, _: usize, _: usize) file_types.FileSystemProviderError!usize {
+        return error.Unavailable;
+    }
+    fn write(_: *anyopaque, _: u32, _: usize, _: []const u8, _: usize, _: usize) file_types.FileSystemProviderError!usize {
+        return error.Unavailable;
+    }
+    fn watch(_: *anyopaque, _: []const u8, _: file_types.IWatchOptions) file_types.FileSystemProviderError!IDisposable {
+        return IDisposable.fromFunction(noop);
+    }
+    fn noop() void {}
+    fn addChangeListener(_: *anyopaque, _: file_types.IFileChangeListener) void {}
+    fn removeChangeListener(_: *anyopaque, _: file_types.IFileChangeListener) void {}
+};
 
 const Text = struct {
     decoder: strings.AnsiDecoder = .{},

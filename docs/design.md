@@ -5071,6 +5071,9 @@ hand-written in the terminal shell:
   listener follows it and the window queue closes the stream tab for a
   standalone patch. For a commit the original tab stays available with
   the message and any 100% renames, which have no hunks to compare.
+  The workbench registers a read-only `minecode-pager` file system provider
+  for those virtual snapshots so provider-gated consumers, including
+  breadcrumbs, accept snapshot resources without disk operations.
   The multi-diff title follows `git.viewCommit` in `extensions/git/src/commands.ts`
   using the short hash and subject. Diff
   rendering, focus and input stay with the existing editor panes. The

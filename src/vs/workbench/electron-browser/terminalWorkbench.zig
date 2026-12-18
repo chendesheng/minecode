@@ -206,6 +206,8 @@ pub const TerminalWorkbench = struct {
     resource_file_service: @import("../../platform/files/common/fileService.zig").ProviderFileService,
     disk_resource_provider: @import("../../platform/files/node/diskFileSystemProvider.zig").DiskFileSystemProvider,
     disk_resource_registration: @import("../../base/common/lifecycle.zig").IDisposable,
+    pager_resource_provider: @import("../contrib/files/browser/pager.zig").ResourceProvider,
+    pager_resource_registration: @import("../../base/common/lifecycle.zig").IDisposable,
     progress_service: @import("../services/progress/browser/progressService.zig").ProgressService,
     extension_logger_service: @import("../../platform/log/common/fileLog.zig").FileLoggerService,
     output_service: @import("../contrib/output/browser/outputServices.zig").OutputService,
@@ -527,6 +529,9 @@ pub const TerminalWorkbench = struct {
         errdefer self.disk_resource_provider.deinit();
         self.disk_resource_registration = try self.file_service_api.registerProvider("file", self.disk_resource_provider.interface());
         errdefer self.disk_resource_registration.dispose();
+        self.pager_resource_provider = .{};
+        self.pager_resource_registration = try self.file_service_api.registerProvider("minecode-pager", self.pager_resource_provider.interface());
+        errdefer self.pager_resource_registration.dispose();
         self.output_service = .init(allocator, self.file_service_api, &self.extension_logger_service);
         errdefer self.output_service.deinit();
         try self.output_service.attach();
@@ -1845,6 +1850,7 @@ pub const TerminalWorkbench = struct {
         self.working_copy_file_service.deinit();
         self.output_service.deinit();
         self.extension_logger_service.deinit();
+        self.pager_resource_registration.dispose();
         self.disk_resource_registration.dispose();
         self.disk_resource_provider.deinit();
         self.resource_file_service.deinit();
