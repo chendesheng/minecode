@@ -124,6 +124,9 @@ read-only task checkboxes and tables that wrap to fit the pane. Click a
 disclosure triangle or its summary to open or close a section. Terminals
 with kitty graphics support show images inline with text and links, with
 HTML dimensions rounded to terminal cells. Other terminals show the alt text.
+Press **Ctrl-F** in a Markdown preview to find rendered text; **Enter** and
+**Shift-Enter** move through matches and **Escape** keeps the current match
+selected.
 In a focused [image preview](docs/usage.md#image-preview), click to zoom in
 or use **Ctrl** with the scroll wheel for finer adjustments.
 

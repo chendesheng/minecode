@@ -3692,6 +3692,22 @@ The preview view and renderer worker are owned by `src/extensions/markdown-langu
   static preview opens the Markdown custom editor in its group.
   `markdown.preview.openMarkdownLinks` selects preview or source navigation.
   Folder targets use Reveal in Explorer. Web links use the desktop opener.
+- Markdown preview enables the ported webview find widget
+  (`WebviewFindWidget`/`SimpleFindWidget`, `webviewFindWidget*` context keys
+  and the `editor.action.webvieweditor.{showFind,hideFind,findNext,findPrevious}`
+  commands). `Ctrl-F` focuses the overlay input, typing searches rendered rows
+  after the upstream 200 ms webview find delay, `Enter`/`Shift-Enter` and the
+  arrow controls move between matches, and `Escape` hides the widget and keeps
+  the current match selected. Matches highlight with
+  `editor.findMatchBackground`/`editor.findMatchHighlightBackground` (and the
+  optional foreground colors). A soft-wrapped paragraph is searched as one
+  logical line. Source edits stop the active search while leaving the widget
+  open, matching webview HTML changes calling `stopFind(false)`. Terminal
+  adaptations: the overlay is a one-row cell bar using `ui.InputBox` and
+  up/down/close controls instead of Codicon buttons, the sash resizes in cells,
+  and browser IME composition, find history, common `Aa`/`ab`/`.*` toggles and
+  result counts are not rendered (the webview widget disables the toggles and
+  count upstream).
 - Headings get GitHub-style anchors; raw HTML headings use their explicit
   `id`. Clicking a local `#fragment` scrolls directly to the heading. The
   rendered block model carries source line ranges for scroll synchronization,
