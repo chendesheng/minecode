@@ -520,6 +520,12 @@ The register includes a final newline. Deletion consumes the following
 separator when available and the preceding separator at EOF. This keeps
 the register contents consistent when the file lacks a trailing newline.
 Normal-mode numeric edits follow Neovim's default `nrformats=bin,hex`.
+Counts also follow Vim for insert-entry commands (the entered text is
+repeated when leaving Insert or Replace mode), `S`/`D`/`C`, `J`/`gJ`,
+dot-repeat (an explicit count replaces the recorded count), undo/redo and
+history steps, screen-line and viewport scrolling, `%`, `g_`, `*`/`#`,
+`z` viewport alignment, and Visual `>`/`<`. Visual operators consume an
+unused count instead of letting it leak into the next command.
 
 Vim `O` and `o` call the editor's insert-line-before and insert-line-after
 operations. The editor positions the cursor on the new line and applies the

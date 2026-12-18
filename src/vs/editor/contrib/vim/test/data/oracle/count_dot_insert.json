@@ -1,0 +1,48 @@
+{
+  "case": "count_dot_insert",
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "schema": 2,
+  "height": 12,
+  "width": 60,
+  "kind": "editor",
+  "keys": [
+    "i",
+    "X",
+    "<Esc>",
+    "3",
+    "."
+  ],
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "abc",
+        "cursor": [
+          1,
+          1
+        ]
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "XXXXabc",
+          "cursor": [
+            1,
+            3
+          ],
+          "mode": "normal",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          }
+        }
+      ]
+    }
+  ]
+}

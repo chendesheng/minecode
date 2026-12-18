@@ -1,0 +1,45 @@
+{
+  "case": "count_delete_to_end",
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "schema": 2,
+  "height": 12,
+  "width": 60,
+  "kind": "editor",
+  "keys": [
+    "2",
+    "D"
+  ],
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "one\ntwo\nthree\nfour",
+        "cursor": [
+          1,
+          2
+        ]
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "o\nthree\nfour",
+          "cursor": [
+            1,
+            1
+          ],
+          "mode": "normal",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          }
+        }
+      ]
+    }
+  ]
+}

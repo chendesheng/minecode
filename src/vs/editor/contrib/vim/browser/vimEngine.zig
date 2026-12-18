@@ -67,6 +67,7 @@ const IndentInfo = struct { width: usize, prefix_len: usize };
 /// One character replaced in Replace mode, with the text it replaced. `text`
 /// is empty when the typed character was appended at the end of the line.
 const ReplaceUndo = struct { position: Position, text: []u8 };
+const CountedInsert = enum { none, insert, append, line_start, line_end, open_above, open_below, replace };
 
 const Register = struct {
     text: []u8,
@@ -172,6 +173,14 @@ pub const VimEngine = struct {
     /// Vim places the cursor at the start of the redone change; the editor's
     /// redo restores its end-of-edit selection, so remember where undo left it.
     redo_cursor: ?Position = null,
+    /// Entry command for a counted insert/session. Vim repeats the entered
+    /// text [count] times when leaving Insert or Replace mode.
+    counted_insert: CountedInsert = .none,
+    counted_insert_count: usize = 1,
+    counted_insert_start: Position = Position.init(1, 1),
+    /// Count tokens in a recorded change are skipped while `.` supplies its
+    /// own replacement count.
+    skip_count_digits: bool = false,
     /// A normal-mode motion could not move. The cassette recorder feeds a whole
     /// case as one `:normal!` batch, which stops at the first failed command;
     /// replay uses this to reproduce that batch.
@@ -325,9 +334,10 @@ pub const VimEngine = struct {
             }
             if (isDotCommand(event) and self.mode == .normal and self.operator == .none and
                 self.pending_find == null and self.pending_register == null and !self.pending_g and
-                !self.pending_z and !self.pending_window and !self.count_active)
+                !self.pending_z and !self.pending_window)
             {
-                return self.repeatLastChange();
+                const dot_count: ?usize = if (self.count_active) self.takeCount() else null;
+                return self.repeatLastChange(dot_count);
             }
             try self.recordKey(event);
         }
@@ -462,12 +472,22 @@ pub const VimEngine = struct {
         }
     }
 
-    fn repeatLastChange(self: *VimEngine) !bool {
+    fn repeatLastChange(self: *VimEngine, override_count: ?usize) !bool {
         if (self.last_change.items.len == 0) return true;
         self.replaying = true;
         defer self.replaying = false;
         self.did_change = false;
         self.clearRecorded(&self.pending_keys);
+        if (override_count) |count| {
+            self.count = @max(count, 1);
+            self.count_active = true;
+            self.skip_count_digits = true;
+        }
+        defer if (override_count != null) {
+            self.skip_count_digits = false;
+            self.count = 0;
+            self.count_active = false;
+        };
         for (self.last_change.items) |recorded| {
             var event = KeyInputEvent{ .key = recorded.key, .mods = recorded.mods };
             _ = try self.dispatchKey(&event);
@@ -666,7 +686,10 @@ pub const VimEngine = struct {
                 try self.editor.moveWrappedLine(char == 'j', false, self.takeCount());
                 if (self.visual != null) try self.extendSelection(self.editor.cursorPosition()) else try self.clampNormal();
             } else if (char == '_') {
-                const line = self.editor.cursorPosition().lineNumber;
+                const line = @min(
+                    self.editor.cursorPosition().lineNumber + self.takeCount() - 1,
+                    self.editor.model.getLineCount(),
+                );
                 try self.editor.setCursor(self.lastNonBlank(line));
             } else if (char == '0' or char == '^') {
                 try self.editor.setCursor(self.firstNonBlank(self.editor.cursorPosition().lineNumber));
@@ -706,6 +729,7 @@ pub const VimEngine = struct {
         }
         // Counts can precede both the operator and the motion (2d3d).
         if (char >= '0' and char <= '9' and (char != '0' or self.count_active)) {
+            if (self.skip_count_digits) return true;
             self.count = @min(VIM_MAX_COUNT, self.count *| 10 +| (char - '0'));
             self.count_active = true;
             return true;
@@ -714,6 +738,7 @@ pub const VimEngine = struct {
         if (self.visual) |v| {
             switch (char) {
                 'd', 'x', 'c', 'y', '>', '<' => {
+                    const levels = self.takeCount();
                     const op: Operator = switch (char) {
                         'd', 'x' => .delete,
                         'c' => .change,
@@ -722,12 +747,20 @@ pub const VimEngine = struct {
                         else => .outdent,
                     };
                     if (v.mode == .visual_block and op != .indent and op != .outdent) return self.applyBlockOperator(op);
-                    return self.applyVisualOperator(op);
+                    return self.applyVisualOperator(op, levels);
                 },
-                'I', 'A' => if (v.mode == .visual_block) return self.startBlockInsert(char == 'A') else return false,
-                '~' => return self.toggleVisualCase(),
+                'I', 'A' => {
+                    _ = self.takeCount();
+                    if (v.mode == .visual_block) return self.startBlockInsert(char == 'A');
+                    return false;
+                },
+                '~' => {
+                    _ = self.takeCount();
+                    return self.toggleVisualCase();
+                },
                 'i', 'a' => self.pending_visual_text_object = char == 'a',
                 'o', 'O' => {
+                    _ = self.takeCount();
                     if (char == 'O' and v.mode == .visual_block) {
                         const a = try self.visibleColumn(v.anchor);
                         const b = try self.visibleColumn(v.cursor);
@@ -803,7 +836,14 @@ pub const VimEngine = struct {
             },
             '%' => {
                 self.recordJump();
-                try self.matchBracketMotion();
+                if (self.count_active) {
+                    const percent = self.takeCount();
+                    const lines = self.editor.model.getLineCount();
+                    const target = @min(@max((lines *| percent +| 99) / 100, 1), lines);
+                    try self.gotoLine(target);
+                } else {
+                    try self.matchBracketMotion();
+                }
             },
             '{' => {
                 self.recordJump();
@@ -829,64 +869,67 @@ pub const VimEngine = struct {
             },
             'H' => {
                 self.recordJump();
-                try self.moveToScreenLine(.top);
+                try self.moveToScreenLine(.top, self.takeCount());
             },
             'M' => {
                 self.recordJump();
-                try self.moveToScreenLine(.middle);
+                _ = self.takeCount();
+                try self.moveToScreenLine(.middle, 1);
             },
             'L' => {
                 self.recordJump();
-                try self.moveToScreenLine(.bottom);
+                try self.moveToScreenLine(.bottom, self.takeCount());
             },
             '*' => {
                 self.recordJump();
-                try self.searchWord(true);
+                try self.searchWord(true, self.takeCount());
             },
             '#' => {
                 self.recordJump();
-                try self.searchWord(false);
+                try self.searchWord(false, self.takeCount());
             },
             'd' => self.startOperator(.delete),
             'c' => self.startOperator(.change),
             'y' => self.startOperator(.yank),
             '>' => self.startOperator(.indent),
             '<' => self.startOperator(.outdent),
-            'U' => try self.undoLine(),
+            'U' => {
+                _ = self.takeCount();
+                try self.undoLine();
+            },
             'x' => _ = try self.deleteChars(self.takeCount(), false),
             'X' => _ = try self.deleteChars(self.takeCount(), true),
             's' => try self.changeChars(self.takeCount()),
-            'S' => try self.changeLines(self.editor.cursorPosition().lineNumber, 1),
-            'D' => try self.deleteToLineEnd(),
-            'C' => try self.changeToLineEnd(),
+            'S' => try self.changeLines(self.editor.cursorPosition().lineNumber, self.takeCount()),
+            'D' => try self.deleteToLineEnd(self.takeCount()),
+            'C' => try self.changeToLineEnd(self.takeCount()),
             'Y' => try self.yankLines(self.editor.cursorPosition().lineNumber, self.takeCount()),
             'p' => try self.put(false, self.takeCount()),
             'P' => try self.put(true, self.takeCount()),
-            'i' => try self.enterInsert(false),
+            'i' => try self.enterCountedInsert(.insert, self.takeCount()),
             'I' => {
+                const count = self.takeCount();
                 try self.editor.setCursor(self.firstNonBlank(self.editor.cursorPosition().lineNumber));
-                try self.enterInsert(false);
+                try self.enterCountedInsert(.line_start, count);
             },
-            'a' => try self.enterAppend(),
+            'a' => try self.enterAppend(self.takeCount()),
             'A' => {
+                const count = self.takeCount();
                 const line = self.editor.cursorPosition().lineNumber;
                 try self.editor.setCursor(self.lineEndPosition(line, false));
-                try self.enterInsert(false);
+                try self.enterCountedInsert(.line_end, count);
             },
-            'o' => try self.openLine(false),
-            'O' => try self.openLine(true),
+            'o' => try self.openLine(false, self.takeCount()),
+            'O' => try self.openLine(true, self.takeCount()),
             'u' => {
-                try self.editor.undo();
-                // Vim puts the cursor at the start of the undone change, which
-                // is where redo must put it again.
-                self.redo_cursor = self.editor.cursorPosition();
+                try self.undoChanges(self.takeCount());
             },
             'r' => self.pending_replace = true,
             '~' => try self.toggleCase(self.takeCount()),
             'J' => try self.joinLines(self.takeCount(), " "),
             'v' => try self.startVisual(.visual),
             'V' => try self.startVisual(.visual_line),
-            'R' => try self.startReplaceMode(),
+            'R' => try self.startReplaceMode(self.takeCount()),
             'q' => {
                 if (self.macro_register != null) {
                     self.macro_register = null;
@@ -923,35 +966,23 @@ pub const VimEngine = struct {
             return true;
         }
         switch (char) {
-            'r' => {
-                const version = self.editor.model.getVersionId();
-                const target = self.redo_cursor;
-                try self.editor.redo();
-                if (target) |position| {
-                    if (self.editor.model.getVersionId() != version) try self.editor.setCursor(position);
-                }
-                self.redo_cursor = null;
-            },
+            'r' => try self.redoChanges(self.takeCount()),
             'w' => self.pending_window = true,
-            'd' => try self.scrollHalfPage(true),
-            'u' => try self.scrollHalfPage(false),
-            'f' => try self.scrollPage(true),
-            'b' => try self.scrollPage(false),
-            'e' => _ = self.editor.scrollViewLines(1),
-            'y' => _ = self.editor.scrollViewLines(-1),
+            'd' => try self.scrollHalfPage(true, self.takeOptionalCount()),
+            'u' => try self.scrollHalfPage(false, self.takeOptionalCount()),
+            'f' => try self.scrollPage(true, self.takeOptionalCount()),
+            'b' => try self.scrollPage(false, self.takeOptionalCount()),
+            'e' => try self.scrollLines(true, self.takeCount()),
+            'y' => try self.scrollLines(false, self.takeCount()),
             ']' => {
                 self.recordJump();
                 _ = try self.commands.execute("editor.action.revealDefinition");
             },
             'o' => {
-                if (self.history) |history| {
-                    _ = try history.goBack();
-                } else return false;
+                if (!try self.historySteps(false, self.takeCount())) return false;
             },
             'i' => {
-                if (self.history) |history| {
-                    _ = try history.goForward();
-                } else return false;
+                if (!try self.historySteps(true, self.takeCount())) return false;
             },
             'v' => try self.startVisual(.visual_block),
             'a' => try self.shiftNumber(false, self.takeCount()),
@@ -1321,20 +1352,21 @@ pub const VimEngine = struct {
         if (select) try self.extendSelection(target) else try self.editor.setCursor(target);
     }
 
-    fn moveToScreenLine(self: *VimEngine, where: enum { top, middle, bottom }) !void {
+    fn moveToScreenLine(self: *VimEngine, where: enum { top, middle, bottom }, count: usize) !void {
         const height = self.editor.textHeight();
         const top = self.editor.topViewLine();
         const max_view = self.editor.viewLineCount();
+        const last_view = @min(top +| (height -| 1), max_view);
         const target_view = switch (where) {
-            .top => top,
-            .middle => @min(top + height / 2, max_view),
-            .bottom => @min(top + height -| 1, max_view),
+            .top => @min(top +| (count -| 1), last_view),
+            .middle => top + (last_view -| top) / 2,
+            .bottom => last_view -| (count -| 1),
         };
         const line = @min(self.editor.modelLineNumber(target_view), self.editor.model.getLineCount());
         try self.editor.setCursor(self.firstNonBlank(line));
     }
 
-    fn searchWord(self: *VimEngine, forward: bool) !void {
+    fn searchWord(self: *VimEngine, forward: bool, count: usize) !void {
         const cursor = self.editor.cursorPosition();
         var line = try self.editor.model.getLineContent(cursor.lineNumber);
         defer line.deinit();
@@ -1349,7 +1381,7 @@ pub const VimEngine = struct {
         const was_regex = self.search_is_regex;
         self.search_is_regex = false;
         defer self.search_is_regex = was_regex;
-        try self.searchAgain(1, forward);
+        try self.searchAgain(@max(count, 1), forward);
     }
 
     fn lastNonBlank(self: *VimEngine, line: usize) Position {
@@ -1365,19 +1397,7 @@ pub const VimEngine = struct {
 
     fn applyOperator(self: *VimEngine, operator: Operator, range: Range, linewise: bool) !void {
         if (operator == .indent or operator == .outdent) {
-            const start_line = range.startLineNumber;
-            var end_line = range.endLineNumber;
-            if (!linewise and end_line > start_line and range.endColumn == 1) end_line -= 1;
-            try self.rememberLine(start_line);
-            self.did_change = true;
-            self.editor.beginUndoGroup();
-            defer self.editor.endUndoGroup();
-            var line = start_line;
-            while (line <= end_line) : (line += 1) {
-                try self.shiftLine(line, operator == .indent);
-            }
-            // Vim leaves the cursor in the first column of the first line.
-            try self.editor.setCursor(Position.init(start_line, 1));
+            try self.applyIndent(operator, range, linewise, 1);
             return;
         }
         const register = self.selectedRegister();
@@ -1423,6 +1443,24 @@ pub const VimEngine = struct {
         }
     }
 
+    fn applyIndent(self: *VimEngine, operator: Operator, range: Range, linewise: bool, levels: usize) !void {
+        const start_line = range.startLineNumber;
+        var end_line = range.endLineNumber;
+        if (!linewise and end_line > start_line and range.endColumn == 1) end_line -= 1;
+        try self.rememberLine(start_line);
+        self.did_change = true;
+        self.editor.beginUndoGroup();
+        defer self.editor.endUndoGroup();
+        var line = start_line;
+        while (line <= end_line) : (line += 1) {
+            for (0..@max(levels, 1)) |_| {
+                try self.shiftLine(line, operator == .indent);
+            }
+        }
+        // Vim leaves the cursor in the first column of the first line.
+        try self.editor.setCursor(Position.init(start_line, 1));
+    }
+
     fn shiftLine(self: *VimEngine, line_number: usize, indent: bool) !void {
         const content = try self.editor.model.getLineContent(line_number);
         defer content.deinit();
@@ -1452,9 +1490,10 @@ pub const VimEngine = struct {
         try self.applyOperator(.change, self.linewiseRange(line, count), true);
     }
 
-    fn changeToLineEnd(self: *VimEngine) !void {
+    fn changeToLineEnd(self: *VimEngine, count: usize) !void {
         const cursor = self.editor.cursorPosition();
-        const end = Position.init(cursor.lineNumber, self.lineMaxColumn(cursor.lineNumber));
+        const target_line = @min(cursor.lineNumber +| (count -| 1), self.editor.model.getLineCount());
+        const end = Position.init(target_line, self.lineMaxColumn(target_line));
         if (cursor.equals(end)) return;
         self.editor.beginUndoGroup();
         try self.applyChangeRange(Range.fromPositions(cursor, end));
@@ -1472,6 +1511,8 @@ pub const VimEngine = struct {
         try self.editor.applyEdits(&[_]modal_host.ITextEdit{.{ .range = range, .text = "" }}, &[_]Position{range.startPosition()});
         self.insert_group = true;
         self.mode = .insert;
+        self.counted_insert = .none;
+        self.counted_insert_count = 1;
         self.resetPending();
     }
 
@@ -1484,9 +1525,10 @@ pub const VimEngine = struct {
         return true;
     }
 
-    fn deleteToLineEnd(self: *VimEngine) !void {
+    fn deleteToLineEnd(self: *VimEngine, count: usize) !void {
         const cursor = self.editor.cursorPosition();
-        const end = Position.init(cursor.lineNumber, self.lineMaxColumn(cursor.lineNumber));
+        const target_line = @min(cursor.lineNumber +| (count -| 1), self.editor.model.getLineCount());
+        const end = Position.init(target_line, self.lineMaxColumn(target_line));
         try self.applyOperator(.delete, Range.fromPositions(cursor, end), false);
     }
 
@@ -1517,19 +1559,19 @@ pub const VimEngine = struct {
         return Range.init(start, 1, end, self.lineMaxColumn(end));
     }
 
-    fn enterAppend(self: *VimEngine) !void {
+    fn enterAppend(self: *VimEngine, count: usize) !void {
         const cursor = self.editor.cursorPosition();
         const line = try self.editor.model.getLineContent(cursor.lineNumber);
         defer line.deinit();
         if (line.items.len > 0) {
             try self.editor.setCursor(try self.rightPosition(cursor, 1));
         }
-        try self.enterInsert(false);
+        try self.enterCountedInsert(.append, count);
     }
 
-    fn startReplaceMode(self: *VimEngine) !void {
+    fn startReplaceMode(self: *VimEngine, count: usize) !void {
         self.clearReplaceUndo();
-        try self.enterInsert(false);
+        try self.enterCountedInsert(.replace, count);
         self.mode = .replace;
     }
 
@@ -1595,10 +1637,20 @@ pub const VimEngine = struct {
         if (!group_active) self.editor.beginUndoGroup();
         self.insert_group = true;
         self.mode = .insert;
+        self.counted_insert = .none;
+        self.counted_insert_count = 1;
         self.resetPending();
     }
 
-    fn openLine(self: *VimEngine, above: bool) !void {
+    fn enterCountedInsert(self: *VimEngine, kind: CountedInsert, count: usize) !void {
+        try self.enterInsert(false);
+        self.counted_insert = kind;
+        self.counted_insert_count = @max(count, 1);
+        self.counted_insert_start = self.editor.cursorPosition();
+    }
+
+    fn openLine(self: *VimEngine, above: bool, count: usize) !void {
+        const copies = @max(count, 1);
         self.did_change = true;
         const cursor = self.editor.cursorPosition();
         try self.rememberLine(cursor.lineNumber);
@@ -1611,11 +1663,22 @@ pub const VimEngine = struct {
         }
         self.insert_group = true;
         self.mode = .insert;
+        self.counted_insert = if (above) .open_above else .open_below;
+        self.counted_insert_count = copies;
+        self.counted_insert_start = self.editor.cursorPosition();
         self.resetPending();
     }
 
     fn finishInsert(self: *VimEngine) !void {
         if (self.mode == .insert) self.editor.cancelEditorSuggestions();
+        const counted_kind = self.counted_insert;
+        const counted_count = self.counted_insert_count;
+        const counted_start = self.counted_insert_start;
+        self.counted_insert = .none;
+        self.counted_insert_count = 1;
+        if (counted_count > 1) {
+            try self.applyCountedInsert(counted_kind, counted_count, counted_start);
+        }
         if (self.mode == .replace) self.clearReplaceUndo();
         self.last_insert_position = self.editor.cursorPosition();
         if (self.insert_group) {
@@ -1630,6 +1693,81 @@ pub const VimEngine = struct {
         }
         // Neovim ins_esc backs up only when there is a character to the left.
         try self.moveLeftOnLine(1, false);
+    }
+
+    fn applyCountedInsert(self: *VimEngine, kind: CountedInsert, count: usize, start: Position) !void {
+        if (kind == .none) return;
+        const model = self.editor.model;
+        const cursor = self.editor.cursorPosition();
+        switch (kind) {
+            .insert, .append, .line_start, .line_end => {
+                const start_offset = model.getOffsetAt(start);
+                const end_offset = model.getOffsetAt(cursor);
+                if (end_offset <= start_offset) return;
+                const text = try self.rangeText(Range.fromPositions(start, cursor));
+                defer self.allocator.free(text);
+                if (text.len == 0) return;
+                var extra: std.ArrayList(u8) = .empty;
+                defer extra.deinit(self.allocator);
+                try extra.ensureTotalCapacity(self.allocator, text.len * (count - 1));
+                for (1..count) |_| try extra.appendSlice(self.allocator, text);
+                if (extra.items.len == 0) return;
+                try self.editor.applyEdits(
+                    &[_]modal_host.ITextEdit{.{ .range = Range.fromPositions(cursor, cursor), .text = extra.items }},
+                    &[_]Position{cursor},
+                );
+                const desired = start_offset + text.len * count;
+                try self.editor.setCursor(model.getPositionAt(desired));
+            },
+            .replace => {
+                const start_offset = model.getOffsetAt(start);
+                const end_offset = model.getOffsetAt(cursor);
+                if (end_offset <= start_offset) return;
+                const text = try self.rangeText(Range.fromPositions(start, cursor));
+                defer self.allocator.free(text);
+                if (text.len == 0) return;
+                var repeated: std.ArrayList(u8) = .empty;
+                defer repeated.deinit(self.allocator);
+                try repeated.ensureTotalCapacity(self.allocator, text.len * count);
+                for (0..count) |_| try repeated.appendSlice(self.allocator, text);
+                const doc_length = model.getValueLength(null, false);
+                const target_end = @min(start_offset + text.len * count, doc_length);
+                try self.editor.applyEdits(
+                    &[_]modal_host.ITextEdit{.{
+                        .range = Range.fromPositions(start, model.getPositionAt(target_end)),
+                        .text = repeated.items,
+                    }},
+                    &[_]Position{cursor},
+                );
+                const desired = @min(start_offset + repeated.items.len, model.getValueLength(null, false));
+                try self.editor.setCursor(model.getPositionAt(desired));
+            },
+            .open_above, .open_below => {
+                const line_start = Position.init(start.lineNumber, 1);
+                const line_start_offset = model.getOffsetAt(line_start);
+                const end_offset = model.getOffsetAt(cursor);
+                if (end_offset < line_start_offset) return;
+                const text = try self.rangeText(Range.fromPositions(line_start, cursor));
+                defer self.allocator.free(text);
+                var extra: std.ArrayList(u8) = .empty;
+                defer extra.deinit(self.allocator);
+                for (1..count) |_| {
+                    try extra.append(self.allocator, '\n');
+                    try extra.appendSlice(self.allocator, text);
+                }
+                if (extra.items.len > 0) {
+                    try self.editor.applyEdits(
+                        &[_]modal_host.ITextEdit{.{
+                            .range = Range.fromPositions(cursor, cursor),
+                            .text = extra.items,
+                        }},
+                        &[_]Position{cursor},
+                    );
+                    try self.editor.setCursor(model.getPositionAt(end_offset + extra.items.len));
+                }
+            },
+            .none => {},
+        }
     }
 
     fn handleInsert(self: *VimEngine, event: *const KeyInputEvent) !bool {
@@ -2039,6 +2177,10 @@ pub const VimEngine = struct {
     }
 
     fn handleZ(self: *VimEngine, char: u21) !bool {
+        if (self.count_active) {
+            const target = @min(self.takeCount(), self.editor.model.getLineCount());
+            try self.editor.setCursor(self.firstNonBlank(target));
+        }
         const height = self.editor.textHeight();
         const cursor_view = self.editor.cursorViewLine();
         const view_count = self.editor.viewLineCount();
@@ -2056,31 +2198,112 @@ pub const VimEngine = struct {
         return true;
     }
 
-    fn scrollHalfPage(self: *VimEngine, down: bool) !void {
-        const delta: usize = @max(self.editor.textHeight() / 2, 1);
+    fn scrollHalfPage(self: *VimEngine, down: bool, count: ?usize) !void {
+        const delta: usize = count orelse @max(self.editor.textHeight() / 2, 1);
+        const step = @max(delta, 1);
         const top = self.editor.topViewLine();
         const max_top = @max(1, self.editor.viewLineCount() -| self.editor.textHeight() + 1);
-        const new_top = if (down) @min(top + delta, max_top) else top -| delta;
+        const new_top = if (down) @min(top + step, max_top) else @max(top -| step, 1);
         // Moving the cursor through the editor reveals it and can move the
         // viewport, so set the command's viewport after the motion.
         if (self.visual != null) {
-            try self.moveLogicalLine(down, true, delta);
-        } else try self.editor.moveWrappedLine(down, false, delta);
+            try self.moveLogicalLine(down, true, step);
+        } else try self.editor.moveWrappedLine(down, false, step);
         _ = self.editor.setTopViewLine(new_top);
         if (self.visual == null) self.editor.ensureCursorVisible();
     }
 
-    fn scrollPage(self: *VimEngine, down: bool) !void {
+    fn scrollPage(self: *VimEngine, down: bool, pages: ?usize) !void {
         // Vim scrolls a page by two fewer lines than the window height.
-        const delta: usize = @max(self.editor.textHeight() -| 2, 1);
+        const delta: usize = @max(self.editor.textHeight() -| 2, 1) *| (pages orelse 1);
         const top = self.editor.topViewLine();
-        const max_top = @max(1, self.editor.viewLineCount() -| self.editor.textHeight() + 1);
-        const new_top = if (down) @min(top + delta, max_top) else top -| delta;
+        const view_count = self.editor.viewLineCount();
+        const new_top = if (down) @min(top +| delta, view_count) else @max(top -| delta, 1);
         if (self.visual != null) {
             try self.moveLogicalLine(down, true, delta);
-        } else try self.editor.moveWrappedLine(down, false, delta);
+            _ = self.editor.setTopViewLine(new_top);
+            return;
+        }
+        const height = self.editor.textHeight();
+        const cursor_view = self.editor.cursorViewLine();
+        if (down) {
+            if (cursor_view < new_top) try self.setCursorOnViewLine(new_top);
+        } else {
+            const new_bottom = @min(new_top +| (height -| 1), view_count);
+            if (cursor_view > new_bottom) try self.setCursorOnViewLine(new_bottom);
+        }
         _ = self.editor.setTopViewLine(new_top);
-        if (self.visual == null) self.editor.ensureCursorVisible();
+        self.editor.ensureCursorVisible();
+    }
+
+    fn setCursorOnViewLine(self: *VimEngine, view_line: usize) !void {
+        const line = @min(
+            self.editor.modelLineNumber(@min(view_line, self.editor.viewLineCount())),
+            self.editor.model.getLineCount(),
+        );
+        const column = @min(self.editor.cursorPosition().column, self.lineMaxColumn(line));
+        try self.editor.setCursor(Position.init(line, column));
+    }
+
+    fn scrollLines(self: *VimEngine, down: bool, count: usize) !void {
+        const steps = @max(count, 1);
+        const height = self.editor.textHeight();
+        const view_count = self.editor.viewLineCount();
+        const max_top = @max(1, view_count -| height +| 1);
+        const top = self.editor.topViewLine();
+        const new_top = if (down) @min(top +| steps, max_top) else @max(top -| steps, 1);
+        if (down) {
+            if (self.editor.cursorViewLine() < new_top) try self.setCursorOnViewLine(new_top);
+        } else {
+            const new_bottom = @min(new_top +| (height -| 1), view_count);
+            if (self.editor.cursorViewLine() > new_bottom) try self.setCursorOnViewLine(new_bottom);
+        }
+        _ = self.editor.setTopViewLine(new_top);
+        self.editor.ensureCursorVisible();
+    }
+
+    fn takeOptionalCount(self: *VimEngine) ?usize {
+        if (!self.count_active) return null;
+        return self.takeCount();
+    }
+
+    fn undoChanges(self: *VimEngine, count: usize) !void {
+        var remaining = @max(count, 1);
+        while (remaining > 0) : (remaining -= 1) {
+            const version = self.editor.model.getVersionId();
+            try self.editor.undo();
+            if (self.editor.model.getVersionId() == version) break;
+            // Vim puts the cursor at the start of the undone change, which
+            // is where redo must put it again.
+            self.redo_cursor = self.editor.cursorPosition();
+        }
+    }
+
+    fn redoChanges(self: *VimEngine, count: usize) !void {
+        const version = self.editor.model.getVersionId();
+        const target = self.redo_cursor;
+        var remaining = @max(count, 1);
+        while (remaining > 0) : (remaining -= 1) {
+            const before = self.editor.model.getVersionId();
+            try self.editor.redo();
+            if (self.editor.model.getVersionId() == before) break;
+        }
+        if (self.editor.model.getVersionId() != version) {
+            if (target) |position| try self.editor.setCursor(position);
+        }
+        self.redo_cursor = null;
+    }
+
+    fn historySteps(self: *VimEngine, forward: bool, count: usize) !bool {
+        const history = self.history orelse return false;
+        var moved = false;
+        var remaining = @max(count, 1);
+        while (remaining > 0) : (remaining -= 1) {
+            const ok = if (forward) try history.goForward() else try history.goBack();
+            if (!ok) break;
+            moved = true;
+        }
+        return moved;
     }
 
     fn handleWindowCommand(self: *VimEngine, char: u21) !bool {
@@ -2197,10 +2420,14 @@ pub const VimEngine = struct {
         return Range.fromPositions(s.getStartPosition(), s.getEndPosition());
     }
 
-    fn applyVisualOperator(self: *VimEngine, operator: Operator) !bool {
+    fn applyVisualOperator(self: *VimEngine, operator: Operator, levels: usize) !bool {
         const linewise = self.mode != .visual;
         const range = self.visualOperatorRange();
         self.finishVisual();
+        if (operator == .indent or operator == .outdent) {
+            try self.applyIndent(operator, range, linewise, levels);
+            return true;
+        }
         if (linewise and operator == .delete) {
             try self.deleteLines(range.startLineNumber, range.endLineNumber - range.startLineNumber + 1);
             return true;
@@ -2266,6 +2493,8 @@ pub const VimEngine = struct {
         try self.editor.setSelections(selections);
         self.insert_group = true;
         self.block_insert = true;
+        self.counted_insert = .none;
+        self.counted_insert_count = 1;
         self.last_insert_position = Position.init(bounds.start_line, selections[0].positionColumn);
         self.mode = .insert;
         self.visual = null;
@@ -2543,12 +2772,19 @@ pub const VimEngine = struct {
         try self.rememberLine(cursor.lineNumber);
         const line_count = self.editor.model.getLineCount();
         if (cursor.lineNumber >= line_count) return;
-        const lines = @min(count, line_count - cursor.lineNumber);
-        const start = Position.init(cursor.lineNumber, self.editor.model.getLineMaxColumn(cursor.lineNumber));
-        const end = Position.init(cursor.lineNumber + lines, 1);
+        // [count] is the number of lines to join, with a minimum of two.
+        const join_lines = @min(@max(count, 2), line_count - cursor.lineNumber + 1);
+        const boundaries = join_lines - 1;
         self.editor.beginUndoGroup();
         defer self.editor.endUndoGroup();
-        try self.editor.applyEdits(&[_]modal_host.ITextEdit{.{ .range = Range.fromPositions(start, end), .text = separator }}, &[_]Position{start});
+        for (0..boundaries) |_| {
+            const start = Position.init(cursor.lineNumber, self.editor.model.getLineMaxColumn(cursor.lineNumber));
+            const end = Position.init(cursor.lineNumber + 1, 1);
+            try self.editor.applyEdits(
+                &[_]modal_host.ITextEdit{.{ .range = Range.fromPositions(start, end), .text = separator }},
+                &[_]Position{start},
+            );
+        }
         // The join point is the end of the first line; when the second line is
         // empty that is the last character, not the position after it.
         try self.clampNormal();

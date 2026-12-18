@@ -1,0 +1,49 @@
+{
+  "case": "count_insert_multiline",
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "schema": 2,
+  "height": 12,
+  "width": 60,
+  "kind": "editor",
+  "keys": [
+    "2",
+    "i",
+    "X",
+    "<CR>",
+    "Y",
+    "<Esc>"
+  ],
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "abc",
+        "cursor": [
+          1,
+          1
+        ]
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "X\nYX\nYabc",
+          "cursor": [
+            3,
+            1
+          ],
+          "mode": "normal",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          }
+        }
+      ]
+    }
+  ]
+}

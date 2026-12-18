@@ -28,6 +28,30 @@ test "Vim: insert, escape, undo and redo use editor state" {
     try h.expectValue("abchello");
 }
 
+test "Vim: counts repeat undo, redo, and history navigation" {
+    const undo = try Harness.init(std.testing.allocator, "abcdef");
+    defer undo.deinit();
+    try undo.sendChar('x');
+    try undo.sendChar('l');
+    try undo.sendChar('x');
+    try undo.expectValue("bdef");
+    try undo.sendChar('2');
+    try undo.sendChar('u');
+    try undo.expectValue("abcdef");
+    try undo.sendChar('2');
+    try undo.sendCtrl('r');
+    try undo.expectValue("bdef");
+
+    const history = try Harness.init(std.testing.allocator, "abc");
+    defer history.deinit();
+    try history.sendChar('2');
+    try history.sendCtrl('o');
+    try std.testing.expectEqual(@as(usize, 2), history.history.back);
+    try history.sendChar('3');
+    try history.sendCtrl('i');
+    try std.testing.expectEqual(@as(usize, 3), history.history.forward);
+}
+
 test "Vim: j and k keep the editor's visible column" {
     const h = try Harness.init(std.testing.allocator, "abcdef\nab\nabcdef");
     defer h.deinit();

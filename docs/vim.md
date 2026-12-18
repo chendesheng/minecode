@@ -35,7 +35,9 @@ write `vim.enabled` to the user settings file (the same file opened by
 The Vim engine keeps command state, registers, search state and Visual
 endpoints. It uses the editor for edits, selections and undo history.
 
-- `u` / `Ctrl-R` call `Editor.undo()` / `Editor.redo()`.
+- `u` / `Ctrl-R` call `Editor.undo()` / `Editor.redo()`; a count repeats
+  the undo or redo step. `Ctrl-O` / `Ctrl-I` likewise repeat through the
+  shared navigation history.
 - An insert session or an operator change is one editor undo group. The engine
   brackets it with `Editor.beginUndoGroup()` / `endUndoGroup()`.
 - `j` / `k` call `Editor.moveLogicalLine`, which uses the cursor's
@@ -64,7 +66,10 @@ Normal/edit:
 - Operators `d c y`, `>`/`<` indentation, `f F t T` operator motions,
   doubled linewise forms (`dd`, `cc`, `yy`), `x X s S D C Y`. Counts before
   and after the operator multiply. For example, `2d3d` deletes six lines.
-- `i I a A o O`, `p P`, `r`, `~`, `J`/`gJ`.
+- `i I a A o O`, `p P`, `r`, `~`, `J`/`gJ`. A count on an insert-entry
+  command repeats the entered text (`3iX` inserts `XXX`; `3oX` opens three
+  lines containing `X`). `J`/`gJ` join `[count]` lines with a minimum of
+  two, and `R` repeats the replacement text.
 - `Ctrl-A` increments and `Ctrl-X` decrements the number under or after
   the cursor. Normal mode supports signed decimal, binary and hexadecimal
   numbers with zero padding.
@@ -77,9 +82,12 @@ Normal/edit:
   `()[]{}`). Bracket text objects and `%` use the editor's token-aware
   bracket-pair AST, so brackets inside comments and strings are skipped.
 - `%`, `(`, `)`, `g_`, `g0`/`g^`/`g$`, `*`/`#`, `U`, `gv`, `gi`, and `.`
-  dot-repeat for the last change. Local marks use `m` and the mark-jump
-  keys. Visual-block `I`/`A` prefix/suffix every selected line in one undo
-  group. `Ctrl-O`/`Ctrl-I` use the workbench editor navigation history.
+  dot-repeat for the last change (a count before `.` replaces the recorded
+  count; insert and change repeats honor it). `%`, `g_`, `*`/`#`, and `H`/`L`
+  accept counts; `M` keeps the middle screen line. Local marks use `m` and
+  the mark-jump keys. Visual-block `I`/`A` prefix/suffix every selected line
+  in one undo group. `Ctrl-O`/`Ctrl-I` use the workbench editor navigation
+  history.
 - `v`, `V` and `Ctrl-V` start or switch Visual modes. `o` swaps endpoints
   and `O` swaps horizontal corners of a block. `gv` restores the last
   selection or exchanges it with the active selection.
@@ -119,7 +127,8 @@ Command surface:
 - `zz`, `zt`, `zb`, fold commands through the editor command registry; each
   viewport command centers or aligns relative to the cursor, not the current
   top line.
-- `Ctrl-E/Y/D/U/F/B` scrolling.
+- `Ctrl-E/Y/D/U/F/B` scrolling with counts (`Ctrl-E`/`Ctrl-Y` lines,
+  `Ctrl-D`/`Ctrl-U` lines or half a page, `Ctrl-F`/`Ctrl-B` pages).
 - `<C-w>` window prefix and `gt`/`gT`.
 - `:` and `/` prompts render in the Vim status entry.
 

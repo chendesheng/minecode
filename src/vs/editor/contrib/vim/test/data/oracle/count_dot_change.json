@@ -1,0 +1,49 @@
+{
+  "case": "count_dot_change",
+  "engine": "vim",
+  "reference": "neovim",
+  "reference_version": "NVIM v0.10.4",
+  "schema": 2,
+  "height": 12,
+  "width": 60,
+  "kind": "editor",
+  "keys": [
+    "c",
+    "w",
+    "X",
+    "<Esc>",
+    "3",
+    "."
+  ],
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "text": "one two three four five",
+        "cursor": [
+          1,
+          1
+        ]
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "text": "X four five",
+          "cursor": [
+            1,
+            1
+          ],
+          "mode": "normal",
+          "scroll": {
+            "top_line": 1,
+            "left": 0
+          }
+        }
+      ]
+    }
+  ]
+}
