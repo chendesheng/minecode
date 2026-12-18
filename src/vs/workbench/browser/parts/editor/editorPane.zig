@@ -154,6 +154,13 @@ pub const EditorMemento = struct {
 pub const ResourceInput = @import("editor.zig").ResourceInput;
 
 /// Native rendering hooks for the Markdown preview.
+pub const PreviewFind = struct {
+    context: *anyopaque,
+    show: *const fn (*anyopaque) void,
+    hide: *const fn (*anyopaque) void,
+    run: *const fn (*anyopaque, bool) void,
+};
+
 pub const PreviewSurface = struct {
     custom_editor_view_type: ?[]const u8 = null,
     /// The webview's input delegate stays bound when a panel changes source.
@@ -168,6 +175,8 @@ pub const PreviewSurface = struct {
     resize: *const fn (*anyopaque, usize, usize) anyerror!void,
     set_async_io: *const fn (*anyopaque, Io) void,
     resource_changed: *const fn (*anyopaque, []const u8) void,
+    /// Webview find controller for panes that enable the find widget.
+    find: ?PreviewFind = null,
 };
 
 /// A contribution supplies its native pane and may retain ownership of its
@@ -808,6 +817,26 @@ pub const Tab = struct {
         if (!element.contains(target)) return false;
         if (self.headerElement()) |header| if (header.contains(target)) return false;
         return true;
+    }
+
+    /// Upstream WebviewEditor.showFind/hideFind/runFindAction, routed through
+    /// the preview surface's find controller.
+    pub fn showWebviewFind(self: *Tab) void {
+        const surface = self.markdown_preview orelse return;
+        const find = surface.find orelse return;
+        find.show(find.context);
+    }
+
+    pub fn hideWebviewFind(self: *Tab) void {
+        const surface = self.markdown_preview orelse return;
+        const find = surface.find orelse return;
+        find.hide(find.context);
+    }
+
+    pub fn runWebviewFind(self: *Tab, previous: bool) void {
+        const surface = self.markdown_preview orelse return;
+        const find = surface.find orelse return;
+        find.run(find.context, previous);
     }
 
     pub fn pointerElement(self: *const Tab) ?*ui.Node {

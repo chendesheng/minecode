@@ -37,6 +37,10 @@ const dispatch = @import("../../../../vs/base/common/windowDispatch.zig");
 const editor_input = @import("../../../../vs/workbench/common/editor/editorInput.zig");
 const WebviewInput = @import("../../../../vs/workbench/contrib/webviewPanel/browser/webviewEditorInput.zig").WebviewInput;
 const DeadlineTimer = @import("../../../../vs/base/common/deadlineTimer.zig").DeadlineTimer;
+const find_widget_mod = @import("../../../../vs/workbench/contrib/webview/browser/webviewFindWidget.zig");
+const simple_find = @import("../../../../vs/workbench/contrib/codeEditor/browser/find/simpleFindWidget.zig");
+const regexp = @import("regexp");
+const strings = @import("../../../../vs/base/common/strings.zig");
 /// Type-erased editor input for a dynamic preview tab. The workbench tab
 /// stores only the common input contract and the lifecycle callbacks.
 pub const PanelInput = struct {
@@ -98,6 +102,34 @@ pub const Click = union(enum) { show_source: usize, open_link: []const u8 };
 
 const Manager = @import("previewManager.zig").MarkdownPreviewManager;
 
+const FindSpan = struct {
+    row: usize,
+    start: usize,
+    end: usize,
+};
+
+const FindMatch = struct {
+    spans: []const FindSpan,
+};
+
+const FindSegment = struct {
+    row: usize,
+    text: []const u8,
+    text_start: usize,
+    text_end: usize,
+};
+
+const RowHighlight = struct {
+    start: usize,
+    end: usize,
+    current: bool,
+};
+
+pub const FindStateCallback = struct {
+    context: *anyopaque,
+    notify: *const fn (*anyopaque) void,
+};
+
 pub const MarkdownPreview = struct {
     pending_link: ?@import("../../../../vs/base/common/lifecycle.zig").IDisposable = null,
     mermaid: mermaid_renderer.Renderer,
@@ -149,6 +181,16 @@ pub const MarkdownPreview = struct {
     scrolling_timer: DeadlineTimer = .{},
     scroll_disabled_timer: DeadlineTimer = .{},
     reveal_timer: DeadlineTimer = .{},
+    find_widget: ?*find_widget_mod.WebviewFindWidget = null,
+    find_debounce_timer: DeadlineTimer = .{},
+    find_arena: std.heap.ArenaAllocator,
+    find_matches: std.ArrayList(FindMatch) = .empty,
+    find_query: std.ArrayList(u8) = .empty,
+    find_current: ?usize = null,
+    find_started: bool = false,
+    find_selection_owned: bool = false,
+    find_state_callback: ?FindStateCallback = null,
+    content_root: ?*ui.Node = null,
     view_handler: ViewEventHandler = .{},
     content_listener: usize,
     tokenization_listener: usize,
@@ -174,6 +216,7 @@ pub const MarkdownPreview = struct {
             .window = window,
             .mermaid = .{ .allocator = allocator },
             .math = .{ .allocator = allocator, .script_name = "render-math.mjs" },
+            .find_arena = std.heap.ArenaAllocator.init(allocator),
         };
         self.selection.feedback = theme_colors_mod.ThemeColors.flashFeedback(null, window);
         self.selection.repaint_rows = .{ .context = self, .notify = flashChanged };
@@ -186,6 +229,7 @@ pub const MarkdownPreview = struct {
             self.scrolling_timer.attachWindow(queue);
             self.scroll_disabled_timer.attachWindow(queue);
             self.reveal_timer.attachWindow(queue);
+            self.find_debounce_timer.attachWindow(queue);
             self.mermaid.delivery = &self.render_completion;
             self.math.delivery = &self.render_completion;
         }
@@ -209,6 +253,19 @@ pub const MarkdownPreview = struct {
         }
         source.retain();
         self.last_version = source.model.getVersionId();
+        self.find_widget = try find_widget_mod.WebviewFindWidget.init(allocator, .{
+            .context = self,
+            .check_ime_completion_state = true,
+            .find = findDelegateFind,
+            .update_find = findDelegateUpdate,
+            .stop_find = findDelegateStop,
+            .focus = findDelegateFocus,
+        }, .{ .context = self, .changed = onFindWidgetChanged }, simple_find.Theme.resolve(null));
+        errdefer {
+            if (self.find_widget) |widget| widget.deinit();
+            self.find_widget = null;
+        }
+        self.find_widget.?.layout(self.width);
         return self;
     }
 
@@ -274,6 +331,15 @@ pub const MarkdownPreview = struct {
                 const preview = get(ctx);
                 if (preview.usesImagePath(path)) preview.refresh(false);
             }
+            fn showFind(ctx: *anyopaque) void {
+                get(ctx).showFind();
+            }
+            fn hideFind(ctx: *anyopaque) void {
+                get(ctx).hideFind();
+            }
+            fn runFind(ctx: *anyopaque, previous: bool) void {
+                get(ctx).runFindAction(previous);
+            }
         };
         return .{
             .delegate = delegate,
@@ -296,6 +362,12 @@ pub const MarkdownPreview = struct {
             .resize = Surface.resize,
             .set_async_io = Surface.setIo,
             .resource_changed = Surface.changed,
+            .find = .{
+                .context = self,
+                .show = Surface.showFind,
+                .hide = Surface.hideFind,
+                .run = Surface.runFind,
+            },
         };
     }
 
@@ -399,6 +471,7 @@ pub const MarkdownPreview = struct {
     pub fn setThemeColors(self: *MarkdownPreview, palette: ?*const theme_colors_mod.ThemeColors) void {
         self.theme = palette;
         self.selection.feedback = theme_colors_mod.ThemeColors.flashFeedback(palette, self.window);
+        if (self.find_widget) |widget| widget.setTheme(simple_find.Theme.resolve(palette));
         self.dirty = true;
         // Raw HTML `var(--vscode-*)`, `<kbd>` colors and the Mermaid image
         // theme are resolved while the lines are parsed, unlike paint-time row
@@ -410,6 +483,438 @@ pub const MarkdownPreview = struct {
     fn onEditorDispose(_: void, self: *MarkdownPreview) anyerror!void {
         self.editor.?.removeViewEventHandler(&self.view_handler);
         self.editor = null;
+    }
+
+    pub fn setFindStateCallback(self: *MarkdownPreview, callback: ?FindStateCallback) void {
+        self.find_state_callback = callback;
+    }
+
+    pub fn findWidgetVisible(self: *const MarkdownPreview) bool {
+        const widget = self.find_widget orelse return false;
+        return widget.isVisible();
+    }
+
+    pub fn findWidgetFocused(self: *const MarkdownPreview) bool {
+        const widget = self.find_widget orelse return false;
+        return widget.isFocused();
+    }
+
+    fn notifyFindState(self: *const MarkdownPreview) void {
+        if (self.find_state_callback) |callback| callback.notify(callback.context);
+    }
+
+    fn requestFindFrame(self: *const MarkdownPreview) void {
+        if (self.body.element) |element| {
+            if (element.ownerDocument().defaultView()) |window| window.requestPresentation();
+        }
+    }
+
+    fn onFindWidgetChanged(context: *anyopaque) void {
+        const self: *MarkdownPreview = @ptrCast(@alignCast(context));
+        self.notifyFindState();
+        self.requestFindFrame();
+    }
+
+    fn ensureFindWidgetMounted(self: *MarkdownPreview) !void {
+        const widget = self.find_widget orelse return;
+        const holder = self.body.element orelse return;
+        try widget.mount(holder);
+        widget.layout(self.width);
+        if (widget.rootNode()) |root| {
+            if (root.parent == holder and root.nextSibling() != null) {
+                _ = try holder.appendChild(root);
+            }
+        }
+    }
+
+    pub fn showFind(self: *MarkdownPreview) void {
+        const widget = self.find_widget orelse return;
+        widget.setTheme(simple_find.Theme.resolve(self.theme));
+        widget.reveal(null, true);
+        self.ensureFindWidgetMounted() catch |err| {
+            self.last_error = err;
+            return;
+        };
+        widget.focusFindBox();
+        self.notifyFindState();
+        self.requestFindFrame();
+    }
+
+    pub fn hideFind(self: *MarkdownPreview) void {
+        const widget = self.find_widget orelse return;
+        widget.hide(true);
+        self.notifyFindState();
+        self.requestFindFrame();
+    }
+
+    pub fn runFindAction(self: *MarkdownPreview, previous: bool) void {
+        const widget = self.find_widget orelse return;
+        widget.find(previous);
+    }
+
+    pub fn suspendFind(self: *MarkdownPreview) void {
+        const widget = self.find_widget orelse return;
+        if (!widget.isVisible() and !widget.isFocused() and self.find_matches.items.len == 0) return;
+        widget.suspendFind(true);
+        self.notifyFindState();
+    }
+
+    fn findDelegateFind(context: *anyopaque, value: []const u8, previous: bool) void {
+        const self: *MarkdownPreview = @ptrCast(@alignCast(context));
+        if (!self.find_started) {
+            findDelegateUpdate(context, value);
+            return;
+        }
+        if (self.find_matches.items.len == 0) return;
+        const current = self.find_current orelse 0;
+        const count = self.find_matches.items.len;
+        const next = if (previous)
+            (if (current == 0) count - 1 else current - 1)
+        else
+            (current + 1) % count;
+        self.selectFindMatch(next);
+    }
+
+    fn findDelegateUpdate(context: *anyopaque, value: []const u8) void {
+        const self: *MarkdownPreview = @ptrCast(@alignCast(context));
+        self.find_query.clearRetainingCapacity();
+        self.find_query.appendSlice(self.allocator, value) catch |err| {
+            self.last_error = err;
+            return;
+        };
+        if (self.find_selection_owned) {
+            self.selection.selection.clear();
+            self.find_selection_owned = false;
+        }
+        if (self.window != null) {
+            self.find_debounce_timer.schedule(self.clockIo(), 200, onFindDebounce, self);
+        } else {
+            self.runFindNow() catch |err| {
+                self.last_error = err;
+            };
+        }
+    }
+
+    fn findDelegateStop(context: *anyopaque, keep_selection: bool) void {
+        const self: *MarkdownPreview = @ptrCast(@alignCast(context));
+        self.stopFind(keep_selection);
+    }
+
+    fn findDelegateFocus(context: *anyopaque) void {
+        const self: *MarkdownPreview = @ptrCast(@alignCast(context));
+        if (self.body.element) |element| _ = @import("../../../../vs/base/browser/ui/viewBody.zig").ViewBody.focusElement(element);
+    }
+
+    fn onFindDebounce(context: *anyopaque) void {
+        const self: *MarkdownPreview = @ptrCast(@alignCast(context));
+        self.runFindNow() catch |err| {
+            self.last_error = err;
+        };
+    }
+
+    fn clearFindMatches(self: *MarkdownPreview) void {
+        _ = self.find_arena.reset(.retain_capacity);
+        self.find_matches.clearRetainingCapacity();
+        self.find_current = null;
+    }
+
+    fn stopFind(self: *MarkdownPreview, keep_selection: bool) void {
+        self.find_debounce_timer.cancel();
+        var retained: ?struct { anchor: ui.text_selection.Position, head: ui.text_selection.Position } = null;
+        if (keep_selection) {
+            if (self.find_current) |index| {
+                if (index < self.find_matches.items.len) {
+                    const match = self.find_matches.items[index];
+                    if (match.spans.len > 0) {
+                        retained = .{
+                            .anchor = .{ .row = match.spans[0].row, .column = match.spans[0].start },
+                            .head = .{
+                                .row = match.spans[match.spans.len - 1].row,
+                                .column = match.spans[match.spans.len - 1].end,
+                            },
+                        };
+                    }
+                }
+            }
+        }
+        const had_matches = self.find_matches.items.len > 0;
+        const active = self.find_started or had_matches or self.find_selection_owned;
+        self.clearFindMatches();
+        self.find_started = false;
+        self.find_debounce_timer.cancel();
+        if (retained) |range| {
+            self.selection.selection.anchor = range.anchor;
+            self.selection.selection.head = range.head;
+            self.selection.selection.dragging = false;
+            self.selection.selection.unit = null;
+            self.selection.selection.moved = false;
+            self.find_selection_owned = true;
+        } else if (!keep_selection and self.find_selection_owned) {
+            self.selection.selection.clear();
+            self.find_selection_owned = false;
+        }
+        if (active) {
+            self.dirty = true;
+            self.requestFindFrame();
+        }
+        if (self.find_widget) |widget| widget.onDidStopFind();
+    }
+
+    fn stopFindOnContentChange(self: *MarkdownPreview) void {
+        if (self.find_started or self.find_matches.items.len > 0 or self.find_selection_owned) {
+            self.stopFind(false);
+        }
+    }
+
+    fn runFindNow(self: *MarkdownPreview) !void {
+        self.find_debounce_timer.cancel();
+        if (self.find_query.items.len == 0) {
+            self.clearFindMatches();
+            self.find_started = false;
+            if (self.find_widget) |widget| widget.onDidStopFind();
+            self.dirty = true;
+            self.requestFindFrame();
+            return;
+        }
+        try self.computeFindMatches(self.find_query.items);
+        self.find_started = true;
+        if (self.find_matches.items.len == 0) {
+            self.find_current = null;
+            self.dirty = true;
+            if (self.find_widget) |widget| widget.setHasFindResult(false);
+            self.requestFindFrame();
+            return;
+        }
+        const anchor_row = if (self.selection.selection.anchor) |position|
+            position.row
+        else
+            self.scroll;
+        var chosen: usize = 0;
+        for (self.find_matches.items, 0..) |match, index| {
+            if (match.spans.len == 0) continue;
+            if (match.spans[0].row >= anchor_row) {
+                chosen = index;
+                break;
+            }
+        }
+        self.selectFindMatch(chosen);
+    }
+
+    fn selectFindMatch(self: *MarkdownPreview, index: usize) void {
+        if (index >= self.find_matches.items.len) return;
+        self.find_current = index;
+        const match = self.find_matches.items[index];
+        if (match.spans.len > 0) self.revealFindRow(match.spans[0].row);
+        self.dirty = true;
+        if (self.find_widget) |widget| widget.setHasFindResult(true);
+        self.requestFindFrame();
+    }
+
+    fn revealFindRow(self: *MarkdownPreview, row: usize) void {
+        if (self.height == 0) return;
+        if (row < self.scroll or row >= self.scroll + self.height) {
+            const centered = row -| (self.height / 2);
+            self.setScroll(centered, .preview);
+        }
+    }
+
+    fn recomputeFindAfterLayout(self: *MarkdownPreview) void {
+        if (!self.find_started or self.find_query.items.len == 0) {
+            self.clearFindMatches();
+            return;
+        }
+        const previous_row = if (self.find_current) |index|
+            if (index < self.find_matches.items.len and self.find_matches.items[index].spans.len > 0)
+                self.find_matches.items[index].spans[0].row
+            else
+                self.scroll
+        else
+            self.scroll;
+        self.computeFindMatches(self.find_query.items) catch |err| {
+            self.last_error = err;
+            return;
+        };
+        if (self.find_matches.items.len == 0) {
+            self.find_current = null;
+            if (self.find_widget) |widget| widget.refreshHasFindResult(false);
+            self.dirty = true;
+            self.requestFindFrame();
+            return;
+        }
+        var chosen: usize = 0;
+        for (self.find_matches.items, 0..) |match, index| {
+            if (match.spans.len == 0) continue;
+            if (match.spans[0].row >= previous_row) {
+                chosen = index;
+                break;
+            }
+        }
+        self.find_current = chosen;
+        self.dirty = true;
+        if (self.find_widget) |widget| widget.refreshHasFindResult(true);
+        self.requestFindFrame();
+    }
+
+    fn computeFindMatches(self: *MarkdownPreview, query: []const u8) !void {
+        self.clearFindMatches();
+        if (query.len == 0) return;
+        const document = if (self.document) |*value| value else return;
+        var regex = strings.createRegExp(self.allocator, query, false, false, .{ .ignore_case = true }) catch return;
+        defer regex.deinit();
+
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
+        const sa = scratch.allocator();
+        var row: usize = 0;
+        while (row < document.rows.len) {
+            var text: std.ArrayList(u8) = .empty;
+            var segments: std.ArrayList(FindSegment) = .empty;
+            while (row < document.rows.len) {
+                const info = document.rows[row];
+                if (segments.items.len > 0 and info.copy_info.join == .newline) break;
+                if (segments.items.len > 0 and info.copy_info.join == .space) try text.append(sa, ' ');
+                const row_text = try document.rowText(sa, row);
+                const start = text.items.len;
+                try text.appendSlice(sa, row_text);
+                const end = text.items.len;
+                try segments.append(sa, .{ .row = row, .text = row_text, .text_start = start, .text_end = end });
+                row += 1;
+            }
+            if (text.items.len == 0) continue;
+            var iterator = regex.searchIterator(text.items, 0);
+            while (iterator.next()) |result| {
+                const length = result.length();
+                if (length == 0) continue;
+                const match_start = result.index();
+                const match_end = match_start + length;
+                var spans: std.ArrayList(FindSpan) = .empty;
+                for (segments.items) |segment| {
+                    if (segment.text_end <= match_start) continue;
+                    if (segment.text_start >= match_end) break;
+                    const from = @max(match_start, segment.text_start) - segment.text_start;
+                    const to = @min(match_end, segment.text_end) - segment.text_start;
+                    if (to <= from) continue;
+                    const start_col = markdown.textWidth(segment.text[0..from]);
+                    const end_col = markdown.textWidth(segment.text[0..to]);
+                    if (end_col <= start_col) continue;
+                    try spans.append(sa, .{ .row = segment.row, .start = start_col, .end = end_col });
+                }
+                if (spans.items.len == 0) continue;
+                const owned = try self.find_arena.allocator().dupe(FindSpan, spans.items);
+                try self.find_matches.append(self.allocator, .{ .spans = owned });
+            }
+        }
+    }
+
+    fn findMatchBackground(self: *const MarkdownPreview, current: bool) ui.Color {
+        const fallback: ui.Color = if (current) .{ .r = 200, .g = 120, .b = 0 } else .{ .r = 80, .g = 70, .b = 20 };
+        if (self.theme) |palette| {
+            return palette.colorOr(if (current) "editor.findMatchBackground" else "editor.findMatchHighlightBackground", fallback);
+        }
+        return fallback;
+    }
+
+    fn findMatchForeground(self: *const MarkdownPreview, current: bool) ?ui.Color {
+        if (self.theme) |palette| {
+            return palette.colorOptional(if (current) "editor.findMatchForeground" else "editor.findMatchHighlightForeground");
+        }
+        return null;
+    }
+
+    fn appendMountedRowWithFind(self: *MarkdownPreview, mounted: markdown.Mounted, row: preview_doc.Row, row_index: usize) !void {
+        if (self.find_matches.items.len == 0 or row.rule) {
+            try mounted.append();
+            return;
+        }
+        var highlights: std.ArrayList(RowHighlight) = .empty;
+        defer highlights.deinit(self.allocator);
+        for (self.find_matches.items, 0..) |match, match_index| {
+            for (match.spans) |span| {
+                if (span.row != row_index or span.end <= span.start) continue;
+                try highlights.append(self.allocator, .{
+                    .start = span.start,
+                    .end = span.end,
+                    .current = self.find_current != null and match_index == self.find_current.?,
+                });
+            }
+        }
+        if (highlights.items.len == 0) {
+            try mounted.append();
+            return;
+        }
+        std.mem.sort(RowHighlight, highlights.items, {}, struct {
+            fn less(_: void, a: RowHighlight, b: RowHighlight) bool {
+                return a.start < b.start or (a.start == b.start and a.end < b.end);
+            }
+        }.less);
+
+        const prefix_count = if (row.spans.len >= mounted.spans.len) row.spans.len - mounted.spans.len else 0;
+        var prefix_width: usize = 0;
+        for (row.spans[0..prefix_count]) |span| prefix_width += markdown.textWidth(span.text);
+
+        var inlines: markdown.Mounted.Inlines = .{};
+        var column: usize = prefix_width;
+        for (mounted.spans) |span| {
+            const span_width = markdown.textWidth(span.text);
+            const span_start = column;
+            const span_end = column + span_width;
+            column = span_end;
+            const can_split = span.role == .text and span.checkbox == null and span.image == null and span.text.len > 0;
+            var intersects = false;
+            if (can_split) {
+                for (highlights.items) |highlight| {
+                    if (highlight.end <= span_start) continue;
+                    if (highlight.start >= span_end) break;
+                    intersects = true;
+                    break;
+                }
+            }
+            if (!intersects) {
+                const parent = try inlines.destination(mounted, span) orelse continue;
+                _ = try parent.appendChild(try span.createNode(parent.ownerDocument()));
+                continue;
+            }
+            var cursor_byte: usize = 0;
+            for (highlights.items) |highlight| {
+                if (highlight.end <= span_start) continue;
+                if (highlight.start >= span_end) break;
+                const local_start = @max(highlight.start, span_start) - span_start;
+                const local_end = @min(highlight.end, span_end) - span_start;
+                if (local_end <= local_start) continue;
+                const byte_start = markdown.splitAtWidth(span.text, local_start);
+                const byte_end = markdown.splitAtWidth(span.text, local_end);
+                if (byte_start > cursor_byte) {
+                    try self.appendSpanPiece(mounted, &inlines, span, span.text[cursor_byte..byte_start], false, false);
+                    cursor_byte = byte_start;
+                }
+                if (byte_end > cursor_byte) {
+                    try self.appendSpanPiece(mounted, &inlines, span, span.text[cursor_byte..byte_end], true, highlight.current);
+                    cursor_byte = byte_end;
+                }
+            }
+            if (cursor_byte < span.text.len) {
+                try self.appendSpanPiece(mounted, &inlines, span, span.text[cursor_byte..], false, false);
+            }
+        }
+    }
+
+    fn appendSpanPiece(
+        self: *const MarkdownPreview,
+        mounted: markdown.Mounted,
+        inlines: *markdown.Mounted.Inlines,
+        span: markdown.Span,
+        text: []const u8,
+        highlighted: bool,
+        current: bool,
+    ) !void {
+        var piece = span;
+        piece.text = text;
+        if (highlighted) {
+            piece.style = span.style.merge(.{ .background = self.findMatchBackground(current) });
+            if (self.findMatchForeground(current)) |foreground| piece.style.color = foreground;
+        }
+        const parent = try inlines.destination(mounted, piece) orelse return;
+        _ = try parent.appendChild(try piece.createNode(parent.ownerDocument()));
     }
 
     fn clockIo(self: *const MarkdownPreview) Io {
@@ -438,6 +943,14 @@ pub const MarkdownPreview = struct {
         self.scrolling_timer.cancel();
         self.scroll_disabled_timer.cancel();
         self.reveal_timer.cancel();
+        self.find_debounce_timer.cancel();
+        if (self.find_widget) |widget| {
+            widget.deinit();
+            self.find_widget = null;
+        }
+        self.find_matches.deinit(self.allocator);
+        self.find_query.deinit(self.allocator);
+        self.find_arena.deinit();
         if (self.document) |*document| document.deinit();
         if (self.content) |*content| content.deinit();
         self.body.deinit();
@@ -486,8 +999,10 @@ pub const MarkdownPreview = struct {
             if (self.document) |*document| document.deinit();
             self.document = replacement;
             self.selection.clear();
+            self.recomputeFindAfterLayout();
             self.clampScroll();
         }
+        if (self.find_widget) |widget| widget.layout(width);
         self.dirty = true;
     }
 
@@ -686,6 +1201,7 @@ pub const MarkdownPreview = struct {
     fn updatePreview(self: *MarkdownPreview, force: bool) !void {
         _ = force;
         if (self.content_width == 0) return;
+        self.stopFindOnContentChange();
         var value = try self.source_document.model.getValue(.TextDefined, false);
         defer value.deinit();
 
@@ -816,6 +1332,7 @@ pub const MarkdownPreview = struct {
 
     fn rebuildDocumentAfterImages(self: *MarkdownPreview) void {
         const content = if (self.content) |*value| value else return;
+        self.stopFindOnContentChange();
         const replacement = self.buildDocument(content) catch |err| {
             self.last_error = err;
             return;
@@ -900,7 +1417,10 @@ pub const MarkdownPreview = struct {
         const holder = self.body.element orelse return;
         const document = &(self.document orelse {
             const doc = holder.ownerDocument();
-            holder.clearChildren();
+            if (self.content_root) |old| {
+                self.content_root = null;
+                old.remove();
+            }
             const root = try doc.createElement(.div);
             try root.setStyle(.{
                 .position = .absolute,
@@ -910,13 +1430,29 @@ pub const MarkdownPreview = struct {
                 .height = .{ .cells = @floatFromInt(self.height) },
                 .background = preview_background,
             });
-            _ = try holder.appendChild(root);
+            self.content_root = root;
+            if (self.find_widget) |widget| {
+                if (widget.rootNode()) |widget_root| {
+                    if (widget_root.parent == holder) {
+                        _ = try holder.insertBefore(root, widget_root);
+                    } else {
+                        _ = try holder.appendChild(root);
+                    }
+                } else {
+                    _ = try holder.appendChild(root);
+                }
+            } else {
+                _ = try holder.appendChild(root);
+            }
             self.dirty = false;
             return;
         });
 
         const doc = holder.ownerDocument();
-        holder.clearChildren();
+        if (self.content_root) |old| {
+            self.content_root = null;
+            old.remove();
+        }
         const root = try doc.createElement(.div);
         try root.setStyle(.{
             .position = .absolute,
@@ -930,7 +1466,20 @@ pub const MarkdownPreview = struct {
             .pointer = .text,
             .user_select = .text,
         });
-        _ = try holder.appendChild(root);
+        self.content_root = root;
+        if (self.find_widget) |widget| {
+            if (widget.rootNode()) |widget_root| {
+                if (widget_root.parent == holder) {
+                    _ = try holder.insertBefore(root, widget_root);
+                } else {
+                    _ = try holder.appendChild(root);
+                }
+            } else {
+                _ = try holder.appendChild(root);
+            }
+        } else {
+            _ = try holder.appendChild(root);
+        }
 
         const end = @min(document.rows.len, self.scroll + self.height);
         var renderer: markdown.Dom = .{};
@@ -964,7 +1513,7 @@ pub const MarkdownPreview = struct {
                 _ = try root.appendChild(marker);
             }
             if (!row.rule) try self.selection.paintProjectedRow(mounted.outer, row_index, 0, self.content_width, if (self.theme) |palette| palette.colorOr("editor.selectionBackground", .{ .r = 38, .g = 79, .b = 120 }) else .{ .r = 38, .g = 79, .b = 120 }, row.copy_info);
-            try mounted.append();
+            try self.appendMountedRowWithFind(mounted, row, row_index);
         }
 
         try self.appendImageNodes(doc, root);
@@ -1452,16 +2001,17 @@ pub fn initMarkdownPanel(manager: *Manager, factory: EditorViewFactory, allocato
     const view = try factory(allocator, editor);
     errdefer view.deinit();
     self.* = .{ .allocator = allocator, .editor = editor, .view = view, .file_input = null, .input = panel_input.input, .image_runtime = runtime, .async_io = async_io, .window = window };
-    const preview = try createMarkdownPreview(self, source.document, source_editor, config, palette);
+    const preview = try createMarkdownPreview(self, manager, source.document, source_editor, config, palette);
     errdefer preview.deinit();
     self.markdown_panel = .{ .input = panel_input.input, .context = panel_input.context, .dispose = panel_input.dispose, .set_title = panel_input.set_title, .source = source.retain(), .source_group = group.id };
     self.markdown_preview = preview.surfaceInterface(manager, self);
     return self;
 }
 
-fn createMarkdownPreview(self: *Tab, source: *EditorDocument, editor: ?*Editor, config: MarkdownPreviewConfig, palette: ?*const theme_colors_mod.ThemeColors) !*MarkdownPreview {
+fn createMarkdownPreview(self: *Tab, manager: *Manager, source: *EditorDocument, editor: ?*Editor, config: MarkdownPreviewConfig, palette: ?*const theme_colors_mod.ThemeColors) !*MarkdownPreview {
     const preview = try MarkdownPreview.initFromDocument(self.allocator, source, editor, self.window);
     errdefer preview.deinit();
+    preview.setFindStateCallback(.{ .context = manager, .notify = Manager.onFindStateChanged });
     preview.setImageRuntime(self.image_runtime);
     if (self.async_io) |io| preview.setAsyncIo(io);
     preview.setConfig(config);
@@ -1476,7 +2026,7 @@ pub fn updateMarkdownPanel(self: *Tab, source: *FileEditorInput, source_editor: 
     if (panel.source == source and fromTab(self).?.editor == source_editor) return;
     const manager: *Manager = @ptrCast(@alignCast(self.markdown_preview.?.delegate));
     const old = fromTab(self).?;
-    const preview = try createMarkdownPreview(self, source.document, source_editor, manager.getConfiguration(source.document.path), old.theme);
+    const preview = try createMarkdownPreview(self, manager, source.document, source_editor, manager.getConfiguration(source.document.path), old.theme);
     errdefer preview.deinit();
     const title = try std.fmt.allocPrint(self.allocator, "Preview {s}", .{source.base.getName()});
     defer self.allocator.free(title);
@@ -1500,7 +2050,7 @@ pub fn toggleMarkdownEditor(manager: *Manager, self: *Tab, config: MarkdownPrevi
         self.markdown_preview = null;
         if (self.file_input != null) self.input.editor_id = "default";
     } else {
-        const preview = try createMarkdownPreview(self, self.editor.document, self.editor, config, palette);
+        const preview = try createMarkdownPreview(self, manager, self.editor.document, self.editor, config, palette);
         errdefer preview.deinit();
         const surface = preview.surfaceInterface(manager, self);
         if (self.element) |parent| try surface.body.mountWithListener(parent, surface.listener);

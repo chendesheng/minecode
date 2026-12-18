@@ -22,6 +22,8 @@ const MarkdownPreviewConfig = @import("previewConfig.zig").MarkdownPreviewConfig
 const IDisposable = @import("../../../../vs/base/common/lifecycle.zig").IDisposable;
 const DEFAULT_EDITOR_ASSOCIATION = @import("../../../../vs/workbench/common/editor.zig").DEFAULT_EDITOR_ASSOCIATION;
 const resolver_common = @import("../../../../vs/workbench/services/editor/common/editorResolverService.zig");
+const contextkey = @import("../../../../vs/platform/contextkey/common/contextkey.zig");
+const webview = @import("../../../../vs/workbench/contrib/webview/browser/webview.zig");
 
 // Action descriptors borrow this rule until the workbench registers them.
 const preview_side_bindings = [_]@import("../../../../vs/platform/keybinding/common/keybindingsRegistry.zig").IKeybindingRule{.{
@@ -45,6 +47,11 @@ pub const MarkdownPreviewManager = struct {
     statusbar: *const @import("../../../../vs/workbench/services/statusbar/browser/statusbar.zig").IStatusbarService,
     layout: *const @import("../../../../vs/workbench/services/layout/browser/layoutService.zig").IWorkbenchLayoutService,
     custom_editor: IDisposable = .none,
+    context_keys: ?*contextkey.ContextKeyService = null,
+    find_enabled_key: ?contextkey.IContextKey = null,
+    find_visible_key: ?contextkey.IContextKey = null,
+    find_focused_key: ?contextkey.IContextKey = null,
+    syncing_find: bool = false,
     active_editor_listener: ?usize = null,
     visible_editor_listener: ?usize = null,
     configuration_listener: ?@import("../../../../vs/base/common/event.zig").SignalSubscription = null,
@@ -61,12 +68,19 @@ pub const MarkdownPreviewManager = struct {
     }
 
     pub fn registerListeners(self: *MarkdownPreviewManager) !void {
+        if (self.context_keys) |context_keys| {
+            const service = context_keys.interface();
+            self.find_enabled_key = try service.createKey(webview.KEYBINDING_CONTEXT_WEBVIEW_FIND_WIDGET_ENABLED, .{ .boolean = false });
+            self.find_visible_key = try service.createKey(webview.KEYBINDING_CONTEXT_WEBVIEW_FIND_WIDGET_VISIBLE, .{ .boolean = false });
+            self.find_focused_key = try service.createKey(webview.KEYBINDING_CONTEXT_WEBVIEW_FIND_WIDGET_FOCUSED, .{ .boolean = false });
+        }
         self.active_editor_listener = try self.part.service.on_did_active_editor_change.listen(self, onDidChangeActiveTextEditor);
         errdefer {
             self.part.service.on_did_active_editor_change.unlisten(self.active_editor_listener.?);
             self.active_editor_listener = null;
         }
         self.visible_editor_listener = try self.part.service.on_did_visible_editors_change.listen(self, onDidMountTextEditor);
+        self.syncFindContextKeys();
     }
 
     pub fn deinit(self: *MarkdownPreviewManager) void {
@@ -78,6 +92,47 @@ pub const MarkdownPreviewManager = struct {
         self.visible_editor_listener = null;
         if (self.active_editor_listener) |listener| self.part.service.on_did_active_editor_change.unlisten(listener);
         self.active_editor_listener = null;
+        self.setFindContextKeys(false, false, false);
+    }
+
+    pub fn onFindStateChanged(context: *anyopaque) void {
+        const self: *MarkdownPreviewManager = @ptrCast(@alignCast(context));
+        self.syncFindContextKeys();
+    }
+
+    fn setFindKey(key: ?contextkey.IContextKey, value: bool) void {
+        if (key) |handle| handle.set(.{ .boolean = value });
+    }
+
+    fn setFindContextKeys(self: *MarkdownPreviewManager, enabled: bool, visible: bool, focused: bool) void {
+        setFindKey(self.find_enabled_key, enabled);
+        setFindKey(self.find_visible_key, visible);
+        setFindKey(self.find_focused_key, focused);
+    }
+
+    pub fn syncFindContextKeys(self: *MarkdownPreviewManager) void {
+        if (self.syncing_find) return;
+        self.syncing_find = true;
+        defer self.syncing_find = false;
+        const active_pane = self.part.activeView();
+        const active_tab = if (active_pane) |pane| pane.activeTab() else null;
+        for (self.part.group_views.items) |pane| {
+            for (pane.tabs.items) |tab| {
+                if (tab == active_tab) continue;
+                const preview = terminal_markdown_preview.fromTab(tab) orelse continue;
+                preview.suspendFind();
+            }
+        }
+        const active_preview = if (active_tab) |tab| terminal_markdown_preview.fromTab(tab) else null;
+        if (active_preview) |preview| {
+            self.setFindContextKeys(
+                preview.find_widget != null,
+                preview.findWidgetVisible(),
+                preview.findWidgetFocused(),
+            );
+        } else {
+            self.setFindContextKeys(false, false, false);
+        }
     }
 
     fn action(self: *MarkdownPreviewManager, id: []const u8, title: []const u8, comptime handler: fn (*anyopaque) anyerror!void) @import("../../../../vs/platform/actions/common/actions.zig").Action2 {
@@ -175,6 +230,7 @@ pub const MarkdownPreviewManager = struct {
         pane.layout();
         try pane.onDidChangePaneControl(tab);
         if (pane == self.part.activeView() and pane.activeTab() == tab) self.layout.focusPart(.editor);
+        self.syncFindContextKeys();
     }
 
     pub fn togglePreview(self: *MarkdownPreviewManager, pane: *GroupPane) !void {
@@ -188,11 +244,13 @@ pub const MarkdownPreviewManager = struct {
     }
 
     fn onDidMountTextEditor(_: void, self: *MarkdownPreviewManager) anyerror!void {
+        self.syncFindContextKeys();
         const pane = self.part.activeView() orelse return;
         try onDidChangeActiveTextEditor(pane.activeEditor(), self);
     }
 
     fn onDidChangeActiveTextEditor(active_input: ?*EditorInput, self: *MarkdownPreviewManager) anyerror!void {
+        self.syncFindContextKeys();
         const input = active_input orelse return;
         if (!std.mem.eql(u8, input.type_id, FileEditorInput.TYPE_ID)) return;
         const source: *FileEditorInput = @ptrCast(@alignCast(input.impl orelse return));
@@ -204,6 +262,7 @@ pub const MarkdownPreviewManager = struct {
                 if (tab.markdown_panel != null) try terminal_markdown_preview.updateMarkdownPanel(tab, source, source_tab.editor);
             }
         }
+        self.syncFindContextKeys();
     }
 
     pub fn openDynamicPreview(self: *MarkdownPreviewManager, beside: bool) !void {
@@ -226,6 +285,7 @@ pub const MarkdownPreviewManager = struct {
             try terminal_markdown_preview.updateMarkdownPanel(existing, source, tab.editor);
             try target.activateTab(existing);
             try focusPane(target);
+            self.syncFindContextKeys();
             return;
         }
         const preview = try terminal_markdown_preview.initMarkdownPanel(self, self.copy_host.view_factory, self.allocator, source, tab.editor, pane.group, self.getConfiguration(source.document.path), self.theme_palette.*, self.copy_host.images, self.copy_host.async_io, self.copy_host.window);
@@ -236,6 +296,7 @@ pub const MarkdownPreviewManager = struct {
             try target.addTab(preview);
         }
         try focusPane(target);
+        self.syncFindContextKeys();
     }
 
     pub fn handlePreviewClick(self: *MarkdownPreviewManager, tab: *Tab, click: terminal_markdown_preview.Click) !void {

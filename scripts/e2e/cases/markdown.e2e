@@ -349,6 +349,14 @@ expect-all
     expect screen(ltrb=[,4,68,]) "# Guide Title"
 end
 
+# Ctrl-F searches rendered preview text; Escape hides the find bar.
+type Ctrl+F "Visual"
+expect-all
+    expect screen(ltrb=[71,4,,]) "↑↓×"
+end
+type Escape
+expect-not screen(ltrb=[71,4,,]) "↑↓×"
+
 type Alt+Q
 expect app() stopped
 

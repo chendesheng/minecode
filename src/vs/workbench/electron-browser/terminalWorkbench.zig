@@ -710,6 +710,7 @@ pub const TerminalWorkbench = struct {
         self.markdown_previews = .{
             .allocator = allocator,
             .part = self.part,
+            .context_keys = &self.context_keys,
             .configuration = self.configuration_api,
             .theme_palette = &self.theme_controller.theme_palette,
             .clipboard = self.clipboard_api,

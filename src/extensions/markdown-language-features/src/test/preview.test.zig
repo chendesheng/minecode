@@ -552,5 +552,230 @@ pub fn Tests(comptime terminal_workbench: type, comptime createView: anytype) ty
             try previewPointer(wb, preview, up);
             try std.testing.expect(!preview.selection.selection.nonempty());
         }
+
+        test "Workbench: find in a markdown preview highlights, navigates and keeps selection" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "find-preview.md", "# Alpha\n\nBeta alpha ALPHA\n\nTail");
+            defer allocator.free(path);
+            const window = try TestWindow.init(allocator, io, &.{path}, 70, 16);
+            defer window.deinit();
+            const wb = window.workbench;
+            const pane = wb.activePane().?;
+            try wb.markdown_previews.togglePreview(pane);
+            const preview = terminal_markdown_preview.fromTab(pane.activeTab().?).?;
+            var frame: std.Io.Writer.Allocating = .init(allocator);
+            defer frame.deinit();
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expect(wb.context_keys.getValue("webviewFindWidgetEnabled").boolean);
+
+            const ctrl_f = ui.KeyEvent{ .key = .{ .char = 'f' }, .mods = .{ .ctrl = true } };
+            try std.testing.expect(dispatchWindowKey(wb, &ctrl_f));
+            try std.testing.expect(preview.findWidgetVisible());
+            try std.testing.expect(preview.findWidgetFocused());
+            try std.testing.expect(wb.context_keys.getValue("webviewFindWidgetVisible").boolean);
+            try std.testing.expect(wb.context_keys.getValue("webviewFindWidgetFocused").boolean);
+            const input_node = preview.find_widget.?.focusInputNode().?;
+            try std.testing.expectEqual(input_node, wb.ui_window.document().focusedElement());
+
+            for ("alpha") |character| {
+                const key = ui.KeyEvent{ .key = .{ .char = character } };
+                _ = dispatchWindowKey(wb, &key);
+            }
+            _ = preview.find_debounce_timer.tick(time_compat.milliTimestamp(io) + 1000);
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expectEqual(@as(usize, 3), preview.find_matches.items.len);
+            try std.testing.expectEqual(@as(?usize, 0), preview.find_current);
+            try std.testing.expectEqualStrings("alpha", preview.find_widget.?.inputValue());
+
+            const grid = wb.ui_window.grid();
+            const origin = preview.body.element.?.boundingRect();
+            const base_bg = grid.bg[grid.index(origin.x.snap(), origin.y.snap())];
+            const first_span = preview.find_matches.items[0].spans[0];
+            const first_x = origin.x.snap() + 1 + first_span.start;
+            const first_y = origin.y.snap() + first_span.row -| preview.scroll;
+            const current_bg = grid.bg[grid.index(first_x, first_y)];
+            try std.testing.expect(current_bg != base_bg);
+
+            const enter = ui.KeyEvent{ .key = .enter };
+            try std.testing.expect(dispatchWindowKey(wb, &enter));
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expectEqual(@as(?usize, 1), preview.find_current);
+            const second_span = preview.find_matches.items[1].spans[0];
+            const second_x = origin.x.snap() + 1 + second_span.start;
+            const second_y = origin.y.snap() + second_span.row -| preview.scroll;
+            try std.testing.expectEqual(current_bg, grid.bg[grid.index(second_x, second_y)]);
+
+            const shift_enter = ui.KeyEvent{ .key = .enter, .mods = .{ .shift = true } };
+            try std.testing.expect(dispatchWindowKey(wb, &shift_enter));
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expectEqual(@as(?usize, 0), preview.find_current);
+
+            const escape = ui.KeyEvent{ .key = .escape };
+            try std.testing.expect(dispatchWindowKey(wb, &escape));
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expect(!preview.findWidgetVisible());
+            try std.testing.expect(!wb.context_keys.getValue("webviewFindWidgetVisible").boolean);
+            try std.testing.expect(!wb.context_keys.getValue("webviewFindWidgetFocused").boolean);
+            try std.testing.expect(preview.find_matches.items.len == 0);
+            const selected = try preview.selection.copyText(preview.document.?.rowSource(), allocator);
+            defer allocator.free(selected);
+            try std.testing.expectEqualStrings("Alpha", selected);
+
+            // A source edit stops the active search, matching webview HTML
+            // changes calling stopFind(false).
+            try std.testing.expect(dispatchWindowKey(wb, &ctrl_f));
+            for ("alpha") |character| {
+                const key = ui.KeyEvent{ .key = .{ .char = character } };
+                _ = dispatchWindowKey(wb, &key);
+            }
+            _ = preview.find_debounce_timer.tick(time_compat.milliTimestamp(io) + 1000);
+            try std.testing.expect(preview.find_started);
+            try pane.activeTab().?.editor.document.applyFileOperationContents("# Alpha\n\nUpdated alpha", false);
+            _ = preview.refresh_timer.tick(time_compat.milliTimestamp(io) + 1000);
+            try std.testing.expect(!preview.find_started);
+            try std.testing.expect(preview.find_matches.items.len == 0);
+            try std.testing.expect(preview.findWidgetVisible());
+        }
+
+        test "Workbench: dynamic markdown preview owns webview find while source uses editor find" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "dynamic-find.md", "# Title\n\nSearch target here");
+            defer allocator.free(path);
+            const window = try TestWindow.init(allocator, io, &.{path}, 90, 20);
+            defer window.deinit();
+            const wb = window.workbench;
+            var frame: std.Io.Writer.Allocating = .init(allocator);
+            defer frame.deinit();
+            try renderFrame(wb, &frame.writer);
+            const source_tab = wb.activeTab().?;
+            const ctrl_f = ui.KeyEvent{ .key = .{ .char = 'f' }, .mods = .{ .ctrl = true } };
+            try std.testing.expect(dispatchWindowKey(wb, &ctrl_f));
+            const FindController = @import("../../../../vs/editor/contrib/find/browser/findController.zig").FindController;
+            try std.testing.expect(source_tab.editor.getContribution(FindController).?.isOpen());
+            try std.testing.expect(!wb.context_keys.getValue("webviewFindWidgetEnabled").boolean);
+
+            const escape = ui.KeyEvent{ .key = .escape };
+            _ = dispatchWindowKey(wb, &escape);
+            try wb.markdown_previews.openDynamicPreview(true);
+            const preview_tab = wb.activeTab().?;
+            const preview = terminal_markdown_preview.fromTab(preview_tab).?;
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expect(wb.context_keys.getValue("webviewFindWidgetEnabled").boolean);
+            try std.testing.expect(dispatchWindowKey(wb, &ctrl_f));
+            try std.testing.expect(preview.findWidgetVisible());
+            for ("target") |character| {
+                const key = ui.KeyEvent{ .key = .{ .char = character } };
+                _ = dispatchWindowKey(wb, &key);
+            }
+            _ = preview.find_debounce_timer.tick(time_compat.milliTimestamp(io) + 1000);
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expectEqual(@as(usize, 1), preview.find_matches.items.len);
+            try std.testing.expectEqual(@as(?usize, 0), preview.find_current);
+
+            // Switching back to the source resets the active webview find keys.
+            try wb.markdown_previews.showSource();
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expect(!wb.context_keys.getValue("webviewFindWidgetEnabled").boolean);
+            try std.testing.expect(!preview.findWidgetVisible());
+            try std.testing.expect(!wb.activeTab().?.editor.getContribution(FindController).?.isOpen());
+        }
+
+        test "Workbench: markdown preview find scrolls to an offscreen match and matches case-insensitively" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "scroll-find.md", "# Top\n\nLine 1\n\nLine 2\n\nLine 3\n\nLine 4\n\nLine 5\n\nLine 6\n\nLine 7\n\nLine 8\n\nLine 9\n\nLine 10\n\nUnique Needle\n\nTail");
+            defer allocator.free(path);
+            const window = try TestWindow.init(allocator, io, &.{path}, 70, 12);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.markdown_previews.openDynamicPreview(false);
+            const preview = terminal_markdown_preview.fromTab(wb.activeTab().?).?;
+            var frame: std.Io.Writer.Allocating = .init(allocator);
+            defer frame.deinit();
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expectEqual(@as(usize, 0), preview.scroll);
+            const ctrl_f = ui.KeyEvent{ .key = .{ .char = 'f' }, .mods = .{ .ctrl = true } };
+            try std.testing.expect(dispatchWindowKey(wb, &ctrl_f));
+            for ("needle") |character| {
+                const key = ui.KeyEvent{ .key = .{ .char = character } };
+                _ = dispatchWindowKey(wb, &key);
+            }
+            _ = preview.find_debounce_timer.tick(time_compat.milliTimestamp(io) + 1000);
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expectEqual(@as(usize, 1), preview.find_matches.items.len);
+            try std.testing.expect(preview.scroll > 0);
+            const origin = preview.body.element.?.boundingRect();
+            const match = preview.find_matches.items[0].spans[0];
+            const screen_row = origin.y.snap() + match.row - preview.scroll;
+            const row_text = try wb.ui_window.grid().rowText(allocator, screen_row);
+            defer allocator.free(row_text);
+            try std.testing.expect(std.mem.indexOf(u8, row_text, "Unique Needle") != null);
+        }
+
+        test "Workbench: markdown preview find controls click and sash drags" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "controls-find.md", "# Alpha\n\nAlpha beta alpha");
+            defer allocator.free(path);
+            const window = try TestWindow.init(allocator, io, &.{path}, 70, 14);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.markdown_previews.togglePreview(wb.activePane().?);
+            const preview = terminal_markdown_preview.fromTab(wb.activeTab().?).?;
+            var frame: std.Io.Writer.Allocating = .init(allocator);
+            defer frame.deinit();
+            try renderFrame(wb, &frame.writer);
+            const ctrl_f = ui.KeyEvent{ .key = .{ .char = 'f' }, .mods = .{ .ctrl = true } };
+            try std.testing.expect(dispatchWindowKey(wb, &ctrl_f));
+            for ("alpha") |character| {
+                const key = ui.KeyEvent{ .key = .{ .char = character } };
+                _ = dispatchWindowKey(wb, &key);
+            }
+            _ = preview.find_debounce_timer.tick(time_compat.milliTimestamp(io) + 1000);
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expectEqual(@as(?usize, 0), preview.find_current);
+
+            const widget = preview.find_widget.?;
+            const next_rect = widget.base.button_nodes[1].?.boundingRect();
+            const next_x = next_rect.x.snap();
+            const next_y = next_rect.y.snap();
+            try dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = next_x, .y = next_y });
+            try dispatchWindowPointer(wb, .{ .kind = .up, .button = .left, .x = next_x, .y = next_y });
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expectEqual(@as(?usize, 1), preview.find_current);
+
+            const prev_rect = widget.base.button_nodes[0].?.boundingRect();
+            try dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = prev_rect.x.snap(), .y = prev_rect.y.snap() });
+            try dispatchWindowPointer(wb, .{ .kind = .up, .button = .left, .x = prev_rect.x.snap(), .y = prev_rect.y.snap() });
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expectEqual(@as(?usize, 0), preview.find_current);
+
+            const sash_rect = widget.base.sash.?.boundingRect();
+            const sash_x = sash_rect.x.snap();
+            const sash_y = sash_rect.y.snap();
+            const before_width = widget.base.bar_width;
+            try dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = sash_x, .y = sash_y });
+            try dispatchWindowPointer(wb, .{ .kind = .move, .button = .left, .x = sash_x -| 5, .y = sash_y });
+            try dispatchWindowPointer(wb, .{ .kind = .up, .button = .left, .x = sash_x -| 5, .y = sash_y });
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expectEqual(before_width + 5, widget.base.bar_width);
+            try std.testing.expect(widget.isVisible());
+
+            const close_rect = widget.base.button_nodes[2].?.boundingRect();
+            try dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = close_rect.x.snap(), .y = close_rect.y.snap() });
+            try dispatchWindowPointer(wb, .{ .kind = .up, .button = .left, .x = close_rect.x.snap(), .y = close_rect.y.snap() });
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expect(!widget.isVisible());
+        }
     };
 }
