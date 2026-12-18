@@ -3,7 +3,9 @@
 // geometry. The category navigator, search results and non-collapsible list
 // have separate selection and visibility. Category counts stay visible while
 // browsing as well as searching in the terminal. Structured values use terminal
-// list/object editors and default settings use a read-only JSONC pane.
+// list/object editors and default settings use a read-only JSONC pane. Focus
+// restoration follows upstream SettingsEditor2.focus; the shared settings body
+// stands in for the browser settings-tree and table-of-contents focus targets.
 const std = @import("std");
 const support_sort = @import("../../../../../support/sort.zig");
 const workspace_config = @import("../../../services/configuration/common/configuration.zig");
@@ -60,7 +62,9 @@ pub const SettingsEditor2 = struct {
     scroll_top: usize = 0,
     selected_toc: usize = 0,
     target: preferences.SettingsTarget = .user,
-    focus: Focus = .search,
+    /// The focused settings region. Mirrors upstream
+    /// `SettingsEditor2._currentFocusContext`.
+    current_focus_context: FocusContext = .search,
     editing_row: ?usize = null,
     editing_json: bool = false,
     list_widget: ?settingsWidgets.ListSettingWidget = null,
@@ -89,7 +93,7 @@ pub const SettingsEditor2 = struct {
     defaults_text: ?[]u8 = null,
     defaults_scroll: usize = 0,
 
-    const Focus = enum { search, toc, tree, control };
+    pub const FocusContext = enum { search, table_of_contents, setting_tree, setting_control };
     const suggestions = [_][]const u8{
         "@modified",         "@tag:notebookLayout",     "@tag:notebookOutputLayout", "@tag:requireTrustedWorkspace", "@tag:workspaceTrust",
         "@tag:sync",         "@tag:usesOnlineServices", "@tag:telemetry",            "@tag:accessibility",           "@tag:preview",
@@ -125,7 +129,7 @@ pub const SettingsEditor2 = struct {
         errdefer self.deinitFields();
         if (window) |queue| self.search_timer.attachWindow(queue);
         if (input.configuration.on_did_change_configuration) |changes| self.configuration_listener = try changes.listenDisposable(self, onConfigurationChanged);
-        self.focusPane();
+        self.focus();
         self.search_box.placeholder = "Search settings";
         self.search_box.placeholder_when_focused = true;
         if (input.pending_query) |pending| try self.setQuery(pending);
@@ -196,17 +200,87 @@ pub const SettingsEditor2 = struct {
         self.scroll_top = 0;
     }
 
-    pub fn focusPane(self: *SettingsEditor2) void {
-        if (self.activeSelect()) |control| control.closePopup();
-        self.open_enum_on_paint = false;
-        self.closeListWidget();
-        if (self.editing_row != null) self.cancelEdit();
-        self.setFocus(.search);
-        self.focusSearch();
-        self.edit_box.focused = false;
+    /// Port of `SettingsEditor2.currentFocusContext`.
+    pub fn currentFocusContext(self: *const SettingsEditor2) FocusContext {
+        return self.current_focus_context;
     }
 
-    fn focusSearch(self: *SettingsEditor2) void {
+    /// Port of `SettingsEditor2.focus`: restore focus to the region that was
+    /// focused before the pane lost focus.
+    pub fn focus(self: *SettingsEditor2) void {
+        switch (self.current_focus_context) {
+            .search => self.focusSearch(),
+            .setting_control => {
+                if (self.focusedSettingControl()) |control| {
+                    _ = control.focus();
+                    return;
+                }
+            },
+            .setting_tree => self.focusSettings(false),
+            .table_of_contents => self.focusTOC(),
+        }
+    }
+
+    pub fn focusSettings(self: *SettingsEditor2, focus_setting_input: bool) void {
+        if (self.rows.items.len != 0 and self.selected_row >= self.rows.items.len) self.selected_row = 0;
+        self.focusBody();
+        self.setFocus(.setting_tree);
+        if (focus_setting_input) {
+            if (self.focusedSettingControl()) |control| _ = control.focus();
+        }
+    }
+
+    pub fn focusTOC(self: *SettingsEditor2) void {
+        self.focusBody();
+        self.setFocus(.table_of_contents);
+    }
+
+    fn focusBody(self: *SettingsEditor2) void {
+        const body = self.body orelse return;
+        if (!body.isFocusableFlag()) {
+            body.setFocusable(true);
+            body.setTabIndex(-1) catch {};
+        }
+        _ = body.focus();
+        self.search_box.focused = false;
+        self.request_search_focus = false;
+    }
+
+    /// The control in the focused setting row. Upstream finds the control
+    /// inside the focused setting's DOM element; the terminal renderer keeps
+    /// the mounted controls in its control maps.
+    fn focusedSettingControl(self: *SettingsEditor2) ?*ui.Node {
+        if (self.selected_row >= self.rows.items.len) return null;
+        if (self.rows.items[self.selected_row].kind != .setting) return null;
+        if (self.enum_controls.get(self.selected_row)) |control| return control.currentElement();
+        if (self.checkboxes.get(self.selected_row)) |toggle| return toggle.node;
+        if (self.editing_row == self.selected_row) return self.edit_box.currentNode();
+        if (self.list_widget) |*widget| {
+            if (widget.activeInput()) |input| return input.currentNode();
+        }
+        return null;
+    }
+
+    fn focusedSettingSelect(self: *SettingsEditor2) ?*ui.Select {
+        if (self.current_focus_context != .setting_control) return null;
+        const control = self.enum_controls.get(self.selected_row) orelse return null;
+        const element = control.currentElement() orelse return null;
+        if (element.ownerDocument().focusedElement() != element) return null;
+        return control;
+    }
+
+    fn onSettingControlFocus(self: *SettingsEditor2, row: usize) void {
+        if (row < self.rows.items.len) self.selected_row = row;
+        self.setFocus(.setting_control);
+    }
+
+    fn listenSettingControlFocus(self: *SettingsEditor2, node: *ui.Node, row: usize) !void {
+        const binding = try self.render_arena.allocator().create(SettingFocusBinding);
+        binding.* = .{ .pane = self, .row = row };
+        try node.addEventListener(.{ .context = binding, .focus = SettingFocusBinding.onFocus });
+    }
+
+    pub fn focusSearch(self: *SettingsEditor2) void {
         self.request_search_focus = true;
         if (self.search_box.currentNode()) |node| {
             if (node.focus()) self.request_search_focus = false;
@@ -214,18 +288,7 @@ pub const SettingsEditor2 = struct {
             // The pane can receive a queued keystroke before its first mount.
             self.search_box.focused = true;
         }
-    }
-
-    fn blurSearch(self: *SettingsEditor2) void {
-        self.request_search_focus = false;
-        if (self.search_box.currentNode()) |input| {
-            const focused = input == input.ownerDocument().focusedElement();
-            input.blur();
-            if (focused) if (self.body) |body| {
-                _ = @import("../../../../base/browser/ui/viewBody.zig").ViewBody.focusElement(body);
-            };
-        }
-        self.search_box.focused = false;
+        self.setFocus(.search);
     }
 
     fn onKeyDown(context: ?*anyopaque, event: *ui.KeyEvent) void {
@@ -374,7 +437,7 @@ pub const SettingsEditor2 = struct {
     fn rebuild(self: *SettingsEditor2) !void {
         self.closeListWidget();
         self.status_message = null;
-        if (self.focus == .control) self.setFocus(.tree);
+        if (self.current_focus_context == .setting_control) self.setFocus(.setting_tree);
         _ = self.arena.reset(.free_all);
         self.rows.clearRetainingCapacity();
         self.toc.rows.clearRetainingCapacity();
@@ -612,7 +675,7 @@ pub const SettingsEditor2 = struct {
             self.defaults_text = model.toJsonText(self.allocator) catch null;
             self.defaults_scroll = 0;
             self.show_defaults = self.defaults_text != null;
-            self.setFocus(.tree);
+            self.setFocus(.setting_tree);
             self.status_message = null;
         } else {
             self.show_defaults = false;
@@ -741,11 +804,13 @@ pub const SettingsEditor2 = struct {
             if (self.search_container == null) {
                 _ = try self.body.?.appendChild(container);
                 self.search_container = container;
-                _ = try container.appendChild(try self.search_box.build(doc, search_width));
+                const search_node = try self.search_box.build(doc, search_width);
+                try search_node.addEventListener(.{ .context = self, .focus = onSearchFocus });
+                _ = try container.appendChild(search_node);
             } else {
                 try self.search_box.render(search_width);
             }
-            if (self.request_search_focus and self.focus == .search) {
+            if (self.request_search_focus and self.current_focus_context == .search) {
                 self.request_search_focus = !self.search_box.currentNode().?.focus();
             }
         } else if (self.search_container) |container| {
@@ -797,7 +862,7 @@ pub const SettingsEditor2 = struct {
             try addText(self.body.?, 1, start, self.width -| 1, message, .{ .color = fg });
             if (link) |pos| try addTextWithClass(self.body.?, pos.x, pos.y, @min(clear_filters.len, self.width -| pos.x), .{ .text = clear_filters }, .{
                 .color = self.themeColor("textLink.foreground", .{ 55, 148, 255 }),
-                .bold = self.focus == .tree,
+                .bold = self.current_focus_context == .setting_tree,
             }, .clear_search_filters);
             return;
         }
@@ -835,7 +900,7 @@ pub const SettingsEditor2 = struct {
             if (row.top >= self.scroll_top + self.listHeight()) break;
             const first = self.scroll_top -| row.top;
             const last = @min(row.height, self.scroll_top + self.listHeight() - row.top);
-            const selected = index == self.selected_row and (self.focus == .tree or self.focus == .control);
+            const selected = index == self.selected_row and (self.current_focus_context == .setting_tree or self.current_focus_context == .setting_control);
             const parent = try doc.createElement(.div);
             try parent.addClass(settingsCss.Class.settings_row_inner_container);
             try parent.setStyle(.{
@@ -885,7 +950,7 @@ pub const SettingsEditor2 = struct {
                     }
                 } else if (line == row.control_line and row.element.setting != null) {
                     if (self.editing_row == index) {
-                        try self.renderInput(parent, &self.edit_box, x, y, fieldWidth(row, width), fg, isNumber(row));
+                        try self.renderInput(parent, &self.edit_box, null, x, y, fieldWidth(row, width), fg, isNumber(row));
                     } else try self.renderControl(parent, index, row, y, x, width, fg, accent);
                 }
             }
@@ -901,7 +966,7 @@ pub const SettingsEditor2 = struct {
                 input.* = ui.InputBox.init(self.render_arena.allocator());
                 try self.rendered_inputs.append(self.allocator, input);
                 try input.setValue(value);
-                try self.renderInput(parent, input, x, y, fieldWidth(row, width), fg, isNumber(row));
+                try self.renderInput(parent, input, index, x, y, fieldWidth(row, width), fg, isNumber(row));
                 return;
             },
             else => {},
@@ -909,11 +974,13 @@ pub const SettingsEditor2 = struct {
         const text = switch (kind) {
             .boolean => {
                 const toggle = try settingsTree.SettingBoolRenderer.render(self.render_arena.allocator(), parent, row, x, y, accent, self.palette, .{ .context = self, .update = onSettingChange });
+                try self.listenSettingControlFocus(toggle.node, index);
                 try self.checkboxes.put(self.allocator, index, toggle);
                 return;
             },
             .enum_value => {
                 const select = try settingsTree.SettingEnumRenderer.render(self.render_arena.allocator(), self.io, parent, row, x, y, width, fg, self.palette, .{ .context = self, .update = onSettingChange });
+                if (select.currentElement()) |node| try self.listenSettingControlFocus(node, index);
                 self.rendered_selects.append(self.allocator, select) catch |err| {
                     select.deinit();
                     return err;
@@ -936,7 +1003,7 @@ pub const SettingsEditor2 = struct {
             if (self.list_widget) |*widget| {
                 if (widget.selected == item) {
                     if (widget.activeInput()) |input| {
-                        try self.renderInput(parent, input, x, y, width, fg, false);
+                        try self.renderInput(parent, input, null, x, y, width, fg, false);
                         return;
                     }
                     try addBox(parent, x, y, width, 1, selection);
@@ -964,7 +1031,7 @@ pub const SettingsEditor2 = struct {
             try button.setAttribute("id", items.setting.key);
             return;
         }
-        const can_remove = current and item < items.count() and width > 16 and self.focus != .search;
+        const can_remove = current and item < items.count() and width > 16 and self.current_focus_context != .search;
         const available = width -| (if (can_remove) @as(usize, 8) else 0);
         if (items.hasHeader()) {
             try renderColumns(parent, x, y, width, items.key(item), try items.itemValueText(self.render_arena.allocator(), item), fg, false);
@@ -1016,7 +1083,7 @@ pub const SettingsEditor2 = struct {
         return @min(width, if (isNumber(row)) @as(usize, 25) else 52);
     }
 
-    fn renderInput(self: *SettingsEditor2, parent: *ui.Node, input: *ui.InputBox, x: usize, y: usize, width: usize, fg: ui.Color, number: bool) !void {
+    fn renderInput(self: *SettingsEditor2, parent: *ui.Node, input: *ui.InputBox, setting_row: ?usize, x: usize, y: usize, width: usize, fg: ui.Color, number: bool) !void {
         const doc = parent.ownerDocument();
         const editing = input == &self.edit_box or self.list_widget != null and self.list_widget.?.activeInput() == input;
         const current = input.currentNode();
@@ -1035,7 +1102,11 @@ pub const SettingsEditor2 = struct {
             .height = .{ .cells = 1 },
         });
         _ = try parent.appendChild(container);
-        const node = current orelse try input.build(doc, width);
+        const node = current orelse built: {
+            const built_node = try input.build(doc, width);
+            if (setting_row) |row_index| try self.listenSettingControlFocus(built_node, row_index);
+            break :built built_node;
+        };
         _ = try container.appendChild(node);
         if (focus_on_mount) _ = node.focus();
         if (current != null or focus_on_mount) try input.render(width);
@@ -1065,6 +1136,10 @@ pub const SettingsEditor2 = struct {
             const handled = control.handleKey(mutable);
             if (handled or control.isOpen()) return true;
         }
+        if (self.focusedSettingSelect()) |control| {
+            const handled = control.handleKey(mutable);
+            if (handled or control.isOpen()) return true;
+        }
         if (self.list_widget) |*widget| {
             try self.applyListAction(try widget.handleKey(mutable));
             return true;
@@ -1072,7 +1147,6 @@ pub const SettingsEditor2 = struct {
         if (event.mods.ctrl) {
             const character = event.asKeyboardEvent().key;
             if (std.mem.eql(u8, character, "f")) {
-                self.setFocus(.search);
                 self.focusSearch();
                 return true;
             }
@@ -1081,11 +1155,11 @@ pub const SettingsEditor2 = struct {
                 return true;
             }
         }
-        switch (self.focus) {
+        switch (self.current_focus_context) {
             .search => return self.handleSearchKey(mutable),
-            .toc => return self.handleTocKey(mutable),
-            .control => return self.handleControlKey(mutable),
-            .tree => return self.handleTreeKey(mutable),
+            .table_of_contents => return self.handleTocKey(mutable),
+            .setting_control => return self.handleControlKey(mutable),
+            .setting_tree => return self.handleTreeKey(mutable),
         }
     }
 
@@ -1121,8 +1195,7 @@ pub const SettingsEditor2 = struct {
             },
             .down, .enter, .tab => {
                 try self.flushSearch();
-                self.setFocus(.tree);
-                self.blurSearch();
+                self.focusSettings(false);
                 return true;
             },
             .up => return false,
@@ -1154,7 +1227,7 @@ pub const SettingsEditor2 = struct {
                     var index = self.selected_toc;
                     while (index > 0 and self.toc.rows.items[index].depth >= row.depth) index -= 1;
                     try self.chooseCategory(index);
-                } else if (event.key == .enter) self.setFocus(.tree);
+                } else if (event.key == .enter) self.setFocus(.setting_tree);
                 return true;
             },
             .f9 => {
@@ -1165,12 +1238,11 @@ pub const SettingsEditor2 = struct {
                 return true;
             },
             .escape => {
-                self.setFocus(.search);
                 self.focusSearch();
                 return true;
             },
             .tab => {
-                self.setFocus(.tree);
+                self.setFocus(.setting_tree);
                 return true;
             },
             else => return false,
@@ -1218,7 +1290,7 @@ pub const SettingsEditor2 = struct {
                 return true;
             },
             .left => {
-                if (self.tocWidth() > 0) self.setFocus(.toc);
+                if (self.tocWidth() > 0) self.setFocus(.table_of_contents);
                 return true;
             },
             .char => |ch| {
@@ -1239,13 +1311,15 @@ pub const SettingsEditor2 = struct {
                 return true;
             },
             .escape => {
-                self.setFocus(.search);
                 self.focusSearch();
                 return true;
             },
             .tab => {
-                self.setFocus(if (self.tocWidth() > 0) .toc else .search);
-                if (self.focus == .search) self.focusSearch();
+                if (self.tocWidth() > 0) {
+                    self.setFocus(.table_of_contents);
+                } else {
+                    self.focusSearch();
+                }
                 return true;
             },
             else => return false,
@@ -1253,6 +1327,13 @@ pub const SettingsEditor2 = struct {
     }
 
     fn handleControlKey(self: *SettingsEditor2, event: *ui.KeyEvent) !bool {
+        if (event.key == .f9 and event.mods.shift) {
+            const row = self.currentRow() orelse return false;
+            if (row.kind != .setting) return false;
+            self.showRowContextMenu(row.element.setting.?, self.rowAnchor(row));
+            return true;
+        }
+        if (self.editing_row == null) return false;
         switch (event.key) {
             .escape => {
                 self.cancelEdit();
@@ -1264,7 +1345,7 @@ pub const SettingsEditor2 = struct {
             },
             .tab => {
                 try self.commitEdit();
-                self.setFocus(.tree);
+                self.setFocus(.setting_tree);
                 return true;
             },
             else => {},
@@ -1284,10 +1365,10 @@ pub const SettingsEditor2 = struct {
         }
     };
 
-    fn setFocus(self: *SettingsEditor2, focus: Focus) void {
-        const was_search = self.focus == .search;
-        self.focus = focus;
-        if (was_search != (focus == .search)) self.contextChanged();
+    fn setFocus(self: *SettingsEditor2, context: FocusContext) void {
+        const was_search = self.current_focus_context == .search;
+        self.current_focus_context = context;
+        if (was_search != (context == .search)) self.contextChanged();
     }
 
     fn setSuggestionVisible(self: *SettingsEditor2, visible: bool) void {
@@ -1301,12 +1382,12 @@ pub const SettingsEditor2 = struct {
     }
 
     pub fn searchFocused(self: *const SettingsEditor2) bool {
-        return !self.show_defaults and self.focus == .search;
+        return !self.show_defaults and self.current_focus_context == .search;
     }
 
     pub fn clearSearchResults(self: *SettingsEditor2) !void {
-        self.focusPane();
         try self.replaceSearch("", false);
+        self.focusSearch();
     }
 
     fn clearSearchFilters(self: *SettingsEditor2) !void {
@@ -1353,7 +1434,7 @@ pub const SettingsEditor2 = struct {
                 fn set(ptr: *anyopaque, value: []const u8, suggest: bool) !void {
                     const pane: *SettingsEditor2 = @ptrCast(@alignCast(ptr));
                     try pane.replaceSearch(value, suggest);
-                    pane.focusPane();
+                    pane.focusSearch();
                 }
             }.set,
         };
@@ -1450,13 +1531,13 @@ pub const SettingsEditor2 = struct {
                 const text = valueText(self.arena.allocator(), row.element.value) catch "";
                 try self.edit_box.setValue(text);
                 self.edit_box.focused = true;
-                self.setFocus(.control);
+                self.setFocus(.setting_control);
             },
             .array, .object, .boolean_object, .include, .exclude => {
                 const items = row.items orelse return self.openJsonForSetting();
                 self.closeListWidget();
                 self.list_widget = settingsWidgets.ListSettingWidget.init(self.allocator, items);
-                self.setFocus(.control);
+                self.setFocus(.setting_control);
                 self.revealListItem();
             },
             .complex_object => try self.beginJsonEdit(row),
@@ -1474,7 +1555,7 @@ pub const SettingsEditor2 = struct {
         self.editing_json = true;
         try self.edit_box.setValue(text);
         self.edit_box.focused = true;
-        self.setFocus(.control);
+        self.setFocus(.setting_control);
         self.status_message = "Editing the value as JSON. Enter commits; Escape cancels. Ctrl+J opens the file.";
     }
 
@@ -1482,7 +1563,7 @@ pub const SettingsEditor2 = struct {
         if (self.list_widget) |*widget| {
             widget.deinit();
             self.list_widget = null;
-            self.setFocus(.tree);
+            self.setFocus(.setting_tree);
         }
     }
 
@@ -1549,13 +1630,13 @@ pub const SettingsEditor2 = struct {
     fn cancelEdit(self: *SettingsEditor2) void {
         self.editing_row = null;
         self.editing_json = false;
-        self.setFocus(.tree);
+        self.setFocus(.setting_tree);
         self.edit_box.focused = false;
     }
 
     fn commitEdit(self: *SettingsEditor2) !void {
         const index = self.editing_row orelse {
-            self.setFocus(.tree);
+            self.setFocus(.setting_tree);
             return;
         };
         if (index >= self.rows.items.len) return;
@@ -1573,7 +1654,7 @@ pub const SettingsEditor2 = struct {
             self.editing_row = null;
             self.editing_json = false;
             self.edit_box.focused = false;
-            self.setFocus(.tree);
+            self.setFocus(.setting_tree);
             return;
         }
         var value: std.json.Value = undefined;
@@ -1599,7 +1680,7 @@ pub const SettingsEditor2 = struct {
         self.editing_row = null;
         self.editing_json = false;
         self.edit_box.focused = false;
-        self.setFocus(.tree);
+        self.setFocus(.setting_tree);
     }
 
     fn onConfigurationChanged(change: configuration.Change, self: *SettingsEditor2) !void {
@@ -1616,7 +1697,7 @@ pub const SettingsEditor2 = struct {
         for (self.rows.items, 0..) |row, index| {
             if (row.kind == .setting and std.mem.eql(u8, row.element.id, key)) {
                 self.selected_row = index;
-                self.setFocus(.tree);
+                self.setFocus(.setting_tree);
                 break;
             }
         }
@@ -1711,7 +1792,7 @@ pub const SettingsEditor2 = struct {
             for (self.rows.items, 0..) |row, i| {
                 if (row.kind == .setting and std.mem.eql(u8, row.element.id, id)) {
                     self.selected_row = i;
-                    self.setFocus(.tree);
+                    self.setFocus(.setting_tree);
                     self.clampScroll();
                     return;
                 }
@@ -1886,7 +1967,7 @@ pub const SettingsEditor2 = struct {
                 if (event.button == .left) try self.showFilterMenu(filter);
             } else if (self.searchActionRect(.clear).contains(event.x)) {
                 if (event.button == .left and self.search_box.getValue().len > 0) try self.clearSearchResults();
-            } else self.focusPane();
+            } else self.focusSearch();
             return true;
         }
         if (event.y == 1) {
@@ -1917,20 +1998,23 @@ pub const SettingsEditor2 = struct {
                 try self.toc.refresh(self.tree.root.?);
             }
             try self.chooseCategory(index);
-            self.setFocus(.toc);
+            self.setFocus(.table_of_contents);
             return true;
         }
         const hit = self.rowAt(event.y) orelse return false;
         const row = self.rows.items[hit.index];
-        const was_selected = self.selected_row == hit.index and self.focus != .search;
+        const was_selected = self.selected_row == hit.index and self.current_focus_context != .search;
         self.selected_row = hit.index;
-        self.setFocus(.tree);
+        self.setFocus(.setting_tree);
         if (event.button == .right and row.kind == .setting) {
             self.showRowContextMenu(row.element.setting.?, anchor);
         } else if (self.settingLinkAt(row, hit.line, event.x)) |key| {
             try self.revealSetting(key);
         } else if (self.isControlHit(row, hit.line, event.x)) {
-            if (row.element.setting.?.value_type == .enum_value) return true;
+            if (row.element.setting.?.value_type == .enum_value) {
+                self.setFocus(.setting_control);
+                return true;
+            }
             if (row.items) |items| if (hit.line == row.control_line + items.count()) return true;
             try self.beginEdit();
             if (self.list_widget) |*widget| {
@@ -1970,6 +2054,21 @@ pub const SettingsEditor2 = struct {
         try service.showContextMenu(menu, anchor);
     }
 };
+
+const SettingFocusBinding = struct {
+    pane: *SettingsEditor2,
+    row: usize,
+
+    fn onFocus(context: ?*anyopaque, _: *ui.event.FocusEvent) void {
+        const self: *@This() = @ptrCast(@alignCast(context orelse return));
+        self.pane.onSettingControlFocus(self.row);
+    }
+};
+
+fn onSearchFocus(context: ?*anyopaque, _: *ui.event.FocusEvent) void {
+    const self: *SettingsEditor2 = @ptrCast(@alignCast(context orelse return));
+    self.setFocus(.search);
+}
 
 fn addText(parent: *ui.Node, x: usize, y: usize, width: usize, text: []const u8, style: ui.Style) !void {
     try addTextWithClass(parent, x, y, width, .{ .text = text }, style, null);
@@ -2106,7 +2205,7 @@ fn createTab(context: *anyopaque, input: *EditorInput, placement: @import("../..
     control.focus = struct {
         fn focus(ctx: *anyopaque) void {
             const editor: *SettingsEditor2 = @ptrCast(@alignCast(ctx));
-            editor.focusPane();
+            editor.focus();
         }
     }.focus;
     control.set_input_options = setInputOptions;

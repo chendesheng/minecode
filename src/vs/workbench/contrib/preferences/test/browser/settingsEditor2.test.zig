@@ -411,7 +411,7 @@ pub fn Tests(comptime Host: type, comptime createView: anytype) type {
             try std.testing.expect(pane.catalog.getSetting("diffEditor.experimental.verifyDiffSampleRate") == null);
             try std.testing.expectEqual(.complex, pane.catalog.getSetting("diffEditor.hideOriginalLineNumbers").?.value_type);
 
-            pane.focusPane();
+            pane.focusSearch();
             const breakpoint_key = "diffEditor.renderSideBySideInlineBreakpoint";
             try std.testing.expectEqual(@as(i64, 80), wb.configuration.?.getValue(breakpoint_key, .{}).?.integer);
             widget.layout(80, 10);
@@ -1167,7 +1167,7 @@ pub fn Tests(comptime Host: type, comptime createView: anytype) type {
             try std.testing.expect(!pane.suggestion_visible);
             try std.testing.expectEqualStrings("", pane.search_box.getValue());
             try std.testing.expectEqualStrings("", pane.query.items);
-            try std.testing.expectEqual(.search, pane.focus);
+            try std.testing.expectEqual(.search, pane.currentFocusContext());
             try std.testing.expect(pane.search_box.focused);
 
             pane.setOptions("scrollback @modified", .user);
@@ -1221,7 +1221,7 @@ pub fn Tests(comptime Host: type, comptime createView: anytype) type {
                 }
             }
             try std.testing.expect(found);
-            try std.testing.expectEqual(.search, pane.focus);
+            try std.testing.expectEqual(.search, pane.currentFocusContext());
             try std.testing.expect(try dispatchSettingsPointer(pane, &click));
             try std.testing.expect(workbench.context_menu_service.current.?.items.items[0].checked);
             try chooseContextMenuItem(workbench, "Modified");
@@ -1293,6 +1293,33 @@ pub fn Tests(comptime Host: type, comptime createView: anytype) type {
             try chooseContextMenuItem(workbench, "Edit in settings.json");
             try std.testing.expectEqual(@as(usize, 2), workbench.tabCount());
             try std.testing.expectEqualStrings(settings_path, workbench.activeTab().?.editor.path);
+        }
+
+        test "Workbench: Settings select closes when its box is clicked while open" {
+            const allocator = std.testing.allocator;
+            const window = try TestWindow.init(allocator, std.testing.io, &.{}, 120, 36);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.setUserSettingsPaths(&.{});
+            try wb.commands.execute("workbench.action.openSettings");
+            const pane = settings_editor.fromTab(wb.activeTab().?).?;
+            pane.setOptions("@id:editor.renderWhitespace", .user);
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(wb, &out.writer);
+            const select = pane.enum_controls.get(0) orelse return error.MissingSelect;
+            const rect = select.currentElement().?.boundingRect();
+            const x = rect.x.snap() + 2;
+            const y = rect.y.snap();
+            try TestWindow.dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = x, .y = y });
+            try std.testing.expect(select.isOpen());
+            try std.testing.expectEqual(.setting_control, pane.currentFocusContext());
+            try renderFrame(wb, &out.writer);
+            pane.focus();
+            try std.testing.expect(select.isOpen());
+            try TestWindow.dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = x, .y = y });
+            try std.testing.expect(!select.isOpen());
+            try std.testing.expectEqual(.setting_control, pane.currentFocusContext());
         }
     };
 }
