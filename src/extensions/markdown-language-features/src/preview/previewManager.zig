@@ -5,6 +5,8 @@
 // monitor; this manager owns reveal/reuse, refresh, source navigation and
 // active-document/configuration events. Browser webview serialization and
 // locked preview settings are not implemented by this terminal adapter.
+// Control swaps in a retained tab restore editor focus only when the editor
+// part already owned focus, matching upstream resolution not moving focus.
 const std = @import("std");
 const reopen = @import("../commands/reopenAsPreview.zig");
 const keys = @import("../../../../vs/base/common/keyCodes.zig");
@@ -224,12 +226,16 @@ pub const MarkdownPreviewManager = struct {
         const active_preview = tab.markdown_preview != null;
         if (active_preview == preview) return;
         if (preview and !tab.isMarkdown()) return;
+        // Upstream resolves the custom editor without focusing it; focus only
+        // stays in the editor when the editor part already owned focus before
+        // the control changed (for example toggling preview from the editor).
+        const restore_focus = pane == self.part.activeView() and pane.activeTab() == tab and self.layout.hasFocus(.editor);
         tab.setImageRuntime(self.copy_host.images);
         tab.setAsyncIo(self.copy_host.async_io);
         try terminal_markdown_preview.toggleMarkdownEditor(self, tab, self.getConfiguration(tab.editor.document.path), self.theme_palette.*);
         pane.layout();
         try pane.onDidChangePaneControl(tab);
-        if (pane == self.part.activeView() and pane.activeTab() == tab) self.layout.focusPart(.editor);
+        if (restore_focus) self.layout.focusPart(.editor);
         self.syncFindContextKeys();
     }
 

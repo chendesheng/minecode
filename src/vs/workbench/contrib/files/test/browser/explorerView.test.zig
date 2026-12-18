@@ -691,6 +691,66 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try std.testing.expectEqual(.sidebar, wb.focus);
         }
 
+        test "Workbench: Explorer keyboard navigation keeps focus when opening a markdown preview" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path_a = try seedFile(allocator, io, &tmp, "a.md", "# A");
+            defer allocator.free(path_a);
+            const path_b = try seedFile(allocator, io, &tmp, "b.md", "# B");
+            defer allocator.free(path_b);
+            const settings_path = try seedFile(
+                allocator,
+                io,
+                &tmp,
+                "settings.json",
+                "{\"workbench.editorAssociations\":{\"*.md\":\"vscode.markdown.preview.editor\"}}",
+            );
+            defer allocator.free(settings_path);
+            const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+            defer allocator.free(root);
+            const window = try TestWindow.init(allocator, io, &.{}, 70, 14);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.setUserSettingsPaths(&.{settings_path});
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            const sidebar = wb.explorer.view orelse return error.ExpectedExplorerSidebar;
+            try sidebar.revealPath(path_a);
+            pumpSidebarForTests(wb);
+            wb.focusSidebar();
+
+            var down = ui.KeyEvent{ .key = .down };
+            try std.testing.expect(dispatchWindowKey(wb, &down));
+            pumpOpenForTests(wb);
+            try std.testing.expectEqual(@as(usize, 1), wb.tabCount());
+            const preview_tab = wb.activeTab().?;
+            try std.testing.expectEqualStrings("b.md", preview_tab.input.getName());
+            try std.testing.expect(preview_tab.markdown_preview != null);
+            try std.testing.expectEqual(.sidebar, wb.focus);
+            try std.testing.expect(sidebar.tree.focused());
+            try std.testing.expect(wb.sidebar_part.pane.activeContainer().?.contains(wb.ui_window.document().focusedElement()));
+
+            var enter = ui.KeyEvent{ .key = .enter };
+            try std.testing.expect(dispatchWindowKey(wb, &enter));
+            pumpOpenForTests(wb);
+            try std.testing.expect(wb.activePane().?.group.model.isPinned(.{ .editor = preview_tab.input }));
+            try std.testing.expectEqual(.editor, wb.focus);
+            try std.testing.expectEqual(preview_tab.pointerElement().?, wb.ui_window.document().focusedElement());
+
+            // Toggling preview from a focused editor keeps focus in the editor.
+            var toggle = ui.KeyEvent{ .key = .{ .char = 'v' }, .mods = .{ .ctrl = true, .shift = true } };
+            try std.testing.expect(dispatchWindowKey(wb, &toggle));
+            try std.testing.expect(preview_tab.markdown_preview == null);
+            try std.testing.expectEqual(.editor, wb.focus);
+            try std.testing.expect(preview_tab.element.?.contains(wb.ui_window.document().focusedElement()));
+            try std.testing.expect(dispatchWindowKey(wb, &toggle));
+            try std.testing.expect(preview_tab.markdown_preview != null);
+            try std.testing.expectEqual(.editor, wb.focus);
+            try std.testing.expectEqual(preview_tab.pointerElement().?, wb.ui_window.document().focusedElement());
+        }
+
         test "Workbench: Ctrl-click toggles Explorer selection without opening a resource" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
