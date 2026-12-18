@@ -254,10 +254,10 @@ fn paintBoxContent(
                 keep_background = paint.background == null;
             }
             if (!current.bits.has_text_layout) {
-                drawSelectableText(doc, current, grid, .{ .text = text_box.text, .x = current.rect.x, .y = current.rect.y }, own, keep_background, clip);
+                drawSelectableText(doc, current, grid, .{ .text = text_box.text, .x = current.rect.x, .y = current.rect.y }, own, keep_background, clip, true);
             } else {
                 for (text_box.text_fragments) |fragment| {
-                    drawSelectableText(doc, current, grid, fragment, own, keep_background, clip);
+                    drawSelectableText(doc, current, grid, fragment, own, keep_background, clip, true);
                 }
             }
         },
@@ -351,7 +351,7 @@ fn paintBoxContent(
             if (visible and current.bits.has_decoration_fragments and !child_clip.isEmpty()) {
                 var decoration = own;
                 if (style.border_color) |color| decoration.fg = cell.packColor(color);
-                for (borders.tree.decorationFragmentsFor(current)) |fragment| drawSelectableText(doc, current, grid, fragment, decoration, true, child_clip);
+                for (borders.tree.decorationFragmentsFor(current)) |fragment| drawSelectableText(doc, current, grid, fragment, decoration, true, child_clip, !tableRuleOwner(current.owner));
             }
 
             if (visible and current.bits.has_list_marker and !child_clip.isEmpty()) if (borders.tree.list_markers.get(current)) |marker| {
@@ -360,7 +360,7 @@ fn paintBoxContent(
                     .x = elem.content_rect.x.sub(marker.width),
                     .y = elem.content_rect.y.add(marker.line_offset),
                     .width = marker.width,
-                }, own, true, child_clip);
+                }, own, true, child_clip, true);
             };
 
             // A replaced box paints its image content instead of children.
@@ -828,9 +828,18 @@ fn layoutRectForOwner(current: *const LayoutBox, node: *const dom.Node) Rect {
 
 // Selection replaces only text paint in the marked row; later overlays and
 // neighboring controls keep their normal paint order.
-fn drawSelectableText(doc: *const dom.Document, current: *const LayoutBox, grid: *CellGrid, fragment: box.TextFragment, paint: PaintStyle, keep_background: bool, clip: Rect) void {
+/// Table rules and horizontal rules are generated box decorations, never
+/// selectable DOM text; other generated decorations (quotes, disclosure
+/// markers) remain part of their row.
+fn tableRuleOwner(owner: ?*dom.Node) bool {
+    const node = owner orelse return false;
+    if (node.isTag(.table) or node.isTag(.hr)) return true;
+    return node.isTag(.tr) and node.tableRow() != null;
+}
+
+fn drawSelectableText(doc: *const dom.Document, current: *const LayoutBox, grid: *CellGrid, fragment: box.TextFragment, paint: PaintStyle, keep_background: bool, clip: Rect, allow_selection: bool) void {
     drawLayoutText(doc, grid, fragment.text, fragment.x, fragment.y, paint, keep_background, clip);
-    if (doc.selected_text_rows == 0) return;
+    if (!allow_selection or doc.selected_text_rows == 0) return;
     var owner = current.owner;
     const selectable = if (owner) |node| node.computedUserSelect() != .none else false;
     while (owner) |node| : (owner = node.parent) {

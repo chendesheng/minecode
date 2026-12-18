@@ -893,8 +893,8 @@ test "markdown hover: generated table columns are selectable without becoming DO
     try t.expectEqual(@as(u32, '3'), grid.cluster[grid.index(13, 3)]);
     try t.expectEqual(@as(u32, '│'), grid.cluster[grid.index(16, 3)]);
     const selected = try ui.text_selection.copy(root, .{
-        .anchor = .{ .row = 3, .column = 2 },
-        .head = .{ .row = 3, .column = 7 },
+        .anchor = .{ .row = 1, .column = 2 },
+        .head = .{ .row = 1, .column = 7 },
     }, t.allocator);
     defer t.allocator.free(selected);
     try t.expectEqualStrings("alpha", selected);

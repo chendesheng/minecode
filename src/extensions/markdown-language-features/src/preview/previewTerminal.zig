@@ -2165,3 +2165,97 @@ test "markdownPreview: double and triple click select word and paragraph units" 
     try std.testing.expect(action == .show_source);
     try std.testing.expect(!preview.selection.selection.nonempty());
 }
+
+test "markdownPreview: selecting a table neither highlights nor copies its border" {
+    const t = std.testing;
+    const editor = try Editor.createFromText(
+        t.allocator,
+        t.io,
+        "| Path | Role |\n| --- | --- |\n| alpha | one |\n| beta | two |",
+        "/tmp/docs/table-selection.md",
+        32,
+        12,
+    );
+    defer {
+        editor.deinit();
+        t.allocator.destroy(editor);
+    }
+    const preview = try MarkdownPreview.init(t.allocator, editor, null);
+    defer preview.deinit();
+    try preview.resize(32, 12);
+    try preview.open(null);
+    const document = &preview.document.?;
+
+    const grid_row = try document.rowText(t.allocator, 0);
+    defer t.allocator.free(grid_row);
+    try t.expect(document.rows[0].table_row.?.kind == .top);
+    try t.expect(std.mem.indexOfAny(u8, grid_row, "┌┬┐├┼┤└┴┘─│") == null);
+
+    preview.selection.selection.begin(.{ .row = 0, .column = 0 }, false);
+    preview.selection.selection.update(.{ .row = document.rows.len - 1, .column = std.math.maxInt(usize) });
+    const copied = try preview.selection.copyText(document.rowSource(), t.allocator);
+    defer t.allocator.free(copied);
+    try t.expect(std.mem.indexOfAny(u8, copied, "┌┬┐├┼┤└┴┘─│") == null);
+    try t.expect(std.mem.indexOf(u8, copied, "Path") != null);
+    try t.expect(std.mem.indexOf(u8, copied, "Role") != null);
+    try t.expect(std.mem.indexOf(u8, copied, "alpha") != null);
+    try t.expect(std.mem.indexOf(u8, copied, "two") != null);
+    try t.expectEqual(@as(usize, 2), std.mem.count(u8, copied, "\n"));
+}
+
+test "markdownPreview: table border stays unhighlighted while cells select" {
+    const t = std.testing;
+    var ui_window = try ui.Window.init(t.allocator, .{ .cols = 32, .rows = 12 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
+    const editor = try Editor.createFromText(
+        t.allocator,
+        t.io,
+        "| Path | Role |\n| --- | --- |\n| alpha | one |\n| beta | two |",
+        "/tmp/docs/table-paint.md",
+        32,
+        12,
+    );
+    defer {
+        editor.deinit();
+        t.allocator.destroy(editor);
+    }
+    const preview = try MarkdownPreview.init(t.allocator, editor, null);
+    defer preview.deinit();
+    try preview.body.mount(parent);
+    try preview.resize(32, 12);
+    try preview.open(null);
+    try preview.paint(0, 0, 32, 12);
+    try ui_window.paintFrame();
+
+    const document = &preview.document.?;
+    preview.selection.selection.begin(.{ .row = 0, .column = 0 }, false);
+    preview.selection.selection.update(.{ .row = document.rows.len - 1, .column = std.math.maxInt(usize) });
+    preview.dirty = true;
+    try preview.paint(0, 0, 32, 12);
+    try ui_window.paintFrame();
+
+    const selected = ui.cell.packColor(.{ .r = 38, .g = 79, .b = 120 });
+    const grid = ui_window.grid();
+    var saw_border = false;
+    var saw_selected_text = false;
+    for (0..grid.rows) |y| {
+        for (0..grid.cols) |x| {
+            const cell = grid.cluster[grid.index(x, y)];
+            switch (cell) {
+                '┌', '┬', '┐', '├', '┼', '┤', '└', '┴', '┘', '─', '│' => {
+                    saw_border = true;
+                    try t.expect(grid.bg[grid.index(x, y)] != selected);
+                },
+                'a'...'z' => {
+                    saw_selected_text = true;
+                    try t.expectEqual(selected, grid.bg[grid.index(x, y)]);
+                },
+                else => {},
+            }
+        }
+    }
+    try t.expect(saw_border);
+    try t.expect(saw_selected_text);
+}

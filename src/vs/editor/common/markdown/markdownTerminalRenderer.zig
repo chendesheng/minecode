@@ -488,6 +488,10 @@ pub const Mounted = struct {
     }
 
     pub fn markSelectable(self: Mounted, spans: []const Span, info: ui.text_selection.RowInfo) !void {
+        if (self.body.tableRow()) |fragment| switch (fragment.kind) {
+            .top, .middle, .bottom => return,
+            else => {},
+        };
         try self.outer.setSelectableTextRow(info);
         if (!self.body.isTag(.tr)) {
             for (spans) |span| {
@@ -1674,9 +1678,7 @@ fn measureTable(allocator: Allocator, scratch_allocator: Allocator, out: *std.Ar
         for (line.parts.items) |part| {
             const original = if (part.source) |source| sources.get(source) else null;
             const text = try allocator.dupe(u8, part.text);
-            var span = if (original) |source| source.* else Span{ .text = text, .style = .{
-                .color = if (part.kind == .rule) rule_color else text_color,
-            } };
+            var span = if (original) |source| source.* else Span{ .text = text, .style = .{ .color = text_color } };
             span.text = text;
             span.column = part.column;
             if (line.fragment.kind == .header and part.column != null) span.style.bold = true;
@@ -3333,10 +3335,21 @@ test "markdown: GFM table wraps cells like a browser" {
     );
     defer content.deinit();
 
-    try testing.expect(findLine(&content, "┌") != null);
-    try testing.expect(findLine(&content, "┬") != null);
-    try testing.expect(findLine(&content, "├") != null);
-    try testing.expect(findLine(&content, "└") != null);
+    var saw_top = false;
+    var saw_middle = false;
+    var saw_bottom = false;
+    for (content.lines) |line| {
+        if (line.table_row) |fragment| switch (fragment.kind) {
+            .top => saw_top = true,
+            .middle => saw_middle = true,
+            .bottom => saw_bottom = true,
+            else => {},
+        };
+        const text = try lineText(testing.allocator, line);
+        defer testing.allocator.free(text);
+        try testing.expect(std.mem.indexOfAny(u8, text, "┌┬┐├┼┤└┴┘─│") == null);
+    }
+    try testing.expect(saw_top and saw_middle and saw_bottom);
 
     // The header wraps after the hyphen instead of splitting "header" and
     // stays on one physical row per wrapped line (no wrapping by the widget).
@@ -3361,13 +3374,13 @@ test "markdown: GFM table wraps cells like a browser" {
     const alpha = findLine(&content, "alpha").?;
     try testing.expect(alpha.no_wrap);
     // The numeric column is right aligned on every wrapped line: the single
-    // digit is the last content span of its cell.
-    const numeric = findTextLine(testing.allocator, &content, "1 │").?;
+    // digit ends the row because the border is painted outside the text.
+    const numeric = findLine(&content, "alpha").?;
     var saw_digit = false;
     for (numeric.spans, 0..) |span, span_index| {
         if (!std.mem.eql(u8, span.text, "1")) continue;
         saw_digit = true;
-        try testing.expectEqual(numeric.spans.len - 1, span_index + 2);
+        try testing.expectEqual(numeric.spans.len - 1, span_index);
     }
     try testing.expect(saw_digit);
     for (content.lines) |line| {

@@ -1403,7 +1403,8 @@ rows. Following WebKit's `AutoTableLayout` and `RenderTable`, the solver
 measures cells across sections, assigns column widths and then lays out each
 row to the height of its tallest cell. Terminals use a one-cell inset,
 shared box-drawing strokes and top-aligned cells. The strokes are generated
-paint fragments, so DOM text excludes the grid. Spanning cells and fixed
+paint fragments outside DOM text and projected row text, so selection and
+copy never include or highlight the table border. Spanning cells and fixed
 table layout are outside this subset. A virtual pane measures a temporary
 table, releases it and retains the cell fragments and column widths. Its
 visible `tr` elements can begin in the middle of a wrapped body row.

@@ -172,9 +172,11 @@ pub fn horizontalRule(a: Allocator, width: usize) ![]const u8 {
 }
 
 /// Read the measured grid as logical rows for scrolling and copying.
-/// The returned slices borrow the box tree and the caller's scratch arena.
+/// Table borders are paint-only decoration fragments, so they are not part of
+/// the projected row text. The returned slices borrow the box tree and the
+/// caller's scratch arena.
 pub const Part = struct {
-    kind: enum { rule, space, text, ellipsis },
+    kind: enum { space, text, ellipsis },
     x: usize,
     width: usize,
     text: []const u8,
@@ -209,15 +211,6 @@ pub fn project(a: Allocator, tree: *const box.BoxTree, table_node: *dom.Node) ![
     const lines = try a.alloc(Line, height);
     for (lines, 0..) |*line, i| {
         line.* = .{ .fragment = .{ .widths = widths, .kind = if (i == 0) .top else if (i + 1 == height) .bottom else .middle } };
-    }
-    for (tree.decorationFragmentsFor(root)) |frag| {
-        const i = frag.y.snap() -| y;
-        if (i < lines.len) try lines[i].parts.append(a, .{
-            .kind = .rule,
-            .x = frag.x.snap() -| x,
-            .width = frag.width.snap(),
-            .text = frag.text,
-        });
     }
     for (rows.items, 0..) |row, index| {
         const start = row.node.rect.y.snap() -| y;

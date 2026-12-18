@@ -320,6 +320,11 @@ fn appendLineRows(
     }
     if (line.no_wrap) {
         const row_index = rows.items.len;
+        var copy_info: ui.text_selection.RowInfo = .{};
+        if (line.table_row) |fragment| copy_info.decorative = switch (fragment.kind) {
+            .top, .middle, .bottom => true,
+            else => false,
+        };
         try rows.append(.{
             .spans = line.spans,
             .continuation = line.continuation,
@@ -333,6 +338,7 @@ fn appendLineRows(
             .details = line.details,
             .text_align = line.text_align,
             .background = line.background,
+            .copy_info = copy_info,
         });
         try collectLinks(allocator, links, row_index, inset, line.spans);
         return;
@@ -616,6 +622,51 @@ test "previewDocument: a table is laid out once" {
     try std.testing.expectEqual(@as(usize, 1), headers);
 }
 
+test "previewDocument: table borders stay out of row text and copy" {
+    const t = std.testing;
+    var content = try markdown.parseDocument(t.allocator, t.io,
+        \\| Tool | Score |
+        \\| --- | ---: |
+        \\| alpha | 31 |
+    , .{});
+    defer content.deinit();
+    var document = try build(t.allocator, &content, 30, .{});
+    defer document.deinit();
+
+    var saw_decorative = false;
+    var saw_header = false;
+    for (document.rows, 0..) |row, row_index| {
+        const text = try document.rowText(t.allocator, row_index);
+        defer t.allocator.free(text);
+        try t.expect(std.mem.indexOfAny(u8, text, "┌┬┐├┼┤└┴┘─│") == null);
+        if (row.table_row) |fragment| {
+            switch (fragment.kind) {
+                .top, .middle, .bottom => {
+                    saw_decorative = true;
+                    try t.expect(row.copy_info.decorative);
+                },
+                .header => {
+                    saw_header = true;
+                    try t.expect(!row.copy_info.decorative);
+                },
+                .body => try t.expect(!row.copy_info.decorative),
+            }
+        }
+    }
+    try t.expect(saw_decorative);
+    try t.expect(saw_header);
+
+    var projection: ui.text_selection.Projection = .{};
+    projection.selection.begin(.{ .row = 0, .column = 0 }, false);
+    projection.selection.update(.{ .row = document.rows.len - 1, .column = std.math.maxInt(usize) });
+    const copied = try projection.copyText(document.rowSource(), t.allocator);
+    defer t.allocator.free(copied);
+    try t.expect(std.mem.indexOfAny(u8, copied, "┌┬┐├┼┤└┴┘─│") == null);
+    try t.expect(std.mem.indexOf(u8, copied, "Tool") != null);
+    try t.expect(std.mem.indexOf(u8, copied, "alpha") != null);
+    try t.expectEqual(@as(usize, 1), std.mem.count(u8, copied, "\n"));
+}
+
 test "previewDocument: tables fill the preview width" {
     var content = try markdown.parseDocument(std.testing.allocator, std.testing.io,
         \\| Editor | Notes |
@@ -630,19 +681,24 @@ test "previewDocument: tables fill the preview width" {
         var document = try build(std.testing.allocator, &content, width, .{});
         defer document.deinit();
 
-        var saw_top = false;
         var saw_marker = false;
+        var table_width: ?usize = null;
         for (0..document.rows.len) |row_index| {
             const text = try document.rowText(std.testing.allocator, row_index);
             defer std.testing.allocator.free(text);
             try std.testing.expect(std.mem.indexOf(u8, text, "…") == null or saw_marker);
             if (std.mem.indexOf(u8, text, "…") != null) saw_marker = true;
-            if (std.mem.indexOf(u8, text, "┌") == null) continue;
-            saw_top = true;
-            // The box grid fills the preview's content width exactly.
-            try std.testing.expectEqual(width, ui.text.width(text));
+            try std.testing.expect(std.mem.indexOfAny(u8, text, "┌┬┐├┼┤└┴┘─│") == null);
+            if (document.rows[row_index].table_row) |fragment| {
+                var total: usize = 1;
+                for (fragment.widths) |column_width| total += column_width + 3;
+                if (table_width) |expected| {
+                    try std.testing.expectEqual(expected, total);
+                } else table_width = total;
+            }
         }
-        try std.testing.expect(saw_top);
+        // The table grid fills the preview's content width exactly.
+        try std.testing.expectEqual(width, table_width.?);
     }
 }
 
@@ -658,16 +714,16 @@ test "previewDocument: a quoted table re-lays inside its prefix" {
 
     var document = try build(std.testing.allocator, &content, 48, .{});
     defer document.deinit();
-    var saw_top = false;
-    for (0..document.rows.len) |row_index| {
-        const text = try document.rowText(std.testing.allocator, row_index);
-        defer std.testing.allocator.free(text);
-        if (std.mem.indexOf(u8, text, "┌") == null) continue;
-        saw_top = true;
-        // The two-cell quote prefix plus the box grid fill the width.
-        try std.testing.expectEqual(@as(usize, 48), ui.text.width(text));
+    var table_width: ?usize = null;
+    for (document.rows) |row| {
+        if (row.table_row) |fragment| {
+            var total: usize = 1;
+            for (fragment.widths) |column_width| total += column_width + 3;
+            table_width = total;
+        }
     }
-    try std.testing.expect(saw_top);
+    // The two-cell quote prefix plus the box grid fill the width.
+    try std.testing.expectEqual(@as(usize, 48), table_width.? + 2);
 }
 
 test "previewDocument: links survive wrapping and heading anchors are indexed" {
@@ -1016,7 +1072,8 @@ test "previewDocument: mounting a visible table row keeps list and cell ancestor
     try t.expectEqual(link.start, anchor.boundingRect().x.snap());
     const projected = try document.rowText(t.allocator, link.row);
     defer t.allocator.free(projected);
-    try expectProjectedCells(&window, projected);
+    try t.expect(std.mem.indexOf(u8, projected, "alpha") != null);
+    try t.expect(std.mem.indexOfAny(u8, projected, "┌┬┐├┼┤└┴┘─│") == null);
 }
 
 test "markdownPreviewDocument: nested disclosures remember their state and summary links take precedence" {

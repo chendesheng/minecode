@@ -5,6 +5,7 @@ const ts = ui.text_selection;
 const Row = struct {
     text: []const u8,
     join: ts.Join = .newline,
+    decorative: bool = false,
 };
 
 const Source = struct {
@@ -14,7 +15,7 @@ const Source = struct {
         const self: *const Source = @ptrCast(@alignCast(context));
         return .{
             .text = try allocator.dupe(u8, self.rows[index].text),
-            .info = .{ .join = self.rows[index].join },
+            .info = .{ .join = self.rows[index].join, .decorative = self.rows[index].decorative },
         };
     }
 
@@ -258,4 +259,58 @@ test "selection: class-based user-select cascade, dynamic opt-out and copy flash
     try surface.paintFrame();
     try std.testing.expect(!root.hasTextSelection());
     try std.testing.expectEqual(@as(usize, 0), doc.selected_text_rows);
+}
+
+test "selection: decorative table rows are skipped without blank copied lines" {
+    const a = std.testing.allocator;
+    const rows = [_]Row{
+        .{ .text = "", .decorative = true },
+        .{ .text = " A  B " },
+        .{ .text = "", .decorative = true },
+        .{ .text = " 1  2 " },
+        .{ .text = "", .decorative = true },
+    };
+    var source = Source{ .rows = &rows };
+    var projection = ts.Projection{};
+    projection.selection.begin(.{ .row = 0, .column = 0 }, false);
+    projection.selection.update(.{ .row = 4, .column = 9 });
+    const projected = try projection.copyText(source.source(), a);
+    defer a.free(projected);
+    try std.testing.expectEqualStrings(" A  B \n 1  2 ", projected);
+}
+
+test "selection: table border paint fragments stay outside selection" {
+    const a = std.testing.allocator;
+    var surface = try ui.Window.init(a, .{ .cols = 12, .rows = 2 });
+    defer surface.deinit();
+    const doc = surface.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{ .user_select = .text });
+    root.setFocusable(true);
+    doc.setRoot(root);
+    const table = try root.appendChild(try doc.createElement(.table));
+    try table.setStyle(.{ .display = .contents });
+    const row = try table.appendChild(try doc.createElement(.tr));
+    try row.setStyle(.{ .height = .{ .cells = 1 }, .white_space = .pre });
+    try row.setTableRow(.{ .kind = .body, .widths = &.{ 2, 2 } });
+    const first = try row.appendChild(try doc.createElement(.td));
+    _ = try first.appendText("A");
+    const second = try row.appendChild(try doc.createElement(.td));
+    _ = try second.appendText("B");
+    try ts.markRow(row);
+    try surface.paintFrame();
+
+    var selection = ts.Selection{};
+    selection.begin(.{ .row = 0, .column = 0 }, false);
+    selection.update(.{ .row = 0, .column = 11 });
+    ts.apply(root, selection);
+    try surface.paintFrame();
+    const selected = ui.cell.packColor(.{ .r = 38, .g = 79, .b = 120 });
+    const grid = surface.grid();
+    for ([_]usize{ 0, 5, 10 }) |column| {
+        try std.testing.expectEqual(@as(u32, '│'), grid.cluster[grid.index(column, 0)]);
+        try std.testing.expect(grid.bg[grid.index(column, 0)] != selected);
+    }
+    try std.testing.expectEqual(selected, grid.bg[grid.index(2, 0)]);
+    try std.testing.expectEqual(selected, grid.bg[grid.index(7, 0)]);
 }

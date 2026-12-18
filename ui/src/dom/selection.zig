@@ -71,6 +71,8 @@ pub const RowInfo = struct {
     join: Join = .newline,
     synthetic_prefix: usize = 0,
     inline_flow: bool = false,
+    /// A layout-only row with no selectable text, such as a table rule line.
+    decorative: bool = false,
 };
 
 pub const Paint = struct {
@@ -156,6 +158,7 @@ pub const Selection = struct {
     }
 
     pub fn appendProjectedRow(self: Selection, allocator: std.mem.Allocator, out: *std.ArrayList(u8), row: usize, text: []const u8, info: RowInfo) !void {
+        if (info.decorative) return;
         const range = self.copiedRowRange(row, info) orelse return;
         const a = self.anchor.?;
         const b = self.head.?;
@@ -566,7 +569,8 @@ const Rows = struct {
         const user_select = node.ownUserSelect(doc) orelse inherited_select;
         if (user_select == .none) return;
         if (node.isSelectableTextRow()) {
-            try rows.append(allocator, node);
+            const info = node.selectableTextRowInfo().?;
+            if (!info.decorative) try rows.append(allocator, node);
             return;
         }
         var child = node.firstChild();
@@ -587,6 +591,11 @@ fn applyRows(doc: *const dom.Document, node: *dom.Node, inherited_select: style.
     const user_select = node.ownUserSelect(doc) orelse inherited_select;
     if (selection.nonempty() and (node.hiddenByDisclosure() or user_select == .none)) return;
     if (node.isSelectableTextRow()) {
+        const info = node.selectableTextRowInfo().?;
+        if (info.decorative) {
+            node.setTextSelection(null);
+            return;
+        }
         node.setTextSelection(if (selection.rowRange(index.*)) |range| .{ .range = range } else null);
         index.* += 1;
         return;
@@ -835,6 +844,7 @@ const RowFlash = struct {
 
     fn paint(self: *const RowFlash, row: usize, info: RowInfo, offset: usize, cells: usize) ?Paint {
         if (!self.effect.active()) return null;
+        if (info.decorative) return null;
         const range = self.selection.copiedRowRange(row, info) orelse return null;
         const left = range.start -| offset;
         const right = @min(range.end -| offset, cells);
@@ -905,6 +915,10 @@ pub const Controller = struct {
         const user_select = node.ownUserSelect(doc) orelse inherited_select;
         if (self.flash.effect.active() and (node.hiddenByDisclosure() or user_select == .none)) return;
         if (node.selectableTextRowInfo()) |info| {
+            if (info.decorative) {
+                node.setTextFlash(null);
+                return;
+            }
             node.setTextFlash(self.flash.paint(index.*, info, 0, std.math.maxInt(usize)));
             index.* += 1;
             return;
@@ -1141,11 +1155,16 @@ pub const Projection = struct {
     pub fn copyText(self: Projection, source: RowSource, allocator: std.mem.Allocator) ![]u8 {
         var out: std.ArrayList(u8) = .empty;
         errdefer out.deinit(allocator);
+        var emitted = false;
         for (0..source.count) |index| {
             if (self.selection.rowRange(index) == null) continue;
             const value = try source.get(source.context, allocator, index);
             defer allocator.free(value.text);
-            try self.selection.appendProjectedRow(allocator, &out, index, value.text, value.info);
+            if (value.info.decorative) continue;
+            const range = self.selection.copiedRowRange(index, value.info) orelse continue;
+            if (emitted) try out.appendSlice(allocator, value.info.join.text());
+            emitted = true;
+            try out.appendSlice(allocator, try slice(value.text, range));
         }
         return out.toOwnedSlice(allocator);
     }
@@ -1164,6 +1183,11 @@ pub const Projection = struct {
     }
 
     pub fn paintProjectedRow(self: *const Projection, node: *dom.Node, row: usize, offset: usize, cells: usize, color: style.Color, info: RowInfo) !void {
+        if (info.decorative) {
+            node.setTextFlash(null);
+            node.setTextSelection(null);
+            return;
+        }
         node.setTextFlash(self.flash.paint(row, info, offset, cells));
         const range = self.selection.rowRange(row) orelse return;
         const start = range.start -| offset;
