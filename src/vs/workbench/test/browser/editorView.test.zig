@@ -3939,6 +3939,105 @@ test "view: selection paint replaces reverse video and stays below decorations" 
     );
 }
 
+test "view: find match paint keeps token foreground unless the theme defines one" {
+    const allocator = std.testing.allocator;
+    const token_color = color(.{ 0xd4, 0xd4, 0xd4 });
+
+    // Without a theme, the current match must not force black text over the
+    // highlight: upstream leaves the token foreground untouched unless the
+    // theme defines `editor.findMatchForeground`.
+    var implicit_current = ui.style.PaintStyle{ .color = token_color };
+    applyFlagPaint(&implicit_current, CellFlag.current_find_match, null, false);
+    try std.testing.expectEqual(token_color, implicit_current.color.?);
+    var implicit_other = ui.style.PaintStyle{ .color = token_color };
+    applyFlagPaint(&implicit_other, CellFlag.find_match, null, false);
+    try std.testing.expectEqual(token_color, implicit_other.color.?);
+
+    const color_utils = @import("../../../platform/theme/common/colorUtils.zig");
+    const color_theme = @import("../../services/themes/common/colorThemeData.zig");
+    var registry = color_utils.ColorRegistry.init(allocator);
+    defer registry.deinit();
+    const theme = try color_theme.ColorThemeData.createUnloadedTheme(allocator, &registry, "test-dark-find", &.{
+        .{ "editor.background", "#1e1e1e" },
+        .{ "editor.foreground", "#d4d4d4" },
+        .{ "editor.findMatchBackground", "#9e6a03" },
+        .{ "editor.findMatchHighlightBackground", "#ea5c0055" },
+    });
+    defer theme.deinit();
+    const palette = theme_colors_mod.ThemeColors.init(theme);
+
+    // A dark theme defining only the highlight backgrounds keeps the token
+    // foreground, matching VS Code's default dark theme.
+    var background_only_current = ui.style.PaintStyle{ .color = token_color };
+    applyFlagPaint(&background_only_current, CellFlag.current_find_match, palette.interface(), false);
+    try std.testing.expectEqual(token_color, background_only_current.color.?);
+    var background_only_other = ui.style.PaintStyle{ .color = token_color };
+    applyFlagPaint(&background_only_other, CellFlag.find_match, palette.interface(), false);
+    try std.testing.expectEqual(token_color, background_only_other.color.?);
+
+    // Explicit theme colors override both glyph colors through the upstream
+    // `.currentFindMatchInline` / `.findMatchInline` foreground rules.
+    const foreground_theme = try color_theme.ColorThemeData.createUnloadedTheme(allocator, &registry, "test-dark-find-foreground", &.{
+        .{ "editor.background", "#1e1e1e" },
+        .{ "editor.foreground", "#d4d4d4" },
+        .{ "editor.findMatchBackground", "#9e6a03" },
+        .{ "editor.findMatchForeground", "#ffffff" },
+        .{ "editor.findMatchHighlightBackground", "#ea5c0055" },
+        .{ "editor.findMatchHighlightForeground", "#ffd700" },
+    });
+    defer foreground_theme.deinit();
+    const foreground_palette = theme_colors_mod.ThemeColors.init(foreground_theme);
+    var themed_current = ui.style.PaintStyle{ .color = token_color };
+    applyFlagPaint(&themed_current, CellFlag.current_find_match, foreground_palette.interface(), false);
+    try std.testing.expectEqual(color(.{ 0xff, 0xff, 0xff }), themed_current.color.?);
+    var themed_other = ui.style.PaintStyle{ .color = token_color };
+    applyFlagPaint(&themed_other, CellFlag.find_match, foreground_palette.interface(), false);
+    try std.testing.expectEqual(color(.{ 0xff, 0xd7, 0x00 }), themed_other.color.?);
+}
+
+test "View: dark theme find matches keep the token foreground" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const editor = try editor_all.createFromText(allocator, io, "alpha beta\nnormal", "test.txt", 30, 4);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+
+    const color_utils = @import("../../../platform/theme/common/colorUtils.zig");
+    const color_theme = @import("../../services/themes/common/colorThemeData.zig");
+    var registry = color_utils.ColorRegistry.init(allocator);
+    defer registry.deinit();
+    const theme = try color_theme.ColorThemeData.createUnloadedTheme(allocator, &registry, "test-dark-find-render", &.{
+        .{ "editor.background", "#1e1e1e" },
+        .{ "editor.foreground", "#d4d4d4" },
+        .{ "editor.findMatchBackground", "#9e6a03" },
+        .{ "editor.findMatchHighlightBackground", "#ea5c0055" },
+    });
+    defer theme.deinit();
+    const palette = theme_colors_mod.ThemeColors.init(theme);
+
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    view.setThemeColors(palette.interface());
+    try view.setSearchHighlights(&[_]editorBrowser.Decoration{
+        .{ .range = Range.init(1, 1, 1, 6), .kind = .current_find_match },
+        .{ .range = Range.init(1, 7, 1, 11), .kind = .find_match },
+    });
+    try view.refresh();
+
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try view.renderAnsi(&out.writer);
+
+    const grid = view.surface.grid();
+    const gutter = editor.gutterWidth();
+    const normal_fg = grid.fg[grid.index(gutter, 1)];
+    try std.testing.expectEqual(normal_fg, grid.fg[grid.index(gutter, 0)]);
+    try std.testing.expectEqual(normal_fg, grid.fg[grid.index(gutter + 6, 0)]);
+    try std.testing.expect(grid.fg[grid.index(gutter, 0)] != ui.cell.packColor(.{ .r = 0, .g = 0, .b = 0 }));
+}
+
 test "view: marker error ranges paint a curly underline" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

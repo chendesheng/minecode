@@ -262,7 +262,6 @@ pub const CellFlag = struct {
 
 pub const find_match_background = [3]u8{ 80, 70, 20 };
 const current_find_match_background = [3]u8{ 200, 120, 0 };
-const current_find_match_foreground = [3]u8{ 0, 0, 0 };
 const find_scope_background = [3]u8{ 40, 50, 70 };
 pub const bracket_match_background = [3]u8{ 45, 80, 55 };
 const bracket_match_foreground = [3]u8{ 235, 255, 235 };
@@ -3158,17 +3157,30 @@ pub fn applyFlagPaint(style: *ui.style.PaintStyle, flag: u32, palette: ?IColorTh
         // An opaque match color over a selection would hide the selection; in
         // that case the selection's own foreground stays too.
         if (setDecorationBackground(style, palette, "editor.findMatchBackground", current_find_match_background, selection_under)) {
-            style.color = themedColor(palette, "editor.findMatchForeground", current_find_match_foreground);
+            // Upstream's `.currentFindMatchInline` rule only changes the glyph
+            // color when `editor.findMatchForeground` is defined; its default
+            // is unset, so the token foreground stays visible on the highlight.
+            const foreground = if (palette) |theme| editor_theme.optionalColor(theme, "editor.findMatchForeground") else null;
+            if (foreground) |color_value| style.color = color_value;
             // Upstream draws a 2px border around the current match. Cells have
             // no separate underline-color channel, so the themed border becomes
-            // an underline in its color (documented cell substitution).
+            // an underline in its color (documented cell substitution). An
+            // explicit `editor.findMatchForeground` keeps the glyph color.
             if (palette) |theme| if (theme.defines("editor.findMatchBorder")) {
-                style.color = editor_theme.resolveColor(theme, "editor.findMatchBorder", current_find_match_foreground);
+                if (foreground == null) {
+                    if (editor_theme.optionalColor(theme, "editor.findMatchBorder")) |border| style.color = border;
+                }
                 style.underline = true;
             };
         }
     } else if (flag & CellFlag.find_match != 0) {
-        _ = setDecorationBackground(style, palette, "editor.findMatchHighlightBackground", find_match_background, selection_under);
+        if (setDecorationBackground(style, palette, "editor.findMatchHighlightBackground", find_match_background, selection_under)) {
+            // Upstream's `.findMatchInline` rule, likewise applied only when
+            // the theme defines `editor.findMatchHighlightForeground`.
+            if (palette) |theme| if (editor_theme.optionalColor(theme, "editor.findMatchHighlightForeground")) |foreground| {
+                style.color = foreground;
+            };
+        }
     } else if (flag & CellFlag.search_editor_match != 0) {
         _ = setDecorationBackground(style, palette, "searchEditor.findMatchBackground", .{ 63, 56, 24 }, selection_under);
     } else if (flag & CellFlag.find_scope != 0) {

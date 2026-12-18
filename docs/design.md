@@ -3802,6 +3802,13 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   `getOverviewRulerDecorations`, so edits track the ranges and all highlights
   share one z-order. The `View.set*` setters remain as test/compatibility
   wrappers.
+- Find highlights paint `editor.findMatchBackground` /
+  `editor.findMatchHighlightBackground` and apply
+  `editor.findMatchForeground` / `editor.findMatchHighlightForeground` only
+  when the theme defines those optional ids, so matched text keeps its token
+  foreground by default as in VS Code. The current-match border is drawn as an
+  underline in `editor.findMatchBorder` when the theme defines it (terminal
+  cell substitution for the browser's 2 px border).
 - Rainbow bracket colorization is on by default: matching `{ }`, `[ ]` and
   `( )` pairs are painted by nesting level with the theme's
   `editorBracketHighlight.foreground1..6` colors, and an unmatched closing

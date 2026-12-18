@@ -276,8 +276,12 @@ See C7 for the flattened wrappers.
   defines `editor.lineHighlightBorder`, the exact current line now paints a
   top/bottom cell border in that color; a regression covers the border plane.
   Surfaces without cell-border mode still omit it.
-- The current find match paints `editor.findMatchBorder` as an underline in
-  the border color when the theme defines it; cells have no separate border
+- Find-match glyphs keep their token foreground by default, matching
+  upstream's `.findMatchInline` / `.currentFindMatchInline` rules: the theme
+  overrides them through `editor.findMatchForeground` and
+  `editor.findMatchHighlightForeground` only when those ids are defined. The
+  current find match paints `editor.findMatchBorder` as an underline in the
+  border color when the theme defines it; cells have no separate border
   channel, so the upstream 2 px box/padding remains a documented substitution.
 - Overview cursor ticks now resolve `editorCursor.foreground` and
   `editorMultiCursor.secondaryForeground` at 0.7 alpha; the scrollbar thumb
