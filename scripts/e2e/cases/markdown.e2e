@@ -352,10 +352,10 @@ end
 # Ctrl-F searches rendered preview text; Escape hides the find bar.
 type Ctrl+F "Visual"
 expect-all
-    expect screen(ltrb=[71,4,,]) "↑↓×"
+    expect screen(ltrb=[71,3,,]) "↑↓×"
 end
 type Escape
-expect-not screen(ltrb=[71,4,,]) "↑↓×"
+expect-not screen(ltrb=[71,3,,]) "↑↓×"
 
 type Alt+Q
 expect app() stopped
