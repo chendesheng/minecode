@@ -377,3 +377,56 @@ expect-all --timeout 10
     expect screen() "Orange page"
     expect screen() "Purple page"
 end
+
+# Vim-style preview keys scroll the rendered document and / opens find.
+type Alt+Q
+expect app() stopped
+file preview-keys.md <<MD
+# Preview Keys
+
+Line 01
+
+Line 02
+
+Line 03
+
+Line 04
+
+Line 05
+
+Line 06
+
+Line 07
+
+Line 08
+
+Line 09
+
+Unique Needle
+MD
+launch preview-keys.md --cols 80 --rows 20
+expect screen(.editor) "# Preview Keys"
+expect screen(.status) "Markdown"
+type Ctrl+P ">Markdown: Toggle Preview"
+expect screen(.picker) "Markdown: Toggle Preview"
+type Enter
+expect screen(:4) "Preview Keys"
+click :4, text="Preview Keys"
+remember-row preview_top 4
+type "j"
+expect-not screen(:4) "Preview Keys"
+type "k"
+expect row(:4) equals preview_top
+type Ctrl+D
+expect screen() "Unique Needle"
+type Ctrl+U
+expect row(:4) equals preview_top
+expect-not screen() "Unique Needle"
+type "/"
+expect screen() "↑↓×"
+type "Needle"
+expect screen() "Unique Needle"
+type Escape
+expect-not screen() "↑↓×"
+type Alt+Q
+expect app() stopped

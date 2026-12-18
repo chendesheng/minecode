@@ -1109,11 +1109,28 @@ pub const MarkdownPreview = struct {
     }
 
     /// Native webviews scroll the focused document with navigation keys.
+    /// Vim-style preview navigation (`j`/`k`, `Ctrl-D`/`Ctrl-U`, `/`) is a
+    /// terminal product addition, always on like Vim list navigation.
     fn handleKey(self: *MarkdownPreview, event: *const ui.KeyEvent, clipboard: @import("../../../../vs/platform/clipboard/common/clipboardService.zig").IClipboardService) !bool {
         if (self.document) |*document| {
             if (try self.selection.handleKey(document.rowSource(), self.allocator, event, .{ .context = clipboard.context, .write = clipboard.write_text })) return true;
         }
-        if (event.mods.alt or event.mods.ctrl) return false;
+        const character: ?u21 = switch (event.key) {
+            .char => |ch| ch,
+            .text => |text| if (text.len == 1) text[0] else null,
+            else => null,
+        };
+        if (event.mods.alt) return false;
+        if (event.mods.ctrl) {
+            const half_page = @max(self.height / 2, 1);
+            const target = if (character) |ch| switch (ch) {
+                'd' => self.scroll +| half_page,
+                'u' => self.scroll -| half_page,
+                else => return false,
+            } else return false;
+            self.setScroll(target, .preview);
+            return true;
+        }
         const target = switch (event.key) {
             .up => self.scroll -| 1,
             .down => self.scroll + 1,
@@ -1121,7 +1138,16 @@ pub const MarkdownPreview = struct {
             .page_down => self.scroll + self.height,
             .home => 0,
             .end => self.maxScroll(),
-            .char => |ch| if (ch == ' ') (if (event.mods.shift) self.scroll -| self.height else self.scroll + self.height) else return false,
+            .char, .text => if (character) |ch| switch (ch) {
+                'j' => self.scroll + 1,
+                'k' => self.scroll -| 1,
+                '/' => {
+                    self.showFind();
+                    return true;
+                },
+                ' ' => if (event.mods.shift) self.scroll -| self.height else self.scroll + self.height,
+                else => return false,
+            } else return false,
             else => return false,
         };
         self.setScroll(target, .preview);

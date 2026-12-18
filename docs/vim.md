@@ -173,6 +173,14 @@ type-navigation callbacks ignore the command.
 The bindings are ordinary `list.*` defaults, so `keybindings.json` can override
 or remove them.
 
+## Markdown preview
+
+Focused Markdown previews accept `j`/`k` to scroll one rendered row,
+`Ctrl-D`/`Ctrl-U` to scroll half a viewport and `/` to open the preview find
+widget. Like the list bindings above, these are terminal defaults independent
+of `vim.enabled`: previews are read-only, and the keys edit the find query
+while its input has focus.
+
 ## Editor navigation history
 
 `Ctrl-O` and `Ctrl-I` use the ported VS Code editor navigation history, not a

@@ -3717,6 +3717,11 @@ The preview view and renderer worker are owned by `src/extensions/markdown-langu
   and browser IME composition, find history, common `Aa`/`ab`/`.*` toggles and
   result counts are not rendered (the webview widget disables the toggles and
   count upstream).
+- Focused previews accept Vim-style navigation: `j`/`k` scroll one rendered
+  row, `Ctrl-D`/`Ctrl-U` scroll half a viewport and `/` opens the find widget.
+  These are a terminal product addition, not upstream webview behavior, and
+  are always available like the Vim list bindings; while the find input has
+  focus the keys edit the query instead.
 - Headings get GitHub-style anchors; raw HTML headings use their explicit
   `id`. Clicking a local `#fragment` scrolls directly to the heading. The
   rendered block model carries source line ranges for scroll synchronization,

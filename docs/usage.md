@@ -646,6 +646,7 @@ lists every registered command. All of these can be rebound in
 | Zen mode | `Ctrl-K Z` |
 | Markdown preview to the side / toggle selected Markdown tabs in place | `Ctrl-K V` / `Ctrl-Shift-V` |
 | Find in Markdown preview | `Ctrl-F` in a preview. Type to highlight matches; `Enter` / `Shift-Enter` move next / previous; `Escape` closes and keeps the current match selected. Click the arrow or close controls or drag the left edge to resize the find bar. |
+| Navigate a Markdown preview | `j` / `k` scroll one rendered row, `Ctrl-D` / `Ctrl-U` scroll half a viewport, `/` opens find (same as `Ctrl-F`). |
 | Search Again in the Search Editor, keeping the cursor position | `Ctrl-Shift-R` |
 | Show or Focus Hover | Command Palette, `Space k` in Helix or `gh` in Vim |
 | Suggest, toggle details while open | `Ctrl-Space` |
@@ -1255,12 +1256,13 @@ scroll to their targets. A link to another Markdown file opens its preview. A we
 opens in your browser. To open linked Markdown files as source, set
 `"markdown.preview.openMarkdownLinks": "inEditor"`.
 
-Press **Ctrl-F** in a Markdown preview to search the rendered text. Matching
-text is highlighted, the current match scrolls into view, and **Enter** or
-**Shift-Enter** (or the arrow controls) moves to the next or previous match.
-**Escape** closes the find bar and keeps the current match selected. Editing
-the source clears the active search; the find bar stays open so you can search
-again.
+Press **Ctrl-F** or **/** in a Markdown preview to search the rendered text.
+Matching text is highlighted, the current match scrolls into view, and
+**Enter** or **Shift-Enter** (or the arrow controls) moves to the next or
+previous match. **Escape** closes the find bar and keeps the current match
+selected. **j**/**k** scroll one rendered row and **Ctrl-D**/**Ctrl-U** scroll
+half a viewport. Editing the source clears the active search; the find bar
+stays open so you can search again.
 
 Markdown preview uses KaTeX from the optional host to render Greek symbols,
 roots, fractions and scripts in inline, display and fenced math. Unsupported

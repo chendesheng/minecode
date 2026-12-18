@@ -128,7 +128,8 @@ with kitty graphics support show images inline with text and links, with
 HTML dimensions rounded to terminal cells. Other terminals show the alt text.
 Press **Ctrl-F** in a Markdown preview to find rendered text; **Enter** and
 **Shift-Enter** move through matches and **Escape** keeps the current match
-selected.
+selected. **/** opens find, **j**/**k** scroll a rendered row and
+**Ctrl-D**/**Ctrl-U** scroll half a screen.
 In a focused [image preview](docs/usage.md#image-preview), click to zoom in
 or use **Ctrl** with the scroll wheel for finer adjustments.
 
