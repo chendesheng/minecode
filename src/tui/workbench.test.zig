@@ -3797,6 +3797,7 @@ fn sidebarMouseForTest(workbench: *Workbench, kind: ui.MouseKind, x: usize) !voi
 }
 
 const launchTestTerminal = @import("windowTestFixture.zig").launchTestTerminal;
+const launchFakeTerminal = @import("windowTestFixture.zig").launchFakeTerminal;
 
 test "Simple Browser command and API apply the same URL restrictions before terminal launch" {
     const allocator = std.testing.allocator;
@@ -5089,22 +5090,26 @@ test "Workbench: status bar renders Nerd Font codicons and updates on iconMode c
     try std.testing.expect(std.mem.indexOf(u8, plain_row, "\u{2716} 0 \u{26a0} 0") != null);
 }
 
-test "Workbench: attaching the terminal service replaces the empty panel message before paint" {
+test "Workbench: switching to the terminal view creates a terminal before paint" {
     const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 80, 24);
     defer window.deinit();
     const wb = window.workbench;
+    const service = try TerminalService.init(std.testing.allocator, std.testing.io, .{ .launch = launchFakeTerminal });
+    try wb.terminal_controller.attachService(service);
     try std.testing.expect(try wb.openPanelContainer(PROBLEMS_CONTAINER_ID));
-    try std.testing.expect(try wb.panel_part.openPaneCompositeWithFocus(TERMINAL_CONTAINER_ID, false));
+    try std.testing.expect(try wb.openPanelContainer(TERMINAL_CONTAINER_ID));
+    try std.testing.expectEqual(@as(usize, 1), service.count());
+    try std.testing.expect(wb.terminal_controller.service == service);
     const message = wb.panel_part.base.placeholder.node orelse return error.MissingEmptyMessage;
-    try std.testing.expect(message.style().display == null);
+    try std.testing.expect(message.style().display == .none);
     try wb.resize(96, 32);
     try std.testing.expect(wb.geometry().panelShown());
-    try std.testing.expect(wb.terminal_controller.service == null);
-    try std.testing.expect(message.style().display == null);
-    const service = try wb.terminal_controller.ensureService();
-    try std.testing.expect(message.style().display == .none);
     try std.testing.expectEqual(wb.geometry().panelRect(), wb.terminal_controller.tabbed_view.panel_rect);
-    try std.testing.expectEqual(0, service.count());
+
+    // Switching away and back does not create a second terminal.
+    try std.testing.expect(try wb.openPanelContainer(PROBLEMS_CONTAINER_ID));
+    try std.testing.expect(try wb.openPanelContainer(TERMINAL_CONTAINER_ID));
+    try std.testing.expectEqual(@as(usize, 1), service.count());
 }
 
 test "Workbench: list-search and empty-view host overlays render through DOM" {

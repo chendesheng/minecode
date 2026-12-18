@@ -2523,8 +2523,10 @@ remains separate from the service's optional delegate.
   is still unported. `PaneCompositeBar` follows active descriptors for
   `hideIfEmpty`, including contributed containers. Hiding a view or emptying
   its contents leaves the descriptor active. Refactor Preview follows
-  `refactorPreview.enabled` through the shared context service. A direct
-  terminal open can also show an empty tab until the composite closes.
+  `refactorPreview.enabled` through the shared context service. Opening the
+  Terminal view creates a panel terminal through `TerminalViewPane` body
+  visibility initialization when no group exists, or hides the panel on
+  first startup when `terminal.integrated.hideOnStartup` requests it.
   Debug Console, Output and Refactor Preview use typed constructors on
   first reveal. Switching keeps their mounted state. The preview
   contribution owns the completion subscription for its current session.

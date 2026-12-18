@@ -44,6 +44,7 @@ pub const defaults_json =
     \\      "inheritEnv": true,
     \\      "enableBell": false,
     \\      "enableVisualBell": false,
+    \\      "hideOnStartup": "never",
     \\      "hideOnLastClosed": true,
     \\      "defaultProfile": {
     \\        "linux": null,
@@ -60,6 +61,7 @@ pub const defaults_json =
 
 pub const Config = struct {
     pub const HideCondition = enum { never, singleTerminal, singleGroup };
+    pub const HideOnStartup = enum { never, whenEmpty, always };
     pub const Location = enum { left, right };
     pub const Show = enum { always, singleTerminal, singleTerminalOrNarrow, never };
     pub const FocusMode = enum { singleClick, doubleClick };
@@ -84,6 +86,7 @@ pub const Config = struct {
     inherit_env: bool = true,
     enable_bell: bool = false,
     enable_visual_bell: bool = false,
+    hide_on_startup: HideOnStartup = .never,
     hide_on_last_closed: bool = true,
     default_profile_name: ?[]const u8 = null,
     shell_integration_enabled: bool = true,
@@ -110,6 +113,7 @@ pub const Config = struct {
         if (boolValue(config, "terminal.integrated.inheritEnv")) |found| result.inherit_env = found;
         if (boolValue(config, "terminal.integrated.enableBell")) |found| result.enable_bell = found;
         if (boolValue(config, "terminal.integrated.enableVisualBell")) |found| result.enable_visual_bell = found;
+        result.hide_on_startup = enumValue(HideOnStartup, config, "terminal.integrated.hideOnStartup") orelse result.hide_on_startup;
         if (boolValue(config, "terminal.integrated.hideOnLastClosed")) |found| result.hide_on_last_closed = found;
         if (boolValue(config, "terminal.integrated.shellIntegration.enabled")) |found| result.shell_integration_enabled = found;
         const os = terminal.currentOperatingSystem();
@@ -154,6 +158,7 @@ test "terminalConfiguration: defaults parse and load without a service" {
     const config = Config.load(null);
     try std.testing.expectEqualStrings("${process}", config.title);
     try std.testing.expectEqual(@as(usize, 1000), config.scrollback);
+    try std.testing.expectEqual(Config.HideOnStartup.never, config.hide_on_startup);
     try std.testing.expect(config.inherit_env);
 }
 
@@ -246,6 +251,18 @@ pub const properties = [_]@import("../../../../platform/configuration/common/con
     .{ .key = "terminal.integrated.inheritEnv", .value_type = "boolean", .description = "Controls whether the terminal inherits the environment of the parent process.", .default = .{ .bool = true } },
     .{ .key = "terminal.integrated.enableBell", .value_type = "boolean", .description = "Controls whether the terminal bell is enabled.", .default = .{ .bool = false } },
     .{ .key = "terminal.integrated.enableVisualBell", .value_type = "boolean", .description = "Controls whether the terminal shows a visual bell.", .default = .{ .bool = false } },
+    .{
+        .key = "terminal.integrated.hideOnStartup",
+        .value_type = "string",
+        .enum_values = &.{ .{ .string = "never" }, .{ .string = "whenEmpty" }, .{ .string = "always" } },
+        .enum_descriptions = &.{
+            "Never hide the terminal view on startup.",
+            "Only hide the terminal when there are no persistent sessions restored.",
+            "Always hide the terminal, even when there are persistent sessions restored.",
+        },
+        .description = "Whether to hide the terminal view on startup, avoiding creating a terminal when there are no persistent sessions.",
+        .default = .{ .string = "never" },
+    },
     .{ .key = "terminal.integrated.hideOnLastClosed", .value_type = "boolean", .description = "Controls whether the terminal panel is hidden when the last terminal is closed.", .default = .{ .bool = true } },
     .{ .key = "terminal.integrated.shellIntegration.enabled", .value_type = "boolean", .description = "Controls whether shell integration is enabled for the terminal.", .default = .{ .bool = true } },
 };

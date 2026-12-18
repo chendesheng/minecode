@@ -1,9 +1,13 @@
 // Window-level terminal controller adapting `terminalService.ts`,
-// `terminalViewPane.ts` and `terminalActions.ts` to the terminal workbench
+// `terminalView.ts` and `terminalActions.ts` to the terminal workbench
 // boundary. Owns the lazy TerminalService, PtyHostService, TerminalTabbedView,
 // TerminalContextKeysHandler, terminal suggest registration, action services,
 // readiness attachment, and terminal key/mouse/paste routing through a narrow
 // Host contract.
+// The terminal view exists before its lazy service so body visibility runs
+// TerminalViewPane._initializeTerminal. Local process support and the
+// connection state are synchronous in this port, so the connection-change
+// retry path is omitted; persistent terminal sessions are not restored.
 const std = @import("std");
 const Readiness = @import("../../../../platform/terminal/node/ptyHostService.zig").Readiness;
 const ui = @import("ui");
@@ -85,6 +89,9 @@ pub const Controller = struct {
     context_keys_initialized: bool = false,
     configuration: @import("terminalConfigurationService.zig").TerminalConfigurationService = .{},
     suggest: terminal_suggest.Registration = undefined,
+    view_visible: bool = false,
+    is_initialized: bool = false,
+    is_terminal_being_created: bool = false,
     instances_subscription: ?SignalSubscription = null,
     focus_subscription: ?SignalSubscription = null,
     output_subscription: ?SignalSubscription = null,
@@ -333,11 +340,54 @@ pub const Controller = struct {
     }
 
     pub fn showTerminal(self: *Controller) !void {
-        const service = try self.ensureService();
-        if (service.count() == 0) _ = try service.create();
         self.tabbed_view.setListFocused(false);
         try self.showPanel(true);
         self.revealActiveTab();
+    }
+
+    // Port of TerminalViewPane._initializeTerminal. The view initializes
+    // when its body becomes visible and creates a panel terminal when no
+    // group exists. Local process support and the connection state are
+    // synchronous in this port, so the connection-state retry path is not
+    // needed; persistent session restoration is not ported.
+    fn initializeTerminal(self: *Controller, check_restored_terminals: bool) void {
+        if (!self.view_visible or !pty_mod.is_supported) return;
+        const was_initialized = self.is_initialized;
+        self.is_initialized = true;
+
+        var hide_on_startup: terminal_configuration.Config.HideOnStartup = .never;
+        if (!was_initialized) {
+            hide_on_startup = self.terminalConfig().hide_on_startup;
+            if (hide_on_startup == .always) self.hidePanel();
+        }
+
+        const groups_empty = if (self.service) |service| service.group.groupCount() == 0 else true;
+        const restored_group_count: usize = 0;
+        var should_create = groups_empty;
+        if (check_restored_terminals) should_create = should_create and restored_group_count == 0;
+        if (!should_create) return;
+
+        if (!was_initialized) {
+            switch (hide_on_startup) {
+                .never => self.createPanelTerminal(),
+                .whenEmpty => if (restored_group_count == 0) self.hidePanel(),
+                .always => {},
+            }
+            return;
+        }
+        if (!self.is_terminal_being_created) self.createPanelTerminal();
+    }
+
+    fn createPanelTerminal(self: *Controller) void {
+        if (self.is_terminal_being_created) return;
+        self.is_terminal_being_created = true;
+        defer self.is_terminal_being_created = false;
+        const service = self.ensureService() catch |err| {
+            self.host.report_error(self.host.context, err);
+            return;
+        };
+        if (service.group.groupCount() != 0) return;
+        _ = service.create() catch |err| self.host.report_error(self.host.context, err);
     }
 
     pub fn toggleTerminal(self: *Controller) !void {
@@ -528,6 +578,7 @@ pub const Controller = struct {
 
     fn focusBody(context: *anyopaque) void {
         const self: *Controller = @ptrCast(@alignCast(context));
+        if (self.view_visible) self.initializeTerminal(false);
         self.tabbed_view.focusActive();
     }
 
@@ -543,7 +594,7 @@ pub const Controller = struct {
 
     fn getView(context: *anyopaque) ?*anyopaque {
         const self: *Controller = @ptrCast(@alignCast(context));
-        return if (self.service != null) self else null;
+        return self;
     }
 
     fn layoutBody(context: *anyopaque, parent: *ui.Node, options: composite.CompositeLayout) !bool {
@@ -563,7 +614,12 @@ pub const Controller = struct {
 
     fn setBodyVisible(context: *anyopaque, visible: bool) void {
         const self: *Controller = @ptrCast(@alignCast(context));
-        if (!visible) self.tabbed_view.cancelDrag();
+        self.view_visible = visible;
+        if (visible) {
+            self.initializeTerminal(false);
+        } else {
+            self.tabbed_view.cancelDrag();
+        }
     }
 
     fn onInstancesChanged(self: *Controller) !void {

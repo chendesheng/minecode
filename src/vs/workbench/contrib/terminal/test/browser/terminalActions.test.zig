@@ -10,6 +10,7 @@ const window_fixture = @import("../../../../test/browser/workbenchTestServices.z
 pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, comptime native: type) type {
     const TestWindow = window_fixture.TestWindow(Desktop.TerminalWorkbench, createView);
     const launchTestTerminal = native.launchTestTerminal;
+    const launchFakeTerminal = native.launchFakeTerminal;
     return struct {
         test "terminal command overrides follow changes and detach on configuration replacement" {
             const a = std.testing.allocator;
@@ -123,6 +124,76 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             _ = try workbench.ui_window.dispatchMouseAt(&tab_click);
             try std.testing.expect(tab_click.default_prevented);
             try std.testing.expectEqual(@as(usize, 0), service.group.active);
+        }
+
+        test "Workbench: switching to the terminal view creates one terminal" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const settings = try seedFile(allocator, io, &tmp, "terminal-view.json", "{}");
+            defer allocator.free(settings);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{}, 70, 20);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            try workbench.setUserSettingsPaths(&.{settings});
+            const service = try TerminalService.init(allocator, io, .{ .launch = launchFakeTerminal });
+            try workbench.terminal_controller.attachService(service);
+
+            try workbench.showProblems();
+            try std.testing.expect(workbench.geometry().panelShown());
+            try std.testing.expectEqual(@as(usize, 0), service.count());
+            try std.testing.expect(try workbench.openPanelContainer("terminal"));
+            try std.testing.expectEqual(@as(usize, 1), service.count());
+            try std.testing.expectEqualStrings("terminal", workbench.geometry().activePanelId());
+            try std.testing.expectEqual(.panel, workbench.focus);
+            try std.testing.expect(service.active().?.view_focused);
+            try std.testing.expect(workbench.context_keys.getValue("terminalViewShowing").boolean);
+            try std.testing.expect(workbench.context_keys.getValue("terminalFocus").boolean);
+
+            // Switching away and back keeps the existing terminal.
+            try workbench.showProblems();
+            try std.testing.expect(try workbench.openPanelContainer("terminal"));
+            try std.testing.expectEqual(@as(usize, 1), service.count());
+            try std.testing.expectEqualStrings("terminal", workbench.geometry().activePanelId());
+
+            // Focusing the visible view after the last terminal closes creates
+            // the replacement.
+            try workbench.setUserConfigurationValue("terminal.integrated.hideOnLastClosed", .{ .bool = false });
+            try workbench.terminal_controller.killTerminal();
+            try std.testing.expectEqual(@as(usize, 0), service.count());
+            try std.testing.expect(workbench.geometry().panelShown());
+            try std.testing.expect(try workbench.openPanelContainer("terminal"));
+            try std.testing.expectEqual(@as(usize, 1), service.count());
+            try std.testing.expect(service.active().?.view_focused);
+        }
+
+        test "Workbench: terminal view hideOnStartup hides before creating the first terminal" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const settings = try seedFile(allocator, io, &tmp, "terminal-hide-on-startup.json", "{}");
+            defer allocator.free(settings);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{}, 70, 20);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            try workbench.setUserSettingsPaths(&.{settings});
+            try workbench.setUserConfigurationValue("terminal.integrated.hideOnStartup", .{ .string = "whenEmpty" });
+            const service = try TerminalService.init(allocator, io, .{ .launch = launchFakeTerminal });
+            try workbench.terminal_controller.attachService(service);
+            try workbench.showProblems();
+            try std.testing.expect(try workbench.openPanelContainer("terminal"));
+            try std.testing.expect(!workbench.geometry().panelShown());
+            try std.testing.expectEqual(@as(usize, 0), service.count());
+
+            // The first view initialization has passed; a later explicit open
+            // creates a terminal.
+            try std.testing.expect(try workbench.openPanelContainer("terminal"));
+            try std.testing.expect(workbench.geometry().panelShown());
+            try std.testing.expectEqual(@as(usize, 1), service.count());
         }
     };
 }

@@ -118,6 +118,7 @@ pub fn findPanelTitleRow(allocator: std.mem.Allocator, workbench: *Workbench) ![
 }
 
 const terminal_service_mod = @import("../vs/workbench/contrib/terminal/browser/terminalService.zig");
+const ext_host = @import("../vs/workbench/contrib/terminal/browser/terminalProcessExtHostProxy.zig");
 pub fn launchTestTerminal(service: *terminal_service_mod.TerminalService, allocator: std.mem.Allocator) anyerror!*terminal_service_mod.TerminalInstance {
     const instance = try terminal_service_mod.TerminalInstance.create(allocator, service.io, service.next_id, .{
         .shell = "/bin/true",
@@ -126,3 +127,17 @@ pub fn launchTestTerminal(service: *terminal_service_mod.TerminalService, alloca
     service.next_id += 1;
     return instance;
 }
+
+/// Cross-platform launch seam for mounted tests that should create a
+/// terminal without spawning a native process.
+pub fn launchFakeTerminal(service: *terminal_service_mod.TerminalService, allocator: std.mem.Allocator) anyerror!*terminal_service_mod.TerminalInstance {
+    const instance = try terminal_service_mod.TerminalInstance.create(allocator, service.io, service.next_id, .{
+        .shell = "shell",
+        .profile_name = "shell",
+        .extension_pty = .{ .context = undefined, .request = noopHostRequest },
+    });
+    service.next_id += 1;
+    return instance;
+}
+
+fn noopHostRequest(_: *anyopaque, _: usize, _: ext_host.Request) anyerror!void {}

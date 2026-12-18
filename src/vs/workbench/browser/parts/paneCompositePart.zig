@@ -422,6 +422,10 @@ pub const PaneCompositePart = struct {
         if (visible == view.visible or (visible and !body.hasView())) return;
         view.visible = visible;
         if (view.set_visible) |set| set(view.context, visible);
+        // A view can hide its owner part while initializing (for example
+        // terminal hideOnStartup). The nested transition already published
+        // the current state.
+        if (view.visible != visible) return;
         self.on_did_change_view_visibility.fire(.{ .id = view.id, .visible = visible }) catch {};
     }
 

@@ -399,6 +399,7 @@ const window_fixture = @import("workbenchTestServices.zig");
 
 pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, comptime native: type) type {
     const TestWindow = window_fixture.TestWindow(Desktop.TerminalWorkbench, createView);
+    const TerminalService = @import("../../contrib/terminal/browser/terminalService.zig").TerminalService;
     const renderFrame = Desktop.renderFrame;
     const clickActivity = TestWindow.clickActivity;
     const frameText = native.frameText;
@@ -1023,15 +1024,18 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try std.testing.expectEqual(12, wb.panel_part.getSize());
         }
 
-        test "Layout reserves the restored panel before the terminal mounts" {
+        test "Layout restores the visible terminal panel and its terminal" {
             const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 140, 40);
             defer window.deinit();
             const wb = window.workbench;
+            const service = try TerminalService.init(std.testing.allocator, std.testing.io, .{ .launch = native.launchFakeTerminal });
+            try wb.terminal_controller.attachService(service);
             try wb.layout.restoreParts(.{
                 .@"workbench.panel.hidden" = false,
                 .@"workbench.panelpart.activepanelid" = "terminal",
             }, &wb.part.when_restored);
             try std.testing.expectEqualStrings("terminal", wb.geometry().activePanelId());
+            try std.testing.expectEqual(@as(usize, 1), service.count());
             const panel = wb.geometry().panelFrameRect();
             try std.testing.expect(panel.floatH() > 0);
             try std.testing.expectEqual(panel.floatH(), wb.panel_part.base.bounds.?.floatH());
