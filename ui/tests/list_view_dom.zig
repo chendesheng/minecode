@@ -208,6 +208,8 @@ test "RowHost: sticky rows live in an overlay above the scrolling content" {
     try testing.expectEqual(@as(usize, 2), host.stickyRowCount());
     const overlay = host.sticky_root orelse return error.MissingOverlay;
     try testing.expect(overlay.parent == host.root);
+    // The overlay covers only the pinned rows, leaving rows below hittable.
+    try testing.expectEqual(@as(f32, 2), overlay.style().height.?.cells);
     var children: usize = 0;
     var child = overlay.firstChild();
     while (child) |node| : (child = node.nextSibling()) children += 1;

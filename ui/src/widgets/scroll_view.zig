@@ -72,6 +72,13 @@ pub const Options = struct {
     /// A view whose owner handles wheel input can use just the retained
     /// clipped viewport and translation without a second wheel listener.
     handle_mouse_wheel: bool = true,
+    /// Whether `ScrollView` owns vertical scrollbar pointer drag and track
+    /// presses, like upstream `ScrollableElement`. Owners with their own
+    /// pointer stream can disable the built-in listener.
+    handle_scrollbar: bool = true,
+    /// Upstream `ScrollableElement.options.scrollByPage`: a track press pages
+    /// by the viewport height instead of centering the slider.
+    scroll_by_page: bool = false,
     background: ?Color = null,
     track_color: ?Color = default_track_color,
     thumb_color: Color = default_thumb_color,
@@ -124,6 +131,15 @@ pub const ScrollView = struct {
     scroll_y: ScrollWindow = .{},
     scroll_x: ScrollWindow = .{},
     on_scroll: ?ScrollCallback = null,
+    handle_scrollbar: bool = true,
+    scroll_by_page: bool = false,
+    scrollbar_drag: ?ScrollbarDrag = null,
+
+    const ScrollbarDrag = struct {
+        capture: *Node,
+        start_pointer_y: usize,
+        start_thumb_top: usize,
+    };
 
     /// Creates the viewport/content/scrollbar nodes under `parent`. The caller
     /// must keep `self` alive while the document exists.
@@ -204,6 +220,14 @@ pub const ScrollView = struct {
                 .height = .{ .cells = @floatFromInt(viewport_height) },
                 .background = options.track_color,
             });
+            if (options.handle_scrollbar) try track_node.addEventListener(.{
+                .context = self,
+                .mouse_down = onScrollbarMouse,
+                .mouse_move = onScrollbarMouse,
+                .mouse_up = onScrollbarMouse,
+                .click = onScrollbarMouse,
+                .pointer_cancel = onScrollbarMouse,
+            });
             _ = try root.appendChild(track_node);
             track = track_node;
 
@@ -279,6 +303,8 @@ pub const ScrollView = struct {
             .scroll_y = scroll_y,
             .scroll_x = scroll_x,
             .on_scroll = options.on_scroll,
+            .handle_scrollbar = options.handle_scrollbar,
+            .scroll_by_page = options.scroll_by_page,
         };
         if (options.handle_mouse_wheel) try root.addEventListener(.{ .context = self, .wheel = onWheel });
         self.apply();
@@ -495,6 +521,14 @@ pub const ScrollView = struct {
                 .height = .{ .cells = @floatFromInt(self.viewport_height) },
                 .background = track_color,
             });
+            if (self.handle_scrollbar) try track_node.addEventListener(.{
+                .context = self,
+                .mouse_down = onScrollbarMouse,
+                .mouse_move = onScrollbarMouse,
+                .mouse_up = onScrollbarMouse,
+                .click = onScrollbarMouse,
+                .pointer_cancel = onScrollbarMouse,
+            });
             _ = try self.root.appendChild(track_node);
             const thumb_height = verticalThumbHeight(self.viewport_height, self.scroll_y.content, self.round_thumb);
             const thumb_node = try self.doc.createElement(.div);
@@ -513,6 +547,10 @@ pub const ScrollView = struct {
             self.has_scrollbar = true;
         } else {
             const track = self.track;
+            if (self.scrollbar_drag) |drag| {
+                if (track != null and drag.capture == track.?) track.?.releasePointerCapture();
+                self.scrollbar_drag = null;
+            }
             self.track = null;
             self.thumb = null;
             self.has_scrollbar = false;
@@ -682,6 +720,85 @@ pub const ScrollView = struct {
         event.stopPropagation();
         self.apply();
         self.notify();
+    }
+
+    /// Vertical scrollbar pointer handling: clicks on the track center or page
+    /// the slider, and dragging the slider tracks the pointer through document
+    /// pointer capture even when it leaves the viewport.
+    fn onScrollbarMouse(context: ?*anyopaque, event: *dom.MouseEvent) void {
+        const self: *ScrollView = @ptrCast(@alignCast(context orelse return));
+        const track = self.track orelse return;
+        if (event.current_target != track) return;
+
+        if (self.scrollbar_drag) |drag| {
+            if (drag.capture != track) {
+                self.scrollbar_drag = null;
+            } else switch (event.kind) {
+                .move => {
+                    if (!track.hasPointerCapture()) {
+                        self.scrollbar_drag = null;
+                    } else {
+                        const delta: i64 = @as(i64, @intCast(event.y)) - @as(i64, @intCast(drag.start_pointer_y));
+                        const travel: i64 = @intCast(self.viewport_height -| self.thumb_height);
+                        const target = std.math.clamp(@as(i64, @intCast(drag.start_thumb_top)) + delta, 0, travel);
+                        const before = self.scroll_top;
+                        self.scrollThumbTo(@intCast(target), 0);
+                        if (self.scroll_top != before) self.notify();
+                        event.preventDefault();
+                        event.stopPropagation();
+                        return;
+                    }
+                },
+                .up, .click, .cancel => {
+                    track.releasePointerCapture();
+                    self.scrollbar_drag = null;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    return;
+                },
+                .down => {
+                    track.releasePointerCapture();
+                    self.scrollbar_drag = null;
+                },
+                else => return,
+            }
+        }
+
+        if (event.kind != .down) return;
+        if (!self.has_scrollbar) return;
+        if (event.button != .left and event.button != .none) return;
+        const track_rect = track.boundingRect();
+        const track_top = track_rect.y.snap();
+        if (event.y < track_top) return;
+        const row = event.y - track_top;
+        const thumb_top = self.verticalThumbTop();
+        const on_thumb = row >= thumb_top and row < thumb_top + self.thumb_height;
+        event.preventDefault();
+        event.stopPropagation();
+        const before = self.scroll_top;
+        if (!on_thumb) {
+            if (self.scroll_by_page) {
+                const page: i64 = @intCast(self.viewport_height);
+                const current: i64 = @intCast(self.scroll_top);
+                const next = std.math.clamp(
+                    current + (if (row < thumb_top) -page else page),
+                    0,
+                    @as(i64, @intCast(self.maxScroll())),
+                );
+                _ = self.scrollTo(@intCast(next));
+            } else {
+                self.scrollThumbTo(row, self.thumb_height / 2);
+            }
+        }
+        track.setPointerCapture() catch {};
+        if (track.hasPointerCapture()) {
+            self.scrollbar_drag = .{
+                .capture = track,
+                .start_pointer_y = event.y,
+                .start_thumb_top = self.verticalThumbTop(),
+            };
+        }
+        if (self.scroll_top != before) self.notify();
     }
 };
 

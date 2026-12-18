@@ -1595,7 +1595,11 @@ Public surface for the POC:
 - `ScrollView`: a manual scroll view built from those primitives. `init`
   creates a clipped viewport, a translated content box and a proportional
   scrollbar; the caller appends cells to `contentNode()` and passes explicit
-  viewport/content heights. The wheel scrolls it. `ScrollView` owns the
+  viewport/content heights. The wheel scrolls it, and the vertical scrollbar
+  accepts track presses (`scroll_by_page` matches upstream's paging option) and
+  slider drags through document pointer capture, reporting user-driven changes
+  through `on_scroll` so owners can mirror the offset. `handle_scrollbar` lets
+  owners with a separate scrollbar drag stream opt out. `ScrollView` owns the
   scrollbar contract: `contentWidth`/`optimalWidth`/`paintBar` are static
   helpers in `ui/src/widgets/scroll_view.zig`, and `fitWidth` sizes auto-sized
   boxes (the editor hovers use it) without the caller adding or subtracting a
@@ -1606,7 +1610,8 @@ Public surface for the POC:
   `ui/src/widgets/list_view_dom.zig` row host owns the retained window:
   `ui.RowHost` materializes only the visible rows, reuses the template and
   node of an index that stays visible, disposes rows that leave, and owns a
-  separate sticky-row overlay above the scrolling content. `ListView` exposes
+  separate sticky-row overlay above the scrolling content, sized to the pinned
+  rows so clicks below them still reach the list. `ListView` exposes
   the upstream-shaped `DomRenderer` template contract on top of it, used by
   Explorer and Extensions; both call `disposeTemplate`/`disposeElement` when a
   row leaves the window. There is no CSS

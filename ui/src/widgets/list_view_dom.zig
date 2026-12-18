@@ -143,6 +143,12 @@ pub const Options = struct {
     /// Lists whose owning widget routes wheel input turn this off to avoid a
     /// second, unmirrored scroll offset inside the row host.
     handle_mouse_wheel: bool = true,
+    /// Upstream `ScrollableElement.options.scrollByPage` for scrollbar track
+    /// presses.
+    scroll_by_page: bool = false,
+    /// Called after user-driven wheel or scrollbar scrolling, so the owner can
+    /// mirror the viewport offset into its model.
+    on_scroll: ?scroll_view.ScrollCallback = null,
     /// Maximum released row nodes/templates kept for same-template reuse.
     /// Zero preserves the historical dispose-on-leave behavior.
     row_cache_limit: usize = 0,
@@ -366,6 +372,8 @@ pub const RowHost = struct {
             .track_color = options.track_color,
             .thumb_color = options.thumb_color,
             .handle_mouse_wheel = options.handle_mouse_wheel,
+            .scroll_by_page = options.scroll_by_page,
+            .on_scroll = options.on_scroll,
         });
         self.build_width = options.width;
         self.build_height = options.height;
@@ -454,6 +462,8 @@ pub const RowHost = struct {
         self.build_thumb_color = options.thumb_color;
         self.build_scrollbar = options.scrollbar;
         self.build_handle_mouse_wheel = options.handle_mouse_wheel;
+        self.scroll_view.on_scroll = options.on_scroll;
+        self.scroll_view.scroll_by_page = options.scroll_by_page;
     }
 
     /// Content width available to rows: viewport width minus the scrollbar.
@@ -708,18 +718,23 @@ pub const RowHost = struct {
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = 0 },
                 .width = .{ .cells = @floatFromInt(self.scroll_view.viewportWidth()) },
-                .height = .{ .cells = @floatFromInt(self.options.height) },
+                .height = .{ .cells = 0 },
                 .overflow = .hidden,
             });
             _ = try self.root.?.appendChild(overlay);
             self.sticky_root = overlay;
         }
+        // Upstream sizes the sticky container to the last pinned row
+        // (`StickyScrollController.getRootHeight`) so it never extends over the
+        // rows below and steals their pointer hits.
+        var overlay_height: f64 = 0;
+        for (sticky) |row| overlay_height = @max(overlay_height, row.top + row.height);
         try self.sticky_root.?.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
             .width = .{ .cells = @floatFromInt(self.scroll_view.viewportWidth()) },
-            .height = .{ .cells = @floatFromInt(self.options.height) },
+            .height = .{ .cells = @floatCast(overlay_height) },
             .overflow = .hidden,
         });
 

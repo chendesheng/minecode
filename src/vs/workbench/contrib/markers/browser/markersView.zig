@@ -857,6 +857,15 @@ pub const MarkersView = struct {
         if (self.list_focus) |*focus| focus.notifyScrollChanged();
     }
 
+    fn onRowHostScroll(context: ?*anyopaque, _: usize, top: usize) void {
+        const self: *MarkersView = @ptrCast(@alignCast(context orelse return));
+        const max_scroll = self.displayRowCount() -| self.visible_rows;
+        const next = @min(top, max_scroll);
+        if (next == self.scroll) return;
+        self.scroll = next;
+        self.notifyScrollChanged();
+    }
+
     pub fn scrollBy(self: *MarkersView, delta: isize, height: usize) void {
         const previous_scroll = self.scroll;
         const previous_height = self.visible_rows;
@@ -1249,6 +1258,7 @@ pub const MarkersView = struct {
                 .track_color = null,
                 .thumb_color = .{ .r = 108, .g = 108, .b = 108 },
                 .handle_mouse_wheel = false,
+                .on_scroll = .{ .context = self, .callback = onRowHostScroll },
             });
         }
         const overlay = try self.ensureOverlay(doc, root);

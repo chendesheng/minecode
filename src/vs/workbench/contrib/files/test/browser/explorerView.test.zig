@@ -1242,5 +1242,141 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
             try std.testing.expectEqualStrings("folder_file.txt", workbench.activeTab().?.input.getName());
         }
+
+        test "Workbench: Explorer row clicks work below sticky headers at the bottom" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.createDirPath(io, "aaa/bbb");
+            for (0..20) |index| {
+                var name_buffer: [32]u8 = undefined;
+                const name = try std.fmt.bufPrint(&name_buffer, "aaa/bbb/f{d:0>2}.txt", .{index});
+                var file = try tmp.dir.createFile(io, name, .{});
+                try file.writeStreamingAll(io, "x");
+                file.close(io);
+            }
+            const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+            defer allocator.free(root);
+            const window = try TestWindow.init(allocator, io, &.{}, 70, 12);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            const deep = try std.fmt.allocPrint(allocator, "{s}/aaa/bbb/f19.txt", .{root});
+            defer allocator.free(deep);
+            try wb.explorer.view.?.revealPath(deep);
+            pumpSidebarForTests(wb);
+            wb.focusSidebar();
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(wb, &out.writer);
+            const sidebar = wb.explorer.view.?;
+            const body = wb.explorer.container.?.bodyRect("explorer").?;
+            const body_x = body.x.snap();
+            const body_y = body.y.snap();
+            const body_h = body.h.snap();
+            // Scroll to bottom with wheel events and render.
+            for (0..10) |_| {
+                const wheel = ui.MouseEvent{ .kind = .wheel, .x = body_x + 4, .y = body_y + 1, .delta_y = 3 };
+                try dispatchWindowPointer(wb, wheel);
+                try renderFrame(wb, &out.writer);
+            }
+            try std.testing.expectEqual(@as(f64, sidebar.tree.tree.view.widget.view.maxScroll()), sidebar.tree.scrollTop());
+            try std.testing.expect(sidebar.tree.stickyScrollNodes().len > 0);
+
+            // The row below the pinned headers remains hittable and opens.
+            const click_row = body_h - 2;
+            const scroll_row: usize = @intFromFloat(sidebar.tree.scrollTop());
+            const expected = sidebar.renderedItem(scroll_row + click_row) orelse return error.ExpectedRow;
+            const expected_name = try allocator.dupe(u8, expected.name);
+            defer allocator.free(expected_name);
+            var click = ui.MouseEvent{ .kind = .down, .button = .left, .x = body_x + 4, .y = body_y + click_row };
+            _ = try wb.ui_window.dispatchMouseAt(&click);
+            pumpOpenForTests(wb);
+            try std.testing.expectEqualStrings(expected_name, sidebar.selectedNode().?.name);
+            try std.testing.expectEqual(@as(usize, 1), wb.tabCount());
+            try std.testing.expectEqualStrings(expected_name, wb.activeTab().?.input.getName());
+        }
+
+        test "Workbench: Explorer scrollbar uses the theme slider color and drags the tree" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            for (0..20) |index| {
+                var name_buffer: [32]u8 = undefined;
+                const name = try std.fmt.bufPrint(&name_buffer, "f{d:0>2}.txt", .{index});
+                var file = try tmp.dir.createFile(io, name, .{});
+                try file.writeStreamingAll(io, "x");
+                file.close(io);
+            }
+            const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+            defer allocator.free(root);
+
+            const color_utils = @import("../../../../../platform/theme/common/colorUtils.zig");
+            const color_theme = @import("../../../../services/themes/common/colorThemeData.zig");
+            const theme_colors_mod = @import("../../../../browser/themeColors.zig");
+            var registry = color_utils.ColorRegistry.init(allocator);
+            defer registry.deinit();
+            const theme = try color_theme.ColorThemeData.createUnloadedTheme(allocator, &registry, "explorer-scrollbar", &.{
+                .{ "editor.background", "#000000" },
+                .{ "scrollbarSlider.background", "#ff0000" },
+            });
+            defer theme.deinit();
+            const palette = theme_colors_mod.ThemeColors.init(theme);
+
+            const window = try TestWindow.init(allocator, io, &.{}, 70, 12);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            wb.focusSidebar();
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            const sidebar = wb.explorer.view.?;
+            sidebar.setThemeColors(&palette);
+            try renderFrame(wb, &out.writer);
+
+            const body = wb.explorer.container.?.bodyRect("explorer").?;
+            const body_x = body.x.snap();
+            const body_y = body.y.snap();
+            const body_w = body.w.snap();
+            const body_h = body.h.snap();
+            const scrollbar_x = body_x + body_w - 1;
+            const view = &sidebar.tree.tree.view.widget.view;
+            try std.testing.expect(view.dom_host.?.scroll_view.hasVerticalScrollbar());
+            const grid = wb.ui_window.grid();
+            try std.testing.expectEqual(
+                ui.cell.packColor(.{ .r = 255, .g = 0, .b = 0 }),
+                grid.bg[grid.index(scrollbar_x, body_y)],
+            );
+
+            const selected_before = if (sidebar.selectedNode()) |item| try allocator.dupe(u8, item.name) else null;
+            defer if (selected_before) |name| allocator.free(name);
+            const tabs_before = wb.tabCount();
+            const max_scroll = view.maxScroll();
+            try std.testing.expect(max_scroll > 0);
+
+            // Drag the thumb from the top row to the bottom of the viewport.
+            var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = scrollbar_x, .y = body_y };
+            _ = try wb.ui_window.dispatchMouseAt(&down);
+            try std.testing.expect(wb.ui_window.document().pointer_capture != null);
+            var move = ui.MouseEvent{ .kind = .move, .button = .left, .x = scrollbar_x, .y = body_y + body_h - 1 };
+            _ = try wb.ui_window.dispatchMouseAt(&move);
+            try std.testing.expectEqual(max_scroll, view.scroll_top);
+            try std.testing.expect(wb.ui_window.document().pointer_capture != null);
+            var up = ui.MouseEvent{ .kind = .up, .button = .left, .x = scrollbar_x, .y = body_y + body_h - 1 };
+            _ = try wb.ui_window.dispatchMouseAt(&up);
+            try std.testing.expect(wb.ui_window.document().pointer_capture == null);
+
+            // The scrollbar press and drag do not activate the selected row.
+            try std.testing.expectEqual(tabs_before, wb.tabCount());
+            if (selected_before) |name| try std.testing.expectEqualStrings(name, sidebar.selectedNode().?.name);
+            try renderFrame(wb, &out.writer);
+            const last_row = try wb.ui_window.grid().rowText(allocator, body_y + body_h - 1);
+            defer allocator.free(last_row);
+            try std.testing.expect(std.mem.indexOf(u8, last_row, "f19.txt") != null);
+        }
     };
 }

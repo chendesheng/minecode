@@ -1790,6 +1790,13 @@ pub const SCMViewPane = struct {
         return true;
     }
 
+    fn onRowHostScroll(context: ?*anyopaque, _: usize, top: usize) void {
+        const self: *SCMViewPane = @ptrCast(@alignCast(context orelse return));
+        if (top == self.scroll) return;
+        self.scroll = top;
+        self.list_focus.notifyScrollChanged();
+    }
+
     pub fn clearHover(self: *SCMViewPane) void {
         self.hovered_row = null;
         self.hovered_col = null;
@@ -2265,6 +2272,7 @@ pub const SCMViewPane = struct {
                 .track_color = ui.ScrollView.default_bar_colors.track,
                 .thumb_color = ui.ScrollView.default_bar_colors.thumb,
                 .handle_mouse_wheel = false,
+                .on_scroll = .{ .context = self, .callback = onRowHostScroll },
             });
         }
         var host = &self.row_host.?;

@@ -158,6 +158,10 @@ pub const ListView = struct {
     /// Mirrors upstream `ListView.options.scrollByPage`: scrollbar track
     /// clicks page instead of centering the slider.
     scroll_by_page: bool = false,
+    /// Themed scrollbar colors used by the DOM `RowHost`. Upstream reads them
+    /// from theme CSS variables; terminal views pass resolved colors here.
+    scrollbar_track_color: ?ui.Color = null,
+    scrollbar_thumb_color: ui.Color = ui.scroll_view.default_thumb_color,
     /// Stored upstream `smoothScrolling` option. The terminal list currently
     /// applies every scroll immediately; no animation host exists here.
     smooth_scrolling: bool = false,
@@ -619,6 +623,17 @@ pub const ListView = struct {
         if (refresh) try self.refreshDom();
     }
 
+    /// Updates the DOM scrollbar colors for subsequent renders. Callers pass
+    /// theme-resolved colors (`scrollbarSlider.background` for the thumb).
+    pub fn setScrollbarColors(self: *ListView, track_color: ?ui.Color, thumb_color: ui.Color) void {
+        self.scrollbar_track_color = track_color;
+        self.scrollbar_thumb_color = thumb_color;
+        if (self.dom_host) |*host| {
+            host.options.track_color = track_color;
+            host.options.thumb_color = thumb_color;
+        }
+    }
+
     /// Port of the `ListView.horizontalScrolling` setter. Enabling measures all
     /// materialized rows in one batch; disabling clears the scroll offset but
     /// preserves the cached content width like upstream.
@@ -985,8 +1000,11 @@ pub const ListView = struct {
                 .initial_scroll_left = self.scroll_left,
                 .row_class = @backingInt(list_css.Class.monaco_list_row),
                 .background = background,
-                .track_color = null,
+                .track_color = self.scrollbar_track_color,
+                .thumb_color = self.scrollbar_thumb_color,
                 .handle_mouse_wheel = false,
+                .scroll_by_page = self.scroll_by_page,
+                .on_scroll = .{ .context = self, .callback = onScrollViewUserScroll },
                 .row_cache_limit = measurement_pool_limit,
             });
         }
@@ -1005,6 +1023,9 @@ pub const ListView = struct {
         host.options.width = width;
         host.options.height = height;
         host.options.background = background;
+        host.options.track_color = self.scrollbar_track_color;
+        host.options.thumb_color = self.scrollbar_thumb_color;
+        host.options.scroll_by_page = self.scroll_by_page;
         host.options.row_cache_limit = measurement_pool_limit;
         host.options.horizontal_scrolling = self.horizontal_scrolling;
         host.options.content_width = if (self.horizontal_scrolling) self.contentWidth() else 0;
@@ -1086,6 +1107,16 @@ pub const ListView = struct {
         }
         self.scroll_left = @min(self.scroll_left, self.maxScrollLeft());
         _ = host.scroll_view.scrollToX(self.scroll_left);
+    }
+
+    /// Mirrors user-driven `ScrollView` scrolling (wheel or scrollbar drag)
+    /// back into the list's viewport offset, like upstream `ScrollableElement`'s
+    /// `onScroll` handler.
+    fn onScrollViewUserScroll(context: ?*anyopaque, left: usize, top: usize) void {
+        const self: *ListView = @ptrCast(@alignCast(context orelse return));
+        self.scroll_left = left;
+        self.scroll_top = @floatFromInt(top);
+        self.notifyScrollChanged();
     }
 
     /// Port of the protected `ListView.render` path for a caller that supplies

@@ -1971,7 +1971,9 @@ remains separate from the service's optional delegate.
   opening or activating a file selects it in the Explorer without moving focus;
   directory twisties toggle on click while the rest of the row only selects.
   A one-cell scrollbar appears when the list overflows, and the selection is
-  dimmed while the Explorer is unfocused. `explorer.sortOrder` is honored for
+  dimmed while the Explorer is unfocused. Its slider uses the theme's
+  `scrollbarSlider.background` color (via the shared `ui.ScrollView` drag and
+  track-press handling), like the breadcrumb picker. `explorer.sortOrder` is honored for
   `default`, `mixed`, `filesFirst` and `type` (`modified` falls back until
   mtimes are collected), and ignore/exclude filtering now runs through the tree
   filter instead of pruning the model. `explorer.compactFolders` is honored

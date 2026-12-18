@@ -1508,6 +1508,13 @@ pub const SCMHistoryViewPane = struct {
         return true;
     }
 
+    fn onRowHostScroll(context: ?*anyopaque, _: usize, top: usize) void {
+        const self: *SCMHistoryViewPane = @ptrCast(@alignCast(context orelse return));
+        if (top == self.scroll) return;
+        self.scroll = top;
+        self.list_focus.notifyScrollChanged();
+    }
+
     // A host without a command registry can present a picker. Its copies
     // must survive a graph refresh until the picker closes.
     const HistoryChangesPick = struct {
@@ -1751,6 +1758,7 @@ pub const SCMHistoryViewPane = struct {
                 .track_color = ui.ScrollView.default_bar_colors.track,
                 .thumb_color = ui.ScrollView.default_bar_colors.thumb,
                 .handle_mouse_wheel = false,
+                .on_scroll = .{ .context = self, .callback = onRowHostScroll },
             });
         }
         var host = &self.row_host.?;

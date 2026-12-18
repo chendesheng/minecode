@@ -237,6 +237,82 @@ test "scroll view keeps configured bar widths on resize" {
     try testing.expectEqual(@as(f64, 2), horizontal_height);
 }
 
+test "scroll view scrollbar drags with pointer capture and reports user scroll" {
+    const testing = std.testing;
+    var window = try ui.Window.init(testing.allocator, .{ .cols = 20, .rows = 8 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 20 },
+        .height = .{ .cells = 8 },
+    });
+    doc.setRoot(root);
+
+    const State = struct {
+        updates: usize = 0,
+        top: usize = 0,
+        fn onScroll(context: ?*anyopaque, _: usize, top: usize) void {
+            const state: *@This() = @ptrCast(@alignCast(context orelse return));
+            state.updates += 1;
+            state.top = top;
+        }
+    };
+    var state = State{};
+    var view: ScrollView = undefined;
+    try view.init(doc, root, .{
+        .width = 10,
+        .height = 4,
+        .content_height = 10,
+        .on_scroll = .{ .context = &state, .callback = State.onScroll },
+    });
+    // Track column is x=9..10; thumb starts at row 0 with height 1.
+    var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = 9, .y = 0 };
+    _ = try window.dispatchMouseAt(&down);
+    try testing.expect(doc.pointer_capture != null);
+    try testing.expectEqual(@as(usize, 0), view.scrollTop());
+
+    var move = ui.MouseEvent{ .kind = .move, .button = .left, .x = 9, .y = 3 };
+    _ = try window.dispatchMouseAt(&move);
+    try testing.expectEqual(@as(usize, 6), view.scrollTop());
+    try testing.expectEqual(@as(usize, 6), state.top);
+    try testing.expect(state.updates > 0);
+
+    // Pointer capture keeps the drag alive outside the viewport.
+    var outside = ui.MouseEvent{ .kind = .move, .button = .left, .x = 19, .y = 7 };
+    _ = try window.dispatchMouseAt(&outside);
+    try testing.expectEqual(@as(usize, 6), view.scrollTop());
+    try testing.expect(doc.pointer_capture != null);
+
+    var up = ui.MouseEvent{ .kind = .up, .button = .left, .x = 19, .y = 7 };
+    _ = try window.dispatchMouseAt(&up);
+    try testing.expect(doc.pointer_capture == null);
+    try testing.expect(view.scrollbar_drag == null);
+
+    // A track press centers the slider and can continue dragging.
+    _ = view.scrollTo(0);
+    var track_down = ui.MouseEvent{ .kind = .down, .button = .left, .x = 9, .y = 2 };
+    _ = try window.dispatchMouseAt(&track_down);
+    try testing.expect(view.scrollTop() > 0);
+    try testing.expect(view.scrollbar_drag != null);
+    var track_up = ui.MouseEvent{ .kind = .up, .button = .left, .x = 9, .y = 2 };
+    _ = try window.dispatchMouseAt(&track_up);
+    try testing.expect(view.scrollbar_drag == null);
+
+    // scrollByPage pages on a track press, then continues as a drag.
+    _ = view.scrollTo(0);
+    view.scroll_by_page = true;
+    var paged_down = ui.MouseEvent{ .kind = .down, .button = .left, .x = 9, .y = 2 };
+    _ = try window.dispatchMouseAt(&paged_down);
+    try testing.expectEqual(@as(usize, 4), view.scrollTop());
+    var paged_up = ui.MouseEvent{ .kind = .up, .button = .left, .x = 9, .y = 2 };
+    _ = try window.dispatchMouseAt(&paged_up);
+    try testing.expectEqual(@as(usize, 4), view.scrollTop());
+}
+
 test "scroll view fitWidth reserves the bar in its own column" {
     const testing = std.testing;
 

@@ -782,6 +782,7 @@ pub const SettingsEditor2 = struct {
             .content_height = content,
             .initial_scroll = offset,
             .handle_mouse_wheel = false,
+            .handle_scrollbar = false,
             .track_color = null,
             .thumb_color = if (self.palette) |palette| palette.colorOr("scrollbarSlider.background", thumb) else thumb,
         });
