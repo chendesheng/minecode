@@ -548,6 +548,40 @@ test "Select widget: clicking a popup row commits and clicking outside dismisses
     try std.testing.expectEqual(@as(?usize, 1), select.selectedIndex());
 }
 
+test "Select widget: clicking the select box while open closes it" {
+    const allocator = std.testing.allocator;
+    var surface = try ui.Window.init(allocator, .{ .cols = 32, .rows = 12 });
+    defer surface.deinit();
+
+    var select = Select.init(allocator);
+    defer select.deinit();
+    try select.setOptions(&.{
+        .{ .label = "Auto", .value = "auto" },
+        .{ .label = "Light", .value = "light" },
+        .{ .label = "Dark", .value = "dark" },
+    });
+
+    const element = try buildScene(&surface, &select, 18);
+    try render(&surface);
+    const rect = element.boundingRect();
+    const x = rect.x.snap() + 2;
+    const y = rect.y.snap();
+    var press = ui.MouseEvent{ .kind = .down, .button = .left, .x = x, .y = y };
+
+    const target = (try surface.elementFromPoint(x, y)) orelse return error.NoHitTarget;
+    surface.document().dispatchMouse(target, &press);
+    try std.testing.expect(select.isOpen());
+    try render(&surface);
+
+    const box = (try surface.elementFromPoint(x, y)) orelse return error.NoHitTarget;
+    surface.document().dispatchMouse(box, &press);
+    try std.testing.expect(!select.isOpen());
+    try std.testing.expectEqual(@as(?usize, 0), select.selectedIndex());
+
+    surface.document().dispatchMouse(box, &press);
+    try std.testing.expect(select.isOpen());
+}
+
 test "Select widget: blur closes the popup and a disabled select ignores input" {
     const allocator = std.testing.allocator;
     var surface = try ui.Window.init(allocator, .{ .cols = 32, .rows = 12 });
