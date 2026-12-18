@@ -765,13 +765,25 @@ pub const OutlinePane = struct {
         const message: ?[]const u8 = self.message orelse
             if (self.tree.count() == 0) "No symbols found in the active document." else null;
         if (message) |text| {
-            if (self.tree.tree.view.widget.view.domRoot()) |tree_root| tree_root.remove();
+            // Upstream toggles `.outline-pane.message`, whose CSS hides the
+            // tree container while leaving the tree DOM and host intact.
+            try self.setTreeDomHidden(true);
             self.clearMessageNode();
             self.message_node = try self.appendMessage(root.ownerDocument(), root, width, text);
             return;
         }
+        try self.setTreeDomHidden(false);
         self.clearMessageNode();
         try self.tree.renderDom(root.ownerDocument(), root, rect, background_color);
+    }
+
+    fn setTreeDomHidden(self: *OutlinePane, hidden: bool) !void {
+        const tree_root = self.tree.tree.view.widget.view.domRoot() orelse return;
+        var tree_style = tree_root.style();
+        const wanted: ?ui.Display = if (hidden) .none else null;
+        if (tree_style.display == wanted) return;
+        tree_style.display = wanted;
+        try tree_root.setStyle(tree_style);
     }
 
     fn clearMessageNode(self: *OutlinePane) void {
@@ -1471,6 +1483,31 @@ test "OutlinePane: tree rows, collapsing, filtering and sorting" {
     defer allocator.free(narrow_row);
     try std.testing.expect(std.mem.indexOf(u8, narrow_row, "\u{2026}") != null);
     try std.testing.expect(std.mem.indexOf(u8, narrow_row, "zeta") == null);
+
+    // Showing the pane message hides the retained tree DOM, like upstream's
+    // `.outline-pane.message .outline-tree { display: none }`. Removing the
+    // row-host root instead leaves stale host/row pointers that a later layout
+    // rebuild frees and the next frame removes again.
+    const list_view = &pane.tree.tree.view.widget.view;
+    const tree_root = list_view.domRoot().?;
+    pane.message = "No symbols found in the active document.";
+    try pane.render(ui.Rect.fromFloats(0, 0, 10, 5), true);
+    try ui_window.paintFrame();
+    try std.testing.expectEqual(tree_root, list_view.domRoot().?);
+    try std.testing.expectEqual(@as(?ui.Display, .none), tree_root.style().display);
+    try pane.render(ui.Rect.fromFloats(0, 0, 10, 5), true);
+    try ui_window.paintFrame();
+
+    // Returning to symbol rows shows the same retained host and tree again.
+    pane.message = null;
+    try ui_window.resize(20, 5);
+    try pane.render(ui.Rect.fromFloats(0, 0, 20, 5), true);
+    try ui_window.paintFrame();
+    try std.testing.expectEqual(tree_root, list_view.domRoot().?);
+    try std.testing.expect(tree_root.style().display != .none);
+    const restored_row = try ui_window.grid().rowText(allocator, 1);
+    defer allocator.free(restored_row);
+    try std.testing.expect(std.mem.indexOf(u8, restored_row, "zeta") != null);
 
     pane.outline = null;
 }

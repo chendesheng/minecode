@@ -885,8 +885,9 @@ pub const ListView = struct {
     }
 
     /// Root of the retained row host, if the list has rendered DOM rows.
-    /// Views may temporarily detach this subtree (for an empty-state overlay);
-    /// the next renderDom reattaches it to the same parent.
+    /// Views that overlay an empty state must hide this subtree rather than
+    /// remove it: the host and its rows keep pointers to this node, and only
+    /// disposing the whole host (`host.destroy()`/`host.deinit()`) frees it.
     pub fn domRoot(self: *const ListView) ?*ui.Node {
         const host = if (self.dom_host) |*mounted| mounted else return null;
         return host.root;
