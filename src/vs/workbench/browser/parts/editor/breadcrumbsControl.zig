@@ -37,6 +37,8 @@ pub const Resource = model_mod.Resource;
 const FileElement = model_mod.FileElement;
 const OutlineElement2 = model_mod.OutlineElement2;
 const Element = model_mod.Element;
+const EditorResourceAccessor = @import("../../../common/editor.zig").EditorResourceAccessor;
+const files = @import("../../../../platform/files/common/files.zig");
 const FileKind = @import("../../../../platform/files/common/files.zig").FileKind;
 const breadcrumbs = @import("breadcrumbs.zig");
 const Settings = breadcrumbs.Settings;
@@ -119,6 +121,7 @@ pub const BreadcrumbsControl = struct {
     workspace: *WorkspaceContextService,
     configuration: ?configuration_types.IConfigurationService,
     outline_service: ?OutlineServiceRef,
+    file_service: ?*const files.IFileService = null,
     settings: Settings,
     model: ?*BreadcrumbsModel = null,
     model_listener: ?@import("../../../../base/common/event.zig").Emitter(void).ListenerId = null,
@@ -142,6 +145,7 @@ pub const BreadcrumbsControl = struct {
         workspace: *WorkspaceContextService,
         configuration: ?configuration_types.IConfigurationService,
         outline_service: ?OutlineServiceRef,
+        file_service: ?*const files.IFileService,
     ) !*BreadcrumbsControl {
         const self = try allocator.create(BreadcrumbsControl);
         self.* = .{
@@ -150,6 +154,7 @@ pub const BreadcrumbsControl = struct {
             .workspace = workspace,
             .configuration = configuration,
             .outline_service = outline_service,
+            .file_service = file_service,
             .settings = Settings.load(configuration),
             .widget = BreadcrumbsWidget.init(allocator),
         };
@@ -276,6 +281,12 @@ pub const BreadcrumbsControl = struct {
             self.visible = false;
             return;
         };
+        if (!self.canShowBreadcrumbsFor(resource)) {
+            self.disposeModel();
+            self.clearEditorTypeLabel();
+            self.visible = false;
+            return;
+        }
 
         const needs_model = self.model == null or !std.mem.eql(u8, self.model.?.resource.path, resource.path);
         if (needs_model) {
@@ -297,6 +308,21 @@ pub const BreadcrumbsControl = struct {
         try self.rebuildItems();
         self.visible = true;
         try self.updateEditorTypeControl();
+    }
+
+    /// Upstream `BreadcrumbsControl._canShowBreadcrumbsFor`: untitled
+    /// resources follow `breadcrumbs.showInUntitledFiles`; every other scheme
+    /// is shown only when the file service has a provider for it.
+    fn canShowBreadcrumbsFor(self: *const BreadcrumbsControl, resource: Resource) bool {
+        if (std.mem.eql(u8, resource.scheme, "untitled")) return self.settings.show_in_untitled_files;
+        if (self.file_service) |service| {
+            const uri = std.Uri{
+                .scheme = resource.scheme,
+                .path = .{ .raw = resource.path },
+            };
+            return service.hasProvider(uri);
+        }
+        return std.mem.eql(u8, resource.scheme, "file");
     }
 
     pub fn rebuildItems(self: *BreadcrumbsControl) !void {
@@ -802,6 +828,7 @@ pub const BreadcrumbsControlCollection = struct {
         /// created per open, so the host only supplies the service it must
         /// register with.
         list_service: ?*list_service.ListService = null,
+        file_service: ?*const files.IFileService = null,
     };
 
     pub fn init(self: *BreadcrumbsControlCollection, allocator: Allocator, io: std.Io, part: *EditorPart, workspace: *WorkspaceContextService, configuration: configuration_types.IConfigurationService, outline_service: OutlineServiceRef, host: CollectionHost) !void {
@@ -1289,6 +1316,7 @@ pub const BreadcrumbsControlFactory = struct {
                 self.input = input;
                 self.editor_id = editor_id;
                 try control.update();
+                self.pane.setBreadcrumbsControlVisible(control.isVisible());
                 owner.requestPresentation();
             } else if (!optionalStrEql(self.editor_id, editor_id)) {
                 self.editor_id = editor_id;
@@ -1296,6 +1324,7 @@ pub const BreadcrumbsControlFactory = struct {
                 owner.requestPresentation();
             }
             if (!std.meta.eql(control.settings, owner.settings)) try control.setSettings(owner.settings);
+            self.pane.setBreadcrumbsControlVisible(control.isVisible());
             return;
         }
         const control = try BreadcrumbsControl.init(owner.allocator, .{
@@ -1312,7 +1341,7 @@ pub const BreadcrumbsControlFactory = struct {
             .activate_group = activateGroup,
             .active_editor_info = activeEditorInfo,
             .open_editor_type_picker = openEditorTypePicker,
-        }, owner.workspace, owner.configuration, owner.outline_service);
+        }, owner.workspace, owner.configuration, owner.outline_service, owner.host.file_service);
         errdefer control.deinit();
         // The widget and listener are disposed with this control.
         _ = try control.widget.on_did_change_focus.listen(self, onFocusChanged);
@@ -1324,6 +1353,7 @@ pub const BreadcrumbsControlFactory = struct {
         self.control = control;
         self.input = input;
         self.editor_id = editor_id;
+        self.pane.setBreadcrumbsControlVisible(control.isVisible());
         owner.requestPresentation();
     }
 
@@ -1390,16 +1420,29 @@ pub const BreadcrumbsControlFactory = struct {
     fn activeResource(context: *anyopaque) ?Resource {
         const self: *BreadcrumbsControlFactory = @ptrCast(@alignCast(context));
         const tab = self.currentTab() orelse return null;
-        // EditorResourceAccessor uses the primary (modified) input. A file
-        // input can retain a relative CLI argument, whereas its text model
-        // owns the resolved native file URI for the lifetime of the input.
+        // Upstream `BreadcrumbsControl.update` resolves the active editor's
+        // original URI (falling back to the canonical URI) with the primary
+        // side of diff editors. A file input can retain a relative CLI
+        // argument, whereas its text model owns the resolved native file URI.
+        const input = tab.editorInput();
+        const original = EditorResourceAccessor.getOriginalUri(input, .{ .support_side_by_side = .PRIMARY });
+        const canonical = EditorResourceAccessor.getCanonicalUri(input, .{ .support_side_by_side = .PRIMARY });
+        const uri = original orelse canonical orelse return null;
+        const path = switch (uri.path) {
+            .raw => |value| value,
+            .percent_encoded => |value| value,
+        };
         const file = if (tab.diff) |diff| diff.modified_input.fileInput() else tab.file_input;
-        const document = (file orelse return .{ .path = tab.editor.path }).document;
-        const uri = document.model.uri();
-        if (!std.mem.eql(u8, uri.scheme, "file")) return .{ .path = document.path };
+        var relative_path: ?[]const u8 = null;
+        if (std.mem.eql(u8, uri.scheme, "file")) {
+            if (file) |file_input| {
+                if (!std.fs.path.isAbsolute(file_input.document.path)) relative_path = file_input.document.path;
+            }
+        }
         return .{
-            .path = uri.path.raw,
-            .relative_path = if (std.fs.path.isAbsolute(document.path)) null else document.path,
+            .path = path,
+            .relative_path = relative_path,
+            .scheme = uri.scheme,
         };
     }
     fn activeLanguage(context: *anyopaque) []const u8 {

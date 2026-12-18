@@ -19,9 +19,12 @@ test "EditorResourceAccessor: original URI uses the requested side and scheme" {
     defer untitled.deinit();
     untitled.resource = "untitled:Untitled-1";
     try std.testing.expectEqualStrings("untitled", accessor.getOriginalUri(&untitled, .{ .support_side_by_side = .PRIMARY }).?.scheme);
+    try std.testing.expectEqualStrings("untitled", accessor.getCanonicalUri(&untitled, .{ .support_side_by_side = .PRIMARY }).?.scheme);
     try std.testing.expect(accessor.getOriginalUri(&untitled, .{ .filter_by_scheme = &.{"file"} }) == null);
+    try std.testing.expect(accessor.getCanonicalUri(&untitled, .{ .filter_by_scheme = &.{"file"} }) == null);
     untitled.resource = "vscode-terminal:/1";
     try std.testing.expectEqualStrings("vscode-terminal", accessor.getOriginalUri(&untitled, .{}).?.scheme);
+    try std.testing.expectEqualStrings("vscode-terminal", accessor.getCanonicalUri(&untitled, .{}).?.scheme);
     var left = EditorInput.init(allocator, "left");
     defer left.deinit();
     var right = EditorInput.init(allocator, "right");
@@ -34,14 +37,23 @@ test "EditorResourceAccessor: original URI uses the requested side and scheme" {
     defer pair.destroy();
     for ([_]*EditorInput{ &diff.base, &pair.base }) |input| {
         try std.testing.expect(accessor.getOriginalUri(input, .{}) == null);
+        try std.testing.expect(accessor.getCanonicalUri(input, .{}) == null);
         const primary = accessor.getOriginalUri(input, .{ .support_side_by_side = .PRIMARY, .filter_by_scheme = &.{"file"} }).?;
         try std.testing.expectEqualStrings(right.resource.?, primary.path.raw);
+        const canonical_primary = accessor.getCanonicalUri(input, .{ .support_side_by_side = .PRIMARY, .filter_by_scheme = &.{"file"} }).?;
+        try std.testing.expectEqualStrings(right.resource.?, canonical_primary.path.raw);
         const secondary = accessor.getOriginalUri(input, .{ .support_side_by_side = .SECONDARY }).?;
         try std.testing.expectEqualStrings(left.resource.?, secondary.path.raw);
+        const canonical_secondary = accessor.getCanonicalUri(input, .{ .support_side_by_side = .SECONDARY }).?;
+        try std.testing.expectEqualStrings(left.resource.?, canonical_secondary.path.raw);
         try std.testing.expect(accessor.getOriginalUri(input, .{ .support_side_by_side = .ANY, .filter_by_scheme = &.{"untitled"} }) == null);
+        try std.testing.expect(accessor.getCanonicalUri(input, .{ .support_side_by_side = .ANY, .filter_by_scheme = &.{"untitled"} }) == null);
         const sides = accessor.getOriginalUris(input, &.{}).?;
         try std.testing.expectEqualStrings(right.resource.?, sides.primary.?.path.raw);
         try std.testing.expectEqualStrings(left.resource.?, sides.secondary.?.path.raw);
+        const canonical_sides = accessor.getCanonicalUris(input, &.{}).?;
+        try std.testing.expectEqualStrings(right.resource.?, canonical_sides.primary.?.path.raw);
+        try std.testing.expectEqualStrings(left.resource.?, canonical_sides.secondary.?.path.raw);
     }
 }
 

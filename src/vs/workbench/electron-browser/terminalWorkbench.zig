@@ -797,6 +797,7 @@ pub const TerminalWorkbench = struct {
             .context_view = self.context_view_api,
             .context_menu = self.context_menu_api,
             .list_service = &self.lists,
+            .file_service = &self.file_service_api,
         });
         self.breadcrumbs.attachWindow(surface);
         errdefer self.breadcrumbs.deinit();

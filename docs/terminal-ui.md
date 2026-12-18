@@ -1005,10 +1005,15 @@ oriented split tree, which represents the same guillotine tilings.
 ### Editor tab strip and breadcrumb row
 
 Each editor pane spends one cell row on the tab strip and, when
-`breadcrumbs.enabled` is on (the upstream default), a second row on the
-breadcrumb bar. The editor content starts below both rows; the pane's outline
-still surrounds the whole chrome+content rectangle, and the cursor/mouse
-coordinate translation subtracts the same chrome height.
+`breadcrumbs.enabled` is on (the upstream default) and the active editor has a
+supported breadcrumb resource, a second row on the breadcrumb bar. The
+breadcrumb row collapses when the control hides, matching upstream
+`EditorHeaderControl`; untitled files follow
+`breadcrumbs.showInUntitledFiles` (default `false`) and multi-diff source URIs
+have no file provider, so they show no breadcrumb row. The editor content
+starts below the visible rows; the pane's outline still surrounds the whole
+chrome+content rectangle, and the cursor/mouse coordinate translation
+subtracts the same chrome height.
 
 The tab strip is `multiEditorTabsControl.drawDom`, a retained DOM root under
 the editor group's `title` node: per-tab background, icon, label/description

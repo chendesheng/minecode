@@ -227,6 +227,35 @@ pub const EditorResourceAccessor = struct {
         };
     }
 
+    // The browser's BOTH overload has a distinct return type.
+    pub fn getCanonicalUris(input: *Input, schemes: []const []const u8) ?Pair {
+        const sides = getSideEditors(input) orelse return null;
+        return .{
+            .primary = getCanonicalUri(sides.primary, .{ .filter_by_scheme = schemes }),
+            .secondary = getCanonicalUri(sides.secondary, .{ .filter_by_scheme = schemes }),
+        };
+    }
+
+    pub fn getCanonicalUri(editor: ?*Input, options: Options) ?std.Uri {
+        var input = editor orelse return null;
+        if (options.support_side_by_side) |side| {
+            if (getSideEditors(input)) |sides| {
+                input = switch (side) {
+                    .PRIMARY => sides.primary,
+                    .SECONDARY => sides.secondary,
+                    .ANY => return getCanonicalUri(sides.primary, .{ .filter_by_scheme = options.filter_by_scheme }) orelse
+                        getCanonicalUri(sides.secondary, .{ .filter_by_scheme = options.filter_by_scheme }),
+                };
+            }
+        }
+        // Preferred resources are not ported, so the canonical and original
+        // resource resolve to the same URI in this workbench.
+        const uri = original(input) orelse return null;
+        if (options.filter_by_scheme.len == 0) return uri;
+        for (options.filter_by_scheme) |scheme| if (std.mem.eql(u8, scheme, uri.scheme)) return uri;
+        return null;
+    }
+
     pub fn getOriginalUri(editor: ?*Input, options: Options) ?std.Uri {
         var input = editor orelse return null;
         if (options.support_side_by_side) |side| {

@@ -351,6 +351,8 @@ Breadcrumbs, Toggle Tree Sticky Scroll and Toggle Editor Area Visibility.
 By default, opening a file by itself shows the full path in the breadcrumbs,
 even when you run `minecode notes.md`. Files inside an open folder show the
 path relative to that folder. Click a segment to browse its siblings.
+Untitled files hide the breadcrumb row unless `breadcrumbs.showInUntitledFiles`
+is enabled, and multi-diff editors show no breadcrumbs, matching VS Code.
 When the breadcrumb row overflows, use the mouse wheel over it to scroll
 horizontally, or run Focus Breadcrumbs and navigate with Left/Right.
 A truncated item label ends in an ellipsis; an outline-root ellipsis opens

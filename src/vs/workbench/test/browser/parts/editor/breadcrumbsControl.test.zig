@@ -55,7 +55,7 @@ test "BreadcrumbsControl: labels and item kinds from a path model" {
         .request_render = HostImpl.render,
         .focus_editor = HostImpl.focus,
     };
-    const control = try BreadcrumbsControl.init(allocator, host, workspace, null, null);
+    const control = try BreadcrumbsControl.init(allocator, host, workspace, null, null, null);
     defer control.deinit();
 
     try std.testing.expect(control.isVisible());
@@ -139,7 +139,7 @@ test "BreadcrumbsControl: focus, selection and escape return focus to the editor
         .request_render = State.render,
         .focus_editor = State.focusEditor,
     };
-    const control = try BreadcrumbsControl.init(allocator, host, workspace, null, null);
+    const control = try BreadcrumbsControl.init(allocator, host, workspace, null, null, null);
     defer control.deinit();
 
     try std.testing.expect(control.focusAndSelect());
@@ -244,7 +244,7 @@ test "BreadcrumbsControl: editor-type dropdown appears for markdown files and ha
         .focus_editor = State.focus,
         .active_editor_info = State.activeEditorInfo,
         .open_editor_type_picker = State.openEditorTypePicker,
-    }, workspace, null, null);
+    }, workspace, null, null, null);
     defer control.deinit();
 
     control.editor_resolver = resolver.interface();
@@ -746,6 +746,76 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
                 try std.testing.expect(std.mem.indexOf(u8, row, "VisibleClass") != null);
                 try std.testing.expect(std.mem.indexOf(u8, row, "HiddenFunction") == null);
             }
+        }
+
+        test "Workbench: breadcrumbs hide for multi diff editor resources" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            const path = try seedFile(allocator, io, &tmp, "browser/ui/list/row.txt", "row");
+            defer allocator.free(path);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 90, 12);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            const file_pane = workbench.activePane().?;
+            try std.testing.expect(workbench.breadcrumbs.activeControl() != null);
+            try std.testing.expectEqual(@as(usize, 2), file_pane.chromeHeight());
+
+            // The multi-diff source URI has no file provider, matching
+            // upstream's `_canShowBreadcrumbsFor`: the control hides and the
+            // breadcrumb row is removed instead of showing a placeholder
+            // path whose picker would have no directory to list.
+            try workbench.editor_api.openMultiDiffResources(.{
+                .multiDiffSource = try std.Uri.parse("multi-diff-editor:breadcrumbs"),
+                .resources = &.{},
+            });
+            try std.testing.expect(workbench.activeTab().?.isMultiDiff());
+            const multi_pane = workbench.activePane().?;
+            try std.testing.expect(workbench.breadcrumbs.activeControl() == null);
+            try std.testing.expect(multi_pane.breadcrumbs_suppressed);
+            try std.testing.expectEqual(@as(usize, 1), multi_pane.chromeHeight());
+            try workbench.commands.execute("breadcrumbs.focusAndSelect");
+            try std.testing.expect(!workbench.breadcrumbs.pickerVisible());
+
+            // Switching back to the file editor restores the row and picker.
+            try workbench.group_actions.activateIndex(0);
+            try std.testing.expect(workbench.activePane() == file_pane);
+            try std.testing.expect(workbench.breadcrumbs.activeControl() != null);
+            try std.testing.expect(!file_pane.breadcrumbs_suppressed);
+            try std.testing.expectEqual(@as(usize, 2), file_pane.chromeHeight());
+        }
+
+        test "Workbench: untitled breadcrumbs follow showInUntitledFiles" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            const hidden_window = try TestWindow.init(allocator, io, &.{}, 60, 10);
+            const hidden = hidden_window.workbench;
+            defer hidden_window.deinit();
+            try hidden.editor_api.newUntitled(null);
+            try std.testing.expect(hidden.activeTab() != null);
+            try std.testing.expect(hidden.breadcrumbs.activeControl() == null);
+            try std.testing.expectEqual(@as(usize, 1), hidden.activePane().?.chromeHeight());
+
+            const settings_path = try seedFile(allocator, io, &tmp, "settings.json",
+                \\{"breadcrumbs.showInUntitledFiles":true}
+            );
+            defer allocator.free(settings_path);
+            const shown_window = try TestWindow.init(allocator, io, &.{}, 60, 10);
+            const shown = shown_window.workbench;
+            defer shown_window.deinit();
+            try shown.setUserSettingsPaths(&.{settings_path});
+            try shown.editor_api.newUntitled(null);
+            const control = shown.breadcrumbs.activeControl() orelse return error.TestUnexpectedResult;
+            // Upstream untitled models have no file path elements; the row
+            // remains visible but disabled until outline symbols arrive.
+            try std.testing.expectEqual(@as(usize, 0), control.widget.itemCount());
+            try std.testing.expectEqual(@as(usize, 2), shown.activePane().?.chromeHeight());
         }
     };
 }

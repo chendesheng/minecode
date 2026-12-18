@@ -1888,6 +1888,15 @@ remains separate from the service's optional delegate.
   parent folders including the user directory and Windows drive. VS Code's
   `getUriHome` applies only to matching resource label formatters. The local
   label service does not yet support these contributed formatters.
+- Breadcrumb resource resolution follows upstream
+  `EditorResourceAccessor.getOriginalUri`/`getCanonicalUri` with the primary
+  side of diff editors. Untitled resources follow
+  `breadcrumbs.showInUntitledFiles` (default `false`) and have no file path
+  segments; other schemes are shown only when the file service has a provider
+  for them. The control hides itself and collapses the breadcrumb row when the
+  active resource is unsupported, so multi-diff source URIs
+  (`multi-diff-editor:`, SCM source schemes) do not show a placeholder
+  breadcrumb or an empty picker.
 - The row uses `>` separators and the Explorer's Nerd Font file icon. Each
   editor group keeps one persistent breadcrumb control. The control forwards
   focus changes only on transitions, so initial editor focus preserves the

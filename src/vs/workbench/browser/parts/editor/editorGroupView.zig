@@ -542,7 +542,6 @@ pub fn EditorGroupView(comptime View: type) type {
             shortcuts: WatermarkShortcuts,
         ) !void {
             const active = self.activeTab();
-            if (self.updateBreadcrumbsVisibility()) self.layout();
             try self.layoutDom(grid, part_bounds, visible);
             if (!visible) return;
             const container = self.dom.?.editor_container;
@@ -1194,7 +1193,6 @@ pub fn EditorGroupView(comptime View: type) type {
                 self.createEditorActions() catch |err| {
                     std.log.warn("Editor title actions failed: {s}", .{@errorName(err)});
                 };
-                if (self.updateBreadcrumbsVisibility() and self.panes.page_position != null) self.layout();
             }
             if (pane != previous) {
                 // doShowEditor publishes the change after opening the pane.
@@ -1277,15 +1275,17 @@ pub fn EditorGroupView(comptime View: type) type {
                 .multiple => true,
             });
             self.setBreadcrumbsVisible(breadcrumbs_enabled);
-            _ = self.updateBreadcrumbsVisibility();
         }
 
-        fn updateBreadcrumbsVisibility(self: *Self) bool {
-            const previous = self.breadcrumbs_suppressed;
-            if (@hasField(@typeInfo(View).pointer.child, "terminal_control")) {
-                self.breadcrumbs_suppressed = if (self.activeTab()) |tab| tab.terminal_control != null or tab.text_editor_header != null or tab.markdown_panel != null else false;
-            }
-            return previous != self.breadcrumbs_suppressed;
+        /// Upstream `EditorHeaderControl.updateBreadcrumbsVisibility` hides
+        /// the row when the group's `BreadcrumbsControl` is hidden. The
+        /// breadcrumbs collection reports the control's visibility after
+        /// every update.
+        pub fn setBreadcrumbsControlVisible(self: *Self, visible: bool) void {
+            const suppressed = !visible;
+            if (self.breadcrumbs_suppressed == suppressed) return;
+            self.breadcrumbs_suppressed = suppressed;
+            if (self.panes.page_position != null) self.layout();
         }
 
         pub fn layout(self: *Self) void {

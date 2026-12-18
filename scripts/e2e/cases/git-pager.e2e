@@ -41,7 +41,7 @@ file beta.txt "start\nbetaNew\nfinish\n"
 
 launch --git-pager diff --cols 160
 expect-all
-    expect screen(:2) "Multi Diff Editor"
+    expect screen(:2) "alpha.txt"
     expect screen(on-row="alpha.txt") "▾"
     expect screen(on-row="beta.txt") "▾"
     expect screen(on-row="alphaNew", ltrb=[,,80,]) "-alphaOld"
@@ -80,7 +80,7 @@ launch --git-pager show --cols 160
 expect-all
     expect screen(:2) "stdin"
     expect screen(:2) "PagerCommit (2 files)"
-    expect screen(:3) "Multi Diff Editor"
+    expect screen(:3) "alpha.txt"
     expect screen(on-row="alpha.txt") "▾"
     expect screen(on-row="beta.txt") "▾"
     expect screen(on-row="alphaNew", ltrb=[,,80,]) "-alphaOld"

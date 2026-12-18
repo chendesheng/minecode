@@ -82,6 +82,7 @@ const FileInfo = struct {
 pub const Resource = struct {
     path: []const u8,
     relative_path: ?[]const u8 = null,
+    scheme: []const u8 = "file",
 
     fn displayPath(self: Resource, workspace: *WorkspaceContextService) []const u8 {
         if (self.relative_path) |path| {
@@ -214,6 +215,9 @@ pub const BreadcrumbsModel = struct {
     }
 
     fn initFilePathInfo(self: *BreadcrumbsModel) !void {
+        // Upstream `_initFilePathInfo` produces no path segments for untitled
+        // and data resources; symbol elements can still be shown.
+        if (std.mem.eql(u8, self.resource.scheme, "untitled") or std.mem.eql(u8, self.resource.scheme, "data")) return;
         const resource = self.resource.displayPath(self.workspace);
         if (resource.len == 0) return;
 
