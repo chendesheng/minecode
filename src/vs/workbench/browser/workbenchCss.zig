@@ -135,6 +135,7 @@ test "workbench css: shared class ranges are disjoint" {
         editor_drop_target,
         contrib.post_edit,
         views,
+        @import("../contrib/codeEditor/browser/find/simpleFindWidget_css.zig"),
     };
     var next: usize = 0;
     inline for (modules) |module| {

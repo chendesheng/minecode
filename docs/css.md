@@ -205,6 +205,7 @@ Rules:
   | Workbench `editordroptarget.css` | `0x0280` | The viewport drop preview and drag image share z-index 10000 and inherited `pointer-events: none` so their labels cannot intercept a drop. Cell geometry replaces percentage sizing, transitions and opacity. |
   | Editor `dropOrPasteInto/browser/postEditWidget.css` | `0x0290`–`0x0291` | A one-cell insert button uses the button foreground, background and hover colors. The terminal omits pixel padding, margins, borders, rounding and shadow. |
   | Workbench `views.css` | `0x02a0`–`0x02a7` | Filter row, label, InputBox holder, controls, count badge and More Filters button. The button uses a bold checked state and reverse video for keyboard focus. The badge hides below 50 columns or when it would crowd out the input. The panel supplies cell bounds and theme colors. |
+  | Workbench `simpleFindWidget.css` | `0x02b0`–`0x02b7` | Find overlay wrapper, one-row bar, input holder, controls, disabled state and resize sash. Display:none replaces visibility transitions; the shared InputBox replaces the browser input; theme colors and widths are applied inline in cells. Registered by `SimpleFindWidget` on mount, like the search view sheets. |
 
   The `linkedEditing.css` and `unicodeHighlighter.css` rules apply to
   model decoration classes during line painting. They keep their upstream

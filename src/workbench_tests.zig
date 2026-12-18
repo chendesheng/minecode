@@ -31,6 +31,7 @@ comptime {
     _ = @import("./vs/workbench/services/search/common/ignoreFile.zig");
     _ = @import("./vs/workbench/services/search/common/replace.zig");
     _ = @import("./vs/workbench/contrib/search/browser/searchTreeModel/searchTreeCommon.zig");
+    _ = @import("./vs/workbench/contrib/webview/test/browser/webviewFindWidget.test.zig");
 }
 comptime {
     _ = @import("./vs/workbench/contrib/search/browser/searchTreeModel/searchModel.zig");
