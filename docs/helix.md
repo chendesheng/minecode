@@ -90,6 +90,11 @@ projection belong to the editor:
   (only `a` restores one grapheme left). Typing itself uses the regular editor
   key dispatch for suggestions, snippet navigation, auto-closing pairs, and
   auto-indent.
+- Select mode cursor colors are hardcoded from Helix's Gruvbox theme scopes:
+  the primary block uses `ui.cursor.primary.select` (`#fe8019` background,
+  `#3c3836` foreground) and other cursors use `ui.cursor.select` (`#d65d0e`
+  background, `#3c3836` foreground). Normal and Insert modes keep the editor's
+  configured cursor style and theme colors.
 - Search uses the model's regular-expression matcher. `/` and `?` preview
   matches while the prompt is edited: the selection moves to the match (or,
   in select mode, is extended with it) and every match is highlighted with the

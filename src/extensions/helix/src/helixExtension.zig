@@ -13,6 +13,14 @@ const Registers = helix_engine.Registers;
 const IExtensionContext = extension_api.IExtensionContext;
 const ITextEditor = extension_api.ITextEditor;
 
+// Helix `runtime/themes/gruvbox.toml` (inherited by `gruvbox_dark_hard`):
+// `ui.cursor.primary.select` is fg bg1 (#3c3836) on bg orange1 (#fe8019);
+// `ui.cursor.select` is fg bg1 on bg orange0 (#d65d0e).
+const select_cursor_colors = extension_api.TextEditorCursorColors{
+    .primary = .{ .foreground = .{ 0x3c, 0x38, 0x36 }, .background = .{ 0xfe, 0x80, 0x19 } },
+    .secondary = .{ .foreground = .{ 0x3c, 0x38, 0x36 }, .background = .{ 0xd6, 0x5d, 0x0e } },
+};
+
 const HelixExtensionState = struct {
     allocator: Allocator,
     context: IExtensionContext,
@@ -37,6 +45,7 @@ const HelixExtensionState = struct {
             self.active = false;
             if (self.status) |status| status.setText("");
             self.context.editors.setActiveCursorStyle(null) catch {};
+            self.context.editors.setActiveCursorColors(null) catch {};
         }
         var iterator = self.engines.valueIterator();
         while (iterator.next()) |engine| engine.*.deinit();
@@ -72,15 +81,18 @@ const HelixExtensionState = struct {
             status.setText("");
             pending.setText("");
             self.context.editors.setActiveCursorStyle(null) catch {};
+            self.context.editors.setActiveCursorColors(null) catch {};
             return;
         };
         // Active-editor events can arrive while an engine is executing a
         // command that switches panes. Read its mode without rebinding it.
         const engine = self.engines.get(@ptrCast(editor.model));
-        self.context.editors.setActiveCursorStyle(switch (if (engine) |value| value.mode else .normal) {
+        const mode = if (engine) |value| value.mode else .normal;
+        self.context.editors.setActiveCursorStyle(switch (mode) {
             .insert => .Line,
             else => .Block,
         }) catch |err| std.log.warn("Helix cursor style: {s}", .{@errorName(err)});
+        self.context.editors.setActiveCursorColors(if (mode == .select) select_cursor_colors else null) catch |err| std.log.warn("Helix cursor colors: {s}", .{@errorName(err)});
         if (engine) |value| {
             if (value.hasPrompt()) {
                 self.prompt_engine = value;

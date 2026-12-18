@@ -38,6 +38,11 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(cursor.blinking);
         }
 
+        const select_cursor_colors = @import("../../../vs/editor/common/config/editorOptions.zig").TextEditorCursorColors{
+            .primary = .{ .foreground = .{ 0x3c, 0x38, 0x36 }, .background = .{ 0xfe, 0x80, 0x19 } },
+            .secondary = .{ .foreground = .{ 0x3c, 0x38, 0x36 }, .background = .{ 0xd6, 0x5d, 0x0e } },
+        };
+
         test "Helix: cursor shape follows mode and active editor" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
@@ -60,15 +65,22 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try host.registerBuiltin(try helix_extension.create(allocator));
             host.activate();
             try expectCursorShape(first.view, .block);
+            try std.testing.expect(first.editor.cursorColorsOverride() == null);
 
             try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'i' } }));
             try expectCursorShape(first.view, .bar);
+            try std.testing.expect(first.editor.cursorColorsOverride() == null);
             try std.testing.expect(host.dispatchKey(&.{ .key = .escape }));
             try expectCursorShape(first.view, .block);
+            try std.testing.expect(first.editor.cursorColorsOverride() == null);
 
             try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'v' } }));
             try expectCursorShape(first.view, .block);
+            try std.testing.expectEqual(select_cursor_colors, first.editor.cursorColorsOverride().?);
+            try expectCursorShape(first.view, .block);
             try std.testing.expect(host.dispatchKey(&.{ .key = .escape }));
+            try expectCursorShape(first.view, .block);
+            try std.testing.expect(first.editor.cursorColorsOverride() == null);
 
             const Settings = struct {
                 value: std.json.Value = .{ .string = "underline" },
@@ -85,17 +97,21 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const second = workbench.activeTab().?;
             try std.testing.expect(first != second);
             try std.testing.expect(first.editor.cursorStyleOverride() == null);
+            try std.testing.expect(first.editor.cursorColorsOverride() == null);
             try expectCursorShape(second.view, .block);
+            try std.testing.expect(second.editor.cursorColorsOverride() == null);
 
             try splitActiveView(host);
             const split = workbench.activeTab().?;
             try std.testing.expect(split.editor != second.editor);
             try std.testing.expect(second.editor.cursorStyleOverride() == null);
+            try std.testing.expect(second.editor.cursorColorsOverride() == null);
             try expectCursorShape(split.view, .block);
 
             try workbench.commands.execute("workbench.action.focusPreviousGroup");
             try std.testing.expect(workbench.activeTab().? == second);
             try std.testing.expect(split.editor.cursorStyleOverride() == null);
+            try std.testing.expect(split.editor.cursorColorsOverride() == null);
             try expectCursorShape(second.view, .block);
 
             try workbench.openPath(a_buffer[0..a_len]);
@@ -106,6 +122,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             _ = try first.view.applyEditorSettings(.{ .context = &settings, .get_value = Settings.get }, null, null);
             host.extensions.deactivateAll();
             try expectCursorShape(first.view, .underline);
+            try std.testing.expect(first.editor.cursorColorsOverride() == null);
         }
 
         test "Helix extension: registers a key handler and edits through the host" {

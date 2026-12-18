@@ -323,7 +323,11 @@ paint carries secondary carets in the line flag buffer, the cell after the last
 glyph is reserved for a caret at the end of a line, like the upstream cursor
 overlay; without it a line-end secondary caret has no cell and disappears
 (`Ctrl+D` on a line's final word, `Add Cursors to Line Ends`). Blink is
-delegated to the terminal's native cursor blink, not a TUI timer.
+delegated to the terminal's native cursor blink, not a TUI timer. When a native
+extension supplies cursor colors (Helix Select mode), the primary block and
+secondary blocks paint as colored cells with separate theme-derived
+foreground/background pairs and the hardware caret is hidden; this is a native
+modal-extension adaptation rather than upstream cursor theming.
 
 **R6 — Gutter data/settings are mostly ported.**
 - `TerminalMargin` now consumes `LineNumbersOverlay`'s `active`, `dimmed` and

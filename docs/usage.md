@@ -1445,9 +1445,12 @@ bar shows `NOR` for Normal, `SEL` for Select and `INS` for Insert. Pending
 keys occupy a separate item. The position item shows `1 sel` for a single
 selection or, for example, `2/3 sels` for the second of three selections in
 document order. The line and column follow the primary selection. Clicking
-this item still opens Go to Line/Column. Helix uses
-a block caret in Normal and Select modes and a bar in Insert mode. Disabling
-Helix restores `editor.cursorStyle`.
+this item still opens Go to Line/Column. Helix uses a block caret in Normal and
+Select modes and a bar in Insert mode. In Select mode the primary block uses
+Helix's Gruvbox `ui.cursor.primary.select` colors (`#fe8019` background,
+`#3c3836` foreground) and the other blocks use `ui.cursor.select` (`#d65d0e`
+background, `#3c3836` foreground). Disabling Helix restores
+`editor.cursorStyle` and the theme cursor colors.
 
 In Helix a selected line break belongs to the line it ends. On the break
 after line 1, `o` opens a new line 2 and `J` joins lines 1 and 2. `Alt-J`

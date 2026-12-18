@@ -2324,6 +2324,14 @@ remains separate from the service's optional delegate.
   retains the resource's configured style and publishes the usual
   `ViewConfigurationChangedEvent` to `ViewCursors`. Active-editor and disposal
   events move or release the override without changing user settings.
+  `IEditorService.setActiveCursorColors` is the matching native extension for
+  terminal cursor cell colors (primary and other cursors separately). When a
+  block primary cursor has a host color override, the terminal paints it as a
+  cell instead of the hardware cursor so the foreground and background colors
+  are not overpainted; secondary cursors use the other color. Helix Select mode
+  supplies hardcoded colors from its `runtime/themes/gruvbox.toml` scopes
+  `ui.cursor.primary.select` (`#fe8019` on `#3c3836`) and
+  `ui.cursor.select` (`#d65d0e` on `#3c3836`) and clears them in other modes.
   The Helix status entry uses the default labels from Helix's
   `ModeConfig` (`NOR`, `SEL`, `INS`). It shows `NOR` on a newly activated
   editor before the first key creates its engine.
