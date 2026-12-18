@@ -188,6 +188,7 @@ pub const QuickAccessService = struct {
     ui_window: ?*ui.Window = null,
     before_paint: ?ui.Window.BeforePaintRegistration = null,
     workspace_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
+    recent_history_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
 
     pub fn init(
         allocator: Allocator,
@@ -222,6 +223,7 @@ pub const QuickAccessService = struct {
         self.ui_window = null;
         self.before_paint = null;
         self.workspace_listener = null;
+        self.recent_history_listener = null;
         self.on_show = .init(allocator);
         errdefer self.on_show.deinit();
         self.on_hide = .init(allocator);
@@ -291,6 +293,8 @@ pub const QuickAccessService = struct {
             try self.quick_input_context.?.registerListeners(self.interface());
         }
         self.workspace_listener = try workspace.on_did_change_workspace_folders.listenDisposable(self, onWorkspaceChanged);
+        self.recent_history_listener = try history.on_did_change_recent.listenDisposable(self, onRecentHistoryChanged);
+        errdefer if (self.recent_history_listener) |listener| listener.dispose();
 
         return self;
     }
@@ -390,6 +394,8 @@ pub const QuickAccessService = struct {
     pub fn deinit(self: *QuickAccessService) void {
         if (self.workspace_listener) |listener| listener.dispose();
         self.workspace_listener = null;
+        if (self.recent_history_listener) |listener| listener.dispose();
+        self.recent_history_listener = null;
         self.detachWindow();
         if (self.quick_input_context) |*context| context.dispose();
         self.input.deinit();
@@ -432,6 +438,11 @@ pub const QuickAccessService = struct {
         if (self.controller.isVisible()) self.controller.pickerRef().clearItems();
         if (self.isFilePickerActive()) self.startFileSession();
         if (self.controller.isVisible()) try self.controller.refresh();
+    }
+
+    fn onRecentHistoryChanged(_: void, self: *QuickAccessService) !void {
+        if (!self.isFilePickerActive()) return;
+        try self.controller.refresh();
     }
 
     /// Ends a running listing so the old workspace can be released. The
@@ -1280,6 +1291,39 @@ test "QuickAccessService: direct controller hide ends the file session" {
     service.controller.hide();
     try std.testing.expect(!service.file_session_active);
     try std.testing.expect(!service.file_search.isBusy());
+}
+
+test "QuickAccessService: refreshes the file picker when recent history prunes a deleted file" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const context = try WorkspaceContextService.initEmpty(allocator, "test");
+    defer context.deinit();
+    var history = HistoryService.init(allocator);
+    defer history.deinit();
+    try history.add("/w/gone.txt");
+    var commands = CommandRegistry.init(allocator);
+    defer commands.deinit();
+    const State = struct {
+        fn openFile(_: *anyopaque, _: []const u8) anyerror!void {}
+        fn report(_: *anyopaque, _: []const u8) void {}
+    };
+    var state = State{};
+    const service = try QuickAccessService.init(allocator, io, context, &history, &commands, .{
+        .context = &state,
+        .open_file = State.openFile,
+        .report_error = State.report,
+    });
+    defer service.deinit();
+
+    try service.showFilePicker();
+    try std.testing.expectEqual(@as(usize, 1), service.controller.pickerRef().rows.items.len);
+
+    const files = @import("../../../../platform/files/common/files.zig");
+    var event = try files.FileChangesEvent.init(allocator, &.{.{ .type = .DELETED, .resource = "file:///w/gone.txt" }}, false);
+    defer event.deinit();
+    try HistoryService.onDidFilesChange(event, &history);
+    try std.testing.expectEqual(@as(usize, 0), history.getHistory().len);
+    try std.testing.expectEqual(@as(usize, 0), service.controller.pickerRef().rows.items.len);
 }
 
 test "QuickAccessService: workspace folder changes replace the active file session" {

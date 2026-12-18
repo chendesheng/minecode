@@ -3,6 +3,8 @@
 // Terminal editor inputs identify local resources by their native paths.
 // Excludes are resolved once for the whole configuration instead of per
 // workspace root, and deleted paths are pruned from the file watcher events.
+// The recent-list change emitter notifies Quick Access after pruning so an
+// already open picker drops the deleted row.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const editor_common = @import("../../../common/editor.zig");
@@ -233,6 +235,10 @@ pub const HistoryService = struct {
     allocator: Allocator,
     paths: std.ArrayList([]u8),
     max: usize = max_history_items,
+    /// Fired when file changes or exclusion updates remove entries from the
+    /// recently opened list. Quick Access refreshes an open file picker so a
+    /// deletion reported after the picker was shown does not leave a stale row.
+    on_did_change_recent: Emitter(void),
     storage: ?storage_mod.IStorageService = null,
     save_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     workspaces: ?recent.IWorkspacesService = null,
@@ -543,6 +549,7 @@ pub const HistoryService = struct {
         return .{
             .allocator = allocator,
             .paths = .empty,
+            .on_did_change_recent = .init(allocator),
             .entries = .empty,
             .default_stacks = EditorNavigationStacks.init(allocator),
             .group_stacks = std.AutoHashMap(editor_common.GroupIdentifier, *EditorNavigationStacks).init(allocator),
@@ -553,6 +560,7 @@ pub const HistoryService = struct {
 
     pub fn deinit(self: *HistoryService) void {
         self.disposeEditorListeners();
+        self.on_did_change_recent.deinit();
         if (self.save_listener) |listener| listener.dispose();
         self.save_listener = null;
         self.storage = null;
@@ -662,6 +670,7 @@ pub const HistoryService = struct {
 
     fn removeExcludedFromHistory(self: *HistoryService) void {
         if (!self.history_loaded) return;
+        var changed = false;
         var index: usize = 0;
         while (index < self.paths.items.len) {
             if (self.included(self.paths.items[index])) {
@@ -670,7 +679,9 @@ pub const HistoryService = struct {
             }
             const removed = self.paths.orderedRemove(index);
             self.allocator.free(removed);
+            changed = true;
         }
+        if (changed) self.on_did_change_recent.fire({}) catch {};
     }
 
     /// Upstream `onDidFilesChange` deletion handling: removes the file and any
@@ -684,6 +695,7 @@ pub const HistoryService = struct {
         var scratch = std.heap.ArenaAllocator.init(self.allocator);
         defer scratch.deinit();
         const arena = scratch.allocator();
+        var changed = false;
         var index: usize = 0;
         while (index < self.paths.items.len) {
             defer _ = scratch.reset(.retain_capacity);
@@ -698,10 +710,12 @@ pub const HistoryService = struct {
             });
             if (event.contains(uri, &.{.DELETED})) {
                 self.allocator.free(self.paths.orderedRemove(index));
+                changed = true;
             } else {
                 index += 1;
             }
         }
+        if (changed) self.on_did_change_recent.fire({}) catch {};
     }
 
     /// Upstream `ensureHistoryLoaded`: on first use the stored recently-opened
@@ -826,10 +840,12 @@ pub const HistoryService = struct {
     }
 
     pub fn clearRecentlyOpened(self: *HistoryService) void {
+        const had_entries = self.paths.items.len > 0;
         for (self.paths.items) |path| self.allocator.free(path);
         self.paths.clearRetainingCapacity();
         self.history_loaded = true;
         self.saveState();
+        if (had_entries) self.on_did_change_recent.fire({}) catch {};
     }
 
     pub fn getHistory(self: *HistoryService) []const []u8 {

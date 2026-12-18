@@ -3231,7 +3231,8 @@ implementation and records remaining differences.
   entries, saved on will-save-state), so opening another folder never lists the
   previous folder's files. Resources matching `files.exclude`/`search.exclude`
   stay out of the list, and deleted files/folders are pruned when the file
-  watcher reports them. `workbench.editor.navigationScope` chooses the
+  watcher reports them; an open file picker refreshes when that pruning
+  removes entries. `workbench.editor.navigationScope` chooses the
   default, per-group or per-editor navigation stacks, and changing it starts
   fresh stacks, as upstream does. Back and Forward reopen a file in the
   recorded group even when another split already shows it. Mouse

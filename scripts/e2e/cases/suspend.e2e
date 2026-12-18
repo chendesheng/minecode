@@ -30,5 +30,18 @@ type "fg" Enter
 expect app() running
 expect screen(.editor) "ExternalAfterResume"
 expect-not screen(.editor) "Changed SuspendFixtureText"
+
+# Deleting the file while suspended prunes it from the recent list. If Go to
+# File opens before the watcher delivers the deletion, the open picker updates
+# instead of keeping the deleted row.
+type Ctrl+Z
+expect app() suspended
+type "rm suspend.txt" Enter
+expect-not file("suspend.txt") exists
+type "fg" Enter
+expect app() running
+type Ctrl+P
+expect-not screen(.picker) "suspend.txt" --timeout 3
+type Escape
 type Alt+Q
 expect app() stopped
