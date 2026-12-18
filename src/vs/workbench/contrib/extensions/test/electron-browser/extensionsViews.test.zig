@@ -238,6 +238,33 @@ test "Extension list pre-release bookmark does not replace the extension icon" {
     try testing.expectEqual(@as(u32, 'P'), ui_window.grid().cluster[ui_window.grid().cols]);
 }
 
+test "Extension view empty message ellipsis uses the message color" {
+    const allocator = testing.allocator;
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 24, .rows = 2 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
+    const view = try initTestView(allocator);
+    defer view.deinit();
+    try view.setFilter("a very long query that overflows the view", .all);
+    try view.mountList(parent);
+    try view.render(ui.Rect.fromFloats(0, 0, 24, 1), true);
+    try ui_window.paintFrame();
+
+    const grid = ui_window.grid();
+    var ellipsis_col: ?usize = null;
+    for (0..24) |col| {
+        if (grid.cluster[grid.index(col, 0)] == 0x2026) {
+            ellipsis_col = col;
+            break;
+        }
+    }
+    const col = ellipsis_col orelse return error.MissingEllipsis;
+    const expected = ui.cell.packColor(@import("../../browser/extensionsList.zig").colors(null).dim);
+    try testing.expectEqual(expected, grid.fg[grid.index(2, 0)]);
+    try testing.expectEqual(expected, grid.fg[grid.index(col, 0)]);
+}
+
 test "Extension list row measures CJK text in terminal cells" {
     const allocator = testing.allocator;
     var ui_window = try ui.Window.init(allocator, .{ .cols = 60, .rows = 3 });

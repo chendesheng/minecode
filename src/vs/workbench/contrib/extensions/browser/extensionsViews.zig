@@ -1043,6 +1043,7 @@ pub const ExtensionsListView = struct {
             .white_space = .pre,
             .overflow = .hidden,
             .text_overflow = .ellipsis,
+            .color = palette.dim,
         });
         const text = span.firstChild() orelse blk: {
             const created = try doc.createText(message);
@@ -1050,7 +1051,6 @@ pub const ExtensionsListView = struct {
             break :blk created;
         };
         try text.setTextContent(message);
-        try text.setStyle(.{ .color = palette.dim });
         var extra = span.nextSibling();
         while (extra) |node| : (extra = node.nextSibling()) try node.setStyle(.{ .display = .none });
     }
