@@ -36,7 +36,7 @@ file crumb-folder/breadcrumbs.json <<JSON
 JSON
 launch crumb-folder/breadcrumbs.json --cols 120 --rows 40
 expect screen(.editor) "nestedObject"
-expect screen(on-row="breadcrumbs.json") "│  crumb-folder"
+expect screen(on-row="breadcrumbs.json") "│ crumb-folder"
 expect screen(.sidebar,on-row="child-folder") ""
 # A file segment opens sibling files and folders, with a compact frame.
 click on-row="crumb-folder", text="breadcrumbs.json"

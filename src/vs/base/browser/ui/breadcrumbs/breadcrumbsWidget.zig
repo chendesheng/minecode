@@ -209,7 +209,7 @@ pub const BreadcrumbsWidget = struct {
     }
 
     fn paddingLeft(width: usize) usize {
-        return @min(2, width -| 3);
+        return @min(1, width -| 3);
     }
 
     // editortitlecontrol.css limits each breadcrumb item to 80% of the
@@ -475,21 +475,20 @@ test "breadcrumbs widget: disabled hits, focus order and focused selection" {
     widget.hovered = 1;
     try widget.drawDom(doc, root, 0, 20, style, true);
     try surface.paintFrame();
-    try std.testing.expectEqual(blue.fg, surface.grid().fg[surface.grid().index(2, 0)]);
+    try std.testing.expectEqual(blue.fg, surface.grid().fg[surface.grid().index(1, 0)]);
 
     widget.setSelection(null);
     widget.hovered = 0;
     root.clearChildren();
     try widget.drawDom(doc, root, 0, 20, style, true);
     try surface.paintFrame();
-    try std.testing.expectEqual(green.fg, surface.grid().fg[surface.grid().index(2, 0)]);
+    try std.testing.expectEqual(green.fg, surface.grid().fg[surface.grid().index(1, 0)]);
 
     try std.testing.expect(widget.hitAt(0) == null);
-    try std.testing.expect(widget.hitAt(1) == null);
-    try std.testing.expectEqual(@as(?usize, 0), widget.hitAt(2));
-    try std.testing.expectEqual(@as(?usize, 2), widget.hitStart(0));
+    try std.testing.expectEqual(@as(?usize, 0), widget.hitAt(1));
+    try std.testing.expectEqual(@as(?usize, 1), widget.hitStart(0));
     widget.setEnabled(false);
-    try std.testing.expect(widget.hitAt(2) == null);
+    try std.testing.expect(widget.hitAt(1) == null);
 
     // Overflow reveals the last real item and never synthesizes a crumb.
     widget.setEnabled(true);
@@ -499,7 +498,7 @@ test "breadcrumbs widget: disabled hits, focus order and focused selection" {
     root.clearChildren();
     try widget.drawDom(doc, root, 0, 5, style, false);
     try surface.paintFrame();
-    try std.testing.expectEqual(@as(usize, 2), widget.scroll.offset);
+    try std.testing.expectEqual(@as(usize, 1), widget.scroll.offset);
     try std.testing.expectEqual(@as(u32, 'a'), surface.grid().cluster[surface.grid().index(0, 0)]);
     try std.testing.expectEqual(@as(?usize, 0), widget.hitAt(0));
     try std.testing.expectEqual(@as(?usize, 1), widget.hitAt(4));
@@ -508,9 +507,9 @@ test "breadcrumbs widget: disabled hits, focus order and focused selection" {
     try widget.drawDom(doc, root, 0, 5, style, false);
     try surface.paintFrame();
     try std.testing.expectEqual(@as(usize, 0), widget.scroll.offset);
-    try std.testing.expectEqual(@as(?usize, 0), widget.hitAt(2));
+    try std.testing.expectEqual(@as(?usize, 0), widget.hitAt(1));
     try std.testing.expectEqual(@as(?usize, null), widget.hitAt(4));
     // Vertical wheel is mapped to the same horizontal axis.
     try std.testing.expect(widget.scrollBy(0, 10));
-    try std.testing.expectEqual(@as(usize, 2), widget.scroll.offset);
+    try std.testing.expectEqual(@as(usize, 1), widget.scroll.offset);
 }

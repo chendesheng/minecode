@@ -393,6 +393,9 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
             try std.testing.expectEqual(expected_icon.color, breadcrumb_icon.color);
 
             const start = control.widget.hitStart(0).?;
+            const pane_left = pane.rect.x.snap();
+            try std.testing.expectEqual(pane_left + 1, start);
+            try std.testing.expect(control.widget.hitAt(pane_left) == null);
             // A model change can publish items before the next frame is drawn.
             try control.rebuildItems();
             var click = ui.MouseEvent{ .kind = .down, .x = start, .y = 1, .button = .left };
@@ -407,6 +410,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
                 workbench.setCellBorderCapabilities(caps);
                 try renderFrame(workbench, &out.writer);
                 const left = picker.rect.x.snap();
+                try std.testing.expectEqual(start, left);
                 const right = picker.rect.right().snap() - 1;
                 const top = picker.rect.y.snap();
                 const bottom = picker.rect.bottom().snap() - 1;

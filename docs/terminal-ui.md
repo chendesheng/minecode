@@ -1173,8 +1173,8 @@ and leaves the window open. Closing the window does not close the editors;
 they are still mounted while `onWillShutdown` persists the session and layout.
 
 The breadcrumb row is the cell adaptation of `breadcrumbsWidget.ts` and
-`breadcrumbsControl.ts`. A two-cell leading inset aligns the first segment
-with the editor chrome. Items are painted left to right with a dim `>` between
+`breadcrumbsControl.ts`. A one-cell leading inset separates the first segment
+from the pane edge. Items are painted left to right with a dim `>` between
 them; a file segment starts with the Explorer's Nerd Font file icon (glyph and
 color), while folder segments have no icon, matching upstream's `hideIcon`;
 focused/selected items are underlined and white, hovered items brighten,

@@ -214,7 +214,7 @@ test "breadcrumbs widget: reveal, focus cancellation and label ellipsis" {
     try std.testing.expectEqual(@as(?usize, 0), widget.hitStart(1));
     widget.focusPrev();
     try std.testing.expectEqual(@as(?usize, 0), widget.getFocused());
-    try std.testing.expectEqual(@as(?usize, 2), widget.hitStart(0));
+    try std.testing.expectEqual(@as(?usize, 1), widget.hitStart(0));
     // A larger viewport restores all items without stale scroll offset.
     try surface.resize(80, 1);
     root.clearChildren();
@@ -257,11 +257,11 @@ test "breadcrumbs widget: minimal focus reveal keeps a partially visible item" {
     try row.draw(&widget, style, true);
     try std.testing.expectEqual(@as(?usize, 1), widget.getFocused());
     try std.testing.expectEqual(@as(usize, 0), widget.scroll.offset);
-    try std.testing.expectEqual(@as(?usize, 18), widget.hitStart(1));
+    try std.testing.expectEqual(@as(?usize, 17), widget.hitStart(1));
     try std.testing.expectEqual(@as(?usize, 20), widget.hitEnd(1));
     const clipped = try row.surface.grid().rowText(allocator, 0);
     defer allocator.free(clipped);
-    try std.testing.expect(std.mem.endsWith(u8, clipped, "Lo"));
+    try std.testing.expect(std.mem.endsWith(u8, clipped, "Lon"));
 
     // An explicit reveal, unlike keyboard focus, always scrolls to the tail.
     widget.revealLast();
