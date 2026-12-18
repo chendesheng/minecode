@@ -172,3 +172,21 @@ test "ExtensionManagementService: select different Git revisions of the same ext
         try std.testing.expect(std.mem.endsWith(u8, selected.location, revision));
     }
 }
+
+test "ExtensionManagementService: installs local and Git sources through one command path" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const len = try tmp.dir.realPath(io, &buffer);
+    const root = buffer[0..len];
+    const fixture = try std.fs.path.join(allocator, &.{ root, "fixture.vsix" });
+    defer allocator.free(fixture);
+    try tmp.dir.writeFile(io, .{ .sub_path = "fixture.vsix", .data = @embedFile("fixture.vsix") });
+    try management.installVSIXFileOrRepository(allocator, io, root, null, "", fixture);
+    const scanner = @import("../../common/extensionsScannerService.zig");
+    var inventory = try scanner.scanAllExtensions(allocator, io, null, root);
+    defer inventory.deinit(allocator);
+    try std.testing.expect(inventory.find("pub.example") != null);
+}

@@ -14,6 +14,7 @@ const product = @import("../../product/common/product.zig");
 const scanner = @import("../common/extensionsScannerService.zig");
 const signature_service = @import("extensionSignatureVerificationService.zig");
 const profiles = @import("../common/extensionsProfileScannerService.zig");
+const git_package = @import("gitExtensionPackage.zig");
 
 const Manifest = struct {
     name: []const u8,
@@ -365,6 +366,18 @@ pub fn installVSIXFileWithRevision(allocator: Allocator, io: std.Io, location: [
     defer allocator.free(bytes);
     var source: GallerySource = .{ .service_url = service_url };
     try installWithOptions(allocator, io, location, system_location, bytes, null, null, if (service_url.len > 0) .{ .context = &source, .resolve = GallerySource.resolve, .verify = GallerySource.verify } else null, false, true, null, null, .{ .git_revision = git_revision });
+}
+
+/// Minecode adaptation: the workbench install command accepts either a local
+/// VSIX path or an extension Git remote. Git remotes are shallow-cloned and
+/// packaged like `--install-extension`, then published with their commit
+/// revision so different revisions of the same manifest version stay
+/// independently selectable.
+pub fn installVSIXFileOrRepository(allocator: Allocator, io: std.Io, location: []const u8, system_location: ?[]const u8, service_url: []const u8, input: []const u8) !void {
+    if (!git_package.isRepository(input)) return installVSIXFile(allocator, io, location, system_location, service_url, input);
+    const package = try git_package.prepare(allocator, io, location, input, &.{}, null);
+    defer package.deinit(allocator, io);
+    return installVSIXFileWithRevision(allocator, io, location, system_location, service_url, package.path, package.revision);
 }
 
 /// Remove the selected identifiers from the default profile together. The

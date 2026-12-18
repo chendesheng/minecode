@@ -220,6 +220,10 @@ minecode --install-extension git@github.com:roc-lang/roc-vscode.git
 minecode --install-extension https://github.com/roc-lang/roc-vscode.git
 ```
 
+The `Extensions: Install from VSIX...` command also accepts a local VSIX path
+or either Git address form from its input prompt. Git installs use the default
+shallow clone and packaging script selection.
+
 Minecode shallow-clones the default branch and initializes declared submodules.
 Use `--git-arg=--branch=<branch-or-tag>` to choose a revision by name. Each
 `--git-arg` contributes one argument to `git clone` in the supplied order.
@@ -1138,8 +1142,9 @@ engine and archive entries, and publishes the selected versions together.
 The active version is recorded in the extension profile; cached versions can
 be selected again. Open VSX Ed25519 signatures are verified natively when
 available; unsupported signatures are not treated as verified. The command
-`Extensions: Install from VSIX...` accepts a local package path. Built-ins
-cannot be uninstalled. Global enablement is persisted in
+`Extensions: Install from VSIX...` accepts a local package path or a Git
+repository URL, building Git sources like `--install-extension <git-url>`.
+Built-ins cannot be uninstalled. Global enablement is persisted in
 `<user-data-dir>/User/globalStorage/extensions.state.json` under
 `extensionsIdentifiers/disabled`; workspace overrides are persisted separately.
 

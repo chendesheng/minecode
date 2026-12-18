@@ -9,6 +9,8 @@
 const std = @import("std");
 const service_mod = @import("../../browser/extensionsWorkbenchService.zig");
 const enablement_mod = @import("../../../../services/extensionManagement/browser/extensionEnablementService.zig");
+const quick_input = @import("../../../../../platform/quickinput/common/quickInput.zig");
+const Emitter = @import("../../../../../base/common/event.zig").Emitter;
 const ExtensionsWorkbenchService = service_mod.ExtensionsWorkbenchService;
 const ExtensionEnablementService = enablement_mod.ExtensionEnablementService;
 const Store = enablement_mod.Store;
@@ -44,6 +46,58 @@ const TestStore = struct {
         if (self.value) |old| self.allocator.free(old);
         self.value = try self.allocator.dupe(u8, value);
     }
+};
+
+const InputFake = struct {
+    allocator: std.mem.Allocator,
+    result: ?[]const u8,
+    placeholder: ?[]const u8 = null,
+    on_show: Emitter(void),
+    on_hide: Emitter(void),
+
+    fn init(allocator: std.mem.Allocator, result: ?[]const u8) InputFake {
+        return .{
+            .allocator = allocator,
+            .result = result,
+            .on_show = Emitter(void).init(allocator),
+            .on_hide = Emitter(void).init(allocator),
+        };
+    }
+
+    fn deinit(self: *InputFake) void {
+        self.on_show.deinit();
+        self.on_hide.deinit();
+    }
+
+    fn service(self: *InputFake) quick_input.IQuickInputService {
+        return .{
+            .quick_access = undefined,
+            .context = self,
+            .pick_fn = unexpectedPick,
+            .input_fn = input,
+            .show_session_fn = unexpectedSession,
+            .update_session_fn = unexpectedUpdate,
+            .hide_session_fn = unexpectedHide,
+            .on_show = &self.on_show,
+            .on_hide = &self.on_hide,
+        };
+    }
+
+    fn input(context: *anyopaque, placeholder: []const u8, handler: quick_input.InputResultHandler, handler_context: *anyopaque) anyerror!void {
+        const self: *InputFake = @ptrCast(@alignCast(context));
+        self.placeholder = placeholder;
+        try handler(handler_context, self.result);
+    }
+    fn unexpectedPick(_: *anyopaque, _: []const quick_input.QuickPickItem, _: quick_input.IPickOptions, _: quick_input.PickResultHandler, _: *anyopaque) anyerror!void {
+        return error.Unexpected;
+    }
+    fn unexpectedSession(_: *anyopaque, _: quick_input.SessionOptions, _: quick_input.SessionCallbacks) anyerror!void {
+        return error.Unexpected;
+    }
+    fn unexpectedUpdate(_: *anyopaque, _: *anyopaque, _: quick_input.SessionUpdate) anyerror!bool {
+        return error.Unexpected;
+    }
+    fn unexpectedHide(_: *anyopaque, _: *anyopaque) void {}
 };
 
 const Fixture = struct {
@@ -138,6 +192,45 @@ test "test for installed extensions" {
     const user = service.find("pub.user-extension").?;
     try testing.expect(!user.is_builtin);
     try testing.expectEqualStrings("User Extension", user.display_name);
+}
+
+test "ExtensionsWorkbenchService: install command accepts VSIX paths and Git remotes" {
+    const allocator = std.testing.allocator;
+    var fixture = try Fixture.init(allocator);
+    defer fixture.deinit();
+    var enablement = try ExtensionEnablementService.init(allocator, null);
+    defer enablement.deinit();
+    var service = try ExtensionsWorkbenchService.init(allocator, io, .{
+        .system_location = fixture.system,
+        .user_location = fixture.user,
+        .enablement = enablement,
+    });
+    defer service.deinit();
+    var input = InputFake.init(allocator, null);
+    defer input.deinit();
+    service.quick_input = input.service();
+
+    for ([_][]const u8{
+        "https://github.com/org/repo.git",
+        "ssh://git@example.com:2222/org/repo.git",
+        "git@github.com:org/repo.git",
+        "fixtures/example.vsix",
+        "C:\\fixtures\\example.VSIX",
+    }) |source| {
+        input.result = source;
+        // The source passed validation and reached the management operation,
+        // which needs an attached window in this headless service test.
+        try testing.expectError(error.ExtensionManagementUnavailable, service.installFromVSIX());
+        try testing.expect(std.mem.indexOf(u8, input.placeholder.?, "Git URL") != null);
+    }
+    for ([_][]const u8{ "extension.vsixx", "publisher.extension", "git@github.com" }) |source| {
+        input.result = source;
+        try testing.expectError(error.InvalidVSIXPath, service.installFromVSIX());
+    }
+    input.result = "";
+    try service.installFromVSIX();
+    input.result = null;
+    try service.installFromVSIX();
 }
 
 test "test system extensions can be disabled" {

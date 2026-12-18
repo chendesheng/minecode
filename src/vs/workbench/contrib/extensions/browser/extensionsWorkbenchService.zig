@@ -15,6 +15,7 @@ const model = @import("../common/extensions.zig");
 const IExtension = model.IExtension;
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const management = @import("../../../../platform/extensionManagement/node/extensionManagementService.zig");
+const git_package = @import("../../../../platform/extensionManagement/node/gitExtensionPackage.zig");
 const gallery = @import("../../../../platform/extensionManagement/common/extensionGalleryService.zig");
 const dialogs = @import("../../../../platform/dialogs/common/dialogs.zig");
 const quick = @import("../../../../platform/quickinput/common/quickInput.zig");
@@ -184,7 +185,7 @@ fn runManagement(job: *ManagementJob) anyerror!void {
     const io = job.service.window.?.io;
     switch (job.operation) {
         .install => try dispatch.workerCall(io, management.installFromGallery, .{ job.service.allocator, dispatch.backingIo(io), job.location, job.system_location, job.gallery_url, job.url, job.identifier, job.version, job.prerelease, job.pinned, job.target_platform, job.uuid, job.verify_signature, job.require_verified }),
-        .install_vsix => try dispatch.workerCall(io, management.installVSIXFile, .{ job.service.allocator, dispatch.backingIo(io), job.location, job.system_location, job.gallery_url, job.url }),
+        .install_vsix => try dispatch.workerCall(io, management.installVSIXFileOrRepository, .{ job.service.allocator, dispatch.backingIo(io), job.location, job.system_location, job.gallery_url, job.url }),
         .update_metadata => try dispatch.workerCall(io, management.updatePinned, .{ job.service.allocator, dispatch.backingIo(io), job.location, job.identifier, job.pinned }),
         .uninstall => try dispatch.workerCall(io, management.uninstallMany, .{ job.service.allocator, dispatch.backingIo(io), job.location, job.identifiers }),
     }
@@ -1046,14 +1047,14 @@ pub const ExtensionsWorkbenchService = struct {
 
     pub fn installFromVSIX(self: *ExtensionsWorkbenchService) !void {
         const input = self.quick_input orelse return error.QuickInputUnavailable;
-        try input.input("Path to extension VSIX package", selectVSIX, self);
+        try input.input("Path to extension VSIX package or Git URL", selectVSIX, self);
     }
 
     fn selectVSIX(context: *anyopaque, path: ?[]const u8) !void {
         const self: *ExtensionsWorkbenchService = @ptrCast(@alignCast(context));
         const selected = path orelse return;
         if (selected.len == 0) return;
-        if (!std.ascii.eqlIgnoreCase(std.fs.path.extension(selected), ".vsix")) return error.InvalidVSIXPath;
+        if (!std.ascii.eqlIgnoreCase(std.fs.path.extension(selected), ".vsix") and !git_package.isRepository(selected)) return error.InvalidVSIXPath;
         try self.startManagement(.install_vsix, "", "", selected, false, true);
     }
 
