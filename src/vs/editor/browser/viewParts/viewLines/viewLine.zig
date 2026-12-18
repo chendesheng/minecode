@@ -386,8 +386,8 @@ pub const ViewLine = struct {
         background: ?ui.Color = null,
         base_background: ui.Color = .{ .r = 30, .g = 30, .b = 30 },
         decorations: []const @import("../decorations/decorations.zig").LineDecoration = &.{},
-        flags: []u32,
-        decoration_bits_fn: ?*const fn (classes: []const u8) u32 = null,
+        flags: []u64,
+        decoration_bits_fn: ?*const fn (classes: []const u8) u64 = null,
         /// Upstream `inline-folded`: a collapsed region paints an ellipsis
         /// after the line's text content.
         folded_ellipsis: bool = false,
@@ -409,7 +409,7 @@ pub const ViewLine = struct {
     /// cache, so equal parts reuse one style object.
     pub const PartStyleFn = struct {
         context: ?*anyopaque = null,
-        apply: *const fn (context: ?*anyopaque, part: view_line_renderer.RenderedPart, flag: u32) anyerror!*const ui.style.PaintStyle,
+        apply: *const fn (context: ?*anyopaque, part: view_line_renderer.RenderedPart, flag: u64) anyerror!*const ui.style.PaintStyle,
     };
 
     pub fn paint(
@@ -569,7 +569,7 @@ pub const ViewLine = struct {
             if (decoded.len == 0) break;
             const width = measureCellWidth(decoded.cp);
 
-            var flag: u32 = if (cell < options.flags.len) options.flags[cell] else 0;
+            var flag: u64 = if (cell < options.flags.len) options.flags[cell] else 0;
             if (part.decoration_class) |classes| {
                 if (options.decoration_bits_fn) |bits_fn| {
                     const bits = bits_fn(classes);

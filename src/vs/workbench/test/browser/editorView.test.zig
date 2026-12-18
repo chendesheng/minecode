@@ -409,6 +409,61 @@ test "View: line-end cursors paint the end cell of every line" {
     try std.testing.expectEqual(caret, grid.bg[grid.index(gutter + 10, 2)]);
 }
 
+test "View: host cursor colors paint primary and secondary block cursors" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const editor = try editor_all.createFromText(
+        allocator,
+        io,
+        "alpha beta\ngamma delta",
+        "test.txt",
+        40,
+        6,
+    );
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    _ = view.setFocused(true);
+    try editor.setSelections(&.{
+        Selection.init(1, 1, 1, 1),
+        Selection.init(2, 1, 2, 1),
+    });
+    var owner: u8 = 0;
+    const colors = editor_options.TextEditorCursorColors{
+        .primary = .{ .foreground = .{ 0x3c, 0x38, 0x36 }, .background = .{ 0xfe, 0x80, 0x19 } },
+        .secondary = .{ .foreground = .{ 0x3c, 0x38, 0x36 }, .background = .{ 0xd6, 0x5d, 0x0e } },
+    };
+    editor.setCursorStyleOverride(&owner, .Block);
+    editor.setCursorColorsOverride(&owner, colors);
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try view.renderAnsi(&out.writer);
+
+    const gutter = editor.gutterWidth();
+    const grid = view.surface.grid();
+    const primary_bg = ui.cell.packColor(.{ .r = 0xfe, .g = 0x80, .b = 0x19 });
+    const secondary_bg = ui.cell.packColor(.{ .r = 0xd6, .g = 0x5d, .b = 0x0e });
+    const foreground = ui.cell.packColor(.{ .r = 0x3c, .g = 0x38, .b = 0x36 });
+    const primary = grid.index(gutter, 0);
+    const secondary = grid.index(gutter, 1);
+    try std.testing.expectEqual(primary_bg, grid.bg[primary]);
+    try std.testing.expectEqual(foreground, grid.fg[primary]);
+    try std.testing.expectEqual(secondary_bg, grid.bg[secondary]);
+    try std.testing.expectEqual(foreground, grid.fg[secondary]);
+    // The painted block replaces the hardware caret cell.
+    try std.testing.expect(view.surface.document().text_cursor == null);
+
+    editor.setCursorColorsOverride(&owner, null);
+    try view.renderAnsi(&out.writer);
+    try std.testing.expect(view.surface.document().text_cursor != null);
+    const restored = view.surface.grid();
+    try std.testing.expect(restored.bg[restored.index(gutter, 0)] != primary_bg);
+    try std.testing.expectEqual(Cell{ .row = 0, .col = gutter }, view.cursorCell().?);
+}
+
 test "View: wrapped caret follows painted indentation tabs and wide characters" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

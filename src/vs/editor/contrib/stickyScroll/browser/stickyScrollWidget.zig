@@ -116,7 +116,7 @@ pub const Host = struct {
     view_model: *const fn (context: *anyopaque) IViewModel,
     view_line_options: *const fn (context: *anyopaque) ViewLineOptions,
     style_fn: ViewLine.PartStyleFn,
-    decoration_bits_fn: ?*const fn (classes: []const u8) u32 = null,
+    decoration_bits_fn: ?*const fn (classes: []const u8) u64 = null,
     line_numbers: *const fn (context: *anyopaque) InternalEditorRenderLineNumbersOptions,
     cursor_model_line: *const fn (context: *anyopaque) usize,
     folding_model: *const fn (context: *anyopaque) ?*FoldingModel,
@@ -657,13 +657,13 @@ pub const StickyScrollWidget = struct {
         _ = line.renderLine(view_line, 0, 1, &viewport, null);
         if (line.getRenderedViewLine() == null) return null;
 
-        const flags = try allocator.alloc(u32, content_width);
+        const flags = try allocator.alloc(u64, content_width);
         @memset(flags, 0);
         const Style = struct {
             base: ViewLine.PartStyleFn,
             arena: *std.heap.ArenaAllocator,
             underline: bool,
-            fn apply(context: ?*anyopaque, part: view_line_renderer.RenderedPart, flag: u32) anyerror!*const ui.style.PaintStyle {
+            fn apply(context: ?*anyopaque, part: view_line_renderer.RenderedPart, flag: u64) anyerror!*const ui.style.PaintStyle {
                 const adapter: *@This() = @ptrCast(@alignCast(context.?));
                 const style = try adapter.base.apply(adapter.base.context, part, flag);
                 if (!adapter.underline or style.underline orelse false) return style;

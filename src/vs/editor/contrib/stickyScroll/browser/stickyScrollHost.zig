@@ -17,7 +17,7 @@ const Host = sticky_widget.Host;
 pub const ViewCallbacks = struct {
     context: *anyopaque,
     style_fn: ViewLine.PartStyleFn,
-    decoration_bits_fn: ?*const fn ([]const u8) u32,
+    decoration_bits_fn: ?*const fn ([]const u8) u64,
     colors: *const fn (*anyopaque) Colors,
     focus_editor: *const fn (*anyopaque) void,
 };

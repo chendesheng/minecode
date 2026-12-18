@@ -1007,15 +1007,16 @@ pub const TerminalViewHost = struct {
         text_width: usize,
         cursor: Position,
         style_fn: ViewLine.PartStyleFn,
-        decoration_bits_fn: ?*const fn (classes: []const u8) u32,
+        decoration_bits_fn: ?*const fn (classes: []const u8) u64,
         /// Resolve prepared decoration classes as each visible line paints.
         line_background: *const fn ([]const decorations_overlay_mod.LineDecoration, ?IColorTheme) ?ui.Color,
         palette: ?IColorTheme,
         scroll_shadow: ?ui.Color,
         /// Current-line border painted on the cell-border plane, when supported.
         current_line_border: ?ui.Color = null,
-        selected_flag: u32,
-        secondary_cursor_flag: u32,
+        selected_flag: u64,
+        secondary_cursor_flag: u64,
+        primary_cursor_flag: u64 = 0,
         background_color: ?ui.Color,
         base_background: ui.Color = .{ .r = 30, .g = 30, .b = 30 },
         ellipsis_style: ui.Style,
@@ -1086,12 +1087,14 @@ pub const TerminalViewHost = struct {
         // reserve the caret cell; otherwise a line-end secondary caret has no
         // cell and disappears.
         const cursors = self.getCursorRenderData();
+        const paint_primary_cursor = self.paintsPrimaryCursor();
         for (cursors) |cursor| {
-            if (!cursor.visible or cursor.plurality != .multi_secondary) continue;
+            if (!cursor.visible) continue;
+            if (cursor.plurality != .multi_secondary and !paint_primary_cursor) continue;
             if (cursor.position.lineNumber != view_line) continue;
             flags_len = @max(flags_len, cursor.left +| 1);
         }
-        const flags = try self.allocator.alloc(u32, flags_len);
+        const flags = try self.allocator.alloc(u64, flags_len);
         errdefer self.allocator.free(flags);
         @memset(flags, 0);
 
@@ -1117,11 +1120,13 @@ pub const TerminalViewHost = struct {
 
         const model_line = editor.modelLineNumber(view_line);
         const output_index = editor.outputLineIndex(view_line);
-        markSecondaryCursors(
+        markCursors(
             cursors,
             view_line,
             flags,
             args.secondary_cursor_flag,
+            args.primary_cursor_flag,
+            paint_primary_cursor,
         );
 
         var guides: []ViewLine.Guide = &.{};
@@ -1193,17 +1198,31 @@ pub const TerminalViewHost = struct {
         return guides.toOwnedSlice(self.allocator);
     }
 
-    fn markSecondaryCursors(
+    fn markCursors(
         cursors: []const ViewCursorRenderData,
         view_line: usize,
-        flags: []u32,
-        secondary_flag: u32,
+        flags: []u64,
+        secondary_flag: u64,
+        primary_flag: u64,
+        paint_primary: bool,
     ) void {
         for (cursors) |cursor| {
             if (!cursor.visible) continue;
-            if (cursor.plurality != .multi_secondary or cursor.position.lineNumber != view_line) continue;
-            if (cursor.left < flags.len) flags[cursor.left] |= secondary_flag;
+            if (cursor.position.lineNumber != view_line) continue;
+            const flag: u64 = if (cursor.plurality == .multi_secondary)
+                secondary_flag
+            else if (paint_primary)
+                primary_flag
+            else
+                continue;
+            if (cursor.left < flags.len) flags[cursor.left] |= flag;
         }
+    }
+
+    fn paintsPrimaryCursor(self: *const TerminalViewHost) bool {
+        if (self.editor.cursorColorsOverride() == null) return false;
+        const style = self.options.get(.effectiveCursorStyle);
+        return style == .Block or style == .BlockOutline;
     }
 
     pub fn getMaxLineWidth(self: *const TerminalViewHost) f64 {
@@ -1245,8 +1264,8 @@ pub const TerminalViewHost = struct {
     fn applyRangeDecorationFlags(
         self: *const TerminalViewHost,
         view_line: usize,
-        flags: []u32,
-        bits_fn: *const fn (classes: []const u8) u32,
+        flags: []u64,
+        bits_fn: *const fn (classes: []const u8) u64,
     ) void {
         for (self.decorationsForLine(view_line)) |decoration| {
             const range = decoration.cell_range orelse continue;

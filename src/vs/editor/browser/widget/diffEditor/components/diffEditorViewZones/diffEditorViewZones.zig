@@ -247,7 +247,7 @@ pub const DiffEditorViewZones = struct {
     mode: Mode = .disabled,
     modified_host: *TerminalViewHost,
     style_fn: ViewLine.PartStyleFn,
-    decoration_bits_fn: *const fn ([]const u8) u32,
+    decoration_bits_fn: *const fn ([]const u8) u64,
     render_indicators: bool,
     use_true_inline_view: bool = false,
     compare_move: ?*const diff_model.MovedText = null,
@@ -343,7 +343,7 @@ pub const DiffEditorViewZones = struct {
         records: std.ArrayList(ZoneRecord) = .empty,
     };
 
-    pub fn init(self: *DiffEditorViewZones, allocator: Allocator, original: *Editor, original_zones: *ZoneView.ViewZones, modified: *Editor, modified_zones: *ZoneView.ViewZones, modified_host: *TerminalViewHost, style_fn: ViewLine.PartStyleFn, decoration_bits_fn: *const fn ([]const u8) u32, render_indicators: bool, mappings: []const diff_model.DiffMapping) !void {
+    pub fn init(self: *DiffEditorViewZones, allocator: Allocator, original: *Editor, original_zones: *ZoneView.ViewZones, modified: *Editor, modified_zones: *ZoneView.ViewZones, modified_host: *TerminalViewHost, style_fn: ViewLine.PartStyleFn, decoration_bits_fn: *const fn ([]const u8) u64, render_indicators: bool, mappings: []const diff_model.DiffMapping) !void {
         self.* = .{
             .update_immediately = .{ .context = self, .run = invalidateAlignments, .queue = original.window_queue },
             .allocator = allocator,

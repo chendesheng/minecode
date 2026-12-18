@@ -401,7 +401,12 @@ pub const Editor = struct {
     on_did_content_size_change: Emitter(ContentSizeChangedEvent),
     // The extension host owns the override; the editor owns its local options.
     cursor_style_override: ?struct { owner: *const anyopaque, style: TextEditorCursorStyle } = null,
+    cursor_colors_override: ?struct { owner: *const anyopaque, colors: @import("../../../common/config/editorOptions.zig").TextEditorCursorColors } = null,
     cursor_style_options: ?struct {
+        context: *anyopaque,
+        update: *const fn (*anyopaque) void,
+    } = null,
+    cursor_colors_options: ?struct {
         context: *anyopaque,
         update: *const fn (*anyopaque) void,
     } = null,
@@ -1326,6 +1331,29 @@ pub const Editor = struct {
 
     pub fn cursorStyleOverride(self: *const Editor) ?TextEditorCursorStyle {
         return if (self.cursor_style_override) |value| value.style else null;
+    }
+
+    /// In-memory equivalent of overriding the cursor's theme colors for
+    /// native modal extensions. Clearing an older owner's override must not
+    /// undo a newer override.
+    pub fn setCursorColorsOverride(
+        self: *Editor,
+        owner: *const anyopaque,
+        colors: ?@import("../../../common/config/editorOptions.zig").TextEditorCursorColors,
+    ) void {
+        const previous = self.cursorColorsOverride();
+        if (colors) |value| {
+            self.cursor_colors_override = .{ .owner = owner, .colors = value };
+        } else {
+            if (self.cursor_colors_override == null or self.cursor_colors_override.?.owner != owner) return;
+            self.cursor_colors_override = null;
+        }
+        if (std.meta.eql(previous, colors)) return;
+        if (self.cursor_colors_options) |options| options.update(options.context);
+    }
+
+    pub fn cursorColorsOverride(self: *const Editor) ?@import("../../../common/config/editorOptions.zig").TextEditorCursorColors {
+        return if (self.cursor_colors_override) |value| value.colors else null;
     }
 
     /// Installs the sink that paints vim/helix incremental-search matches.

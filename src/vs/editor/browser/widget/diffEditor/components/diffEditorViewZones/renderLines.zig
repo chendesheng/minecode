@@ -134,7 +134,7 @@ pub const PaintOptions = struct {
         text_background: ?ui.Color,
     },
     style_fn: ViewLine.PartStyleFn,
-    decoration_bits_fn: *const fn ([]const u8) u32,
+    decoration_bits_fn: *const fn ([]const u8) u64,
     selection: ?Range = null,
     flash: ?Range = null,
 };
@@ -234,7 +234,7 @@ fn renderOriginalLine(allocator: std.mem.Allocator, doc: *ui.Document, content: 
     const rendered = try renderer.renderLine(allocator, input);
     defer rendered.deinit(allocator);
     const width = info.width +| info.scroll_left;
-    const flags = try allocator.alloc(u32, 0);
+    const flags = try allocator.alloc(u64, 0);
     defer allocator.free(flags);
     const line = try ViewLine.paintTransient(doc, &input, &rendered, .{
         .left_cells = 0,

@@ -15,6 +15,21 @@ pub const RenderLineNumbersType = standaloneEnums.RenderLineNumbersType;
 pub const RenderMinimap = standaloneEnums.RenderMinimap;
 pub const TextEditorCursorBlinkingStyle = standaloneEnums.TextEditorCursorBlinkingStyle;
 pub const TextEditorCursorStyle = standaloneEnums.TextEditorCursorStyle;
+
+/// Host-scoped cursor colors for the terminal cell cursor. Each field is an
+/// RGB triple; the primary cursor and the other cursors are separate so a
+/// modal extension can mirror Helix's `ui.cursor.primary.*`/`ui.cursor.*`
+/// theme scopes.
+pub const TextEditorCursorColor = struct {
+    foreground: [3]u8,
+    background: [3]u8,
+};
+
+pub const TextEditorCursorColors = struct {
+    primary: TextEditorCursorColor,
+    secondary: TextEditorCursorColor,
+};
+
 const ScrollbarVisibility = scrollable.ScrollbarVisibility;
 
 pub fn clampedInt(input: ?*const std.json.Value, default: i32, minimum: i32, maximum: i32) i32 {

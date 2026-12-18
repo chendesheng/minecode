@@ -24,6 +24,7 @@ pub const KeyInputEvent = key_input.KeyInputEvent;
 pub const ITextEdit = @import("../../../editor/contrib/modal/common/modalHost.zig").ITextEdit;
 pub const ITextEditor = @import("../../../editor/contrib/modal/common/modalHost.zig").ITextEditor;
 pub const TextEditorCursorStyle = @import("../../../editor/common/config/editorOptions.zig").TextEditorCursorStyle;
+pub const TextEditorCursorColors = @import("../../../editor/common/config/editorOptions.zig").TextEditorCursorColors;
 
 pub const EditorChangeListener = struct {
     context: *anyopaque,
@@ -39,6 +40,7 @@ pub const IEditorService = struct {
     active_text_editor_fn: *const fn (context: *anyopaque) ?ITextEditor,
     on_did_change_active_editor_fn: *const fn (context: *anyopaque, listener: EditorChangeListener) anyerror!IDisposable,
     set_active_cursor_style_fn: *const fn (context: *anyopaque, style: ?TextEditorCursorStyle) anyerror!void,
+    set_active_cursor_colors_fn: *const fn (context: *anyopaque, colors: ?TextEditorCursorColors) anyerror!void,
 
     pub fn registerSelectionFormatter(self: IEditorService, formatter: SelectionFormatter) !IDisposable {
         return self.register_selection_formatter_fn(self.context, formatter);
@@ -50,6 +52,11 @@ pub const IEditorService = struct {
     /// releases this host's override and restores the configured option.
     pub fn setActiveCursorStyle(self: IEditorService, style: ?TextEditorCursorStyle) !void {
         try self.set_active_cursor_style_fn(self.context, style);
+    }
+    /// Temporarily overrides the active text editor's cursor colors. Null
+    /// releases this host's override and restores the theme colors.
+    pub fn setActiveCursorColors(self: IEditorService, colors: ?TextEditorCursorColors) !void {
+        try self.set_active_cursor_colors_fn(self.context, colors);
     }
     pub fn onDidChangeActiveEditor(self: IEditorService, listener: EditorChangeListener) !IDisposable {
         return self.on_did_change_active_editor_fn(self.context, listener);

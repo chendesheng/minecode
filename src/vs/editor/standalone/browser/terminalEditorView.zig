@@ -222,42 +222,44 @@ pub const Cell = editor_view.Cell;
 pub const DecorationOwner = terminal_decorations.DecorationOwner;
 
 pub const CellFlag = struct {
-    pub const normal: u32 = 0;
-    pub const selected: u32 = 1 << 0;
-    pub const secondary_cursor: u32 = 1 << 1;
-    pub const find_match: u32 = 1 << 2;
-    pub const current_find_match: u32 = 1 << 3;
-    pub const find_scope: u32 = 1 << 4;
-    pub const bracket_match: u32 = 1 << 5;
-    pub const hover_highlight: u32 = 1 << 6;
-    pub const word_highlight_text: u32 = 1 << 7;
-    pub const word_highlight: u32 = 1 << 8;
-    pub const word_highlight_strong: u32 = 1 << 9;
-    pub const snippet_placeholder: u32 = 1 << 10;
-    pub const finish_snippet_placeholder: u32 = 1 << 11;
-    pub const value_set_replacement: u32 = 1 << 12;
-    pub const search_range_highlight: u32 = 1 << 13;
-    pub const diagnostic_error: u32 = 1 << 14;
-    pub const diagnostic_warning: u32 = 1 << 15;
-    pub const diagnostic_info: u32 = 1 << 16;
-    pub const diagnostic_hint: u32 = 1 << 17;
+    pub const normal: u64 = 0;
+    pub const selected: u64 = 1 << 0;
+    pub const secondary_cursor: u64 = 1 << 1;
+    pub const find_match: u64 = 1 << 2;
+    pub const current_find_match: u64 = 1 << 3;
+    pub const find_scope: u64 = 1 << 4;
+    pub const bracket_match: u64 = 1 << 5;
+    pub const hover_highlight: u64 = 1 << 6;
+    pub const word_highlight_text: u64 = 1 << 7;
+    pub const word_highlight: u64 = 1 << 8;
+    pub const word_highlight_strong: u64 = 1 << 9;
+    pub const snippet_placeholder: u64 = 1 << 10;
+    pub const finish_snippet_placeholder: u64 = 1 << 11;
+    pub const value_set_replacement: u64 = 1 << 12;
+    pub const search_range_highlight: u64 = 1 << 13;
+    pub const diagnostic_error: u64 = 1 << 14;
+    pub const diagnostic_warning: u64 = 1 << 15;
+    pub const diagnostic_info: u64 = 1 << 16;
+    pub const diagnostic_hint: u64 = 1 << 17;
     /// `.squiggly-unnecessary`: the main dashed/dim hint decoration.
-    pub const diagnostic_unnecessary: u32 = 1 << 18;
+    pub const diagnostic_unnecessary: u64 = 1 << 18;
     /// `.squiggly-inline-deprecated`: the inline line-through tag.
-    pub const diagnostic_deprecated: u32 = 1 << 19;
-    pub const char_insert: u32 = 1 << 20;
-    pub const char_delete: u32 = 1 << 21;
+    pub const diagnostic_deprecated: u64 = 1 << 19;
+    pub const char_insert: u64 = 1 << 20;
+    pub const char_delete: u64 = 1 << 21;
     /// `.squiggly-inline-unnecessary`: the inline opacity/dim tag.
-    pub const diagnostic_inline_unnecessary: u32 = 1 << 22;
-    pub const search_editor_match: u32 = 1 << 23;
-    pub const inline_deleted_text: u32 = 1 << 24;
-    pub const diff_deleted_selection: u32 = 1 << 25;
-    pub const symbol_highlight: u32 = 1 << 26;
-    pub const quickfix_highlight: u32 = 1 << 27;
-    pub const selection_highlight: u32 = 1 << 29;
-    pub const unicode_highlight: u32 = 1 << 31;
-    pub const definition_link: u32 = 1 << 30;
-    pub const selection_flash: u32 = 1 << 28;
+    pub const diagnostic_inline_unnecessary: u64 = 1 << 22;
+    pub const search_editor_match: u64 = 1 << 23;
+    pub const inline_deleted_text: u64 = 1 << 24;
+    pub const diff_deleted_selection: u64 = 1 << 25;
+    pub const symbol_highlight: u64 = 1 << 26;
+    pub const quickfix_highlight: u64 = 1 << 27;
+    pub const selection_highlight: u64 = 1 << 29;
+    pub const unicode_highlight: u64 = 1 << 31;
+    pub const definition_link: u64 = 1 << 30;
+    pub const selection_flash: u64 = 1 << 28;
+    /// Primary cursor cell painted from a host cursor-color override.
+    pub const primary_cursor: u64 = 1 << 32;
 };
 
 pub const find_match_background = [3]u8{ 80, 70, 20 };
@@ -318,7 +320,7 @@ pub const scrollbar_thumb_color = [3]u8{ 108, 108, 108 };
 const PaintStyleKey = struct {
     foreground: u9,
     attrs: u8,
-    flags: u32,
+    flags: u64,
     is_whitespace: bool,
     focused: bool,
     class: []const u8,
@@ -519,6 +521,7 @@ pub const View = struct {
         try self.terminal_view_host.viewRef().addContentWidget(self.ghost_text.widget());
 
         self.stop_rendering_listener = try editor.on_did_change_configuration.listen(self, onRenderLimitChanged);
+        editor.cursor_colors_options = .{ .context = self, .update = onCursorColorsOverrideChanged };
         editor.setScrollbarWidth(overviewRulerWidth(editor));
         self.scrollbar_width = editor.scrollbar_width;
         // The first paint/render flushes the initial render. Callers that only
@@ -546,6 +549,9 @@ pub const View = struct {
 
     pub fn deinit(self: *View) void {
         self.editor.on_did_change_configuration.unlisten(self.stop_rendering_listener);
+        if (self.editor.cursor_colors_options) |options| {
+            if (options.context == @as(*anyopaque, @ptrCast(self))) self.editor.cursor_colors_options = null;
+        }
         if (self.tab_focus) |mode| if (self.tab_focus_listener) |id| mode.on_did_change_tab_focus.unlisten(id);
         self.ghost_text.clear();
         self.block_nodes.deinit();
@@ -1655,6 +1661,13 @@ pub const View = struct {
         self.invalidate();
     }
 
+    fn onCursorColorsOverrideChanged(context: *anyopaque) void {
+        const self: *View = @ptrCast(@alignCast(context));
+        self.clearPaintStyles();
+        self.terminal_view_host.viewRef().forceShouldRender();
+        self.invalidate();
+    }
+
     fn onTabFocusChanged(_: bool, self: *View) !void {
         const effective = self.editor.getTabFocusMode();
         if (self.terminal_view_host.options.get(.tabFocusMode) == effective) return;
@@ -2176,6 +2189,9 @@ pub const View = struct {
     fn publishCursor(self: *View, doc: *ui.Document) void {
         const root = self.root_node orelse return;
         if (doc.focusedElement() != root or !self.cursor_visible) return doc.clearTextCursor(root);
+        // A block primary cursor painted from the host's cursor colors replaces
+        // the hardware cursor so the cell colors are not overpainted.
+        if (self.editor.cursorColorsOverride() != null and self.cursor_shape == .block) return doc.clearTextCursor(root);
         const cell = self.localCursorCell() orelse return doc.clearTextCursor(root);
         doc.text_cursor = .{
             .owner = root,
@@ -2270,7 +2286,7 @@ pub const View = struct {
     fn paintStyleForPart(
         self: *View,
         part: line_renderer.RenderedPart,
-        flag: u32,
+        flag: u64,
     ) !*const ui.style.PaintStyle {
         var attrs: u8 = 0;
         if (part.bold) attrs |= 1;
@@ -2313,6 +2329,7 @@ pub const View = struct {
             value.color = themedColor(self.theme_colors, "button.foreground", .{ 255, 255, 255 });
             value.background = themedColor(self.theme_colors, "button.background", .{ 14, 99, 156 });
         }
+        applyCursorColorOverride(&value, flag, self.editor.cursorColorsOverride());
 
         const class_copy = if (key.class.len > 0) try self.allocator.dupe(u8, key.class) else "";
         errdefer if (class_copy.len > 0) self.allocator.free(class_copy);
@@ -2333,7 +2350,7 @@ pub const View = struct {
     /// Maps a view-line decoration class list to terminal cell flags. Sticky
     /// scroll passes this to `ViewLine.paint` so inline decorations on a
     /// header line keep their cell styling.
-    pub fn decorationBitsFunction(self: *View) *const fn (classes: []const u8) u32 {
+    pub fn decorationBitsFunction(self: *View) *const fn (classes: []const u8) u64 {
         _ = self;
         return decorationBits;
     }
@@ -2644,6 +2661,7 @@ pub const View = struct {
             .scroll_shadow = shadow,
             .selected_flag = CellFlag.selected,
             .secondary_cursor_flag = CellFlag.secondary_cursor,
+            .primary_cursor_flag = CellFlag.primary_cursor,
             .background_color = self.currentLineBackground(),
             .current_line_border = if (self.renderSurface().cellBorders() and self.theme_colors != null and self.theme_colors.?.defines("editor.lineHighlightBorder"))
                 editor_theme.resolveColor(self.theme_colors, "editor.lineHighlightBorder", .{ 0, 122, 204 })
@@ -2996,7 +3014,7 @@ fn applyBracketHighlightPaint(style: *ui.style.PaintStyle, classes: []const u8, 
 fn paintStyleThunk(
     context: ?*anyopaque,
     part: line_renderer.RenderedPart,
-    flag: u32,
+    flag: u64,
 ) anyerror!*const ui.style.PaintStyle {
     const view: *View = @ptrCast(@alignCast(context orelse return &default_paint_style));
     return view.paintStyleForPart(part, flag);
@@ -3110,7 +3128,7 @@ fn setDecorationBackground(
     return true;
 }
 
-pub fn applyFlagPaint(style: *ui.style.PaintStyle, flag: u32, palette: ?IColorTheme, focused: bool) void {
+pub fn applyFlagPaint(style: *ui.style.PaintStyle, flag: u64, palette: ?IColorTheme, focused: bool) void {
     // The browser adds `SelectionsOverlay` before `DecorationsOverlay`, so the
     // selection paints first and every decoration background is stacked over
     // it. A cell has one background, so translucent decoration colors
@@ -3258,6 +3276,26 @@ pub fn applyFlagPaint(style: *ui.style.PaintStyle, flag: u32, palette: ?IColorTh
     }
 }
 
+/// Host cursor colors are an overlay on top of the syntax and decoration paint,
+/// matching Helix's cursor highlight scopes. The primary and other cursors have
+/// separate colors so a multi-cursor selection remains distinguishable.
+fn applyCursorColorOverride(
+    style: *ui.style.PaintStyle,
+    flag: u64,
+    colors: ?editor_options.TextEditorCursorColors,
+) void {
+    const override = colors orelse return;
+    if (flag & CellFlag.primary_cursor != 0) {
+        style.background = color(override.primary.background);
+        style.color = color(override.primary.foreground);
+        style.reverse = false;
+    } else if (flag & CellFlag.secondary_cursor != 0) {
+        style.background = color(override.secondary.background);
+        style.color = color(override.secondary.foreground);
+        style.reverse = false;
+    }
+}
+
 fn cursorShapeOf(style: editor_options.TextEditorCursorStyle) ui.screen.CursorShape {
     return switch (style) {
         .Line, .LineThin => .bar,
@@ -3344,8 +3382,8 @@ fn lineBackground(decorations: []const @import("../../browser/viewParts/decorati
 
 /// Parses the normalizer's merged class-name string (`"c1 c2"`) into cell
 /// flags. Unknown classes are ignored; they have no terminal paint rule.
-fn decorationBits(classes: []const u8) u32 {
-    var bits: u32 = 0;
+fn decorationBits(classes: []const u8) u64 {
+    var bits: u64 = 0;
     var iterator = std.mem.splitScalar(u8, classes, ' ');
     while (iterator.next()) |class_name| {
         if (decorationBit(class_name)) |bit| bits |= bit;
@@ -3353,7 +3391,7 @@ fn decorationBits(classes: []const u8) u32 {
     return bits;
 }
 
-pub fn decorationBit(class_name: []const u8) ?u32 {
+pub fn decorationBit(class_name: []const u8) ?u64 {
     if (std.mem.eql(u8, class_name, "findMatch") or std.mem.eql(u8, class_name, "findMatchInline")) return CellFlag.find_match;
     if (std.mem.eql(u8, class_name, "currentFindMatch") or std.mem.eql(u8, class_name, "currentFindMatchInline")) return CellFlag.current_find_match;
     if (std.mem.eql(u8, class_name, "findScope")) return CellFlag.find_scope;

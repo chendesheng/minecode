@@ -599,7 +599,7 @@ pub const ViewLines = struct {
 
     /// Per-line terminal paint data supplied by the host.
     pub const LinePaintData = struct {
-        flags: []u32,
+        flags: []u64,
         background: ?ui.Color = null,
         base_background: ui.Color = .{ .r = 30, .g = 30, .b = 30 },
         decorations: []const @import("../decorations/decorations.zig").LineDecoration = &.{},
@@ -633,7 +633,7 @@ pub const ViewLines = struct {
         top_row: usize,
         provider: LinePaintProvider,
         style_fn: view_line.ViewLine.PartStyleFn,
-        decoration_bits_fn: ?*const fn (classes: []const u8) u32 = null,
+        decoration_bits_fn: ?*const fn (classes: []const u8) u64 = null,
     };
 
     pub fn paintViewport(self: *ViewLines, options: ViewportPaintOptions) !void {

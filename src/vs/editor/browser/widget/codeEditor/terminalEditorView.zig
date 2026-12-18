@@ -168,7 +168,7 @@ pub const IEditorView = struct {
         interface: *const fn (*anyopaque) editorBrowser.IEditorKeyTarget,
         themeColors: *const fn (*anyopaque) ?theme_service.IColorTheme,
         lineStyleFunction: *const fn (*anyopaque) ViewLine.PartStyleFn,
-        decorationBitsFunction: *const fn (*anyopaque) *const fn ([]const u8) u32,
+        decorationBitsFunction: *const fn (*anyopaque) *const fn ([]const u8) u64,
     };
 
     pub fn deinit(self: *IEditorView) void {
@@ -372,7 +372,7 @@ pub const IEditorView = struct {
         return self.vtable.lineStyleFunction(self.context);
     }
 
-    pub fn decorationBitsFunction(self: *IEditorView) *const fn ([]const u8) u32 {
+    pub fn decorationBitsFunction(self: *IEditorView) *const fn ([]const u8) u64 {
         return self.vtable.decorationBitsFunction(self.context);
     }
 
@@ -570,7 +570,7 @@ pub const IEditorView = struct {
                 const view: *Native = @ptrCast(@alignCast(context));
                 return view.lineStyleFunction();
             }
-            fn decorationBitsFunction(context: *anyopaque) *const fn ([]const u8) u32 {
+            fn decorationBitsFunction(context: *anyopaque) *const fn ([]const u8) u64 {
                 const view: *Native = @ptrCast(@alignCast(context));
                 return view.decorationBitsFunction();
             }
