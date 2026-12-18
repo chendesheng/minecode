@@ -17,6 +17,7 @@
   "kind": "editor",
   "reference": "helix",
   "reference_version": "helix 25.07.1",
+  "schema": 2,
   "seed": {
     "active": 0,
     "buffers": [
@@ -67,6 +68,5 @@
       ]
     }
   ],
-  "width": 60,
-  "schema": 2
+  "width": 60
 }
