@@ -202,6 +202,7 @@ const SurroundState = struct {
     kind: SurroundKind,
     stage: u2 = 0,
     first: ?u8 = null,
+    count: usize = 1,
 };
 
 const PendingEdit = struct {
@@ -1454,9 +1455,7 @@ pub const HelixEngine = struct {
             },
             .tab => {
                 self.desired_column = null;
-                if (self.history) |history| {
-                    _ = try history.goForward();
-                }
+                try self.jumpHistory(true, self.takeCount());
                 return true;
             },
             .insert, .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12, .backtab, .paste_start, .paste_end => return false,
@@ -1537,6 +1536,11 @@ pub const HelixEngine = struct {
             'Z' => {
                 self.minor_select = self.extendMode();
                 self.sticky_view = true;
+                // Helix's sticky keymap node clears pending keymap state, so a
+                // count typed before `Z` is dropped when entering sticky view
+                // mode (unlike the non-sticky `z` prefix).
+                self.count = 0;
+                self.count_active = false;
                 self.mode = .view_mode;
             },
             ':' => try self.beginPrompt(.command_line),
@@ -1572,11 +1576,11 @@ pub const HelixEngine = struct {
             'a' => try self.enterInsert(.after),
             'I' => try self.enterInsert(.line_start),
             'A' => try self.enterInsert(.line_end),
-            'o' => try self.openLine(false),
-            'O' => try self.openLine(true),
+            'o' => try self.openLine(false, self.takeCount()),
+            'O' => try self.openLine(true, self.takeCount()),
             '.' => try self.repeatInsert(self.takeCount()),
-            'u' => try self.editor.undo(),
-            'U' => try self.editor.redo(),
+            'u' => try self.undoRedo(false, self.takeCount()),
+            'U' => try self.undoRedo(true, self.takeCount()),
             '>' => {
                 try self.indentSelections(true, self.takeCount());
             },
@@ -1606,17 +1610,9 @@ pub const HelixEngine = struct {
             },
             's' => self.recordJump(),
             'c' => try self.toggleComments(),
-            'r' => try self.editor.redo(),
-            'o' => {
-                if (self.history) |history| {
-                    _ = try history.goBack();
-                }
-            },
-            'i' => {
-                if (self.history) |history| {
-                    _ = try history.goForward();
-                }
-            },
+            'r' => try self.undoRedo(true, self.takeCount()),
+            'o' => try self.jumpHistory(false, self.takeCount()),
+            'i' => try self.jumpHistory(true, self.takeCount()),
             'a' => try self.incrementNumbers(1, self.takeCount()),
             'x' => try self.incrementNumbers(-1, self.takeCount()),
             'd' => try self.halfPage(true, self.extendMode()),
@@ -1982,6 +1978,26 @@ pub const HelixEngine = struct {
         } else {
             const head = @min(new_top +| (height -| scrolloff -| 1), view_count);
             if (cursor > head) try self.movePrimaryToViewLine(head, extend);
+        }
+    }
+
+    fn undoRedo(self: *HelixEngine, redo: bool, count: usize) !void {
+        const steps = @max(count, 1);
+        for (0..steps) |_| {
+            if (redo) {
+                try self.editor.redo();
+            } else {
+                try self.editor.undo();
+            }
+        }
+    }
+
+    fn jumpHistory(self: *HelixEngine, forward: bool, count: usize) !void {
+        const history = self.history orelse return;
+        const steps = @max(count, 1);
+        for (0..steps) |_| {
+            const moved = if (forward) try history.goForward() else try history.goBack();
+            if (!moved) break;
         }
     }
 
@@ -2942,42 +2958,82 @@ pub const HelixEngine = struct {
         self.resetPending();
     }
 
-    fn openLine(self: *HelixEngine, above: bool) !void {
+    fn openLine(self: *HelixEngine, above: bool, count: usize) !void {
+        const model = self.editor.model;
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
         const normalized = try self.normalizeSelections(selections);
         defer self.allocator.free(normalized);
+        const copies = @max(count, 1);
+        const eol: []const u8 = if (model.getEOL() == .CRLF) "\r\n" else "\n";
         self.beginUndoGroup();
         errdefer self.endUndoGroup();
+
+        var ranges = ArrayList(helixSelection.Range).init(self.allocator);
+        defer ranges.deinit();
+        try ranges.ensureTotalCapacity(normalized.len * copies);
+
         if (above) {
             var edits = ArrayList(PendingEdit).init(self.allocator);
             defer edits.deinit();
-            for (normalized) |selection| {
+            const starts = try self.allocator.alloc(usize, normalized.len);
+            defer self.allocator.free(starts);
+            const repeated = try self.repeatText(eol, copies);
+            defer self.allocator.free(repeated);
+            for (normalized, 0..) |selection, index| {
                 const position = Position.init(selection.startLineNumber, 1);
-                try edits.append(.{ .range = Range.fromPositions(position, position), .text = "\n" });
+                starts[index] = model.getOffsetAt(position);
+                try edits.append(.{ .range = Range.fromPositions(position, position), .text = repeated });
+            }
+            const order = try self.allocator.alloc(usize, normalized.len);
+            defer self.allocator.free(order);
+            for (order, 0..) |*slot, index| slot.* = index;
+            const OrderContext = struct {
+                starts: []const usize,
+                fn lessThan(ctx: @This(), a: usize, b: usize) bool {
+                    if (ctx.starts[a] != ctx.starts[b]) return ctx.starts[a] < ctx.starts[b];
+                    return a < b;
+                }
+            };
+            std.mem.sortUnstable(usize, order, OrderContext{ .starts = starts }, OrderContext.lessThan);
+            const block_starts = try self.allocator.alloc(usize, normalized.len);
+            defer self.allocator.free(block_starts);
+            var inserted_before: usize = 0;
+            for (order) |index| {
+                block_starts[index] = starts[index] + inserted_before;
+                inserted_before += repeated.len;
             }
             try self.applyEditBatch(edits.items, .cursor_start);
+            for (normalized, 0..) |_, index| {
+                for (0..copies) |copy| {
+                    const offset = block_starts[index] + copy * eol.len;
+                    try ranges.append(helixSelection.Range.point(offset));
+                }
+            }
         } else {
-            const empty = try self.allocator.alloc(Selection, normalized.len);
-            defer self.allocator.free(empty);
+            const targets = try self.allocator.alloc(Selection, normalized.len);
+            defer self.allocator.free(targets);
             for (normalized, 0..) |selection, index| {
                 const target = self.lineEndPosition(helixSelection.lineBeforeEnd(selection));
-                empty[index] = Selection.init(target.lineNumber, target.column, target.lineNumber, target.column);
+                targets[index] = Selection.init(target.lineNumber, target.column, target.lineNumber, target.column);
             }
-            try self.setSelections(empty);
-            try self.editor.newline();
+            try self.setSelections(targets);
+            for (0..copies) |_| try self.editor.newline();
+            const opened = try self.editorSelections();
+            defer self.allocator.free(opened);
+            for (opened) |selection| {
+                const cursor = selection.getPosition();
+                const first_line = cursor.lineNumber -| (copies - 1);
+                for (0..copies) |copy| {
+                    const position = Position.init(first_line + copy, cursor.column);
+                    const offset = model.getOffsetAt(position);
+                    try ranges.append(helixSelection.Range.point(offset));
+                }
+            }
         }
-        // Helix `open` places a point selection on the new line; the insert
+        // Helix `open` places a point selection on each new line; the insert
         // range is that point's one-grapheme range.
-        const opened = try self.editorSelections();
-        defer self.allocator.free(opened);
-        const ranges = try self.allocator.alloc(helixSelection.Range, opened.len);
-        defer self.allocator.free(ranges);
-        for (opened, 0..) |selection, index| {
-            const offset = self.editor.model.getOffsetAt(selection.getPosition());
-            ranges[index] = helixSelection.Range.point(offset);
-        }
-        try self.beginInsertRanges(ranges);
+        try self.beginInsertRanges(ranges.items);
         self.insert_restore_cursor = false;
         self.last_insert_entry = if (above) .open_above else .open_below;
         self.mode = .insert;
@@ -2988,10 +3044,6 @@ pub const HelixEngine = struct {
 
     fn finishInsert(self: *HelixEngine) !void {
         self.editor.cancelEditorSuggestions();
-        if (self.insert_group) {
-            self.endUndoGroup();
-            self.insert_group = false;
-        }
         if (self.insert_buffer.items.len > 0) {
             self.last_insert_text.clearRetainingCapacity();
             try self.last_insert_text.appendSlice(self.allocator, self.insert_buffer.items);
@@ -3023,20 +3075,23 @@ pub const HelixEngine = struct {
             self.insert_restore_cursor = false;
             // Preserve selection order: index 0 is Helix's primary selection.
             try self.setSelections(updated);
-            return;
+        } else {
+            const selections = try self.editorSelections();
+            defer self.allocator.free(selections);
+            const collapsed = try self.allocator.alloc(Selection, selections.len);
+            defer self.allocator.free(collapsed);
+            for (selections, 0..) |selection, index| {
+                const head = selection.getPosition();
+                var column = head.column;
+                if (column > 1) column = self.prevColumn(head.lineNumber, column) catch column;
+                collapsed[index] = Selection.init(head.lineNumber, column, head.lineNumber, column);
+            }
+            try self.setNormalizedSelections(collapsed);
         }
-
-        const selections = try self.editorSelections();
-        defer self.allocator.free(selections);
-        const collapsed = try self.allocator.alloc(Selection, selections.len);
-        defer self.allocator.free(collapsed);
-        for (selections, 0..) |selection, index| {
-            const head = selection.getPosition();
-            var column = head.column;
-            if (column > 1) column = self.prevColumn(head.lineNumber, column) catch column;
-            collapsed[index] = Selection.init(head.lineNumber, column, head.lineNumber, column);
+        if (self.insert_group) {
+            self.endUndoGroup();
+            self.insert_group = false;
         }
-        try self.setNormalizedSelections(collapsed);
     }
 
     fn handleInsert(self: *HelixEngine, event: *const KeyInputEvent) !bool {
@@ -3346,10 +3401,14 @@ pub const HelixEngine = struct {
 
     fn repeatInsert(self: *HelixEngine, count: usize) !void {
         const entry = self.last_insert_entry orelse return;
+        const raw_text = self.last_insert_text.items;
+        const eol: []const u8 = if (self.editor.model.getEOL() == .CRLF) "\r\n" else "\n";
         var text: std.ArrayList(u8) = .empty;
         defer text.deinit(self.allocator);
-        var remaining = @max(count, 1);
-        while (remaining > 0) : (remaining -= 1) try text.appendSlice(self.allocator, self.last_insert_text.items);
+        if (entry != .open_above and entry != .open_below) {
+            var remaining = @max(count, 1);
+            while (remaining > 0) : (remaining -= 1) try text.appendSlice(self.allocator, raw_text);
+        }
 
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
@@ -3362,11 +3421,11 @@ pub const HelixEngine = struct {
         var below_buffer: std.ArrayList(u8) = .empty;
         defer below_buffer.deinit(self.allocator);
         if (entry == .open_above) {
-            try above_buffer.appendSlice(self.allocator, text.items);
-            try above_buffer.append(self.allocator, '\n');
+            try above_buffer.appendSlice(self.allocator, raw_text);
+            try above_buffer.appendSlice(self.allocator, eol);
         } else if (entry == .open_below) {
-            try below_buffer.append(self.allocator, '\n');
-            try below_buffer.appendSlice(self.allocator, text.items);
+            try below_buffer.appendSlice(self.allocator, eol);
+            try below_buffer.appendSlice(self.allocator, raw_text);
         }
         switch (entry) {
             .insert, .append => {
@@ -3402,27 +3461,116 @@ pub const HelixEngine = struct {
                 try self.setMovedSelections(mapped);
                 return;
             },
-            .line_start => for (normalized) |selection| {
-                const line = self.selectionCursor(selection).lineNumber;
-                const position = self.firstNonBlank(line);
-                try edits.append(.{ .range = Range.fromPositions(position, position), .text = text.items });
+            .line_start => {
+                // Each repeated insert-at-line-start moves the cursor back to
+                // the line's first non-blank before typing again.
+                const copies = @max(count, 1);
+                self.beginUndoGroup();
+                defer self.endUndoGroup();
+                for (0..copies) |_| {
+                    const current = try self.getSelections();
+                    defer self.allocator.free(current);
+                    const current_normalized = try self.normalizeSelections(current);
+                    defer self.allocator.free(current_normalized);
+                    var iter_edits = ArrayList(PendingEdit).init(self.allocator);
+                    defer iter_edits.deinit();
+                    for (current_normalized) |selection| {
+                        const line = self.selectionCursor(selection).lineNumber;
+                        const position = self.firstNonBlank(line);
+                        try iter_edits.append(.{ .range = Range.fromPositions(position, position), .text = raw_text });
+                    }
+                    if (iter_edits.items.len == 0) return;
+                    try self.applyEditBatch(iter_edits.items, .cursor_end);
+                }
+                return;
             },
             .line_end => for (normalized) |selection| {
                 const line = self.selectionCursor(selection).lineNumber;
                 const position = self.lineEndPosition(line);
                 try edits.append(.{ .range = Range.fromPositions(position, position), .text = text.items });
             },
-            .open_below => for (normalized) |selection| {
-                const position = self.lineEndPosition(helixSelection.lineBeforeEnd(selection));
-                try edits.append(.{ .range = Range.fromPositions(position, position), .text = below_buffer.items });
+            .open_below => {
+                const repeated = try self.repeatText(below_buffer.items, count);
+                defer self.allocator.free(repeated);
+                for (normalized) |selection| {
+                    const position = self.lineEndPosition(helixSelection.lineBeforeEnd(selection));
+                    try edits.append(.{ .range = Range.fromPositions(position, position), .text = repeated });
+                }
+                if (edits.items.len == 0) return;
+                self.beginUndoGroup();
+                defer self.endUndoGroup();
+                try self.applyEditBatch(edits.items, .cursor_end);
+                return;
             },
-            .open_above => for (normalized) |selection| {
-                const position = Position.init(selection.startLineNumber, 1);
-                try edits.append(.{ .range = Range.fromPositions(position, position), .text = above_buffer.items });
+            .open_above => {
+                const repeated = try self.repeatText(above_buffer.items, count);
+                defer self.allocator.free(repeated);
+                const model = self.editor.model;
+                const starts = try self.allocator.alloc(usize, normalized.len);
+                defer self.allocator.free(starts);
+                for (normalized, 0..) |selection, index| {
+                    const position = Position.init(selection.startLineNumber, 1);
+                    starts[index] = model.getOffsetAt(position);
+                    try edits.append(.{ .range = Range.fromPositions(position, position), .text = repeated });
+                }
+                if (edits.items.len == 0) return;
+                const order = try self.allocator.alloc(usize, normalized.len);
+                defer self.allocator.free(order);
+                for (order, 0..) |*slot, index| slot.* = index;
+                const OrderContext = struct {
+                    starts: []const usize,
+                    fn lessThan(ctx: @This(), a: usize, b: usize) bool {
+                        if (ctx.starts[a] != ctx.starts[b]) return ctx.starts[a] < ctx.starts[b];
+                        return a < b;
+                    }
+                };
+                std.mem.sortUnstable(usize, order, OrderContext{ .starts = starts }, OrderContext.lessThan);
+                const block_starts = try self.allocator.alloc(usize, normalized.len);
+                defer self.allocator.free(block_starts);
+                var inserted_before: usize = 0;
+                for (order) |index| {
+                    block_starts[index] = starts[index] + inserted_before;
+                    inserted_before += repeated.len;
+                }
+                self.beginUndoGroup();
+                defer self.endUndoGroup();
+                try self.applyEditBatch(edits.items, .cursor_start);
+                const first_line_len = std.mem.indexOfAny(u8, raw_text, "\r\n") orelse raw_text.len;
+                const length = self.modelLength();
+                const updated = try self.allocator.alloc(Selection, normalized.len);
+                defer self.allocator.free(updated);
+                for (normalized, 0..) |_, index| {
+                    const anchor_offset = @min(block_starts[index] + first_line_len, length);
+                    const head_offset = @min(anchor_offset + eol.len, length);
+                    const anchor = model.getPositionAt(anchor_offset);
+                    const head = model.getPositionAt(head_offset);
+                    updated[index] = Selection.init(anchor.lineNumber, anchor.column, head.lineNumber, head.column);
+                }
+                try self.setMovedSelections(updated);
+                return;
             },
-            .change => for (normalized) |selection| {
-                const range = try self.effectiveRange(selection);
-                try edits.append(.{ .range = range, .text = text.items });
+            .change => {
+                // Change replay deletes each current selection and types the
+                // recorded text again, so every iteration operates on the
+                // selection left by the previous one.
+                const copies = @max(count, 1);
+                self.beginUndoGroup();
+                defer self.endUndoGroup();
+                for (0..copies) |_| {
+                    const current = try self.getSelections();
+                    defer self.allocator.free(current);
+                    const current_normalized = try self.normalizeSelections(current);
+                    defer self.allocator.free(current_normalized);
+                    var iter_edits = ArrayList(PendingEdit).init(self.allocator);
+                    defer iter_edits.deinit();
+                    for (current_normalized) |selection| {
+                        const range = try self.effectiveRange(selection);
+                        try iter_edits.append(.{ .range = range, .text = raw_text });
+                    }
+                    if (iter_edits.items.len == 0) return;
+                    try self.applyEditBatch(iter_edits.items, .cursor_end);
+                }
+                return;
             },
         }
         if (edits.items.len == 0) return;
@@ -3856,7 +4004,7 @@ pub const HelixEngine = struct {
         switch (state.kind) {
             .add, .delete => {
                 self.surround = null;
-                try self.applySurround(state.kind, char, 0);
+                try self.applySurround(state.kind, char, 0, state.count);
                 self.finishMinor();
             },
             .replace => {
@@ -3866,7 +4014,7 @@ pub const HelixEngine = struct {
                     self.surround = state;
                 } else {
                     self.surround = null;
-                    try self.applySurround(.replace, state.first orelse char, char);
+                    try self.applySurround(.replace, state.first orelse char, char, state.count);
                     self.finishMinor();
                 }
             },
@@ -4030,9 +4178,9 @@ pub const HelixEngine = struct {
             'h' => try self.gotoLineBoundary(.start, extend),
             'l' => try self.gotoLineBoundary(.end, extend),
             's' => try self.gotoLineBoundary(.first_nonwhitespace, extend),
-            't' => try self.gotoPosition(try self.viewportTarget(.top), extend),
-            'c' => try self.gotoPosition(try self.viewportTarget(.middle), extend),
-            'b' => try self.gotoPosition(try self.viewportTarget(.bottom), extend),
+            't' => try self.gotoPosition(try self.viewportTarget(.top, self.takeCount()), extend),
+            'c' => try self.gotoPosition(try self.viewportTarget(.middle, self.takeCount()), extend),
+            'b' => try self.gotoPosition(try self.viewportTarget(.bottom, self.takeCount()), extend),
             'j' => try self.lineDown(extend, self.takeCount()),
             'k' => try self.lineUp(extend, self.takeCount()),
             'd' => try self.execute("editor.action.revealDefinition"),
@@ -4041,8 +4189,8 @@ pub const HelixEngine = struct {
             'r' => try self.execute("editor.action.goToReferences"),
             'i' => try self.execute("editor.action.goToImplementation"),
             'f' => try self.gotoFileUnderCursor(),
-            'n' => try self.window.switchTab(1),
-            'p' => try self.window.switchTab(-1),
+            'n' => try self.window.switchTab(@intCast(self.takeCount())),
+            'p' => try self.window.switchTab(-@as(isize, @intCast(self.takeCount()))),
             'v' => {
                 if (self.last_selections.items.len > 0) try self.setNormalizedSelections(self.last_selections.items);
             },
@@ -4118,7 +4266,7 @@ pub const HelixEngine = struct {
                     },
                     's', 'd', 'r' => {
                         const kind: SurroundKind = if (char == 's') .add else if (char == 'd') .delete else .replace;
-                        self.surround = .{ .kind = kind };
+                        self.surround = .{ .kind = kind, .count = if (kind == .add) 1 else self.takeCount() };
                         self.mode = switch (kind) {
                             .add => .surround_add,
                             .delete => .surround_delete,
@@ -4456,8 +4604,8 @@ pub const HelixEngine = struct {
                         'z', 'c' => self.alignView(.center),
                         't' => self.alignView(.top),
                         'b' => self.alignView(.bottom),
-                        'j' => try self.scrollView(1, true, false, self.extendMode()),
-                        'k' => try self.scrollView(1, false, false, self.extendMode()),
+                        'j' => try self.scrollView(self.takeCount(), true, false, self.extendMode()),
+                        'k' => try self.scrollView(self.takeCount(), false, false, self.extendMode()),
                         ' ' => try self.halfPage(true, self.extendMode()),
                         'm' => {},
                         else => {},
@@ -4597,14 +4745,21 @@ pub const HelixEngine = struct {
         _ = self.editor.setTopViewLine(@max(top, 1));
     }
 
-    fn viewportTarget(self: *HelixEngine, where: enum { top, middle, bottom }) !Position {
+    fn viewportTarget(self: *HelixEngine, where: enum { top, middle, bottom }, count: usize) !Position {
         const height = self.editor.textHeight();
+        const view_count = self.editor.viewLineCount();
         const top = self.editor.topViewLine();
-        const target_view = switch (where) {
-            .top => top,
-            .middle => @min(top + height / 2, self.editor.viewLineCount()),
-            .bottom => @min(top + height -| 1, self.editor.viewLineCount()),
+        const last_view_line = @min(top +| (height -| 1), view_count);
+        const last_visual_line = last_view_line -| top;
+        const scrolloff = @min(HELIX_SCROLLOFF, (height -| 1) / 2);
+        const count_offset = @max(count, 1) - 1;
+        const offset = switch (where) {
+            .top => scrolloff + count_offset,
+            .middle => last_visual_line / 2,
+            .bottom => last_visual_line -| (scrolloff + count_offset),
         };
+        const target_offset = @min(@max(offset, scrolloff), last_visual_line -| scrolloff);
+        const target_view = @min(top + target_offset, view_count);
         const line = @min(self.editor.modelLineNumber(target_view), self.editor.model.getLineCount());
         return self.firstNonBlank(line);
     }
@@ -5317,7 +5472,7 @@ pub const HelixEngine = struct {
         return null;
     }
 
-    fn applySurround(self: *HelixEngine, kind: SurroundKind, from: u8, to: u8) !void {
+    fn applySurround(self: *HelixEngine, kind: SurroundKind, from: u8, to: u8, count: usize) !void {
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
         const normalized = try self.normalizeSelections(selections);
@@ -5374,7 +5529,7 @@ pub const HelixEngine = struct {
         for (normalized, 0..) |selection, index| {
             const range = self.selectionRange(selection);
             const lookup: ?u8 = if (from == 'm') null else from;
-            const pair = try self.findSurroundOffsets(text, range, lookup, 1) orelse continue;
+            const pair = try self.findSurroundOffsets(text, range, lookup, count) orelse continue;
             if (pair.open + 1 > pair.close or pair.close + 1 > text.len) continue;
             try original_ranges.append(range);
             try found.append(self.allocator, index);

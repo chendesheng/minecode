@@ -69,10 +69,15 @@ projection belong to the editor:
   sort/merge, and moves it back to index 0; this keeps `C` then `l` on the
   copied line, matching the reference's `primary_index`.
 - Counts follow Helix's lifecycle: a command consumes its count and any
-  completed keymap event clears it again, so commands that ignore a count
-  (paste, replace, insert-entry) cannot leak it into the next command.
-  `p`/`P`/`R` repeat their register text `count` times. A count survives the
-  prefix, register and pending-argument keys that still need another key.
+  completed keymap event clears it again, so commands that do not read a
+  count (replace, insert-entry) cannot leak it into the next command.
+  `p`/`P`/`R` repeat their register text `count` times. Counts also repeat
+  viewport scrolling (`zj`/`zk`), line opening (`o`/`O`), undo/redo, history
+  navigation, buffer switching, surround nesting (`md`/`mr`), `gt`/`gb`
+  window targets and dot-repeat operations. A count survives the prefix,
+  register and pending-argument keys that still need another key; the sticky
+  `Z` view prefix is the exception, clearing a preceding count because
+  Helix's sticky keymap node clears pending keys.
 - `j`/`k` move by visual line: model lines when the document does not wrap and
   the editor's wrapped-line movement when it does. `gj`/`gk` move by logical
   line. The engine remembers the desired column across repeated vertical moves,

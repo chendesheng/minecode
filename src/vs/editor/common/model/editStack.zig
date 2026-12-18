@@ -339,6 +339,12 @@ pub const SingleModelEditStackDataUnserialized = struct {
         self.afterCursorState = newAfter;
     }
 
+    pub fn setAfterCursorState(self: *SingleModelEditStackDataUnserialized, selections: ?[]const Selection) !void {
+        const newAfter = try dupeSelections(self.changes.allocator, selections);
+        freeSelections(self.changes.allocator, self.afterCursorState);
+        self.afterCursorState = newAfter;
+    }
+
     pub fn _writeSelectionsSize(selections: ?[]const Selection) usize {
         return 4 + 4 * 4 * (if (selections) |s| s.len else 0);
     }
@@ -608,6 +614,23 @@ pub const SingleModelEditStackElement = struct {
                 try dat.append(textChanges, afterEOL, afterVersionId, afterCursorState);
             },
             .serialized => {},
+        }
+    }
+
+    /// Records the selection the editor should restore on redo after a group
+    /// closes. Some modal edits project their final selection after the last
+    /// model edit, so the cursor state captured during the edit is stale.
+    pub fn setAfterCursorState(self: *SingleModelEditStackElement, selections: ?[]const Selection) !void {
+        switch (self._data) {
+            .unserialized => |*dat| try dat.setAfterCursorState(selections),
+            .serialized => |*data| {
+                var dat = try SingleModelEditStackDataUnserialized.deserialize(self.allocator, data.items);
+                defer dat.deinit();
+                try dat.setAfterCursorState(selections);
+                const serialized = try dat.serialize();
+                data.deinit(self.allocator);
+                self._data = .{ .serialized = serialized };
+            },
         }
     }
 
@@ -1054,6 +1077,15 @@ pub const EditStack = struct {
         const lastElement = self._undoRedoService.getLastElement(self.textModel().uri()) catch null;
         if (lastElement) |element| {
             if (EditStackElement.fromPlatform(element)) |edit_element| edit_element.close() catch {};
+        }
+    }
+
+    pub fn setLastAfterCursorState(self: *EditStack, selections: []const Selection) !void {
+        const lastElement = try self._undoRedoService.getLastElement(self.textModel().uri()) orelse return;
+        const editElement = EditStackElement.fromPlatform(lastElement) orelse return;
+        switch (editElement) {
+            .single_model => |element| try element.setAfterCursorState(selections),
+            .multi_model => {},
         }
     }
 

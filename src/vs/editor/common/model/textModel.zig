@@ -1467,6 +1467,11 @@ pub const TextModel = struct {
         self._commandManager.pushStackElement();
     }
 
+    /// Replaces the recorded redo selection of the latest undo group.
+    pub fn setLastUndoRedoSelection(self: *TextModel, selections: []const Selection) void {
+        self._commandManager.setLastAfterCursorState(selections) catch {};
+    }
+
     pub fn popStackElement(self: *TextModel) void {
         self._commandManager.popStackElement();
     }

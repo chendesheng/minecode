@@ -491,6 +491,13 @@ uses the line of the preceding grapheme even at an empty EOF point.
 Joins map the original selection offsets before changing the document.
 `Alt-J` selects each space inserted by the join.
 
+Counted Helix commands consume their count where the pinned commands read
+`cx.count()`: viewport scrolling, counted line opening and dot repeats,
+window-top/bottom targets, surround nesting, history/buffer traversal and
+undo/redo loops. The sticky `Z` prefix clears a pending count like Helix's
+sticky keymap node. Undo groups record the final projected selection when
+they close, so redo restores the reference's range and direction.
+
 Helix follows `ui::raw_regex_prompt` in `helix-term/src/ui/mod.rs`.
 The status input's `on_change` callback drives live previews for `/`, `?`,
 `s`, `S`, `K` and `Alt-K`. Each edit and Enter use the selections saved

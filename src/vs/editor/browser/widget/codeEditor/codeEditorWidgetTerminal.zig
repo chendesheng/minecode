@@ -3671,7 +3671,13 @@ pub const Editor = struct {
     pub fn endUndoGroup(self: *Editor) void {
         if (self.undo_group_depth == 0) return;
         self.undo_group_depth -= 1;
-        if (self.undo_group_depth == 0) self.model.pushStackElement();
+        if (self.undo_group_depth == 0) {
+            if (self.getSelectionsCopy()) |selections| {
+                defer self.allocator.free(selections);
+                self.model.setLastUndoRedoSelection(selections);
+            } else |_| {}
+            self.model.pushStackElement();
+        }
     }
 
     /// Closes every open undo group, making all edits made while it was open

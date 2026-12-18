@@ -1,0 +1,67 @@
+{
+  "case": "count_dot_open_above",
+  "engine": "helix",
+  "height": 12,
+  "keys": [
+    "O",
+    "X",
+    "<Esc>",
+    "2",
+    "."
+  ],
+  "kind": "editor",
+  "reference": "helix",
+  "reference_version": "helix 25.07.1",
+  "seed": {
+    "active": 0,
+    "buffers": [
+      {
+        "cursor": [
+          1,
+          1
+        ],
+        "text": "abc"
+      }
+    ]
+  },
+  "states": [
+    {
+      "active": 0,
+      "buffers": [
+        {
+          "cursor": [
+            1,
+            2
+          ],
+          "cursors": [
+            [
+              1,
+              2
+            ]
+          ],
+          "mode": "normal",
+          "scroll": {
+            "left": 0,
+            "top_line": 1
+          },
+          "selection_count": 1,
+          "selections": [
+            {
+              "anchor": [
+                1,
+                2
+              ],
+              "head": [
+                2,
+                1
+              ]
+            }
+          ],
+          "text": "X\nX\nX\nabc"
+        }
+      ]
+    }
+  ],
+  "width": 60,
+  "schema": 2
+}

@@ -930,6 +930,33 @@ test "Helix: Tab jumps forward like Ctrl-i" {
     try std.testing.expectEqual(@as(usize, 2), h.history.forward);
 }
 
+test "Helix: counts repeat history navigation and buffer switching" {
+    const h = try Harness.init(std.testing.allocator, "abc");
+    defer h.deinit();
+
+    try h.sendChar('2');
+    try h.send(.tab);
+    try std.testing.expectEqual(@as(usize, 2), h.history.forward);
+
+    try h.sendChar('3');
+    try h.sendCtrl('i');
+    try std.testing.expectEqual(@as(usize, 5), h.history.forward);
+
+    try h.sendChar('2');
+    try h.sendCtrl('o');
+    try std.testing.expectEqual(@as(usize, 2), h.history.back);
+
+    try h.sendChar('2');
+    try h.sendChar('g');
+    try h.sendChar('n');
+    try std.testing.expectEqual(@as(isize, 2), h.window.tab_delta);
+
+    try h.sendChar('3');
+    try h.sendChar('g');
+    try h.sendChar('p');
+    try std.testing.expectEqual(@as(isize, -3), h.window.tab_delta);
+}
+
 test "Helix: sticky Z view mode stays active until Escape" {
     const h = try Harness.init(std.testing.allocator, "one\ntwo\nthree\nfour\nfive");
     defer h.deinit();
@@ -1015,13 +1042,13 @@ test "Helix: goto viewport top, center and bottom" {
 
     try h.sendChar('g');
     try h.sendChar('t');
-    try std.testing.expectEqual(@as(usize, 35), h.cursor().lineNumber);
+    try std.testing.expectEqual(@as(usize, 40), h.cursor().lineNumber);
     try h.sendChar('g');
     try h.sendChar('c');
-    try std.testing.expect(h.cursor().lineNumber > 35);
+    try std.testing.expectEqual(@as(usize, 40), h.cursor().lineNumber);
     try h.sendChar('g');
     try h.sendChar('b');
-    try std.testing.expect(h.cursor().lineNumber > 35);
+    try std.testing.expectEqual(@as(usize, 41), h.cursor().lineNumber);
 }
 
 test "Helix: gf opens the path under the selection" {
