@@ -20,12 +20,16 @@ expect-not screen(.status) "2g"
 type "v"
 expect screen(.status) " SEL "
 expect-not screen(.status) "-- SEL --"
+# Select-mode cursor colors paint the block cursor as a cell and hide the
+# hardware caret.
+expect screen(.editor, on-row="ModalText") "M" --fg "#3c3836" --bg "#fe8019"
 type ":quit"
 expect screen(.status) "SEL :quit"
 click .status, text="uit"
 expect screen(.status, text="uit") has-cursor .blinking-bar
 type Escape
-expect screen(.editor) has-cursor
+expect-not screen(.status) ":quit"
+expect screen(.editor, on-row="ModalText") "M" --fg "#3c3836" --bg "#fe8019"
 expect screen(.status) " SEL "
 type Escape
 expect screen(.status) " NOR "
