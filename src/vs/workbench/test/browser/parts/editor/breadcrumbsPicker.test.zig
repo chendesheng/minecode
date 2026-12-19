@@ -300,6 +300,59 @@ test "breadcrumbsPicker: scrollByPage controls scrollbar track clicks" {
     try std.testing.expectEqual(@as(f64, @floatFromInt(scroll.viewport_height)), view.scroll_top);
 }
 
+test "breadcrumbsPicker: selection defers DOM refresh until presentation" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.createDirPath(io, "refresh");
+    for ([_][]const u8{ "refresh/a.txt", "refresh/b.txt" }) |name| {
+        var file = try tmp.dir.createFile(io, name, .{});
+        file.close(io);
+    }
+
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root_len = try tmp.dir.realPath(io, &path_buffer);
+    const root = try std.fs.path.join(allocator, &.{ path_buffer[0..root_len], "refresh" });
+    defer allocator.free(root);
+
+    var window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 12 });
+    defer window.deinit();
+    window.document().setRoot(try window.document().createElement(.div));
+
+    const State = struct {
+        fn open(_: *anyopaque, _: []const u8) !void {}
+        fn reveal(_: *anyopaque, _: *outline_mod.IOutline, _: *anyopaque) !void {}
+    };
+    var context: u8 = 0;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const host_picker = try picker.Picker.init(allocator, .{
+        .context = &context,
+        .io = io,
+        .arena = arena.allocator(),
+        .open_file = State.open,
+    }, .{
+        .context = &context,
+        .arena = arena.allocator(),
+        .reveal = State.reveal,
+    });
+    defer host_picker.deinit();
+    try host_picker.showFileDirectory(root, null, .{ .start = 0, .end = 0 }, 0);
+    try host_picker.renderDom(window.document().root.?, false);
+    const layer = host_picker.file.?.rootNode() orelse return error.TestUnexpectedResult;
+    const frame = layer.firstChild() orelse return error.TestUnexpectedResult;
+
+    const selected = host_picker.file.?.tree.renderedItem(1) orelse return error.TestUnexpectedResult;
+    host_picker.file.?.tree.setSelectionElement(selected);
+    // Selection runs inside input dispatch; the retained DOM and the event
+    // target stay alive until the host flushes presentation.
+    try std.testing.expectEqual(frame, layer.firstChild().?);
+    host_picker.renderForPresentation();
+    try std.testing.expect(layer.firstChild().? != frame);
+}
+
 test "breadcrumbsPicker: registered list runs the Vim list navigation" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

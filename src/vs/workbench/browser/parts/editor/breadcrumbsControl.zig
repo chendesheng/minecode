@@ -848,6 +848,10 @@ pub const BreadcrumbsControlCollection = struct {
         if (self.part.group_host == null) if (self.ui_window) |window| window.requestPresentation();
     }
 
+    pub fn renderForPresentation(self: *BreadcrumbsControlCollection) void {
+        if (self.picker) |picker| picker.renderForPresentation();
+    }
+
     pub fn attachWindow(self: *BreadcrumbsControlCollection, window: ?*ui.Window) void {
         if (self.ui_window == window) return;
         if (self.cursor_provider) |reg| {

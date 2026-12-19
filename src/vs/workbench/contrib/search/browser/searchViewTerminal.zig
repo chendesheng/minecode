@@ -2265,6 +2265,7 @@ fn viewerInterface(self: *SearchView) actions_base.Viewer {
         .set_selected = viewerSetSelected,
         .focus = viewerFocus,
         .refresh = viewerRefresh,
+        .refresh_preview = viewerRefreshPreview,
     };
 }
 
@@ -2354,6 +2355,12 @@ fn viewerFocus(context: *anyopaque) void {
 fn viewerRefresh(context: *anyopaque) void {
     const self: *SearchView = @ptrCast(@alignCast(context));
     self.rebuildRows();
+}
+
+fn viewerRefreshPreview(context: *anyopaque) void {
+    const self: *SearchView = @ptrCast(@alignCast(context));
+    self.render_generation +%= 1;
+    if (self.body.element) |body| if (body.ownerDocument().defaultView()) |window| window.requestPresentation();
 }
 
 fn hostOpenMatch(context: *anyopaque, path: []const u8, range: ?Range, preserve_focus: bool, side_by_side: bool) anyerror!void {

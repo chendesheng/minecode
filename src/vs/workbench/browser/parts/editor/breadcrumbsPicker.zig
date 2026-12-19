@@ -983,12 +983,10 @@ pub const OutlinePicker = struct {
     }
 };
 
-/// The context view mounts and lays out the selected tree. Tree, theme
-/// and input events update the retained DOM directly, matching upstream's
-/// event-driven tree updates.
+/// The context view mounts and lays out the selected tree. Tree, theme and
+/// input events mark the retained DOM dirty and request presentation; the
+/// host's presentation step flushes it before painting.
 pub const Picker = struct {
-    rendering: bool = false,
-    render_again: bool = false,
     allocator: Allocator,
     file: ?*FilePicker = null,
     outline: ?*OutlinePicker = null,
@@ -1630,24 +1628,20 @@ pub const Picker = struct {
     }
 
     pub fn scheduleRender(self: *Picker) void {
-        if (self.rendering) {
-            self.render_again = true;
-            return;
-        }
-        self.rendering = true;
-        defer self.rendering = false;
-        var passes: usize = 0;
-        while (passes < 8) : (passes += 1) {
-            self.render_again = false;
-            const node = self.root() orelse return;
-            const parent = node.parent orelse return;
-            const window = node.ownerDocument().defaultView() orelse return;
-            if (self.file) |file| file.dom.dirty = true;
-            if (self.outline) |outline| outline.dom.dirty = true;
-            self.renderDom(parent, window.cellBorders()) catch return;
-            window.requestPresentation();
-            if (!self.render_again) break;
-        }
+        if (self.file) |file| file.dom.dirty = true;
+        if (self.outline) |outline| outline.dom.dirty = true;
+        const node = self.root() orelse return;
+        const window = node.ownerDocument().defaultView() orelse return;
+        window.requestPresentation();
+    }
+
+    /// Flushes dirty picker DOM during the host's presentation step, after
+    /// input dispatch has finished with the previous event targets.
+    pub fn renderForPresentation(self: *Picker) void {
+        const node = self.root() orelse return;
+        const parent = node.parent orelse return;
+        const window = node.ownerDocument().defaultView() orelse return;
+        self.renderDom(parent, window.cellBorders()) catch return;
     }
 
     fn root(self: *Picker) ?*ui.Node {

@@ -29,6 +29,9 @@ pub const Viewer = struct {
     set_selected: *const fn (context: *anyopaque, node: ?Node) void,
     focus: *const fn (context: *anyopaque) void,
     refresh: *const fn (context: *anyopaque) void,
+    /// Re-render existing rows without resetting the tree input, e.g. for
+    /// replace-preview text changes.
+    refresh_preview: ?*const fn (context: *anyopaque) void = null,
 
     pub fn count(self: Viewer) usize {
         return self.row_count(self.context);

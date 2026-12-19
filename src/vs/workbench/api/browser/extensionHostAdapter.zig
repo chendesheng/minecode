@@ -6257,6 +6257,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                     const pane = wb.activeTab().?;
                     var frame: std.Io.Writer.Allocating = .init(std.testing.allocator);
                     defer frame.deinit();
+                    wb.preparePresentation();
                     try wb.ui_window.render(&frame.writer, .{});
                     const bounds = pane.element.?.boundingRect();
                     const x = bounds.x.snap() + source.gutterWidth();
@@ -6636,6 +6637,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             // Present the asynchronously injected label before hit testing.
             var hint_frame: std.Io.Writer.Allocating = .init(std.testing.allocator);
             defer hint_frame.deinit();
+            workbench.preparePresentation();
             try workbench.ui_window.render(&hint_frame.writer, .{});
             const hint_bounds = workbench.activeTab().?.element.?.boundingRect();
             var mouse: @import("ui").MouseEvent = .{ .kind = .move };
@@ -6672,6 +6674,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             // resolves that anchor to line 1. Start away from both positions.
             try std.testing.expectEqual(2, inlay_hint.label[0].location.?.range.startLineNumber);
             try selection_editor.setCursorPosition(Position.init(3, 1));
+            workbench.preparePresentation();
             try workbench.ui_window.render(&hint_frame.writer, .{});
             for ([_]@import("ui").MouseKind{ .down, .up }) |kind| {
                 try TestWindow.dispatchWindowPointer(workbench, .{ .kind = kind, .button = .left, .x = mouse.x, .y = mouse.y, .mods = .{ .ctrl = true } });
@@ -7992,6 +7995,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             };
             var diff_frame: std.Io.Writer.Allocating = .init(a);
             defer diff_frame.deinit();
+            wb.preparePresentation();
             try wb.ui_window.render(&diff_frame.writer, .{});
             const bounds = tab.element.?.boundingRect();
             var mouse: @import("ui").MouseEvent = .{ .kind = .move, .x = bounds.x.snap() + diff.original_editor.gutterWidth() + 3, .y = bounds.y.snap() };
@@ -10098,7 +10102,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             history.select(failing);
             try std.testing.expect(try content.handleKey(&enter));
             try std.testing.expect(std.mem.indexOf(u8, content.text, "fixture assertion failed") != null);
-            try content.body.mount(window.ui_window.document().root.?);
+            try content.body.mount(wb.layout.main_container.?);
             try content.render(ui.Rect.fromFloats(0, 0, 90, 12));
             try window.ui_window.paintFrame();
             const row = try window.ui_window.grid().rowText(a, 1);
@@ -10463,6 +10467,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqualStrings("Child", tree.tree.renderedItem(1).?.data.label);
             var frame: std.Io.Writer.Allocating = .init(a);
             defer frame.deinit();
+            wb.preparePresentation();
             try window.ui_window.render(&frame.writer, .{});
             const container = wb.activeSidebarViewContainer() orelse return error.MissingContainer;
             const body = container.bodyRect("fixture.tree") orelse return error.MissingTreeBody;
@@ -10555,6 +10560,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const container = wb.panel_part.getViewPaneContainer(container_id) orelse return error.MissingContainer;
             var frame: std.Io.Writer.Allocating = .init(a);
             defer frame.deinit();
+            wb.preparePresentation();
             try window.ui_window.render(&frame.writer, .{});
             const body = container.bodyRect("fixture.panel") orelse return error.MissingTreeBody;
             const row = try window.ui_window.grid().rowText(a, body.y.snap());

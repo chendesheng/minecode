@@ -2397,6 +2397,7 @@ pub const TerminalWorkbench = struct {
     /// Flush deferred editor view groups before the host paints a frame.
     pub fn preparePresentation(self: *TerminalWorkbench) void {
         self.part.renderForPresentation();
+        self.breadcrumbs.renderForPresentation();
         self.sidebar_part.renderForPresentation();
         self.panel_part.renderForPresentation();
         self.statusbar.main_part.renderForPresentation();

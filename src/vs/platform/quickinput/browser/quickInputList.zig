@@ -390,8 +390,10 @@ pub const QuickPickWidget = struct {
         if (layout.footer_rows > 0) {
             const tooltip = if (self.focusedButton(picker)) |button| button.tooltip else "";
             const message = if (picker.validation_message.len > 0) picker.validation_message else if (tooltip.len > 0) tooltip else picker.prompt;
-            if (try addTextSpan(doc, root, full_x, full_y + full_height - 1, full_width, message, .{ .fg = self.colors.foreground }, &.{})) |footer|
+            if (try addTextSpan(doc, root, full_x, full_y + full_height - 1, full_width, message, .{ .fg = self.colors.foreground }, &.{})) |footer| {
                 try footer.setAttribute("data-part", "footer");
+                try footer.setTestId("picker");
+            }
         }
 
         const inner = layout.inputContent();
@@ -413,7 +415,7 @@ pub const QuickPickWidget = struct {
                 try ok.setHoverStyle(.{ .background = self.colors.button_hover_background });
             }
         }
-        try self.buildInput(doc, root, inner_x, inner_y, text_width);
+        try self.buildInput(doc, root, inner_x, inner_y, text_width, layout.header_rows > 0);
         if (self.caps.has(.round)) {
             const focus = try doc.createElement(.div);
             focus.setPointerEvents(false);
@@ -496,6 +498,7 @@ pub const QuickPickWidget = struct {
         x: usize,
         y: usize,
         width: usize,
+        mark_picker: bool,
     ) !void {
         const row = self.input_row orelse try doc.createElement(.div);
         try row.setStyle(.{
@@ -510,6 +513,10 @@ pub const QuickPickWidget = struct {
             .color = self.colors.foreground,
         });
         try row.setAttribute("data-part", "input");
+        // The legacy picker locator covered the body below the title row, so
+        // a titled picker's input row belongs to `.picker` while an untitled
+        // picker starts its rows immediately below the input.
+        try row.setTestId(if (mark_picker) "picker" else null);
         _ = try root.appendChild(row);
         self.input_row = row;
         if (self.input.currentNode() != null) {
@@ -2318,6 +2325,35 @@ test "QuickPickWidget: result rows expose picker test ids only when enabled" {
     const attr = try disabled.document().findAllByAttribute(allocator, "data-testid", "picker");
     defer allocator.free(attr);
     try std.testing.expectEqual(@as(usize, 0), attr.len);
+}
+
+test "QuickPickWidget: titled pickers keep input and footer inside the picker test id" {
+    const allocator = std.testing.allocator;
+    var window = try ui.Window.init(allocator, .{ .cols = 50, .rows = 8, .test_ids = true });
+    defer window.deinit();
+    window.document().setRoot(try window.document().createElement(.div));
+    var picker = try QuickPick.init(allocator, std.testing.io);
+    defer picker.deinit();
+    picker.title = "Git";
+    picker.placeholder = "Username for fixture";
+    picker.prompt = "Prompt";
+    const widget = try QuickPickWidget.init(allocator);
+    defer widget.deinit();
+    const layout = try renderTestWidget(widget, &window, &picker, 0);
+    try std.testing.expectEqual(@as(usize, 1), layout.header_rows);
+    try std.testing.expectEqual(@as(usize, 0), layout.list_rows);
+    try std.testing.expectEqual(@as(usize, 1), layout.footer_rows);
+    const input_row = widget.input_row.?;
+    try std.testing.expectEqualStrings("picker", input_row.getTestId().?);
+    const footer = findPart(window.document().root.?, "footer").?;
+    try std.testing.expectEqualStrings("picker", footer.getTestId().?);
+    try std.testing.expect(findPart(window.document().root.?, "title").?.getTestId() == null);
+    const rects = try window.testIdRects(allocator);
+    defer allocator.free(rects);
+    try std.testing.expectEqual(@as(usize, 2), rects.len);
+    try std.testing.expectEqualStrings("picker", rects[0].test_id);
+    try std.testing.expectEqualStrings("picker", rects[1].test_id);
+    try std.testing.expectEqual(rects[0].rect.y, rects[1].rect.bottom);
 }
 
 test "QuickPickWidget: title bar is hidden when empty" {

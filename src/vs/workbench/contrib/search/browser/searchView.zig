@@ -280,7 +280,7 @@ pub const SearchView = struct {
         defer self.scheduleDeadline();
         if (field == .replace) {
             self.model.setReplaceString(self.widget.value(self.widget.context, .replace)) catch {};
-            self.viewer.refreshView();
+            if (self.viewer.refresh_preview) |refresh| refresh(self.viewer.context) else self.viewer.refreshView();
             return;
         }
         if (!self.configuration.getBool("search.searchOnType", true)) return;

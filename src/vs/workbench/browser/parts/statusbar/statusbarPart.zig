@@ -665,6 +665,9 @@ pub const StatusbarPart = struct {
             event.preventDefault();
             self.showContextMenu(handle, self.menus orelse return, .mouse(event), toggle) catch {};
         } else if (event.button == .left) {
+            // Rendering replaces the focused label node synchronously; keep
+            // the browser default press action from blurring the replacement.
+            event.preventDefault();
             toggle.layout_service.focusPart(.statusbar);
             self.setFocused(handle);
         }
