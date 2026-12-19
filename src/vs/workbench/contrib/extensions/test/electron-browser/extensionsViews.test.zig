@@ -221,21 +221,24 @@ test "Extension list pre-release bookmark does not replace the extension icon" {
     // An installed stable version with a pre-release available still uses
     // the ordinary icon and has no bookmark.
     try renderSingleRow(parent, view, &ui_window, &entry, 24, 3);
-    try testing.expectEqual(@as(u32, 'X'), ui_window.grid().cluster[0]);
-    try testing.expect(ui_window.grid().cluster[ui_window.grid().cols] != 'P');
+    try testing.expectEqual(@as(u32, ' '), ui_window.grid().cluster[0]);
+    try testing.expectEqual(@as(u32, 'X'), ui_window.grid().cluster[1]);
+    try testing.expect(ui_window.grid().cluster[ui_window.grid().cols + 1] != 'P');
 
     // The bookmark is separate for an installed pre-release version.
     entry.is_pre_release = true;
     try renderSingleRow(parent, view, &ui_window, &entry, 24, 3);
-    try testing.expectEqual(@as(u32, 'X'), ui_window.grid().cluster[0]);
-    try testing.expectEqual(@as(u32, 'P'), ui_window.grid().cluster[ui_window.grid().cols]);
+    try testing.expectEqual(@as(u32, ' '), ui_window.grid().cluster[0]);
+    try testing.expectEqual(@as(u32, 'X'), ui_window.grid().cluster[1]);
+    try testing.expectEqual(@as(u32, 'P'), ui_window.grid().cluster[ui_window.grid().cols + 1]);
 
     // Gallery extensions advertise available pre-release versions.
     entry.state = .Uninstalled;
     entry.is_pre_release = false;
     try renderSingleRow(parent, view, &ui_window, &entry, 24, 3);
-    try testing.expectEqual(@as(u32, 'X'), ui_window.grid().cluster[0]);
-    try testing.expectEqual(@as(u32, 'P'), ui_window.grid().cluster[ui_window.grid().cols]);
+    try testing.expectEqual(@as(u32, ' '), ui_window.grid().cluster[0]);
+    try testing.expectEqual(@as(u32, 'X'), ui_window.grid().cluster[1]);
+    try testing.expectEqual(@as(u32, 'P'), ui_window.grid().cluster[ui_window.grid().cols + 1]);
 }
 
 test "Extension view empty message ellipsis uses the message color" {
@@ -261,7 +264,7 @@ test "Extension view empty message ellipsis uses the message color" {
     }
     const col = ellipsis_col orelse return error.MissingEllipsis;
     const expected = ui.cell.packColor(@import("../../browser/extensionsList.zig").colors(null).dim);
-    try testing.expectEqual(expected, grid.fg[grid.index(2, 0)]);
+    try testing.expectEqual(expected, grid.fg[grid.index(3, 0)]);
     try testing.expectEqual(expected, grid.fg[grid.index(col, 0)]);
 }
 
@@ -279,14 +282,14 @@ test "Extension list row measures CJK text in terminal cells" {
 
     // The first display-name glyph is a two-cell glyph with an empty
     // continuation cell; the row background and text stay inside the width.
-    try testing.expectEqual(@as(u32, 0x53ef), ui_window.grid().cluster[ui_window.grid().index(2, 0)]);
-    try testing.expectEqual(@as(usize, 2), ui_window.grid().widthAt(2, 0));
-    try testing.expectEqual(@as(u32, 0), ui_window.grid().cluster[ui_window.grid().index(3, 0)]);
+    try testing.expectEqual(@as(u32, 0x53ef), ui_window.grid().cluster[ui_window.grid().index(3, 0)]);
+    try testing.expectEqual(@as(usize, 2), ui_window.grid().widthAt(3, 0));
+    try testing.expectEqual(@as(u32, 0), ui_window.grid().cluster[ui_window.grid().index(4, 0)]);
 
     // The description follows the same policy and is clipped by the row width
     // rather than painting one cell per codepoint.
-    try testing.expectEqual(@as(usize, 2), ui_window.grid().widthAt(2, 1));
-    try testing.expectEqual(@as(u32, 0), ui_window.grid().cluster[ui_window.grid().index(3, 1)]);
+    try testing.expectEqual(@as(usize, 2), ui_window.grid().widthAt(3, 1));
+    try testing.expectEqual(@as(u32, 0), ui_window.grid().cluster[ui_window.grid().index(4, 1)]);
     for (20..60) |col| try testing.expectEqual(@as(u32, 0), ui_window.grid().cluster[ui_window.grid().index(col, 1)]);
     // The clipped line ends in the shared text ellipsis at the row edge.
     const description_row = try ui_window.grid().rowText(allocator, 1);

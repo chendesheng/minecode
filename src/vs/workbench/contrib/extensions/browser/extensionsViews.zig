@@ -1036,9 +1036,9 @@ pub const ExtensionsListView = struct {
         };
         try span.setStyle(.{
             .position = .absolute,
-            .left = .{ .cells = 2 },
+            .left = .{ .cells = 3 },
             .top = .{ .cells = 0 },
-            .width = .{ .cells = @floatFromInt(width -| 2) },
+            .width = .{ .cells = @floatFromInt(width -| 3) },
             .height = .{ .cells = 1 },
             .white_space = .pre,
             .overflow = .hidden,
@@ -1115,7 +1115,7 @@ pub const ExtensionsListView = struct {
         try icon_box.addClass(extensions_css.Class.icon_container);
         try icon_box.setStyle(.{
             .position = .absolute,
-            .left = .{ .cells = 0 },
+            .left = .{ .cells = 1 },
             .top = .{ .cells = 0 },
             .width = .{ .cells = 2 },
             .height = .{ .percent = 100 },
@@ -1141,7 +1141,7 @@ pub const ExtensionsListView = struct {
         try details.addClass(extensions_css.Class.details);
         try details.setStyle(.{
             .position = .absolute,
-            .left = .{ .cells = 2 },
+            .left = .{ .cells = 3 },
             .top = .{ .cells = 0 },
             .width = .{ .cells = 0 },
             .height = .{ .percent = 100 },
@@ -1298,7 +1298,7 @@ pub const ExtensionsListView = struct {
     fn extensionDetailsStyle(width: usize) ui.Style {
         return .{
             .position = .absolute,
-            .left = .{ .cells = 2 },
+            .left = .{ .cells = 3 },
             .top = .{ .cells = 0 },
             .width = .{ .cells = @floatFromInt(width) },
             .height = .{ .percent = 100 },
@@ -1432,7 +1432,7 @@ pub const ExtensionsListView = struct {
 
         const width_f = template.row.style().width.?.cells;
         const width: usize = @intFromFloat(@max(0, width_f));
-        const content_width = width -| 2;
+        const content_width = width -| 3;
         try template.item.setStyle(extensionItemStyle(background, foreground));
 
         template.icon_text.setTextContent(self.iconText(icon_presentation.codicon(codicons.Codicon.extensions, "X"))) catch {};
