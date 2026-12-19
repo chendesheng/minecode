@@ -1009,103 +1009,6 @@ test "Surface: bounding geometry does not survive document reset or provider rem
     try std.testing.expectEqual(ui.Rect{}, replacement.boundingRect());
 }
 
-test "Surface: before-paint hooks run in order before layout and paint" {
-    const allocator = std.testing.allocator;
-    var surface = try Surface.init(allocator, .{ .cols = 10, .rows = 2 });
-    defer surface.deinit();
-    const doc = surface.document();
-    const root = try doc.createElement(.div);
-    try root.setStyle(.{ .width = .{ .cells = 10 }, .height = .{ .cells = 1 } });
-    doc.setRoot(root);
-    const text = try root.appendText("init");
-
-    const State = struct {
-        log: std.ArrayList(u8) = .empty,
-        allocator: std.mem.Allocator,
-        text_node: *dom.Node,
-        fn first(context: *anyopaque) anyerror!void {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            try self.log.append(self.allocator, 'A');
-            try self.text_node.setTextContent("first");
-        }
-        fn second(context: *anyopaque) anyerror!void {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            try self.log.append(self.allocator, 'B');
-            try self.text_node.setTextContent("second");
-        }
-    };
-    var state = State{ .allocator = allocator, .text_node = text };
-    defer state.log.deinit(allocator);
-
-    // Register higher order first to verify ascending sort.
-    const reg_b = try surface.addBeforePaint(.{ .context = &state, .run = State.second, .order = 20 });
-    const reg_a = try surface.addBeforePaint(.{ .context = &state, .run = State.first, .order = 10 });
-
-    var out: std.Io.Writer.Allocating = .init(allocator);
-    defer out.deinit();
-    try surface.render(&out.writer, .{});
-    try std.testing.expectEqualStrings("AB", state.log.items);
-    const row1 = try surface.grid().rowText(allocator, 0);
-    defer allocator.free(row1);
-    try std.testing.expectEqualStrings("second", row1);
-
-    // Removing the second hook leaves only the first running.
-    surface.removeBeforePaint(reg_b);
-    state.log.clearRetainingCapacity();
-    out.clearRetainingCapacity();
-    try surface.render(&out.writer, .{});
-    try std.testing.expectEqualStrings("A", state.log.items);
-    const row2 = try surface.grid().rowText(allocator, 0);
-    defer allocator.free(row2);
-    try std.testing.expectEqualStrings("first", row2);
-    surface.removeBeforePaint(reg_a);
-}
-
-test "Surface: before-paint removal skips cancelled hooks and defers additions" {
-    var surface = try Surface.init(std.testing.allocator, .{ .cols = 10, .rows = 2 });
-    defer surface.deinit();
-    const doc = surface.document();
-    doc.setRoot(try doc.createElement(.div));
-
-    const State = struct {
-        window: *Surface,
-        current: Surface.BeforePaintRegistration = undefined,
-        pending: Surface.BeforePaintRegistration = undefined,
-        log: std.ArrayList(u8) = .empty,
-
-        fn first(context: *anyopaque) !void {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            try self.log.append(std.testing.allocator, 'A');
-            self.window.removeBeforePaint(self.current);
-            self.window.removeBeforePaint(self.pending);
-            _ = try self.window.addBeforePaint(.{ .context = self, .run = added, .order = 5 });
-            _ = try self.window.addBeforePaint(.{ .context = self, .run = added, .order = 40 });
-        }
-        fn cancelled(_: *anyopaque) !void {
-            return error.CancelledCallbackInvoked;
-        }
-        fn remaining(context: *anyopaque) !void {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            try self.log.append(std.testing.allocator, 'B');
-        }
-        fn added(context: *anyopaque) !void {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            try self.log.append(std.testing.allocator, 'C');
-        }
-    };
-    var state = State{ .window = &surface };
-    defer state.log.deinit(std.testing.allocator);
-    state.current = try surface.addBeforePaint(.{ .context = &state, .run = State.first, .order = 10 });
-    state.pending = try surface.addBeforePaint(.{ .context = &state, .run = State.cancelled, .order = 20 });
-    _ = try surface.addBeforePaint(.{ .context = &state, .run = State.remaining, .order = 30 });
-    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
-    defer out.deinit();
-    try surface.render(&out.writer, .{});
-    try std.testing.expectEqualStrings("AB", state.log.items);
-    try surface.render(&out.writer, .{});
-    try std.testing.expectEqualStrings("ABCBC", state.log.items);
-}
-
 test "Surface: testIdRects reports visible clipped rectangles and disabled creates none" {
     const allocator = std.testing.allocator;
     var window = try Surface.init(allocator, .{ .cols = 10, .rows = 4, .test_ids = true });
@@ -1162,32 +1065,24 @@ test "Surface: testIdRects reports visible clipped rectangles and disabled creat
     try std.testing.expectEqual(@as(usize, 0), none.len);
 }
 
-test "Surface: after_layout hook runs after layout and can write metadata" {
+test "Surface: render paints event-driven DOM updates without frame hooks" {
     const allocator = std.testing.allocator;
-    var window = try Surface.init(allocator, .{ .cols = 8, .rows = 2, .test_ids = true });
+    var window = try Surface.init(allocator, .{ .cols = 10, .rows = 2 });
     defer window.deinit();
     const doc = window.document();
     const root = try doc.createElement(.div);
-    try root.setStyle(.{ .position = .absolute, .left = .{ .cells = 1 }, .top = .{ .cells = 0 }, .width = .{ .cells = 3 }, .height = .{ .cells = 1 } });
+    try root.setStyle(.{ .width = .{ .cells = 10 }, .height = .{ .cells = 1 } });
     doc.setRoot(root);
-    try root.setTestId("panel");
-
-    const Hook = struct {
-        calls: usize = 0,
-        fn run(context: ?*anyopaque, win: *Surface, writer: *std.Io.Writer) !void {
-            const self: *@This() = @ptrCast(@alignCast(context.?));
-            self.calls += 1;
-            const rects = try win.testIdRects(std.testing.allocator);
-            defer std.testing.allocator.free(rects);
-            try std.testing.expectEqual(@as(usize, 1), rects.len);
-            try std.testing.expectEqualStrings("panel", rects[0].test_id);
-            try writer.writeAll("meta:");
-        }
-    };
-    var hook = Hook{};
+    const text = try root.appendText("one");
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
-    try window.render(&out.writer, .{ .after_layout = .{ .context = &hook, .run = Hook.run } });
-    try std.testing.expectEqual(@as(usize, 1), hook.calls);
-    try std.testing.expect(std.mem.indexOf(u8, out.written(), "meta:") != null);
+    try window.render(&out.writer, .{});
+    const before = try window.grid().rowText(allocator, 0);
+    defer allocator.free(before);
+    try std.testing.expectEqualStrings("one", before);
+    try text.setTextContent("two");
+    try window.render(&out.writer, .{});
+    const after = try window.grid().rowText(allocator, 0);
+    defer allocator.free(after);
+    try std.testing.expectEqualStrings("two", after);
 }

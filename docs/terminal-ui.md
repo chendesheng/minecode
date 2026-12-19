@@ -6,13 +6,14 @@ parts, notifications, restoration and lifecycle. NativeWindow observes
 shutdown and tracks editor wait files. The [shell inventory](workbench-shell-inventory.md)
 lists the remaining window bindings.
 
-Window.render runs persistent before-paint listeners in registration order
-within each priority. Like [TermDOM frame callbacks](https://github.com/bikeshaving/termdom/blob/main/src/internal/dom.ts),
-new listeners wait for the next frame. Cancellation during delivery follows
-[WebKit’s animation controller](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/dom/ScriptedAnimationController.cpp).
-Closing a view cancels even a pending callback for the current frame. The
-window resumes at the next surviving listener if the current one removes
-itself. This keeps a focus change during layout from calling a closed view.
+`ui.Window.render` lays out and paints the DOM that is already current. The UI
+library has no before-paint or after-layout callback: owners update their
+retained DOM nodes from model/view events, and CSS declarations on the box tree
+determine placement. The terminal host calls `TerminalWorkbench.preparePresentation`
+before presenting a frame to flush deferred editor view groups, matching
+VS Code's scheduled view rendering. `requestPresentation()` only coalesces the
+ANSI frame write. Geometry needed for hit testing or cell-sized content is
+queried on demand after layout, like a browser `getBoundingClientRect` read.
 
 Dialogs and native context menus paint into the window’s top layer.
 The modal flag belongs to the overlay registration and expires on removal.
@@ -1003,14 +1004,14 @@ pointer on the cell grid. Tab insertion uses `tab.dragAndDropBorder` with a
 cell-edge stroke or a `▏` block glyph. The tint and floating label work with
 both border modes. Escape and terminal focus loss cancel the session. The
 drag image, offsets and overlay transitions use whole cells. The transfer is
-local to the workbench window. EditorDropTarget attaches its presentation
-hook on drag start and releases it on drag end, including cancellation.
+local to the workbench window. EditorDropTarget updates its retained overlay
+nodes directly on drag events and on its animation deadline, including
+cancellation.
 
-Quick Input owns a presentation hook for its visible lifetime. The
-notification list queues a single update on change. The SCM history
-hover keeps a hook only while shown. It uses the configured workbench
-hover delay and paints plain text beside the sidebar. Keyboard invocation
-does not wait for a pointer deadline.
+Quick Input, the notification center/toasts and the SCM history hover update
+their retained DOM from their model/view events. The SCM history hover uses the
+configured workbench hover delay and paints plain text beside the sidebar;
+keyboard invocation does not wait for a pointer deadline.
 
 The full N-ary `Grid` branch model is not ported; the terminal keeps a binary
 oriented split tree, which represents the same guillotine tilings.

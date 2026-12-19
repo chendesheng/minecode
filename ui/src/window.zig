@@ -56,15 +56,6 @@ pub const Options = struct {
 
 pub const RenderOptions = struct {
     synchronized: bool = true,
-    /// Invoked after before-paint hooks, layout and painting, before ANSI
-    /// presentation. Hosts use it for non-visual frame metadata such as e2e
-    /// test-id rectangles.
-    after_layout: ?AfterLayoutHook = null,
-};
-
-pub const AfterLayoutHook = struct {
-    context: ?*anyopaque = null,
-    run: *const fn (context: ?*anyopaque, window: *Window, writer: *std.Io.Writer) anyerror!void,
 };
 
 /// A 0-based, half-open rectangle in terminal cells.
@@ -173,25 +164,6 @@ pub const Window = struct {
         provider: CursorProvider,
     };
 
-    /// An owner-registered presentation hook invoked right before layout and
-    /// painting on `render`, ordered by ascending `order` (then
-    /// registration order). Lets mounted parts synchronize retained DOM nodes
-    /// without a central host frame traversal.
-    pub const BeforePaintHook = struct {
-        context: *anyopaque,
-        run: *const fn (context: *anyopaque) anyerror!void,
-        order: i32 = 0,
-    };
-
-    pub const BeforePaintRegistration = struct {
-        id: u64,
-    };
-
-    const RegisteredBeforePaint = struct {
-        id: u64,
-        hook: BeforePaintHook,
-    };
-
     allocator: std.mem.Allocator,
     doc: dom.Document,
     box_tree: *box.BoxTree,
@@ -223,8 +195,6 @@ pub const Window = struct {
     next_overlay_id: u64 = 1,
     cursor_providers: std.ArrayList(RegisteredCursorProvider) = .empty,
     next_cursor_provider_id: u64 = 1,
-    before_paint: std.ArrayList(RegisteredBeforePaint) = .empty,
-    next_before_paint_id: u64 = 1,
 
     pub const PresentationScheduler = struct {
         context: *anyopaque,
@@ -272,7 +242,6 @@ pub const Window = struct {
         self.presentation_pending = false;
         self.overlays.deinit(self.allocator);
         self.cursor_providers.deinit(self.allocator);
-        self.before_paint.deinit(self.allocator);
         self.setPressedControl(null);
         self.backing.ansi_buf.deinit(self.allocator);
         self.doc.images.setLayoutInvalidator(null);
@@ -566,51 +535,6 @@ pub const Window = struct {
         return null;
     }
 
-    pub fn addBeforePaint(self: *Window, hook: BeforePaintHook) !BeforePaintRegistration {
-        const id = self.next_before_paint_id;
-        self.next_before_paint_id +%= 1;
-        var index: usize = self.before_paint.items.len;
-        while (index > 0 and self.before_paint.items[index - 1].hook.order > hook.order) {
-            index -= 1;
-        }
-        try self.before_paint.insert(self.allocator, index, .{ .id = id, .hook = hook });
-        return .{ .id = id };
-    }
-
-    pub fn removeBeforePaint(self: *Window, registration: BeforePaintRegistration) void {
-        for (self.before_paint.items, 0..) |entry, index| {
-            if (entry.id == registration.id) {
-                _ = self.before_paint.orderedRemove(index);
-                return;
-            }
-        }
-    }
-
-    fn runBeforePaint(self: *Window) !void {
-        // A focus change during presentation can close a later overlay or
-        // replace the current hook. Never retain a list slice across a call.
-        // As in ScriptedAnimationController, new registrations wait one turn.
-        const cutoff = self.next_before_paint_id;
-        var index: usize = 0;
-        while (index < self.before_paint.items.len) {
-            const entry = self.before_paint.items[index];
-            if (entry.id < cutoff) try entry.hook.run(entry.hook.context);
-            const entries = self.before_paint.items;
-            if (index < entries.len and entries[index].id == entry.id) {
-                index += 1;
-                continue;
-            }
-            // The callback shifted or removed its own slot. Resume at the
-            // first surviving successor in (order, registration) order.
-            index = 0;
-            while (index < entries.len) : (index += 1) {
-                const next = entries[index];
-                if (next.hook.order > entry.hook.order or
-                    (next.hook.order == entry.hook.order and next.id > entry.id)) break;
-            }
-        }
-    }
-
     /// Lays out the current tree and paints it into the next frame without
     /// encoding ANSI. The resulting cells are available through `grid()`.
     pub fn paintFrame(self: *Window) !void {
@@ -686,7 +610,6 @@ pub const Window = struct {
         overlay: ?Overlay,
     ) !void {
         self.beginPresentation();
-        try self.runBeforePaint();
         if (self.first_frame) {
             try writer.writeAll("\x1b[2J\x1b[H");
             self.first_frame = false;
@@ -701,7 +624,6 @@ pub const Window = struct {
         const target = &self.backing.frame.next;
         if (overlay) |value| value.paint(value.context, target);
         try self.paintOverlays(target);
-        if (options.after_layout) |hook| try hook.run(hook.context, self, writer);
 
         // Painting a loaded img can queue a placement for its new geometry.
         // Send it before this frame's placeholder cells, even on a resize.

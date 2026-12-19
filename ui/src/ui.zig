@@ -146,7 +146,6 @@ pub const UnderlineStyle = style.UnderlineStyle;
 pub const WhiteSpace = style.WhiteSpace;
 pub const WordBreak = style.WordBreak;
 pub const Window = window.Window;
-pub const AfterLayoutHook = window.AfterLayoutHook;
 pub const TestIdRect = window.TestIdRect;
 pub const UiEvent = event.UiEvent;
 pub const UiEventKind = event.UiEventKind;
