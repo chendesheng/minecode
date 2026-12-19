@@ -3570,6 +3570,11 @@ selected plain text with OSC 52 on Ctrl+C or Ctrl+Insert.
 Virtualized Markdown preview and extension-detail documents use the same
 UI-owned `Projection` controller with a row source and viewport: copy reads
 off-screen source rows, not painted cells, and scrolling preserves the range.
+The extension-detail header (name, metadata, description, status) and
+empty-state messages are retained DOM rows with `user_select = .text` and are
+selected by the document controller instead; the action bar and tabs opt out,
+matching the upstream `user-select` split between the editor header and
+content.
 A double-click expands to a word and detail >= 3 to a paragraph, following
 Chrome/WebKit's selection granularity; soft-wrapped rows join into one
 paragraph, while a hard row break starts a new one. The projection also

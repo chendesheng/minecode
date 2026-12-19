@@ -4313,7 +4313,13 @@ a palette item.
   `.none`). The document-owned UI controller handles mouse drag and Ctrl+C,
   copying just that range without including the copy button, verbosity buttons,
   or status actions. Completion documentation and extension-detail Markdown
-  use the same UI selection contract.
+  use the same UI selection contract. The extension detail header keeps
+  upstream's `.header > .details { user-select: text }` split: its name,
+  metadata, description and status are retained DOM selectable rows handled by
+  the document controller, as are empty-state messages, while the Markdown
+  body and additional-details pane keep the virtual projection. Action bar
+  wrappers opt out with `user_select = .none` so button labels are never
+  copied.
   Horizontal scrolling is replaced by terminal line wrapping. Keyboard `gh` opens the
   hover through `editor.action.showHover`. Hover over the empty area *after* a
   line needs sub-cell horizontal distances, so only a zero-cell distance (the
@@ -4464,7 +4470,11 @@ a palette item.
   The editor follows upstream's `createEditor`/`render`/`renderNavbar`/
   `onNavbarChange`/`open*` lifecycle on a retained DOM template, with no
   per-frame paint rebuild. The README/changelog body is a Markdown row
-  projection like the preview.
+  projection like the preview. Header details, status and no-content messages
+  use retained DOM text selection; the selectable header lines declare
+  `user_select = .text` (the action bar opts out), match upstream's header
+  `user-select: text`, and clear the virtual body selection when a header
+  gesture starts.
   Images the details webview CSP allows (`https:` and `data:`) share line
   boxes with text and links and are published as ui `img` elements through a pane-owned
   `ui.ImageStore`; the host fetch uses the ported request service with the

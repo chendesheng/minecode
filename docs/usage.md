@@ -1232,6 +1232,9 @@ details/changelog, drag across the rendered text and press **Ctrl+C** to copy
 the selection as plain text. Markdown syntax and popup controls are not
 included; wrapped prose is copied as a continuous paragraph. A plain click
 clears the selection; links still activate on a click rather than a drag.
+The extension detail header (name, publisher/version metadata, description and
+status) and empty-state messages are selectable in the same way; action
+buttons, tabs and the feature list are not.
 
 Markdown tables in previews and extension READMEs resize with the pane.
 Column alignment applies to the header and body. In narrow panes, cells wrap

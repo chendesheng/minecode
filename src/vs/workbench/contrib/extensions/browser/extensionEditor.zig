@@ -590,7 +590,16 @@ pub const ExtensionEditor = struct {
         self.renderMarkdown(source) catch |err| {
             if (err == error.OutOfMemory) return err;
             const message = try doc.createElement(.p);
+            try setStyleIfChanged(message, .{
+                .position = .absolute,
+                .left = cellsDim(1),
+                .top = cellsDim(0),
+                .color = list.colors(self.palette).dim,
+                .user_select = .text,
+                .pointer = .text,
+            });
             try message.setTextContent(no_content_copy);
+            try ui.text_selection.markRow(message);
             _ = try container.appendChild(message);
             return;
         };
@@ -666,8 +675,16 @@ pub const ExtensionEditor = struct {
         defer self.allocator.free(source);
         if (source.len == 0) {
             const message = try container.ownerDocument().createElement(.p);
-            try setStyleIfChanged(message, .{ .position = .absolute, .left = cellsDim(1), .top = cellsDim(0), .color = list.colors(self.palette).dim });
+            try setStyleIfChanged(message, .{
+                .position = .absolute,
+                .left = cellsDim(1),
+                .top = cellsDim(0),
+                .color = list.colors(self.palette).dim,
+                .user_select = .text,
+                .pointer = .text,
+            });
             try setTextIfChanged(message, "No Dependencies");
+            try ui.text_selection.markRow(message);
             _ = try container.appendChild(message);
             return;
         }
@@ -1038,6 +1055,20 @@ pub const ExtensionEditor = struct {
         var local = event.*;
         local.x -|= origin.x.snap();
         local.y -|= origin.y.snap();
+        // The header is ordinary retained text, as in extensionEditor.css's
+        // `.extension-editor > .header > .details { user-select: text }`.
+        // Let the document's selection controller own its pointer input while
+        // a body drag still claims moves and releases that leave the content.
+        const native_header = local.y < 7;
+        const native_message = local.y >= 7 and self.content_layout == null and
+            (self.additionalWidth() == 0 or local.x <= self.bodyWidth());
+        if (local.kind != .wheel and !self.selection.selection.dragging and (native_header or native_message)) {
+            if (local.kind == .down and local.button == .left) {
+                self.selection.clear();
+                self.renderActiveViewSafe();
+            }
+            return;
+        }
         // The virtual document owns text selection, including link activation
         // after a release without a drag. Suppress a second DOM selection.
         event.preventDefault();
@@ -1185,6 +1216,7 @@ pub const ExtensionEditor = struct {
             .width = .{ .percent = 100 },
             .height = cellsDim(1),
             .overflow = .hidden,
+            .user_select = .none,
         });
         _ = try actions_status.appendChild(action_bar);
         const action_list = try doc.createElement(.ul);
@@ -1328,14 +1360,16 @@ pub const ExtensionEditor = struct {
                 .width = cellsDim(width -| details_left),
                 .height = cellsDim(@min(height, 6)),
                 .overflow = .hidden,
+                .user_select = .text,
             });
         } else try hideNode(template.details);
 
-        const strong = TextStyle{ .color = fg, .bold = true };
-        const normal = TextStyle{ .color = fg };
-        const dim = TextStyle{ .color = colors.dim };
+        const icon_style = TextStyle{ .color = fg, .bold = true };
+        const strong = TextStyle{ .color = fg, .bold = true, .user_select = .text };
+        const normal = TextStyle{ .color = fg, .user_select = .text };
+        const dim = TextStyle{ .color = colors.dim, .user_select = .text };
         if (self.extension) |extension| {
-            try template.icon.set(allocator, 0, 0, if (visible) 1 else 0, self.iconText(icon_presentation.codicon(codicons.Codicon.extensions, "X")), strong);
+            try template.icon.set(allocator, 0, 0, if (visible) 1 else 0, self.iconText(icon_presentation.codicon(codicons.Codicon.extensions, "X")), icon_style);
             try template.name.set(allocator, 1, 0, if (visible) width -| 2 else 0, extension.display_name, strong);
             var info_buffer: [512]u8 = undefined;
             var count_buffer: [32]u8 = undefined;
@@ -1348,7 +1382,7 @@ pub const ExtensionEditor = struct {
             try template.subtitle.set(allocator, 0, 1, if (visible and height > 1) width -| 1 else 0, info, dim);
             try template.description.set(allocator, 0, 2, if (visible and height > 2) width -| 1 else 0, extension.description, normal);
         } else {
-            try template.icon.set(allocator, 0, 0, 0, "", strong);
+            try template.icon.set(allocator, 0, 0, 0, "", icon_style);
             try template.name.set(allocator, 0, 0, if (visible) width else 0, self.input.base.getName(), strong);
             try template.subtitle.set(allocator, 0, 1, 0, "", dim);
             try template.description.set(allocator, 0, 2, 0, "", normal);
@@ -1801,7 +1835,8 @@ const RetainedText = struct {
 
     fn set(self: RetainedText, allocator: std.mem.Allocator, left: usize, top: usize, max_width: usize, value: []const u8, style: TextStyle) !void {
         if (value.len == 0 or max_width == 0) {
-            try hideNode(self.line);
+            try setStyleIfChanged(self.line, .{ .position = .absolute, .display = .none, .user_select = .none });
+            try setTextIfChanged(self.text, "");
             return;
         }
         const sanitized = try singleLineText(allocator, value);
@@ -1815,6 +1850,7 @@ const RetainedText = struct {
             .overflow = .hidden,
             .text_overflow = .ellipsis,
             .user_select = style.user_select,
+            .pointer = if (style.user_select == .text) .text else null,
             .color = style.color,
             .background = style.background,
             .bold = style.bold,
@@ -1822,6 +1858,7 @@ const RetainedText = struct {
             .underline = style.underline,
         });
         try setTextIfChanged(self.text, sanitized);
+        if (style.user_select == .text and !self.line.isSelectableTextRow()) try ui.text_selection.markRow(self.line);
     }
 };
 

@@ -497,6 +497,18 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
                     break;
                 }
             } else return error.ExpectedReadmeSelectionRow;
+            // Header details are ordinary retained text (upstream's
+            // `.details { user-select: text }`), separate from the virtual
+            // Markdown body. A drag selects the title and Ctrl+C copies it.
+            const title_rect = detail.template.?.name.line.boundingRect();
+            const title_x = title_rect.x.snap();
+            const title_y = title_rect.y.snap();
+            try dispatchWindowPointer(workbench, .{ .kind = .down, .button = .left, .x = title_x, .y = title_y });
+            try dispatchWindowPointer(workbench, .{ .kind = .up, .button = .left, .x = title_x + 8, .y = title_y });
+            try std.testing.expect(dispatchWindowKey(workbench, &.{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } }));
+            try std.testing.expectEqualStrings("User Ext", workbench.clipboard_service.text.?);
+            workbench.ui_window.document().text_selection.clear();
+            try renderFrame(workbench, &out.writer);
 
             try std.testing.expectEqual(@as(usize, 4), detail.template.?.navbar.actions.items.len);
             try detail.openTab(.changelog);
