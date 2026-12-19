@@ -18,13 +18,13 @@ test "ExtensionManagementService: validate, install and uninstall a local VSIX" 
     defer allocator.free(readme);
     try std.testing.expectEqualStrings("# Example\n", readme);
     try management.uninstall(allocator, io, root, "PUB.EXAMPLE");
-    // The default profile no longer selects it; cached package data may be
-    // shared by another profile and must remain intact.
+    // The default profile no longer selects it and the user package directory
+    // is removed from disk.
     const scanner = @import("../../common/extensionsScannerService.zig");
     var inventory = try scanner.scanAllExtensions(allocator, io, null, root);
     defer inventory.deinit(allocator);
     try std.testing.expect(inventory.find("pub.example") == null);
-    _ = try tmp.dir.statFile(io, "pub.example-1.0.0/README.md", .{});
+    try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "pub.example-1.0.0/README.md", .{}));
 }
 
 const Source = struct {

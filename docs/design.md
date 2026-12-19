@@ -1267,8 +1267,9 @@ sidebar query. Queries and management operations are dispatched through
 cancellable work owned by the corresponding services, not render-time scans.
 The profile selection service records the active version; the management
 service validates, verifies and stages VSIX dependencies before publication.
-Global and workspace enablement and application-scope update preferences are
-persisted through their respective services.
+Uninstall removes the profile selections and the user package directories no
+profile references. Global and workspace enablement and application-scope
+update preferences are persisted through their respective services.
 
 The editor uses the registered extension input and the shared terminal
 Markdown renderer. For uninstalled Open VSX search results, the gallery service

@@ -1148,8 +1148,9 @@ be selected again. Open VSX Ed25519 signatures are verified natively when
 available; unsupported signatures are not treated as verified. The command
 `Extensions: Install from VSIX...` accepts a local package path or a Git
 repository URL, building Git sources like `--install-extension <git-url>`.
-Built-ins cannot be uninstalled. Global enablement is persisted in
-`<user-data-dir>/User/globalStorage/extensions.state.json` under
+Uninstalling removes the user extension package directories as well as the
+profile selections. Built-ins cannot be uninstalled. Global enablement is
+persisted in `<user-data-dir>/User/globalStorage/extensions.state.json` under
 `extensionsIdentifiers/disabled`; workspace overrides are persisted separately.
 
 Update checks are independent of sidebar searches. The configuration controls

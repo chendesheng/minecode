@@ -389,9 +389,10 @@ pub fn installVSIXFileOrRepositoryWithOutput(allocator: Allocator, io: std.Io, l
     return installVSIXFileWithRevision(allocator, io, location, system_location, service_url, package.path, package.revision);
 }
 
-/// Remove the selected identifiers from the default profile together. The
-/// package cache is shared by profiles, and is not deleted by this operation.
-/// Validate remaining dependents before making the profile change visible.
+/// Remove the selected identifiers from the default profile together and
+/// delete their user package directories, matching upstream's removal of
+/// extensions no profile references. Validate remaining dependents before
+/// making the profile change visible.
 /// Update the selected profile version without reinstalling its package.
 pub fn updatePinned(allocator: Allocator, io: std.Io, location: []const u8, identifier: []const u8, pinned: bool) !void {
     var profile = try profiles.Profile.load(allocator, io, location);
@@ -436,6 +437,9 @@ pub fn uninstallMany(allocator: Allocator, io: std.Io, location: []const u8, ide
     }
     for (identifiers) |identifier| profile.remove(identifier);
     try profile.save(io);
+    for (inventory.user) |extension| {
+        if (containsIdentifier(identifiers, extension.identifier)) std.Io.Dir.cwd().deleteTree(io, extension.location) catch {};
+    }
 }
 
 fn containsIdentifier(identifiers: []const []const u8, identifier: []const u8) bool {
