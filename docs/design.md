@@ -2521,7 +2521,7 @@ remains separate from the service's optional delegate.
   first badge description on creation and subscribes to changes for
   its own container. Reordering preserves that subscription. Removal
   releases it. The terminal activity rail and horizontal sidebar show
-  one digit or a marker for larger counts. Panel tabs display the text
+  a superscript digit or a marker for larger counts. Panel tabs display the text
   supplied by the activity. These views no longer fetch descriptions
   from the service during paint. The horizontal bar can show badges
   on every visible item that fits the viewport.

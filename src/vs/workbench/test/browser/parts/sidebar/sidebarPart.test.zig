@@ -83,7 +83,7 @@ test "SidebarPart: horizontal activity badges beyond eight react to changes" {
     try surface.paintFrame();
     const first = try surface.grid().rowText(allocator, 0);
     defer allocator.free(first);
-    try std.testing.expect(std.mem.indexOfScalar(u8, first, '9') != null);
+    try std.testing.expect(std.mem.indexOf(u8, first, "⁹") != null);
     try std.testing.expect(part.bar_signature != null);
     try service.showViewContainerActivity("unrelated", .{ .id = "other", .badge = .{ .description = "7" } });
     try std.testing.expect(part.bar_signature != null);
@@ -93,8 +93,8 @@ test "SidebarPart: horizontal activity badges beyond eight react to changes" {
     try surface.paintFrame();
     const second = try surface.grid().rowText(allocator, 0);
     defer allocator.free(second);
-    try std.testing.expect(std.mem.indexOfScalar(u8, second, '4') != null);
-    try std.testing.expect(std.mem.indexOfScalar(u8, second, '9') == null);
+    try std.testing.expect(std.mem.indexOf(u8, second, "⁴") != null);
+    try std.testing.expect(std.mem.indexOf(u8, second, "⁹") == null);
 }
 
 test "SidebarPart: color theme subscriptions follow binding and disposal" {

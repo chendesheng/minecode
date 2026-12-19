@@ -414,9 +414,9 @@ pub const ActivityBarPart = struct {
 //
 // Upstream `ActivitybarPart` owns both the part container and the DOM view;
 // this port keeps the model above and maps it to terminal cells here. Badges
-// are terminal-adapted: a single-character badge is painted as-is in the
-// rightmost rail cell; a multi-character numeric badge becomes a dot because a
-// single digit next to the sidebar reads like adjacent panel text.
+// are terminal-adapted: a single digit is painted as a Unicode superscript in
+// the rightmost rail cell; a multi-character numeric badge becomes a dot
+// because a single digit next to the sidebar reads like adjacent panel text.
 // ---------------------------------------------------------------------------
 
 const ui = @import("ui");
@@ -759,11 +759,23 @@ fn appendGlyph(
     _ = try parent.appendChild(span);
 }
 
-/// Badge text shared with the side bar composite bar. A badge shows the count itself for one digit, the first character for a
-/// non-numeric description, and the multi-digit marker otherwise. The marker is
-/// the codicon in Nerd Font mode and `•` in plain mode.
+/// Superscript digits: U+2070 and U+2074..U+2079 from the Superscripts and
+/// Subscripts block, plus U+00B9..U+00B3 from Latin-1. A single count digit is
+/// painted smaller so it reads as a badge beside the icon.
+const superscript_digits = [10][]const u8{
+    "\u{2070}", "\u{00b9}", "\u{00b2}", "\u{00b3}", "\u{2074}",
+    "\u{2075}", "\u{2076}", "\u{2077}", "\u{2078}", "\u{2079}",
+};
+
+/// Badge text shared with the side bar composite bar. A badge shows the count
+/// as a superscript digit for one digit, the first character for a non-numeric
+/// description, and the multi-digit marker otherwise. The marker is the
+/// codicon in Nerd Font mode and `•` in plain mode.
 pub fn badgeText(description: []const u8, palette: ?*const theme_colors_mod.ThemeColors) []const u8 {
-    if (description.len <= 1) return description;
+    if (description.len <= 1) {
+        if (description.len == 1 and std.ascii.isDigit(description[0])) return superscript_digits[description[0] - '0'];
+        return description;
+    }
     for (description) |character| {
         if (!std.ascii.isDigit(character)) return description[0..1];
     }
@@ -832,6 +844,12 @@ test "activityBar: draws the active entry from the model" {
     try std.testing.expect(!part.dom_dirty);
     try service.showViewContainerActivity("search", .{
         .id = "search.results",
+        .badge = .{ .description = "4" },
+    });
+    try surface.render(&output.writer, .{});
+    try std.testing.expectEqual(@as(u32, 0x2074), surface.grid().cluster[surface.grid().index(2, 2)]);
+    try service.setViewContainerActivity("search", .{
+        .id = "search.results",
         .badge = .{ .description = "572" },
     });
     try surface.render(&output.writer, .{});
@@ -852,6 +870,20 @@ test "activityBar: draws the active entry from the model" {
     try surface.render(&output.writer, .{});
     service.removeActivity("search", "search.results");
     try std.testing.expect(!part.dom_dirty);
+}
+
+test "activityBar: single-digit badges use superscript characters" {
+    const digits = "0123456789";
+    const expected = [_][]const u8{
+        "\u{2070}", "\u{00b9}", "\u{00b2}", "\u{00b3}", "\u{2074}",
+        "\u{2075}", "\u{2076}", "\u{2077}", "\u{2078}", "\u{2079}",
+    };
+    for (digits, expected) |digit, want| {
+        const single = [1]u8{digit};
+        try std.testing.expectEqualStrings(want, badgeText(&single, null));
+    }
+    try std.testing.expectEqualStrings("•", badgeText("572", null));
+    try std.testing.expectEqualStrings("x", badgeText("xyz", null));
 }
 
 test "activityBar: the manage gear uses the activity foreground on hover" {

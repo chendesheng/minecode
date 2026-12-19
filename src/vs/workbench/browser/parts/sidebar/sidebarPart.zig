@@ -1324,12 +1324,12 @@ test "sidebarPart: composite bar header and footer layout" {
     try std.testing.expect(hitTest(&part, 1, 1) == null);
 
     // A container badge takes a cell inside the item, like the activity rail.
-    try activities.showViewContainerActivity("search", .{ .id = "results", .badge = .{ .description = "3" } });
+    try activities.showViewContainerActivity("search", .{ .id = "results", .badge = .{ .description = "4" } });
     try renderCompositeBar(&part, chrome.header.?, null);
     try window.paintFrame();
     const badge_row = try window.grid().rowText(allocator, 0);
     defer allocator.free(badge_row);
-    try std.testing.expect(std.mem.indexOf(u8, badge_row, "3") != null);
+    try std.testing.expect(std.mem.indexOf(u8, badge_row, "⁴") != null);
 
     // The bottom position moves the bar into the footer and keeps the title on
     // top.
