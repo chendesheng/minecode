@@ -52,9 +52,10 @@ native controls still use explicit dispatch.
 
 The native host in `src/vs/workbench/electron-browser/terminalHost.zig` preserves partial input sequences
 across reads and waits on terminal and worker-completion handles. It calls
-`ui.Window.render` once for the document. Registered parts own their
-presentation callbacks. Sidebar and panel bodies receive bounds through
-the active pane composite. The UI
+`ui.Window.render` once for the document. Registered parts update their retained
+DOM from model/view events, and the host's `preparePresentation()` step flushes
+deferred editor and pane view groups before rendering. Sidebar and panel bodies
+receive bounds through the active pane composite. The UI
 library derives boxes, resolves layout and hover, paints the tree, draws native
 widgets, flushes image placements and presents the ANSI diff. A mounted
 element participates in stacking and hit testing without a host paint call.
