@@ -641,6 +641,7 @@ pub const ViewBinding = struct {
     pub const ID = "terminal.editorView";
     editor: *Editor,
     view: ?*IEditorView = null,
+    view_factory: ?EditorViewFactory = null,
     changed: @import("../../../../base/common/event.zig").Emitter(?*IEditorView),
     contribution_input: ?*const ContributionInput = null,
     focused_embedded: ?EmbeddedEditorFocus = null,
@@ -653,6 +654,15 @@ pub const ViewBinding = struct {
 
     pub fn currentView(editor: *const Editor) ?*IEditorView {
         return if (get(editor)) |binding| binding.view else null;
+    }
+
+    pub fn setViewFactory(editor: *Editor, value: EditorViewFactory) !void {
+        const self = try ensure(editor);
+        self.view_factory = value;
+    }
+
+    pub fn factory(editor: *const Editor) ?EditorViewFactory {
+        return if (get(editor)) |binding| binding.view_factory else null;
     }
 
     pub fn ensure(editor: *Editor) !*ViewBinding {
@@ -709,7 +719,7 @@ pub const ViewBinding = struct {
     }
     pub const EmbeddedEditorFocus = struct {
         view: *IEditorView,
-        diff: editorBrowser.IDiffEditor,
+        diff: ?editorBrowser.IDiffEditor = null,
     };
 
     pub fn setEmbeddedFocus(self: *ViewBinding, focus: ?EmbeddedEditorFocus) void {

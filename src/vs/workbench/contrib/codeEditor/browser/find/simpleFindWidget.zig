@@ -195,7 +195,10 @@ pub const SimpleFindWidget = struct {
 
     fn registerSheet(self: *SimpleFindWidget, doc: *ui.Document) !void {
         _ = self;
-        if (doc.classStyle(@backingInt(css.Class.wrapper)) == null) _ = try doc.registerSheet(css.sheet);
+        // Dense class tables pad gaps with empty declarations, so a lookup is
+        // not an existence check. Re-registering the range is idempotent and
+        // keeps the widget working when another sheet reserves a higher block.
+        _ = try doc.registerSheet(css.sheet);
     }
 
     fn documentListener(self: *const SimpleFindWidget) ui.Listener {

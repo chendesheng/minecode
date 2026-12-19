@@ -1128,8 +1128,12 @@ are unavailable. The scrollbar menu and rich definition preview remain
 unported. Selection matches use the theme's selection highlight background.
 The editor filters selection matches and definition underlines by owner so
 split panes sharing a model can display different ranges.
-The references widget uses an embedded editor for local source lines and
-shows a compact result list. It lacks an editable cross-file preview.
+The references widget uses an embedded editor for any resolved reference
+document (local or cross-file, with the placeholder fallback) and a
+horizontal split with the asynchronous reference tree. File and reference
+rows, count badges, preview highlights and selection colors are painted
+through the terminal row/list and zone adapters; browser tree drag/drop,
+fuzzy filtering and CSS details remain unported.
 
 `ui/src/widgets/contextmenu.zig` is the reusable native context menu. It mirrors the item
 and popup model from `src/vs/base/parts/contextmenu/common/contextmenu.ts` and

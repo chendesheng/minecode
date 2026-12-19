@@ -1118,11 +1118,23 @@ delta is queued; its own tsserver client provides semantic/syntax diagnostics
 `Go to Declaration`, `Go to Type Definition`, `Peek References` and
 `Find All References` commands, Open Definition to the Side (configured split
 direction), and Peek Definition/Declaration/Type Definition/Implementations.
-Each editor owns a lazy references controller. The terminal zone lists
-locations and shares the source model with an embedded preview. Previewing
-other models, the full references tree, alternative-command handling and
-provider-aware palette enablement remain open. Peek References still uses
-the quick picker. Other language features include
+Each editor owns a lazy references controller. The terminal zone ports the
+reference peek widget: a horizontal split with an embedded preview editor and
+an asynchronously resolved reference tree (file groups with count badges,
+source previews with match highlights, a missing-preview placeholder), a
+persisted split ratio and height, the `file dirname - References (n)` heading,
+reference decorations tracked through preview model edits, and cross-editor
+widget transfer during reference navigation. Peek/Goto References, Show
+References/Locations, Find References and provider navigation use the widget
+with upstream open/side/goto selection semantics, alternative-command
+handling, configuration-driven multiple-result behavior, next/previous,
+focus-toggle and close commands, and provider-aware palette preconditions.
+The tree-focus commands use a widget-owned `referenceTreeFocus` context key
+(in place of the workbench list-service focus and collapse predicates, which
+the terminal tree does not register).
+Browser tree drag-and-drop and fuzzy tree filtering are the main omitted
+browser-only pieces. The separate references-view extension keeps its own
+history view. Other language features include
 `Ctrl-Shift-O`/`Ctrl-O`/`gO` go-to-symbol, `Alt-F` document formatting and
 breadcrumb document symbols. Without the extension bundle, TS/JS tabs keep the bundled
 grammar and indentation behavior. The extension host receives the extension's
@@ -1137,8 +1149,10 @@ The label menu resolves registered symbol actions against the hint target.
 Open Link uses the opener service and preserves one-based UTF-16 selection
 fragments until the destination is available. Command links require
 explicit opt-in by the caller. Continuous link decoration, colors and call
-hierarchy still lack terminal renderers. Multiple results can open in the
-quick picker. Code actions use the editor lightbulb and action menu.
+hierarchy still lack terminal renderers. Multiple results with the configured
+peek behavior open in the reference widget (or navigate directly for
+`goto`/`gotoAndPeek` preferences). Code actions use the editor lightbulb and
+action menu.
 Extension configuration writes persist
 through the user/workspace/folder configuration service; explicit memory-target
 writes are session-only.
@@ -4161,9 +4175,10 @@ model decoration IDs. Shared models also contain native model-wide decoration
 groups, so the terminal adapter distinguishes editor-scoped options when
 filtering by owner for view lines and the overview ruler.
 Only embedded editors bind `inReferenceSearchEditor`.
-The references widget uses an embedded editor for the local document and
-renders source lines in the results list. Full cross-file preview editing is
-still missing. The link gesture uses the definition action and highlights
+The references widget uses an embedded editor whose model is swapped to each
+resolved reference document (including cross-file previews and the
+no-preview placeholder) and renders the grouped reference tree beside it. The
+link gesture uses the definition action and highlights
 provider origin ranges. A rich definition hover and scrollbar context menu
 remain unported. The editor context menu and Shift+F10 use the menu registry.
 

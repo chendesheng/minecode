@@ -1180,6 +1180,7 @@ pub const Extensions = struct {
             .request_async = languageFeaturesRequestAsync,
         });
         self.language_features_actor.?.workspace_symbol_registry = try self.services.workspace_symbols.get();
+        self.language_features_actor.?.text_model_resolver = self.services.text_model_service;
         try self.inline_completions.start(&self.language_features_actor.?);
         self.diagnostics_actor = try MainThreadDiagnostics.init(self.allocator, marker_service, .{
             .context = self,
@@ -5058,12 +5059,17 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 time_compat.sleepMillis(io, 10);
             }
             try std.testing.expect(selected_lens);
+            const ReferencesController = @import("../../../editor/contrib/gotoSymbol/browser/peek/referencesController.zig").ReferencesController;
             const references_deadline = time_compat.milliTimestamp(io) + 15_000;
-            while (wb.symbol_navigation.pending_references == null and time_compat.milliTimestamp(io) < references_deadline) {
+            var references_controller: ?*ReferencesController = null;
+            while (references_controller == null and time_compat.milliTimestamp(io) < references_deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (wb.activeTab()) |tab| if (tab.editor.getContribution(ReferencesController)) |candidate| {
+                    if (candidate.widget != null and candidate.model != null) references_controller = candidate;
+                };
                 time_compat.sleepMillis(io, 10);
             }
-            const references = wb.symbol_navigation.pending_references orelse {
+            const references = if (references_controller) |controller| controller.model.? else {
                 const selected = lens_command orelse return error.CSharpCodeLensReferencesMissing;
                 const encoded = try std.json.Stringify.valueAlloc(a, selected.arguments orelse .null, .{});
                 std.log.warn("C# CodeLens {s} ({s}), registered={}, arguments={s}", .{ selected.id, selected.title, host.commands_actor.?.registrations.contains(selected.id), encoded });
@@ -5087,12 +5093,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const reference_index = for (references.references, 0..) |reference, index| {
                 if (std.mem.endsWith(u8, reference.uri(), "/App/Probe.cs")) break index;
             } else return error.CSharpCodeLensReferenceMissing;
-            const reference_id = try std.fmt.allocPrint(a, "ref:{d}", .{reference_index});
-            for (lens_picker.items.items, 0..) |item, index| if (item == .item and std.mem.eql(u8, item.item.id, reference_id)) {
-                lens_picker.setActiveIndex(index);
-                lens_picker.accept();
-                break;
-            };
+            const references_widget_owner = references_controller.?;
+            references_widget_owner.widget.?.setSelection(&references.references[reference_index]);
+            references_widget_owner.openSelected();
             try std.testing.expectEqual(editor, wb.activeTab().?.editor);
             try editor.setCursorPosition(try gallerySymbolPosition(model, 4, "Twice"));
             try wb.commands.execute("editor.action.rename");
@@ -6216,17 +6219,26 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const actual_reference_key = try std_uri.resourceKey(scratch, try std.Uri.parse(external_reference.get("uri").?.string));
             try std.testing.expectEqualStrings(expected_reference_key, actual_reference_key);
             try std.testing.expectEqual(@as(i64, 3), external_reference.get("start").?.integer);
-            const model = wb.symbol_navigation.pending_references orelse return error.ReferencePickerMissing;
+            const ReferencesController = @import("../../../editor/contrib/gotoSymbol/browser/peek/referencesController.zig").ReferencesController;
+            var references_controller: ?*ReferencesController = null;
+            const references_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
+            while (references_controller == null and time_compat.milliTimestamp(std.testing.io) < references_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                if (wb.activeTab()) |tab| if (tab.editor.getContribution(ReferencesController)) |candidate| {
+                    if (candidate.widget != null and candidate.model != null) references_controller = candidate;
+                };
+            }
+            const model = if (references_controller) |controller| controller.model.? else return error.ReferencePickerMissing;
             const index = for (model.references, 0..) |reference, index| {
                 if (std.mem.endsWith(u8, reference.uri(), "/target.json")) break index;
             } else return error.ReferenceTargetMissing;
-            const id = try std.fmt.allocPrint(scratch, "ref:{d}", .{index});
-            const picker = wb.quick_access.inputService().pickerRef();
-            for (picker.items.items, 0..) |item, item_index| if (item == .item and std.mem.eql(u8, item.item.id, id)) {
-                picker.setActiveIndex(item_index);
-                picker.accept();
-                break;
-            };
+            const owner = references_controller.?;
+            owner.widget.?.setSelection(&model.references[index]);
+            owner.openSelected();
+            const target_deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
+            while (wb.activeTab().?.editor != target and time_compat.milliTimestamp(std.testing.io) < target_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+            }
             try std.testing.expectEqual(target, wb.activeTab().?.editor);
             const selection = (try target.getModelSelections());
             defer a.free(selection);
@@ -6898,12 +6910,15 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
 
             try std.testing.expect(runLspCommand(workbench.extensionHostServices(), "editor.action.goToReferences"));
             try waitNavigation(workbench);
-            try std.testing.expect(workbench.quick_access.isOpen());
-            workbench.quick_access.inputService().hide();
+            const ReferencesController = @import("../../../editor/contrib/gotoSymbol/browser/peek/referencesController.zig").ReferencesController;
+            const references_controller = workbench.activeTab().?.editor.getContribution(ReferencesController).?;
+            try std.testing.expect(references_controller.widget != null);
+            try workbench.commands.execute("closeReferenceSearch");
+            try std.testing.expect(references_controller.widget == null);
             try std.testing.expect(runLspCommand(workbench.extensionHostServices(), "editor.action.findReferences"));
             try waitNavigation(workbench);
-            try std.testing.expect(workbench.quick_access.isOpen());
-            workbench.quick_access.inputService().hide();
+            try std.testing.expect(workbench.activeTab().?.editor.getContribution(ReferencesController).?.widget != null);
+            try workbench.commands.execute("closeReferenceSearch");
             try std.testing.expect(runLspCommand(workbench.extensionHostServices(), "outline.focus"));
             try std.testing.expect(workbench.outline_pane.view != null);
             try std.testing.expect(workbench.outline_pane.view.?.focused);
@@ -7296,8 +7311,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try editor.setCursorPosition(Position.init(1, 2));
             try std.testing.expect(runLspCommand(workbench.extensionHostServices(), "editor.action.goToReferences"));
             try waitNavigation(workbench);
-            try std.testing.expect(workbench.quick_access.isOpen());
-            workbench.quick_access.inputService().hide();
+            const ReferencesController = @import("../../../editor/contrib/gotoSymbol/browser/peek/referencesController.zig").ReferencesController;
+            try std.testing.expect(editor.getContribution(ReferencesController).?.widget != null);
+            try workbench.commands.execute("closeReferenceSearch");
             try workbench.commands.execute("workbench.action.showAllSymbols");
             const picker = workbench.quick_access.controller.pickerRef();
             try picker.setValue("#MockWorkspaceSymbol");
@@ -8941,8 +8957,13 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                         try selection_editor.setCursorPosition(Position.init(2, 9));
                         try std.testing.expect(runLspCommand(workbench.extensionHostServices(), "editor.action.goToReferences"));
                         try waitNavigation(workbench);
-                        if (workbench.quick_access.isOpen()) {
-                            workbench.quick_access.inputService().hide();
+                        const ReferencesController = @import("../../../editor/contrib/gotoSymbol/browser/peek/referencesController.zig").ReferencesController;
+                        if (selection_editor.getContribution(ReferencesController)) |controller| {
+                            if (controller.widget != null) {
+                                try workbench.commands.execute("closeReferenceSearch");
+                            } else {
+                                try std.testing.expectEqual(@as(usize, 3), selection_editor.modelCursorPosition().lineNumber);
+                            }
                         } else {
                             try std.testing.expectEqual(@as(usize, 3), selection_editor.modelCursorPosition().lineNumber);
                         }

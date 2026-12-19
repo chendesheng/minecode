@@ -296,6 +296,9 @@ pub fn registerSymbolNavigationActions(registrar: ActionRegistrar, navigation: *
     for (navigation.actionDescriptors()) |action| try registrar.registerEditorAction(action);
     for (navigation.genericActions()) |action| try registrar.registerAction(action);
     for (navigation.referenceActions()) |action| try registrar.registerEditorAction(action);
+    try registrar.platform.registerCommandAlias("goToNextReferenceFromEmbeddedEditor", "goToNextReference");
+    try registrar.platform.registerCommandAlias("goToPreviousReferenceFromEmbeddedEditor", "goToPreviousReference");
+    try registrar.platform.registerCommandAlias("closeReferenceSearchEditor", "closeReferenceSearch");
 }
 
 pub fn registerPostExtensionEditorActions(registrar: ActionRegistrar) !void {

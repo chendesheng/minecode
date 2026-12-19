@@ -333,6 +333,7 @@ pub const Tab = struct {
 
         const view = try factory(allocator, editor);
         errdefer view.deinit();
+        try ViewBinding.setViewFactory(editor, factory);
 
         const input = try files_factory.createFileEditor(allocator, editor.document);
         errdefer input.deinit();
@@ -354,6 +355,7 @@ pub const Tab = struct {
 
         const view = try factory(allocator, editor);
         errdefer view.deinit();
+        try ViewBinding.setViewFactory(editor, factory);
 
         self.* = .{
             .allocator = allocator,
@@ -379,6 +381,7 @@ pub const Tab = struct {
         editor.setReadOnly(input.base.isReadonly());
         const view = try factory(allocator, editor);
         errdefer view.deinit();
+        try ViewBinding.setViewFactory(editor, factory);
         self.* = .{
             .allocator = allocator,
             .editor = editor,
@@ -405,6 +408,7 @@ pub const Tab = struct {
         editor.setReadOnly(true);
         const view = try factory(allocator, editor);
         errdefer view.deinit();
+        try ViewBinding.setViewFactory(editor, factory);
         if (hide_status) try view.setStatusBarVisible(false);
         self.* = .{ .allocator = allocator, .editor = editor, .view = view, .file_input = null, .input = input, .registered_pane = pane };
         return self;
@@ -445,6 +449,7 @@ pub const Tab = struct {
         editor.setReadOnly(true);
         const view = try factory(allocator, editor);
         errdefer view.deinit();
+        try ViewBinding.setViewFactory(editor, factory);
         self.* = .{ .allocator = allocator, .editor = editor, .view = view, .file_input = null, .input = input, .pane_id = pane.title.pane_id, .multi_diff = pane, .element = element };
         try element.setKeyDefaultAction(.{ .context = self, .run = onPaneInput });
         errdefer element.clearKeyDefaultAction();

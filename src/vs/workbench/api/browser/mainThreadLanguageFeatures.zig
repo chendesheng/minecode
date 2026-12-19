@@ -15,6 +15,7 @@
 // extension command and public provider result conversion.
 
 const ITextModel = @import("../../../editor/common/model.zig").ITextModel;
+const editor_model_mod = @import("../../../editor/common/model.zig");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
@@ -664,6 +665,10 @@ pub const MainThreadLanguageFeatures = struct {
     allocator: Allocator,
     features: *features_mod.LanguageFeaturesService,
     proxy: HostProxy,
+    /// Synchronous lookup for already-resolved target models. Provider wire
+    /// ranges use UTF-16 columns; converting against the target model keeps
+    /// the editor-facing range UTF-8 when a reference points to another file.
+    text_model_resolver: ?resolver.ITextModelService = null,
     workspace_symbol_registry: ?*workspace_symbols.WorkspaceSymbolProviderRegistry = null,
     registrations: std.AutoHashMap(u32, *Registration),
     code_lens_events: std.AutoHashMap(u32, *CodeLensState),
@@ -753,6 +758,15 @@ pub const MainThreadLanguageFeatures = struct {
         request.hover_items = .init(request.arena.allocator());
         try self.model_position_commands.append(self.allocator, request);
         return .{ .deferred = .{ .context = request, .start = ModelPositionCommandRequest.start } };
+    }
+
+    fn resolveTargetRange(self: *MainThreadLanguageFeatures, source_model: ITextModel, target_uri: []const u8, raw: Range, fallback: Range) Range {
+        const parsed = std.Uri.parse(target_uri) catch return fallback;
+        if (editor_model_mod.uriEql(parsed, source_model.uri())) return fallback;
+        const service = self.text_model_resolver orelse return fallback;
+        var reference = service.acquireModelReference(parsed) catch return fallback;
+        defer reference.dispose();
+        return utf16RangeToUtf8(reference.object.textEditorModel.interface(), raw);
     }
 
     fn destroyRegistration(self: *MainThreadLanguageFeatures, registration: *Registration) void {
@@ -1748,12 +1762,19 @@ pub const MainThreadLanguageFeatures = struct {
             const object = item.object;
             const uri_value = object.get("uri") orelse continue;
             const range_value = object.get("range") orelse continue;
-            const range = rangeFromJson(model, range_value) orelse continue;
+            const range_fallback = rangeFromJson(model, range_value) orelse continue;
+            const raw_range = rawRangeFromJson(range_value) orelse range_fallback;
+            const selection_value = object.get("targetSelectionRange") orelse range_value;
+            const selection_fallback = rangeFromJson(model, selection_value) orelse range_fallback;
+            const raw_selection = rawRangeFromJson(selection_value) orelse raw_range;
+            const uri = try resourceKeyFromComponentsJson(allocator, uri_value);
+            const range = self.resolveTargetRange(model, uri, raw_range, range_fallback);
+            const selection_range = self.resolveTargetRange(model, uri, raw_selection, selection_fallback);
             try result.append(.{
                 .origin_selection_range = if (object.get("originSelectionRange")) |value| rangeFromJson(model, value) else null,
-                .uri = try resourceKeyFromComponentsJson(allocator, uri_value),
+                .uri = uri,
                 .range = range,
-                .target_selection_range = if (object.get("targetSelectionRange")) |value| rangeFromJson(model, value) orelse range else range,
+                .target_selection_range = selection_range,
                 .range_utf16 = rawRangeFromJson(range_value),
                 .target_selection_range_utf16 = if (object.get("targetSelectionRange")) |value| rawRangeFromJson(value) else rawRangeFromJson(range_value),
                 .is_location_link = object.contains("targetSelectionRange") or object.contains("originSelectionRange"),
@@ -1783,9 +1804,12 @@ pub const MainThreadLanguageFeatures = struct {
             const object = item.object;
             const uri_value = object.get("uri") orelse continue;
             const range_value = object.get("range") orelse continue;
-            const range = rangeFromJson(model, range_value) orelse continue;
+            const range_fallback = rangeFromJson(model, range_value) orelse continue;
+            const raw_range = rawRangeFromJson(range_value) orelse range_fallback;
+            const uri = try resourceKeyFromComponentsJson(allocator, uri_value);
+            const range = self.resolveTargetRange(model, uri, raw_range, range_fallback);
             try result.append(.{
-                .uri = try resourceKeyFromComponentsJson(allocator, uri_value),
+                .uri = uri,
                 .range = range,
                 .range_utf16 = rawRangeFromJson(range_value),
             });
@@ -2639,6 +2663,15 @@ fn columnForModel(model: ITextModel, line_number: usize, offset: usize) usize {
     var line = model.getLineContent(line_number) catch return offset;
     defer line.deinit();
     return position_converter.columnForUtf16Offset(line.items, offset);
+}
+
+fn utf16RangeToUtf8(model: ITextModel, range: Range) Range {
+    return Range.init(
+        range.startLineNumber,
+        columnForModel(model, range.startLineNumber, range.startColumn),
+        range.endLineNumber,
+        columnForModel(model, range.endLineNumber, range.endColumn),
+    );
 }
 
 fn intField(object: std.json.ObjectMap, name: []const u8) ?usize {

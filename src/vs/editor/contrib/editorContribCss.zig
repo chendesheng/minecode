@@ -12,6 +12,7 @@ pub const suggest = @import("suggest/browser/media/suggest_css.zig");
 pub const codelens = @import("codelens/browser/codelensWidget_css.zig");
 pub const zone_widget = @import("zoneWidget/browser/zoneWidget_css.zig");
 pub const peek_view = @import("peekView/browser/media/peekViewWidget_css.zig");
+pub const references_widget = @import("gotoSymbol/browser/peek/referencesWidget_css.zig");
 pub const rename = @import("rename/browser/renameWidget_css.zig");
 pub const parameter_hints = @import("parameterHints/browser/parameterHints_css.zig");
 pub const hover = @import("hover/browser/hover_css.zig");
@@ -40,6 +41,7 @@ pub fn register(doc: *ui.Document) !void {
     _ = try doc.registerSheet(message.sheet);
     _ = try doc.registerSheet(post_edit.sheet);
     _ = try doc.registerSheet(goto_error.sheet);
+    _ = try doc.registerSheet(references_widget.sheet);
 }
 
 /// Standalone and shared workbench documents use the same contribution
@@ -69,6 +71,7 @@ test "editor contrib css: sheets register into disjoint class ranges" {
     try std.testing.expect(codelens.base < zone_widget.base and zone_widget.base < peek_view.base);
     try std.testing.expectEqual(ui.Position.absolute, doc.classStyle(@backingInt(zone_widget.Class.zone_widget)).?.position.?);
     try std.testing.expectEqual(ui.Display.flex, doc.classStyle(@backingInt(peek_view.Class.head)).?.display.?);
+    try std.testing.expectEqual(ui.Display.flex, doc.classStyle(@backingInt(references_widget.Class.reference_file)).?.display.?);
     try std.testing.expectEqual(ui.Pointer.pointer, doc.classStyle(@backingInt(goto_error.Class.filename)).?.pointer.?);
     try std.testing.expect(hover.base < light_bulb.base and light_bulb.base < message.base);
     try std.testing.expectEqual(ui.WhiteSpace.pre_wrap, doc.classStyle(@backingInt(message.Class.message)).?.white_space.?);

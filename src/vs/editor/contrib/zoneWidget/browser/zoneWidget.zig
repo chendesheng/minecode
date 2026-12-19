@@ -29,6 +29,7 @@ pub const ZoneWidget = struct {
     content_listener: ?usize = null,
     resize: ?struct { start_y: usize, height: usize } = null,
     frame_color: ui.Color = .{ .r = 0, .g = 122, .b = 204 },
+    view_available: bool = true,
 
     pub const Options = struct { show_arrow: bool = true, show_frame: bool = true, is_accessible: bool = false, is_resizeable: bool = false, keep_editor_selection: bool = false, ordinal: ?i32 = null, show_in_hidden_areas: bool = false };
     pub const Delegate = struct {
@@ -94,14 +95,21 @@ pub const ZoneWidget = struct {
     }
 
     pub fn hide(self: *ZoneWidget) void {
-        if (self.zone_id != null) _ = self.view.viewZones().changeViewZones(self, remove) catch {};
+        if (self.view_available and self.zone_id != null) _ = self.view.viewZones().changeViewZones(self, remove) catch {};
+        self.zone_id = null;
         const ids = self.editor.model.deltaDecorations(self.marker, &.{}, 0) catch &.{};
         self.allocator.free(ids);
         self.allocator.free(self.marker);
         self.marker = &.{};
         self.resize = null;
         self.top = -1000000;
-        self.view.invalidate();
+        if (self.view_available) self.view.invalidate();
+    }
+
+    /// The containing editor view is being torn down before its contributions.
+    /// The view zone list dies with that view, so only release model state.
+    pub fn abandonView(self: *ZoneWidget) void {
+        self.view_available = false;
     }
     fn remove(self: *ZoneWidget, accessor: browser.IViewZoneChangeAccessor) !void {
         if (self.zone_id) |id| try accessor.removeZone(id);

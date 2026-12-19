@@ -260,6 +260,8 @@ pub const CellFlag = struct {
     pub const selection_flash: u64 = 1 << 28;
     /// Primary cursor cell painted from a host cursor-color override.
     pub const primary_cursor: u64 = 1 << 32;
+    /// `.reference-decoration` in the reference peek preview editor.
+    pub const reference_decoration: u64 = 1 << 33;
 };
 
 pub const find_match_background = [3]u8{ 80, 70, 20 };
@@ -522,6 +524,8 @@ pub const View = struct {
 
         self.stop_rendering_listener = try editor.on_did_change_configuration.listen(self, onRenderLimitChanged);
         editor.cursor_colors_options = .{ .context = self, .update = onCursorColorsOverrideChanged };
+        editor.view_model_change_context = @ptrCast(self);
+        editor.view_model_change = onEditorModelChanged;
         editor.setScrollbarWidth(overviewRulerWidth(editor));
         self.scrollbar_width = editor.scrollbar_width;
         // The first paint/render flushes the initial render. Callers that only
@@ -549,6 +553,10 @@ pub const View = struct {
 
     pub fn deinit(self: *View) void {
         self.editor.on_did_change_configuration.unlisten(self.stop_rendering_listener);
+        if (self.editor.view_model_change_context == @as(*anyopaque, @ptrCast(self))) {
+            self.editor.view_model_change_context = null;
+            self.editor.view_model_change = null;
+        }
         if (self.editor.cursor_colors_options) |options| {
             if (options.context == @as(*anyopaque, @ptrCast(self))) self.editor.cursor_colors_options = null;
         }
@@ -571,6 +579,20 @@ pub const View = struct {
             self.surface.deinit();
         }
         self.allocator.destroy(self);
+    }
+
+    fn onEditorModelChanged(context: *anyopaque) void {
+        const self: *View = @ptrCast(@alignCast(context));
+        self.terminal_view_host.onModelChanged();
+        self.terminal_view_host.viewRef().contentWidgets().prepareNodeReset();
+        self.terminal_view_host.viewRef().overlayWidgets().prepareNodeReset(true);
+        self.terminal_view_host.viewRef().view_zones.prepareNodeReset();
+        self.terminal_view_host.viewRef().getViewLines().flushWindow();
+        self.block_nodes.clearRetainingCapacity();
+        self.document_ready = false;
+        self.line_scroll_ready = false;
+        self.needs_full_box_rebuild = true;
+        self.invalidate();
     }
 
     fn renderSurface(self: *View) *ui.Window {
@@ -3150,6 +3172,12 @@ pub fn applyFlagPaint(style: *ui.style.PaintStyle, flag: u64, palette: ?IColorTh
     if (flag & CellFlag.selection_highlight != 0) {
         _ = setDecorationBackground(style, palette, "editor.selectionHighlightBackground", word_highlight_background, selection_under);
     }
+    if (flag & CellFlag.reference_decoration != 0) {
+        _ = setDecorationBackground(style, palette, "peekViewEditor.matchHighlightBackground", .{ 153, 98, 20 }, selection_under);
+        if (palette) |theme| if (theme.defines("peekViewEditor.matchHighlightBorder")) {
+            style.underline = true;
+        };
+    }
     if (flag & CellFlag.word_highlight_text != 0) {
         _ = setDecorationBackground(style, palette, "editor.wordHighlightTextBackground", word_highlight_background, selection_under);
     } else if (flag & CellFlag.word_highlight != 0) {
@@ -3422,6 +3450,7 @@ pub fn decorationBit(class_name: []const u8) ?u64 {
     if (std.mem.eql(u8, class_name, "squiggly-unnecessary")) return CellFlag.diagnostic_unnecessary;
     if (std.mem.eql(u8, class_name, "squiggly-inline-unnecessary")) return CellFlag.diagnostic_inline_unnecessary;
     if (std.mem.eql(u8, class_name, "squiggly-inline-deprecated")) return CellFlag.diagnostic_deprecated;
+    if (std.mem.eql(u8, class_name, "reference-decoration")) return CellFlag.reference_decoration;
     // `inline-selected-text` (the high-contrast selection rule) needs no bit:
     // the selected cell flag already carries the selection background and
     // foreground.

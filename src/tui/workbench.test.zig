@@ -2150,16 +2150,23 @@ test "Workbench: LSP navigation, references and symbol picker" {
 
     try tab.editor.setCursorPosition(Position.init(3, 1));
     try std.testing.expect(try workbench.symbol_navigation.runEditorCommand(&@import("../vs/editor/contrib/gotoSymbol/browser/goToCommands.zig").go_to_references));
-    try std.testing.expect(workbench.quick_access.isOpen());
-    const reference_picker = workbench.quick_access.inputService().pickerRef();
-    try std.testing.expectEqual(@as(usize, 3), reference_picker.items.items.len);
-    reference_picker.accept();
-    try std.testing.expectEqual(@as(usize, 1), tab.editor.modelCursorPosition().lineNumber);
-    try std.testing.expectEqual(1, tab.editor.getSelection().startColumn);
-    try std.testing.expectEqual(6, tab.editor.getSelection().endColumn);
+    try std.testing.expect(!workbench.quick_access.isOpen());
+    const References = @import("../vs/editor/contrib/gotoSymbol/browser/peek/referencesController.zig").ReferencesController;
+    const reference_controller = tab.editor.getContribution(References).?;
+    try std.testing.expect(reference_controller.widget != null);
+    try std.testing.expectEqualStrings("sample.ts", reference_controller.widget.?.peek.title);
+    try std.testing.expectEqualStrings("References (2)", reference_controller.widget.?.peek.meta);
+    try std.testing.expectEqual(@as(usize, 2), reference_controller.model.?.references.len);
+    try std.testing.expectEqual(@as(usize, 2), reference_controller.getFocusedReference().?.range().startLineNumber);
+    try workbench.commands.execute("closeReferenceSearch");
+    try std.testing.expect(reference_controller.widget == null);
+    try std.testing.expectEqual(@as(usize, 3), tab.editor.modelCursorPosition().lineNumber);
 
     try tab.editor.setCursorPosition(Position.init(3, 1));
     try workbench.commands.execute("references-view.findReferences");
+    try std.testing.expect(workbench.quick_access.isOpen());
+    const reference_picker = workbench.quick_access.inputService().pickerRef();
+    try std.testing.expectEqual(@as(usize, 3), reference_picker.items.items.len);
     reference_picker.accept();
     try workbench.commands.execute("references-view.pickFromHistory");
     try std.testing.expectEqualStrings("value", picker.items.items[0].item.label);
@@ -2258,8 +2265,14 @@ test "Workbench: F12 and Shift+F12 dispatch through keybindings" {
     try tab.editor.setCursorPosition(Position.init(1, 1));
     var shift_f12 = ui.KeyEvent{ .key = .f12, .mods = .{ .shift = true } };
     try std.testing.expect(dispatchWindowKey(workbench, &shift_f12));
-    try std.testing.expect(workbench.quick_access.isOpen());
-    workbench.quick_access.inputService().hide();
+    try std.testing.expect(!workbench.quick_access.isOpen());
+    const References = @import("../vs/editor/contrib/gotoSymbol/browser/peek/referencesController.zig").ReferencesController;
+    const controller = tab.editor.getContribution(References).?;
+    try std.testing.expect(controller.widget != null);
+    try std.testing.expectEqual(@as(usize, 2), controller.model.?.references.len);
+    try std.testing.expectEqualStrings("References (2)", controller.widget.?.peek.meta);
+    try workbench.commands.execute("closeReferenceSearch");
+    try std.testing.expect(controller.widget == null);
 }
 
 test "Workbench: wheel scrolls the terminal viewport without moving focus" {

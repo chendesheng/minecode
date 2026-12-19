@@ -35,6 +35,8 @@ pub const PeekViewWidget = struct {
     body: ?*ui.Node = null,
     bottom: ?*ui.Node = null,
     on_did_close: Emitter(void),
+    on_title_click: ?*const fn (context: *anyopaque, event: *ui.MouseEvent) void = null,
+    title_click_context: ?*anyopaque = null,
 
     pub const Action = struct {
         id: []const u8,
@@ -122,6 +124,11 @@ pub const PeekViewWidget = struct {
         if (self.zone.zone_id != null) self.zone.refresh() catch {};
     }
 
+    pub fn setTitleClickHandler(self: *PeekViewWidget, context: ?*anyopaque, handler: ?*const fn (*anyopaque, *ui.MouseEvent) void) void {
+        self.title_click_context = context;
+        self.on_title_click = handler;
+    }
+
     pub fn show(self: *PeekViewWidget, anchor: Position, height: usize) !void {
         try self.zone.show(anchor, height);
     }
@@ -141,6 +148,7 @@ pub const PeekViewWidget = struct {
         const copy = try self.allocator.dupe(u8, value);
         self.allocator.free(self.meta);
         self.meta = copy;
+        if (self.zone.zone_id != null) try self.zone.refresh();
     }
 
     fn build(context: *anyopaque, root: *ui.Node, info: browser.IViewZone.RenderInfo) !void {
@@ -159,6 +167,10 @@ pub const PeekViewWidget = struct {
         self.title_node = try element(title, .filename, .span);
         self.dirname_node = try element(title, .dirname, .span);
         self.meta_node = try element(title, .meta, .span);
+        if (self.on_title_click != null) {
+            try title.addClass(css.Class.peekview_title_clickable);
+            try title.addEventListener(.{ .context = self, .mouse_down = titleClick });
+        }
         self.action_bar = try element(self.header.?, .peekview_actions, .div);
         try self.renderActions();
         self.body = try element(root, .body, .div);
@@ -200,11 +212,18 @@ pub const PeekViewWidget = struct {
 
     fn updateLayout(self: *PeekViewWidget, info: browser.IViewZone.RenderInfo) !void {
         if (self.pending_actions != null) try self.renderActions();
+        const palette = self.zone.view.themeColors();
+        const light = if (palette) |theme| switch (theme.theme_type) {
+            .LIGHT, .HIGH_CONTRAST_LIGHT => true,
+            else => false,
+        } else false;
+        const title_fallback: [3]u8 = if (light) .{ 0, 0, 0 } else .{ 255, 255, 255 };
+        const detail_fallback: [3]u8 = if (light) .{ 97, 97, 97 } else .{ 153, 153, 153 };
         const bg = self.header_background orelse self.color("peekViewTitle.background", .{ 30, 30, 30 });
         try self.header.?.setStyle(.{ .width = .{ .percent = 100 }, .background = bg });
-        try self.title_node.?.setStyle(.{ .color = self.color("peekViewTitleLabel.foreground", .{ 204, 204, 204 }), .bold = true });
-        try self.dirname_node.?.setStyle(.{ .color = self.color("peekViewTitleDescription.foreground", .{ 153, 153, 153 }) });
-        try self.meta_node.?.setStyle(.{ .color = self.color("peekViewTitleDescription.foreground", .{ 153, 153, 153 }) });
+        try self.title_node.?.setStyle(.{ .color = self.color("peekViewTitleLabel.foreground", title_fallback), .bold = true });
+        try self.dirname_node.?.setStyle(.{ .display = if (self.detail.len == 0) .none else .inline_, .color = self.color("peekViewTitleDescription.foreground", detail_fallback) });
+        try self.meta_node.?.setStyle(.{ .color = self.color("peekViewTitleDescription.foreground", detail_fallback) });
         if (self.picker_node) |picker| {
             try picker.setStyle(.{ .display = if (self.picker_label.len == 0) .none else .inline_block });
             try picker.setTextContent(self.picker_label);
@@ -232,6 +251,17 @@ pub const PeekViewWidget = struct {
         event.stopPropagation();
         if (!action.enabled) return;
         if (action.run_with_id) |run| run(action.context, action.id) else action.run(action.context);
+    }
+
+    fn titleClick(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *PeekViewWidget = @ptrCast(@alignCast(context.?));
+        if (event.button != .left) return;
+        const handler = self.on_title_click orelse return;
+        // Clicking the title opens/keeps the peek; the editor beneath must
+        // not move its cursor or selection.
+        event.preventDefault();
+        event.stopPropagation();
+        handler(self.title_click_context.?, event);
     }
 
     fn beforeRemove(context: *anyopaque) void {

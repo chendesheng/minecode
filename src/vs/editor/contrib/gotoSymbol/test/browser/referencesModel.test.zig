@@ -1,5 +1,6 @@
 // Port of `src/vs/editor/contrib/gotoSymbol/test/browser/referencesModel.test.ts`.
 const std = @import("std");
+const ui = @import("ui");
 const references_model = @import("../../browser/referencesModel.zig");
 const ReferencesModel = references_model.ReferencesModel;
 const Position = @import("../../../../common/core/position.zig").Position;
@@ -87,18 +88,14 @@ test "references: empty model" {
     try std.testing.expectEqual(@as(?*const references_model.OneReference, null), model.nearestReference("file:///a", Position.init(1, 1)));
 }
 
-// A foreign resource can have two distinct UTF-16 locations whose temporary
-// byte-range projection was clamped by the originating model.
-test "references: preserve distinct foreign UTF-16 locations" {
-    var first = link("file:///a", Range.init(1, 2, 1, 2));
-    var second = first;
-    first.range_utf16 = Range.init(1, 3, 1, 4);
-    second.range_utf16 = Range.init(1, 5, 1, 6);
+test "references: ranges are sorted and deduplicated in UTF-8 columns" {
+    const first = link("file:///a", Range.init(1, 3, 1, 4));
+    const second = link("file:///a", Range.init(1, 5, 1, 6));
     var model = try ReferencesModel.init(std.testing.allocator, &.{ second, first, first }, "References");
     defer model.deinit();
     try std.testing.expectEqual(@as(usize, 2), model.references.len);
-    try std.testing.expectEqual(@as(usize, 3), model.references[0].link.range_utf16.?.startColumn);
-    try std.testing.expectEqual(@as(usize, 5), model.references[1].link.range_utf16.?.startColumn);
+    try std.testing.expectEqual(@as(usize, 3), model.references[0].range().startColumn);
+    try std.testing.expectEqual(@as(usize, 5), model.references[1].range().startColumn);
 }
 
 const ITextModel = @import("../../../../common/model.zig").ITextModel;
@@ -157,14 +154,14 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
                 try wb.symbol_navigation.runAtLocation(editor, action, wb.text_model_api, .{ .uri = uri, .range = .init(2, column, 2, column) }, .init(2, 1));
             }
             const deadline = time_compat.milliTimestamp(io) + 5000;
-            while (controller.peek == null and time_compat.milliTimestamp(io) < deadline) {
+            while (controller.widget == null and time_compat.milliTimestamp(io) < deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
                 time_compat.sleepMillis(io, 1);
             }
             try std.testing.expectEqual(1, probe.calls);
             try std.testing.expectEqual(Position.init(2, "😀 ".len + 1), probe.position);
-            try std.testing.expect(controller.peek != null);
-            try std.testing.expect(std.mem.endsWith(u8, controller.peek.?.entries[0].link.uri, "anchor.txt"));
+            try std.testing.expect(controller.widget != null);
+            try std.testing.expect(std.mem.endsWith(u8, controller.model.?.references[0].link.uri, "anchor.txt"));
             try std.testing.expectEqual(Position.init(1, 2), editor.modelCursorPosition());
             try std.testing.expect(wb.activeTab().?.editor == editor);
         }
@@ -194,14 +191,16 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
                 try std.testing.expect(try wb.commands.platform.executeWithArgument("editor.action.showReferences", @import("../../../../../platform/commands/common/commands.zig").CommandArgument.from(Args, &args)));
             }
             const deadline = time_compat.milliTimestamp(io) + 5000;
-            while (wb.symbol_navigation.pending_references == null and time_compat.milliTimestamp(io) < deadline) {
+            const PeekController = @import("../../browser/peek/referencesController.zig").ReferencesController;
+            while ((wb.activeTab() == null or wb.activeTab().?.editor.getContribution(PeekController) == null or wb.activeTab().?.editor.getContribution(PeekController).?.widget == null) and time_compat.milliTimestamp(io) < deadline) {
                 _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
                 time_compat.sleepMillis(io, 1);
             }
-            const references = wb.symbol_navigation.pending_references orelse return error.TestExpectedReferences;
+            const editor = wb.activeTab().?.editor;
+            const controller = editor.getContribution(PeekController) orelse return error.TestExpectedReferences;
+            const references = controller.model orelse return error.TestExpectedReferences;
             try std.testing.expectEqual(1, references.references.len);
             try std.testing.expect(std.mem.endsWith(u8, references.references[0].uri(), "unopened.txt"));
-            const editor = wb.activeTab().?.editor;
             try std.testing.expectEqual(2, editor.modelCursorPosition().lineNumber);
             try std.testing.expectEqual("😀 ".len + 1, editor.modelCursorPosition().column);
         }
@@ -272,19 +271,24 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             const references = tab.editor.getContribution(@import("../../browser/peek/referencesController.zig").ReferencesController).?;
             references.show(&links, Position.init(1, 1), "Definitions");
             defer references.dismiss();
-            try std.testing.expect(references.peek != null);
-            const preview = references.peek.?.preview.editor;
+            try std.testing.expect(references.widget != null);
+            const preview = references.widget.?.preview.editor;
             try std.testing.expect(preview.in_reference_search_editor);
             try std.testing.expect(!tab.editor.in_reference_search_editor);
             try std.testing.expect(preview.model == tab.editor.model);
+            const settle_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (references.model.?.groups[0].preview == null and time_compat.milliTimestamp(io) < settle_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 1);
+            }
+            try std.testing.expect(references.model.?.groups[0].preview != null);
             var out: std.Io.Writer.Allocating = .init(allocator);
             defer out.deinit();
             try renderFrame(wb, &out.writer);
             const text = try frameText(allocator, wb.ui_window.grid());
             defer allocator.free(text);
-            try std.testing.expect(std.mem.indexOf(u8, text, "peek.txt:1:1") != null);
-            try std.testing.expect(std.mem.indexOf(u8, text, "peek.txt:2:1") != null);
             try std.testing.expect(std.mem.indexOf(u8, text, "first line") != null);
+            try std.testing.expect(std.mem.indexOf(u8, text, "second line") != null);
         }
 
         test "Remaining commands: symbol peek and open to side use provider targets" {
@@ -305,10 +309,18 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
                     links[0] = .{ .uri = try std_uri.resourceKey(a, model.uri()), .range = range, .target_selection_range = range };
                     return links;
                 }
+                fn references(_: *anyopaque, a: Allocator, model: ITextModel, _: Position, _: languages.ReferenceContext, _: CancellationToken) ![]languages.Location {
+                    const locations = try a.alloc(languages.Location, 2);
+                    locations[0] = .{ .uri = try std_uri.resourceKey(a, model.uri()), .range = Range.init(1, 1, 1, 11) };
+                    locations[1] = .{ .uri = try std_uri.resourceKey(a, model.uri()), .range = Range.init(2, 1, 2, 10) };
+                    return locations;
+                }
             };
             var context: usize = 0;
             const registration = try wb.language_extensions.features.?.definition_provider.register(.{ .language = "*" }, .{ .context = &context, .provide_definition = Fake.definition });
             defer registration.dispose();
+            const reference_registration = try wb.language_extensions.features.?.reference_provider.register(.{ .language = "*" }, .{ .context = &context, .provide_references = Fake.references });
+            defer reference_registration.dispose();
             const editor = wb.activeTab().?.editor;
             const keys = &wb.context_keys;
             const sticky = editor.getContribution(@import("../../../stickyScroll/browser/stickyScrollController.zig").StickyScrollController).?;
@@ -319,16 +331,16 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             const references = editor.getContribution(References).?;
             try editor.setCursorPosition(Position.init(3, 1));
             try wb.commands.execute("editor.action.peekDefinition");
-            try std.testing.expect(references.peek != null);
+            try std.testing.expect(references.widget != null);
             try std.testing.expect(keys.getValue("referenceSearchVisible").boolean);
             try std.testing.expectEqual(@as(usize, 3), editor.modelCursorPosition().lineNumber);
             try wb.commands.execute("openReference");
-            try std.testing.expect(references.peek == null);
+            try std.testing.expect(references.widget == null);
             try std.testing.expectEqual(@as(usize, 1), editor.modelCursorPosition().lineNumber);
             try std.testing.expect(!keys.getValue("referenceSearchVisible").boolean);
             try wb.commands.execute("editor.action.peekDefinition");
             try wb.commands.execute("closeReferenceSearch");
-            try std.testing.expect(references.peek == null);
+            try std.testing.expect(references.widget == null);
             try std.testing.expect(!keys.getValue("referenceSearchVisible").boolean);
             try editor.setCursorPosition(Position.init(3, 1));
             try wb.commands.execute("editor.action.revealDefinitionAside");
@@ -339,9 +351,9 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try wb.commands.execute("editor.action.peekDefinition");
             const other = wb.activeTab().?.editor.getContribution(References).?;
             try std.testing.expect(other != references);
-            try std.testing.expect(other.peek != null);
-            try std.testing.expect(references.peek == null);
-            const preview = other.peek.?.preview.editor;
+            try std.testing.expect(other.widget != null);
+            try std.testing.expect(references.widget == null);
+            const preview = other.widget.?.preview.editor;
             var disposed = false;
             _ = try preview.on_will_dispose.listen(&disposed, struct {
                 fn closed(_: void, flag: *bool) !void {
@@ -350,7 +362,501 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             }.closed);
             try wb.commands.execute("workbench.action.closeActiveEditor");
             try std.testing.expect(disposed);
-            try std.testing.expect(references.peek == null);
+            try std.testing.expect(references.widget == null);
+        }
+
+        test "Workbench: reference peek widget renders title, preview, decorations and tree" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const source_path = try seedFile(allocator, io, &tmp, "src/app.ts", "const value = 1;\nvalue;\nvalue;\n");
+            defer allocator.free(source_path);
+            const other_path = try seedFile(allocator, io, &tmp, "lib/other.ts", "const value = 2;\n");
+            defer allocator.free(other_path);
+            const other_absolute = try tmp.dir.realPathFileAlloc(io, "lib/other.ts", allocator);
+            defer allocator.free(other_absolute);
+            const window = try TestWindow.init(allocator, io, &.{source_path}, 140, 30);
+            defer window.deinit();
+            const wb = window.workbench;
+            const tab = wb.activeTab().?;
+            const source_uri = try std_uri.resourceKey(allocator, tab.editor.model.uri());
+            defer allocator.free(source_uri);
+            const other_uri = try std_uri.resourceKeyFromComponents(allocator, .{ .scheme = "file", .path = other_absolute });
+            defer allocator.free(other_uri);
+            const links = [_]languages.LocationLink{
+                .{ .uri = source_uri, .range = Range.init(2, 1, 2, 6), .target_selection_range = Range.init(2, 1, 2, 6) },
+                .{ .uri = source_uri, .range = Range.init(3, 1, 3, 6), .target_selection_range = Range.init(3, 1, 3, 6) },
+                .{ .uri = other_uri, .range = Range.init(1, 1, 1, 6), .target_selection_range = Range.init(1, 1, 1, 6) },
+            };
+            const References = @import("../../browser/peek/referencesController.zig").ReferencesController;
+            const controller = tab.editor.getContribution(References).?;
+            controller.show(&links, Position.init(2, 1), "References");
+            defer controller.dismiss();
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(wb, &out.writer);
+            const deadline = time_compat.milliTimestamp(io) + 5000;
+            while ((controller.widget == null or controller.widget.?.tree == null or controller.widget.?.tree.?.count() < 4) and time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 1);
+            }
+            const widget = controller.widget.?;
+            try std.testing.expect(widget.preview_width > 0);
+            try std.testing.expect(widget.tree_width > 0);
+            try renderFrame(wb, &out.writer);
+            try std.testing.expectEqual(@as(usize, 2), controller.model.?.groups.len);
+            try std.testing.expectEqual(@as(usize, 3), controller.model.?.references.len);
+            try std.testing.expectEqualStrings("app.ts", widget.peek.title);
+            try std.testing.expect(std.mem.endsWith(u8, widget.peek.detail, "src"));
+            try std.testing.expectEqualStrings("References (3)", widget.peek.meta);
+            try std.testing.expect(widget.preview_width > widget.tree_width);
+            try std.testing.expect(widget.preview.isMounted());
+            try std.testing.expect(widget.hasTreeFocus());
+            try std.testing.expect(!widget.isPreviewEditorFocused());
+            const keys = &wb.context_keys;
+            try std.testing.expect(keys.getValue("referenceSearchVisible").boolean);
+            try std.testing.expect(!keys.getValue("inReferenceSearchEditor").boolean);
+            try std.testing.expectEqual(@as(usize, 2), controller.getFocusedReference().?.range().startLineNumber);
+            const preview = widget.preview.editor;
+            const preview_model = preview.getModel().?;
+            try std.testing.expect(preview_model == tab.editor.getModel().?);
+            var preview_text = try preview_model.getValue(.LF, false);
+            defer preview_text.deinit();
+            try std.testing.expect(std.mem.indexOf(u8, preview_text.items, "const value = 1;") != null);
+            const decorations_manager = widget.decorations orelse return error.MissingDecorations;
+            const decorations = try preview_model.getAllDecorations(decorations_manager.owner_id, false);
+            defer allocator.free(decorations);
+            var reference_decoration_count: usize = 0;
+            for (decorations) |decoration| {
+                const class_name = decoration.options.className orelse continue;
+                if (!std.mem.eql(u8, class_name, "reference-decoration")) continue;
+                reference_decoration_count += 1;
+                if (reference_decoration_count == 1) try std.testing.expectEqual(@as(usize, 2), decoration.range.startLineNumber);
+                if (reference_decoration_count == 2) try std.testing.expectEqual(@as(usize, 3), decoration.range.startLineNumber);
+            }
+            try std.testing.expectEqual(@as(usize, 2), reference_decoration_count);
+
+            // Focus commands switch between the tree and the preview editor.
+            try wb.commands.execute("togglePeekWidgetFocus");
+            try std.testing.expect(widget.isPreviewEditorFocused());
+            try std.testing.expect(!widget.hasTreeFocus());
+            try std.testing.expect(keys.getValue("inReferenceSearchEditor").boolean);
+            try wb.commands.execute("togglePeekWidgetFocus");
+            try std.testing.expect(!widget.isPreviewEditorFocused());
+            try std.testing.expect(widget.hasTreeFocus());
+            try std.testing.expect(!keys.getValue("inReferenceSearchEditor").boolean);
+
+            // Decorations follow same-length edits before a reference and are
+            // dropped with the reference ignored when its length changes.
+            try preview.setCursorPosition(Position.init(2, 1));
+            try preview.insertText("x");
+            try std.testing.expectEqual(Range.init(2, 2, 2, 7), controller.model.?.references[1].range());
+            try preview.setCursorPosition(Position.init(2, 3));
+            try preview.insertText("y");
+            try std.testing.expectEqual(Range.init(2, 2, 2, 7), controller.model.?.references[1].range());
+            const after_edit_decorations = try preview_model.getAllDecorations(decorations_manager.owner_id, false);
+            defer allocator.free(after_edit_decorations);
+            var after_edit_count: usize = 0;
+            for (after_edit_decorations) |decoration| {
+                if (decoration.options.className) |class_name| {
+                    if (std.mem.eql(u8, class_name, "reference-decoration")) after_edit_count += 1;
+                }
+            }
+            try std.testing.expectEqual(@as(usize, 1), after_edit_count);
+
+            const text = try frameText(allocator, wb.ui_window.grid());
+            defer allocator.free(text);
+            try std.testing.expect(std.mem.indexOf(u8, text, "app.ts") != null);
+            try std.testing.expect(std.mem.indexOf(u8, text, "References (3)") != null);
+            try std.testing.expect(std.mem.indexOf(u8, text, "const value = 1;") != null);
+            try std.testing.expect(std.mem.indexOf(u8, text, "value;") != null);
+            try std.testing.expect(std.mem.indexOf(u8, text, "other.ts") != null);
+            try std.testing.expect(std.mem.indexOf(u8, text, "×") != null);
+
+            // Selecting a reference in the other (unopened) file resolves its
+            // preview asynchronously and updates the title.
+            var other_reference: ?*const references_model.OneReference = null;
+            for (controller.model.?.references) |*reference| {
+                if (std.mem.endsWith(u8, reference.uri(), "other.ts")) other_reference = reference;
+            }
+            const other = other_reference orelse return error.MissingOtherReference;
+            widget.setSelection(other);
+            const other_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (time_compat.milliTimestamp(io) < other_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (widget.preview.editor.getModel()) |model| {
+                    var value = model.getValue(.LF, false) catch continue;
+                    defer value.deinit();
+                    if (std.mem.indexOf(u8, value.items, "const value = 2;") != null) break;
+                }
+                time_compat.sleepMillis(io, 1);
+            }
+            try renderFrame(wb, &out.writer);
+            try std.testing.expectEqualStrings("other.ts", widget.peek.title);
+            try std.testing.expectEqual(@as(usize, 1), controller.getFocusedReference().?.range().startLineNumber);
+            try std.testing.expect(std.mem.endsWith(u8, widget.peek.detail, "lib"));
+            const other_preview = widget.preview.editor.getModel().?;
+            var other_text = try other_preview.getValue(.LF, false);
+            defer other_text.deinit();
+            try std.testing.expect(std.mem.indexOf(u8, other_text.items, "const value = 2;") != null);
+            const other_decorations = try other_preview.getAllDecorations(decorations_manager.owner_id, false);
+            defer allocator.free(other_decorations);
+            var other_decoration_count: usize = 0;
+            for (other_decorations) |decoration| {
+                if (decoration.options.className) |class_name| {
+                    if (std.mem.eql(u8, class_name, "reference-decoration") and decoration.range.startLineNumber == 1) other_decoration_count += 1;
+                }
+            }
+            try std.testing.expectEqual(@as(usize, 1), other_decoration_count);
+            const other_frame = try frameText(allocator, wb.ui_window.grid());
+            defer allocator.free(other_frame);
+            try std.testing.expect(std.mem.indexOf(u8, other_frame, "const value = 2;") != null);
+        }
+
+        test "Workbench: reference peek widget keys, open commands and preview mouse" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "keys.ts", "value;\nvalue;\nvalue;\n");
+            defer allocator.free(path);
+            const window = try TestWindow.init(allocator, io, &.{path}, 80, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            const tab = wb.activeTab().?;
+            const editor = tab.editor;
+            const uri = try std_uri.resourceKey(allocator, editor.model.uri());
+            defer allocator.free(uri);
+            const links = [_]languages.LocationLink{
+                .{ .uri = uri, .range = Range.init(1, 1, 1, 6), .target_selection_range = Range.init(1, 1, 1, 6) },
+                .{ .uri = uri, .range = Range.init(2, 1, 2, 6), .target_selection_range = Range.init(2, 1, 2, 6) },
+                .{ .uri = uri, .range = Range.init(3, 1, 3, 6), .target_selection_range = Range.init(3, 1, 3, 6) },
+            };
+            const References = @import("../../browser/peek/referencesController.zig").ReferencesController;
+            const controller = editor.getContribution(References).?;
+            const keys = &wb.context_keys;
+            controller.show(&links, Position.init(1, 1), "References");
+            defer controller.dismiss();
+            try std.testing.expectEqual(@as(usize, 1), controller.getFocusedReference().?.range().startLineNumber);
+
+            var f4 = ui.KeyEvent{ .key = .f4 };
+            try editor.on_did_key_down.fire(&f4);
+            try std.testing.expect(f4.default_prevented);
+            try std.testing.expect(controller.widget != null);
+            try std.testing.expectEqual(@as(usize, 2), controller.widget.?.position().?.lineNumber);
+            try std.testing.expectEqual(@as(usize, 2), controller.getFocusedReference().?.range().startLineNumber);
+            try std.testing.expectEqual(@as(usize, 2), editor.modelCursorPosition().lineNumber);
+
+            var shift_f4 = ui.KeyEvent{ .key = .f4, .mods = .{ .shift = true } };
+            try editor.on_did_key_down.fire(&shift_f4);
+            try std.testing.expectEqual(@as(usize, 1), controller.widget.?.position().?.lineNumber);
+            try std.testing.expectEqual(@as(usize, 1), controller.getFocusedReference().?.range().startLineNumber);
+            try std.testing.expectEqual(@as(usize, 1), editor.modelCursorPosition().lineNumber);
+
+            try wb.commands.execute("goToNextReferenceFromEmbeddedEditor");
+            try std.testing.expectEqual(@as(usize, 2), controller.widget.?.position().?.lineNumber);
+            try wb.commands.execute("goToPreviousReferenceFromEmbeddedEditor");
+            try std.testing.expectEqual(@as(usize, 1), controller.widget.?.position().?.lineNumber);
+
+            var escape = ui.KeyEvent{ .key = .escape };
+            try editor.on_did_key_down.fire(&escape);
+            try std.testing.expect(escape.default_prevented);
+            try std.testing.expect(controller.widget == null);
+            try std.testing.expect(!keys.getValue("referenceSearchVisible").boolean);
+            try std.testing.expect(editor.hasTextFocus());
+
+            // The openReference command opens the focused reference in the editor.
+            controller.show(&links, Position.init(1, 1), "References");
+            try wb.commands.execute("openReference");
+            try std.testing.expect(controller.widget == null);
+            try std.testing.expectEqual(@as(usize, 1), editor.modelCursorPosition().lineNumber);
+
+            controller.show(&links, Position.init(1, 1), "References");
+            try wb.commands.execute("closeReferenceSearchEditor");
+            try std.testing.expect(controller.widget == null);
+
+            // Double-clicking inside the preview opens the clicked location and
+            // marks the event handled.
+            controller.show(&links, Position.init(1, 1), "References");
+            const widget = controller.widget.?;
+            const deadline = time_compat.milliTimestamp(io) + 5000;
+            while (widget.preview.editor.getModel() == null and time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 1);
+            }
+            var double_click = ui.MouseEvent{ .kind = .down, .button = .left, .detail = 2 };
+            try widget.preview.editor.on_did_mouse_event.fire(.{
+                .target = .{ .type = .content_text, .position = Position.init(3, 2), .range = Range.init(3, 1, 3, 6) },
+                .event = &double_click,
+            });
+            try std.testing.expect(double_click.default_prevented);
+            try std.testing.expect(controller.widget == null);
+            try std.testing.expectEqual(@as(usize, 3), editor.modelCursorPosition().lineNumber);
+
+            // Clicking the title opens the focused reference.
+            controller.show(&links, Position.init(1, 1), "References");
+            const titled = controller.widget.?;
+            const title_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (titled.preview.editor.getModel() == null and time_compat.milliTimestamp(io) < title_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 1);
+            }
+            titled.setSelection(&controller.model.?.references[1]);
+            var title_click = ui.MouseEvent{ .kind = .down, .button = .left };
+            titled.peek.on_title_click.?(titled.peek.title_click_context.?, &title_click);
+            try std.testing.expect(controller.widget == null);
+            try std.testing.expectEqual(@as(usize, 2), editor.modelCursorPosition().lineNumber);
+
+            controller.show(&links, Position.init(2, 1), "References");
+            var side_enter = ui.KeyEvent{ .key = .enter, .mods = .{ .ctrl = true } };
+            try editor.on_did_key_down.fire(&side_enter);
+            try std.testing.expect(side_enter.default_prevented);
+            try std.testing.expectEqual(@as(usize, 2), wb.groupCount());
+            try std.testing.expect(wb.activeTab().?.editor != editor);
+            try std.testing.expectEqual(@as(usize, 2), wb.activeTab().?.editor.modelCursorPosition().lineNumber);
+            try std.testing.expect(controller.widget != null);
+        }
+
+        test "Workbench: reference peek empty model and persisted layout" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "layout.ts", "value;\n");
+            defer allocator.free(path);
+            const window = try TestWindow.init(allocator, io, &.{path}, 80, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            const tab = wb.activeTab().?;
+            const uri = try std_uri.resourceKey(allocator, tab.editor.model.uri());
+            defer allocator.free(uri);
+            const References = @import("../../browser/peek/referencesController.zig").ReferencesController;
+            const controller = tab.editor.getContribution(References).?;
+            defer controller.dismiss();
+
+            const empty_links = [_]languages.LocationLink{};
+            const empty_model = try references_model.ReferencesModel.init(allocator, &empty_links, "References");
+            controller.toggleWidget(Range.init(1, 1, 1, 1), empty_model, true);
+            const empty_widget = controller.widget.?;
+            try std.testing.expectEqualStrings("", empty_widget.peek.title);
+            try std.testing.expectEqualStrings("", empty_widget.peek.meta);
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(wb, &out.writer);
+            const text = try frameText(allocator, wb.ui_window.grid());
+            defer allocator.free(text);
+            try std.testing.expect(std.mem.indexOf(u8, text, "No results") != null);
+            controller.closeWidget(false);
+            try std.testing.expect(controller.widget == null);
+
+            const links = [_]languages.LocationLink{
+                .{ .uri = uri, .range = Range.init(1, 1, 1, 6), .target_selection_range = Range.init(1, 1, 1, 6) },
+            };
+            controller.show(&links, Position.init(1, 1), "References");
+            controller.widget.?.layout_data.ratio = 0.55;
+            controller.closeWidget(false);
+            const stored = wb.storage_service.get("peekViewLayout", .profile, null) orelse return error.MissingLayoutStorage;
+            try std.testing.expect(std.mem.indexOf(u8, stored, "\"ratio\":0.55") != null);
+            controller.show(&links, Position.init(1, 1), "References");
+            try std.testing.expectApproxEqAbs(@as(f64, 0.55), controller.widget.?.layout_data.ratio, 0.001);
+        }
+
+        test "Workbench: reference peek tree mouse selection and resizing" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "mouse.ts", "value;\nvalue;\nvalue;\n");
+            defer allocator.free(path);
+            const window = try TestWindow.init(allocator, io, &.{path}, 80, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            const tab = wb.activeTab().?;
+            const editor = tab.editor;
+            const uri = try std_uri.resourceKey(allocator, editor.model.uri());
+            defer allocator.free(uri);
+            const links = [_]languages.LocationLink{
+                .{ .uri = uri, .range = Range.init(1, 1, 1, 6), .target_selection_range = Range.init(1, 1, 1, 6) },
+                .{ .uri = uri, .range = Range.init(2, 1, 2, 6), .target_selection_range = Range.init(2, 1, 2, 6) },
+                .{ .uri = uri, .range = Range.init(3, 1, 3, 6), .target_selection_range = Range.init(3, 1, 3, 6) },
+            };
+            const References = @import("../../browser/peek/referencesController.zig").ReferencesController;
+            const controller = editor.getContribution(References).?;
+            controller.show(&links, Position.init(1, 1), "References");
+            defer controller.dismiss();
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(wb, &out.writer);
+            const widget = controller.widget.?;
+            const deadline = time_compat.milliTimestamp(io) + 5000;
+            while ((controller.model.?.groups[0].preview == null or widget.tree == null or widget.tree.?.count() < 3) and time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 1);
+            }
+            try renderFrame(wb, &out.writer);
+            try std.testing.expectEqual(@as(usize, 1), editor.modelCursorPosition().lineNumber);
+
+            const x_win = widget.tree_rect.x.snap() + 4;
+            const y_win = widget.tree_rect.y.snap() + 1;
+            var click = ui.MouseEvent{
+                .kind = .down,
+                .button = .left,
+                .x = x_win - widget.last_origin_x,
+                .y = y_win - widget.last_origin_y,
+            };
+            try editor.on_did_mouse_event.fire(.{ .target = .{}, .event = &click });
+            try std.testing.expect(click.default_prevented);
+            try std.testing.expectEqual(@as(usize, 2), widget.focusedReference().?.range().startLineNumber);
+            try std.testing.expectEqual(@as(usize, 1), editor.modelCursorPosition().lineNumber);
+
+            var arrow_down = ui.KeyEvent{ .key = .down };
+            try editor.on_did_key_down.fire(&arrow_down);
+            try std.testing.expect(arrow_down.default_prevented);
+            try std.testing.expectEqual(@as(usize, 3), widget.focusedReference().?.range().startLineNumber);
+            try std.testing.expectEqual(@as(usize, 1), editor.modelCursorPosition().lineNumber);
+            var enter_key = ui.KeyEvent{ .key = .enter };
+            try editor.on_did_key_down.fire(&enter_key);
+            try std.testing.expect(enter_key.default_prevented);
+            try std.testing.expect(controller.widget != null);
+            try std.testing.expectEqual(@as(usize, 3), controller.widget.?.position().?.lineNumber);
+            try std.testing.expectEqual(@as(usize, 3), editor.modelCursorPosition().lineNumber);
+            try renderFrame(wb, &out.writer);
+
+            const start_height = widget.peek.zone.height;
+            const zone_top: usize = @intFromFloat(@max(0, widget.peek.zone.top));
+            const bottom_y = widget.last_top_inset + zone_top + widget.peek.zone.height - 1;
+            var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = widget.peek.zone.left + 2, .y = bottom_y };
+            try editor.on_did_mouse_event.fire(.{ .target = .{}, .event = &down });
+            try std.testing.expect(down.default_prevented);
+            try std.testing.expect(widget.peek.zone.resize != null);
+            var move = ui.MouseEvent{ .kind = .move, .button = .left, .x = widget.peek.zone.left + 2, .y = bottom_y + 1 };
+            try editor.on_did_mouse_event.fire(.{ .target = .{}, .event = &move });
+            try std.testing.expect(move.default_prevented);
+            try renderFrame(wb, &out.writer);
+            const max_zone_height = @max(6, editor.textHeight() -| 1);
+            const resized_height = @min(start_height + 1, max_zone_height);
+            try std.testing.expectEqual(resized_height, widget.peek.zone.height);
+            try std.testing.expectEqual(resized_height, widget.layout_data.height_in_lines);
+            var up = ui.MouseEvent{ .kind = .up, .button = .left, .x = widget.peek.zone.left + 2, .y = bottom_y + 1 };
+            try editor.on_did_mouse_event.fire(.{ .target = .{}, .event = &up });
+            try std.testing.expect(widget.peek.zone.resize == null);
+
+            controller.closeWidget(false);
+            controller.show(&links, Position.init(1, 1), "References");
+            try renderFrame(wb, &out.writer);
+            const max_show_height = @max(12, editor.textHeight() * 4 / 5);
+            try std.testing.expectEqual(@min(resized_height, max_show_height), controller.widget.?.peek.zone.height);
+        }
+
+        test "Workbench: reference peek missing preview falls back to placeholder" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "present.ts", "value;\n");
+            defer allocator.free(path);
+            const present_absolute = try tmp.dir.realPathFileAlloc(io, "present.ts", allocator);
+            defer allocator.free(present_absolute);
+            const missing_path = try std.fmt.allocPrint(allocator, "{s}/absent.ts", .{std.fs.path.dirname(present_absolute).?});
+            defer allocator.free(missing_path);
+            const missing_uri = try std_uri.resourceKeyFromComponents(allocator, .{ .scheme = "file", .path = missing_path });
+            defer allocator.free(missing_uri);
+            const window = try TestWindow.init(allocator, io, &.{path}, 80, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            const tab = wb.activeTab().?;
+            const links = [_]languages.LocationLink{
+                .{ .uri = missing_uri, .range = Range.init(1, 1, 1, 6), .target_selection_range = Range.init(1, 1, 1, 6) },
+            };
+            const model = try references_model.ReferencesModel.init(allocator, &links, "References");
+            const References = @import("../../browser/peek/referencesController.zig").ReferencesController;
+            const controller = tab.editor.getContribution(References).?;
+            controller.toggleWidget(Range.init(1, 1, 1, 1), model, true);
+            defer controller.dismiss();
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(wb, &out.writer);
+            const widget = controller.widget.?;
+            const deadline = time_compat.milliTimestamp(io) + 5000;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (widget.preview.editor.getModel()) |preview_model| {
+                    var value = preview_model.getValue(.LF, false) catch continue;
+                    defer value.deinit();
+                    if (std.mem.indexOf(u8, value.items, "no preview available") != null) break;
+                }
+                time_compat.sleepMillis(io, 1);
+            }
+            try renderFrame(wb, &out.writer);
+            const text = try frameText(allocator, wb.ui_window.grid());
+            defer allocator.free(text);
+            try std.testing.expect(std.mem.indexOf(u8, text, "no preview available") != null);
+        }
+
+        test "Workbench: reference peek navigation across documents transfers the widget" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path_a = try seedFile(allocator, io, &tmp, "a.ts", "value;\nvalue;\n");
+            defer allocator.free(path_a);
+            const path_b = try seedFile(allocator, io, &tmp, "b.ts", "value;\n");
+            defer allocator.free(path_b);
+            const absolute_a = try tmp.dir.realPathFileAlloc(io, "a.ts", allocator);
+            defer allocator.free(absolute_a);
+            const absolute_b = try tmp.dir.realPathFileAlloc(io, "b.ts", allocator);
+            defer allocator.free(absolute_b);
+            const uri_a = try std_uri.resourceKeyFromComponents(allocator, .{ .scheme = "file", .path = absolute_a });
+            defer allocator.free(uri_a);
+            const uri_b = try std_uri.resourceKeyFromComponents(allocator, .{ .scheme = "file", .path = absolute_b });
+            defer allocator.free(uri_b);
+            const window = try TestWindow.init(allocator, io, &.{path_a}, 80, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            const source_editor = wb.activeTab().?.editor;
+            const links = [_]languages.LocationLink{
+                .{ .uri = uri_a, .range = Range.init(1, 1, 1, 6), .target_selection_range = Range.init(1, 1, 1, 6) },
+                .{ .uri = uri_a, .range = Range.init(2, 1, 2, 6), .target_selection_range = Range.init(2, 1, 2, 6) },
+                .{ .uri = uri_b, .range = Range.init(1, 1, 1, 6), .target_selection_range = Range.init(1, 1, 1, 6) },
+            };
+            const References = @import("../../browser/peek/referencesController.zig").ReferencesController;
+            const source_controller = source_editor.getContribution(References).?;
+            source_controller.show(&links, Position.init(1, 1), "References");
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(wb, &out.writer);
+            var f4 = ui.KeyEvent{ .key = .f4 };
+            var f4_next = ui.KeyEvent{ .key = .f4 };
+            try source_editor.on_did_key_down.fire(&f4_next);
+            try std.testing.expectEqual(@as(usize, 2), source_controller.widget.?.position().?.lineNumber);
+            try source_editor.on_did_key_down.fire(&f4);
+            const target_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (time_compat.milliTimestamp(io) < target_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (wb.activeTab()) |tab| {
+                    if (std.mem.endsWith(u8, tab.editor.path, "b.ts")) {
+                        if (tab.editor.getContribution(References)) |controller| {
+                            if (controller.widget != null) break;
+                        }
+                    }
+                }
+                time_compat.sleepMillis(io, 1);
+            }
+            try std.testing.expect(source_controller.widget == null);
+            const target_tab = wb.activeTab().?;
+            try std.testing.expect(std.mem.endsWith(u8, target_tab.editor.path, "b.ts"));
+            const target_controller = target_tab.editor.getContribution(References).?;
+            try std.testing.expect(target_controller.widget != null);
+            try std.testing.expectEqualStrings("b.ts", target_controller.widget.?.peek.title);
+            try std.testing.expectEqualStrings("References (3)", target_controller.widget.?.peek.meta);
+            try std.testing.expectEqual(@as(usize, 3), target_controller.model.?.references.len);
+            try std.testing.expectEqual(@as(usize, 1), target_controller.getFocusedReference().?.range().startLineNumber);
+            try std.testing.expectEqual(@as(usize, 1), target_tab.editor.modelCursorPosition().lineNumber);
+            try renderFrame(wb, &out.writer);
+            try wb.commands.execute("closeReferenceSearch");
+            try std.testing.expect(target_controller.widget == null);
+            try std.testing.expect(source_controller.widget == null);
         }
     };
 }

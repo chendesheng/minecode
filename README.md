@@ -142,6 +142,9 @@ Right-click or press **Shift+F10** for the editor context menu. See
 [editor navigation](docs/usage.md#editor-mouse-navigation) and
 [editor settings](docs/usage.md#settings-themes-and-keybindings) for definition
 links, selection highlighting, formatting and indentation on paste.
+Definition, declaration, implementation and references peeks open the
+reference widget with an embedded preview editor and a grouped reference tree;
+`F4`/`Shift+F4` walk references, `Enter` navigates and `Escape` closes.
 When several paste edits are available, the insert button below the text
 opens the list of alternatives.
 

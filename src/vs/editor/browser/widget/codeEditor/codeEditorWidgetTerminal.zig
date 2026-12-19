@@ -359,6 +359,10 @@ pub const Editor = struct {
     /// cycle; clearing the view clears the hook.
     view_focus_refresh_context: ?*anyopaque = null,
     view_focus_refresh: ?*const fn (*anyopaque) void = null,
+    /// Installed by the standalone view while attached; rebinds the terminal
+    /// view host when `setModel` replaces the document.
+    view_model_change_context: ?*anyopaque = null,
+    view_model_change: ?*const fn (*anyopaque) void = null,
     inline_message_visible: bool = false,
     rename_available: bool = false,
     rename_input_visible: bool = false,
@@ -1164,6 +1168,7 @@ pub const Editor = struct {
             self.on_did_change_model.fire(change) catch {};
             return err;
         };
+        if (self.view_model_change) |notify| if (self.view_model_change_context) |context| notify(context);
         if (!self.hasModel()) {
             if (self.view_focus) self.setViewFocus(false);
         } else if (had_view_focus and !self.view_focus) {

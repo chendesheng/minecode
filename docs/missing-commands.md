@@ -62,10 +62,11 @@ activity rail and absent auxiliary bar. The default terminal profile picker
 lists native discovered shells; contributed/default custom profile creation
 and registration are still outside that picker.
 
-The symbol peek commands use the existing terminal reference zone with target
-rows and source-line previews rather than upstream's embedded editors and
-reference tree. Provider-aware palette preconditions and the full portable
-reference navigation/tree lifecycle remain to be ported.
+The symbol peek commands use the ported terminal reference widget: an embedded
+preview editor, the asynchronous grouped reference tree, decorations and
+preview fallback, persisted layout, provider-aware palette preconditions and
+the reference navigation/focus/close commands. Browser tree drag/drop and
+fuzzy filtering remain unported.
 
 The registry snapshot and focused workbench regressions cover the registration
 and representative execution paths. These are ports through the existing

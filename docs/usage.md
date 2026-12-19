@@ -1510,9 +1510,15 @@ extension through the Node host: tsserver diagnostics, completion, hover,
 go-to-definition/implementation/references, go-to-symbol, formatting and
 breadcrumb symbols. Open Definition to the Side opens the target in the
 configured neighboring editor group. Peek Definition, Declaration, Type
-Definition and Implementations show targets in an inline list, with a source
-preview for targets in the current file; Enter on a focused row opens it and
-Escape closes the peek. Without the host bundle, TS/JS tabs keep the bundled
+Definition, Implementations and References show targets in the reference peek
+widget: an embedded preview editor on the left and the grouped reference tree
+on the right. The preview resolves other files asynchronously, highlights the
+selected reference and falls back to a placeholder when a document cannot be
+resolved. Click a tree row to preview it, use Enter or double-click to navigate,
+Ctrl/Cmd+Enter to open to the side, F4/Shift+F4 (or F12/Shift+F12) for
+next/previous reference, Ctrl/Cmd+K F2 to switch focus, and Escape to close
+(unless `editor.stablePeek` is enabled). The split ratio and height persist in
+storage. Without the host bundle, TS/JS tabs keep the bundled
 grammar and indentation behavior. CodeLens, semantic tokens, inlay hints and
 the remaining language features are forwarded through the ported
 language-feature bridge.
@@ -1542,7 +1548,7 @@ list `#`/`##`/`###` sections, folding covers heading sections,
 blocks and comments, and Sticky Scroll keeps the current nested section chain
 visible while its prose scrolls. **Find File References**
 (`markdown.findAllFileReferences`) shows every workspace link to the active
-Markdown file through the references picker. The service activates lazily on the
+Markdown file in the reference peek widget. The service activates lazily on the
 first Markdown document and keeps an immutable parse cache per document version;
 edits resynchronize incrementally.
 

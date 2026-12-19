@@ -189,8 +189,6 @@ test "goToCommands: descriptors keep upstream ids and keybindings" {
 const platform_actions = @import("../../../../platform/actions/common/actions.zig");
 const ServicesAccessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 const QuickInputService = @import("../../../../platform/quickinput/browser/quickInputService.zig").QuickInputService;
-const QuickPick = @import("../../../../platform/quickinput/browser/quickInput.zig").QuickPick;
-const QuickPickItem = @import("../../../../platform/quickinput/common/quickInput.zig").QuickPickItem;
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const LanguageFeaturesService = @import("../../../common/services/languageFeaturesService.zig").LanguageFeaturesService;
 const Position = @import("../../../common/core/position.zig").Position;
@@ -198,7 +196,6 @@ const Range = @import("../../../common/core/range.zig").Range;
 const references_model = @import("referencesModel.zig");
 const ReferencesModel = references_model.ReferencesModel;
 const std_uri = @import("../../../../base/common/stdUri.zig");
-const strings = @import("../../../../base/common/strings.zig");
 const Allocator = std.mem.Allocator;
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
 const LocationLink = @import("../../../common/languages.zig").LocationLink;
@@ -258,12 +255,13 @@ pub const SymbolNavigationActionHost = struct {
     workspace: *const @import("../../../../platform/workspace/common/workspace.zig").Workspace,
     pending_locations: ?struct {
         links: []LocationLink,
+        position: Position,
         multiple: @FieldType(GenericLocationsArgs, "multiple"),
         no_results_message: ?[]const u8,
         open_in_peek: bool,
     } = null,
-    pending_references: ?*ReferencesModel = null,
-    pending_open_side: bool = false,
+    alternative_chain: [8][]const u8 = undefined,
+    alternative_chain_len: usize = 0,
     window: ?*window_dispatch.Queue = null,
     pending_navigation: ?*NavigationRequest = null,
     pending_anchor: ?struct {
@@ -284,12 +282,6 @@ pub const SymbolNavigationActionHost = struct {
         self.cancelNavigation();
         if (self.quick_input.handler_context == @as(*anyopaque, self)) self.quick_input.hide();
         self.arena.deinit();
-    }
-
-    fn cleanupReferencePicker(context: *anyopaque) void {
-        const self: *SymbolNavigationActionHost = @ptrCast(@alignCast(context));
-        self.pending_references = null;
-        self.pending_open_side = false;
     }
 
     pub fn actionDescriptors(self: *SymbolNavigationActionHost) [actions.len]platform_actions.Action2 {
@@ -340,7 +332,13 @@ pub const SymbolNavigationActionHost = struct {
 
     fn actionDescriptor(self: *SymbolNavigationActionHost, comptime action: ActionDescriptor) platform_actions.Action2 {
         return .{
-            .command = .{ .id = action.id, .title = action.label, .category = "Go", .tooltip = action.description },
+            .command = .{
+                .id = action.id,
+                .title = action.label,
+                .category = "Go",
+                .tooltip = action.description,
+                .precondition = comptime providerPrecondition(action),
+            },
             .f1 = true,
             .keybindings = comptime navigationBindings(action),
             .menus = comptime navigationMenus(action),
@@ -357,20 +355,65 @@ pub const SymbolNavigationActionHost = struct {
         };
     }
 
-    pub fn referenceActions(self: *SymbolNavigationActionHost) [2]platform_actions.Action2 {
+    fn providerPrecondition(comptime action: ActionDescriptor) ?*const contextkey.Expr {
+        const name = action.precondition orelse return null;
+        const Holder = struct {
+            const value = contextkey.Expr{ .Defined = name };
+        };
+        return &Holder.value;
+    }
+
+    pub fn referenceActions(self: *SymbolNavigationActionHost) [7]platform_actions.Action2 {
         return .{
             .{ .command = .{ .id = "closeReferenceSearch", .title = "Close Reference Search", .precondition = &reference_visible }, .keybindings = &close_reference_bindings, .context = self, .run_fn = struct {
                 fn run(context: *anyopaque, _: ServicesAccessor) !void {
                     const owner: *SymbolNavigationActionHost = @ptrCast(@alignCast(context));
-                    const editor = Editor.fromInterface(owner.editors.getActiveCodeEditor()) orelse return;
-                    if (editor.getInstantiatedContribution(ReferencesController)) |controller| controller.dismiss();
+                    const editor = ReferencesController.outerEditor(owner.editors.*) orelse return;
+                    if (ReferencesController.fromEditor(editor)) |controller| controller.closeReferenceSearch();
+                }
+            }.run },
+            .{ .command = .{ .id = "togglePeekWidgetFocus", .title = "Switch Focus Between Editor and Peek", .precondition = &ref_or_peek_when }, .keybindings = &toggle_focus_bindings, .context = self, .run_fn = struct {
+                fn run(context: *anyopaque, _: ServicesAccessor) !void {
+                    const owner: *SymbolNavigationActionHost = @ptrCast(@alignCast(context));
+                    const editor = ReferencesController.outerEditor(owner.editors.*) orelse return;
+                    if (ReferencesController.fromEditor(editor)) |controller| controller.changeFocusBetweenPreviewAndReferences();
+                }
+            }.run },
+            .{ .command = .{ .id = "goToNextReference", .title = "Go to Next Reference", .precondition = &ref_or_peek_when }, .keybindings = &next_reference_bindings, .context = self, .run_fn = struct {
+                fn run(context: *anyopaque, _: ServicesAccessor) !void {
+                    const owner: *SymbolNavigationActionHost = @ptrCast(@alignCast(context));
+                    const editor = ReferencesController.outerEditor(owner.editors.*) orelse return;
+                    if (ReferencesController.fromEditor(editor)) |controller| controller.goToNextOrPreviousReference(true);
+                }
+            }.run },
+            .{ .command = .{ .id = "goToPreviousReference", .title = "Go to Previous Reference", .precondition = &ref_or_peek_when }, .keybindings = &previous_reference_bindings, .context = self, .run_fn = struct {
+                fn run(context: *anyopaque, _: ServicesAccessor) !void {
+                    const owner: *SymbolNavigationActionHost = @ptrCast(@alignCast(context));
+                    const editor = ReferencesController.outerEditor(owner.editors.*) orelse return;
+                    if (ReferencesController.fromEditor(editor)) |controller| controller.goToNextOrPreviousReference(false);
+                }
+            }.run },
+            .{ .command = .{ .id = "revealReference", .title = "Reveal Reference", .precondition = &reference_visible }, .keybindings = &reveal_reference_bindings, .context = self, .run_fn = struct {
+                fn run(context: *anyopaque, _: ServicesAccessor) !void {
+                    const owner: *SymbolNavigationActionHost = @ptrCast(@alignCast(context));
+                    const editor = ReferencesController.outerEditor(owner.editors.*) orelse return;
+                    const controller = ReferencesController.fromEditor(editor) orelse return;
+                    const reference = controller.getFocusedReference() orelse return;
+                    controller.revealReference(reference);
+                }
+            }.run },
+            .{ .command = .{ .id = "openReferenceToSide", .title = "Open Reference to the Side", .precondition = &reference_visible }, .keybindings = &open_reference_side_bindings, .context = self, .run_fn = struct {
+                fn run(context: *anyopaque, _: ServicesAccessor) !void {
+                    const owner: *SymbolNavigationActionHost = @ptrCast(@alignCast(context));
+                    const editor = ReferencesController.outerEditor(owner.editors.*) orelse return;
+                    if (ReferencesController.fromEditor(editor)) |controller| controller.openSelectedToSide();
                 }
             }.run },
             .{ .command = .{ .id = "openReference", .title = "Open Reference", .precondition = &reference_visible }, .context = self, .run_fn = struct {
                 fn run(context: *anyopaque, _: ServicesAccessor) !void {
                     const owner: *SymbolNavigationActionHost = @ptrCast(@alignCast(context));
-                    const editor = Editor.fromInterface(owner.editors.getActiveCodeEditor()) orelse return;
-                    if (editor.getInstantiatedContribution(ReferencesController)) |controller| controller.openSelected();
+                    const editor = ReferencesController.outerEditor(owner.editors.*) orelse return;
+                    if (ReferencesController.fromEditor(editor)) |controller| controller.openSelected();
                 }
             }.run },
         };
@@ -417,8 +460,6 @@ pub const SymbolNavigationActionHost = struct {
                             .uri = try std_uri.resourceKeyFromComponents(a, try std_uri.componentsFromJson(uri, a)),
                             .range = range,
                             .target_selection_range = selection,
-                            .range_utf16 = range,
-                            .target_selection_range_utf16 = selection,
                         };
                     }
                     try owner.showLocations(.{
@@ -445,16 +486,15 @@ pub const SymbolNavigationActionHost = struct {
     fn showLocations(self: *SymbolNavigationActionHost, args: GenericLocationsArgs) !void {
         self.cancelNavigation();
         if (self.quick_input.isVisible()) self.quick_input.hide();
-        self.pending_references = null;
         _ = self.arena.reset(.retain_capacity);
         const arena = self.arena.allocator();
-        const start = Range.fromPositions(args.position, args.position);
         // Command arguments are borrowed until dispatch returns. Retain
         // reference data before openCodeEditor can start an asynchronous read.
         const links = try arena.dupe(LocationLink, args.locations);
         for (links) |*link| link.uri = try arena.dupe(u8, link.uri);
         self.pending_locations = .{
             .links = links,
+            .position = args.position,
             .multiple = args.multiple,
             .no_results_message = if (args.no_results_message) |message| try arena.dupe(u8, message) else null,
             .open_in_peek = args.open_in_peek,
@@ -462,8 +502,6 @@ pub const SymbolNavigationActionHost = struct {
         errdefer self.pending_locations = null;
         try self.editors.openCodeEditor(.{
             .resource = try std.Uri.parse(args.resource),
-            .selection = start,
-            .selection_utf16 = start,
             .on_opened = .{ .context = self, .run = onLocationEditorOpened },
         });
     }
@@ -479,24 +517,58 @@ pub const SymbolNavigationActionHost = struct {
     fn showLocationsInEditor(self: *SymbolNavigationActionHost, editor: *Editor) !void {
         const args = self.pending_locations orelse return;
         self.pending_locations = null;
-        const arena = self.arena.allocator();
         const links = args.links;
+        const model_line_count = editor.model.getLineCount();
+        const line_number = std.math.clamp(args.position.lineNumber, 1, model_line_count);
+        var line_content = editor.model.getLineContent(line_number) catch return;
+        const line_column = @import("../../../../base/common/utf16Position.zig").columnForUtf16Offset(line_content.items, args.position.column);
+        line_content.deinit();
+        const position = Position.init(line_number, line_column);
+        editor.setCursorPosition(position) catch {};
+        _ = editor.revealRange(Range.fromPositions(position, position), .CenterIfOutsideViewport);
         if (links.len == 0) {
             if (args.no_results_message) |message| editor.setMessage("{s}", .{message});
             return;
         }
-        const descriptor: ActionDescriptor = .{ .kind = .references, .id = "editor.action.goToLocation", .label = "Go to Any Symbol", .title = "Locations", .no_result_template = "No results for '{s}'", .no_result_generic = "No results", .always_show_list = args.open_in_peek };
-        if (!args.open_in_peek and args.multiple != .peek) {
-            const references = try arena.create(ReferencesModel);
-            references.* = try ReferencesModel.init(arena, links, descriptor.title);
-            if (references.references.len == 0) return;
-            try self.navigateToReference(&references.references[0], false);
-            if (args.multiple == .goto or references.references.len < 2) return;
-            self.pending_references = references;
-            try self.showReferencePicker(self.activeEditor() orelse editor, references, &descriptor);
+        convertLocationRangesToUtf8(self, editor, links);
+        const widget_range = Range.fromPositions(position, position);
+        const model = try ReferencesModel.init(self.allocator, links, "Locations");
+        var owned = true;
+        defer if (owned) model.deinit();
+        if (args.open_in_peek) {
+            const controller = editor.getContribution(ReferencesController) orelse return;
+            owned = false;
+            controller.toggleWidget(widget_range, model, true);
             return;
         }
-        _ = try self.showNavigationResult(editor, &descriptor, editor.modelCursorPosition(), links);
+        switch (args.multiple) {
+            .goto => {
+                const next = model.firstReference() orelse return;
+                try self.navigateToReference(next, false);
+            },
+            .peek => {
+                if (model.references.len > 1) {
+                    const controller = editor.getContribution(ReferencesController) orelse return;
+                    owned = false;
+                    controller.toggleWidget(widget_range, model, false);
+                } else {
+                    const next = model.firstReference() orelse return;
+                    try self.navigateToReference(next, false);
+                }
+            },
+            .goto_and_peek => {
+                const next = model.firstReference() orelse return;
+                if (model.references.len == 1) {
+                    try self.navigateToReference(next, false);
+                    return;
+                }
+                owned = false;
+                if (!(self.openReferenceAndPeek(editor, next, false, model, false) catch |err| {
+                    model.deinit();
+                    return err;
+                })) model.deinit();
+            },
+        }
     }
 
     pub fn runEditorCommand(self: *SymbolNavigationActionHost, action: *const ActionDescriptor) !bool {
@@ -570,7 +642,6 @@ pub const SymbolNavigationActionHost = struct {
         const features = self.language_features.* orelse return false;
         if (self.quick_input.isVisible()) self.quick_input.hide();
 
-        self.pending_references = null;
         _ = self.arena.reset(.retain_capacity);
         const arena = self.arena.allocator();
 
@@ -738,125 +809,130 @@ pub const SymbolNavigationActionHost = struct {
         request.dispose();
     }
 
-    fn showNavigationResult(self: *SymbolNavigationActionHost, editor: *Editor, action: *const ActionDescriptor, position: Position, links: []LocationLink) !bool {
-        const arena = self.arena.allocator();
-        const references = try arena.create(ReferencesModel);
-        references.* = try ReferencesModel.init(arena, links, action.title);
-        if (references.references.len == 0) {
+    fn showNavigationResult(self: *SymbolNavigationActionHost, editor: *Editor, action: *const ActionDescriptor, position: Position, links: []LocationLink) anyerror!bool {
+        const model = try ReferencesModel.init(self.allocator, links, action.title);
+        var owned = true;
+        defer if (owned) model.deinit();
+        if (model.references.len == 0) {
             if (!action.mute_message) self.setNoResultMessage(editor, action.kind, position);
             return false;
         }
-        if (action.open_in_peek) {
-            if (editor.getContribution(ReferencesController)) |controller| {
-                const unique = try arena.alloc(LocationLink, references.references.len);
-                for (unique, references.references) |*link, reference| link.* = reference.link;
-                controller.show(unique, position, action.title);
-                return true;
+        const widget_range = Range.fromPositions(position, position);
+        // `editor.action.findReferences` is the reference-search command; it
+        // always opens the reference widget in non-peek mode, even for one
+        // reference.
+        if (std.mem.eql(u8, action.id, find_references.id)) {
+            const controller = editor.getContribution(ReferencesController) orelse return false;
+            owned = false;
+            controller.toggleWidget(widget_range, model, false);
+            return true;
+        }
+        const preference = gotoLocationPreference(editor, action.kind);
+        // A single result at the current position runs the configured
+        // alternative command (for example Definition -> Go to References).
+        if (model.references.len == 1 and self.alternative_chain_len < self.alternative_chain.len) {
+            if (editor.hasModel()) {
+                const key = try std_uri.resourceKey(self.arena.allocator(), editor.model.uri());
+                const cursor = editor.modelCursorPosition();
+                if (model.referenceAt(key, cursor) != null) {
+                    if (alternativeCommand(editor, action.kind)) |alt_id| {
+                        if (!self.isAlternativeActive(alt_id) and !std.mem.eql(u8, alt_id, action.id)) {
+                            if (find(alt_id)) |alt_action| {
+                                self.alternative_chain[self.alternative_chain_len] = action.id;
+                                self.alternative_chain_len += 1;
+                                defer self.alternative_chain_len -= 1;
+                                return self.runInEditor(editor, alt_action);
+                            }
+                        }
+                    }
+                }
             }
         }
-        if (references.references.len == 1 and !action.always_show_list) {
-            self.navigateToReference(&references.references[0], action.open_to_side) catch |err| {
+        if (action.open_in_peek or (preference == .peek and model.references.len > 1)) {
+            const controller = editor.getContribution(ReferencesController) orelse return false;
+            owned = false;
+            controller.toggleWidget(widget_range, model, action.open_in_peek);
+            return true;
+        }
+        const next = model.firstReference() orelse return false;
+        const peek_after_goto = model.references.len > 1 and preference == .goto_and_peek;
+        if (peek_after_goto) {
+            owned = false;
+            return self.openReferenceAndPeek(editor, next, action.open_to_side, model, false) catch |err| {
+                model.deinit();
                 editor.setMessage("Navigation failed: {s}", .{@errorName(err)});
                 return false;
             };
-            return true;
         }
-
-        self.pending_references = references;
-        self.pending_open_side = action.open_to_side;
-        self.showReferencePicker(editor, references, action) catch |err| {
-            self.pending_references = null;
-            editor.setMessage("References failed: {s}", .{@errorName(err)});
+        self.navigateToReference(next, action.open_to_side) catch |err| {
+            editor.setMessage("Navigation failed: {s}", .{@errorName(err)});
             return false;
         };
         return true;
     }
 
-    fn showReferencePicker(
-        self: *SymbolNavigationActionHost,
-        editor: *Editor,
-        references: *ReferencesModel,
-        action: *const ActionDescriptor,
-    ) !void {
-        const arena = self.arena.allocator();
-        const current_uri = try std_uri.resourceKey(arena, editor.model.uri());
-        const current_reference = references.referenceAt(current_uri, editor.modelCursorPosition());
-
-        var items: std.ArrayList(QuickPickItem) = .empty;
-        var active_id: ?[]const u8 = null;
-        var index: usize = 0;
-        for (references.groups) |*group| {
-            const path = pathForUri(arena, group.uri);
-            const basename = std.fs.path.basename(path);
-            const separator_label = try std.fmt.allocPrint(arena, "{s} ({d})", .{ basename, group.children.len });
-            try items.append(arena, .{ .separator = .{ .label = separator_label } });
-
-            const description = if (self.workspace.getFolder(path)) |folder|
-                @import("../../../../base/common/extpath.zig").relativeToRoot(path, folder.resource) orelse path
-            else
-                path;
-            for (group.children) |*reference| {
-                const id = try std.fmt.allocPrint(arena, "ref:{d}", .{index});
-                const label = try self.referenceItemLabel(arena, reference);
-                try items.append(arena, .{ .item = .{
-                    .id = id,
-                    .label = label,
-                    .description = description,
-                } });
-                if (current_reference != null and current_reference.? == reference) active_id = id;
-                index += 1;
-            }
+    fn isAlternativeActive(self: *const SymbolNavigationActionHost, id: []const u8) bool {
+        for (self.alternative_chain[0..self.alternative_chain_len]) |active| {
+            if (std.mem.eql(u8, active, id)) return true;
         }
-
-        self.quick_input.showPick(
-            items.items,
-            .{ .placeholder = action.title, .active_id = active_id, .cleanup = cleanupReferencePicker, .cleanup_context = self },
-            onReferencePick,
-            self,
-        ) catch |err| {
-            self.pending_references = null;
-            editor.setMessage("References failed: {s}", .{@errorName(err)});
-        };
+        return false;
     }
 
-    fn referenceItemLabel(self: *SymbolNavigationActionHost, allocator: Allocator, reference: *const references_model.OneReference) ![]u8 {
-        const path = pathForUri(allocator, reference.uri());
-        const basename = std.fs.path.basename(path);
-        const range = reference.range();
-        var preview: []const u8 = "";
-        const resource = std.Uri.parse(reference.uri()) catch null;
-        if (if (resource) |uri| self.models.getModel(uri) else null) |input| {
-            const line = input.textEditorModel.getLineContent(range.startLineNumber) catch null;
-            if (line) |value| {
-                var owned_line = value;
-                defer owned_line.deinit();
-                const trimmed = std.mem.trim(u8, owned_line.items, " \t\r");
-                preview = try allocator.dupe(u8, strings.safeUtf8Prefix(trimmed, 60));
-            }
-        }
-        if (preview.len > 0) {
-            return std.fmt.allocPrint(allocator, "{s}:{d}:{d}  {s}", .{
-                basename,
-                range.startLineNumber,
-                range.startColumn,
-                preview,
-            });
-        }
-        return std.fmt.allocPrint(allocator, "{s}:{d}:{d}", .{
-            basename,
-            range.startLineNumber,
-            range.startColumn,
-        });
+    const PendingPeekOpen = struct {
+        allocator: Allocator,
+        model: *ReferencesModel,
+        peek_mode: bool,
+    };
+
+    fn openReferenceAndPeek(
+        self: *SymbolNavigationActionHost,
+        editor: *Editor,
+        reference: *const references_model.OneReference,
+        side_by_side: bool,
+        model: *ReferencesModel,
+        peek_mode: bool,
+    ) !bool {
+        _ = editor;
+        const link = reference.link;
+        const range = if (link.is_location_link) link.target_selection_range else link.range;
+        const pending = try self.allocator.create(PendingPeekOpen);
+        errdefer self.allocator.destroy(pending);
+        pending.* = .{ .allocator = self.allocator, .model = model, .peek_mode = peek_mode };
+        self.editors.openCodeEditor(.{
+            .resource = try std.Uri.parse(link.uri),
+            .selection = range.collapseToStart(),
+            .selection_source = .JUMP,
+            .side_by_side = side_by_side,
+            .on_opened = .{ .context = pending, .run = onPeekTargetOpened },
+        }) catch |err| {
+            self.allocator.destroy(pending);
+            return err;
+        };
+        return true;
+    }
+
+    fn onPeekTargetOpened(context: ?*anyopaque, control: @import("../../../browser/editorBrowser.zig").ICodeEditor) void {
+        const pending: *PendingPeekOpen = @ptrCast(@alignCast(context orelse return));
+        const allocator = pending.allocator;
+        defer allocator.destroy(pending);
+        const editor = Editor.fromInterface(control) orelse {
+            pending.model.deinit();
+            return;
+        };
+        const controller = editor.getContribution(ReferencesController) orelse {
+            pending.model.deinit();
+            return;
+        };
+        const position = editor.modelCursorPosition();
+        controller.toggleWidget(Range.fromPositions(position, position), pending.model, pending.peek_mode);
     }
 
     fn navigateToReference(self: *SymbolNavigationActionHost, reference: *const references_model.OneReference, side: bool) !void {
         const link = reference.link;
         const range = if (link.is_location_link) link.target_selection_range else link.range;
-        const utf16 = if (link.is_location_link) link.target_selection_range_utf16 else link.range_utf16;
         try self.editors.openCodeEditor(.{
             .resource = try std.Uri.parse(link.uri),
             .selection = range.collapseToStart(),
-            .selection_utf16 = if (utf16) |selection| selection.collapseToStart() else null,
             .selection_source = .JUMP,
             .side_by_side = side,
         });
@@ -885,47 +961,154 @@ pub const SymbolNavigationActionHost = struct {
             }
         }
     }
-
-    fn onReferencePick(context: *anyopaque, picker: *QuickPick) anyerror!void {
-        const self: *SymbolNavigationActionHost = @ptrCast(@alignCast(context));
-        const model = self.pending_references orelse return;
-        const item = picker.selectedItem() orelse picker.activeItem() orelse return;
-        self.pending_references = null;
-        const index = itemIndex(item.id, "ref:") orelse return;
-        if (index >= model.references.len) return;
-        ReferencesController.openReference(self.editors, model.references[index].link, self.pending_open_side, true) catch |err| {
-            if (self.activeEditor()) |editor| editor.setMessage("Navigation failed: {s}", .{@errorName(err)});
-        };
-    }
 };
 
-fn pathForUri(allocator: Allocator, uri: []const u8) []const u8 {
-    const parsed = std.Uri.parse(uri) catch return uri;
-    if (!std.mem.eql(u8, parsed.scheme, "file")) return uri;
-    return std_uri.fsPath(parsed, allocator) catch uri;
+fn utf16RangeToUtf8(model: *TextModel, range: Range) Range {
+    const start_line = std.math.clamp(range.startLineNumber, 1, model.getLineCount());
+    const end_line = std.math.clamp(range.endLineNumber, 1, model.getLineCount());
+    var start_content = model.getLineContent(start_line) catch return range;
+    defer start_content.deinit();
+    var end_content = model.getLineContent(end_line) catch return range;
+    defer end_content.deinit();
+    return Range.init(
+        start_line,
+        @import("../../../../base/common/utf16Position.zig").columnForUtf16Offset(start_content.items, range.startColumn),
+        end_line,
+        @import("../../../../base/common/utf16Position.zig").columnForUtf16Offset(end_content.items, range.endColumn),
+    );
 }
 
-fn itemIndex(id: []const u8, prefix: []const u8) ?usize {
-    if (!std.mem.startsWith(u8, id, prefix)) return null;
-    return std.fmt.parseInt(usize, id[prefix.len..], 10) catch null;
+fn convertLocationRangesToUtf8(host: *SymbolNavigationActionHost, editor: *Editor, links: []LocationLink) void {
+    const arena = host.arena.allocator();
+    const editor_key = std_uri.resourceKey(arena, editor.model.uri()) catch "";
+    for (links) |*link| {
+        const parsed = std.Uri.parse(link.uri) catch continue;
+        const model = if (host.models.getModel(parsed)) |resolved|
+            resolved.textEditorModel
+        else if (editor_key.len > 0 and std.mem.eql(u8, editor_key, link.uri))
+            editor.model
+        else
+            continue;
+        link.range = utf16RangeToUtf8(model, link.range);
+        link.target_selection_range = utf16RangeToUtf8(model, link.target_selection_range);
+        link.range_utf16 = null;
+        link.target_selection_range_utf16 = null;
+    }
 }
 
 const key_codes = @import("../../../../base/common/keyCodes.zig");
 const bindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
 const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
+const configuration_mod = @import("../../../../platform/configuration/common/configuration.zig");
 const text_focus = contextkey.Expr{ .Defined = "editorTextFocus" };
 const reference_visible = contextkey.Expr{ .Defined = "referenceSearchVisible" };
+const in_peek_editor = contextkey.Expr{ .Defined = "inReferenceSearchEditor" };
+// Terminal adaptation: the reference tree is not registered with the
+// workbench list service, so the widget owns this focus key in place of
+// WorkbenchListFocusContextKey plus the tree collapse/expand predicates.
+const reference_tree_focus = contextkey.Expr{ .Defined = "referenceTreeFocus" };
+const ref_or_peek_when = contextkey.Expr{ .Or = @constCast(&[_]*const contextkey.Expr{ &reference_visible, &in_peek_editor }) };
+const reference_tree_when = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{ &reference_visible, &reference_tree_focus }) };
 
 const stable_peek_disabled = contextkey.Expr{ .Not = "config.editor.stablePeek" };
 const input_not_focused = contextkey.Expr{ .Not = "inputFocus" };
 const close_focus = contextkey.Expr{ .Or = @constCast(&[_]*const contextkey.Expr{ &text_focus, &input_not_focused }) };
 const close_when = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{ &reference_visible, &stable_peek_disabled, &close_focus }) };
-const close_reference_bindings = [_]bindings.IKeybindingRule{.{
-    .id = "closeReferenceSearch",
-    .weight = @backingInt(bindings.KeybindingWeight.WorkbenchContrib) + 50,
-    .when = &close_when,
-    .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Escape), .secondary = &.{key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Escape)} },
+const close_embedded_when = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{ &in_peek_editor, &stable_peek_disabled }) };
+const close_reference_bindings = [_]bindings.IKeybindingRule{
+    .{
+        .id = "closeReferenceSearch",
+        .weight = @backingInt(bindings.KeybindingWeight.EditorContrib) - 101,
+        .when = &close_embedded_when,
+        .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Escape), .secondary = &.{key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Escape)} },
+    },
+    .{
+        .id = "closeReferenceSearch",
+        .weight = @backingInt(bindings.KeybindingWeight.WorkbenchContrib) + 50,
+        .when = &close_when,
+        .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Escape), .secondary = &.{key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.Escape)} },
+    },
+};
+const toggle_focus_bindings = [_]bindings.IKeybindingRule{.{
+    .id = "togglePeekWidgetFocus",
+    .weight = @backingInt(bindings.KeybindingWeight.EditorContrib),
+    .when = &ref_or_peek_when,
+    .bindings = .{ .primary = key_codes.KeyChord(key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyK), @backingInt(key_codes.KeyCode.F2)) },
 }};
+const next_reference_bindings = [_]bindings.IKeybindingRule{.{
+    .id = "goToNextReference",
+    .weight = @backingInt(bindings.KeybindingWeight.EditorContrib) - 10,
+    .when = &ref_or_peek_when,
+    .bindings = .{ .primary = @backingInt(key_codes.KeyCode.F4), .secondary = &.{@backingInt(key_codes.KeyCode.F12)} },
+}};
+const previous_reference_bindings = [_]bindings.IKeybindingRule{.{
+    .id = "goToPreviousReference",
+    .weight = @backingInt(bindings.KeybindingWeight.EditorContrib) - 10,
+    .when = &ref_or_peek_when,
+    .bindings = .{ .primary = key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.F4), .secondary = &.{key_codes.KeyMod.Shift | @backingInt(key_codes.KeyCode.F12)} },
+}};
+const reveal_reference_bindings = [_]bindings.IKeybindingRule{.{
+    .id = "revealReference",
+    .weight = @backingInt(bindings.KeybindingWeight.WorkbenchContrib),
+    .when = &reference_tree_when,
+    .bindings = .{
+        .primary = @backingInt(key_codes.KeyCode.Enter),
+        .mac = .{ .primary = @backingInt(key_codes.KeyCode.Enter), .secondary = &.{key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.DownArrow)} },
+    },
+}};
+const open_reference_side_bindings = [_]bindings.IKeybindingRule{.{
+    .id = "openReferenceToSide",
+    .weight = @backingInt(bindings.KeybindingWeight.EditorContrib),
+    .when = &reference_tree_when,
+    .bindings = .{
+        .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.Enter),
+        .mac = .{ .primary = key_codes.KeyMod.WinCtrl | @backingInt(key_codes.KeyCode.Enter) },
+    },
+}};
+
+const GotoPreference = enum { peek, goto_and_peek, goto };
+
+fn configService(editor: *Editor) ?configuration_mod.IConfigurationService {
+    const services = editor.contribution_services orelse return null;
+    const Resolver = struct {
+        fn get(accessor: ServicesAccessor) !?configuration_mod.IConfigurationService {
+            if (accessor.get(configuration_mod.configuration_service_id)) |value| return value.* else |_| return null;
+        }
+    };
+    return services.invokeFunction(Resolver.get, .{}) catch null;
+}
+
+fn gotoLocationPreference(editor: *Editor, kind: Kind) GotoPreference {
+    const key = switch (kind) {
+        .definition => "editor.gotoLocation.multipleDefinitions",
+        .declaration => "editor.gotoLocation.multipleDeclarations",
+        .type_definition => "editor.gotoLocation.multipleTypeDefinitions",
+        .implementation => "editor.gotoLocation.multipleImplementations",
+        .references => "editor.gotoLocation.multipleReferences",
+    };
+    const config = configService(editor) orelse return .peek;
+    const value = config.getString(key) orelse config.getString("editor.gotoLocation.multiple") orelse "peek";
+    if (std.mem.eql(u8, value, "goto")) return .goto;
+    if (std.mem.eql(u8, value, "gotoAndPeek")) return .goto_and_peek;
+    return .peek;
+}
+
+fn alternativeCommand(editor: *Editor, kind: Kind) ?[]const u8 {
+    const key = switch (kind) {
+        .definition => "editor.gotoLocation.alternativeDefinitionCommand",
+        .declaration => "editor.gotoLocation.alternativeDeclarationCommand",
+        .type_definition => "editor.gotoLocation.alternativeTypeDefinitionCommand",
+        .implementation => "editor.gotoLocation.alternativeImplementationCommand",
+        .references => "editor.gotoLocation.alternativeReferenceCommand",
+    };
+    const default_value = switch (kind) {
+        .definition, .declaration, .type_definition => "editor.action.goToReferences",
+        .implementation, .references => "",
+    };
+    const config = configService(editor) orelse return if (default_value.len > 0) default_value else null;
+    const value = config.getString(key) orelse default_value;
+    return if (value.len > 0) value else null;
+}
 
 fn navigationBindings(comptime action: ActionDescriptor) []const bindings.IKeybindingRule {
     if (action.open_to_side) return &.{.{ .id = action.id, .weight = @backingInt(bindings.KeybindingWeight.EditorContrib), .when = &text_focus, .bindings = .{ .primary = key_codes.KeyChord(key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyK), @backingInt(key_codes.KeyCode.F12)) } }};

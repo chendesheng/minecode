@@ -176,7 +176,7 @@ pub const CodeEditorService = struct {
                 if (widget.focusedView().hasWidgetFocus()) return widget.interface();
             } else if (!tab.isMultiDiff()) {
                 if (ViewBinding.embeddedFocus(tab.editor)) |child| {
-                    if (child.view.hasWidgetFocus()) return child.diff;
+                    if (child.diff) |diff| if (child.view.hasWidgetFocus()) return diff;
                 }
             }
         }

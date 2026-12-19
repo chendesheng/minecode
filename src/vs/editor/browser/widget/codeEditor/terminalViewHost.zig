@@ -374,6 +374,38 @@ pub const TerminalViewHost = struct {
         return self;
     }
 
+    /// Rebind the view host after `Editor.setModel` replaced the document.
+    /// Editor.setModel rebuilds the converter and event dispatcher; the view
+    /// parts read the editor dynamically, while the decorations computer and
+    /// view event registration must be replaced with the new model.
+    pub fn onModelChanged(self: *TerminalViewHost) void {
+        const new_decorations = ViewModelDecorations.create(
+            self.allocator,
+            0,
+            self.editor.model,
+            editor_options.filterValidationDecorations(self.options.interface()),
+            editor_options.filterFontDecorations(self.options.interface()),
+            self.lines_adapter.interface(),
+            self.editor.converter.interface(),
+        ) catch return;
+        self.decorations.destroy();
+        self.decorations = new_decorations;
+        self.view_model_handler = ViewEventHandler.init(self, .{
+            .onConfigurationChanged = onEditorConfigurationChanged,
+            .onLineMappingChanged = onEditorLineMappingChanged,
+            .onDecorationsChanged = onEditorDecorationsChanged,
+        });
+        self.editor.addViewEventHandler(&self.view_model_handler);
+        self.view_model_handler.forceShouldRender();
+        self.first_frame = true;
+        self.current_viewport_start = 1;
+        self.viewport_hint_start = 1;
+        self.viewport_hint_end = 0;
+        self.viewport_hint_centered = 0;
+        self.line_decorations_dirty = true;
+        self.glyph_margin_dirty = true;
+    }
+
     /// Applies the configured `editor.*` view settings, keeping the
     /// terminal-specific accommodations. `changed` receives the option ids
     /// whose values changed so the caller can fan a configuration event out

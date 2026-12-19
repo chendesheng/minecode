@@ -104,12 +104,17 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
             try std.testing.expect(registration.descriptor.precondition != null);
 
             try workbench.commands.execute(file_references.id);
+            const ReferencesController = @import("../../../../vs/editor/contrib/gotoSymbol/browser/peek/referencesController.zig").ReferencesController;
             const deadline = time_compat.milliTimestamp(io) + 10000;
-            while (workbench.symbol_navigation.pending_references == null and time_compat.milliTimestamp(io) < deadline) {
+            var references_controller: ?*ReferencesController = null;
+            while (references_controller == null and time_compat.milliTimestamp(io) < deadline) {
                 _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (workbench.activeTab()) |tab| if (tab.editor.getContribution(ReferencesController)) |candidate| {
+                    if (candidate.widget != null and candidate.model != null) references_controller = candidate;
+                };
                 time_compat.sleepMillis(io, 1);
             }
-            const references = workbench.symbol_navigation.pending_references orelse return error.TestExpectedReferences;
+            const references = if (references_controller) |controller| controller.model.? else return error.TestExpectedReferences;
             try std.testing.expectEqual(@as(usize, 1), references.references.len);
             try std.testing.expect(std.mem.endsWith(u8, references.references[0].uri(), "source.md"));
         }
