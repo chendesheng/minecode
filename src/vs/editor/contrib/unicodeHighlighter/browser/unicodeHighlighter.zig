@@ -131,6 +131,7 @@ const hover = @import("../../hover/browser/hoverTypes.zig");
 const Markdown = @import("../../hover/browser/markdownHoverParticipant.zig").MarkdownHoverParticipant;
 const quick = @import("../../../../platform/quickinput/common/quickInput.zig");
 const config = @import("../../../../platform/configuration/common/configuration.zig");
+const URI = @import("../../../../base/common/uri.zig").URI;
 const Accessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 const actions = @import("../../../../platform/actions/common/actions.zig");
 const Argument = @import("../../../../platform/commands/common/commands.zig").CommandArgument;
@@ -147,10 +148,9 @@ pub const ShowExcludeOptionsArgs = struct {
 pub const UnicodeHighlighterHoverParticipant = struct {
     editor: *Editor,
     markdown: Markdown,
-    active: ?ShowExcludeOptionsArgs = null,
     pub fn interface(self: *@This()) hover.IEditorHoverParticipant {
         const rendering = self.markdown.interface();
-        return .{ .context = &self.markdown, .hover_ordinal = 5, .compute_sync = computeSync, .render_hover_parts = render, .get_accessible_content = rendering.get_accessible_content, .handle_hide = rendering.handle_hide };
+        return .{ .context = &self.markdown, .hover_ordinal = 5, .compute_sync = computeSync, .render_hover_parts = rendering.render_hover_parts, .get_accessible_content = rendering.get_accessible_content, .handle_hide = rendering.handle_hide };
     }
     fn get(ctx: *anyopaque) *@This() {
         const markdown: *Markdown = @ptrCast(@alignCast(ctx));
@@ -165,7 +165,6 @@ pub const UnicodeHighlighterHoverParticipant = struct {
         const highlighter = self.editor.getInstantiatedContribution(UnicodeHighlighter) orelse return &.{};
         var items: std.ArrayList(hover.IHoverPart) = .empty;
         var seen: std.StringHashMapUnmanaged(void) = .empty;
-        self.active = null;
         for (decorations) |d| {
             if (!d.range.containsRange(&anchor.getRange()) or std.mem.indexOfScalar(u64, highlighter.ids, d.id) == null) continue;
             const text = try self.editor.model.getValueInRange(d.range, null);
@@ -173,15 +172,16 @@ pub const UnicodeHighlighterHoverParticipant = struct {
             const reason = try unicode.UnicodeTextModelHighlighter.computeUnicodeHighlightReason(a, text.items, self.editor.unicode_options) orelse continue;
             const code = std.unicode.utf8Decode(text.items) catch continue;
             const label = try formatCodePointMarkdown(a, code, reason == .Invisible);
-            const message = switch (reason) {
+            const reason_text = switch (reason) {
                 .Invisible => try std.fmt.allocPrint(a, "The character {s} is invisible.", .{label}),
                 .NonBasicAscii => try std.fmt.allocPrint(a, "The character {s} is not a basic ASCII character.", .{label}),
                 .Ambiguous => |v| try std.fmt.allocPrint(a, "The character {s} could be confused with the {s}character {s}, which is more common in source code.", .{ label, if (v.confusableWith <= 127) "ASCII " else "", try formatCodePointMarkdown(a, @intCast(v.confusableWith), false) }),
             };
-            if ((try seen.getOrPut(a, message)).found_existing) continue;
+            if ((try seen.getOrPut(a, reason_text)).found_existing) continue;
             const kind = try @import("../../../common/tokens/lineTokens.zig").getStandardTokenTypeAtPosition(self.editor.model.interface(), d.range.startPosition());
-            self.active = .{ .allocator = self.editor.allocator, .reason = reason, .character = try a.dupe(u8, text.items), .in_comment = kind == .Comment, .in_string = kind == .String };
-            try items.append(a, try self.markdown.createMarkdownHover(a, d.range, &.{message}, false, 300 + items.items.len));
+            const target = try commandTarget(a, code, reason, kind == .Comment, kind == .String);
+            const message = try std.fmt.allocPrint(a, "{s} [Adjust settings]({s})", .{ reason_text, target });
+            try items.append(a, try self.markdown.createMarkdownHoverWithTrust(a, d.range, &.{message}, false, 300 + items.items.len, true));
         }
         return items.items;
     }
@@ -191,18 +191,35 @@ pub const UnicodeHighlighterHoverParticipant = struct {
         if (invisible) return std.fmt.allocPrint(a, "\x60U+{x:0>4}\x60", .{code});
         return std.fmt.allocPrint(a, "\x60U+{x:0>4}\x60 \"\x60{s}\x60\"", .{ code, buf[0..n] });
     }
-    fn render(ctx: *anyopaque, rc: *const hover.IEditorHoverRenderContext, items: []const hover.IHoverPart) ![]const hover.IRenderedHoverPart {
-        const self = get(ctx);
-        if (items.len != 0 and self.active != null) _ = rc.status_bar.add_action(rc.status_bar.context, .{ .label = "Adjust settings", .command_id = show_id, .run_context = self, .run = adjust });
-        return self.markdown.interface().render_hover_parts.?(ctx, rc, items);
-    }
-    fn adjust(ctx: ?*anyopaque) void {
-        const self: *@This() = @ptrCast(@alignCast(ctx.?));
-        const services = self.editor.contribution_services orelse return;
-        const args = self.active orelse return;
-        services.invokeFunction(showExcludeOptions, .{args}) catch {};
-    }
 };
+
+fn commandTarget(a: std.mem.Allocator, code: u21, reason: unicode.UnicodeHighlighterReason, in_comment: bool, in_string: bool) ![]const u8 {
+    var args_object: std.json.ObjectMap = .empty;
+    try args_object.put(a, "codePoint", .{ .integer = @intCast(code) });
+    var reason_object: std.json.ObjectMap = .empty;
+    switch (reason) {
+        .Ambiguous => |amb| {
+            try reason_object.put(a, "kind", .{ .integer = @backingInt(unicode.UnicodeHighlighterReasonKind.Ambiguous) });
+            var buf: [4]u8 = undefined;
+            const len = try std.unicode.utf8Encode(@intCast(amb.confusableWith), &buf);
+            try reason_object.put(a, "confusableWith", .{ .string = try a.dupe(u8, buf[0..len]) });
+            var locales: std.json.Array = .init(a);
+            for (amb.notAmbiguousInLocales) |locale| try locales.append(.{ .string = locale });
+            try reason_object.put(a, "notAmbiguousInLocales", .{ .array = locales });
+        },
+        .Invisible => try reason_object.put(a, "kind", .{ .integer = @backingInt(unicode.UnicodeHighlighterReasonKind.Invisible) }),
+        .NonBasicAscii => try reason_object.put(a, "kind", .{ .integer = @backingInt(unicode.UnicodeHighlighterReasonKind.NonBasicAscii) }),
+    }
+    try args_object.put(a, "reason", .{ .object = reason_object });
+    try args_object.put(a, "inComment", .{ .bool = in_comment });
+    try args_object.put(a, "inString", .{ .bool = in_string });
+    var args: std.json.Array = .init(a);
+    try args.append(.{ .object = args_object });
+    const json = try std.json.Stringify.valueAlloc(a, std.json.Value{ .array = args }, .{});
+    var uri = try URI.from(a, .{ .scheme = "command", .path = show_id, .query = json }, true);
+    defer uri.deinit();
+    return try uri.toStringEncoded(a);
+}
 const Pick = struct {
     arena: std.heap.ArenaAllocator,
     service: config.IConfigurationService,
@@ -271,7 +288,79 @@ pub const editor_actions = [_]actions.Action2{
         }
     }.run, .run_with_argument_fn = struct {
         fn run(_: *anyopaque, accessor: Accessor, arg: Argument) !void {
-            try showExcludeOptions(accessor, (arg.as(ShowExcludeOptionsArgs) orelse return error.InvalidArgument).*);
+            if (arg.as(ShowExcludeOptionsArgs)) |args| return showExcludeOptions(accessor, args.*);
+            try showExcludeOptionsFromJson(accessor, arg);
         }
     }.run },
 };
+
+const instantiation_mod = @import("../../../../platform/instantiation/common/instantiationService.zig");
+
+fn showExcludeOptionsFromJson(accessor: Accessor, argument: Argument) !void {
+    const values = argument.jsonArguments() orelse return error.InvalidArgument;
+    if (values.len == 0 or values[0] != .object) return error.InvalidArgument;
+    const instantiation = try accessor.get(instantiation_mod.instantiation_service_id);
+    const allocator = instantiation.allocator;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const object = values[0].object;
+    const code_point = object.get("codePoint") orelse return error.InvalidArgument;
+    if (code_point != .integer) return error.InvalidArgument;
+    const code = std.math.cast(u21, code_point.integer) orelse return error.InvalidArgument;
+    var char_buf: [4]u8 = undefined;
+    const char_len = try std.unicode.utf8Encode(code, &char_buf);
+    const character = try a.dupe(u8, char_buf[0..char_len]);
+
+    const reason_value = object.get("reason") orelse return error.InvalidArgument;
+    if (reason_value != .object) return error.InvalidArgument;
+    const reason_object = reason_value.object;
+    const kind_value = reason_object.get("kind") orelse return error.InvalidArgument;
+    if (kind_value != .integer) return error.InvalidArgument;
+    var reason: unicode.UnicodeHighlighterReason = undefined;
+    if (kind_value.integer == @backingInt(unicode.UnicodeHighlighterReasonKind.Ambiguous)) {
+        const confusable_value = reason_object.get("confusableWith") orelse return error.InvalidArgument;
+        const confusable: u21 = switch (confusable_value) {
+            .string => |text| blk: {
+                if (text.len == 0) return error.InvalidArgument;
+                const length = std.unicode.utf8ByteSequenceLength(text[0]) catch return error.InvalidArgument;
+                if (length > text.len) return error.InvalidArgument;
+                break :blk try std.unicode.utf8Decode(text[0..length]);
+            },
+            .integer => |value| std.math.cast(u21, value) orelse return error.InvalidArgument,
+            else => return error.InvalidArgument,
+        };
+        var locales: std.ArrayList([]const u8) = .empty;
+        if (reason_object.get("notAmbiguousInLocales")) |locales_value| {
+            if (locales_value != .array) return error.InvalidArgument;
+            for (locales_value.array.items) |item| {
+                if (item != .string) return error.InvalidArgument;
+                try locales.append(a, item.string);
+            }
+        }
+        reason = .{ .Ambiguous = .{
+            .confusableWith = confusable,
+            .notAmbiguousInLocales = try locales.toOwnedSlice(a),
+        } };
+    } else if (kind_value.integer == @backingInt(unicode.UnicodeHighlighterReasonKind.Invisible)) {
+        reason = .{ .Invisible = {} };
+    } else if (kind_value.integer == @backingInt(unicode.UnicodeHighlighterReasonKind.NonBasicAscii)) {
+        reason = .{ .NonBasicAscii = {} };
+    } else return error.InvalidArgument;
+
+    const in_comment = switch (object.get("inComment") orelse return error.InvalidArgument) {
+        .bool => |value| value,
+        else => return error.InvalidArgument,
+    };
+    const in_string = switch (object.get("inString") orelse return error.InvalidArgument) {
+        .bool => |value| value,
+        else => return error.InvalidArgument,
+    };
+    try showExcludeOptions(accessor, .{
+        .allocator = allocator,
+        .character = character,
+        .reason = reason,
+        .in_comment = in_comment,
+        .in_string = in_string,
+    });
+}

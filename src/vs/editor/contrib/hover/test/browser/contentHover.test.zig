@@ -381,6 +381,172 @@ test "content hover: actionable link labels determine width and open file positi
     try std.testing.expect(probe.correct);
 }
 
+test "content hover: trusted command links open through the shared opener" {
+    const a = std.testing.allocator;
+    const opener_mod = @import("../../../../../platform/opener/common/opener.zig");
+    const Provider = struct {
+        trusted: bool,
+        contents: [1]languages.IMarkdownString = undefined,
+        fn provide(context: *anyopaque, _: ITextModel, _: Position, _: CancellationToken, _: ?*const languages.HoverContext) !?languages.Hover {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.contents[0] = .{
+                .value = "Adjust [settings](command:test.unicode?%5B%7B%22codePoint%22%3A65306%7D%5D)",
+                .is_trusted = if (self.trusted) true else null,
+            };
+            return .{
+                .range = Range.init(1, 1, 1, 5),
+                .contents = &self.contents,
+            };
+        }
+    };
+    const Probe = struct {
+        calls: usize = 0,
+        allow_commands: bool = false,
+        url: []const u8 = "",
+        fn openUrl(context: *anyopaque, url: []const u8, options: opener_mod.OpenOptions) !void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.calls += 1;
+            self.allow_commands = options.allow_commands;
+            self.url = url;
+        }
+    };
+    const Find = struct {
+        fn link(root: *ui.Node) ?*ui.Node {
+            if (root.getAttribute("data-markdown-hover-link") != null) return root;
+            var child = root.firstChild();
+            while (child) |next| : (child = next.nextSibling()) if (link(next)) |found| return found;
+            return null;
+        }
+    };
+    for ([_]bool{ true, false }) |trusted| {
+        var model = try TestModel.init(a, "type", "zig");
+        defer model.deinit();
+        var provider_state = Provider{ .trusted = trusted };
+        const providers = [_]languages.HoverProvider{.{ .context = &provider_state, .provide_hover = Provider.provide }};
+        var participant = MarkdownHoverParticipant.init(a, model.model, &providers);
+        defer participant.deinit();
+        var probe: Probe = .{};
+        participant.opener = .{ .context = &probe, .open_url = Probe.openUrl };
+        const iface = participant.interface();
+        const anchor = HoverAnchor{ .range = HoverRangeAnchor.init(0, Range.init(1, 1, 1, 2)) };
+        const parts = iface.compute_async.?(iface.context, &anchor, &.{}, .keyboard, .None);
+        var result = try ContentHoverResult.init(a, parts, true, .{ .anchor = anchor });
+        defer result.deinit();
+        const rendered = try RenderedContentHover.init(a, &result, &.{iface}, null, .{});
+        defer rendered.deinit();
+        var doc = try ui.Document.init(a, .{ .cols = 100, .rows = 8 });
+        defer doc.deinit();
+        const root = try doc.createElement(.div);
+        doc.setRoot(root);
+        _ = try rendered.build(&doc, root, rendered.measureWidth(100), 0, null);
+        if (!trusted) {
+            try std.testing.expect(Find.link(root) == null);
+            try std.testing.expect(std.mem.indexOf(u8, rendered.getWidgetContent(), "Adjust settings") != null);
+            continue;
+        }
+        const link = Find.link(root) orelse return error.MissingHoverLink;
+        try std.testing.expect(link.isFocusableFlag());
+        const label = try link.textContentAlloc(a);
+        defer a.free(label);
+        try std.testing.expectEqualStrings("settings", label);
+        var click: ui.MouseEvent = .{ .kind = .click, .button = .left, .x = 0, .y = 0 };
+        doc.dispatchMouse(link, &click);
+        try std.testing.expectEqual(@as(usize, 1), probe.calls);
+        try std.testing.expect(probe.allow_commands);
+        try std.testing.expectEqualStrings("command:test.unicode?%5B%7B%22codePoint%22%3A65306%7D%5D", probe.url);
+    }
+}
+
+test "unicode hover participant: renders a trusted Adjust settings command link" {
+    const a = std.testing.allocator;
+    const editor_all = @import("../../../../editor.all.zig");
+    const unicode_mod = @import("../../../unicodeHighlighter/browser/unicodeHighlighter.zig");
+    const opener_mod = @import("../../../../../platform/opener/common/opener.zig");
+    const editor = try editor_all.createFromText(a, std.testing.io, "a：b", "unicode-hover.txt", 60, 8);
+    defer {
+        editor.deinit();
+        a.destroy(editor);
+    }
+    const highlighter = editor.getContribution(unicode_mod.UnicodeHighlighter).?;
+    try std.testing.expectEqual(@as(usize, 1), highlighter.ids.len);
+    const decorations = try editor.model.getLineDecorations(1, 0, false);
+    defer if (decorations.len > 0) editor.model.getAllocator().free(decorations);
+    const anchor = HoverAnchor{ .range = HoverRangeAnchor.init(0, editor.model.getDecorationRange(highlighter.ids[0]).?) };
+    const Probe = struct {
+        calls: usize = 0,
+        allow_commands: bool = false,
+        url: []const u8 = "",
+        fn openUrl(context: *anyopaque, url: []const u8, options: opener_mod.OpenOptions) !void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.calls += 1;
+            self.allow_commands = options.allow_commands;
+            self.url = url;
+        }
+    };
+    const Find = struct {
+        fn link(root: *ui.Node) ?*ui.Node {
+            if (root.getAttribute("data-markdown-hover-link") != null) return root;
+            var child = root.firstChild();
+            while (child) |next| : (child = next.nextSibling()) if (link(next)) |found| return found;
+            return null;
+        }
+    };
+    const participant = try a.create(unicode_mod.UnicodeHighlighterHoverParticipant);
+    participant.* = .{ .editor = editor, .markdown = MarkdownHoverParticipant.init(a, editor.model, &.{}) };
+    defer {
+        participant.markdown.deinit();
+        a.destroy(participant);
+    }
+    var probe: Probe = .{};
+    participant.markdown.opener = .{ .context = &probe, .open_url = Probe.openUrl };
+    const iface = participant.interface();
+    const parts = iface.compute_sync.?(iface.context, &anchor, decorations, .mouse);
+    try std.testing.expectEqual(@as(usize, 1), parts.len);
+    var result = try ContentHoverResult.init(a, parts, true, .{ .anchor = anchor });
+    defer result.deinit();
+    const rendered = try RenderedContentHover.init(a, &result, &.{iface}, null, .{});
+    defer rendered.deinit();
+    try std.testing.expectEqual(@as(usize, 0), rendered.status_bar.actions.items.len);
+    const content = rendered.getWidgetContent();
+    try std.testing.expect(std.mem.indexOf(u8, content, "The character") != null);
+    try std.testing.expect(std.mem.indexOf(u8, content, "Adjust settings") != null);
+    try std.testing.expect(std.mem.indexOf(u8, content, "[Adjust") == null);
+
+    var doc = try ui.Document.init(a, .{ .cols = 120, .rows = 10 });
+    defer doc.deinit();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    _ = try rendered.build(&doc, root, rendered.measureWidth(120), 0, null);
+    const link = Find.link(root) orelse return error.MissingHoverLink;
+    try std.testing.expect(link.isFocusableFlag());
+    const label = try link.textContentAlloc(a);
+    defer a.free(label);
+    try std.testing.expectEqualStrings("Adjust settings", label);
+    var click: ui.MouseEvent = .{ .kind = .click, .button = .left, .x = 0, .y = 0 };
+    doc.dispatchMouse(link, &click);
+    try std.testing.expectEqual(@as(usize, 1), probe.calls);
+    try std.testing.expect(probe.allow_commands);
+    const prefix = "command:editor.action.unicodeHighlight.showExcludeOptions?";
+    try std.testing.expect(std.mem.startsWith(u8, probe.url, prefix));
+
+    var scratch_arena = std.heap.ArenaAllocator.init(a);
+    defer scratch_arena.deinit();
+    const scratch = scratch_arena.allocator();
+    const parsed_uri = try std.Uri.parse(probe.url);
+    const query = parsed_uri.query orelse return error.MissingCommandQuery;
+    const decoded = try query.toRawMaybeAlloc(scratch);
+    const args = try std.json.parseFromSliceLeaky(std.json.Value, scratch, decoded, .{});
+    try std.testing.expect(args == .array and args.array.items.len == 1);
+    const object = args.array.items[0].object;
+    try std.testing.expectEqual(@as(i64, 0xff1a), object.get("codePoint").?.integer);
+    const reason = object.get("reason").?.object;
+    try std.testing.expectEqual(@as(i64, 0), reason.get("kind").?.integer);
+    try std.testing.expectEqualStrings(":", reason.get("confusableWith").?.string);
+    try std.testing.expect(reason.get("notAmbiguousInLocales").?.array.items.len > 0);
+    try std.testing.expect(!object.get("inComment").?.bool);
+    try std.testing.expect(!object.get("inString").?.bool);
+}
+
 const Editor = @import("../../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const Io = std.Io;
 const time_compat = @import("../../../../../base/common/timeCompat.zig");
@@ -865,6 +1031,46 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try std.testing.expect(copy.default_prevented);
             try std.testing.expectEqualStrings("world", wb.clipboard_service.text.?);
             try std.testing.expect(editor.getSelection().isEmpty());
+        }
+
+        test "Workbench: Unicode exclude options open from JSON command arguments" {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(a, io, &tmp, "unicode-command.txt", "a：b");
+            defer a.free(path);
+            const settings = try seedFile(a, io, &tmp, "unicode-command-settings.json", "{}");
+            defer a.free(settings);
+            const window = try TestWindow.init(a, io, &.{path}, 100, 20);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.setUserSettingsPaths(&.{settings});
+            const HoverController = @import("../../browser/contentHoverController.zig").ContentHoverController;
+            const hover = wb.activeTab().?.editor.getContribution(HoverController).?;
+            try std.testing.expect(hover.mounted != null);
+            try std.testing.expect(hover.mounted.?.unicode_hover_participant.markdown.opener != null);
+            const parsed = try std.json.parseFromSlice([]const std.json.Value, a, "[{\"codePoint\":65306,\"reason\":{\"kind\":0,\"confusableWith\":\":\",\"notAmbiguousInLocales\":[\"en-\"]},\"inComment\":false,\"inString\":false}]", .{});
+            defer parsed.deinit();
+            const argument = @import("../../../../../platform/commands/common/commands.zig").CommandArgument;
+            try std.testing.expect(try wb.commands.platform.executeWithArgument("editor.action.unicodeHighlight.showExcludeOptions", argument.from([]const std.json.Value, &parsed.value)));
+            try std.testing.expect(wb.quick_access.isPickOpen());
+            const picker = wb.quick_access.inputService().pickerRef();
+            try std.testing.expectEqualStrings("Configure Unicode Highlight Options", picker.placeholder);
+            try std.testing.expectEqual(@as(usize, 3), picker.items.items.len);
+            try std.testing.expectEqualStrings("locale:en-", picker.items.items[0].id());
+            try std.testing.expect(std.mem.indexOf(u8, picker.items.items[0].item.label, "en-") != null);
+            try std.testing.expectEqualStrings("character", picker.items.items[1].id());
+            try std.testing.expectEqualStrings("Exclude U+ff1a \"：\" from being highlighted", picker.items.items[1].item.label);
+            try std.testing.expectEqualStrings("Disable highlighting of ambiguous characters", picker.items.items[2].item.label);
+            picker.setActiveIndex(1);
+            var enter = ui.KeyEvent{ .key = .enter };
+            wb.ui_window.document().dispatchEvent(&enter);
+            try std.testing.expect(!wb.quick_access.isPickOpen());
+            const allowed = wb.configuration_api.getValue("editor.unicodeHighlight.allowedCharacters") orelse return error.MissingAllowedCharacters;
+            try std.testing.expect(allowed.* == .object);
+            const allowed_char = allowed.*.object.get("：") orelse return error.MissingAllowedCharacter;
+            try std.testing.expect(allowed_char == .bool and allowed_char.bool);
         }
     };
 }

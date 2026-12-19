@@ -138,9 +138,10 @@ The phase column uses the names in the pinned TypeScript.
 
 * The terminal renders the color picker in its own content widget. The
   hover controller coordinates its visibility with other hover content.
-  It uses a cell grid in place of the canvas. Unicode hover actions appear
-  on the hover status bar. The section header detector supplies minimap
-  metadata, but the terminal has no raster minimap to paint it.
+  It uses a cell grid in place of the canvas. Trusted Unicode hover command
+  links open through the shared Markdown renderer and opener. The section
+  header detector supplies minimap metadata, but the terminal has no raster
+  minimap to paint it.
 * The window queue supplies the timing for color detection and linked
   editing. Both use the shared language feature debounce service, keyed by
   model and matching providers. The native execute-provider commands take a resolved

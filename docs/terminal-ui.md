@@ -1701,8 +1701,8 @@ uses a 32 by 8 saturation and value grid with two vertical strips for alpha
 and hue. Its content widget uses the editor's above and below positioning
 preferences. The hover controller hosts this interactive widget separately
 from Markdown. A Unicode outline maps to an underline and background.
-The **Adjust settings** action lives in the hover status bar because the
-terminal Markdown renderer restricts command links.
+Trusted hover Markdown renders command links as focusable links through the
+shared opener; the Unicode hover uses one for **Adjust settings**.
 
 The middle-scroll origin and drag target occupy one cell. A window deadline
 replaces animation frames. The terminal can only recognize modifiers present
