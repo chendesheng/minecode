@@ -4360,7 +4360,7 @@ test "workbench startup creates the live editor part and applies extraClasses be
     try std.testing.expect(main.hasClass(workbench_css.workbench.Class.monaco_workbench));
     try std.testing.expect(main.hasClass(extra));
     var child = main.firstChild();
-    inline for (.{ .titlebar, .activitybar, .sidebar, .editor, .panel, .statusbar }) |id| {
+    inline for (.{ .activitybar, .sidebar, .editor, .panel, .statusbar }) |id| {
         const container = (try wb.layout.getPart(id)).getContainer().?;
         try std.testing.expectEqual(child, container);
         try std.testing.expect(container.hasClass(@field(workbench_css.part.Class, @tagName(id))));

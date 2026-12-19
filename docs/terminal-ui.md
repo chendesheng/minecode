@@ -104,9 +104,10 @@ another physical press. The flag conveys no permissions.
 Status labels have stable element IDs so a focus repaint between the two
 events preserves the click. A release over another action cancels activation.
 The activity bar also resolves view drop targets from the mounted buttons.
-Manage opens on mouse-down, and the status bar uses a right press for the
-context menu. The terminal provides key-down only. Several other parts still
-route key and mouse events through the host.
+The activity-bar Manage gear opens on mouse-down, the status-bar Manage entry
+opens on click like other status labels, and the status bar uses a right press
+for the context menu. The terminal provides key-down only. Several other parts
+still route key and mouse events through the host.
 
 On Windows, `ui/src/terminal/tty.zig` enables virtual-terminal processing and saves
 and selects UTF-8 console code pages. For actual console handles it writes
@@ -1159,8 +1160,9 @@ a point. `Options.anchor` plus `anchor_alignment`/`anchor_position`/
 `anchor_axis` apply the browser context view's `layout2d` placement: the popup
 prefers the requested side of the rect, flips when that side does not fit, and
 avoids the anchor's rows/columns when it overlaps them. The Manage menu uses
-this path: the title-bar gear anchors a below/vertical menu and the activity
-rail gear anchors a beside/right-aligned menu, so neither covers its icon.
+this path: the status-bar gear anchors an above/right-aligned menu and the
+activity rail gear anchors a beside/right-aligned menu, so neither covers its
+icon.
 
 Keyboard behavior follows the native menu conventions: Up/Down wrap over
 enabled non-separator rows, Home/End and PageUp/PageDown move within the
@@ -2364,9 +2366,10 @@ The terminal view currently has no minimap surface that can display it.
   Settings entry is the activity-bar gear action whose Settings item opens the
   Settings editor in a centered modal by default. In the default layout Manage sits one cell
   above the foot of the rail, leaving a one-cell gap below it. With the
-  activity bar at the top or bottom it sits at
-  the right of a one-row title toolbar, including with the sidebar closed.
-  Native window decoration and title text remain with the terminal host.
+  activity bar at the top or bottom it sits in the status bar beside the
+  notification bell, including with the sidebar closed. The terminal has no
+  title-bar row. Native window decoration and title text remain with the
+  terminal host.
   Problems is not an activity-bar container: it lives in the panel
   (`ViewContainerLocation.Panel`) like upstream. The model owns activity
   order, visibility, the active container and compact width. Containers are

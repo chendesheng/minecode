@@ -126,6 +126,7 @@ const NodeEntry = struct {
     container_node: *ui.Node,
     text_node: *ui.Node,
     label_node: *ui.Node,
+    content_node: *ui.Node,
 };
 
 const Part = @import("../../part.zig").Part;
@@ -621,6 +622,13 @@ pub const StatusbarPart = struct {
         return null;
     }
 
+    pub fn entryRect(self: *const StatusbarPart, id: []const u8) ?ui.Rect {
+        const entry = self.model.findEntry(id) orelse return null;
+        if (self.model.isHidden(id)) return null;
+        const node = self.nodeFor(entry.handle) orelse return null;
+        return node.content_node.boundingRect();
+    }
+
     pub fn hitAt(self: *StatusbarPart, x: usize, y: usize) !?Hit {
         const root = self.element orelse return null;
         const window = root.ownerDocument().defaultView() orelse return null;
@@ -821,6 +829,7 @@ pub const StatusbarPart = struct {
         }
         try self.nodes.append(.{
             .label_node = nodes.label,
+            .content_node = nodes.content,
             .handle = entry.handle,
             .container_node = nodes.container,
             .text_node = nodes.text,

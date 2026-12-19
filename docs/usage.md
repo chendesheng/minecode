@@ -836,9 +836,10 @@ drag the sides or bottom to resize it.
 
 The gear
 sits just above the foot of the default activity bar (one blank cell below it)
-or at the top right when `workbench.activityBar.location` is `top` or
-`bottom`. Type to search, or click **Filter Settings** at the right end of
-the search box. Click a checked filter again to remove it. **Stable**,
+or in the status bar beside the notification bell when
+`workbench.activityBar.location` is `top` or `bottom`. Type to search, or
+click **Filter Settings** at the right end of the search box. Click a checked
+filter again to remove it. **Stable**,
 **Preview** and **Experimental** replace one another. Type `@` for suggestions
 such as `@modified`, `@feature:terminal`, `@lang:`, `@ext:` and `@id:`.
 The clear icon beside the filter button erases the whole query and focuses

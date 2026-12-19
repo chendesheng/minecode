@@ -204,7 +204,7 @@ detaching inactive content and reattaching the same element on return.
 The activity bar registers DOM buttons for view containers and overflow.
 The sidebar reuses those listeners in the horizontal composite bar. The
 registered pane composite service opens the selected view. Sidebar title
-buttons own their command and hover state. The title bar
+buttons own their command and hover state. The status bar
 and activity bar share `GlobalActivityActionViewItem` for Manage, with the
 menu anchored to the invoking element. The menu offers the two locally
 registered settings actions. Status bar labels handle click, Enter and Space.
@@ -2182,11 +2182,11 @@ remains separate from the service's optional delegate.
   The boolean renderer uses a terminal DOM checkbox input with the upstream
   Toggle keyboard behavior. Settings and Quick Pick resolve the same Nerd Font
   icons through the theme, with Unicode ballot boxes in plain mode.
-  With a horizontal activity bar, the registered main-window TitlebarPart owns
-  the Manage action. Both gear locations open the same workbench menu, anchored
-  to the gear rect: below the title-bar icon and beside the rail gear, so the
-  popup does not cover it. The gear (and the rail activities) highlight on
-  hover like the upstream action bar.
+  With a horizontal activity bar, the Manage gear sits in the status bar
+  instead of reserving a title-bar row. Both gear locations open the same
+  workbench menu, anchored to the gear rect: above the status-bar icon and
+  beside the rail gear, so the popup does not cover it. The gear (and the rail
+  activities) highlight on hover like the upstream action bar.
   The category tree retains the counts for every group matching the query and
   target. Selecting a category filters the results and keeps its siblings
   available. The initial selection is Commonly Used. Section headings use the theme’s header foreground and one blank row underneath
@@ -2476,7 +2476,8 @@ remains separate from the service's optional delegate.
   `workbench.action.openSettings` menu registration. The painted activity-bar
   gear, one cell above the rail's bottom edge, hosts the global
   `workbench.actions.manage` menu with the ported Settings and Keyboard
-  Shortcuts actions.
+  Shortcuts actions. With the activity bar at the top or bottom, the same menu
+  is hosted by a status-bar gear next to the notification bell.
   The model owns order, visibility, the active container and compact width.
   Containers are registered in the ported view-container registry
   (`src/vs/workbench/common/views.zig`). Extension-*contributed* containers and

@@ -1103,7 +1103,7 @@ Search Editor uses the mounted query form and checks tab focus. Terminal
 editor and panel listeners deliver mouse input to the live instance.
 The watermark uses DOM key and pointer events. Window mouse boundaries
 reach content and glyph hovers through the editor view and ViewController.
-The title bar, status bar, activity bar, sidebar, panel and split dividers
+The status bar, activity bar, sidebar, panel and split dividers
 receive pointer samples on their mounted elements. Press focus, leave and
 drag feedback belong to the controls. EditorPart listens on each mounted
 editor container. EditorGroupView supplies local coordinates, including

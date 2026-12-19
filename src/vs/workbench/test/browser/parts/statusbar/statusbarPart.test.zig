@@ -387,8 +387,11 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
     const renderFrame = Desktop.renderFrame;
     const cursorCell = Desktop.cursorCell;
     const clickStatusEntry = TestWindow.clickStatusEntry;
+    const chooseContextMenuItem = TestWindow.chooseContextMenuItem;
     const dispatchWindowKey = TestWindow.dispatchWindowKey;
     const dispatchWindowShortcut = native.dispatchWindowShortcut;
+    const setWideSidebar = native.setWideSidebar;
+    const pumpSidebarForTests = native.pumpSidebarForTests;
     return struct {
         test "Workbench: status bar context menu hides an entry" {
             const allocator = std.testing.allocator;
@@ -741,6 +744,154 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
                 "Tab Size: 4",
                 workbench.statusbar.main_part.model.findEntry("status.editor.indentation").?.item.text(),
             );
+        }
+
+        test "Workbench: Settings Manage gear moves to the status bar with the horizontal activity bar" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            try tmp.dir.createDirPath(io, ".vscode");
+            const path = try seedFile(allocator, io, &tmp, "top_bar.txt", "alpha\n");
+            defer allocator.free(path);
+            const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+            defer allocator.free(root);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 70, 12);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            const profile = try seedFile(allocator, io, &tmp, ".vscode/profile.json", "{\"workbench.activityBar.location\": \"top\"}");
+            defer allocator.free(profile);
+            try workbench.setUserSettingsPaths(&.{profile});
+            try setWideSidebar(workbench);
+            try workbench.initSidebar(root);
+            pumpSidebarForTests(workbench);
+
+            // The rail is gone and the side bar starts at the first row.
+            try std.testing.expectEqual(@as(usize, 0), ui.cell.snap(workbench.activity_bar_part.base.bounds.?.w));
+            try std.testing.expect(workbench.sidebar_part.shouldShowCompositeBar());
+            try std.testing.expectEqual(@as(usize, 29), workbench.part.base.bounds.?.x.snap());
+            try std.testing.expectEqual(@as(usize, 0), workbench.part.base.bounds.?.y.snap());
+
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(workbench, &out.writer);
+            const grid = workbench.ui_window.grid();
+            try std.testing.expectEqual(@as(u32, 'E'), grid.cluster[grid.index(1, 0)]);
+            try std.testing.expectEqual(@as(u32, 'F'), grid.cluster[grid.index(4, 0)]);
+            const title_row = try grid.rowText(allocator, 1);
+            defer allocator.free(title_row);
+            try std.testing.expect(std.mem.indexOf(u8, title_row, "EXPLORER") != null);
+            var found_file = false;
+            for (2..5) |row| {
+                const content_row = try workbench.ui_window.grid().rowText(allocator, row);
+                defer allocator.free(content_row);
+                if (std.mem.indexOf(u8, content_row, "top_bar.txt") != null) found_file = true;
+            }
+            try std.testing.expect(found_file);
+
+            // Clicking a composite bar item switches the view container.
+            var search_click = ui.MouseEvent{ .kind = .down, .button = .left, .x = 4, .y = 0 };
+            try TestWindow.dispatchWindowPointer(workbench, search_click);
+            search_click.kind = .up;
+            try TestWindow.dispatchWindowPointer(workbench, search_click);
+            try std.testing.expectEqual(@as(usize, 1), workbench.activeActivity());
+
+            for ([_][]const u8{ "top", "bottom" }) |position| {
+                if (std.mem.eql(u8, position, "bottom")) {
+                    try workbench.configuration_api.updateResourceValue("workbench.activityBar.location", .{ .string = position }, .{}, .USER);
+                }
+                try std.testing.expectEqualStrings(position, @tagName(workbench.sidebar_part.activity_bar_position));
+                try workbench.setSidebarVisible(false);
+                try renderFrame(workbench, &out.writer);
+
+                try std.testing.expectEqual(@as(usize, 0), workbench.part.base.bounds.?.y.snap());
+                const gear_rect = workbench.statusbar.main_part.entryRect("status.manage").?;
+                try std.testing.expectEqual(ui.cell.snap(workbench.geometry().statusBarRect().y), gear_rect.y.snap());
+                const gear_row = try workbench.ui_window.grid().rowText(allocator, gear_rect.y.snap());
+                defer allocator.free(gear_row);
+                try std.testing.expect(std.mem.indexOf(u8, gear_row, "⚙") != null);
+                try std.testing.expect(try clickStatusEntry(workbench, "status.manage"));
+                try chooseContextMenuItem(workbench, "Settings");
+                try std.testing.expectEqualStrings("Settings", workbench.activeTab().?.input.getName());
+
+                // The Settings modal covers the workbench. Dismiss it before testing
+                // the other activity bar location, just as the app's input loop does.
+                try renderFrame(workbench, &out.writer);
+                const backdrop = workbench.part.modal.backdrop.?;
+                try std.testing.expect(backdrop.hasClass(@import("../../../../browser/parts/editor/media/modalEditorPart_css.zig").Class.monaco_modal_editor_block));
+                try std.testing.expectEqual(backdrop, (try workbench.ui_window.elementFromPoint(68, 0)).?);
+                const dismiss = ui.MouseEvent{ .kind = .down, .button = .left, .x = 68, .y = 0 };
+                try TestWindow.dispatchWindowPointer(workbench, dismiss);
+                try std.testing.expect(workbench.part.modal.view == null);
+            }
+
+            // Other activity-bar locations keep Manage in the rail/sidebar only.
+            try workbench.configuration_api.updateResourceValue("workbench.activityBar.location", .{ .string = "hidden" }, .{}, .USER);
+            try renderFrame(workbench, &out.writer);
+            try std.testing.expect(workbench.statusbar.main_part.entryRect("status.manage") == null);
+            const status_row = try workbench.ui_window.grid().rowText(allocator, ui.cell.snap(workbench.geometry().statusBarRect().y));
+            defer allocator.free(status_row);
+            try std.testing.expect(std.mem.indexOf(u8, status_row, "⚙") == null);
+        }
+
+        test "Workbench: status bar Manage gear hovers and opens its menu above the icon" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            try tmp.dir.createDirPath(io, ".vscode");
+            const path = try seedFile(allocator, io, &tmp, "status_gear.txt", "alpha\n");
+            defer allocator.free(path);
+            const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+            defer allocator.free(root);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 70, 12);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            const profile = try seedFile(allocator, io, &tmp, ".vscode/profile.json", "{\"workbench.activityBar.location\": \"top\"}");
+            defer allocator.free(profile);
+            try workbench.setUserSettingsPaths(&.{profile});
+            try workbench.initSidebar(root);
+            pumpSidebarForTests(workbench);
+
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(workbench, &out.writer);
+
+            const gear_rect = workbench.statusbar.main_part.entryRect("status.manage").?;
+            const gear_x = gear_rect.x.snap();
+            const gear_y = gear_rect.y.snap();
+            const idle_background = workbench.ui_window.grid().bg[workbench.ui_window.grid().index(gear_x, gear_y)];
+
+            // Hovering the gear paints the status bar item hover background.
+            var move = ui.MouseEvent{ .kind = .move, .x = gear_x, .y = gear_y };
+            _ = try workbench.ui_window.dispatchMouseAt(&move);
+            try renderFrame(workbench, &out.writer);
+            const hovered_background = workbench.ui_window.grid().bg[workbench.ui_window.grid().index(gear_x, gear_y)];
+            try std.testing.expect(hovered_background != idle_background);
+
+            // Leaving the gear clears the background again.
+            move.x = 1;
+            _ = try workbench.ui_window.dispatchMouseAt(&move);
+            try renderFrame(workbench, &out.writer);
+            try std.testing.expectEqual(idle_background, workbench.ui_window.grid().bg[workbench.ui_window.grid().index(gear_x, gear_y)]);
+
+            // The menu opens above the gear instead of covering the status bar.
+            var manage = ui.MouseEvent{ .kind = .down, .button = .left, .x = gear_x, .y = gear_y };
+            _ = try workbench.ui_window.dispatchMouseAt(&manage);
+            try renderFrame(workbench, &out.writer);
+            manage.kind = .up;
+            _ = try workbench.ui_window.dispatchMouseAt(&manage);
+            const popup = workbench.context_menu_service.current.?.popup.?;
+            try renderFrame(workbench, &out.writer);
+            const menu = workbench.ui_window.grid();
+            try std.testing.expectEqual(@as(u32, '⚙'), menu.cluster[menu.index(gear_x, gear_y)]);
+            const menu_rect = popup.levels.items[0].rect;
+            try std.testing.expectEqual(gear_rect.right().snap(), menu_rect.x + menu_rect.width);
+            try std.testing.expect(menu_rect.y + menu_rect.height <= gear_y);
         }
     };
 }

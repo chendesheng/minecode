@@ -1,4 +1,4 @@
-# The right sidebar and the title bar share the Manage button's column.
+# The right sidebar and the status bar host the Manage button.
 file sample.txt "first line\n"
 settings {"workbench.activityBar.location":"top","workbench.sideBar.location":"right"}
 launch --cols 120 --rows 30

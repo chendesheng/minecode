@@ -53,7 +53,6 @@ const tui_editor_mod = @import("../../editor/browser/widget/codeEditor/codeEdito
 const Editor = tui_editor_mod.Editor;
 
 const activity_bar_mod = @import("../browser/parts/activitybar/activitybarPart.zig");
-const TitlebarPart = @import("../browser/parts/titlebar/titlebarPart.zig").TitlebarPart;
 const ActivityBarPart = @import("../browser/parts/activitybar/activitybarPart.zig").ActivityBarPart;
 const sidebar_part_mod = @import("../browser/parts/sidebar/sidebarPart.zig");
 const SidebarPart = sidebar_part_mod.SidebarPart;
@@ -258,8 +257,8 @@ pub const TerminalWorkbench = struct {
     window_events: @import("../../base/common/windowDispatch.zig").Queue,
     search_window: search_view_mod.SearchWindow,
     layout: *Layout,
-    titlebar_part: TitlebarPart,
     manage_action: @import("../browser/parts/globalCompositeBar.zig").GlobalActivityActionViewItem,
+    global_activity_status: @import("../browser/parts/globalCompositeBar.zig").GlobalActivityStatus,
     activity_bar_part: ActivityBarPart,
     sidebar_part: SidebarPart,
     panel_part: PanelPart,
@@ -399,6 +398,7 @@ pub const TerminalWorkbench = struct {
     pub fn initInPlace(self: *TerminalWorkbench, allocator: Allocator, io: Io, view_factory: @import("../browser/parts/editor/editorPane.zig").EditorViewFactory, surface: *ui.Window, services: *ServiceCollection, storage: *storage_mod.StorageService, options: IWorkbenchOptions, state: ?PreviousState) !void {
         const configuration = self.configuration orelse return error.ConfigurationNotInitialized;
         self.themes_actions = .{};
+        self.global_activity_status = .{};
         self.environment_api = .{ .cwd = try @import("../services/textfile/common/textFileService.zig").absolutePath(allocator, io, ".") };
         errdefer allocator.free(self.environment_api.cwd);
         self.editor_panes = editor_pane_registry.Registry.init(allocator);
@@ -595,6 +595,11 @@ pub const TerminalWorkbench = struct {
         errdefer self.context_menu_service.deinit();
         self.context_menu_api = self.context_menu_service.interface();
         self.manage_action = .{ .allocator = allocator, .commands = &self.commands, .menus = self.context_menu_api };
+        self.global_activity_status = .{
+            .statusbar = &self.statusbar,
+            .action = &self.manage_action,
+            .commands = &self.commands,
+        };
         self.action_widget_service = .{ .allocator = allocator, .context_menu = self.context_menu_service.interface() };
         self.action_widget_api = self.action_widget_service.interface();
         errdefer self.action_widget_service.deinit();
@@ -833,6 +838,7 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../../editor/contrib/wordHighlighter/browser/wordHighlighter.zig").session_service_id, &self.word_highlight_session);
         _ = try self.services.set(@import("../../platform/markers/common/markerService.zig").marker_service_id, &self.marker_service);
         try self.initQuickAccess();
+        try self.global_activity_status.attach();
         self.focus_hints = .{
             .allocator = allocator,
             .window = self.ui_window,
@@ -1036,6 +1042,7 @@ pub const TerminalWorkbench = struct {
         menu_colors: ?Subscription = null,
         menu_icons: ?Subscription = null,
         testing_icons: ?Subscription = null,
+        manage_icons: ?Subscription = null,
         status_icons: ?Subscription = null,
         editor_icons: ?Subscription = null,
         picker_icons: ?Subscription = null,
@@ -1064,13 +1071,14 @@ pub const TerminalWorkbench = struct {
         listeners.menu_colors = try theme_colors_mod.bindColorTheme(changes, palette, &self.context_menu_service);
         listeners.menu_icons = try self.theme_controller.iconSource().bindIcons(&self.context_menu_service);
         listeners.testing_icons = try self.theme_controller.iconSource().bindIcons(self.testing_contribution.view);
+        listeners.manage_icons = try self.theme_controller.iconSource().bindIcons(&self.global_activity_status);
         listeners.search_colors = try theme_colors_mod.bind(changes, palette, &self.search_window);
         listeners.breadcrumbs_colors = try theme_colors_mod.bind(changes, palette, &self.breadcrumbs);
         listeners.dialog_colors = try theme_colors_mod.bind(changes, palette, self.dialog_handler);
         listeners.accessible_colors = try theme_colors_mod.bind(changes, palette, &self.accessible_view);
         listeners.picker_colors = try theme_colors_mod.bind(changes, palette, self.quick_access);
         listeners.layout_colors = try theme_colors_mod.bind(changes, palette, self.layout);
-        inline for (.{ self.part, &self.titlebar_part, &self.activity_bar_part, self.statusbar.main_part }) |part| {
+        inline for (.{ self.part, &self.activity_bar_part, self.statusbar.main_part }) |part| {
             try part.base.bindColors(changes, palette, part);
         }
         const themes = try self.theme_controller.ensureThemeService();
@@ -1353,10 +1361,6 @@ pub const TerminalWorkbench = struct {
             .focus_part = focusLayoutPart,
         };
         errdefer self.core.dispose();
-        self.titlebar_part = TitlebarPart.init(self.allocator);
-        self.titlebar_part.manage = &self.manage_action;
-        self.titlebar_part.attachWindow(self.ui_window);
-        errdefer self.titlebar_part.deinit();
         self.activity_service = ActivityService.init(self.allocator);
         errdefer self.activity_service.deinit();
         self.activity_bar_part = ActivityBarPart.init(self.allocator);
@@ -1384,7 +1388,6 @@ pub const TerminalWorkbench = struct {
         });
         self.sidebar_part.base.resize_primary = SidebarPart.resizeWidth;
         const layout_service = self.layout.interface();
-        try self.titlebar_part.base.register(layout_service);
         try self.sidebar_part.base.register(layout_service);
         try self.panel_part.base.register(layout_service);
         try self.activity_bar_part.base.register(layout_service);
@@ -1470,6 +1473,7 @@ pub const TerminalWorkbench = struct {
         }
         self.language_status.deinit();
         self.progress_service.deinit();
+        self.global_activity_status.deinit();
         self.statusbar.deinit();
         self.notification_service.deinit();
         self.secrets_service.deinit();
@@ -1485,7 +1489,6 @@ pub const TerminalWorkbench = struct {
         self.view_containers_registry.deinit();
         self.activity_bar_part.deinit();
         self.activity_service.deinit();
-        self.titlebar_part.deinit();
         self.core.dispose();
     }
 
@@ -1723,7 +1726,6 @@ pub const TerminalWorkbench = struct {
         self.sidebar_part.base.ui_window = null;
         self.panel_part.base.ui_window = null;
         self.activity_bar_part.base.ui_window = null;
-        self.titlebar_part.base.ui_window = null;
         self.statusbar.main_part.ui_window = null;
         self.part.base.ui_window = null;
         if (self.focus_hints) |*controller| controller.deinit();
