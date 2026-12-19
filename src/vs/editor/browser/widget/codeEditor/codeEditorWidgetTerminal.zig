@@ -527,9 +527,9 @@ pub const Editor = struct {
     /// Find controller hooks, installed by the per-tab controllers.
     find_context: ?*anyopaque = null,
     find_start_fn: ?*const fn (context: *anyopaque, replace: bool) anyerror!void = null,
-    /// Sink for the vim/helix incremental-search highlights, installed by the
-    /// view owner. The editor forwards portable ranges; only the sink knows
-    /// class names and colors.
+    /// Sink for the Vim incremental-search highlights, installed by the view
+    /// owner. The editor forwards portable ranges; only the sink knows class
+    /// names and colors.
     search_highlight_sink: ?editorBrowser.DecorationSink = null,
     language_features: ?*LanguageFeaturesService = null,
     code_action_registry_listener: ?usize = null,
@@ -1394,8 +1394,7 @@ pub const Editor = struct {
 
     /// Replaces the incremental-search highlights. `matches` reuse the
     /// find-match decoration kind and `current` the current-find-match kind,
-    /// so both modal engines paint with the same colors as Ctrl+F. An empty
-    /// slice clears the highlights.
+    /// matching Ctrl+F colors. An empty slice clears the highlights.
     pub fn setSearchHighlights(self: *Editor, matches: []const Range, current: ?Range) void {
         const sink = self.search_highlight_sink orelse return;
         const set = sink.set orelse return;

@@ -34,11 +34,6 @@ const IWindowService = modal_host.IWindowService;
 const ICommandService = modal_host.ICommandService;
 const KeyInputEvent = modal_host.KeyInputEvent;
 
-/// Matches highlighted while a search is active or previewed. Mirrors the find
-/// contribution's result cap so a pathological pattern cannot build an
-/// unbounded decoration list.
-const SEARCH_HIGHLIGHT_LIMIT: usize = 999;
-
 /// Helix's default `scrolloff`. The reference keeps the cursor at least this
 /// many view lines away from the viewport edges, clipped for short viewports.
 const HELIX_SCROLLOFF: usize = 5;
@@ -250,7 +245,6 @@ pub const HelixEngine = struct {
     last_search: std.ArrayList(u8),
     search_is_regex: bool = true,
     case_mode: CaseMode = .smart,
-    last_search_match: ?Range = null,
     /// Remembered target column for repeated vertical moves. Mirrors Helix's
     /// per-range `old_visual_position`: crossing a shorter line clamps the
     /// caret but keeps the column for the next vertical move.
@@ -3703,18 +3697,14 @@ pub const HelixEngine = struct {
         self.last_search.clearRetainingCapacity();
         try self.last_search.appendSlice(self.allocator, pattern.items);
         self.search_is_regex = true;
-        self.last_search_match = null;
-        try self.refreshCommittedHighlight();
     }
 
     fn searchAgain(self: *HelixEngine, count: usize, forward: bool) !void {
         const pattern = self.last_search.items;
         if (pattern.len == 0) return;
         for (0..@max(count, 1)) |_| {
-            const range = try self.searchFrom(self.selections.items, pattern, forward, self.extendMode()) orelse break;
-            self.last_search_match = range;
+            _ = try self.searchFrom(self.selections.items, pattern, forward, self.extendMode()) orelse break;
         }
-        try self.refreshCommittedHighlight();
     }
 
     /// Helix search_impl starts at the primary range's exclusive end or
@@ -3844,7 +3834,6 @@ pub const HelixEngine = struct {
         const origin = self.prompt_origin.?;
         try self.setSelections(origin.selections);
         _ = self.editor.setTopViewLine(origin.top);
-        if (self.mode == .search_forward or self.mode == .search_backward) try self.refreshCommittedHighlight();
     }
 
     fn handlePrompt(self: *HelixEngine, event: *const KeyInputEvent) !bool {
@@ -3877,19 +3866,19 @@ pub const HelixEngine = struct {
 
         const origin = self.prompt_origin.?;
         try self.setSelections(origin.selections);
+        // Helix's search_impl only moves the selection to the match; it does
+        // not push any occurrence-highlight decorations.
         if (search and !validate) {
-            const range = try self.searchFrom(origin.selections, pattern, self.mode == .search_forward, self.prompt_select) orelse {
+            _ = try self.searchFrom(origin.selections, pattern, self.mode == .search_forward, self.prompt_select) orelse {
                 _ = self.editor.setTopViewLine(origin.top);
-                self.editor.setSearchHighlights(&.{}, null);
                 return;
             };
-            return self.refreshSearchHighlights(pattern, range);
+            return;
         }
 
         var params = text_model_search.SearchParams.init(pattern, !search or self.search_is_regex, self.matchCase(pattern), null);
         const data = try params.parseSearchRequest(self.editor.model.getAllocator()) orelse {
             _ = self.editor.setTopViewLine(origin.top);
-            if (search) try self.refreshCommittedHighlight();
             if (validate) self.window.setMessage("invalid regex");
             return;
         };
@@ -3900,53 +3889,12 @@ pub const HelixEngine = struct {
                 if (input.len > 0) {
                     try self.last_search.replaceRange(self.allocator, 0, self.last_search.items.len, input);
                 }
-                self.last_search_match = try self.searchFrom(origin.selections, pattern, self.mode == .search_forward, self.prompt_select);
-                try self.refreshCommittedHighlight();
+                _ = try self.searchFrom(origin.selections, pattern, self.mode == .search_forward, self.prompt_select);
             },
             .select_regex, .split_regex => try self.regexSelection(data, self.mode == .split_regex, validate),
             .keep_selections, .remove_selections => try self.applySelectionFilter(data, self.mode == .remove_selections, validate),
             else => unreachable,
         }
-    }
-
-    /// Repaints the highlights for the committed pattern and current match.
-    fn refreshCommittedHighlight(self: *HelixEngine) !void {
-        try self.refreshSearchHighlights(self.last_search.items, self.last_search_match);
-    }
-
-    /// Highlights every match of `pattern` with the find-match colors and
-    /// `current` with the current-find-match color, exactly like Ctrl+F.
-    fn refreshSearchHighlights(self: *HelixEngine, pattern: []const u8, current: ?Range) !void {
-        if (pattern.len == 0) {
-            self.editor.setSearchHighlights(&.{}, null);
-            return;
-        }
-
-        var matches = try self.editor.model.findMatches(
-            pattern,
-            null,
-            self.search_is_regex,
-            self.matchCase(pattern),
-            null,
-            false,
-            SEARCH_HIGHLIGHT_LIMIT,
-        );
-        defer matches.deinit(self.editor.model.getAllocator());
-
-        var ranges: std.ArrayList(Range) = .empty;
-        defer ranges.deinit(self.allocator);
-        for (matches.items) |match| try ranges.append(self.allocator, match.range);
-        if (current) |range| {
-            var included = false;
-            for (ranges.items) |match| {
-                if (Range.equalsRange(match, range)) {
-                    included = true;
-                    break;
-                }
-            }
-            if (!included) try ranges.append(self.allocator, range);
-        }
-        self.editor.setSearchHighlights(ranges.items, current);
     }
 
     /// Helix `keep_or_remove_matches`: keep or drop each selection whose
@@ -4074,8 +4022,6 @@ pub const HelixEngine = struct {
             _ = try self.commands.execute("workbench.action.splitEditorRight");
         } else if (std.mem.eql(u8, command, "noh")) {
             self.last_search.clearRetainingCapacity();
-            self.last_search_match = null;
-            self.editor.setSearchHighlights(&.{}, null);
         } else if (std.mem.eql(u8, command, "$")) {
             try self.gotoPosition(self.firstNonBlank(self.editor.model.getLineCount()), self.extendMode());
         } else if (std.mem.eql(u8, command, "set ignorecase")) {

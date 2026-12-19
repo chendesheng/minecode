@@ -19,8 +19,8 @@ pub const DecorationOwner = struct {
     pub const hover: usize = 4;
     pub const search: usize = 5;
     pub const marker_selection: usize = 6;
-    /// Vim/Helix incremental-search highlights. Separate from the Search view
-    /// result range above, so the two never clear each other.
+    /// Vim incremental-search highlights. Separate from the Search view result
+    /// range above, so the two never clear each other.
     pub const incremental_search: usize = 7;
     pub const find_match_preview: usize = 8;
 };
@@ -93,9 +93,9 @@ pub const ModelDecorationSink = struct {
     model: *TextModel,
     owner: usize,
 
-    /// Sink for the vim/helix incremental-search highlights. They reuse
-    /// the find decoration kinds, so the view paints them with the same
-    /// colors as Ctrl+F.
+    /// Sink for the Vim incremental-search highlights. They reuse the find
+    /// decoration kinds, so the view paints them with the same colors as
+    /// Ctrl+F.
     pub fn incrementalSearch(model: *TextModel) ModelDecorationSink {
         return .{ .model = model, .owner = DecorationOwner.incremental_search };
     }

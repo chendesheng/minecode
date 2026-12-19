@@ -188,7 +188,8 @@ pub const Harness = struct {
 };
 
 /// Captures the decorations the engine pushes through the editor's search
-/// highlight sink, mirroring what the TUI view would paint.
+/// highlight sink. Helix pushes none; the recorder keeps the search tests
+/// asserting that no find-match decorations appear.
 pub const HighlightRecorder = struct {
     decorations: std.array_list.Managed(editorBrowser.Decoration),
 

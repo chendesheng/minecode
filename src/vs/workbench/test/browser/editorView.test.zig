@@ -699,8 +699,8 @@ test "View: highlight backgrounds composite over a selection" {
     );
     try std.testing.expect(grid.bg[grid.index(gutter, 0)] != grid.bg[grid.index(gutter + 4, 0)]);
 
-    // Helix's search selection is also the current find match. The match
-    // highlight must composite with the selection too, not cover it.
+    // A current find match under a selection must composite with the
+    // selection, not cover it.
     try view.setWordHighlights(&.{});
     try view.setSearchHighlights(&[_]editorBrowser.Decoration{
         .{ .range = Range.init(1, 1, 1, 4), .kind = .current_find_match },

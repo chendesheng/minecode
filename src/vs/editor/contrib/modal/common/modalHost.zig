@@ -76,8 +76,8 @@ pub const ITextEditor = struct {
     model_line_number_fn: *const fn (context: *anyopaque, view_line: usize) usize,
     set_message_fn: *const fn (context: *anyopaque, text: []const u8) void,
     flash_ranges_fn: ?*const fn (*anyopaque, []const Range) void = null,
-    /// Optional. Built-in vim/helix hosts install it to paint incremental
-    /// search matches with the editor's find-match colors.
+    /// Optional. Built-in Vim installs it to paint incremental search matches
+    /// with the editor's find-match colors.
     set_search_highlights_fn: ?*const fn (context: *anyopaque, matches: []const Range, current: ?Range) void = null,
 
     pub fn getSelection(self: ITextEditor) Selection {

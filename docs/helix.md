@@ -96,13 +96,13 @@ projection belong to the editor:
   background, `#3c3836` foreground). Normal and Insert modes keep the editor's
   configured cursor style and theme colors.
 - Search uses the model's regular-expression matcher. `/` and `?` preview
-  matches while the prompt is edited: the selection moves to the match (or,
-  in select mode, is extended with it) and every match is highlighted with the
-  Ctrl+F find-match colors. `Enter` commits and `Esc` restores the prompt-start
-  selections and the previous pattern's highlights. Searches start at the
-  end of the primary selection for forward matches and its start for backward
-  matches. They preserve its direction and keep the other selections.
-  `ITextEditor` is the only editor surface the engine sees.
+  matches while the prompt is edited by moving the selection to the first
+  match (or, in select mode, extending the selection with it); like Helix,
+  no occurrences are highlighted beyond the selection itself. `Enter`
+  commits and `Esc` restores the prompt-start selections. Searches start at
+  the end of the primary selection for forward matches and its start for
+  backward matches. They preserve its direction and keep the other
+  selections. `ITextEditor` is the only editor surface the engine sees.
 
 There is no Helix-owned undo history. The engine owns the canonical selection
 set; the editor stores only its rendered projection, and the engine reconciles
@@ -217,9 +217,10 @@ Changes:
   not centered. Escape, Tab or scrolling closes the hints and restores the
   editor cursor.
 - `"` selects a register; `Q` starts/stops macro recording and `q` replays.
-- `/` searches forward and `?` searches backward with live highlighting.
-  `n` always moves forward and `N` always moves backward. In Select mode
-  each step adds a match, including every step of a counted search.
+- `/` searches forward and `?` searches backward; typing previews the first
+  match with the selection and no occurrence highlights. `n` always moves
+  forward and `N` always moves backward. In Select mode each step adds a
+  match, including every step of a counted search.
 - `*` and `Alt-*` set a literal search pattern from the selections without
   jumping to another match. `*` adds word boundaries where the selected
   text starts or ends at one. `Alt-*` also matches inside words.

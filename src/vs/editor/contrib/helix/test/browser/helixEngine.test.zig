@@ -152,8 +152,7 @@ test "Helix: incremental search previews the match and Escape restores selection
     try h.sendText("bar");
     try std.testing.expectEqual(@as(usize, 5), (try h.firstSelection()).startColumn);
     try std.testing.expectEqual(@as(usize, 8), (try h.firstSelection()).endColumn);
-    try std.testing.expectEqual(@as(usize, 1), h.highlightCount());
-    try std.testing.expectEqual(Range.init(1, 5, 1, 8), h.currentHighlight().?);
+    try std.testing.expectEqual(@as(usize, 0), h.highlightCount());
 
     try h.send(.escape);
     try std.testing.expectEqual(@as(usize, 1), (try h.firstSelection()).startColumn);
@@ -161,63 +160,69 @@ test "Helix: incremental search previews the match and Escape restores selection
     try std.testing.expectEqual(@as(usize, 0), h.highlightCount());
 }
 
-test "Helix: committed search highlights matches and n updates the current one" {
+test "Helix: committed search leaves no occurrence highlights and n moves the selection" {
     const h = try Harness.init(std.testing.allocator, "foo bar foo");
     defer h.deinit();
 
     try h.sendChar('/');
     try h.sendText("foo");
     try h.send(.enter);
-    try std.testing.expectEqual(@as(usize, 2), h.highlightCount());
-    try std.testing.expectEqual(Range.init(1, 1, 1, 4), h.currentHighlight().?);
+    try std.testing.expectEqual(@as(usize, 0), h.highlightCount());
+    try std.testing.expectEqualSlices(Selection, &.{Selection.init(1, 1, 1, 4)}, h.engine.selections.items);
 
     try h.sendChar('n');
     try std.testing.expectEqual(@as(usize, 9), (try h.firstSelection()).startColumn);
-    try std.testing.expectEqual(Range.init(1, 9, 1, 12), h.currentHighlight().?);
+    try std.testing.expectEqual(@as(usize, 0), h.highlightCount());
+    try std.testing.expectEqualSlices(Selection, &.{Selection.init(1, 9, 1, 12)}, h.engine.selections.items);
 
     try h.sendChar('N');
     try std.testing.expectEqual(@as(usize, 1), (try h.firstSelection()).startColumn);
-    try std.testing.expectEqual(Range.init(1, 1, 1, 4), h.currentHighlight().?);
+    try std.testing.expectEqual(@as(usize, 0), h.highlightCount());
+    try std.testing.expectEqualSlices(Selection, &.{Selection.init(1, 1, 1, 4)}, h.engine.selections.items);
 }
 
-test "Helix: cancelling a prompt restores the committed highlights" {
+test "Helix: cancelling a prompt restores the committed selection without highlights" {
     const h = try Harness.init(std.testing.allocator, "foo bar foo");
     defer h.deinit();
 
     try h.sendChar('/');
     try h.sendText("foo");
     try h.send(.enter);
-    try std.testing.expectEqual(@as(usize, 2), h.highlightCount());
+    try std.testing.expectEqual(@as(usize, 0), h.highlightCount());
+    try std.testing.expectEqualSlices(Selection, &.{Selection.init(1, 1, 1, 4)}, h.engine.selections.items);
 
     try h.sendChar('/');
     try h.sendText("bar");
-    try std.testing.expectEqual(@as(usize, 1), h.highlightCount());
-    try std.testing.expectEqual(Range.init(1, 5, 1, 8), h.currentHighlight().?);
+    try std.testing.expectEqual(@as(usize, 0), h.highlightCount());
+    try std.testing.expectEqualSlices(Selection, &.{Selection.init(1, 5, 1, 8)}, h.engine.selections.items);
 
     try h.send(.escape);
-    try std.testing.expectEqual(@as(usize, 2), h.highlightCount());
-    try std.testing.expectEqual(Range.init(1, 1, 1, 4), h.currentHighlight().?);
+    try std.testing.expectEqual(@as(usize, 0), h.highlightCount());
+    try std.testing.expectEqualSlices(Selection, &.{Selection.init(1, 1, 1, 4)}, h.engine.selections.items);
 }
 
-test "Helix: search input edits refresh decorations and invalid submission preserves the last search" {
+test "Helix: search input edits preview the match and invalid submission preserves the last search" {
     const h = try Harness.init(std.testing.allocator, "foo bar foo");
     defer h.deinit();
     try h.sendChar('/');
     try h.sendText("foo");
     try h.send(.enter);
-    const committed = h.currentHighlight().?;
+    try std.testing.expectEqualSlices(Selection, &.{Selection.init(1, 1, 1, 4)}, h.engine.selections.items);
     try h.sendChar('?');
     try h.sendText("br");
     try h.send(.left);
     try h.sendChar('a');
-    try std.testing.expectEqual(Range.init(1, 5, 1, 8), h.currentHighlight().?);
+    try std.testing.expectEqual(@as(usize, 0), h.highlightCount());
+    try std.testing.expectEqualSlices(Selection, &.{Selection.init(1, 5, 1, 8)}, h.engine.selections.items);
     try h.sendChar('[');
     try std.testing.expect(h.window.message == null);
+    try std.testing.expectEqual(@as(usize, 0), h.highlightCount());
+    try std.testing.expectEqualSlices(Selection, &.{Selection.init(1, 1, 1, 4)}, h.engine.selections.items);
     try h.send(.enter);
     try std.testing.expectEqualStrings("invalid regex", h.window.message.?);
     try std.testing.expectEqualStrings("foo", h.engine.last_search.items);
-    try std.testing.expectEqual(committed, h.currentHighlight().?);
-    try std.testing.expectEqual(2, h.highlightCount());
+    try std.testing.expectEqual(@as(usize, 0), h.highlightCount());
+    try std.testing.expectEqualSlices(Selection, &.{Selection.init(1, 1, 1, 4)}, h.engine.selections.items);
 }
 
 test "Helix: search in select mode previews and commits an extended selection" {
@@ -228,10 +233,16 @@ test "Helix: search in select mode previews and commits an extended selection" {
     try h.sendChar('/');
     try h.sendText("bar");
     try std.testing.expectEqual(@as(usize, 2), try h.selectionCount());
+    try std.testing.expectEqual(@as(usize, 0), h.highlightCount());
+    var found_match = false;
+    for (h.engine.selections.items) |selection| {
+        if (selection.startLineNumber == 1 and selection.startColumn == 5 and
+            selection.endLineNumber == 1 and selection.endColumn == 8) found_match = true;
+    }
+    try std.testing.expect(found_match);
     try h.send(.enter);
     try std.testing.expectEqual(@as(usize, 2), try h.selectionCount());
-    try std.testing.expectEqual(@as(usize, 1), h.highlightCount());
-    try std.testing.expectEqual(Range.init(1, 5, 1, 8), h.currentHighlight().?);
+    try std.testing.expectEqual(@as(usize, 0), h.highlightCount());
 }
 
 test "Helix: command line save and switch buffer" {

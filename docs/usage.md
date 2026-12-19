@@ -1452,8 +1452,10 @@ Press `/` or `?` to search forward or backward in the status bar. Press
 at each match. For example, press `%` to select the file, then `s` and
 type `[0-9]+` to preview a selection for each number. Edit the pattern
 with the same controls as `:`. Enter accepts the preview and Escape
-restores the original selections. `K` and `Alt-K` also preview which
-selections a pattern will keep or remove.
+restores the original selections. While the search prompt is open, the
+selection moves to the first match; Helix does not highlight the other
+occurrences. `K` and `Alt-K` also preview which selections a pattern will
+keep or remove.
 
 Helix is the second compiled-in modal editor (`minecode.helix`),
 enabled with `"helix.enabled": true` or with the `Helix: Enable` /
@@ -1463,7 +1465,7 @@ Vim, but follows Helix's selection-first model: `w` selects a word, `d` acts on
 the selection, `x` selects a line, `%` selects the file, `s` selects regex
 matches, and editing commands work on every selection. The normal/insert/select
 modes, multiple selections, registers, macros, `.` repeat, incremental search
-with find-match highlighting, command line,
+that previews the first match, command line,
 goto/match/view/window/space minor modes, LSP navigation (`gd`/`gD`/`gy`/`gr`/
 `gi`), hover, rename, code actions, document/workspace symbols and diagnostics
 (`space s`/`S`/`d`/`D`/`a`/`r`/`k`, `[d`/`]d`), `g.` last modification,
