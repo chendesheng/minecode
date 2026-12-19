@@ -317,10 +317,22 @@ pub const MarkdownHoverParticipant = struct {
         is_before_content: bool,
         ordinal: usize,
     ) !IHoverPart {
+        return self.createMarkdownHoverWithTrust(allocator, range, contents, is_before_content, ordinal, false);
+    }
+
+    pub fn createMarkdownHoverWithTrust(
+        self: *MarkdownHoverParticipant,
+        allocator: Allocator,
+        range: Range,
+        contents: []const []const u8,
+        is_before_content: bool,
+        ordinal: usize,
+        is_trusted: bool,
+    ) !IHoverPart {
         const hover = try allocator.create(MarkdownHover);
         const markdown_strings = try allocator.alloc(IMarkdownString, contents.len);
         for (contents, 0..) |content, index| {
-            markdown_strings[index] = .{ .value = try allocator.dupe(u8, content) };
+            markdown_strings[index] = .{ .value = try allocator.dupe(u8, content), .is_trusted = if (is_trusted) true else null };
         }
         hover.* = .{
             .range = range,
@@ -418,6 +430,7 @@ pub const MarkdownHoverParticipant = struct {
                     .code_fence_fallback_language = self.model.getLanguageId(),
                     .code_background = self.code_background,
                     .hover_link_labels_only = true,
+                    .is_trusted = content.is_trusted orelse false,
                     .theme_color = if (self.theme != null) .{ .context = self, .get = resolveHoverColor } else null,
                 }));
             }
@@ -706,7 +719,9 @@ const LinkRenderer = struct {
     fn append(self: *LinkRenderer, doc: *ui.Document, row: *ui.Node, span: markdown.Span) !void {
         if (span.text.len == 0 and span.role != .break_) return;
         if (self.opener) |opener| if (span.link) |target| {
-            if (markdown.isOpenableHoverLink(target)) {
+            // Hover parsing only attaches link metadata to actionable links,
+            // so a command target here has already passed the trust check.
+            if (markdown.isActionableHoverLink(target, true)) {
                 const same = if (self.previous_target) |last| std.mem.eql(u8, last, target) else false;
                 if (!same or self.node == null) {
                     if (!same) self.index += 1;
@@ -754,6 +769,11 @@ const OpenMarkdownLink = struct {
     }
 
     fn open(self: *const OpenMarkdownLink, node: *ui.Node) void {
+        const command_prefix = "command:";
+        if (self.target.len >= command_prefix.len and std.ascii.eqlIgnoreCase(self.target[0..command_prefix.len], command_prefix)) {
+            self.opener.openUrl(self.target, .{ .allow_commands = true }) catch {};
+            return;
+        }
         var parsed = URI.parse(node.ownerDocument().allocator, self.target, true) catch return;
         defer parsed.deinit();
         const resource: std_uri.Components = .{

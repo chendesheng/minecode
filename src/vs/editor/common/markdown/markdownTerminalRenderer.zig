@@ -15,8 +15,9 @@
 //! Terminal substitutions, documented in `README.md` and
 //! `docs/terminal-ui.md`:
 //!  * editor-hover links render their label and keep destinations as metadata;
-//!    file and web links are actionable. Other consumers can retain a URL
-//!    suffix when they cannot activate the destination;
+//!    file and web links are actionable, and trusted Markdown command links
+//!    open through the shared opener. Other consumers can retain a URL suffix
+//!    when they cannot activate the destination;
 //!  * hover images render their alt text; the document preview keeps the alt
 //!    text as its fallback and publishes displayable images as inline `img`
 //!    elements with pixel dimensions resolved at the terminal boundary;
@@ -728,6 +729,8 @@ const Context = struct {
     code_background: ?ui.Color = null,
     mode: Mode = .hover,
     hover_link_labels_only: bool = false,
+    /// Upstream `IMarkdownString.isTrusted`: allows `command:` links in hover.
+    is_trusted: bool = false,
     /// Upstream `markdown.preview.breaks`: render soft line breaks as rows.
     preview_breaks: bool = false,
     block: BlockInfo = .{},
@@ -782,6 +785,8 @@ pub const ParseOptions = struct {
     mode: Mode = .hover,
     /// Editor hover renders labels without a destination suffix.
     hover_link_labels_only: bool = false,
+    /// Whether the Markdown source is trusted to contain command links.
+    is_trusted: bool = false,
     /// Document mode only: render source soft breaks as hard rows.
     preview_breaks: bool = false,
     /// Recolors the renderer's default prose color so callers can inherit a
@@ -831,6 +836,7 @@ pub fn parseWithOptions(parent: Allocator, io: std.Io, source: []const u8, optio
         .io = io,
         .mode = options.mode,
         .hover_link_labels_only = options.hover_link_labels_only,
+        .is_trusted = options.is_trusted,
         .preview_breaks = options.preview_breaks,
         .state = &state,
         .theme_color = options.theme_color,
@@ -2158,7 +2164,7 @@ fn inlineHtmlStyleFromParsed(ctx: Context, element: *const html.Element, parsed:
         .small => style.dim = true,
         .a => {
             const href = element.attribute("href") orelse return style;
-            if (!ctx.hover_link_labels_only or isOpenableHoverLink(href)) {
+            if (!ctx.hover_link_labels_only or isActionableHoverLink(href, ctx.is_trusted)) {
                 style.color = style.color orelse link_color;
                 style.underline = true;
             }
@@ -2301,7 +2307,11 @@ fn renderHtmlInlineElement(
         .pads = element.tag == .kbd,
         .pre = parsed.pre,
     };
-    if (element.tag == .a) frame.link = element.attribute("href");
+    if (element.tag == .a) {
+        if (element.attribute("href")) |href| {
+            if (!builder.ctx.hover_link_labels_only or isActionableHoverLink(href, builder.ctx.is_trusted)) frame.link = href;
+        }
+    }
 
     const styled = element.tag == .sup or element.tag == .sub or element.tag == .span or frame.style.color != null or frame.style.background != null or
         frame.style.bold != null or frame.style.italic != null or
@@ -3080,12 +3090,13 @@ fn renderInline(
         .inline_code => |code| try builder.appendText(code, withColor(style, code_color)),
         .link => |link| {
             var link_style = style;
-            if (!builder.ctx.hover_link_labels_only or isOpenableHoverLink(link.url)) {
+            const actionable = !builder.ctx.hover_link_labels_only or isActionableHoverLink(link.url, builder.ctx.is_trusted);
+            if (actionable) {
                 link_style.color = link_color;
                 link_style.underline = true;
             }
             const previous = builder.link;
-            builder.link = link.url;
+            if (actionable) builder.link = link.url;
             try renderInlineChildren(allocator, builder, node, link_style, definitions, depth);
             builder.link = previous;
             if (showLinkUrl(builder.ctx)) try appendLinkUrl(allocator, builder, node, link.url);
@@ -3093,12 +3104,13 @@ fn renderInline(
         .link_reference => |reference| {
             if (definitions.get(reference.identifier)) |definition| {
                 var link_style = style;
-                if (!builder.ctx.hover_link_labels_only or isOpenableHoverLink(definition.url)) {
+                const actionable = !builder.ctx.hover_link_labels_only or isActionableHoverLink(definition.url, builder.ctx.is_trusted);
+                if (actionable) {
                     link_style.color = link_color;
                     link_style.underline = true;
                 }
                 const previous = builder.link;
-                builder.link = definition.url;
+                if (actionable) builder.link = definition.url;
                 try renderInlineChildren(allocator, builder, node, link_style, definitions, depth);
                 builder.link = previous;
                 if (showLinkUrl(builder.ctx)) try appendLinkUrl(allocator, builder, node, definition.url);
@@ -3149,12 +3161,32 @@ fn withColor(style: ui.Style, color: ui.Color) ui.Style {
 }
 
 /// The terminal shared opener can activate file and web links. Command links
-/// must not bypass the markdown trust contract.
+/// require trusted Markdown; the workbench download command is always dropped.
 pub fn isOpenableHoverLink(url: []const u8) bool {
     const uri = std.Uri.parse(url) catch return false;
     return std.ascii.eqlIgnoreCase(uri.scheme, "file") or
         std.ascii.eqlIgnoreCase(uri.scheme, "http") or
         std.ascii.eqlIgnoreCase(uri.scheme, "https");
+}
+
+fn isBlockedCommandLink(url: []const u8) bool {
+    const prefix = "command:";
+    if (url.len < prefix.len or !std.ascii.eqlIgnoreCase(url[0..prefix.len], prefix)) return false;
+    var rest = url[prefix.len..];
+    if (std.mem.startsWith(u8, rest, "///")) rest = rest[3..];
+    const blocked = "_workbench.downloadResource";
+    return rest.len >= blocked.len and std.ascii.eqlIgnoreCase(rest[0..blocked.len], blocked);
+}
+
+fn isCommandLink(url: []const u8) bool {
+    const uri = std.Uri.parse(url) catch return false;
+    return std.ascii.eqlIgnoreCase(uri.scheme, "command") and !isBlockedCommandLink(url);
+}
+
+/// Hover links are actionable only for the shared opener's file/web schemes,
+/// or for trusted Markdown command links.
+pub fn isActionableHoverLink(url: []const u8, is_trusted: bool) bool {
+    return isOpenableHoverLink(url) or (is_trusted and isCommandLink(url));
 }
 
 fn showLinkUrl(ctx: Context) bool {
@@ -4074,6 +4106,54 @@ test "markdown: actionable hover links keep destinations out of measured text" {
         }
     }
     try std.testing.expectEqual(@as(usize, 2), count);
+}
+
+test "markdown: trusted command links are actionable hover links" {
+    const testing = std.testing;
+    const target = "command:test.cmd?%5B%7B%22value%22%3A1%7D%5D";
+    var content = try parseWithOptions(testing.allocator, testing.io, "[Adjust settings](" ++ target ++ ")", .{
+        .hover_link_labels_only = true,
+        .is_trusted = true,
+    });
+    defer content.deinit();
+    const span = findSpan(&content, "Adjust settings").?;
+    try testing.expectEqualStrings(target, span.link.?);
+    try testing.expect(span.style.underline orelse false);
+    try testing.expectEqual(link_color, span.style.color.?);
+    try testing.expect(std.mem.indexOf(u8, span.text, "command:") == null);
+
+    var html_content = try parseWithOptions(testing.allocator, testing.io, "<a href=\"command:test.cmd\">Run</a>", .{
+        .hover_link_labels_only = true,
+        .is_trusted = true,
+    });
+    defer html_content.deinit();
+    const html_span = findSpan(&html_content, "Run").?;
+    try testing.expectEqualStrings("command:test.cmd", html_span.link.?);
+    try testing.expect(html_span.style.underline orelse false);
+    try testing.expectEqual(link_color, html_span.style.color.?);
+}
+
+test "markdown: untrusted command links are plain text in hovers" {
+    const testing = std.testing;
+    var content = try parseWithOptions(testing.allocator, testing.io, "[Adjust settings](command:test.cmd?%5B1%5D)", .{ .hover_link_labels_only = true });
+    defer content.deinit();
+    const span = findSpan(&content, "Adjust settings").?;
+    try testing.expect(span.link == null);
+    try testing.expect(span.style.underline != true);
+    try testing.expect(span.style.color == null or !span.style.color.?.eql(link_color));
+
+    var html_content = try parseWithOptions(testing.allocator, testing.io, "<a href=\"command:test.cmd\">Run</a>", .{ .hover_link_labels_only = true });
+    defer html_content.deinit();
+    const html_span = findSpan(&html_content, "Run").?;
+    try testing.expect(html_span.link == null);
+    try testing.expect(html_span.style.underline != true);
+
+    var blocked = try parseWithOptions(testing.allocator, testing.io, "[Download](command:_workbench.downloadResource?uri=x)", .{
+        .hover_link_labels_only = true,
+        .is_trusted = true,
+    });
+    defer blocked.deinit();
+    try testing.expect(findSpan(&blocked, "Download").?.link == null);
 }
 
 test "markdown: HTML list ordinals count direct children and honor item value" {

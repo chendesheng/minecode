@@ -108,6 +108,7 @@ pub const MountedHover = struct {
         const opener = accessor.get(@import("../../../../platform/opener/common/opener.zig").opener_service_id) catch null;
         self.marker_hover_participant.opener = if (opener) |service| service.* else null;
         self.hover_participant.opener = self.marker_hover_participant.opener;
+        self.unicode_hover_participant.markdown.opener = self.hover_participant.opener;
         const menus = accessor.get(@import("../../../../platform/actions/common/menuService.zig").menu_service_id) catch null;
         const keys = accessor.get(@import("../../../../platform/contextkey/common/contextkey.zig").context_key_service_id) catch null;
         self.marker_hover_participant.menus = if (menus != null and keys != null) .{ .menus = menus.?, .parent_context = keys.?.getContext() } else null;
