@@ -1,5 +1,3 @@
-# AGENTS.md — porting rules for minecode
-
 This repository is a Zig 0.17 port of VS Code's editor, platform and workbench.
 The upstream checkout is expected at `vscode/`. Upstream source paths start with:
 
@@ -63,6 +61,10 @@ When asked to commit changes or prepare a commit message, follow these rules str
   `zig build check-workbench` fails when a `*.test.zig` file is not reachable
   from a test root.
 - Add a short header comment naming the upstream file being ported:
+- `textmate/` is a standalone Zig package outside `src/` porting the
+  `vscode-textmate/` submodule (currently v9.3.2). It must not import anything
+  from `src/`.
+
 
 ```zig
 // Port of `src/vs/editor/contrib/.../file.ts`.
@@ -74,11 +76,8 @@ state that in the comment and keep the behavioral contract intact.
 ## Architecture of a faithful port
 
 Fidelity means preserving how VS Code is built, not just making the terminal
-behave similarly. The workbench refactor is a reference for this approach
-(`docs/workbench-audit.md`). Its original 23,356-line shell supported many
-features but mixed their ownership, lifecycle and native I/O in one place.
-Moving the same monolith to a different file is not an architectural port.
-
+behave similarly.
+ 
 - **Port the architecture before accumulating features.** Trace the upstream
   entry point through its services, registries, contributions, parts, models
   and events. If a prerequisite contract is missing, port that contract first
@@ -159,24 +158,6 @@ registry-specific adapter inside the gallery service and preserve upstream
 extension-management contracts. See `docs/extension-gallery-plan.md` for the
 provider decision and compatible-query fallback.
 
-## Standalone vscode-textmate port
-
-- `textmate/` is a standalone Zig package outside `src/` porting the
-  `vscode-textmate/` submodule (currently v9.3.2). It must not import anything
-  from `src/`.
-- Keep upstream basenames (`matcher.ts` → `matcher.zig`) and port the upstream
-  tests. See `textmate/README.md` for the source map, status, faithful-port
-  rules and remaining integration work. The engine and all upstream test
-  suites (including the copied `test-cases/` fixtures) are ported.
-- Token indices default to native UTF-8 byte offsets (`offset_encoding = .utf8`)
-  directly from Oniguruma without UTF-8↔UTF-16 conversion tables; `.utf16`
-  remains available for callers that need JavaScript UTF-16 code units.
-- The editor uses this package through `ITokenizationSupport` in
-  `src/vs/editor/common/model/tokens/textMateTokenizer.zig` with native UTF-8
-  offsets, `.emit_fonts = false` (terminal monospace grid), and incremental
-  end-state reuse. The old `textmate.zig` dependency has been removed; do not
-  reintroduce it.
-
 ## Standalone UI library
 
 - `ui/` is a separate Zig package outside `src/` (a path dependency in
@@ -225,15 +206,7 @@ provider decision and compatible-query fallback.
 - Terminal host primitives (raw mode, console writer, alt screen, SIGWINCH,
   wake signal, raw clipboard transport, terminal session, host event loop,
   terminal launcher, and generic hint overlay widget) live in `ui/src/terminal/`
-  and `ui/src/widgets/`. TUI app glue (CLI entrypoint, compositor, pager,
-  standalone `--preview`) stays in `src/tui/`.
-  `src/vs/editor/standalone/browser/terminalEditorView.zig` is the editor view
-  on the `ui` tree: it owns the retained line window and retained chrome parts
-  (gutter, scrollbar, widgets, status) and drives the `ui` Surface and box tree.
-  Do not rebuild the whole document per frame; `Document.clear` is only for
-  document creation or reset. A viewport change must resize the `ui.Window` in
-  place and discard only the line window, not the retained chrome. The read-only
-  `--preview` variant is in `src/tui/preview.zig`.
+  and `ui/src/widgets/`.
 - Widgets and view contributions ported from `src/vs/editor/contrib/...` build
   their view on this document; keep their model/state code upstream-shaped and
   put only the terminal DOM adaptation in the widget. Sidebar/preview/read-loop
@@ -241,10 +214,6 @@ provider decision and compatible-query fallback.
   The find contribution is the first consumer: `findState`/`findModel` are the
   model, `findWidget` is the terminal view, and `findController` wires state,
   model, widget and the view's decoration sink.
-- `zig build test` builds and runs `ui/tests/tests.zig` alongside the editor tests;
-  `zig build ui-test` runs the standalone library suite from the checkout root.
-- Because `ui/` is a new package, it uses Zig 0.17 unmanaged `std.ArrayList`;
-  the editor's `std.array_list.Managed` shim is the legacy side.
 
 ## Porting approach
 
@@ -269,14 +238,6 @@ provider decision and compatible-query fallback.
 7. A view behavior may be left unported only when:
    - the terminal has no corresponding capability (for example DOM/CSS layout
      effects, subpixel rendering, browser text selection/IME); or
-   - porting it would require the infrastructure of a full web browser
-     (HTML/CSS parser, event loop, compositor, Web APIs), which this project
-     deliberately does not have.
-
-   State the exact reason in the file header, in `docs/design.md`, and in
-   `docs/terminal-ui.md` when the limitation is in the UI library. Update the
-   user-facing summary in `README.md` when the supported scope changes. Do not
-   use these exceptions for work that is merely larger than expected.
 8. Do not invent behavior that upstream does not have. If a shortcut or command
    is TUI-specific, say so.
 9. Update `docs/design.md` when adding a contribution, changing supported
@@ -378,15 +339,6 @@ provider decision and compatible-query fallback.
   instead of inventing per-widget style tables. Implement the closest terminal
   rendering, document the substitution in the file header, and keep the
   upstream behavior and tests intact.
-- When a view part is genuinely browser-only (full HTML/CSS engine, browser
-  event loop, compositor, native selection), isolate the missing piece, port
-  the portable state/commands, wire what the TUI can support, and document the
-  exact gap in `docs/design.md` and `docs/terminal-ui.md`.
-- Port upstream `View`/`ViewPart` orchestration (`render`,
-  `_flushAccumulatedAndRenderNow`, `shouldRender`/`prepareRender`/`render`).
-  Do not add a terminal-only `rebuild`/`resize` method; rendering and size
-  changes flow through the upstream layout/configuration and view-event
-  contracts.
 - Performance optimizations go into `ui/`; a ported view must not accumulate
   non-upstream caches or fast paths. An editor-side optimization is acceptable
   only when it mirrors an upstream one.
@@ -542,18 +494,6 @@ Command structs implement the upstream `ICommand` contract with:
 Every ported command class must expose `interface()`. The TUI and helpers should
 construct command vtable arrays with `.interface()` instead of calling
 `commandOf` directly.
-
-## Editor actions
-
-Portable editor actions use `src/vs/editor/browser/editorExtensions.zig`:
-
-- Keep action `id`, `label`, `description`, precondition, and keybinding
-  metadata aligned with upstream.
-- Implement `run` through an explicit callback or editor target.
-- Register/execute through `EditorActionRegistry` when a runtime registry is
-  available; otherwise expose the action from the contribution for TUI wiring.
-- Do not skip an upstream action test merely because it requires a mock editor;
-  adapt it to the TUI editor or a focused harness.
 
 ## Tests
 
