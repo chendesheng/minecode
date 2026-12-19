@@ -233,7 +233,7 @@ pub const MultiDiffEditorOpening = struct {
                         if (side) |source| {
                             if (source == .resource and std.mem.eql(u8, source.resource.key, key)) {
                                 if (label) |name| try source.resource.setPreferredName(name);
-                                return self.opening.openTextResourceInput(source.resource);
+                                return self.opening.openTextResourceInput(source.resource, .{});
                             }
                         }
                     }

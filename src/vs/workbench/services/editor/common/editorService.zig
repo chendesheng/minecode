@@ -56,6 +56,9 @@ pub const OpenOptions = struct {
     selection_utf16: ?Position = null,
     selection_model: ?Range = null,
     selection_range_utf16: ?Range = null,
+    /// Upstream `ITextEditorOptions.selectionSource`. Defaults to NAVIGATION
+    /// when options are applied, matching `applyTextEditorOptions`.
+    selection_source: ?@import("../../../../editor/common/cursorEvents.zig").TextEditorSelectionSource = null,
     on_text_editor_opened: ?@import("../../../../editor/browser/services/codeEditorService.zig").CodeEditorOpened = null,
 };
 

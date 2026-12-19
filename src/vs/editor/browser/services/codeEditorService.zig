@@ -40,6 +40,7 @@ pub const OpenCodeEditorOptions = struct {
     resource: std.Uri,
     selection: ?Range = null,
     selection_utf16: ?Range = null,
+    selection_source: ?@import("../../common/cursorEvents.zig").TextEditorSelectionSource = null,
     pinned: bool = false,
     side_by_side: bool = false,
     preserve_focus: bool = false,

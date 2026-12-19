@@ -93,6 +93,7 @@ pub const ReferencesController = struct {
             .resource = try std.Uri.parse(link.uri),
             .selection = link.target_selection_range,
             .selection_utf16 = link.target_selection_range_utf16,
+            .selection_source = .JUMP,
             .side_by_side = side_by_side,
             .pinned = pinned,
         });

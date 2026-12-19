@@ -25,6 +25,7 @@ const pos = (line, character) => ({ line, character });
 const range = (line, start, end) => ({ start: pos(line, start), end: pos(line, end) });
 const alphaRange = range(0, 0, 5);
 const betaRange = range(1, 2, 6);
+const targetRange = range(2, 2, 8);
 const location = (uri, r = alphaRange) => ({ uri, range: r });
 
 connection.onInitialize(params => {
@@ -84,7 +85,14 @@ connection.onHover(({ textDocument, position }) => {
 });
 connection.onCompletion(() => { bump('completion'); return [{ label: 'mockCompletion', kind: CompletionItemKind.Function, detail: 'Mock LSP completion', labelDetails: { detail: '(value)', description: 'mock' }, insertText: 'mockCompletion(${1:value})', insertTextFormat: InsertTextFormat.Snippet }]; });
 connection.onSignatureHelp(({ context }) => { bump('signatureHelp'); return { signatures: [{ label: 'alpha(value: number)', parameters: [{ label: 'value: number' }] }], activeSignature: 0, activeParameter: context?.triggerKind === SignatureHelpTriggerKind.TriggerCharacter ? 0 : 0 }; });
-for (const [name, register] of [['definition', 'onDefinition'], ['declaration', 'onDeclaration'], ['typeDefinition', 'onTypeDefinition']]) {
+connection.onDefinition(({ textDocument }) => {
+  bump('definition');
+  if (textDocument.uri.endsWith('/source.txt')) {
+    return location(textDocument.uri.slice(0, -'source.txt'.length) + 'target.txt', targetRange);
+  }
+  return location(textDocument.uri, betaRange);
+});
+for (const [name, register] of [['declaration', 'onDeclaration'], ['typeDefinition', 'onTypeDefinition']]) {
   connection[register](({ textDocument }) => { bump(name); return location(textDocument.uri, betaRange); });
 }
 connection.onReferences(({ textDocument }) => { bump('references'); return [location(textDocument.uri), location(textDocument.uri, betaRange)]; });

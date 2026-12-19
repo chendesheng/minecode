@@ -27,6 +27,7 @@ const file_types = @import("../../../../platform/files/common/files.zig");
 const WorkspaceContextService = @import("../../workspaces/common/workspaceContextService.zig").WorkspaceContextService;
 const Subscription = @import("../../../../base/common/event.zig").SignalSubscription;
 const Event = @import("../../../../base/common/event.zig").Emitter(void);
+const TextEditorSelectionSource = @import("../../../../editor/common/cursorEvents.zig").TextEditorSelectionSource;
 
 pub const OpenOptions = @import("../common/editorService.zig").OpenOptions;
 const EditorTarget = @import("../common/editorService.zig").EditorTarget;
@@ -43,11 +44,53 @@ pub const OpenedTextEditor = struct {
 
 /// Project the opening options onto the pane's ported `IEditorOptions` subset.
 fn paneOptions(options: OpenOptions) @import("../../../common/editor.zig").EditorOptions {
-    var result: @import("../../../common/editor.zig").EditorOptions = .{ .pinned = options.pinned };
+    var result: @import("../../../common/editor.zig").EditorOptions = .{
+        .pinned = options.pinned,
+        .selection_source = options.selection_source,
+    };
     if (options.selection_model) |range| {
         result.selection = Selection.init(range.startLineNumber, range.startColumn, range.endLineNumber, range.endColumn);
     }
     return result;
+}
+
+fn revealUtf16Position(editor: *Editor, position: @import("../../../../editor/common/core/position.zig").Position) !void {
+    const line_number = std.math.clamp(position.lineNumber, 1, editor.model.getLineCount());
+    var line = try editor.model.getLineContent(line_number);
+    defer line.deinit();
+    const column = @import("../../../../base/common/utf16Position.zig").columnForUtf16Offset(line.items, position.column);
+    try editor.setCursorPosition(.init(line_number, column));
+}
+
+pub fn revealUtf16Range(editor: *Editor, range: @import("../../../../editor/common/core/range.zig").Range) !void {
+    const Range = @import("../../../../editor/common/core/range.zig").Range;
+    const converter = @import("../../../../base/common/utf16Position.zig");
+    const first = std.math.clamp(range.startLineNumber, 1, editor.model.getLineCount());
+    const last = std.math.clamp(range.endLineNumber, 1, editor.model.getLineCount());
+    const first_text = try editor.model.getLineContent(first);
+    defer first_text.deinit();
+    const last_text = try editor.model.getLineContent(last);
+    defer last_text.deinit();
+    try editor.setSelection(Range.init(first, converter.columnForUtf16Offset(first_text.items, range.startColumn), last, converter.columnForUtf16Offset(last_text.items, range.endColumn)));
+}
+
+/// Selection portion of upstream `applyTextEditorOptions`. Applied while the
+/// target editor is prepared so the active-editor change observes the final
+/// selection (and its source) as a single history entry.
+fn applyTextEditorOptions(options: OpenOptions, editor: *Editor) !void {
+    const source = options.selection_source orelse @as(TextEditorSelectionSource, .NAVIGATION);
+    if (options.selection_utf16) |position| {
+        editor.setTextEditorSelectionSource(source);
+        try revealUtf16Position(editor, position);
+    }
+    if (options.selection_model) |selection| {
+        editor.setTextEditorSelectionSource(source);
+        try editor.setSelection(selection);
+    }
+    if (options.selection_range_utf16) |selection| {
+        editor.setTextEditorSelectionSource(source);
+        try revealUtf16Range(editor, selection);
+    }
 }
 
 pub const EditorService = struct {
@@ -323,6 +366,7 @@ pub const EditorService = struct {
         const tab = pane.tabForInput(opened.result.editor);
         if (tab) |value| {
             value.setOptions(paneOptions(options));
+            try applyTextEditorOptions(options, value.editor);
             try pane.activateTab(value);
         }
         return .{ .pane = pane, .tab = tab, .is_new = false };
@@ -347,6 +391,7 @@ pub const EditorService = struct {
             const tab = pane.tabForInput(opened.result.editor);
             if (tab) |value| {
                 value.setOptions(paneOptions(options));
+                try applyTextEditorOptions(options, value.editor);
                 try pane.activateTab(value);
             }
             return .{ .pane = pane, .tab = tab, .is_new = false };
@@ -362,6 +407,8 @@ pub const EditorService = struct {
         editor_owned = false;
         input_owned = false;
         owned_tab = tab;
+        tab.setOptions(paneOptions(options));
+        try applyTextEditorOptions(options, tab.editor);
         tab.setImageRuntime(images);
         try tab.view.setStatusBarVisible(false);
         try pane.addTab(tab);
@@ -375,7 +422,7 @@ pub const EditorService = struct {
         const reference = try opening.untitled.create(opening.allocator, opening.text_model_resolver.interface(), "", language);
         const input = try text_diff_editor_mod.TextResourceEditorInput.initFromReference(opening.allocator, reference, "");
         defer input.destroy();
-        try opening.openTextResourceInput(input);
+        try opening.openTextResourceInput(input, .{});
     }
 
     fn openResourceDiff(context: *anyopaque, original: DiffOperand, modified: DiffOperand) !void {
@@ -401,7 +448,7 @@ pub const EditorService = struct {
         const opening = self.opening orelse return error.EditorOpeningUnavailable;
         switch (input) {
             .file => |file| try opening.openPathWithOptions(file.document.path, .{ .force_text = true }),
-            .resource => |resource| try opening.openTextResourceInput(resource),
+            .resource => |resource| try opening.openTextResourceInput(resource, .{}),
         }
     }
 
@@ -593,7 +640,7 @@ pub const EditorService = struct {
                         const destination = try opening.part.findGroup(.{ .direction = direction }, source, false) orelse try opening.group_actions.newEmptyGroup(direction);
                         destination.focus();
                     }
-                    try opening.openTextResourceInput(input);
+                    try opening.openTextResourceInput(input, .{});
                 }
             }.open,
             .open_multi_diff_source_fn = struct {
@@ -1408,7 +1455,7 @@ pub const EditorOpening = struct {
         }
         if (std.mem.eql(u8, input.type_id, text_diff_editor_mod.TextResourceEditorInput.ID)) {
             const resource: *text_diff_editor_mod.TextResourceEditorInput = @ptrCast(@alignCast(input.impl.?));
-            return self.openTextResourceInput(resource);
+            return self.openTextResourceInput(resource, options);
         }
         var consumed = false;
         return self.mountInput(input, options, &consumed);
@@ -1508,7 +1555,7 @@ pub const EditorOpening = struct {
         self.pruneTabs(pane.group.id);
     }
 
-    pub fn openTextResourceInput(self: *EditorOpening, input: *text_diff_editor_mod.TextResourceEditorInput) !void {
+    pub fn openTextResourceInput(self: *EditorOpening, input: *text_diff_editor_mod.TextResourceEditorInput, options: OpenOptions) !void {
         try self.text_model_resolver.registerDocument(input.document, input.base.isReadonly());
         const previous_read = self.takePendingOpen(self.part.service.activeGroup().id);
         defer if (previous_read) |read| read.cancel();
@@ -1517,6 +1564,8 @@ pub const EditorOpening = struct {
         const pane = self.part.viewForGroup(opened.group) orelse return error.GroupPaneMissing;
         if (!opened.result.is_new) {
             if (pane.tabForInput(opened.result.editor)) |tab| {
+                tab.setOptions(paneOptions(options));
+                try applyTextEditorOptions(options, tab.editor);
                 try pane.activateTab(tab);
                 pane.focus();
             }
@@ -1531,6 +1580,8 @@ pub const EditorOpening = struct {
         const tab = try Tab.initResourceFromInput(self.view_factory, self.allocator, input, dimensions.width, dimensions.height);
         var tab_owned = true;
         errdefer if (tab_owned) tab.deinit();
+        tab.setOptions(paneOptions(options));
+        try applyTextEditorOptions(options, tab.editor);
         try self.code_editor.attach(tab.editor);
         try tab.view.setStatusBarVisible(false);
         tab.setImageRuntime(self.images);
@@ -1547,9 +1598,22 @@ pub const EditorOpening = struct {
     fn copyToSide(self: *EditorOpening, input: *EditorInput, options: OpenOptions) !?OpenedTextEditor {
         if (options.preferred_group != .side) return null;
         const destination = self.targetView() orelse return error.GroupPaneMissing;
+        const Prepare = struct {
+            options: OpenOptions,
+            fn apply(context: *anyopaque, tab: *Tab) anyerror!void {
+                const prepare: *@This() = @ptrCast(@alignCast(context));
+                tab.setOptions(paneOptions(prepare.options));
+                try applyTextEditorOptions(prepare.options, tab.editor);
+            }
+        };
+        var prepare = Prepare{ .options = options };
+        var host = self.group_actions.transfer.copy;
+        host.prepare = .{ .context = &prepare, .run = Prepare.apply };
         for (self.part.group_views.items) |pane| {
             const tab = pane.tabForInput(input) orelse continue;
-            const copy = if (pane == destination) tab else try destination.copyEditor(tab, .{ .pinned = options.pinned, .active = true, .preserve_focus = options.preserve_focus }, self.group_actions.transfer.copy);
+            const copy = if (pane == destination) tab else try destination.copyEditor(tab, .{ .pinned = options.pinned, .active = true, .preserve_focus = options.preserve_focus }, host);
+            copy.setOptions(paneOptions(options));
+            try applyTextEditorOptions(options, copy.editor);
             try destination.activateTab(copy);
             return .{ .pane = destination, .tab = copy, .is_new = false };
         }
@@ -1609,9 +1673,6 @@ pub const EditorOpening = struct {
                 self.configureNewTab(tab);
             }
             try tab.ensureControllers();
-            if (options.selection_utf16) |position| try revealUtf16Position(tab.editor, position);
-            if (options.selection_model) |selection| try tab.editor.setSelection(selection);
-            if (options.selection_range_utf16) |selection| try revealUtf16Range(tab.editor, selection);
             if (self.editor_resolver) |resolver| {
                 if (options.override_editor_id) |override_id| {
                     try resolver.resolveTextEditor(opened.pane.group.id, tab.input, override_id);
@@ -1631,26 +1692,6 @@ pub const EditorOpening = struct {
         const group_id = opened.pane.group.id;
         if (opened.tab) |tab| if (options.on_text_editor_opened) |callback| callback.complete(tab.editor.interface());
         self.pruneTabs(group_id);
-    }
-
-    fn revealUtf16Position(editor: *Editor, position: @import("../../../../editor/common/core/position.zig").Position) !void {
-        const line_number = std.math.clamp(position.lineNumber, 1, editor.model.getLineCount());
-        var line = try editor.model.getLineContent(line_number);
-        defer line.deinit();
-        const column = @import("../../../../base/common/utf16Position.zig").columnForUtf16Offset(line.items, position.column);
-        try editor.setCursorPosition(.init(line_number, column));
-    }
-
-    pub fn revealUtf16Range(editor: *Editor, range: @import("../../../../editor/common/core/range.zig").Range) !void {
-        const Range = @import("../../../../editor/common/core/range.zig").Range;
-        const converter = @import("../../../../base/common/utf16Position.zig");
-        const first = std.math.clamp(range.startLineNumber, 1, editor.model.getLineCount());
-        const last = std.math.clamp(range.endLineNumber, 1, editor.model.getLineCount());
-        const first_text = try editor.model.getLineContent(first);
-        defer first_text.deinit();
-        const last_text = try editor.model.getLineContent(last);
-        defer last_text.deinit();
-        try editor.setSelection(Range.init(first, converter.columnForUtf16Offset(first_text.items, range.startColumn), last, converter.columnForUtf16Offset(last_text.items, range.endColumn)));
     }
 
     fn resourceInputFactory(self: *const EditorOpening, path: []const u8, options: OpenOptions) ?editor_pane_registry.ResourceInputFactory {
@@ -1868,6 +1909,7 @@ pub const EditorOpening = struct {
             .force_text = true,
             .selection_model = if (request.selection_utf16 == null) request.selection else null,
             .selection_range_utf16 = request.selection_utf16,
+            .selection_source = request.selection_source,
             .on_text_editor_opened = request.on_opened,
         };
         if (request.side_by_side) {
@@ -1924,11 +1966,8 @@ pub const EditorOpening = struct {
         };
         const input = try text_diff_editor_mod.TextResourceEditorInput.initFromReference(self.allocator, reference, label);
         defer input.destroy();
-        try self.openTextResourceInput(input);
+        try self.openTextResourceInput(input, options);
         if (self.part.activeView()) |pane| if (pane.activeTab()) |tab| {
-            if (options.selection_utf16) |position| try revealUtf16Position(tab.editor, position);
-            if (options.selection_model) |selection| try tab.editor.setSelection(selection);
-            if (options.selection_range_utf16) |selection| try revealUtf16Range(tab.editor, selection);
             if (options.on_text_editor_opened) |callback| callback.complete(tab.editor.interface());
         };
     }

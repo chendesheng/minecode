@@ -1,6 +1,7 @@
 install-extension fixtures/lsp-language-features.vsix
-file sample.txt "alpha(1)é\n  beta\n}\n"
-launch sample.txt
+file source.txt "alpha(1)é\n  beta\n}\n"
+file target.txt "first line\nsecond line\n  target symbol\n"
+launch source.txt
 expect extension-host() ready
 type Ctrl+P ">Toggle Problems"
 expect screen(.picker) "Toggle Problems"
@@ -14,4 +15,29 @@ expect screen(.picker) "Mock LSP Workspace Edit"
 type Enter
 expect screen(.editor) "// nested edit"
 type Ctrl+S
-expect file("sample.txt") equals "// mock save\n// nested edit\nalpha(1)é\n  beta\n}\n"
+expect file("source.txt") equals "// mock save\n// nested edit\nalpha(1)é\n  beta\n}\n"
+
+# Go to Definition jumps to another file at the target range.
+type Ctrl+Home
+type F12
+expect-all
+    expect screen(.editor) "target symbol"
+    expect screen(.status) "Ln 3, Col 3"
+end
+
+# Go Back returns to source.txt in one step instead of stopping at the target
+# file's top; Go Forward returns to the definition position.
+type Ctrl+P ">Go Back"
+expect screen(.picker) "Go Back"
+type Enter
+expect-all
+    expect screen(.editor) "alpha(1)é"
+    expect screen(.status) "Ln 1, Col 1"
+end
+type Ctrl+P ">Go Forward"
+expect screen(.picker) "Go Forward"
+type Enter
+expect-all
+    expect screen(.editor) "target symbol"
+    expect screen(.status) "Ln 3, Col 3"
+end

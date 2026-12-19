@@ -449,5 +449,71 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
             try wb.commands.execute("workbench.action.navigateForward");
             try std.testing.expectEqual(@as(usize, 3), active_editor.getSelection().positionLineNumber);
         }
+
+        test "historyService: Go to Definition records one entry at the cross-file target" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const source_path = try seedFile(allocator, io, &tmp, "goto-source.txt", "jump\n");
+            defer allocator.free(source_path);
+            const target_path = try seedFile(allocator, io, &tmp, "goto-target.txt",
+                \\line 1
+                \\line 2
+                \\line 3
+                \\line 4
+                \\target line
+                \\line 6
+            );
+            defer allocator.free(target_path);
+            const target_abs = try tmp.dir.realPathFileAlloc(io, "goto-target.txt", allocator);
+            defer allocator.free(target_abs);
+            const target_uri = try @import("../../../../../base/common/stdUri.zig").resourceKeyFromComponents(allocator, .{ .scheme = "file", .path = target_abs });
+            defer allocator.free(target_uri);
+            const window = try TestWindow.init(allocator, io, &.{source_path}, 80, 20);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.language_extensions.enable();
+            const Position = @import("../../../../../editor/common/core/position.zig").Position;
+            const Range = @import("../../../../../editor/common/core/range.zig").Range;
+            const languages = @import("../../../../../editor/common/languages.zig");
+            const ITextModel = @import("../../../../../editor/common/model.zig").ITextModel;
+            const CancellationToken = @import("../../../../../base/common/cancellation.zig").CancellationToken;
+            const Fake = struct {
+                uri: []const u8,
+                fn definition(context: *anyopaque, a: std.mem.Allocator, _: ITextModel, _: Position, _: CancellationToken) ![]languages.LocationLink {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    const links = try a.alloc(languages.LocationLink, 1);
+                    const range = Range.init(5, 1, 5, 12);
+                    links[0] = .{ .uri = try a.dupe(u8, self.uri), .range = range, .target_selection_range = range };
+                    return links;
+                }
+            };
+            var fake = Fake{ .uri = target_uri };
+            const registration = try wb.language_extensions.features.?.definition_provider.register(.{ .language = "*" }, .{ .context = &fake, .provide_definition = Fake.definition });
+            defer registration.dispose();
+            const source_tab = wb.activeTab().?;
+            const go_to_commands = @import("../../../../../editor/contrib/gotoSymbol/browser/goToCommands.zig");
+            try std.testing.expect(try wb.symbol_navigation.runEditorCommand(&go_to_commands.definition));
+            const open_deadline = @import("../../../../../base/common/timeCompat.zig").milliTimestamp(io) + 5000;
+            while (true) {
+                const active = wb.activeTab() orelse return error.NoActiveEditor;
+                if (active != source_tab and active.editor.modelCursorPosition().lineNumber == 5) break;
+                if (@import("../../../../../base/common/timeCompat.zig").milliTimestamp(io) >= open_deadline) return error.GoToDefinitionTimeout;
+                _ = wb.window_events.dispatch(@import("../../../../../base/common/timeCompat.zig").milliTimestamp(io));
+                std.Io.sleep(io, .fromMilliseconds(1), .awake) catch {};
+            }
+            const target_tab = wb.activeTab().?;
+            try std.testing.expect(target_tab != source_tab);
+            try std.testing.expectEqual(@as(usize, 5), target_tab.editor.modelCursorPosition().lineNumber);
+            const selections = &wb.history.default_stacks.selections;
+            try std.testing.expectEqual(@as(usize, 2), selections.entries.items.len);
+            try std.testing.expectEqualStrings(target_tab.editor.path, selections.current().?.path);
+            try wb.commands.execute("workbench.action.navigateBack");
+            try std.testing.expectEqual(source_tab, wb.activeTab().?);
+            try wb.commands.execute("workbench.action.navigateForward");
+            try std.testing.expectEqual(target_tab, wb.activeTab().?);
+            try std.testing.expectEqual(@as(usize, 5), target_tab.editor.modelCursorPosition().lineNumber);
+        }
     };
 }

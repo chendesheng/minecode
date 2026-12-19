@@ -857,6 +857,7 @@ pub const SymbolNavigationActionHost = struct {
             .resource = try std.Uri.parse(link.uri),
             .selection = range.collapseToStart(),
             .selection_utf16 = if (utf16) |selection| selection.collapseToStart() else null,
+            .selection_source = .JUMP,
             .side_by_side = side,
         });
     }

@@ -114,6 +114,7 @@ pub const EditorOptions = struct {
     index: ?usize = null,
     selection: ?Selection = null,
     center_selection_if_outside_viewport: bool = false,
+    selection_source: ?@import("../../editor/common/cursorEvents.zig").TextEditorSelectionSource = null,
 };
 
 /// Port of IVisibleEditorPane. The terminal's pane adapter supplies a typed

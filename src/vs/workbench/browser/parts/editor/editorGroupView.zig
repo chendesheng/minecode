@@ -706,6 +706,12 @@ pub fn EditorGroupView(comptime View: type) type {
             images: *ui.image.Runtime,
             window: *@import("../../../../base/common/windowDispatch.zig").Queue,
             terminal: Terminal,
+            /// Terminal adapter for `AbstractTextCodeEditor.setOptions`:
+            /// prepare the copied editor before it becomes the active pane.
+            prepare: ?struct {
+                context: *anyopaque,
+                run: *const fn (*anyopaque, View) anyerror!void,
+            } = null,
         };
 
         /// Upstream copyEditor/doMoveOrCopyEditorAcrossGroups, adapted to the
@@ -792,6 +798,7 @@ pub fn EditorGroupView(comptime View: type) type {
             tab.setAsyncIo(host.async_io);
             tab.setImageRuntime(host.images);
             try tab.view.setStatusBarVisible(false);
+            if (host.prepare) |prepare| try prepare.run(prepare.context, tab);
             try self.addTab(tab);
             errdefer _ = self.removeTab(tab);
             const registration = host.lifecycle.registration;
