@@ -1,0 +1,164 @@
+# Install a mock extension from a bare Git remote, verify it activates and
+# updates the extension list/status bar, disable it, uninstall it, and inspect
+# the Extensions output channel.
+sh <<SETUP
+    set -e
+    rm -rf ../mock-git-extension ../remotes/mock-git-extension.git
+    mkdir -p ../mock-git-extension ../remotes
+    cd ../mock-git-extension
+    git init -q
+    git config core.autocrlf false
+    git config user.name Fixture
+    git config user.email fixture@example.invalid
+    git config commit.gpgsign false
+    cat > package.json <<'JSON'
+    {
+      "name": "mock-git-extension",
+      "publisher": "e2e",
+      "version": "1.0.0",
+      "displayName": "Mock Git",
+      "description": "Git-installed mock extension",
+      "engines": { "vscode": "^1.74.0" },
+      "main": "./extension.js",
+      "activationEvents": ["*"],
+      "scripts": { "package": "node build.js" }
+    }
+JSON
+    cat > extension.js <<'JS'
+    const vscode = require('vscode');
+    exports.activate = context => {
+        const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 1000);
+        item.text = 'Mock Git Active';
+        item.show();
+        context.subscriptions.push(item);
+    };
+JS
+    cat > build.js <<'JS'
+    const fs = require('node:fs');
+    const { crc32 } = require('node:zlib');
+    console.log('E2E_GIT_STDOUT');
+    console.error('E2E_GIT_STDERR');
+    const files = [
+        ['package.json', fs.readFileSync('package.json')],
+        ['extension.js', fs.readFileSync('extension.js')],
+    ];
+    const body = [];
+    const directory = [];
+    let offset = 0;
+    for (const [entry, bytes] of files) {
+        const filename = Buffer.from('extension/' + entry);
+        const local = Buffer.alloc(30);
+        local.writeUInt32LE(0x04034b50);
+        local.writeUInt16LE(20, 4);
+        local.writeUInt16LE(33, 12);
+        local.writeUInt32LE(crc32(bytes), 14);
+        local.writeUInt32LE(bytes.length, 18);
+        local.writeUInt32LE(bytes.length, 22);
+        local.writeUInt16LE(filename.length, 26);
+        const central = Buffer.alloc(46);
+        central.writeUInt32LE(0x02014b50);
+        central.writeUInt16LE(20, 4);
+        local.copy(central, 6, 4);
+        central.writeUInt32LE(offset, 42);
+        body.push(local, filename, bytes);
+        directory.push(central, filename);
+        offset += local.length + filename.length + bytes.length;
+    }
+    const end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50);
+    end.writeUInt16LE(files.length, 8);
+    end.writeUInt16LE(files.length, 10);
+    end.writeUInt32LE(directory.reduce((length, part) => length + part.length, 0), 12);
+    end.writeUInt32LE(offset, 16);
+    fs.writeFileSync('out.vsix', Buffer.concat([...body, ...directory, end]));
+JS
+    printf 'audit=false\nfund=false\nupdate-notifier=false\noffline=true\n' > .npmrc
+    printf 'node_modules\nout.vsix\npackage-lock.json\n' > .gitignore
+    git add .
+    git commit -qm Seed
+    git clone -q --bare . ../remotes/mock-git-extension.git
+    REMOTE_PATH=$(cd ../remotes/mock-git-extension.git && pwd)
+    if command -v cygpath >/dev/null 2>&1; then
+        REMOTE_URL="file:///$(cygpath -m "$REMOTE_PATH")"
+    else
+        REMOTE_URL="file://$REMOTE_PATH"
+    fi
+    git config --global "url.$REMOTE_URL.insteadOf" "https://example.test/mock-git-extension.git"
+SETUP
+
+file project.txt "Mock workspace\n"
+launch project.txt --cols 160 --rows 48
+expect extension-host() ready
+type Ctrl+P ">Install from VSIX"
+expect screen(.picker) "Install from VSIX"
+type Enter
+expect screen() "Path to extension VSIX package or Git URL"
+type "https://example.test/mock-git-extension.git" Enter
+expect screen(.status) "Mock Git Active" --timeout 120
+
+sh <<CHECK
+    set -e
+    ls ../extensions/e2e.mock-git-extension-1.0.0-git-* >/dev/null
+    grep -q 'e2e.mock-git-extension' ../extensions/extensions.json
+CHECK
+
+# The extension list shows the newly installed user extension in its active state.
+type Ctrl+P ">Show Extensions"
+expect screen(.picker) "Show Extensions"
+type Enter
+expect screen(.sidebar) "Mock Git"
+expect-not screen(.sidebar) "Mock Git (disabled)"
+
+# The extension editor exposes Disable; the list marks the extension disabled.
+click .sidebar, text="Mock Git"
+expect screen(.editor) "Mock Git"
+expect screen(.editor) "Disable"
+click .editor, text="Disable"
+expect screen(.sidebar) "Mock Git (disabled)"
+expect screen(.editor) "Restart Extensions"
+click .editor, text="Restart Extensions"
+expect-not screen(.status) "Mock Git Active" --timeout 60
+expect-not screen(.editor) "Restart Extensions"
+
+# Uninstall removes the extension from the list, profile and extensions directory.
+expect screen(.editor) "Uninstall"
+click .editor, text="Uninstall"
+expect-not screen(.sidebar) "Mock Git" --timeout 60
+sh <<CHECK
+    set -e
+    if ls ../extensions/e2e.mock-git-extension-* >/dev/null 2>&1; then
+        exit 1
+    fi
+    if grep -q 'e2e.mock-git-extension' ../extensions/extensions.json; then
+        exit 1
+    fi
+CHECK
+
+# The Extensions output channel retains the clone and packaging stdout/stderr.
+type Ctrl+P ">Show Output Channels"
+expect screen(.picker) "Show Output Channels"
+type Enter
+expect screen() "Select Output Channel"
+type "Extensions" Enter
+expect screen(.panel) "Extensions"
+type Ctrl+F "Cloning into" Enter
+expect screen(.panel) "Extensions  [filter: Cloning into]"
+expect screen(.panel) "Cloning into 'repo'"
+type Ctrl+P ">Clear Output Filter"
+expect screen(.picker) "Clear Output Filter"
+type Enter
+type Ctrl+P ">Focus Panel"
+expect screen(.picker) "Focus Panel"
+type Enter
+type Ctrl+F "Installing extension from" Enter
+expect screen(.panel) "Installing extension from https://example.test/mock-git-extension.git"
+type Ctrl+P ">Clear Output Filter"
+expect screen(.picker) "Clear Output Filter"
+type Enter
+type Ctrl+P ">Focus Panel"
+expect screen(.picker) "Focus Panel"
+type Enter
+type Ctrl+F "E2E_GIT" Enter
+expect screen(.panel) "Extensions  [filter: E2E_GIT]"
+expect screen(.panel) "E2E_GIT_STDOUT"
+expect screen(.panel) "E2E_GIT_STDERR"
