@@ -78,27 +78,9 @@ fn row(s: Str) !usize {
     return if (eq(s, "last")) last else positive(s);
 }
 pub const last = std.math.maxInt(usize);
-pub const Region = enum {
-    screen,
-    picker,
-    status,
-    sidebar,
-    panel,
-    editor,
-    @"sidepanel.scm",
-    @"sidepanel.scm.changes",
-    @"sidepanel.scm.staged",
-    @"sidepanel.scm.untracked",
-    @"sidepanel.scm.merge",
-    @"sidepanel.scm.graph",
-    @"sidepanel.scm.input",
-
-    pub fn isScm(self: Region) bool {
-        return starts(@tagName(self), "sidepanel.scm");
-    }
-};
 pub const Locator = struct {
-    region: Region = .screen,
+    /// Built-in `data-testid` value; null means the whole screen.
+    test_id: ?Str = null,
     row_number: ?usize = null,
     left: usize = 1,
     top: usize = 1,
@@ -107,12 +89,17 @@ pub const Locator = struct {
     on_row: ?Str = null,
     exclude_row: ?Str = null,
     text: ?Str = null,
-    fn regionName(l: *Locator, s: Str) !void {
+    fn locatorName(l: *Locator, s: Str) !void {
         var parts = mem.splitScalar(u8, s, ':');
         const reg = parts.first();
         if (reg.len > 0) {
             if (reg[0] != '.') return error.InvalidRegion;
-            l.region = std.meta.stringToEnum(Region, reg[1..]) orelse return error.InvalidRegion;
+            const name = reg[1..];
+            if (name.len == 0) return error.InvalidRegion;
+            for (name) |c| {
+                if (!(std.ascii.isAlphanumeric(c) or c == '_' or c == '-' or c == '.')) return error.InvalidRegion;
+            }
+            if (!eq(name, "screen")) l.test_id = name;
         }
         if (parts.next()) |r| l.row_number = try row(r);
         if (parts.next() != null or s.len == 0) return error.InvalidRegion;
@@ -175,7 +162,7 @@ const Lexer = struct {
         var rect = false;
         if (enclosed and starts(self.rest, ")")) return;
         if (starts(self.rest, ".") or starts(self.rest, ":")) {
-            try loc.regionName((try self.token(true)).value);
+            try loc.locatorName((try self.token(true)).value);
             self.skip();
             if (!self.take(',')) return;
         }
@@ -422,8 +409,9 @@ fn parseLine(a: Allocator, source: Str, line: usize) !Step {
             if (n == 2) step.count = try positive(v[1]);
         },
         .row_check => {
-            try step.loc.regionName(v[0]);
-            if ((step.loc.row_number == null and step.loc.region != .status) or !eq(v[1], "equals")) return error.ExpectedSingleRow;
+            try step.loc.locatorName(v[0]);
+            const status = if (step.loc.test_id) |id| eq(id, "status") else false;
+            if ((step.loc.row_number == null and !status) or !eq(v[1], "equals")) return error.ExpectedSingleRow;
         },
         .@"remember-row" => {
             if (!try matches("^[A-Za-z_][A-Za-z0-9_-]*$", v[0])) return error.InvalidRowName;
@@ -592,7 +580,7 @@ test "reject malformed commands and invalid session transitions before launch" {
         "launch\nexpect-file x \"text\"\n",
         "launch\nexpect file(\"x\") contains \"text\"\n",
         "launch\nexpect log(\"x\") equals \"text\"\n",
-        "launch\nexpect screen(.sidepanel.scm.unknown) wrong\n",
+        "launch\nexpect screen(.sidepanel!scm) wrong\n",
         "launch\nexpect process(\"tsserver.js\") idle\n",
         "launch\nexpect row(.picker) equals saved\n",
         "launch\npress Enter\n",
@@ -608,7 +596,7 @@ test "reject malformed commands and invalid session transitions before launch" {
         "launch --git-pager diff --no-workspace\n",
         "launch --git-pager show file.txt\n",
         "launch\nexpect screen(:0) x\n",
-        "launch\nclick .unknown, text=\"x\"\n",
+        "launch\nclick .bad!, text=\"x\"\n",
         "launch\nexpect screen(.picker:abc) x\n",
         "launch\nexpect screen() x --count -1\n",
         "launch\nexpect screen(from-row=2) x\n",

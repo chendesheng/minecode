@@ -1378,6 +1378,16 @@ separate prefixes. The extension workflows install local VSIX fixtures through
 the CLI. Open VSX workflows remain opt-in. Direct extension-host and workbench
 state checks live in separate integration binaries.
 
+The fixture sets `MINECODE_E2E_TESTIDS=1`, which enables the UI library's
+built-in `Node.setTestId` (`data-testid`) support in the installed binary,
+including release builds. After before-paint hooks and layout, the terminal
+host emits a test-only OSC 777 record listing visible test-id cell rectangles
+before the frame bytes; the e2e driver strips and parses it to resolve `.editor`,
+`.picker`, `.status`, `.sidebar`, `.panel` and `.sidepanel.scm*` locators.
+Without this environment flag no test-id attributes are allocated and no extra
+terminal output is produced. The e2e harness still observes only the rendered
+cells for assertions.
+
 `.github/workflows/release.yml` builds the release archives for Linux x86_64,
 Linux aarch64 musl, macOS arm64 and Windows x86_64 on native runners, using
 `-Donig-static=true` so the binary has no runtime `libonig` dependency. Every

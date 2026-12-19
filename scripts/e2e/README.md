@@ -166,13 +166,15 @@ launch example.py
 expect screen() "Python"
 ```
 
-### Source Control regions
+### Source Control locators
 
 Use `.sidepanel.scm` for the visible Source Control sidebar. Append
 `.changes`, `.staged`, `.merge`, `.untracked`, `.input` or `.graph`
 to target the corresponding expanded section. Matching groups in multiple
 repositories contribute to the same count. A negative check needs a visible
-section. Check for a vanished group using its parent.
+section. Check for a vanished group using its parent. These locators resolve
+the built-in `data-testid` attributes of the SCM DOM nodes; separate
+repositories produce separate sections.
 
 ```text
 click .sidepanel.scm.changes, on-row="notes.txt", text="+"
@@ -293,20 +295,26 @@ Use `click text="target"` to search the whole screen. Quote literal targets such
 
 | Locator | Where it searches |
 |---|---|
-| `.screen` | The whole terminal screen. |
+| `.screen` | The whole terminal screen (no test-id lookup). |
 | `:2` | The second screen row. |
-| `.picker` | The visible Quick Access result rows, excluding the query field. |
+| `.picker` | The visible Quick Access result rows, excluding the query field (the rows' shared `data-testid="picker"`). |
 | `.picker:2` | The second visible result row. Row numbers start at 1 within the region. |
-| `.sidebar` | Inside the primary sidebar frame, excluding the activity bar. |
-| `.editor` | Inside the editor group frame, including its tabs and breadcrumbs. |
-| `.panel` | Inside the bottom panel frame below the editor, including its title bar. |
-| `.status` | The workbench status bar area across the bottom of the terminal. |
+| `.sidebar` | The sidebar part DOM node. |
+| `.editor` | The mounted visible editor group DOM nodes, including tabs and breadcrumbs. |
+| `.panel` | The panel part DOM node (absent while hidden). |
+| `.status` | The status bar part DOM node across the bottom of the terminal. |
 | `:last` or `.picker:last` | The last row of the screen or of the picker results. |
 
-The pane locators read the rounded borders drawn by the default installed-test
-layout. They follow the visible sash after resizing and support one editor group
-with the sidebar beside the activity bar and a bottom panel below the editor. A
-hidden or maximized panel has no separate frame and yields no `.panel` rows.
+Locators after the dot are the built-in `data-testid` values set by the
+application (`status`, `sidebar`, `panel`, `editor`, `picker`, and the
+`sidepanel.scm*` ids). The e2e launcher sets `MINECODE_E2E_TESTIDS=1`, which
+enables `Node.setTestId` and a test-only OSC 777 metadata record containing the
+visible cell rectangles of every `data-testid` node; normal launches create no
+test-id attributes or metadata. Rectangles are clipped to the viewport and
+clipping ancestors. Nodes sharing a test id contribute separate sections,
+except that touching/overlapping rectangles (for example, adjacent picker
+rows) are merged. All sections are searched and counted; a hidden or
+maximized panel has no visible rectangle and yields no `.panel` rows.
 
 A click waits for a match, then clicks its first terminal cell. For example,
 `click .picker, text="View: Close Editor Group"` selects that result even when it

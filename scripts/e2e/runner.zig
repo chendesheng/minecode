@@ -214,7 +214,11 @@ fn matches(r: *Runner, a: Allocator, frame: ?screen.Screen, s: Step) !bool {
     const f = r.f;
     const v = s.args;
     // A negative SCM check still needs a visible, expanded target.
-    if (s.negated and s.loc.region.isScm() and !frame.?.hasRegion(s.loc.region)) return true;
+    if (s.negated) if (s.loc.test_id) |id| {
+        if (dsl.starts(id, "sidepanel.scm")) if (frame) |visible| {
+            if (!visible.hasTestId(id)) return true;
+        };
+    };
     switch (s.cmd) {
         .screen, .cursor => return frame.?.matches(s),
         .row_check => return eq(frame.?.row(s.loc) orelse return false, r.remembered.get(v[2]).?),

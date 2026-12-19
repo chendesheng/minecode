@@ -123,6 +123,7 @@ pub const Fixture = struct {
         const e = &f.env;
         try e.put("HOME", home);
         try e.put("MINECODE_E2E_OPEN_LOG", try f.log(a, "external-opens.log"));
+        try e.put("MINECODE_E2E_TESTIDS", "1");
         try e.put("TERM", "xterm-256color");
         try e.put("COLORTERM", "truecolor");
         try e.put("LANG", "en_US.UTF-8");

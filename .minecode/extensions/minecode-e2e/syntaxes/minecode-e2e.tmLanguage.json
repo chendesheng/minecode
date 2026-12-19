@@ -117,7 +117,7 @@
       "patterns": [
         {
           "name": "variable.parameter.locator.minecode-e2e",
-          "match": "(?<![^\\s,(])(?:\\.(?:screen|picker|status|sidebar|editor|sidepanel\\.scm(?:\\.(?:changes|staged|untracked|merge|graph|input))?)(?::(?:last|[0-9]+))?|:(?:last|[0-9]+))(?=[\\s,)]|$)"
+          "match": "(?<![^\\s,(])(?:\\.[A-Za-z0-9_.-]+(?::(?:last|[0-9]+))?|:(?:last|[0-9]+))(?=[\\s,)]|$)"
         },
         {
           "name": "variable.parameter.filter.minecode-e2e",

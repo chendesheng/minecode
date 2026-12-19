@@ -1,5 +1,6 @@
-//! Assertions and pointer locations share the same visible VT cells. No
-//! application model, view tree or internal editor state is available here.
+//! Assertions and pointer locations share the same visible VT cells. The app
+//! supplies only test-id cell rectangles through the test-only OSC metadata
+//! record; no application model, view tree or internal editor state is read.
 const std = @import("std");
 const support = @import("support");
 const vt = support.vt;
@@ -9,18 +10,167 @@ const Allocator = std.mem.Allocator;
 const mem = std.mem;
 const Cell = vt.Cell;
 pub const Hit = struct { x: usize, y: usize, width: usize };
-const Rect = struct { x: usize, y: usize, right: usize, bottom: usize };
+pub const LocatorRect = struct { x: usize, y: usize, right: usize, bottom: usize };
+const Rect = LocatorRect;
 const Span = struct { start: usize, end: usize };
 const styles = [_]Str{ "default", "blinking-block", "steady-block", "blinking-underline", "steady-underline", "blinking-bar", "steady-bar" };
+const metadata_prefix = "\x1b]777;minecode-testids;";
+
+const LocatorEntry = struct {
+    id: []u8,
+    rects: []LocatorRect,
+};
+
+pub const LocatorTable = struct {
+    allocator: Allocator,
+    entries: []LocatorEntry = &.{},
+
+    pub fn deinit(self: *LocatorTable) void {
+        for (self.entries) |entry| {
+            self.allocator.free(entry.id);
+            self.allocator.free(entry.rects);
+        }
+        self.allocator.free(self.entries);
+        self.entries = &.{};
+    }
+
+    pub fn lookup(self: *const LocatorTable, id: Str) ?[]const LocatorRect {
+        for (self.entries) |entry| {
+            if (mem.eql(u8, entry.id, id)) return entry.rects;
+        }
+        return null;
+    }
+
+    fn clear(self: *LocatorTable) void {
+        for (self.entries) |entry| {
+            self.allocator.free(entry.id);
+            self.allocator.free(entry.rects);
+        }
+        self.allocator.free(self.entries);
+        self.entries = &.{};
+    }
+};
+
+fn rectsTouch(a: LocatorRect, b: LocatorRect) bool {
+    const x_overlap = a.x < b.right and b.x < a.right;
+    const y_overlap = a.y < b.bottom and b.y < a.bottom;
+    const x_touch = a.x <= b.right and b.x <= a.right;
+    const y_touch = a.y <= b.bottom and b.y <= a.bottom;
+    return (x_overlap and y_touch) or (y_overlap and x_touch);
+}
+
+fn mergeLocatorRects(arena: Allocator, raw: []const LocatorRect) ![]LocatorRect {
+    var work: std.ArrayListUnmanaged(LocatorRect) = .empty;
+    for (raw) |rect| {
+        var duplicate = false;
+        for (work.items) |existing| {
+            if (std.meta.eql(existing, rect)) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (!duplicate) try work.append(arena, rect);
+    }
+    var merged = true;
+    while (merged) {
+        merged = false;
+        outer: for (0..work.items.len) |i| {
+            for (i + 1..work.items.len) |j| {
+                if (!rectsTouch(work.items[i], work.items[j])) continue;
+                const a = work.items[i];
+                const b = work.items[j];
+                work.items[i] = .{
+                    .x = @min(a.x, b.x),
+                    .y = @min(a.y, b.y),
+                    .right = @max(a.right, b.right),
+                    .bottom = @max(a.bottom, b.bottom),
+                };
+                _ = work.orderedRemove(j);
+                merged = true;
+                break :outer;
+            }
+        }
+    }
+    std.mem.sort(LocatorRect, work.items, {}, struct {
+        fn less(_: void, a: LocatorRect, b: LocatorRect) bool {
+            if (a.y != b.y) return a.y < b.y;
+            if (a.x != b.x) return a.x < b.x;
+            if (a.bottom != b.bottom) return a.bottom < b.bottom;
+            return a.right < b.right;
+        }
+    }.less);
+    return work.toOwnedSlice(arena);
+}
+
+fn metadataCoord(value: std.json.Value) !usize {
+    return switch (value) {
+        .integer => |n| if (n < 0) error.InvalidLocatorMetadata else std.math.cast(usize, n) orelse error.InvalidLocatorMetadata,
+        else => error.InvalidLocatorMetadata,
+    };
+}
+
+fn parseLocatorMetadata(allocator: Allocator, payload: Str) !LocatorTable {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const root = std.json.parseFromSliceLeaky(std.json.Value, a, payload, .{}) catch return error.InvalidLocatorMetadata;
+    if (root != .array) return error.InvalidLocatorMetadata;
+    var grouped: std.StringHashMapUnmanaged(std.ArrayListUnmanaged(LocatorRect)) = .empty;
+    for (root.array.items) |item| {
+        if (item != .array or item.array.items.len != 5) return error.InvalidLocatorMetadata;
+        const id_value = item.array.items[0];
+        if (id_value != .string) return error.InvalidLocatorMetadata;
+        const x = try metadataCoord(item.array.items[1]);
+        const y = try metadataCoord(item.array.items[2]);
+        const right = try metadataCoord(item.array.items[3]);
+        const bottom = try metadataCoord(item.array.items[4]);
+        if (x >= right or y >= bottom) return error.InvalidLocatorMetadata;
+        const gop = try grouped.getOrPut(a, id_value.string);
+        if (!gop.found_existing) gop.value_ptr.* = .empty;
+        try gop.value_ptr.append(a, .{ .x = x, .y = y, .right = right, .bottom = bottom });
+    }
+    var entries: std.ArrayListUnmanaged(LocatorEntry) = .empty;
+    errdefer {
+        for (entries.items) |entry| {
+            allocator.free(entry.id);
+            allocator.free(entry.rects);
+        }
+        entries.deinit(allocator);
+    }
+    var iter = grouped.iterator();
+    while (iter.next()) |kv| {
+        const merged = try mergeLocatorRects(a, kv.value_ptr.items);
+        const id = try allocator.dupe(u8, kv.key_ptr.*);
+        errdefer allocator.free(id);
+        const rects = try allocator.dupe(LocatorRect, merged);
+        errdefer allocator.free(rects);
+        try entries.append(allocator, .{ .id = id, .rects = rects });
+    }
+    const owned = try entries.toOwnedSlice(allocator);
+    return .{ .allocator = allocator, .entries = owned };
+}
+
 pub const Terminal = struct {
     emulator: vt.TerminalEmulator = undefined,
+    allocator: Allocator = undefined,
+    locators: LocatorTable = .{ .allocator = undefined },
+    payload: std.ArrayList(u8) = .empty,
+    filtered: std.ArrayList(u8) = .empty,
+    meta_state: enum { normal, prefix, payload } = .normal,
+    meta_prefix: usize = 0,
+    parse_error: ?anyerror = null,
     cursor_style: Str = "default",
     partial: usize = 0,
     digit: usize = 0,
     pub fn init(t: *Terminal, a: Allocator, io: std.Io, cols: u16, rows: u16) !void {
+        t.allocator = a;
+        t.locators = .{ .allocator = a };
         try t.emulator.init(a, io, .{ .cols = cols, .rows = rows, .scrollback_lines = 0, .host = .{ .context = t } });
     }
     pub fn deinit(t: *Terminal) void {
+        t.locators.deinit();
+        t.payload.deinit(t.allocator);
+        t.filtered.deinit(t.allocator);
         t.emulator.deinit();
     }
     /// A single read can contain several synchronized updates. Expose each
@@ -41,9 +191,19 @@ pub const Terminal = struct {
         return end;
     }
     pub fn feed(t: *Terminal, data: Str) void {
+        if (t.parse_error != null) return;
+        t.filtered.clearRetainingCapacity();
+        for (data) |byte| {
+            t.stripMetadataByte(byte) catch |err| {
+                t.parse_error = err;
+                return;
+            };
+        }
+        const clean = t.filtered.items;
+        if (clean.len == 0) return;
         // The VT frame exports visibility and position. Track DECSCUSR, which
         // is not exported, even when a sequence spans several PTY reads.
-        for (data) |c| {
+        for (clean) |c| {
             if (c == 27) {
                 t.partial = 1;
                 continue;
@@ -65,9 +225,52 @@ pub const Terminal = struct {
                 else => 0,
             };
         }
-        t.emulator.feed(data);
+        t.emulator.feed(clean);
+    }
+    fn stripMetadataByte(t: *Terminal, byte: u8) !void {
+        while (true) {
+            switch (t.meta_state) {
+                .normal => {
+                    if (byte == 27) {
+                        t.meta_state = .prefix;
+                        t.meta_prefix = 1;
+                        return;
+                    }
+                    try t.filtered.append(t.allocator, byte);
+                    return;
+                },
+                .prefix => {
+                    if (byte == metadata_prefix[t.meta_prefix]) {
+                        t.meta_prefix += 1;
+                        if (t.meta_prefix == metadata_prefix.len) {
+                            t.meta_state = .payload;
+                            t.meta_prefix = 0;
+                            t.payload.clearRetainingCapacity();
+                        }
+                        return;
+                    }
+                    try t.filtered.appendSlice(t.allocator, metadata_prefix[0..t.meta_prefix]);
+                    t.meta_state = .normal;
+                    t.meta_prefix = 0;
+                },
+                .payload => {
+                    if (byte == 0x07) {
+                        t.meta_state = .normal;
+                        const next = parseLocatorMetadata(t.allocator, t.payload.items) catch |err| return err;
+                        t.locators.deinit();
+                        t.locators = next;
+                        t.payload.clearRetainingCapacity();
+                        return;
+                    }
+                    if (t.payload.items.len >= 4 * 1024 * 1024) return error.InvalidLocatorMetadata;
+                    try t.payload.append(t.allocator, byte);
+                    return;
+                },
+            }
+        }
     }
     pub fn frame(t: *Terminal, a: Allocator) !Screen {
+        if (t.parse_error) |err| return err;
         try t.emulator.update();
         const f = t.emulator.frame;
         const cells = try a.alloc(Cell, @as(usize, f.rows) * f.cols);
@@ -93,7 +296,7 @@ pub const Terminal = struct {
             }
         }
         offsets[cells.len] = text.items.len;
-        return .{ .cols = f.cols, .rows = f.rows, .cells = cells, .offsets = offsets, .text = text.items, .cx = f.cursor_x, .cy = f.cursor_y, .visible = f.cursor_visible, .style = t.cursor_style, .held = f.held };
+        return .{ .cols = f.cols, .rows = f.rows, .cells = cells, .offsets = offsets, .text = text.items, .cx = f.cursor_x, .cy = f.cursor_y, .visible = f.cursor_visible, .style = t.cursor_style, .held = f.held, .locators = &t.locators };
     }
 };
 pub const Screen = struct {
@@ -107,162 +310,52 @@ pub const Screen = struct {
     visible: bool,
     style: Str,
     held: bool,
-    fn cp(s: Screen, x: usize, y: usize) u32 {
-        return s.cells[y * s.cols + x].codepoint;
-    }
-    fn rect(s: Screen, region: dsl.Region) ?Rect {
-        if (s.cols == 0 or s.rows == 0) return null;
-        var r = Rect{ .x = 0, .right = s.cols, .y = 0, .bottom = s.rows };
-        if (region.isScm()) return s.rect(.sidebar);
-        switch (region) {
-            .screen => return r,
-            .status => {
-                if (s.rows < 2) return null;
-                r.y = s.rows - 1;
-                return r;
-            },
-            .picker => {
-                r.x = s.cols / 2;
-                while (r.x > 0 and s.cp(r.x - 1, 0) != '╭') r.x -= 1;
-                if (r.x == 0) return null;
-                r.right = s.cols / 2;
-                while (r.right < s.cols and s.cp(r.right, 0) != '╮') r.right += 1;
-                if (r.right == s.cols) return null;
-                r.y = 2;
-            },
-            .sidebar, .panel, .editor => {
-                var frames: [2]Span = undefined;
-                var count: usize = 0;
-                var x: usize = 0;
-                while (x < s.cols) : (x += 1) {
-                    if (s.cp(x, 0) != '╭') continue;
-                    const start = x;
-                    x += 1;
-                    while (x < s.cols and s.cp(x, 0) == '─') x += 1;
-                    if (x >= s.cols) break;
-                    if (x == start + 1 or s.cp(x, 0) != '╮') continue;
-                    if (count == 2) return null;
-                    frames[count] = .{ .start = start, .end = x };
-                    count += 1;
-                }
-                const column_region = region == .editor or region == .panel;
-                const frame = if (count == 1 and column_region) frames[0] else if (count == 2 and (frames[0].start == 0) != (frames[1].end + 1 == s.cols))
-                    frames[@intFromBool(column_region == (frames[0].start > 0))]
-                else
-                    return null;
-                if (region == .panel) {
-                    // The bottom panel is the framed region below the editor
-                    // in the same column. A hidden panel has no split frame.
-                    var y: usize = 1;
-                    while (y < s.rows) : (y += 1) {
-                        if (s.cp(frame.start, y) != '╭' or s.cp(frame.end, y) != '╮') continue;
-                        var bottom = y + 1;
-                        while (bottom < s.rows and !(s.cp(frame.start, bottom) == '╰' and s.cp(frame.end, bottom) == '╯')) bottom += 1;
-                        if (bottom >= s.rows) return null;
-                        r.x = frame.start + 1;
-                        r.right = frame.end;
-                        r.y = y + 1;
-                        if (r.y >= bottom or r.x >= r.right) return null;
-                        r.bottom = bottom;
-                        return r;
-                    }
-                    return null;
-                }
-                r.x = frame.start + 1;
-                r.right = frame.end;
-                r.y = 1;
-            },
-            else => return null,
-        }
-        if (r.y >= s.rows or r.x >= r.right) return null;
-        for (r.y..s.rows) |y| {
-            if (s.cp(r.x - 1, y) == '╰' and (region == .picker or s.cp(r.right, y) == '╯')) {
-                // Quick Pick can render the input before its items arrive.
-                if (y == r.y) return null;
-                r.bottom = y;
-                return r;
-            }
-        }
-        return null;
-    }
-    fn bytes(s: Screen, start: usize, end: usize) Str {
-        return s.text[s.offsets[start]..s.offsets[end]];
-    }
-    // Inspect only the rendered sidebar. A Changes pane may contain multiple
-    // repositories, each with its own expanded resource groups.
-    const Sections = struct {
-        screen: Screen,
-        bounds: Rect,
-        region: dsl.Region,
-        next_y: usize,
-        current: ?dsl.Region = null,
-        indent: usize = 0,
-        in_graph: bool = false,
+    locators: ?*const LocatorTable = null,
 
-        fn header(label: Str, title: Str) bool {
-            if (dsl.starts(label, title) and label.len > title.len and label[title.len] == ' ') return true;
-            const end = mem.find(u8, label, "…") orelse return false;
-            return end >= 3 and dsl.starts(title, label[0..end]);
-        }
+    const Regions = struct {
+        cols: usize,
+        rows: usize,
+        whole: bool,
+        rects: []const LocatorRect = &.{},
+        index: usize = 0,
 
-        fn next(self: *Sections) ?Rect {
-            const r = self.bounds;
-            if (!self.region.isScm() or self.region == .@"sidepanel.scm") {
-                if (self.next_y != r.y) return null;
-                self.next_y = r.bottom;
-                return r;
-            }
-            var begin: ?usize = null;
-            while (self.next_y < r.bottom) {
-                const y = self.next_y;
-                self.next_y += 1;
-                const raw = self.screen.regionLine(r, y);
-                const line_text = mem.trimStart(u8, raw, " ");
-                const indent = raw.len - line_text.len;
-                if (y == r.y) continue;
-                if (dsl.starts(line_text, "────")) {
-                    self.current = null;
-                } else if (dsl.starts(line_text, "▾ ") or dsl.starts(line_text, "▸ ")) {
-                    const label = line_text["▾ ".len..];
-                    const expanded = dsl.starts(line_text, "▾ ");
-                    if (y == r.y + 1 and dsl.starts(label, "Changes")) {
-                        self.current = if (expanded) .@"sidepanel.scm.input" else null;
-                    } else if (!self.in_graph and indent == 1 and (dsl.starts(label, "Graph") or dsl.starts(label, "Gr…"))) {
-                        self.in_graph = true;
-                        self.current = if (expanded) .@"sidepanel.scm.graph" else null;
-                    } else if (!self.in_graph) {
-                        const group: ?dsl.Region = if (header(label, "Staged Changes")) .@"sidepanel.scm.staged" else if (header(label, "Untracked Changes")) .@"sidepanel.scm.untracked" else if (header(label, "Merge Changes")) .@"sidepanel.scm.merge" else if (header(label, "Changes")) .@"sidepanel.scm.changes" else null;
-                        if (group != null or indent <= self.indent or self.current == .@"sidepanel.scm.input") {
-                            self.current = if (expanded) group else null;
-                            self.indent = indent;
-                        }
-                    }
-                } else if (self.current == .@"sidepanel.scm.input" and (dsl.starts(line_text, "✓ ") or (indent > 3 and (dsl.starts(line_text, "Commit ") or dsl.starts(line_text, "Sync Changes"))))) {
-                    self.current = null;
+        fn next(self: *Regions) ?Rect {
+            while (true) {
+                if (self.whole) {
+                    if (self.index != 0) return null;
+                    self.index = 1;
+                    if (self.cols == 0 or self.rows == 0) return null;
+                    return .{ .x = 0, .y = 0, .right = self.cols, .bottom = self.rows };
                 }
-                if (self.current == self.region) {
-                    if (begin == null and !(self.region == .@"sidepanel.scm.input" and y == r.y + 1)) begin = y;
-                } else if (begin) |first| {
-                    return .{ .x = r.x, .right = r.right, .y = first, .bottom = y };
-                }
+                if (self.index >= self.rects.len) return null;
+                const raw = self.rects[self.index];
+                self.index += 1;
+                const x = @min(raw.x, self.cols);
+                const y = @min(raw.y, self.rows);
+                const right = @min(raw.right, self.cols);
+                const bottom = @min(raw.bottom, self.rows);
+                if (right <= x or bottom <= y) continue;
+                return .{ .x = x, .y = y, .right = right, .bottom = bottom };
             }
-            return .{ .x = r.x, .right = r.right, .y = begin orelse return null, .bottom = r.bottom };
         }
     };
 
-    fn regionLine(s: Screen, r: Rect, y: usize) Str {
-        return s.bytes(y * s.cols + r.x, y * s.cols + r.right);
+    fn regions(s: *const Screen, l: *const dsl.Locator) Regions {
+        if (l.test_id) |id| {
+            const table = s.locators orelse return .{ .cols = s.cols, .rows = s.rows, .whole = false };
+            return .{ .cols = s.cols, .rows = s.rows, .whole = false, .rects = table.lookup(id) orelse &.{} };
+        }
+        return .{ .cols = s.cols, .rows = s.rows, .whole = true };
     }
 
-    fn sections(s: Screen, region: dsl.Region) ?Sections {
-        const r = s.rect(region) orelse return null;
-        if (region.isScm() and !dsl.starts(mem.trimStart(u8, s.regionLine(r, r.y), " "), "Source Control")) return null;
-        return .{ .screen = s, .bounds = r, .region = region, .next_y = r.y };
+    pub fn hasTestId(s: *const Screen, id: Str) bool {
+        const table = s.locators orelse return false;
+        const rects = table.lookup(id) orelse return false;
+        return rects.len != 0;
     }
 
-    pub fn hasRegion(s: Screen, region: dsl.Region) bool {
-        var parts = s.sections(region) orelse return false;
-        return parts.next() != null;
+    fn bytes(s: Screen, start: usize, end: usize) Str {
+        return s.text[s.offsets[start]..s.offsets[end]];
     }
 
     fn span(s: Screen, r: Rect, l: dsl.Locator, y: usize) ?Span {
@@ -280,7 +373,7 @@ pub const Screen = struct {
         return .{ .start = start, .end = end };
     }
     pub fn row(s: Screen, l: dsl.Locator) ?Str {
-        var parts = s.sections(l.region) orelse return null;
+        var parts = s.regions(&l);
         while (parts.next()) |r| {
             for (r.y..r.bottom) |y| if (s.span(r, l, y)) |range| return s.bytes(range.start, range.end);
         }
@@ -302,7 +395,7 @@ pub const Screen = struct {
     const Results = struct { first: ?Hit = null, count: usize = 0, rows: usize = 0, cursor: bool = false };
     pub fn search(s: Screen, step: dsl.Step, needle: Str) Results {
         var result: Results = .{};
-        var parts = s.sections(step.loc.region) orelse return result;
+        var parts = s.regions(&step.loc);
         while (parts.next()) |r| {
             for (r.y..r.bottom) |y| {
                 const range = s.span(r, step.loc, y) orelse continue;
@@ -431,6 +524,7 @@ test "mouse actions address terminal columns within the selected frame" {
     try t.init(std.testing.allocator, std.testing.io, 16, 5);
     defer t.deinit();
     t.feed("  ╭────╮╭──────╮\r\n  │中  ││a中 b │\r\n  ╰────╯╰──────╯");
+    t.feed("\x1b]777;minecode-testids;[[\"editor\",9,1,15,2],[\"sidebar\",3,1,7,2]]\x07");
     const s = try t.frame(a);
     var at: dsl.Location = .{};
     const steps = try dsl.parse(a,
@@ -452,7 +546,7 @@ test "mouse actions address terminal columns within the selected frame" {
     try std.testing.expectEqualStrings("\x1b[<65;11;2M\x1b[<65;11;2M", try mouse(a, steps[4], hit));
 }
 
-test "SCM locators isolate visible groups, graph, input and adjacent editor" {
+test "SCM metadata sections isolate groups, graph and input" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -474,6 +568,14 @@ test "SCM locators isolate visible groups, graph, input and adjacent editor" {
         "  │ ▾ Graph              ││        │\r\n" ++
         "  │   same.txt           ││        │\r\n" ++
         "  ╰──────────────────────╯╰────────╯");
+    t.feed("\x1b]777;minecode-testids;[[" ++
+        "\"sidepanel.scm\",3,1,25,14]," ++
+        "[\"sidepanel.scm.staged\",3,5,25,7]," ++
+        "[\"sidepanel.scm.changes\",3,7,25,9]," ++
+        "[\"sidepanel.scm.input\",3,3,25,4]," ++
+        "[\"sidepanel.scm.untracked\",3,10,25,12]," ++
+        "[\"sidepanel.scm.graph\",3,12,25,14]" ++
+        "]\x07");
     const s = try t.frame(a);
     var at: dsl.Location = .{};
     const steps = try dsl.parse(a,
@@ -486,24 +588,26 @@ test "SCM locators isolate visible groups, graph, input and adjacent editor" {
         \\expect screen(.sidepanel.scm.graph) "same.txt" --count 1
     , &at);
     for (steps[1..]) |step| try std.testing.expect(s.matches(step));
-    try std.testing.expect(!s.hasRegion(.@"sidepanel.scm.merge"));
+    try std.testing.expect(!s.hasTestId("sidepanel.scm.merge"));
     try std.testing.expect(s.search(steps[4], "Commit").first == null);
+    t.feed("\x1b]777;minecode-testids;[[\"sidebar\",3,1,25,14]]\x07");
     t.feed("\x1b[2;5HExplorer      ");
-    try std.testing.expect(!(try t.frame(a)).hasRegion(.@"sidepanel.scm"));
+    try std.testing.expect(!(try t.frame(a)).hasTestId("sidepanel.scm"));
 }
 
-test "an empty picker has no item region while its results are loading" {
+test "an empty picker has no picker test id while its results are loading" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var t: Terminal = .{};
     try t.init(std.testing.allocator, std.testing.io, 12, 5);
     defer t.deinit();
     t.feed("  ╭──────╮\r\n  │query │\r\n  ╰──────╯");
+    t.feed("\x1b]777;minecode-testids;[]\x07");
     const s = try t.frame(arena.allocator());
-    try std.testing.expect(!s.hasRegion(.picker));
+    try std.testing.expect(!s.hasTestId("picker"));
 }
 
-test "the bottom panel locator isolates the framed region below the editor" {
+test "panel and editor test ids search their metadata sections" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -517,6 +621,11 @@ test "the bottom panel locator isolates the framed region below the editor" {
         "  │      ││Output      │\r\n" ++
         "  │      ││Tasks       │\r\n" ++
         "  ╰──────╯╰────────────╯");
+    t.feed("\x1b]777;minecode-testids;[[" ++
+        "\"sidebar\",3,1,9,7]," ++
+        "[\"editor\",11,1,23,3]," ++
+        "[\"panel\",11,4,23,6]" ++
+        "]\x07");
     const s = try t.frame(a);
     var at: dsl.Location = .{};
     const steps = try dsl.parse(a,
@@ -530,6 +639,7 @@ test "the bottom panel locator isolates the framed region below the editor" {
     , &at);
     for (steps[1..]) |step| try std.testing.expect(s.matches(step) != step.negated);
 
+    t.feed("\x1b]777;minecode-testids;[[\"sidebar\",3,1,9,7],[\"editor\",11,1,23,7]]\x07");
     t.feed("\x1b[2J\x1b[H" ++
         "  ╭──────╮╭────────────╮\r\n" ++
         "  │side  ││editor      │\r\n" ++
@@ -538,5 +648,47 @@ test "the bottom panel locator isolates the framed region below the editor" {
         "  │      ││            │\r\n" ++
         "  │      ││            │\r\n" ++
         "  ╰──────╯╰────────────╯");
-    try std.testing.expect(!(try t.frame(a)).hasRegion(.panel));
+    try std.testing.expect(!(try t.frame(a)).hasTestId("panel"));
+}
+
+test "locator metadata handles chunk splits, duplicate merging, clearing and errors" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var t: Terminal = .{};
+    try t.init(std.testing.allocator, std.testing.io, 12, 4);
+    defer t.deinit();
+    t.feed("  abcd\r\n  efgh\r\n  ijkl\r\n");
+    const marker = "\x1b]777;minecode-testids;" ++
+        "[[\"rows\",2,0,6,1],[\"rows\",2,1,6,2],[\"rows\",8,0,10,1],[\"rows\",2,1,6,2],[\"other\",2,2,6,3]]\x07";
+    t.feed(marker[0..17]);
+    t.feed(marker[17 .. marker.len - 4]);
+    t.feed(marker[marker.len - 4 ..]);
+    const s = try t.frame(a);
+    try std.testing.expect(s.hasTestId("rows"));
+    try std.testing.expect(s.hasTestId("other"));
+    var at: dsl.Location = .{};
+    const steps = try dsl.parse(a,
+        \\launch
+        \\expect screen(.rows) "abcd" --count 1
+        \\expect screen(.rows) "efgh" --count 1
+        \\expect-not screen(.rows) "ijkl"
+        \\expect screen(.rows:2) "efgh" --count 1
+        \\expect-not screen(.rows:1) "ijkl"
+        \\expect screen(.other) "ijkl"
+    , &at);
+    for (steps[1..]) |step| try std.testing.expect(s.matches(step) != step.negated);
+    const table = s.locators.?;
+    const rects = table.lookup("rows").?;
+    try std.testing.expectEqual(@as(usize, 2), rects.len);
+    try std.testing.expectEqual(LocatorRect{ .x = 2, .y = 0, .right = 6, .bottom = 2 }, rects[0]);
+    try std.testing.expectEqual(LocatorRect{ .x = 8, .y = 0, .right = 10, .bottom = 1 }, rects[1]);
+
+    t.feed("\x1b]777;minecode-testids;[]\x07");
+    const cleared = try t.frame(a);
+    try std.testing.expect(!cleared.hasTestId("rows"));
+    try std.testing.expect(!cleared.hasTestId("other"));
+
+    t.feed("\x1b]777;minecode-testids;[[\"bad\",1]]\x07");
+    try std.testing.expectError(error.InvalidLocatorMetadata, t.frame(a));
 }
