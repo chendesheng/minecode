@@ -3,8 +3,9 @@
 [DesktopMain](../src/vs/workbench/electron-browser/desktop.main.zig) supplies
 the terminal document and services. Workbench.startup owns layout, registered
 parts, notifications, restoration and lifecycle. NativeWindow observes
-shutdown and tracks editor wait files. The [shell inventory](workbench-shell-inventory.md)
-lists the remaining window bindings.
+shutdown and tracks editor wait files. The
+[workbench audit](workbench-audit.md#production-ownership) lists the window
+bindings and remaining gaps.
 
 `ui.Window.render` lays out and paints the DOM that is already current. The UI
 library has no before-paint or after-layout callback: owners update their
@@ -3245,9 +3246,8 @@ test-owned window and read its grid after `paintFrame()`.
 Since this list was written, the editor view model (`ViewModelLines`,
 `ViewModelDecorations`, `CoordinatesConverter`) has landed. The remaining
 editor-view work is the view/controller/widget split, not the view model.
-The file-by-file mapping of `src/tui/` to these upstream modules, including
-the current UI/view code map (§7.1), the P1-P5 sequencing and upstream test
-map, is tracked in the [TUI porting inventory](porting-inventory.md).
+Current ownership and remaining gaps are tracked in the
+[workbench audit](workbench-audit.md) and [view audit](view-audit.md).
 
 The DOM widget migration is complete; the remaining cell-native exceptions are
 listed in [DOM view bodies](#83-dom-view-bodies).

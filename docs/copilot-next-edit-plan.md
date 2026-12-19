@@ -295,7 +295,7 @@ The authentication extensions are built from the pinned upstream sources under
 not vendored marketplace VSIXs. The slim-release inventory
 (`src/vs/platform/product/common/galleryExtensions.txt`) omits only the four
 qualified language-feature extensions, and
-[the gallery plan](extension-gallery-plan.md) records auth as "keep current
+[the gallery design notes](design.md#open-vsx-gallery-and-slim-releases) record auth as "keep current
 bundled integration".
 
 Downloading the auth providers from Open VSX is technically possible but not

@@ -9,9 +9,10 @@ split out of the README so the README can stay a short project page.
 Start with [Architecture and boundaries](#architecture-and-boundaries) for the
 layer model, then jump to the area you are changing. The porting rules
 themselves live in [AGENTS.md](../AGENTS.md), user-facing setup lives in
-[Using minecode](usage.md), the file-by-file roadmap lives in
-[porting-inventory.md](porting-inventory.md), and the missing user-facing
-commands audit lives in [missing-commands.md](missing-commands.md).
+[Using minecode](usage.md), the current ownership and remaining gaps live in
+the [workbench audit](workbench-audit.md) and [view audit](view-audit.md), and
+the missing user-facing commands audit lives in
+[missing-commands.md](missing-commands.md).
 
 Completed implementation plans and audits are removed after their work lands;
 `git log -- docs/` keeps their history.
@@ -315,7 +316,7 @@ keeps its immutable text while edits invalidate the tree’s reference.
   host reads the effective configuration. The local IPC launcher also passes
   its endpoint through the legacy `--socket` argument so a previously
   installed host bundle can still connect after the upstream IPC environment
-  migration. See the [2026-11-27 startup and scrolling profile](perf/2026-11-27/README.md).
+  migration.
 - The overview ruler is a view part. Changes to its markers, cursor, or geometry
   update its retained rows. Scrolling moves the thumb over those rows.
   JSON/JSONC document synchronization follows model events, so opening a
@@ -357,7 +358,7 @@ keeps its immutable text while edits invalidate the tree’s reference.
 - Bracket matching queries the model without forcing whole-document syntax
   tokenization. The initial bracket tree scans text or already available
   tokens; subsequent edits reuse unchanged subtrees and seek past them without
-  scanning their text. See [the large-file allocation profile](perf/2026-11-28/README.md).
+  scanning their text.
 - Visible-line tokens are forced synchronously for the viewport. An incremental
   scroll tokenizes only the new lines; a jump tokenizes the visible range from
   a guessed start state instead of walking every line from the first invalid
@@ -389,8 +390,7 @@ keeps its immutable text while edits invalidate the tree’s reference.
   stage breakdown, one-line/page/wheel scroll frames, a full-workbench scroll
   frame, word-highlight scanning, and the viewport-tokenization contract. Pass
   `-Dbench-file=<path>` to benchmark another file (default
-  `src/vs/workbench/browser/workbench.zig`). The 2026-11-21 scroll-pipeline numbers are in
-  [perf/2026-11-21/README.md](perf/2026-11-21/README.md).
+  `src/vs/workbench/browser/workbench.zig`).
 - `zig build bench-ui` runs the standalone `ui` library's TermDOM-style stress
   scenarios: startup/first paint, large DOM/box derivation, retained scroll and
   line edits, wrapped paragraphs, flex, cell borders, ANSI encoding and
@@ -412,14 +412,10 @@ keeps its immutable text while edits invalidate the tree’s reference.
   GitHub runner does not fail the gate; allocation counts are not scaled.
   `bench-open` stays diagnostic: its default fixture changes with unrelated
   work. See [`ui/README.md`](../ui/README.md).
-- An end-to-end profile of the default Debug build and ReleaseFast, including
-  historical VSCodeVim interaction latency and CPU hotspots, is in
-  [performance-profile-2026-11-20.md](performance-profile-2026-11-20.md).
-- The native Helix/Vim [modal engine allocation profile](modal-engine-performance.md)
-  measures command handling through the editor interface. The command-local
-  borrowed text reader avoids whole-document snapshots in common LF motions.
-  Helix multi-cursor grapheme-boundary scans and their 2026-12-11 before/after
-  measurements are in [perf/2026-12-11/README.md](perf/2026-12-11/README.md).
+- The native Helix/Vim command path uses a command-local borrowed text reader,
+  avoiding whole-document snapshots in common LF motions. Helix multi-cursor
+  grapheme-boundary scans are cluster-local rather than rescanning the
+  document.
 
 ## Upstream pins and checkout
 
@@ -1099,29 +1095,10 @@ binding. File events use the same canonical resource keys as the models.
 The embedded client also receives directory and linked-resource changes
 outside the Markdown file glob used in `client/client.ts`.
 
-Markdown editors use a native in-process structural language service
-(`markdown-language-server/`) for document symbols and
-folding. The service parses the pinned `markdown-zig` AST through a
-markdown-it-shaped token adapter, builds a header table of contents with full
-section ranges and extracts link-definition spans. A lazy
-`ui.Worker(ServerCommand, Response)` thread owns immutable document versions and
-one parse/TOC/definition cache per version; the workbench
-(`markdownLanguageFeatures.zig`) synchronizes model events using the same
-incremental-UTF-8-delta, full-resync-on-flush/EOL/version-gap and close-on-
-language-change rules as JSON, and registers async `document_symbols` and
-`folding_range_provider` entries. Outline, breadcrumbs, Go to Symbol in Editor,
-sticky section headers and heading folding therefore work without Node or the
-built-in Markdown extension's language server. Heading symbols keep upstream's
-section range/selection-range semantics, and folding covers headings, region
-markers, fenced blocks, lists, tables, block quotes, HTML blocks and comments.
-Only the five upstream Markdown language IDs are matched; the current bundled
-catalog registers `markdown`. Link extraction is currently limited to
-definitions, slugs retain the documented ASCII-oriented helper, and all
-remaining `markdown.*` settings, link navigation, workspace intelligence,
-diagnostics, rename/code actions and extension commands stay in the coverage
-ledger as Phase 2–5 work. See
-[`markdown-language-service-port.md`](markdown-language-service-port.md) and the
-service README.
+Markdown editors use a native in-process language service
+(`markdown-language-server/`); see [Markdown language features](#markdown-language-features).
+Its source map, coverage ledger and terminal adaptations live in the
+[service README](../markdown-language-server/README.md).
 
 The generic Sticky Scroll contribution now follows upstream
 `StickyModelProvider` ordering: `outlineModel`, then the syntax folding
@@ -1318,6 +1295,77 @@ providers, runtime error/access telemetry, chat/MCP-specific renderers, trust
 and policy integration, and dynamic declarative registration remain portable
 gaps. See [Extensions UI and host architecture](extensions.md#current-extensions-ui-port)
 and [usage](usage.md#extensions-side-panel) for specifics.
+
+### Open VSX gallery and slim releases
+
+The Extensions workbench and Open VSX gallery are the product's extension
+source; there is no separate Minecode gallery, repackaged VSIX set,
+release bundle or version-specific index. The pinned VS Code 1.147.0 tree
+remains the specification for the editor, host and deterministic development
+integration tests. A downloaded extension is a normal user installation, and
+its version need not equal the host's version. The separate
+[25-extension compatibility plan](open-vsx-compatibility.md) tracks third-party
+package qualification.
+
+The registry transport is an intentional product adaptation, not a change to
+the extension-management architecture. Open VSX's VS Code-compatible
+`extensionquery` does not expose the qualified `vscode.*` extensions, whereas
+its [native API](https://open-vsx.org/swagger-ui/index.html) does. Minecode
+uses native `/api/-/search` for ordinary searches and `/api/v2/-/query` for
+exact identifiers and version metadata. Native responses are normalized to
+the same gallery models, version selection, asset and installer contracts.
+Search summaries are resolved to full version metadata before installation.
+Opening an uninstalled search result also resolves the displayed version and
+target's missing manifest, README and changelog URLs in the gallery service;
+the detail editor fetches those assets as text without downloading a VSIX.
+The compatible query transport is retained for custom compatible galleries
+and criteria not provided by native search (exact tags, multiple categories,
+and sorting by name, publisher or publication date).
+
+Minecode defaults to `~/.minecode/extensions`. Directory resolution order is
+`--extensions-dir`, `MINECODE_EXTENSIONS`, `MINECODE_PORTABLE/extensions`, then
+the product default. Portable mode also uses `MINECODE_PORTABLE/user-data`.
+The old VS Code extension and portable variables are ignored. Existing VS Code
+extensions and their `extensions.json` profile are not migrated, updated or
+removed. Explicit overrides can still select another directory. VS Code user
+and workspace settings remain compatible.
+
+`src/vs/platform/product/common/galleryExtensions.txt` is the shared inventory
+of omitted packages. Default builds, local installs and releases omit the four
+gallery-qualified language-feature packages from the manifest catalog and the
+executable extensions directory; declarative language basics, grammars,
+language configurations, snippets, themes and icons remain bundled. JSON,
+JSONC and snippets language intelligence is native to the editor binary, and
+TypeScript, HTML and CSS grammars remain available offline.
+
+| Extension | Qualified Open VSX version | Release disposition |
+| --- | --- | --- |
+| [`vscode.typescript-language-features`](https://open-vsx.org/extension/vscode/typescript-language-features) | 1.95.3 | Download on demand; VSIX includes `deps/typescript` |
+| [`vscode.html-language-features`](https://open-vsx.org/extension/vscode/html-language-features) | 1.95.3 | Download on demand; VSIX includes the HTML server's TypeScript SDK |
+| [`vscode.css-language-features`](https://open-vsx.org/extension/vscode/css-language-features) | 1.95.3 | Download on demand |
+| [`vscode.emmet`](https://open-vsx.org/extension/vscode/emmet) | 1.95.3 | Download on demand |
+| `vscode.php-language-features` | 1.95.3 | Keep the pinned bundle: the gallery package declares `engines.vscode: 0.10.0` and fails the normal compatibility check |
+| Terminal Suggest, auth, Git Base, task providers, configuration/extension editing, Merge Conflict, Search Result, Simple Browser, custom Copilot adapter | — | Keep current bundled integration; not part of this qualification |
+
+The gallery selects compatible versions using its existing engine, target
+platform and channel checks. The versions above describe the tested packages,
+not a hard-coded restriction; new versions need runtime compatibility testing,
+and older packages need not expose every feature of the pinned tree. The four
+omitted language-feature manifests must also be absent from the system catalog,
+because a newer pinned system manifest with the same ID would shadow an older
+downloaded user extension. They are npm/Node-based user extensions, not native
+ports. `zig build host` stages the Node extension host; the TypeScript and HTML
+extensions supply their own SDKs when installed. The native test harness reads
+the pinned bundles in `host/dist/extensions`; release staging excludes the
+optional packages even when built from a full fixture prefix.
+
+Normal native CI exercises the complete pinned development fixture suite on
+Linux, macOS and Windows. Optional gallery qualification uses the existing E2E
+fixture assertions with `MINECODE_E2E_GALLERY_EXTENSIONS` pointing at unpacked
+VSIX payloads. On macOS, Open VSX searches and installed-gallery qualification
+passed for all four packages with signature verification enabled, and the
+ReleaseSmall package omitted the optional features and shared TypeScript SDK.
+The Open VSX payloads have not yet been qualified on Linux or Windows.
 
 ## Testing results panel
 
@@ -1572,8 +1620,9 @@ Regular face is downloaded/cached in CI rather than checked in.
   `RELATIVE_FILEPATH` obtains its label from the current workspace through
   the local-file subset of `ILabelService`, without reading the current
   directory. Custom/remote label formatters are not yet ported.
-  Standalone test compatibility and remaining unported upstream contracts are tracked in the
-  [Zig extension plan](zig-extension-lsp-plan.md).
+  Standalone test compatibility and remaining unported upstream contracts are
+  noted in the [extension system documentation](extensions.md#158-zigzls-language-features)
+  and [view audit](view-audit.md).
 
 The `ui/` package has its own README: [`ui/README.md`](../ui/README.md)
 covers the DOM tree, style cascade, box layout, paint pipeline, widgets,
@@ -1658,8 +1707,9 @@ before disposal. Copied terminal editors get independent instances.
 The terminal service uses the default profile and split working
 directory setting. The one-shot
 copy launch configuration from `TerminalEditorInput.copy` is still
-unported. The [shell inventory](workbench-shell-inventory.md) identifies
-the remaining native pointer and view callbacks. The window queue
+unported. Remaining native pointer and view callbacks are tracked in the
+[workbench audit](workbench-audit.md#terminal-boundaries-and-remaining-portable-gaps).
+The window queue
 delivers Escape cancellation to the captured drag owner and releases
 pointer capture on blur. An open context menu installs its own window
 capture and blur listeners and releases them before running its action.
@@ -1758,8 +1808,8 @@ through `reopenInTextEditor`, including when another group is active.
 
 ### Contribution ownership
 
-[The ownership audit](workbench-contribution-ownership.md) lists the workbench
-registrations by phase. Shared composition binds services and factories once
+The [workbench audit](workbench-audit.md#contribution-ownership) lists the
+workbench registrations by phase. Shared composition binds services and factories once
 per window. The registry runs Starting and Ready synchronously. The window
 dispatcher substitutes a 50 ms idle slice for the browser idle deadline and
 forces a turn after 500 ms for Restored and 3 s for Eventually. Restored
@@ -2842,8 +2892,8 @@ VS Code constructs the original and modified code editors in sibling elements of
 one document. Minecode passes the owning terminal window’s dispatcher to both
 constructors before contributions are installed or models are attached. This
 applies to ordinary and restored diff tabs, multi-file diffs and quick diff.
-The [diff editor audit](diff-editor-audit.md) maps these paths to the pinned
-implementation and records remaining differences.
+The implementation follows the pinned diff widget; remaining differences are
+noted below.
 
 - The diff editor view (`src/vs/editor/browser/widget/diffEditor/` plus
   `src/vs/workbench/browser/parts/editor/textDiffEditor.zig`) opens a
@@ -2919,7 +2969,7 @@ implementation and records remaining differences.
   the editor worker; identical content/options reuse a bounded result cache.
   The advanced Myers algorithm uses upstream's dense signed-diagonal arrays,
   and diff-specific wrapping/folding options are applied before mounting either
-  model. See the [Git diff performance measurements](perf/2026-11-28/git-diff.md).
+  model.
   Model-content events debounce a new diff by 200 ms and computation-option
   changes schedule immediate work. Presentation-only changes retain the mounted
   views and models; obsolete results are detached, including on disposal.
@@ -3468,7 +3518,7 @@ disposing a view body.
   initial tree. Background completion releases the initial reference and emits
   the change event, rather than forcing a full reparse. Unchanged subtrees
   are shared with explicit ownership; the tokenizer reads lines lazily and
-  skips reused nodes. See the [two-tree follow-up profile](perf/2026-11-28/README.md#two-tree-follow-up).
+  skips reused nodes.
 - Language configurations are registered on `LanguageService` with
   `registerLanguageConfiguration` and promoted on first use into the ported
   `LanguageConfigurationRegistry`, which implements upstream priority merging,
@@ -4036,9 +4086,8 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   the terminal cell mapping and upstream minimum-scroll policy. Sticky rows
   retain their overlay nodes and are invalidated through view events. Mouse
   navigation uses ViewController for click counts, word/line/document
-  selection, and multicursor behavior. See
-  [the mouse and sticky-scroll reveal audit](scroll-reveal-audit.md) for
-  upstream ownership, reproduction and remaining portable gaps. `editor.action.toggleStickyScroll` and
+  selection, and multicursor behavior. Remaining portable gaps are listed in
+  the [view audit](view-audit.md). `editor.action.toggleStickyScroll` and
   `editor.action.focusStickyScroll` are in the command palette; while focused,
   Up/Down select a row, Enter goes to it and Escape returns to the editor.
   The toggle is session-only because the TUI has no settings-write service.
@@ -4556,9 +4605,9 @@ a palette item.
 
 ## Porting status and roadmap
 
-- The remaining porting roadmap and its blockers live in
-  [`porting-inventory.md`](porting-inventory.md), and the inventory of missing
-  user-facing commands vs. upstream VS Code lives in
+- Current ownership and remaining work are tracked in the
+  [workbench audit](workbench-audit.md) and [view audit](view-audit.md). The
+  inventory of missing user-facing commands vs. upstream VS Code lives in
   [`missing-commands.md`](missing-commands.md). The computed
   editor-options substrate is now ported: `editor/common/config/editorOptions.zig`
   carries the option value types, the `IComputedEditorOptions` interface and

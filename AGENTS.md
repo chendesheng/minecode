@@ -155,8 +155,9 @@ The extension gallery is an intentional product difference from upstream:
 Minecode uses Open VSX's native search and identifier/version APIs rather than
 the VS Code Marketplace protocol for normal gallery queries. Keep the
 registry-specific adapter inside the gallery service and preserve upstream
-extension-management contracts. See `docs/extension-gallery-plan.md` for the
-provider decision and compatible-query fallback.
+extension-management contracts. See
+`docs/design.md#open-vsx-gallery-and-slim-releases` for the provider decision,
+release inventory and compatible-query fallback.
 
 ## Standalone UI library
 

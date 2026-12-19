@@ -4,7 +4,7 @@
 // decode/encode. The streaming encoders/decoders and the heuristic
 // `detectEncodingFromBuffer` guesses (which use jschardet/ICU in the browser
 // and node hosts) are not ported; the exact reasons are documented in
-// README.md and `docs/porting-inventory.md`.
+// README.md and `docs/design.md`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 

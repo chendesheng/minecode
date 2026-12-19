@@ -1080,7 +1080,7 @@ features by searching for `@id:vscode.typescript-language-features`,
 `@id:vscode.html-language-features`, `@id:vscode.css-language-features` or
 `@id:vscode.emmet`, then choosing Install. Syntax highlighting and basic
 editing are available without these downloads. See the
-[release inventory and qualification](extension-gallery-plan.md). Searches are delayed, cancellable and paged
+[release inventory and qualification](design.md#open-vsx-gallery-and-slim-releases). Searches are delayed, cancellable and paged
 on scroll; publisher, install counts, ratings, channel and update metadata
 appear in list rows and the editor. The extension icon remains unchanged when
 a pre-release bookmark is shown.
@@ -1211,9 +1211,11 @@ viewport-range providers, including theme rules and incremental result IDs.
 Inlay hints display themed, tracked injected text, support provider resolution
 and hover, and navigate on modifier-click without modifying document text. The
 negotiated capabilities are recorded in
-[the reference capture](zig-zls-reference-capabilities.json). The full LSP capability matrix
-is still in progress; see [the integration plan](zig-extension-lsp-plan.md). The default end-to-end suite also
-runs a real `vscode-languageclient` against a deterministic mock LSP server,
+[the reference capture](zig-zls-reference-capabilities.json). The advertised
+ZLS capability matrix is verified with the real extension/ZLS and the
+mandatory mock languageclient fixture on macOS; full upstream fidelity and
+Linux/Windows real-Zig runs remain unverified. The default end-to-end suite
+also runs a real `vscode-languageclient` against a deterministic mock LSP server,
 including nested save and workspace edits. The opt-in real-Zig suite also opens this repository as a workspace and
 checks its actual `range.zig`/`position.zig` sources, including a semantic-color
 change in the default Dark 2026 theme's terminal cells, cross-file navigation,

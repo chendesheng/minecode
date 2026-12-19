@@ -9,22 +9,10 @@ registrations made outside that subtree have separate lifetimes.
 
 Minecode registers **48 of 48** contributions with the pinned ID and phase
 before a native view mounts. The tables cover all 57 local contribution
-directories. The count measures registration and ownership. Behavior and
-UI differences are listed separately below.
-
-## Changes from the audit
-
-* Previously an eager constructor could run before a later descriptor was
-  registered. The editor now collects descriptors first and then runs the
-  eager phase. The state reader also accepts arbitrary contribution IDs.
-* Eight registrations depended on a native view. CodeLens, Suggest, both
-  hover controllers, Sticky Scroll, Code Actions, Inlay Hints and marker
-  navigation now obtain their resources through attachment events. Removing
-  a view no longer unregisters any of their factories.
-* CodeLens and Inlay Hints used different IDs from the pin. The lightbulb,
-  message and link controllers lacked independent editor registrations.
-  The indentation size picker was registered as a persistent contribution
-  even though upstream creates it for a single action.
+directories. The count measures registration and ownership. Remaining
+behavior and UI differences are listed under
+[Other lifetimes and remaining differences](#other-lifetimes-and-remaining-differences).
+Resolved audit history is available in `git log -- docs/editor-contribution-ownership.md`.
 
 ## Reference lifecycle
 
@@ -157,42 +145,3 @@ The phase column uses the names in the pinned TypeScript.
   editing. Both use the shared language feature debounce service, keyed by
   model and matching providers. The native execute-provider commands take a resolved
   model and an arena for their results.
-
-## Regression coverage
-
-* The [installed editor workflow](../scripts/e2e/cases/editor.e2e)
-  confirms the unusual terminator prompt and verifies that saving removes
-  line separators and paragraph separators.
-* [Color picker tests](../src/vs/editor/contrib/colorPicker/test/browser)
-  exercise provider fallback, tracked ranges, the swatch limit, color
-  formats, focus, pointer release, undo and activation modes.
-  The [installed picker workflow](../scripts/e2e/cases/color-picker.e2e)
-  opens the picker from the palette, clicks a different color presentation,
-  applies it and checks the saved file.
-* [Linked editing tests](../src/vs/editor/contrib/linkedEditing/test/browser/linkedEditing.test.zig)
-  cover all 42 active upstream cases for insertion, quick edits, selections,
-  word patterns, paste, deletion, undo, redo and multiline ranges. A separate
-  case checks paired edits, undo and model detachment.
-
-* [codeEditorWidget.test.zig](../src/vs/editor/test/browser/widget/codeEditorWidget.test.zig)
-  exercises eager lookup of a later registration, phase selection before a
-  view exists, lazy widget identity, model swaps, independent link requests,
-  synchronous and deferred completion, multiple selections and cancellation.
-  It checks paste range and indentation edits, marker severity, matching text
-  and Find suppression, definition link ranges and inline request cancellation.
-  It also constructs Suggest before a pooled editor has a model. The initial
-  selection matches [SuggestModel](../vscode/src/vs/editor/contrib/suggest/browser/suggestModel.ts)
-  at line 1, column 1 until the model supplies a cursor.
-* [diffEditorWidget.test.zig](../src/vs/editor/test/browser/widget/diffEditorWidget.test.zig)
-  exercises separate CodeLens controllers in both panes. The multi-diff
-  fixture in [extensionHostAdapter.zig](../src/vs/workbench/api/browser/extensionHostAdapter.zig)
-  checks retained controllers and widgets when an editor is recycled.
-* [codeEditorContributions.zig](../src/vs/editor/browser/widget/codeEditor/codeEditorContributions.zig)
-  tests the instantiation phases and round-trips state for arbitrary IDs.
-* [workbench.test.zig](../src/tui/workbench.test.zig) exercises Quick Fix in
-  both diff editors, message listener cleanup, the delayed indentation picker,
-  command registration order and Markdown navigation.
-* The installed [Markdown workflow](../scripts/e2e/cases/markdown.e2e)
-  opens two links from the same editor across a focus change.
-  [Multi-diff folding](../scripts/e2e/cases/multi-diff-folding.e2e)
-  scrolls past a folded diff and back through the editor pool.

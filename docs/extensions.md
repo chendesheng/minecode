@@ -76,7 +76,7 @@ gallery transport deliberately differs from upstream VS Code: normal Open VSX
 searches and identifier lookups use its native API, with response metadata
 normalized to the upstream-shaped gallery models. The compatible query
 transport handles custom compatible providers and unsupported native search
-criteria. See [the gallery decision](extension-gallery-plan.md#intentional-difference-from-upstream-vs-code).
+criteria. See [the gallery decision](design.md#open-vsx-gallery-and-slim-releases).
 The management transaction resolves dependencies/pack members before publishing
 active profile selections. Enablement accounts for dependency state and
 persists global/workspace overrides. `extensionsWorkbenchService.zig` delivers
@@ -2101,7 +2101,7 @@ active-editor mirror and terminal command switch. Logger, Output, progress and
 local filesystem actors now have owner modules; the `$getTools` and
 `$ensureActivation` stubs remain in the generic fallback.
 
-### 15.8 Zig/ZLS language features (in progress)
+### 15.8 Zig/ZLS language features
 
 The local Node host receives the enabled scanner inventory, including user
 extensions and declarative-only descriptions. Install `ziglang.vscode-zig` in
@@ -2109,9 +2109,12 @@ the effective VS Code extensions directory and use the same settings profile
 with explicit `zig.path`, `zig.zls.path` and `zig.zls.enabled: "on"`. The
 opt-in real-extension test uses Zig extension 0.7.0, Zig 0.17.0 and ZLS 0.17.0.
 It verifies both standalone and workspace activation, the actual initialize
-exchange, incremental hover, language status, the ZLS Output command and a
-workspace-symbol query/navigation, selection-range expansion, and syntax folding. See the [implementation record and remaining
-capabilities](zig-extension-lsp-plan.md) and the
+exchange, document synchronization, completion, hover, signature help,
+definition/declaration/type definition, references, document and workspace
+symbols, document highlights, code actions, formatting, rename/prepare rename,
+folding ranges, selection ranges, semantic tokens, inlay hints, language
+status, the ZLS Output command and workspace folders. The actual initialize
+exchange and provider interactions are recorded in the
 [captured negotiation](zig-zls-reference-capabilities.json).
 
 The transport fixtures also exercise local filesystem RPC, asynchronous
@@ -2119,7 +2122,7 @@ background document resolution, watcher registration and disposal, output
 channel lifecycle, progress reporting and cancellation, and optional workspace
 symbol resolution, and signature help (overload cycling, retriggers and UTF-16
 labels). Signature help supports real ZLS responses; rich documentation and
-scrolling remain gaps. Rename Symbol now prepares and applies real ZLS edits
+scrolling remain gaps. Rename Symbol prepares and applies real ZLS edits
 through the shared bulk-edit service, including the fixture’s refactoring
 preview and discard flow. New-symbol-name suggestions and full upstream rename
 controller behavior remain outstanding. Document/range semantic tokens now
@@ -2127,8 +2130,13 @@ use the existing sparse token store, shared theme palette, version cancellation,
 provider changes and binary deltas. Inlay hints now use the injected-text view
 projection, resolve label parts and tooltips, and support modifier-click
 locations/commands. Right-click symbol-navigation menus, target-location hover
-and full upstream controller fidelity remain outstanding; the
-full advertised ZLS capability matrix is not yet verified.
+and full upstream controller fidelity remain outstanding. Language-status
+tooltip details/commands and pinning, and the Output panel's inline filter
+widget and link decorations, also remain portable gaps.
+
+The advertised ZLS capability matrix passes with the real Zig extension/ZLS
+and the mandatory mock `vscode-languageclient` on macOS. Full upstream
+fidelity and Linux/Windows real-Zig runs remain unverified.
 
 The mandatory `lsp-language-features` fixture starts the real pinned
 `vscode-languageclient` against a deterministic stdio mock language server.
@@ -2223,7 +2231,7 @@ The workbench ports the local inventory half of VS Code 1.147.0's Extensions
 viewlet. The marketplace, remote/web extension servers, extension-details
 editor remain out of scope (see §16). Enabled user extensions now participate
 in the local Node host inventory, with individual API support tracked in the
-[Zig/LSP integration plan](zig-extension-lsp-plan.md).
+[Zig/ZLS language feature notes](#158-zigzls-language-features).
 
 ### 18.1 Scan sources and ownership
 

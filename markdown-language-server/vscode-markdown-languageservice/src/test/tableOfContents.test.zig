@@ -1,10 +1,9 @@
 // Port of `vscode-markdown-languageservice/src/test/tableOfContents.test.ts`.
 //
 // Native adaptations: assertions use the service's zero-based UTF-8 ranges
-// instead of LSP locations. The two upstream Cyrillic-slug tests are recorded
-// as a documented Phase 2 gap in `docs/markdown-language-service-port.md`;
-// heading structure, section ranges, duplicates and inline-markup stripping
-// are covered here.
+// instead of LSP locations. Heading structure, section ranges, duplicates,
+// inline-markup stripping and the upstream Unicode/Cyrillic slug cases are
+// covered here.
 
 const std = @import("std");
 const testing = std.testing;

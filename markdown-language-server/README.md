@@ -26,8 +26,8 @@ language features. The delivered structural and document-local surface is:
   and Markdown-owned validation markers through `MarkerService`, with
   resource-scoped settings.
 
-The design record and phased roadmap are in
-[`docs/markdown-language-service-port.md`](../docs/markdown-language-service-port.md).
+The design record is in
+[`docs/design.md`](../docs/design.md#markdown-language-features).
 All portable service and host phases are implemented. The remaining terminal
 adaptations are explicit: there is no OS file-drag source, the system clipboard
 cannot carry rich transfer formats, and external file renames surface as
