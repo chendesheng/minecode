@@ -418,6 +418,51 @@ pub const CellGrid = struct {
         self.putCodepoint(right - 1, bottom - 1, '╯', 1, paint);
     }
 
+    /// True when `(col, row)` is the base cell of a two-cell glyph.
+    fn isWideBase(self: *const CellGrid, col: usize, row: usize) bool {
+        return self.widthAt(col, row) == 2;
+    }
+
+    /// True when `(col, row)` is the continuation cell of a two-cell glyph.
+    fn isWideContinuation(self: *const CellGrid, col: usize, row: usize) bool {
+        return col > 0 and self.widthAt(col, row) == 0 and self.widthAt(col - 1, row) == 2;
+    }
+
+    /// Writes one cell's glyph planes without repairing neighbors. Callers
+    /// have already clipped offsets and hidden crossing wide glyphs.
+    fn writeCellAt(self: *CellGrid, at: usize, cluster: u32, width: usize, paint: PaintStyle) void {
+        self.cluster[at] = cluster;
+        self.grapheme[at] = 0;
+        self.fg[at] = paint.fg;
+        self.bg[at] = paint.bg;
+        self.attrs[at] = (paint.attrs & Attr.style_mask) |
+            (@as(u16, @intCast(wordWidth(width))) << Attr.width_shift);
+    }
+
+    /// Replaces one included cell with a space, keeping its paint and border.
+    /// Used when an edge cuts through a two-cell glyph and that half is
+    /// outside the region being written.
+    fn blankCellAt(self: *CellGrid, at: usize) void {
+        self.cluster[at] = ' ';
+        self.grapheme[at] = 0;
+        self.attrs[at] = (self.attrs[at] & Attr.style_mask) |
+            (@as(u16, 1) << Attr.width_shift);
+    }
+
+    fn blankCell(self: *CellGrid, col: usize, row: usize) void {
+        if (col >= self.cols or row >= self.rows) return;
+        self.blankCellAt(self.index(col, row));
+    }
+
+    /// Hides wide glyphs whose other half lies outside `[col, col + len)`.
+    /// The cells inside the span are about to be overwritten by the caller.
+    fn repairSpanBoundaries(self: *CellGrid, col: usize, row: usize, len: usize) void {
+        if (len == 0 or col >= self.cols or row >= self.rows) return;
+        const end = @min(self.cols, col + len);
+        if (col > 0 and self.isWideBase(col - 1, row)) self.blankCell(col - 1, row);
+        if (end < self.cols and end > col and self.isWideBase(end - 1, row)) self.blankCell(end, row);
+    }
+
     fn put(
         self: *CellGrid,
         col: usize,
@@ -427,29 +472,30 @@ pub const CellGrid = struct {
         paint: PaintStyle,
     ) void {
         if (col >= self.cols or row >= self.rows) return;
-        const i = self.index(col, row);
-        self.cluster[i] = cluster;
-        self.grapheme[i] = 0;
-        self.fg[i] = paint.fg;
-        self.bg[i] = paint.bg;
-        self.attrs[i] = (paint.attrs & Attr.style_mask) |
-            (@as(u16, @intCast(wordWidth(width))) << Attr.width_shift);
+        self.repairSpanBoundaries(col, row, 1);
+        self.writeCellAt(self.index(col, row), cluster, width, paint);
     }
 
     fn wordWidth(width: usize) usize {
         return @min(width, 2);
     }
 
-    /// Writes one cell by its flat index. The caller has already clipped the
-    /// index into the grid, so a run pays one `row * cols` per row instead of
-    /// one bounds-checked lookup per cell. Used by the paint fast paths.
+    /// Writes one complete glyph starting at flat index `at`. A two-cell glyph
+    /// also writes its continuation cell, and crossing wide glyphs at either
+    /// edge are hidden. Used by the paint fast paths.
     pub fn putCellAt(self: *CellGrid, at: usize, cp: u21, width: usize, paint: PaintStyle) void {
-        self.cluster[at] = cp;
-        self.grapheme[at] = 0;
-        self.fg[at] = paint.fg;
-        self.bg[at] = paint.bg;
-        self.attrs[at] = (paint.attrs & Attr.style_mask) |
-            (@as(u16, @intCast(wordWidth(width))) << Attr.width_shift);
+        if (at >= self.cols * self.rows or width == 0) return;
+        const cells = wordWidth(width);
+        const row = at / self.cols;
+        const col = at - row * self.cols;
+        if (cells == 2 and col + 1 >= self.cols) {
+            self.repairSpanBoundaries(col, row, 1);
+            self.writeCellAt(at, ' ', 1, paint);
+            return;
+        }
+        self.repairSpanBoundaries(col, row, cells);
+        self.writeCellAt(at, cp, cells, paint);
+        if (cells == 2) self.writeCellAt(at + 1, 0, 0, paint);
     }
 
     /// Writes a clipped run of printable ASCII cells starting at flat index
@@ -464,6 +510,8 @@ pub const CellGrid = struct {
         keep_background: bool,
     ) void {
         if (text.len == 0) return;
+        const row = start / self.cols;
+        self.repairSpanBoundaries(start - row * self.cols, row, text.len);
         const end = start + text.len;
         const attrs = (paint.attrs & Attr.style_mask) |
             (@as(u16, 1) << Attr.width_shift);
@@ -489,6 +537,8 @@ pub const CellGrid = struct {
         keep_background: bool,
     ) void {
         if (len == 0) return;
+        const row = start / self.cols;
+        self.repairSpanBoundaries(start - row * self.cols, row, len);
         const attrs = (paint.attrs & Attr.style_mask) |
             (@as(u16, @intCast(wordWidth(width))) << Attr.width_shift);
         @memset(self.cluster[start .. start + len], cp);
@@ -517,10 +567,13 @@ pub const CellGrid = struct {
             self.put(col, row, ' ', 1, paint);
             return;
         }
-        self.put(col, row, cp, width, paint);
-        if (width == 2) {
+        const cells = wordWidth(width);
+        self.repairSpanBoundaries(col, row, cells);
+        const at = self.index(col, row);
+        self.writeCellAt(at, cp, cells, paint);
+        if (cells == 2) {
             // The continuation cell is empty and advances no cursor of its own.
-            self.put(col + 1, row, 0, 0, paint);
+            self.writeCellAt(at + 1, 0, 0, paint);
         }
     }
 
@@ -554,9 +607,11 @@ pub const CellGrid = struct {
             '?';
         const id = try self.graphemes.intern(text);
         if (id != 0) self.has_graphemes = true;
-        self.put(col, row, first, cells, paint);
-        self.grapheme[self.index(col, row)] = id;
-        if (cells == 2) self.put(col + 1, row, 0, 0, paint);
+        self.repairSpanBoundaries(col, row, cells);
+        const at = self.index(col, row);
+        self.writeCellAt(at, first, cells, paint);
+        self.grapheme[at] = id;
+        if (cells == 2) self.writeCellAt(at + 1, 0, 0, paint);
     }
 
     /// Writes a multi-codepoint grapheme whose leading codepoint is already
@@ -584,10 +639,11 @@ pub const CellGrid = struct {
         const cells = @min(width, 2);
         const id = try self.graphemes.intern(text);
         if (id != 0) self.has_graphemes = true;
+        self.repairSpanBoundaries(col, row, cells);
         const idx = self.index(col, row);
-        self.putCellAt(idx, first, cells, paint);
+        self.writeCellAt(idx, first, cells, paint);
         self.grapheme[idx] = id;
-        if (cells == 2) self.putCellAt(idx + 1, 0, 0, paint);
+        if (cells == 2) self.writeCellAt(idx + 1, 0, 0, paint);
     }
 
     /// Returns the interned grapheme bytes at a cell, or an empty slice for a
@@ -632,6 +688,7 @@ pub const CellGrid = struct {
             (@as(u16, 1) << Attr.width_shift);
         var row = top;
         while (row < bottom) : (row += 1) {
+            self.repairSpanBoundaries(left, row, right - left);
             const start = row * self.cols + left;
             const end = row * self.cols + right;
             // Per-row plane fills instead of one bounds-checked put per cell.
@@ -734,21 +791,7 @@ pub const CellGrid = struct {
         if (x >= self.cols or y >= self.rows) return;
         const width = @min(image.cols, self.cols - x);
         const height = @min(image.rows, self.rows - y);
-        for (0..height) |row| {
-            if (x > 0 and self.widthAt(x - 1, y + row) == 2) self.blankGlyph(x - 1, y + row);
-            if (x + width < self.cols and self.widthAt(x + width - 1, y + row) == 2) self.blankGlyph(x + width, y + row);
-        }
         try self.blit(image, x, y, width, height);
-        if (width < image.cols) {
-            for (0..height) |row| {
-                if (image.widthAt(width - 1, row) == 2) self.blankGlyph(x + width - 1, y + row);
-            }
-        }
-    }
-
-    fn blankGlyph(self: *CellGrid, x: usize, y: usize) void {
-        const i = self.index(x, y);
-        self.putSpace(x, y, .{ .fg = self.fg[i], .bg = self.bg[i], .attrs = self.attrs[i] });
     }
 
     /// Removes cell borders from a rectangle without touching glyphs or
@@ -841,6 +884,9 @@ pub const CellGrid = struct {
         if (source.has_graphemes) self.has_graphemes = true;
         var row: usize = 0;
         while (row < copy_height) : (row += 1) {
+            const dest_y = dest_row + row;
+            const source_y = source_row + row;
+            self.repairSpanBoundaries(dest_col, dest_y, copy_width);
             const source_start = (source_row + row) * source.cols + source_col;
             const dest_start = (dest_row + row) * self.cols + dest_col;
             @memcpy(self.cluster[dest_start .. dest_start + copy_width], source.cluster[source_start .. source_start + copy_width]);
@@ -868,6 +914,12 @@ pub const CellGrid = struct {
                     const gid = source.grapheme[source_start + col];
                     self.grapheme[dest_start + col] = if (gid == 0) 0 else try self.graphemes.remap(source.graphemes, gid);
                 }
+            }
+            if (copy_width > 0) {
+                // Source halves cut by the copied rectangle become spaces
+                // instead of orphaned two-cell glyphs in the destination.
+                if (source.isWideContinuation(source_col, source_y)) self.blankCellAt(dest_start);
+                if (source.isWideBase(source_col + copy_width - 1, source_y)) self.blankCellAt(dest_start + copy_width - 1);
             }
         }
     }

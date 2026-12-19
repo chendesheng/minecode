@@ -174,6 +174,17 @@ fn encodeRoundedJoints(allocator: std.mem.Allocator, grid: *const CellGrid, row:
     }
 }
 
+/// A two-cell glyph is only safe to write when the following cell is its empty
+/// continuation; otherwise the terminal advances an extra column and shifts
+/// the rest of the row.
+fn hasWideContinuation(grid: *const CellGrid, row: usize, col: usize) bool {
+    if (col + 1 >= grid.cols) return false;
+    const next = row * grid.cols + col + 1;
+    if (grid.cluster[next] != 0) return false;
+    if (grid.has_graphemes and grid.grapheme[next] != 0) return false;
+    return grid.widthAt(col + 1, row) == 0;
+}
+
 fn encodeRow(
     allocator: std.mem.Allocator,
     grid: *const CellGrid,
@@ -232,6 +243,12 @@ fn encodeRow(
 
         try emitStyle(allocator, out, &current, &any_style, grid, index, depth, &current_pen);
         if (check_borders or current_pen != 0) try emitBorderPen(allocator, out, grid, index, &current_pen);
+        if (width == 2 and !hasWideContinuation(grid, row, col)) {
+            // Hide an orphaned wide glyph instead of writing two cells for it.
+            try out.append(allocator, ' ');
+            col += 1;
+            continue;
+        }
         if (grapheme_id != 0) {
             try out.appendSlice(allocator, grid.graphemes.get(grapheme_id));
             col += 1;

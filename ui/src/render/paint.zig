@@ -977,8 +977,6 @@ fn drawLayoutText(
             const cell_paint = if (keep_background) keepBackground(grid, @intCast(column), row, paint) else paint;
             const index = row_base + @as(usize, @intCast(column));
             grid.putCellAt(index, decoded.cp, @intCast(width), cell_paint);
-            // The continuation cell is empty and advances no cursor of its own.
-            if (width == 2) grid.putCellAt(index + 1, 0, 0, cell_paint);
         }
         column += width;
     }

@@ -1208,6 +1208,71 @@ test "paint: default measure does not split a wide glyph at the clip edge" {
     try std.testing.expectEqual(@as(u32, 0), grid.cluster[2]);
 }
 
+test "paint: overlay background hides a wide glyph cut at its left edge" {
+    const allocator = std.testing.allocator;
+    var doc = try dom.Document.init(allocator, .{ .cols = 6, .rows = 1 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .position = .absolute,
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+    });
+    doc.setRoot(root);
+
+    const text_color: ui.Color = .{ .r = 220, .g = 220, .b = 220 };
+    const line = try doc.createElement(.div);
+    try line.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .percent = 100 },
+        .height = .{ .cells = 1 },
+        .color = text_color,
+        .white_space = .nowrap,
+    });
+    _ = try root.appendChild(line);
+    _ = try line.appendChild(try doc.createText("a中x"));
+
+    const overlay_bg: ui.Color = .{ .r = 30, .g = 33, .b = 39 };
+    const overlay = try doc.createElement(.div);
+    try overlay.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 2 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 3 },
+        .height = .{ .cells = 1 },
+        .background = overlay_bg,
+    });
+    _ = try root.appendChild(overlay);
+    _ = try overlay.appendChild(try doc.createText("XY"));
+
+    var grid = try CellGrid.init(allocator, 6, 1);
+    defer grid.deinit();
+    try paintDocument(&doc, &grid);
+
+    // The overlay starts on the wide glyph's continuation cell, so the base is
+    // hidden instead of leaving a two-cell glyph followed by an extra space.
+    try std.testing.expectEqual(@as(u32, ' '), grid.cluster[1]);
+    try std.testing.expectEqual(@as(usize, 1), grid.widthAt(1, 0));
+    try std.testing.expectEqual(@as(u32, 0), grid.grapheme[1]);
+    try std.testing.expectEqual(cell.packColor(text_color), grid.fg[1]);
+    // Overlay content stays at its layout columns and keeps its background.
+    try std.testing.expectEqual(@as(u32, 'a'), grid.cluster[0]);
+    try std.testing.expectEqual(@as(u32, 'X'), grid.cluster[2]);
+    try std.testing.expectEqual(@as(u32, 'Y'), grid.cluster[3]);
+    try std.testing.expectEqual(cell.packColor(overlay_bg), grid.bg[4]);
+
+    const row = try grid.rowText(allocator, 0);
+    defer allocator.free(row);
+    try std.testing.expectEqualStrings("a XY ", row);
+
+    const encoded = try ui.ansi.encode(allocator, null, &grid, .{ .synchronized = false });
+    defer allocator.free(encoded);
+    try std.testing.expect(std.mem.indexOf(u8, encoded, "中") == null);
+}
+
 test "paint: text overflow ellipsis is a display-only inline line operation" {
     const allocator = std.testing.allocator;
     var surface = try ui.Window.init(allocator, .{ .cols = 6, .rows = 4 });

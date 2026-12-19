@@ -169,6 +169,35 @@ test "ansi: emits interned grapheme bytes" {
     try std.testing.expect(std.mem.indexOf(u8, encoded, "\u{1F469}\u{200D}\u{1F4BB}") != null);
 }
 
+test "ansi: hides wide glyphs that lack a continuation cell" {
+    const allocator = std.testing.allocator;
+    var grid = try CellGrid.init(allocator, 3, 1);
+    defer grid.deinit();
+
+    // Corrupt a wide glyph's continuation into an ordinary character without
+    // going through CellGrid's boundary repair.
+    grid.putCodepoint(0, 0, '中', 2, .{});
+    grid.cluster[1] = 'X';
+    grid.attrs[1] = (grid.attrs[1] & cell.Attr.style_mask) |
+        (@as(u16, 1) << cell.Attr.width_shift);
+
+    const out = try encode(allocator, null, &grid, .{ .synchronized = false });
+    defer allocator.free(out);
+    try std.testing.expect(std.mem.indexOf(u8, out, "中") == null);
+    // The orphan is written as one space, so X stays in column 2.
+    try std.testing.expect(std.mem.endsWith(u8, out, " X\x1b[0m"));
+
+    // A wide glyph in the last column has no continuation at all.
+    grid.clear();
+    grid.cluster[2] = '中';
+    grid.attrs[2] = (grid.attrs[2] & cell.Attr.style_mask) |
+        (@as(u16, 2) << cell.Attr.width_shift);
+    const edge = try encode(allocator, null, &grid, .{ .synchronized = false });
+    defer allocator.free(edge);
+    try std.testing.expect(std.mem.indexOf(u8, edge, "中") == null);
+    try std.testing.expect(std.mem.endsWith(u8, edge, "   \x1b[0m"));
+}
+
 test "ansi: underline styles emit SGR 4 subparameters after a plain fallback" {
     const allocator = std.testing.allocator;
     const cases = [_]struct {

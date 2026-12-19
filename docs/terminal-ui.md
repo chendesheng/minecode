@@ -783,6 +783,12 @@ One `CellGrid` per frame, as parallel typed arrays:
 | `border` | `u16` | interned cell-border set id; `0` = none. The id points into a table shared by the frame's two grids. |
 
 - Wide glyphs set their width and leave the continuation cell `cluster = 0`.
+  A wide glyph is an inseparable two-cell pair: any fill, span, blit, or
+  single-cell write that cuts either half hides the whole glyph by replacing
+  both cells with width-1 spaces that keep their existing paint and border.
+  Overlay edges therefore blank a crossing CJK/emoji glyph instead of leaving
+  an orphaned base that shifts the rest of the row. As a terminal boundary
+  guard, the ANSI encoder also emits an orphaned two-cell glyph as a space.
 - Grapheme interning keeps a cell 32 bits even for multi-codepoint clusters.
 - The POC uses one codepoint per cell and the host's width callback; grapheme
   segmentation and mode-2027 width negotiation are follow-ups.

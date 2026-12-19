@@ -70,6 +70,190 @@ test "CellGrid stores wide glyphs and continuation cells" {
     try std.testing.expectEqualStrings("a中b", text);
 }
 
+test "CellGrid fills hide wide glyphs cut by either edge" {
+    const allocator = std.testing.allocator;
+    var grid = try CellGrid.init(allocator, 4, 1);
+    defer grid.deinit();
+
+    const text_paint: PaintStyle = .{
+        .fg = packColor(.{ .r = 10, .g = 20, .b = 30 }),
+        .bg = packColor(.{ .r = 40, .g = 50, .b = 60 }),
+        .attrs = Attr.bold,
+    };
+    const fill_paint: PaintStyle = .{
+        .fg = packColor(.{ .r = 70, .g = 80, .b = 90 }),
+        .bg = packColor(.{ .r = 100, .g = 110, .b = 120 }),
+    };
+
+    // The fill starts on the continuation cell: the base to its left is hidden
+    // but keeps its own paint rather than taking the fill's background.
+    grid.putCodepoint(0, 0, '中', 2, text_paint);
+    grid.fillRect(1, 0, 2, 1, fill_paint);
+    try std.testing.expectEqual(@as(u32, ' '), grid.cluster[0]);
+    try std.testing.expectEqual(@as(usize, 1), grid.widthAt(0, 0));
+    try std.testing.expectEqual(text_paint.fg, grid.fg[0]);
+    try std.testing.expectEqual(text_paint.bg, grid.bg[0]);
+    try std.testing.expectEqual(Attr.bold, grid.attrs[0] & Attr.style_mask);
+    for (1..3) |col| {
+        try std.testing.expectEqual(@as(u32, ' '), grid.cluster[col]);
+        try std.testing.expectEqual(fill_paint.bg, grid.bg[col]);
+    }
+
+    // The fill ends on the base cell: its continuation to the right is hidden
+    // with the continuation's existing paint.
+    grid.clear();
+    grid.putCodepoint(2, 0, '中', 2, text_paint);
+    grid.fillRect(0, 0, 3, 1, fill_paint);
+    try std.testing.expectEqual(@as(u32, ' '), grid.cluster[3]);
+    try std.testing.expectEqual(@as(usize, 1), grid.widthAt(3, 0));
+    try std.testing.expectEqual(text_paint.fg, grid.fg[3]);
+    try std.testing.expectEqual(text_paint.bg, grid.bg[3]);
+    try std.testing.expectEqual(fill_paint.bg, grid.bg[2]);
+}
+
+test "CellGrid cell writes hide both halves of a wide glyph" {
+    const allocator = std.testing.allocator;
+    var grid = try CellGrid.init(allocator, 6, 1);
+    defer grid.deinit();
+
+    const text_paint: PaintStyle = .{
+        .fg = packColor(.{ .r = 10, .g = 20, .b = 30 }),
+        .bg = packColor(.{ .r = 40, .g = 50, .b = 60 }),
+    };
+    const new_paint: PaintStyle = .{ .bg = packColor(.{ .r = 70, .g = 80, .b = 90 }) };
+
+    grid.putCodepoint(1, 0, '中', 2, text_paint);
+    grid.putSpace(2, 0, new_paint);
+    try std.testing.expectEqual(@as(u32, ' '), grid.cluster[1]);
+    try std.testing.expectEqual(@as(usize, 1), grid.widthAt(1, 0));
+    try std.testing.expectEqual(text_paint.fg, grid.fg[1]);
+    try std.testing.expectEqual(text_paint.bg, grid.bg[1]);
+    try std.testing.expectEqual(new_paint.bg, grid.bg[2]);
+
+    grid.clear();
+    grid.putCodepoint(1, 0, '中', 2, text_paint);
+    grid.putCodepoint(1, 0, 'x', 1, new_paint);
+    try std.testing.expectEqual(@as(u32, 'x'), grid.cluster[1]);
+    try std.testing.expectEqual(@as(u32, ' '), grid.cluster[2]);
+    try std.testing.expectEqual(@as(usize, 1), grid.widthAt(2, 0));
+    try std.testing.expectEqual(text_paint.bg, grid.bg[2]);
+
+    grid.clear();
+    try grid.putGrapheme(1, 0, "👩\u{200D}💻", 2, text_paint);
+    grid.putAsciiSpan(grid.index(2, 0), "z", new_paint, false);
+    try std.testing.expectEqual(@as(u32, ' '), grid.cluster[1]);
+    try std.testing.expectEqual(@as(usize, 1), grid.widthAt(1, 0));
+    try std.testing.expectEqualStrings("", grid.graphemeAt(1, 0));
+
+    // Replacing two adjacent wide glyphs with a glyph between them hides the
+    // old left base and old right continuation too.
+    grid.clear();
+    grid.putCodepoint(1, 0, '甲', 2, text_paint);
+    grid.putCodepoint(3, 0, '乙', 2, text_paint);
+    grid.putCodepoint(2, 0, '丙', 2, new_paint);
+    try std.testing.expectEqual(@as(u32, ' '), grid.cluster[1]);
+    try std.testing.expectEqual(@as(usize, 1), grid.widthAt(1, 0));
+    try std.testing.expectEqual(@as(u32, '丙'), grid.cluster[2]);
+    try std.testing.expectEqual(@as(usize, 2), grid.widthAt(2, 0));
+    try std.testing.expectEqual(@as(u32, 0), grid.cluster[3]);
+    try std.testing.expectEqual(@as(usize, 0), grid.widthAt(3, 0));
+    try std.testing.expectEqual(@as(u32, ' '), grid.cluster[4]);
+    try std.testing.expectEqual(@as(usize, 1), grid.widthAt(4, 0));
+}
+
+test "CellGrid spans hide wide glyphs crossing their edges" {
+    const allocator = std.testing.allocator;
+    var grid = try CellGrid.init(allocator, 8, 1);
+    defer grid.deinit();
+    const paint: PaintStyle = .{ .bg = packColor(.{ .r = 5, .g = 6, .b = 7 }) };
+
+    grid.putCodepoint(3, 0, '中', 2, paint);
+    grid.putAsciiSpan(grid.index(4, 0), "ab", .{}, false);
+    try std.testing.expectEqual(@as(u32, ' '), grid.cluster[3]);
+    try std.testing.expectEqual(@as(usize, 1), grid.widthAt(3, 0));
+    try std.testing.expectEqual(@as(u32, 'a'), grid.cluster[4]);
+    try std.testing.expectEqual(@as(u32, 'b'), grid.cluster[5]);
+
+    grid.clear();
+    grid.putCodepoint(3, 0, '中', 2, paint);
+    grid.fillGlyphSpan(grid.index(1, 0), 3, '─', 1, .{}, false);
+    try std.testing.expectEqual(@as(u32, '─'), grid.cluster[3]);
+    try std.testing.expectEqual(@as(u32, ' '), grid.cluster[4]);
+    try std.testing.expectEqual(@as(usize, 1), grid.widthAt(4, 0));
+    try std.testing.expectEqual(paint.bg, grid.bg[4]);
+
+    // A wide glyph covered completely by the span leaves no extra blank cell.
+    grid.clear();
+    grid.putCodepoint(2, 0, '中', 2, paint);
+    grid.putAsciiSpan(grid.index(1, 0), "abcd", .{}, false);
+    try std.testing.expectEqual(@as(u32, 'a'), grid.cluster[1]);
+    try std.testing.expectEqual(@as(u32, 'd'), grid.cluster[4]);
+    try std.testing.expectEqual(@as(u32, 0), grid.cluster[5]);
+}
+
+test "CellGrid blit hides wide glyph halves cut by the source rectangle" {
+    const allocator = std.testing.allocator;
+    var source = try CellGrid.init(allocator, 4, 1);
+    defer source.deinit();
+    var dest = try CellGrid.init(allocator, 4, 1);
+    defer dest.deinit();
+    const paint: PaintStyle = .{ .fg = packColor(.{ .r = 10, .g = 20, .b = 30 }) };
+
+    source.putCodepoint(0, 0, '中', 2, paint);
+    source.putCodepoint(2, 0, 'x', 1, .{});
+    try dest.blitSub(&source, 0, 0, 1, 0, 2, 1);
+    try std.testing.expectEqual(@as(u32, ' '), dest.cluster[0]);
+    try std.testing.expectEqual(@as(usize, 1), dest.widthAt(0, 0));
+    try std.testing.expectEqual(paint.fg, dest.fg[0]);
+    try std.testing.expectEqual(@as(u32, 'x'), dest.cluster[1]);
+
+    dest.clear();
+    source.clear();
+    source.putCodepoint(0, 0, 'x', 1, .{});
+    source.putCodepoint(1, 0, '中', 2, paint);
+    try dest.blit(&source, 0, 0, 2, 1);
+    try std.testing.expectEqual(@as(u32, 'x'), dest.cluster[0]);
+    try std.testing.expectEqual(@as(u32, ' '), dest.cluster[1]);
+    try std.testing.expectEqual(@as(usize, 1), dest.widthAt(1, 0));
+    try std.testing.expectEqual(paint.fg, dest.fg[1]);
+
+    dest.clear();
+    source.clear();
+    source.putCodepoint(0, 0, 'x', 1, .{});
+    source.putCodepoint(1, 0, '中', 2, paint);
+    try dest.blitSub(&source, 0, 0, 1, 0, 2, 1);
+    try std.testing.expectEqual(@as(u32, '中'), dest.cluster[0]);
+    try std.testing.expectEqual(@as(usize, 2), dest.widthAt(0, 0));
+    try std.testing.expectEqual(@as(u32, 0), dest.cluster[1]);
+}
+
+test "CellGrid blit hides destination wide glyphs cut by its rectangle edges" {
+    const allocator = std.testing.allocator;
+    var source = try CellGrid.init(allocator, 2, 1);
+    defer source.deinit();
+    var dest = try CellGrid.init(allocator, 6, 1);
+    defer dest.deinit();
+    const paint: PaintStyle = .{ .bg = packColor(.{ .r = 20, .g = 30, .b = 40 }) };
+
+    source.putCodepoint(0, 0, 'a', 1, .{});
+    source.putCodepoint(1, 0, 'b', 1, .{});
+    dest.putCodepoint(1, 0, '中', 2, paint);
+    try dest.blit(&source, 2, 0, 2, 1);
+    try std.testing.expectEqual(@as(u32, ' '), dest.cluster[1]);
+    try std.testing.expectEqual(@as(usize, 1), dest.widthAt(1, 0));
+    try std.testing.expectEqual(paint.bg, dest.bg[1]);
+    try std.testing.expectEqual(@as(u32, 'a'), dest.cluster[2]);
+    try std.testing.expectEqual(@as(u32, 'b'), dest.cluster[3]);
+
+    dest.clear();
+    dest.putCodepoint(3, 0, '中', 2, paint);
+    try dest.blit(&source, 3, 0, 1, 1);
+    try std.testing.expectEqual(@as(u32, 'a'), dest.cluster[3]);
+    try std.testing.expectEqual(@as(u32, ' '), dest.cluster[4]);
+    try std.testing.expectEqual(@as(usize, 1), dest.widthAt(4, 0));
+    try std.testing.expectEqual(paint.bg, dest.bg[4]);
+}
+
 test "CellGrid clears a vanished cell" {
     const allocator = std.testing.allocator;
     var a = try CellGrid.init(allocator, 3, 1);
