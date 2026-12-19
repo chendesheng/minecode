@@ -8,11 +8,11 @@ answer = "bad"
 main :: IO ()
 main = print answer
 CONTENT
-file hie.yaml <<CONTENT
+file hie.yaml <<YAML
 cradle:
   direct:
     arguments: [Main.hs]
-CONTENT
+YAML
 launch Main.hs --cols 180 --rows 48
 expect extension-host() ready
 type Ctrl+P ">Toggle Problems"

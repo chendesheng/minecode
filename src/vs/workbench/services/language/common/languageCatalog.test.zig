@@ -242,6 +242,23 @@ test "workspace extensions: detect .e2e and tokenize the repository grammar" {
         .{ .line = "sh <<SCRIPT", .word = "sh", .scope = "keyword.control.minecode-e2e" },
         .{ .line = "    echo hi", .word = "echo", .scope = "support.function.builtin.shell" },
         .{ .line = "    SCRIPT", .word = "SCRIPT", .scope = "entity.name.tag.heredoc.minecode-e2e" },
+        // File heredoc tags embed the matching language and close at the delimiter.
+        .{ .line = "file request.json <<JSON", .word = "JSON", .scope = "entity.name.tag.heredoc.minecode-e2e" },
+        .{ .line = "{\"enabled\": true}", .word = "true", .scope = "constant.language.json" },
+        .{ .line = "JSON", .word = "JSON", .scope = "entity.name.tag.heredoc.minecode-e2e" },
+        .{ .line = "file README.md <<MD", .word = "MD", .scope = "entity.name.tag.heredoc.minecode-e2e" },
+        .{ .line = "# Heading", .word = "Heading", .scope = "entity.name.section.markdown" },
+        .{ .line = "MD", .word = "MD", .scope = "entity.name.tag.heredoc.minecode-e2e" },
+        .{ .line = "file src/folding.zig <<ZIG", .word = "ZIG", .scope = "entity.name.tag.heredoc.minecode-e2e" },
+        .{ .line = "pub const marker = 1;", .word = "pub", .scope = "keyword.storage.zig" },
+        .{ .line = "ZIG", .word = "ZIG", .scope = "entity.name.tag.heredoc.minecode-e2e" },
+        .{ .line = "file app.ts <<TS", .word = "TS", .scope = "entity.name.tag.heredoc.minecode-e2e" },
+        .{ .line = "export const answer = 42;", .word = "export", .scope = "keyword.control.export.ts" },
+        .{ .line = "TS", .word = "TS", .scope = "entity.name.tag.heredoc.minecode-e2e" },
+        .{ .line = "file example.py <<PY", .word = "PY", .scope = "entity.name.tag.heredoc.minecode-e2e" },
+        .{ .line = "def hello():", .word = "def", .scope = "storage.type.function.python" },
+        .{ .line = "PY", .word = "PY", .scope = "entity.name.tag.heredoc.minecode-e2e" },
+        .{ .line = "launch app.ts", .word = "launch", .scope = "keyword.control.minecode-e2e" },
     };
     var state: ?*@import("vscode_textmate").main.StateStack = null;
     for (lines) |case| {
@@ -254,6 +271,79 @@ test "workspace extensions: detect .e2e and tokenize the repository grammar" {
                 break;
             }
         } else return error.ExpectedToken;
+    }
+}
+
+test "workspace extensions: embedded file heredocs load language grammars and close at the tag" {
+    const allocator = testing.allocator;
+    const io = testing.io;
+    const textmate = @import("../../textMate/browser/textMateTokenizationFeature.zig");
+    var registry = try extensions_registry.scanWorkspaceDescriptions(allocator, io, &.{}, &.{}, &.{"."});
+    defer registry.deinit();
+    textmate.setGrammarCatalog(registry.grammars);
+    defer textmate.setGrammarCatalog(&.{});
+
+    var catalog = try WorkbenchLanguageCatalog.create(allocator, io);
+    defer catalog.deinit();
+    try catalog.setDeclarative(&registry);
+    var harness: Harness = undefined;
+    try harness.init(allocator);
+    defer harness.deinit();
+    const interface = catalog.interface();
+    try interface.register_languages(interface.context, &harness.service);
+    const id = harness.service.guessLanguageIdByFilepathOrFirstLine("scripts/e2e/cases/editor.e2e", null).?;
+
+    var worker = try textmate.WorkerRegistry.init(allocator);
+    defer worker.deinit();
+    const grammar = (try worker.loadGrammarForLanguage(io, id, 1)).?;
+    const cases = [_]struct { tag: []const u8, content_scope: []const u8, sample: []const u8 }{
+        .{ .tag = "ZIG", .content_scope = "meta.embedded.block.zig", .sample = "pub fn main() void {}" },
+        .{ .tag = "JSON", .content_scope = "meta.embedded.block.json", .sample = "{\"enabled\": true}" },
+        .{ .tag = "json", .content_scope = "meta.embedded.block.json", .sample = "{\"enabled\": true}" },
+        .{ .tag = "JSONC", .content_scope = "meta.embedded.block.jsonc", .sample = "{\"enabled\": true}" },
+        .{ .tag = "JS", .content_scope = "meta.embedded.block.javascript", .sample = "const value = 1;" },
+        .{ .tag = "JSX", .content_scope = "meta.embedded.block.jsx", .sample = "const value = <div />;" },
+        .{ .tag = "TS", .content_scope = "meta.embedded.block.typescript", .sample = "export const answer = 42;" },
+        .{ .tag = "TSX", .content_scope = "meta.embedded.block.tsx", .sample = "export const App = () => <div />;" },
+        .{ .tag = "PY", .content_scope = "meta.embedded.block.python", .sample = "def hello(): pass" },
+        .{ .tag = "RUBY", .content_scope = "meta.embedded.block.ruby", .sample = "def hello; end" },
+        .{ .tag = "RUST", .content_scope = "meta.embedded.block.rust", .sample = "fn main() {}" },
+        .{ .tag = "GO", .content_scope = "meta.embedded.block.go", .sample = "package main" },
+        .{ .tag = "C", .content_scope = "meta.embedded.block.c", .sample = "int main(void) { return 0; }" },
+        .{ .tag = "CPP", .content_scope = "meta.embedded.block.cpp", .sample = "int main() { return 0; }" },
+        .{ .tag = "JAVA", .content_scope = "meta.embedded.block.java", .sample = "class Main {}" },
+        .{ .tag = "SWIFT", .content_scope = "meta.embedded.block.swift", .sample = "let value = 1" },
+        .{ .tag = "HTML", .content_scope = "meta.embedded.block.html", .sample = "<div>text</div>" },
+        .{ .tag = "CSS", .content_scope = "meta.embedded.block.css", .sample = "body { color: red; }" },
+        .{ .tag = "SCSS", .content_scope = "meta.embedded.block.scss", .sample = "$color: red;" },
+        .{ .tag = "MD", .content_scope = "meta.embedded.block.markdown", .sample = "# Heading" },
+        .{ .tag = "YAML", .content_scope = "meta.embedded.block.yaml", .sample = "key: value" },
+        .{ .tag = "TOML", .content_scope = "meta.embedded.block.toml", .sample = "key = \"value\"" },
+        .{ .tag = "SH", .content_scope = "meta.embedded.block.shell", .sample = "echo hi" },
+    };
+    for (cases) |case| {
+        const open = try std.fmt.allocPrint(allocator, "file fixture <<{s}", .{case.tag});
+        defer allocator.free(open);
+        var state: ?*@import("vscode_textmate").main.StateStack = null;
+        var result = try grammar.tokenizeLine(io, open, state, 0);
+        state = result.rule_stack;
+        result = try grammar.tokenizeLine(io, case.sample, state, 0);
+        state = result.rule_stack;
+        var has_content_scope = false;
+        var has_embedded_scope = false;
+        for (result.tokens) |token| {
+            if (token.scopes.len > 2) has_embedded_scope = true;
+            for (token.scopes) |scope| {
+                if (std.mem.eql(u8, scope, case.content_scope)) has_content_scope = true;
+            }
+        }
+        try testing.expect(has_content_scope);
+        try testing.expect(has_embedded_scope);
+        result = try grammar.tokenizeLine(io, case.tag, state, 0);
+        state = result.rule_stack;
+        try testing.expectEqualStrings("entity.name.tag.heredoc.minecode-e2e", lastScopeAt(result.tokens, 0) orelse return error.ExpectedToken);
+        result = try grammar.tokenizeLine(io, "launch fixture", state, 0);
+        try testing.expectEqualStrings("keyword.control.minecode-e2e", lastScopeAt(result.tokens, 0) orelse return error.ExpectedToken);
     }
 }
 

@@ -2,7 +2,7 @@
 install-extension ms-python.vscode-python-envs@1.44.0 --timeout 300 --proposed-api
 install-extension ms-python.python@2026.10.0 --timeout 300 --proposed-api
 settings {"python.defaultInterpreterPath":"${workspaceFolder}/.venv","python.testing.unittestEnabled":false,"python.testing.pytestEnabled":true,"python.useEnvironmentsExtension":true}
-file test_probe.py <<CONTENT
+file test_probe.py <<PY
 import pathlib
 import sys
 
@@ -14,7 +14,7 @@ def test_fail():
 
 if __name__ == '__main__':
     pathlib.Path(__file__).with_name('gallery-python-run.txt').write_text(sys.prefix)
-CONTENT
+PY
 file .minecode/settings.json "{\"python.testing.autoTestDiscoverOnSaveEnabled\":false}\n"
 sh <<SETUP
     set -e

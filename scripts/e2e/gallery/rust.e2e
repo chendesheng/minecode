@@ -1,12 +1,12 @@
 # Rust Analyzer reports a real Cargo type diagnostic
 install-extension rust-lang.rust-analyzer@0.3.3130 --timeout 300
 file src/lib.rs "pub fn answer() -> i32 { \"bad\" }\n"
-file Cargo.toml <<CONTENT
+file Cargo.toml <<TOML
 [package]
 name = "gallery_probe"
 version = "0.1.0"
 edition = "2024"
-CONTENT
+TOML
 launch src/lib.rs --cols 180 --rows 48
 expect extension-host() ready
 type Ctrl+P ">Toggle Problems"

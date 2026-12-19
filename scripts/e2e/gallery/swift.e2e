@@ -2,11 +2,11 @@
 install-extension swiftlang.swift-vscode@2.18.1 --timeout 300
 install-extension fixtures/command-client.vsix
 file Sources/GalleryProbe/Probe.swift "public func answer() -> Int { return \"bad\" }\n"
-file Package.swift <<CONTENT
+file Package.swift <<SWIFT
 // swift-tools-version: 6.0
 import PackageDescription
 let package = Package(name: "GalleryProbe", targets: [.target(name: "GalleryProbe")])
-CONTENT
+SWIFT
 launch Sources/GalleryProbe/Probe.swift --cols 180 --rows 48
 expect extension-host() ready
 type Ctrl+P ">Toggle Problems"

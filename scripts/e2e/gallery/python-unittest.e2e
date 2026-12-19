@@ -2,7 +2,7 @@
 install-extension ms-python.vscode-python-envs@1.44.0 --timeout 300 --proposed-api
 install-extension ms-python.python@2026.10.0 --timeout 300 --proposed-api
 settings {"python.defaultInterpreterPath":"python","python.testing.unittestEnabled":true,"python.testing.pytestEnabled":false,"python.useEnvironmentsExtension":true}
-file test_probe.py <<CONTENT
+file test_probe.py <<PY
 import unittest
 
 class Probe(unittest.TestCase):
@@ -10,7 +10,7 @@ class Probe(unittest.TestCase):
         self.assertEqual(1, 1)
     def test_fail(self):
         self.assertEqual(1, 2)
-CONTENT
+PY
 launch test_probe.py --cols 180 --rows 48
 expect extension-host() ready
 # The Testing activity appears when the extension registers its controller.

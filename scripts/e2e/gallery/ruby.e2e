@@ -2,10 +2,10 @@
 install-extension Shopify.ruby-lsp@0.10.8 --timeout 300
 settings {"rubyLsp.rubyVersionManager":{"identifier":"none"},"rubyLsp.bundleGemfile":"Gemfile"}
 file lib/probe.rb "def answer(\n"
-file Gemfile <<CONTENT
+file Gemfile <<RUBY
 source 'https://rubygems.org'
 gem 'ruby-lsp', '0.26.11'
-CONTENT
+RUBY
 file Gemfile.lock <<CONTENT
 GEM
   remote: https://rubygems.org/
