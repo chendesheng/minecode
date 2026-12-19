@@ -24,7 +24,7 @@ test "Output: file-backed channel append, clear, replace and selected-channel li
     defer registration.dispose();
     var loggers = FileLoggerService.init(a, std.testing.io, files.interface());
     defer loggers.deinit();
-    var output = OutputService.init(a, files.interface(), &loggers);
+    var output = OutputService.init(a, io, files.interface(), &loggers);
     defer output.deinit();
     try output.attach();
     try files.writeFileUri(uri, "firsté\n", .{ .create = true, .overwrite = true });
@@ -59,7 +59,7 @@ test "Output: source-less channels keep append/replace/clear content in memory" 
     defer registration.dispose();
     var loggers = FileLoggerService.init(a, std.testing.io, files.interface());
     defer loggers.deinit();
-    var output = OutputService.init(a, files.interface(), &loggers);
+    var output = OutputService.init(a, std.testing.io, files.interface(), &loggers);
     defer output.deinit();
     try output.attach();
 
@@ -77,4 +77,44 @@ test "Output: source-less channels keep append/replace/clear content in memory" 
     const descriptors = try output.getChannelDescriptors(a);
     defer a.free(descriptors);
     try std.testing.expectEqualStrings("Tasks", descriptors[0].label);
+}
+
+test "Output: channel documents mirror content and resolve output language ids" {
+    const a = std.testing.allocator;
+    var provider = disk.DiskFileSystemProvider.init(a, std.testing.io);
+    defer provider.deinit();
+    var files = file_service.ProviderFileService.init(a);
+    defer files.deinit();
+    const registration = try files.registerProvider("file", provider.interface());
+    defer registration.dispose();
+    var loggers = FileLoggerService.init(a, std.testing.io, files.interface());
+    defer loggers.deinit();
+    var output = OutputService.init(a, std.testing.io, files.interface(), &loggers);
+    defer output.deinit();
+    try output.attach();
+
+    const channel = try output.registerChannel(.{ .id = "plain", .label = "Plain" });
+    try std.testing.expectEqualStrings("Log", channel.document.model.getLanguageId());
+    const log_channel = try output.registerChannel(.{ .id = "log", .label = "Log", .log = true });
+    try std.testing.expectEqualStrings("log", log_channel.document.model.getLanguageId());
+    const custom = try output.registerChannel(.{ .id = "custom", .label = "Custom", .language_id = "json" });
+    try std.testing.expectEqualStrings("json", custom.document.model.getLanguageId());
+
+    try output.append("plain", "first\n");
+    var value = try channel.document.model.getValue(.TextDefined, true);
+    defer value.deinit();
+    try std.testing.expectEqualStrings("first\n", value.items);
+    try output.append("plain", "second\n");
+    var value2 = try channel.document.model.getValue(.TextDefined, true);
+    defer value2.deinit();
+    try std.testing.expectEqualStrings("first\nsecond\n", value2.items);
+    try output.replace("plain", "replacement");
+    var value3 = try channel.document.model.getValue(.TextDefined, true);
+    defer value3.deinit();
+    try std.testing.expectEqualStrings("replacement", value3.items);
+    try output.update("plain", .Clear, null);
+    var value4 = try channel.document.model.getValue(.TextDefined, true);
+    defer value4.deinit();
+    try std.testing.expectEqualStrings("", value4.items);
+    try std.testing.expect(!channel.document.isDirty());
 }

@@ -384,13 +384,11 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             defer window.deinit();
             const wb = window.workbench;
             const view = (try wb.views_api.openView(@import("../../../output/browser/outputView.zig").OutputViewPane, true)).?;
-            try std.testing.expect(view.auto_scroll);
+            try std.testing.expect(!view.scroll_lock);
             try wb.commands.execute("workbench.output.action.toggleAutoScroll");
-            try std.testing.expect(!view.auto_scroll);
+            try std.testing.expect(view.scroll_lock);
             try wb.commands.execute("workbench.output.action.toggleAutoScroll");
-            try std.testing.expect(view.auto_scroll);
-            _ = try view.handleKey(&.{ .key = .up });
-            try std.testing.expect(!view.auto_scroll);
+            try std.testing.expect(!view.scroll_lock);
         }
 
         test "Output: Enter opens the channel picker" {

@@ -104,6 +104,11 @@ pub const CompositeBody = struct {
                 if (value.*) |*view| try view.mount(parent);
             }
 
+            fn focus(context: *anyopaque) void {
+                const value: *?T = @ptrCast(@alignCast(context));
+                if (value.*) |*view| view.focus();
+            }
+
             fn layout(context: *anyopaque, _: *ui.Node, options: CompositeLayout) !bool {
                 const value: *?T = @ptrCast(@alignCast(context));
                 const view = if (value.*) |*v| v else return false;
@@ -115,6 +120,7 @@ pub const CompositeBody = struct {
             .context = slot,
             .mount = Adapter.show,
             .single_view = .from(T, slot),
+            .focus = if (@hasDecl(T, "focus")) Adapter.focus else null,
             .set_focused = if (@hasDecl(T, "setFocus")) Adapter.setFocused else null,
             .layout = Adapter.layout,
             .title_menu_id = if (@hasDecl(T, "title_menu_id")) T.title_menu_id else null,

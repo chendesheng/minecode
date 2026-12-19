@@ -79,7 +79,7 @@ grouped row below. Fill it in as the implementation lands.
 
 | View and status | Pinned file, methods and upstream tests | Zig owners and prerequisites | Trigger → updates → disposal | Regression and result | Boundary adaptations and open gaps |
 | --- | --- | --- | --- | --- | --- |
-| Output · open | `outputView.ts` · `renderBody`, `setInput`, `OutputEditor`, `FilterController` | `outputView.zig` currently builds spans in `renderDom` | Trace visibility, channel change, input cancellation and teardown | Add rapid channel switch and filter tests | Editor-backed rendering is missing |
+| Output · open | `outputView.ts` · `renderBody`, `setInput`, `OutputEditor`, `FilterController` | `outputView.zig` mounts the ported `Editor`/`IEditorView` via `OutputEditor`; channel documents live in `outputServices.zig`; filters use hidden areas and find decorations; `log` grammar and `log`/`Log` modes are bundled | Trace visibility, channel change, input cancellation and teardown | Direct Output view tests cover editor rendering, log tokenization, read-only options, channel switching, filtering (full and incremental), smart scroll, focus/key routing and empty state; workbench tests cover mounted focus, links, filtering and wheel scrolling | Inline `FilterViewPane` widget/more-filters menu, view-title channel dropdown, compound logs/log-entry categories and `OutputLinkProvider` underlines remain open; one-row header and click-link mouse-target adapter are terminal substitutions |
 
 Each stage's exit checks below apply **in addition** to this review. A
 portable gap keeps the affected entry open even if its grid count is zero.

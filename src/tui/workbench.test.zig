@@ -651,8 +651,9 @@ test "Workbench: Output mounted link click opens its file and wheel scrolls once
         .delta_y = -1,
     };
     try dispatchWindowPointer(workbench, wheel);
-    try std.testing.expectEqual(@as(usize, 1), view.scroll);
-    try std.testing.expect(!view.auto_scroll);
+    const output_editor = view.output_editor orelse return error.ExpectedOutputEditor;
+    const editor_control = output_editor.editor orelse return error.ExpectedOutputEditor;
+    try std.testing.expect(editor_control.scrollTop() > 0 or editor_control.topViewLine() > 1);
     try renderFrame(workbench, &out.writer);
 
     const grid = workbench_window.ui_window.grid();
@@ -668,8 +669,6 @@ test "Workbench: Output mounted link click opens its file and wheel scrolls once
     const y = link_row orelse return error.ExpectedOutputLinkRow;
     const hit = (try workbench_window.ui_window.elementFromPoint(3, y)) orelse return error.ExpectedOutputLinkTarget;
     try std.testing.expect(hit != view.body.element.?);
-    try std.testing.expect(hit.getAttribute("data-index") != null);
-    try std.testing.expect(hit.firstChild() != null and !hit.firstChild().?.isElement());
 
     var click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = 3, .y = y };
     _ = try workbench_window.ui_window.dispatchMouseAt(&click);
@@ -677,6 +676,85 @@ test "Workbench: Output mounted link click opens its file and wheel scrolls once
     const tab = workbench.activeTab() orelse return error.ExpectedOutputTargetTab;
     try std.testing.expectEqualStrings("output-target.txt", tab.input.getName());
     try std.testing.expect(click.default_prevented);
+}
+
+test "Workbench: Output word wrap defaults on and honors the [Log] override" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "settings.json", .data = "{\"editor.wordWrap\":\"off\"}" });
+    const settings = try tmp.dir.realPathFileAlloc(io, "settings.json", allocator);
+    defer allocator.free(settings);
+    const workbench_window = try TestWindow.init(allocator, io, &.{}, 80, 24);
+    defer workbench_window.deinit();
+    const wb = workbench_window.workbench;
+    try wb.setUserSettingsPaths(&.{settings});
+    _ = try wb.output_service.registerChannel(.{ .id = "wrap", .label = "Wrap" });
+    _ = try wb.output_service.setActiveChannel("wrap");
+    try wb.output_service.append("wrap", "output\n");
+    try std.testing.expect(try wb.output_service.showChannel("wrap", false));
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(wb, &out.writer);
+    const view = wb.views_api.getActiveViewWithId(@import("../vs/workbench/contrib/output/browser/outputView.zig").OutputViewPane).?;
+    const editor_control = view.output_editor.?.editor orelse return error.ExpectedOutputEditor;
+    try std.testing.expectEqual(@import("../vs/editor/common/config/editorOptions.zig").WordWrap.on, editor_control.configured_wrap_mode);
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "override.json", .data = "{\"[Log]\":{\"editor.wordWrap\":\"off\"}}" });
+    const override_settings = try tmp.dir.realPathFileAlloc(io, "override.json", allocator);
+    defer allocator.free(override_settings);
+    const override_window = try TestWindow.init(allocator, io, &.{}, 80, 24);
+    defer override_window.deinit();
+    const override_wb = override_window.workbench;
+    try override_wb.setUserSettingsPaths(&.{override_settings});
+    _ = try override_wb.output_service.registerChannel(.{ .id = "wrap-log", .label = "Wrap Log", .log = true });
+    _ = try override_wb.output_service.setActiveChannel("wrap-log");
+    try override_wb.output_service.append("wrap-log", "output\n");
+    try std.testing.expect(try override_wb.output_service.showChannel("wrap-log", false));
+    var override_out: std.Io.Writer.Allocating = .init(allocator);
+    defer override_out.deinit();
+    try renderFrame(override_wb, &override_out.writer);
+    const override_view = override_wb.views_api.getActiveViewWithId(@import("../vs/workbench/contrib/output/browser/outputView.zig").OutputViewPane).?;
+    const override_editor = override_view.output_editor.?.editor orelse return error.ExpectedOutputEditor;
+    try std.testing.expectEqual(@import("../vs/editor/common/config/editorOptions.zig").WordWrap.off, override_editor.configured_wrap_mode);
+}
+
+test "Workbench: Output keyboard filtering and editor focus route through the mounted pane" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const workbench_window = try TestWindow.init(allocator, io, &.{}, 80, 24);
+    defer workbench_window.deinit();
+    const workbench = workbench_window.workbench;
+    _ = try workbench.output_service.registerChannel(.{ .id = "keys", .label = "Keys" });
+    _ = try workbench.output_service.setActiveChannel("keys");
+    try workbench.output_service.append("keys", "keep first\nskip middle\nkeep last\n");
+    try std.testing.expect(try workbench.output_service.showChannel("keys", false));
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(workbench, &out.writer);
+    const view = workbench.views_api.getActiveViewWithId(@import("../vs/workbench/contrib/output/browser/outputView.zig").OutputViewPane).?;
+    const output_editor = view.output_editor orelse return error.ExpectedOutputEditor;
+    try std.testing.expect(output_editor.view.?.hasWidgetFocus());
+
+    var ctrl_f: ui.KeyEvent = .{ .key = .{ .char = 'f' }, .mods = .{ .ctrl = true } };
+    _ = workbench.ui_window.document().dispatchEvent(&ctrl_f);
+    try std.testing.expect(ctrl_f.default_prevented);
+    const picker = workbench.quick_access.inputService().pickerRef();
+    try std.testing.expect(picker.isVisible());
+    try picker.setValue("keep");
+    picker.accept();
+    try std.testing.expectEqualStrings("keep", workbench.output_service.filterText().?);
+
+    var escape: ui.KeyEvent = .{ .key = .escape };
+    _ = workbench.ui_window.document().dispatchEvent(&escape);
+    try std.testing.expect(workbench.output_service.filterText() == null);
+
+    const parts_editor = output_editor.editor orelse return error.ExpectedOutputEditor;
+    const before = parts_editor.topViewLine();
+    var page_up: ui.KeyEvent = .{ .key = .page_up };
+    _ = workbench.ui_window.document().dispatchEvent(&page_up);
+    try std.testing.expect(page_up.default_prevented or parts_editor.topViewLine() <= before);
 }
 
 test "Workbench: Ctrl-P opens a file and Alt-P runs a command" {

@@ -85,6 +85,7 @@ pub const WorkbenchLanguageCatalog = struct {
                 .id = language.id,
                 .aliases = language.names,
                 .extensions = language.extensions,
+                .mimetypes = if (language.mimetypes.len > 0) language.mimetypes else null,
             };
         }
         self.bundled_languages = registrations;

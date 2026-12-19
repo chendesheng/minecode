@@ -3,9 +3,10 @@
 //
 // Terminal adaptation: upstream's DelegatedOutputChannelModel writes a
 // source-less channel to a delegated log file and reads it back through an
-// editor text model. The terminal has no output editor model here, so
-// source-less channels keep the same append/replace/clear/update contract in
-// an owned buffer. File-backed channels keep the existing file slice.
+// editor text model. Here file-backed channels keep the existing file slice
+// and source-less channels keep the same append/replace/clear/update contract
+// in an owned buffer; `OutputService` mirrors both into the channel's shared
+// `EditorDocument` for the editor-backed Output view.
 const std = @import("std");
 const files = @import("../../../../platform/files/common/files.zig");
 const Mode = @import("../../../services/output/common/output.zig").OutputChannelUpdateMode;

@@ -15,6 +15,7 @@ const CommentRule = language_configuration.CommentRule;
 const LineCommentConfig = language_configuration.LineCommentConfig;
 const CharacterPair = language_configuration.CharacterPair;
 const FoldingRules = language_configuration.FoldingRules;
+const output = @import("../../output/common/output.zig");
 
 var standard_brackets = [_]CharacterPair{
     .{ "{", "}" },
@@ -29,6 +30,8 @@ pub const BundledLanguage = struct {
     /// language picker and status bar use the same names.
     names: []const []const u8,
     extensions: []const []const u8,
+    /// Upstream the built-in output/log modes are registered by MIME type.
+    mimetypes: []const []const u8 = &.{},
 };
 
 /// Languages whose grammars are bundled with textmate.zig, grouped by language
@@ -52,6 +55,8 @@ pub const bundled_languages = [_]BundledLanguage{
     .{ .id = "scss", .names = &.{"SCSS"}, .extensions = &.{".scss"} },
     .{ .id = "markdown", .names = &.{"Markdown"}, .extensions = &.{ ".md", ".markdown" } },
     .{ .id = "search-result", .names = &.{"Search Result"}, .extensions = &.{".code-search"} },
+    .{ .id = "log", .names = &.{"Log"}, .extensions = &.{ ".log", "*.log.?" }, .mimetypes = &.{"text/x-code-log-output"} },
+    .{ .id = "Log", .names = &.{"Output"}, .extensions = &.{}, .mimetypes = &.{"text/x-code-output"} },
     .{ .id = "yaml", .names = &.{"YAML"}, .extensions = &.{ ".yaml", ".yml" } },
     .{ .id = "toml", .names = &.{"TOML"}, .extensions = &.{".toml"} },
     .{ .id = "shellscript", .names = &.{"Shell Script"}, .extensions = &.{ ".sh", ".bash" } },
@@ -153,7 +158,11 @@ test "language detection by path" {
     var service = LanguageService.init(allocator, &codec);
     defer service.deinit();
     for (bundled_languages) |bundled| {
-        try service.registerLanguage(.{ .id = bundled.id, .extensions = bundled.extensions });
+        try service.registerLanguage(.{
+            .id = bundled.id,
+            .extensions = bundled.extensions,
+            .mimetypes = if (bundled.mimetypes.len > 0) bundled.mimetypes else null,
+        });
     }
 
     try std.testing.expectEqualStrings("zig", service.guessLanguageIdByFilepathOrFirstLine("src/main.zig", null).?);
@@ -162,4 +171,6 @@ test "language detection by path" {
     try std.testing.expectEqualStrings("typescript", service.guessLanguageIdByFilepathOrFirstLine("APP.TS", null).?);
     // The editor falls back to plaintext when no association matches.
     try std.testing.expect(service.guessLanguageIdByFilepathOrFirstLine("Makefile", null) == null);
+    try std.testing.expectEqualStrings("log", service.getLanguageIdByMimeType(output.LOG_MIME).?);
+    try std.testing.expectEqualStrings("Log", service.getLanguageIdByMimeType(output.OUTPUT_MIME).?);
 }

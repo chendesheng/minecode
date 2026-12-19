@@ -153,6 +153,7 @@ pub fn registerConfigurations(registry: *@import("../platform/configuration/comm
     try registry.registerConfiguration("files", &@import("contrib/files/browser/files.contribution.zig").properties);
     try registry.registerConfiguration("explorer", &@import("contrib/files/browser/files.contribution.zig").explorer_properties);
     try registry.registerConfiguration("search", &@import("contrib/search/browser/search.contribution.zig").properties);
+    try registry.registerConfiguration("output", &@import("contrib/output/browser/output.contribution.zig").properties);
     try registry.registerConfiguration("scm", &@import("contrib/scm/browser/scm.contribution.zig").properties);
     try registry.registerConfiguration("git", &@import("contrib/scm/browser/scm.contribution.zig").git_properties);
     try registry.registerConfiguration("workbench", &@import("browser/workbenchConfiguration.zig").settings_editor_properties);
@@ -173,7 +174,7 @@ const diff_editor_contributions = [_]@import("../editor/browser/editorExtensions
 
 const Editor = @import("../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 
-fn installEditorContributions(editor: *Editor) !void {
+pub fn installEditorContributions(editor: *Editor) !void {
     try editor_all.installContributions(editor);
     try editor.registerEditorContribution(@import("contrib/codeEditor/browser/toggleWordWrap.zig").ToggleWordWrapController, .eager);
     try editor.registerEditorContribution(@import("contrib/preferences/browser/preferences.contribution.zig").SettingsEditorContribution, .after_first_render);

@@ -12,6 +12,7 @@ pub const OUTPUT_MIME = "text/x-code-output";
 pub const OUTPUT_MODE_ID = "Log";
 pub const LOG_MIME = "text/x-code-log-output";
 pub const LOG_MODE_ID = "log";
+pub const CONTEXT_OUTPUT_SCROLL_LOCK = "outputView.scrollLock";
 pub const TASKS_OUTPUT_CHANNEL_ID = "tasks";
 pub const TASKS_OUTPUT_CHANNEL_LABEL = "Tasks";
 
@@ -29,6 +30,14 @@ pub const IOutputChannelDescriptor = struct {
     extension_id: ?[]const u8 = null,
     user: bool = false,
 };
+
+/// Mirrors upstream `OutputChannel` language selection: an explicit channel
+/// `languageId` wins, otherwise log channels use the `log` grammar mode and
+/// ordinary output channels use the plain `Log` mode.
+pub fn outputLanguageId(descriptor: IOutputChannelDescriptor) []const u8 {
+    if (descriptor.language_id) |id| return id;
+    return if (descriptor.log) LOG_MODE_ID else OUTPUT_MODE_ID;
+}
 
 pub const output_service_id = @import("../../../../platform/instantiation/common/instantiation.zig").ServiceIdentifier(IOutputService, "outputService");
 pub const OutputLogLevel = enum { trace, debug, info, warning, error_level };

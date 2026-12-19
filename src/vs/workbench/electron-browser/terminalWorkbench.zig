@@ -532,7 +532,7 @@ pub const TerminalWorkbench = struct {
         self.pager_resource_provider = .{};
         self.pager_resource_registration = try self.file_service_api.registerProvider("minecode-pager", self.pager_resource_provider.interface());
         errdefer self.pager_resource_registration.dispose();
-        self.output_service = .init(allocator, self.file_service_api, &self.extension_logger_service);
+        self.output_service = .init(allocator, io, self.file_service_api, &self.extension_logger_service);
         errdefer self.output_service.deinit();
         try self.output_service.attach();
         // The tasks log channel is registered before the task service starts,
@@ -623,6 +623,7 @@ pub const TerminalWorkbench = struct {
         if (self.extension_points.catalog) |registry| self.language_catalog.?.setDeclarative(registry) catch {};
         self.language_catalog_api = self.language_catalog.?.interface();
         self.text_model_resolver.language_catalog = self.language_catalog_api;
+        if (self.language_catalog_api) |catalog| self.output_service.bindLanguageCatalog(catalog);
         // Files configuration and tasks need diagnostics before Ready.
         // Editors borrow the same store until their decorations are disposed.
         self.marker_service = .init(allocator);
@@ -1268,6 +1269,16 @@ pub const TerminalWorkbench = struct {
         try self.sidebar_part.pane.registerBody("search", self.search_window.compositeBody());
         try self.panel_part.pane.registerSingleView(OUTPUT_VIEW_ID, @import("../contrib/output/browser/outputView.zig").OutputViewPane, self.instantiation, .{
             .service = &self.output_service,
+            .io = self.io,
+            .view_factory = self.view_factory,
+            .window = &self.window_events,
+            .configuration = &self.configuration_api,
+            .tab_focus = &self.tab_focus,
+            .code_editor = &self.editor_opening.code_editor,
+            .language_features = &self.language_extensions.features,
+            .marker_service = &self.marker_service,
+            .install_contributions = @import("../workbench.common.main.zig").installEditorContributions,
+            .context_keys = self.core.context_keys,
         });
         try self.panel_part.pane.registerSingleView(DEBUG_PANEL_ID, Repl, self.instantiation, .{});
         try self.panel_part.pane.registerSingleView(BulkEditPane.ID, BulkEditPane, self.instantiation, .{

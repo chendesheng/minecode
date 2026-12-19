@@ -791,9 +791,16 @@ collectors, task service and terminal lifecycle, commands/quick pick/status,
 Tasks output channel and extension bridges are ported with tests. Remaining
 platform prerequisites outside the task layer are pty-host process reconnection
 across window reloads and the browser editor-backed output filter widget and
-category list. The terminal output view instead exposes a text filter with
-Ctrl+F (Escape clears it), per-level log filters, clickable file links, clear,
-open active log file, save active output and auto-scroll commands.
+category list. Output channels now own read-only editor documents and the
+Output panel mounts them through the ported read-only editor view, with
+TextMate syntax highlighting for `log` channels and explicit channel
+`languageId`s, editor selection/copy/wheel handling and upstream smart scroll
+through `output.smartScroll.enabled` / `outputView.scrollLock`. Its text filter
+(Ctrl+F, Escape clears), per-level log filters, clickable file links, clear,
+open active log file, save active output and auto-scroll commands remain
+available; filters apply through editor hidden areas and find decorations.
+The inline filter widget, parsed log-entry/category filters, compound logs,
+output link decorations and raster minimap remain portable gaps.
 
 MainThreadTesting connects extension controllers to the window's shared test
 collection, profile service and result service. The Testing contribution

@@ -80,6 +80,10 @@ to change that threshold. In a single-file diff, Explorer’s Outline shows
 symbols from the modified document when a provider is available.
 Outline remembers Follow Cursor, Filter on Type and sort order per workspace.
 
+The Output panel renders through the same read-only editor pane as files, with
+TextMate syntax highlighting for log output channels and custom channel
+language ids, editor selection/copy, wheel scrolling and smart scroll lock.
+
 [`minecode --pager`](docs/usage.md#use-minecode-as-a-git-pager)
 opens other output in a read-only text editor with your usual Helix or Vim
 bindings. To read a text file this way, run `minecode --pager < file` in a

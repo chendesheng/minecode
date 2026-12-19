@@ -439,6 +439,7 @@ pub const ProjectedViewModelLines = struct {
     fn toValidViewLineNumber(self: *ProjectedViewModelLines, view_line_number: usize) usize {
         if (view_line_number < 1) return 1;
         const count = self.getViewLineCount();
+        if (count == 0) return 1;
         if (view_line_number > count) return count;
         return view_line_number;
     }

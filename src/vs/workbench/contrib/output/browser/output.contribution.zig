@@ -14,6 +14,16 @@ const OutputView = @import("outputView.zig").OutputViewPane;
 const std_uri = @import("../../../../base/common/stdUri.zig");
 const opener_mod = @import("../../../../platform/opener/common/opener.zig");
 
+pub const properties = [_]@import("../../../../platform/configuration/common/configurationRegistry.zig").PropertySchema{
+    .{
+        .key = "output.smartScroll.enabled",
+        .value_type = "boolean",
+        .description = "Enable/disable the ability of smart scrolling in the output view. Smart scrolling allows you to lock scrolling automatically when you click in the output view and unlocks when you click in the last line.",
+        .default = .{ .bool = true },
+        .scope = .WINDOW,
+    },
+};
+
 pub fn registerViews(registry: *views.ViewsRegistry) !void {
     try registry.registerViews(&.{.{ .id = output.OUTPUT_VIEW_ID, .name = "Output" }}, output.OUTPUT_VIEW_ID);
 }

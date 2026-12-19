@@ -1,13 +1,18 @@
 // Port of the single-file OutputChannel and OutputService ownership in
 // `src/vs/workbench/contrib/output/browser/outputServices.ts`.
-// The native view is a separate contribution. File-backed descriptors are
-// owned here and file/log registration events update the active model.
+// The native view is a separate contribution. File-backed descriptors are owned
+// here and file/log registration events update the active model. Each channel
+// owns a shared `EditorDocument` with the upstream output/log language and
+// mirrors its append/replace/clear buffer into it; the view projects that
+// document through the ported editor pane.
 const std = @import("std");
 const views_mod = @import("../../../services/views/common/viewsService.zig");
 const output = @import("../../../services/output/common/output.zig");
 const files = @import("../../../../platform/files/common/files.zig");
 const FileLoggerService = @import("../../../../platform/log/common/fileLog.zig").FileLoggerService;
 const FileOutputChannelModel = @import("../common/outputChannelModel.zig").FileOutputChannelModel;
+const EditorDocument = @import("../../../../editor/common/services/editorDocument.zig").EditorDocument;
+const LanguageCatalog = @import("../../../../editor/common/services/languageCatalog.zig").LanguageCatalog;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const std_uri = @import("../../../../base/common/stdUri.zig");
 const Allocator = std.mem.Allocator;
@@ -16,6 +21,9 @@ pub const OutputChannel = struct {
     arena: std.heap.ArenaAllocator,
     descriptor: output.IOutputChannelDescriptor,
     model: FileOutputChannelModel,
+    /// Shared editor model for this channel, mirroring the upstream output
+    /// channel model's `ITextModel`. It outlives the Output view.
+    document: *EditorDocument,
     service: *OutputService,
 
     pub fn interface(self: *OutputChannel) output.IOutputChannel {
@@ -30,8 +38,10 @@ pub const OutputChannel = struct {
 
 pub const OutputService = struct {
     allocator: Allocator,
+    io: std.Io,
     files_service: files.IFileService,
     loggers: *FileLoggerService,
+    language_catalog: ?*const LanguageCatalog = null,
     channels: std.ArrayList(*OutputChannel) = .empty,
     active: ?*OutputChannel = null,
     views: ?views_mod.IViewsService = null,
@@ -49,8 +59,19 @@ pub const OutputService = struct {
     file_listener: ?usize = null,
     logger_listener: ?usize = null,
 
-    pub fn init(allocator: Allocator, service: files.IFileService, loggers: *FileLoggerService) OutputService {
-        return .{ .allocator = allocator, .files_service = service, .loggers = loggers, .on_did_change = .init(allocator), .on_active_output_channel = .init(allocator), .on_visible_channel = .init(allocator) };
+    pub fn init(allocator: Allocator, io: std.Io, service: files.IFileService, loggers: *FileLoggerService) OutputService {
+        return .{ .allocator = allocator, .io = io, .files_service = service, .loggers = loggers, .on_did_change = .init(allocator), .on_active_output_channel = .init(allocator), .on_visible_channel = .init(allocator) };
+    }
+
+    /// The workbench language catalog is created after the output service so
+    /// the task/extension channels can be registered first. Bind it once and
+    /// re-apply each channel document's output language.
+    pub fn bindLanguageCatalog(self: *OutputService, catalog: *const LanguageCatalog) void {
+        self.language_catalog = catalog;
+        for (self.channels.items) |channel| {
+            channel.document.setLanguageCatalog(catalog) catch {};
+            self.applyChannelLanguage(channel) catch {};
+        }
     }
 
     pub fn interface(self: *OutputService) output.IOutputService {
@@ -144,8 +165,36 @@ pub const OutputService = struct {
 
     fn destroy(self: *OutputService, channel: *OutputChannel) void {
         channel.model.deinit();
+        channel.document.release();
         channel.arena.deinit();
         self.allocator.destroy(channel);
+    }
+
+    fn applyChannelLanguage(self: *OutputService, channel: *OutputChannel) !void {
+        const id = output.outputLanguageId(channel.descriptor);
+        if (self.language_catalog != null and !channel.document.language_service.isRegisteredLanguageId(id)) {
+            try channel.document.setLanguage("plaintext");
+            try channel.document.applyLanguageConfiguration("plaintext");
+            return;
+        }
+        try channel.document.setLanguage(id);
+        try channel.document.applyLanguageConfiguration(id);
+    }
+
+    /// Mirrors buffer mutations into the channel's shared editor document.
+    /// Appends extend the existing model so selections and decorations on
+    /// earlier lines survive; clears and replacements replace the full range.
+    fn syncChannelDocument(self: *OutputService, channel: *OutputChannel) !void {
+        _ = self;
+        const target = channel.model.content;
+        var current = try channel.document.model.getValue(.TextDefined, true);
+        defer current.deinit();
+        if (std.mem.eql(u8, current.items, target)) return;
+        if (target.len > current.items.len and std.mem.startsWith(u8, target, current.items)) {
+            try channel.document.appendGeneratedContents(target[current.items.len..]);
+        } else {
+            _ = try channel.document.replaceGeneratedContents(target);
+        }
     }
 
     pub fn setFilterText(self: *OutputService, text: []const u8) !void {
@@ -216,18 +265,21 @@ pub const OutputService = struct {
     pub fn append(self: *OutputService, id: []const u8, bytes: []const u8) !void {
         const channel = self.getChannel(id) orelse return;
         try channel.model.append(bytes);
+        try self.syncChannelDocument(channel);
         if (channel == self.active) try self.on_did_change.fire({});
     }
 
     pub fn clearChannel(self: *OutputService, id: []const u8) !void {
         const channel = self.getChannel(id) orelse return;
         try channel.model.update(.Clear, null);
+        try self.syncChannelDocument(channel);
         if (channel == self.active) try self.on_did_change.fire({});
     }
 
     pub fn replace(self: *OutputService, id: []const u8, bytes: []const u8) !void {
         const channel = self.getChannel(id) orelse return;
         try channel.model.replace(bytes);
+        try self.syncChannelDocument(channel);
         if (channel == self.active) try self.on_did_change.fire({});
     }
 
@@ -252,10 +304,18 @@ pub const OutputService = struct {
             .init(self.allocator, self.files_service, source)
         else
             .initBuffer(self.allocator);
+        errdefer channel.model.deinit();
+        const resource: std.Uri = .{ .scheme = "output", .path = .{ .raw = channel.descriptor.id } };
+        channel.document = try EditorDocument.createFromText(self.allocator, self.io, channel.descriptor.id, "", resource);
+        errdefer channel.document.release();
+        try self.applyChannelLanguage(channel);
         try self.channels.append(self.allocator, channel);
         if (self.active == null) {
             self.active = channel;
-            if (self.visible) channel.model.update(.Append, null) catch {};
+            if (self.visible) {
+                channel.model.update(.Append, null) catch {};
+                self.syncChannelDocument(channel) catch {};
+            }
             self.on_active_output_channel.fire({}) catch {};
             self.on_visible_channel.fire({}) catch {};
         }
@@ -271,7 +331,10 @@ pub const OutputService = struct {
             if (changed) self.active = if (self.channels.items.len > 0) self.channels.items[0] else null;
             self.destroy(channel);
             if (changed) {
-                if (self.visible) if (self.active) |active| active.model.update(.Append, null) catch {};
+                if (self.visible) if (self.active) |active| {
+                    active.model.update(.Append, null) catch {};
+                    self.syncChannelDocument(active) catch {};
+                };
                 self.on_active_output_channel.fire({}) catch {};
                 self.on_visible_channel.fire({}) catch {};
             }
@@ -295,6 +358,7 @@ pub const OutputService = struct {
         const changed = self.active != channel;
         self.active = channel;
         try channel.model.update(.Append, null);
+        try self.syncChannelDocument(channel);
         if (changed) {
             self.on_active_output_channel.fire({}) catch {};
             self.on_visible_channel.fire({}) catch {};
@@ -306,7 +370,10 @@ pub const OutputService = struct {
     pub fn setVisible(self: *OutputService, visible: bool) void {
         if (self.visible == visible) return;
         self.visible = visible;
-        if (visible) if (self.active) |active| active.model.update(.Append, null) catch {};
+        if (visible) if (self.active) |active| {
+            active.model.update(.Append, null) catch {};
+            self.syncChannelDocument(active) catch {};
+        };
         self.on_visible_channel.fire({}) catch {};
         self.on_did_change.fire({}) catch {};
     }
@@ -314,6 +381,7 @@ pub const OutputService = struct {
     pub fn update(self: *OutputService, channel_id: []const u8, mode: output.OutputChannelUpdateMode, till: ?usize) !void {
         const channel = self.getChannel(channel_id) orelse return;
         try channel.model.update(mode, till);
+        try self.syncChannelDocument(channel);
         if (channel == self.active) try self.on_did_change.fire({});
     }
 

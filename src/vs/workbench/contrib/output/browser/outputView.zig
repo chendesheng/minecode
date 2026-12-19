@@ -1,21 +1,52 @@
-// Terminal adaptation of `src/vs/workbench/contrib/output/browser/outputView.ts`.
-// Retains a single read-only, file-backed model and renders its visible lines
-// as a DOM body. ViewBody owns the channel title, output lines and empty
-// message, plus delegated wheel and link handlers. Text
-// filtering is a terminal adaptation on Ctrl+F (comma-separated include terms,
-// `!` exclusion); the filter widget, editor-backed selection/links and channel
-// dropdown remain portable gaps. Left/right select adjacent channels, vertical
-// keys scroll.
+// Port of `src/vs/workbench/contrib/output/browser/outputView.ts`.
+//
+// The terminal Output panel renders its channel through the same read-only
+// `Editor`/`IEditorView` pipeline as file editors. The active output channel
+// owns the `EditorDocument`; `OutputEditor` binds that document to the embedded
+// editor view, applies the upstream `OutputEditor` option overrides and
+// language/tokenization configuration, and mirrors upstream scroll lock
+// (`outputView.scrollLock` / `output.smartScroll.enabled`). `FilterController`
+// applies the Output filter through hidden areas and find-match decorations.
+//
+// Terminal adaptations: the one-row channel/filter header substitutes for the
+// unported `FilterViewPane` filter widget and view-title channel menu; Ctrl+F
+// opens the existing filter quick input and Escape clears it; Left/Right cycle
+// channels when unmodified; clickable `file:line` paths are mapped through the
+// editor mouse target instead of the unported OutputLinkProvider/underlines.
+// The line-decorations width converts upstream's 20px to two terminal cells and
+// the minimap override is stored but has no raster renderer.
 const std = @import("std");
 const ui = @import("ui");
-const dom_list = @import("../../../../base/browser/ui/list/listView.zig");
 const editor = @import("../../../services/editor/common/editorService.zig");
 const workspace_context = @import("../../../services/workspaces/common/workspaceContextService.zig");
 const output = @import("../../../services/output/common/output.zig");
 const OutputService = @import("outputServices.zig").OutputService;
+const outputServices = @import("outputServices.zig");
 const IQuickInputService = @import("../../../../platform/quickinput/common/quickInput.zig").IQuickInputService;
 const ThemeColors = @import("../../../browser/themeColors.zig").ThemeColors;
 const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
+const dispatch = @import("../../../../base/common/windowDispatch.zig");
+const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
+const time_compat = @import("../../../../base/common/timeCompat.zig");
+const config = @import("../../../../platform/configuration/common/configuration.zig");
+const TabFocus = @import("../../../../editor/browser/config/tabFocus.zig").TabFocus;
+const editor_pane = @import("../../../browser/parts/editor/editorPane.zig");
+const text_code_editor = @import("../../../browser/parts/editor/textCodeEditor.zig");
+const Editor = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
+const EditorDocument = @import("../../../../editor/common/services/editorDocument.zig").EditorDocument;
+const terminal_editor_view = @import("../../../../editor/browser/widget/codeEditor/terminalEditorView.zig");
+const editor_input = @import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminalInput.zig");
+const IEditorView = terminal_editor_view.IEditorView;
+const EditorViewFactory = terminal_editor_view.EditorViewFactory;
+const editorBrowser = @import("../../../../editor/browser/editorBrowser.zig");
+const Range = @import("../../../../editor/common/core/range.zig").Range;
+const ICursorPositionChangedEvent = @import("../../../../editor/common/cursorEvents.zig").ICursorPositionChangedEvent;
+const ModelContentChangedEvent = @import("../../../../editor/common/textModelEvents.zig").ModelContentChangedEvent;
+const terminal_editor_config = @import("../../../../editor/browser/config/terminalEditorConfiguration.zig");
+const LanguageFeaturesService = @import("../../../../editor/common/services/languageFeaturesService.zig").LanguageFeaturesService;
+const MarkerService = @import("../../../../platform/markers/common/markerService.zig").MarkerService;
+const text_mate = @import("../../../services/textMate/browser/textMateTokenizationFeature.zig");
+const FindMatch = @import("../../../../editor/common/model.zig").FindMatch;
 
 pub const OutputViewPane = struct {
     pub const ID = output.OUTPUT_VIEW_ID;
@@ -23,25 +54,63 @@ pub const OutputViewPane = struct {
     editors: *const editor.IEditorService,
     workspace: *workspace_context.WorkspaceContextService,
     quick_input: ?IQuickInputService = null,
-    /// When enabled new output keeps the bottom row visible; scrolling up
-    /// turns it off until the view is returned to the bottom.
-    auto_scroll: bool = true,
-    scroll: usize = 0,
-    page_rows: usize = 1,
+    io: std.Io = undefined,
+    view_factory: ?EditorViewFactory = null,
+    window: ?*dispatch.Queue = null,
+    configuration: ?*const config.IConfigurationService = null,
+    tab_focus: ?*TabFocus = null,
+    code_editor: ?*const text_code_editor.CodeEditorServices = null,
+    language_features: ?*const ?*LanguageFeaturesService = null,
+    marker_service: ?*MarkerService = null,
+    install_contributions: ?Editor.InstallContributions = null,
+    /// Mirrors upstream `CONTEXT_OUTPUT_SCROLL_LOCK`. Bound to the context key
+    /// service when one is supplied by the workbench.
+    scroll_lock: bool = false,
+    scroll_lock_context_key: ?@import("../../../../platform/contextkey/common/contextkey.zig").IContextKey = null,
     body: ViewBody = .{},
+    header_node: ?*ui.Node = null,
+    header_text: ?*ui.Node = null,
+    editor_container: ?*ui.Node = null,
+    output_editor: ?*OutputEditor = null,
     model_listener: ?usize = null,
     active_listener: ?usize = null,
+    visible_listener: ?usize = null,
+    context_keys: ?@import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService = null,
+    last_theme: ?*const ThemeColors = null,
+    key_default_installed: bool = false,
 
     pub const Options = struct {
         service: *OutputService,
+        io: std.Io = undefined,
+        view_factory: ?EditorViewFactory = null,
+        window: ?*dispatch.Queue = null,
+        configuration: ?*const config.IConfigurationService = null,
+        tab_focus: ?*TabFocus = null,
+        code_editor: ?*const text_code_editor.CodeEditorServices = null,
+        language_features: ?*const ?*LanguageFeaturesService = null,
+        marker_service: ?*MarkerService = null,
+        install_contributions: ?Editor.InstallContributions = null,
+        context_keys: ?@import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService = null,
     };
 
     pub fn createView(accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor, self: *OutputViewPane, options: Options) !void {
+        const context_keys: ?@import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService =
+            if (accessor.get(@import("../../../../platform/contextkey/common/contextkey.zig").context_key_service_id)) |pointer| pointer.* else |_| null;
         self.* = .{
             .service = options.service,
             .editors = try accessor.get(editor.editor_service_id),
             .workspace = try accessor.get(workspace_context.workspace_context_service_id),
             .quick_input = (try accessor.get(@import("../../../../platform/quickinput/common/quickInput.zig").quick_input_service_id)).*,
+            .io = options.io,
+            .view_factory = options.view_factory,
+            .window = options.window,
+            .configuration = options.configuration,
+            .tab_focus = options.tab_focus,
+            .code_editor = options.code_editor,
+            .language_features = options.language_features,
+            .marker_service = options.marker_service,
+            .install_contributions = options.install_contributions,
+            .context_keys = options.context_keys orelse context_keys,
         };
         errdefer self.deinit();
         try self.attach();
@@ -50,12 +119,47 @@ pub const OutputViewPane = struct {
     fn attach(self: *OutputViewPane) !void {
         self.model_listener = try self.service.on_did_change.listen(self, onChanged);
         self.active_listener = try self.service.on_active_output_channel.listen(self, onActiveChanged);
+        self.visible_listener = try self.service.on_visible_channel.listen(self, onVisibleChanged);
+        if (self.context_keys) |keys| {
+            self.scroll_lock_context_key = try keys.createKey(output.CONTEXT_OUTPUT_SCROLL_LOCK, .{ .boolean = false });
+            self.scroll_lock_context_key.?.set(.{ .boolean = self.scroll_lock });
+        }
     }
 
     pub fn deinit(self: *OutputViewPane) void {
         if (self.model_listener) |id| self.service.on_did_change.unlisten(id);
         if (self.active_listener) |id| self.service.on_active_output_channel.unlisten(id);
+        if (self.visible_listener) |id| self.service.on_visible_channel.unlisten(id);
+        if (self.scroll_lock_context_key) |key| {
+            key.dispose();
+            self.scroll_lock_context_key = null;
+        }
+        if (self.output_editor) |value| {
+            value.deinit();
+            self.service.allocator.destroy(value);
+            self.output_editor = null;
+        }
+        if (self.header_node) |node| {
+            node.remove();
+            node.release();
+            self.header_node = null;
+            self.header_text = null;
+        }
+        if (self.editor_container) |node| {
+            node.remove();
+            node.release();
+            self.editor_container = null;
+        }
         self.body.deinit();
+    }
+
+    fn ensureOutputEditor(self: *OutputViewPane) !*OutputEditor {
+        if (self.output_editor) |value| return value;
+        const value = try self.service.allocator.create(OutputEditor);
+        errdefer self.service.allocator.destroy(value);
+        value.* = .{ .owner = self };
+        self.output_editor = value;
+        return value;
     }
 
     fn requestRender(self: *OutputViewPane) void {
@@ -64,11 +168,28 @@ pub const OutputViewPane = struct {
     }
 
     fn onChanged(_: void, self: *OutputViewPane) !void {
+        if (self.output_editor) |value| value.syncFilterState() catch {};
         self.requestRender();
     }
+
     fn onActiveChanged(_: void, self: *OutputViewPane) !void {
-        self.scroll = 0;
-        self.auto_scroll = true;
+        if (self.output_editor) |value| {
+            value.bindActive() catch |err| std.log.scoped(.output).warn("output channel bind failed: {s}", .{@errorName(err)});
+        }
+        self.requestRender();
+    }
+
+    fn onVisibleChanged(_: void, self: *OutputViewPane) !void {
+        if (self.output_editor) |value| {
+            value.setVisible(self.service.visible) catch {};
+        }
+        self.requestRender();
+    }
+
+    pub fn setScrollLock(self: *OutputViewPane, locked: bool) void {
+        if (self.scroll_lock == locked) return;
+        self.scroll_lock = locked;
+        if (self.scroll_lock_context_key) |key| key.set(.{ .boolean = locked });
         self.requestRender();
     }
 
@@ -81,6 +202,29 @@ pub const OutputViewPane = struct {
         }
     }
 
+    fn onMouseDown(ctx: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *OutputViewPane = @ptrCast(@alignCast(ctx.?));
+        if (event.default_prevented or event.kind != .down or event.button != .left) return;
+        const value = self.output_editor orelse return;
+        if (value.handleLinkClick(event)) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }
+
+    fn onKeyDefault(ctx: *anyopaque, event: *ui.KeyEvent) bool {
+        const self: *OutputViewPane = @ptrCast(@alignCast(ctx));
+        if (event.key == .tab or event.key == .backtab) return false;
+        const value = self.output_editor orelse return false;
+        const control = value.editor orelse return false;
+        const view = value.view orelse return false;
+        if (!view.hasWidgetFocus()) return false;
+        editor_input.handleViewKey(control, view, event, time_compat.milliTimestamp(control.clockIo()), null) catch return false;
+        return true;
+    }
+
+    /// Terminal-specific Output shortcuts. Editor navigation, selection, copy
+    /// and scrolling use the embedded editor's own input/default-action path.
     pub fn handleKey(self: *OutputViewPane, event: *const ui.KeyEvent) !bool {
         if (event.key == .enter) {
             const input = self.quick_input orelse return false;
@@ -93,35 +237,11 @@ pub const OutputViewPane = struct {
         }
         if (event.key == .escape and self.service.filterText() != null) {
             try self.service.setFilterText("");
-            self.scroll = 0;
             self.requestRender();
             return true;
         }
+        if (event.mods.ctrl or event.mods.alt or event.mods.shift) return false;
         switch (event.key) {
-            .up => {
-                self.scroll +|= 1;
-                self.auto_scroll = false;
-            },
-            .down => {
-                self.scroll -|= 1;
-                if (self.scroll == 0) self.auto_scroll = true;
-            },
-            .page_up => {
-                self.scroll +|= self.page_rows;
-                self.auto_scroll = false;
-            },
-            .page_down => {
-                self.scroll -|= self.page_rows;
-                if (self.scroll == 0) self.auto_scroll = true;
-            },
-            .home => {
-                self.scroll = std.math.maxInt(usize);
-                self.auto_scroll = false;
-            },
-            .end => {
-                self.scroll = 0;
-                self.auto_scroll = true;
-            },
             .left => try self.service.cycleChannels(true),
             .right => try self.service.cycleChannels(false),
             else => return false,
@@ -139,43 +259,33 @@ pub const OutputViewPane = struct {
     fn filterAccepted(context: *anyopaque, value: ?[]const u8) !void {
         const self: *OutputViewPane = @ptrCast(@alignCast(context));
         try self.service.setFilterText(value orelse "");
-        self.scroll = 0;
         self.requestRender();
     }
 
     pub fn mount(self: *OutputViewPane, parent: *ui.Node) !void {
+        if (self.output_editor == null) _ = try self.ensureOutputEditor();
         try self.body.mountWithListener(parent, .{
             .context = self,
+            .capture = true,
             .key_down = onKeyDown,
-            .mouse_down = onMouse,
-            .wheel = onMouse,
+            .mouse_down = onMouseDown,
         });
         try self.body.element.?.setAttribute("role", "document");
+        if (!self.key_default_installed) {
+            try self.body.element.?.setKeyDefaultAction(.{ .context = self, .run = onKeyDefault });
+            self.key_default_installed = true;
+        }
     }
 
-    fn onMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
-        const self: *OutputViewPane = @ptrCast(@alignCast(context.?));
-        if (event.kind == .wheel) {
-            self.scrollBy(-@as(isize, event.delta_y));
-        } else if (!self.handleMouse(event, event.current_target.?.boundingRect())) return;
-        event.preventDefault();
-        event.stopPropagation();
+    pub fn focus(self: *OutputViewPane) void {
+        _ = ViewBody.focusElement(self.body.element orelse return);
+        if (self.output_editor) |value| value.focus();
     }
 
-    pub fn handleMouse(self: *OutputViewPane, event: *const ui.MouseEvent, content: ui.Rect) bool {
-        if (event.kind != .down or event.button != .left) return false;
-        const active = self.service.active orelse return false;
-        const content_y = content.y.snap();
-        if (event.y <= content_y) return false;
-        const row = if (event.target == null) event.y - content_y - 1 else dom_list.getRowIndexFromEventTarget(event) orelse return false;
-        const line_number = self.visibleLineNumber(active.model.content, row) orelse return false;
-        const target = linkTarget(line_number) orelse return false;
-        self.openLink(target) catch {};
-        return true;
+    pub fn setFocus(self: *OutputViewPane, focused: bool) void {
+        if (self.output_editor) |value| value.setFocused(focused);
     }
 
-    // The terminal link detector still returns file paths without a range.
-    // Resolve relative targets against the current workspace at click time.
     fn openLink(self: *OutputViewPane, path: []const u8) !void {
         if (std.fs.path.isAbsolute(path)) return self.editors.openEditor(path, .{ .force_text = true });
         const folders = self.workspace.getWorkspace().folders.items;
@@ -186,53 +296,52 @@ pub const OutputViewPane = struct {
         try self.editors.openEditor(full, .{ .force_text = true });
     }
 
-    fn visibleLineNumber(self: *OutputViewPane, text: []const u8, row: usize) ?[]const u8 {
-        const filters: @import("outputServices.zig").OutputFilters = .{
-            .text = self.service.filterText(),
-            .trace = self.service.filter_trace,
-            .debug = self.service.filter_debug,
-            .info = self.service.filter_info,
-            .warning = self.service.filter_warning,
-            .error_level = self.service.filter_error,
-        };
-        var visible_count: usize = 0;
-        var counter = std.mem.splitScalar(u8, text, '\n');
-        while (counter.next()) |line| {
-            if (@import("outputServices.zig").matchesOutputFilters(filters, std.mem.trimEnd(u8, line, "\r"))) visible_count += 1;
+    fn ensureDom(self: *OutputViewPane, root: *ui.Node) !void {
+        const doc = root.ownerDocument();
+        if (self.header_node == null) {
+            const header = try doc.createElement(.div);
+            const text = try doc.createText("");
+            _ = try header.appendChild(text);
+            _ = try root.appendChild(header);
+            self.header_node = header.retain();
+            self.header_text = text;
         }
-        const max_scroll = visible_count -| self.page_rows;
-        const scroll = @min(self.scroll, max_scroll);
-        const first = max_scroll - scroll;
-        var visible: usize = 0;
-        var lines = std.mem.splitScalar(u8, text, '\n');
-        while (lines.next()) |line| {
-            const trimmed = std.mem.trimEnd(u8, line, "\r");
-            if (!@import("outputServices.zig").matchesOutputFilters(filters, trimmed)) continue;
-            if (visible < first) {
-                visible += 1;
-                continue;
-            }
-            if (visible - first == row) return trimmed;
-            visible += 1;
+        if (self.editor_container == null) {
+            const container = try doc.createElement(.div);
+            _ = try root.appendChild(container);
+            self.editor_container = container.retain();
         }
-        return null;
     }
 
-    pub fn scrollBy(self: *OutputViewPane, lines: isize) void {
-        if (lines > 0) {
-            self.scroll +|= @intCast(lines);
-            self.auto_scroll = false;
-        } else {
-            self.scroll -|= @intCast(-lines);
-            if (self.scroll == 0) self.auto_scroll = true;
-        }
-        self.requestRender();
+    fn renderHeader(self: *OutputViewPane, width: usize, active: ?*@import("outputServices.zig").OutputChannel, focused: bool, fg: ui.Color) !void {
+        const header = self.header_node orelse return;
+        const text = self.header_text orelse return;
+        try header.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(width) },
+            .height = .{ .cells = 1 },
+            .white_space = .pre,
+            .overflow = .hidden,
+        });
+        var title_buffer: [512]u8 = undefined;
+        const title: []const u8 = if (active) |channel| blk: {
+            if (self.service.filterText()) |filter| {
+                break :blk std.fmt.bufPrint(&title_buffer, "{s}  [filter: {s}]", .{ channel.descriptor.label, filter }) catch channel.descriptor.label;
+            }
+            break :blk channel.descriptor.label;
+        } else "No output channels";
+        try text.setTextContent(title);
+        try text.setStyle(.{ .color = fg, .bold = focused and active != null });
     }
 
     pub fn toggleAutoScroll(self: *OutputViewPane) void {
-        self.auto_scroll = !self.auto_scroll;
-        if (self.auto_scroll) self.scroll = 0;
-        self.requestRender();
+        self.setScrollLock(!self.scroll_lock);
+        if (!self.scroll_lock) {
+            if (self.output_editor) |value| value.revealLastLine();
+            self.requestRender();
+        }
     }
 
     pub fn render(self: *OutputViewPane, rect: ui.Rect, focused: bool, theme: ?*const ThemeColors) void {
@@ -241,15 +350,14 @@ pub const OutputViewPane = struct {
         const width = rect.w.snap();
         const height = rect.h.snap();
         if (width == 0 or height == 0) return;
+        self.last_theme = theme;
         const fg = if (theme) |p| p.colorOr("editor.foreground", .{ .r = 210, .g = 210, .b = 210 }) else ui.Color{ .r = 210, .g = 210, .b = 210 };
-        const bg = if (theme) |p| p.colorOr("panel.background", .{ .r = 30, .g = 30, .b = 33 }) else ui.Color{ .r = 30, .g = 30, .b = 33 };
-        self.renderDom(x, y, width, height, focused, fg, bg) catch |err|
+        const bg = if (theme) |p| p.colorOr("outputView.background", p.colorOr("panel.background", .{ .r = 30, .g = 30, .b = 33 })) else ui.Color{ .r = 30, .g = 30, .b = 33 };
+        self.renderBody(x, y, width, height, focused, fg, bg, theme) catch |err|
             std.log.scoped(.output).warn("output view render failed: {s}", .{@errorName(err)});
     }
 
-    /// Builds the channel title row and the visible output lines as DOM spans
-    /// under the mounted view body.
-    fn renderDom(
+    fn renderBody(
         self: *OutputViewPane,
         x: usize,
         y: usize,
@@ -258,35 +366,551 @@ pub const OutputViewPane = struct {
         focused: bool,
         fg: ui.Color,
         bg: ui.Color,
+        theme: ?*const ThemeColors,
     ) !void {
         const root = try self.body.layout(x, y, width, height, bg);
-        if (self.auto_scroll) self.scroll = 0;
-        const active = self.service.active;
-        var title_buffer: [256]u8 = undefined;
-        const title: ?[]const u8 = if (active) |channel| blk: {
-            if (self.service.filterText()) |filter| {
-                break :blk std.fmt.bufPrint(&title_buffer, "{s}  [filter: {s}]", .{ channel.descriptor.label, filter }) catch channel.descriptor.label;
+        try self.ensureDom(root);
+        try self.renderHeader(width, self.service.active, focused, fg);
+        const container = self.editor_container orelse return;
+        const editor_height = height -| 1;
+        if (self.service.active == null or editor_height == 0 or !self.service.visible) {
+            try container.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .top = .{ .cells = 1 }, .width = .{ .cells = @floatFromInt(width) }, .height = .{ .cells = 0 }, .display = .none });
+            if (self.output_editor) |value| value.clearInput() catch {};
+            return;
+        }
+        try container.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 1 },
+            .width = .{ .cells = @floatFromInt(width) },
+            .height = .{ .cells = @floatFromInt(editor_height) },
+            .overflow = .hidden,
+        });
+        const value = try self.ensureOutputEditor();
+        value.setVisible(true) catch {};
+        try value.bindActive();
+        try value.render(x, y + 1, width, editor_height, theme);
+        if (value.view) |view| {
+            if (focused) {
+                const doc = root.ownerDocument();
+                const active = doc.focusedElement();
+                if (!view.hasWidgetFocus() and (active == null or self.body.element.?.contains(active))) {
+                    value.focus();
+                }
+            } else if (view.hasWidgetFocus()) {
+                value.setFocused(false);
             }
-            break :blk channel.descriptor.label;
-        } else null;
-        try renderBodyDom(
-            root,
-            ui.Rect.fromFloats(0, 0, @floatFromInt(width), @floatFromInt(height)),
-            title,
-            if (active) |channel| channel.model.content else "",
-            &self.scroll,
-            &self.page_rows,
-            focused,
-            fg,
-            .{
-                .text = self.service.filterText(),
-                .trace = self.service.filter_trace,
-                .debug = self.service.filter_debug,
-                .info = self.service.filter_info,
-                .warning = self.service.filter_warning,
-                .error_level = self.service.filter_error,
-            },
-        );
+        }
+    }
+};
+
+const FilterSnapshot = struct {
+    text: ?[]u8 = null,
+    trace: bool = true,
+    debug: bool = true,
+    info: bool = true,
+    warning: bool = true,
+    error_level: bool = true,
+
+    fn deinit(self: *FilterSnapshot, allocator: std.mem.Allocator) void {
+        if (self.text) |text| allocator.free(text);
+        self.text = null;
+    }
+
+    fn matches(self: *const FilterSnapshot, service: *const OutputService) bool {
+        if (self.trace != service.filter_trace or self.debug != service.filter_debug or
+            self.info != service.filter_info or self.warning != service.filter_warning or
+            self.error_level != service.filter_error) return false;
+        const current = service.filterText();
+        if (self.text == null and current == null) return true;
+        if (self.text == null or current == null) return false;
+        return std.mem.eql(u8, self.text.?, current.?);
+    }
+
+    fn update(self: *FilterSnapshot, allocator: std.mem.Allocator, service: *const OutputService) !void {
+        if (self.text) |text| allocator.free(text);
+        self.text = if (service.filterText()) |text| try allocator.dupe(u8, text) else null;
+        self.trace = service.filter_trace;
+        self.debug = service.filter_debug;
+        self.info = service.filter_info;
+        self.warning = service.filter_warning;
+        self.error_level = service.filter_error;
+    }
+};
+
+const OutputEditor = struct {
+    owner: *OutputViewPane,
+    editor: ?*Editor = null,
+    view: ?*IEditorView = null,
+    controllers: ?*editor_pane.Controllers = null,
+    document: ?*EditorDocument = null,
+    decorations: ?@import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").EditorDecorationsCollection = null,
+    hidden_areas: std.ArrayList(Range) = .empty,
+    filter_matches: std.ArrayList(editorBrowser.Decoration) = .empty,
+    filter_end_line: usize = 0,
+    filter_snapshot: FilterSnapshot = .{},
+    content_listener: ?usize = null,
+    cursor_listener: ?usize = null,
+    config_listener: ?SignalSubscription = null,
+    mounted: bool = false,
+    editor_x: usize = 0,
+    editor_y: usize = 0,
+    width: usize = 0,
+    height: usize = 0,
+    last_theme: ?*const ThemeColors = null,
+    theme_set: bool = false,
+    // Stable configuration values returned by the output override reader.
+    value_word_wrap_on: config.Value = .{ .string = "on" },
+    value_line_numbers_off: config.Value = .{ .string = "off" },
+    value_false: config.Value = .{ .bool = false },
+    value_true: config.Value = .{ .bool = true },
+    value_line_decorations_width: config.Value = .{ .integer = 2 },
+    value_render_line_highlight_none: config.Value = .{ .string = "none" },
+    value_render_validation_editable: config.Value = .{ .string = "editable" },
+    value_rulers_empty: config.Value = .null,
+    rulers_initialized: bool = false,
+
+    fn allocator(self: *const OutputEditor) std.mem.Allocator {
+        return self.owner.service.allocator;
+    }
+
+    fn deinit(self: *OutputEditor) void {
+        self.clearInput() catch {};
+        self.hidden_areas.deinit(self.allocator());
+        self.filter_matches.deinit(self.allocator());
+        self.filter_snapshot.deinit(self.allocator());
+        if (self.rulers_initialized) {
+            self.value_rulers_empty.array.deinit();
+            self.rulers_initialized = false;
+        }
+        if (self.config_listener) |listener| listener.dispose();
+        self.config_listener = null;
+        if (self.editor) |control| {
+            if (self.content_listener) |id| control.on_did_change_model_content.unlisten(id);
+            if (self.cursor_listener) |id| control.on_did_change_cursor_position.unlisten(id);
+            control.deinit();
+            self.allocator().destroy(control);
+            self.editor = null;
+        }
+    }
+
+    fn ensureEditor(self: *OutputEditor) !*Editor {
+        if (self.editor) |control| return control;
+        const a = self.allocator();
+        if (!self.rulers_initialized) {
+            self.value_rulers_empty = .{ .array = std.json.Array.init(a) };
+            self.rulers_initialized = true;
+        }
+        const contributions: Editor.ContributionsMode = if (self.owner.install_contributions) |installer|
+            .{ .custom = installer }
+        else
+            .none;
+        const control = try Editor.createDetached(a, self.owner.io, 1, 1, .{
+            .window = self.owner.window,
+            .reserve_scrollbar = true,
+            .contributions = contributions,
+        });
+        errdefer {
+            control.deinit();
+            a.destroy(control);
+        }
+        control.setReadOnly(true);
+        control.setStatusRow(false);
+        control.disableFolding();
+        control.setGlyphMarginWidth(0);
+        control.setLineDecorationsWidth(2);
+        control.setGutterOptions(false, 1, false);
+        if (self.owner.window) |window| {
+            control.attachWindow(window);
+            control.attachContributionWindow(window);
+        }
+        self.attachLanguageServices(control);
+        self.content_listener = try control.on_did_change_model_content.listen(self, onModelContentChanged);
+        self.cursor_listener = try control.on_did_change_cursor_position.listen(self, onCursorPositionChanged);
+        if (self.owner.configuration) |configuration| {
+            if (configuration.on_did_change_configuration) |changes| {
+                self.config_listener = try changes.listenDisposable(self, onConfigurationChanged);
+            }
+        }
+        self.editor = control;
+        return control;
+    }
+
+    fn attachLanguageServices(self: *OutputEditor, control: *Editor) void {
+        const features: ?*LanguageFeaturesService = if (self.owner.language_features) |pointer| pointer.* else null;
+        control.attachLanguageServices(features, self.owner.marker_service, null);
+    }
+
+    fn setVisible(self: *OutputEditor, visible: bool) !void {
+        if (visible) return;
+        // The upstream view clears its editor input when the pane hides.
+        try self.clearInput();
+    }
+
+    fn bindActive(self: *OutputEditor) !void {
+        if (!self.owner.service.visible) {
+            try self.clearInput();
+            return;
+        }
+        const channel = self.owner.service.active orelse {
+            try self.clearInput();
+            return;
+        };
+        if (self.document == channel.document and self.view != null) return;
+        const control = try self.ensureEditor();
+        if (self.view != null or self.controllers != null) self.detachView() catch {};
+        try self.clearFilterDecorations();
+        self.attachLanguageServices(control);
+        try control.setModel(channel.document);
+        self.document = channel.document;
+        if (self.owner.code_editor) |services| {
+            services.attach(control) catch |err| std.log.scoped(.output).warn("output editor services attach failed: {s}", .{@errorName(err)});
+        }
+        const view = (self.owner.view_factory orelse return)(self.allocator(), control) catch |err| {
+            control.setModel(null) catch {};
+            self.document = null;
+            return err;
+        };
+        errdefer view.deinit();
+        view.dom_mouse = true;
+        try view.setStatusBarVisible(false);
+        view.applySubEditorOptionOverrides(false, false, false);
+        view.applyLineNumbersOverride(.Off) catch {};
+        const controllers = try editor_pane.Controllers.init(self.allocator(), control, view);
+        errdefer controllers.deinit();
+        if (self.owner.window) |window| control.attachContributionWindow(window);
+        self.view = view;
+        self.controllers = controllers;
+        errdefer {
+            self.view = null;
+            self.controllers = null;
+            self.document = null;
+            control.setModel(null) catch {};
+        }
+        self.decorations = control.createDecorationsCollection();
+        self.mounted = false;
+        try self.applyConfiguration();
+        self.filter_end_line = 0;
+        try self.filter_snapshot.update(self.allocator(), self.owner.service);
+        try self.applyFilters(true, 1);
+        self.revealLastLine();
+        self.owner.requestRender();
+    }
+
+    fn detachView(self: *OutputEditor) !void {
+        try self.clearFilterDecorations();
+        if (self.controllers) |controllers| {
+            controllers.deinit();
+            self.controllers = null;
+        }
+        if (self.view) |view| {
+            view.deinit();
+            self.view = null;
+        }
+        self.mounted = false;
+    }
+
+    fn clearInput(self: *OutputEditor) !void {
+        if (self.editor == null and self.document == null) return;
+        try self.detachView();
+        if (self.editor) |control| {
+            control.setModel(null) catch {};
+        }
+        self.document = null;
+        self.owner.requestRender();
+    }
+
+    fn clearFilterDecorations(self: *OutputEditor) !void {
+        if (self.decorations) |*collection| {
+            if (self.editor) |control| if (control.hasModel()) collection.clear() catch {};
+        }
+        self.decorations = null;
+        self.hidden_areas.clearRetainingCapacity();
+        self.filter_matches.clearRetainingCapacity();
+        self.filter_end_line = 0;
+        if (self.editor) |control| {
+            if (control.hasModel()) control.setHiddenAreas(&.{}) catch {};
+        }
+    }
+
+    fn onConfigurationChanged(change: config.Change, self: *OutputEditor) !void {
+        if (change.source == .DEFAULT and change.keys.len == 0 or
+            config.affectsConfiguration(change, "editor") or
+            config.affectsConfiguration(change, "output.smartScroll"))
+        {
+            try self.applyConfiguration();
+            self.owner.requestRender();
+        }
+    }
+
+    fn readSetting(context: *anyopaque, key: []const u8, language_id: ?[]const u8, resource: ?[]const u8) ?*const config.Value {
+        const self: *OutputEditor = @ptrCast(@alignCast(context));
+        if (std.mem.eql(u8, key, "editor.wordWrap")) {
+            if (self.logOverrideValue("editor.wordWrap")) |value| {
+                if (value.* == .string and isWordWrap(value.string)) return value;
+            }
+            return &self.value_word_wrap_on;
+        }
+        if (std.mem.eql(u8, key, "editor.lineNumbers")) return &self.value_line_numbers_off;
+        if (std.mem.eql(u8, key, "editor.glyphMargin")) return &self.value_false;
+        if (std.mem.eql(u8, key, "editor.lineDecorationsWidth")) return &self.value_line_decorations_width;
+        if (std.mem.eql(u8, key, "editor.rulers")) return &self.value_rulers_empty;
+        if (std.mem.eql(u8, key, "editor.folding")) return &self.value_false;
+        if (std.mem.eql(u8, key, "editor.scrollBeyondLastLine")) return &self.value_false;
+        if (std.mem.eql(u8, key, "editor.renderLineHighlight")) return &self.value_render_line_highlight_none;
+        if (std.mem.eql(u8, key, "editor.renderValidationDecorations")) return &self.value_render_validation_editable;
+        if (std.mem.eql(u8, key, "editor.colorDecorators")) return &self.value_false;
+        if (std.mem.eql(u8, key, "editor.readOnly")) return &self.value_true;
+        if (std.mem.eql(u8, key, "editor.roundedSelection")) return &self.value_false;
+        if (std.mem.eql(u8, key, "editor.minimap.enabled")) {
+            if (self.logOverrideValue("editor.minimap.enabled")) |value| {
+                if (value.* == .bool and value.bool) return &self.value_true;
+            }
+            return &self.value_false;
+        }
+        if (std.mem.eql(u8, key, "editor.unicodeHighlight.nonBasicASCII") or
+            std.mem.eql(u8, key, "editor.unicodeHighlight.invisibleCharacters") or
+            std.mem.eql(u8, key, "editor.unicodeHighlight.ambiguousCharacters") or
+            std.mem.eql(u8, key, "editor.unicodeHighlight.includeComments") or
+            std.mem.eql(u8, key, "editor.unicodeHighlight.includeStrings"))
+        {
+            return &self.value_false;
+        }
+        const configuration = self.owner.configuration orelse return null;
+        return configuration.getValueWithOverrides(key, .{ .override_identifier = language_id, .resource = resource });
+    }
+
+    /// Upstream reads the `[Log]` configuration block for word wrap and the
+    /// minimap. `getValueWithOverrides` includes the base value when no
+    /// language override exists, so inspect the explicit override value.
+    fn logOverrideValue(self: *OutputEditor, key: []const u8) ?*const config.Value {
+        const configuration = self.owner.configuration orelse return null;
+        const inspected = configuration.inspect(key, .{ .override_identifier = "Log" });
+        for ([_]*const config.InspectValue{
+            &inspected.user_inspect,
+            &inspected.workspace_inspect,
+            &inspected.workspace_folder_inspect,
+            &inspected.user_local_inspect,
+            &inspected.user_remote_inspect,
+            &inspected.default_inspect,
+            &inspected.application_inspect,
+            &inspected.memory_inspect,
+        }) |scope| {
+            if (scope.override_value) |value| return value;
+        }
+        return null;
+    }
+
+    fn reader(self: *OutputEditor) terminal_editor_config.Reader {
+        return .{ .context = self, .get_value = readSetting };
+    }
+
+    fn isWordWrap(value: []const u8) bool {
+        return std.mem.eql(u8, value, "off") or std.mem.eql(u8, value, "on") or
+            std.mem.eql(u8, value, "wordWrapColumn") or std.mem.eql(u8, value, "bounded");
+    }
+
+    fn applyConfiguration(self: *OutputEditor) !void {
+        const control = self.editor orelse return;
+        const view = self.view orelse return;
+        if (!control.hasModel()) return;
+        const language = control.languageId();
+        const settings_reader = self.reader();
+        if (self.owner.tab_focus) |mode| view.bindTabFocus(mode) catch {};
+        _ = control.applyEditorSettings(settings_reader, language, null) catch false;
+        _ = view.applyEditorSettings(settings_reader, language, null) catch false;
+        view.applySubEditorOptionOverrides(false, false, false);
+        view.applyLineNumbersOverride(.Off) catch {};
+        control.setReadOnly(true);
+        control.disableFolding();
+        control.setGlyphMarginWidth(0);
+        control.setLineDecorationsWidth(2);
+        // Tokenization is requested by the workbench owner like file editors.
+        if (language.len > 0) {
+            text_mate.requestTokenizer(self.owner.io, language);
+            const limit = terminal_editor_config.readInt(settings_reader, "editor.maxTokenizationLineLength", language, null) orelse @as(i64, text_mate.default_limit);
+            _ = text_mate.setLanguageLineLimit(language, @intCast(@max(limit, 0)));
+        }
+        self.last_theme = self.owner.last_theme;
+        self.theme_set = true;
+        view.setThemeColors(if (self.owner.last_theme) |palette| palette.interface() else null);
+    }
+
+    fn layoutAndPaint(self: *OutputEditor, x: usize, y: usize, width: usize, height: usize, theme: ?*const ThemeColors) !void {
+        const control = self.editor orelse return;
+        const view = self.view orelse return;
+        const container = self.owner.editor_container orelse return;
+        if (self.width != width or self.height != height) {
+            control.setViewport(@max(width, 1), @max(height, 1));
+            self.width = width;
+            self.height = height;
+        }
+        self.editor_x = x;
+        self.editor_y = y;
+        try view.mountInto(container, x, y, 0);
+        self.mounted = true;
+        if (!self.theme_set or self.last_theme != theme) {
+            self.last_theme = theme;
+            self.theme_set = true;
+            view.setThemeColors(if (theme) |palette| palette.interface() else null);
+        }
+        try view.paint();
+    }
+
+    fn focus(self: *OutputEditor) void {
+        if (self.view) |view| {
+            view.focusEditor();
+        }
+    }
+
+    fn setFocused(self: *OutputEditor, focused: bool) void {
+        if (self.view) |view| _ = view.setFocused(focused);
+    }
+
+    fn render(self: *OutputEditor, x: usize, y: usize, width: usize, height: usize, theme: ?*const ThemeColors) !void {
+        try self.layoutAndPaint(x, y, width, height, theme);
+    }
+
+    fn revealLastLine(self: *OutputEditor) void {
+        const control = self.editor orelse return;
+        if (!control.hasModel()) return;
+        const line_count = control.model.getLineCount();
+        if (line_count == 0) return;
+        _ = control.revealLine(line_count, .Simple);
+        self.owner.requestRender();
+    }
+
+    fn handleLinkClick(self: *OutputEditor, event: *const ui.MouseEvent) bool {
+        const control = self.editor orelse return false;
+        if (!control.hasModel()) return false;
+        const view = self.view orelse return false;
+        if (event.x < self.editor_x or event.y < self.editor_y) return false;
+        if (event.x >= self.editor_x +| self.width or event.y >= self.editor_y +| self.height) return false;
+        const local_x = event.x -| self.editor_x;
+        const local_y = event.y -| self.editor_y;
+        const target = view.mouseTargetAt(local_x, local_y) catch return false;
+        const position = target.position orelse return false;
+        const line = control.document.model.getLineContent(position.lineNumber) catch return false;
+        defer line.deinit();
+        const value = linkTarget(std.mem.trimEnd(u8, line.items, "\r")) orelse return false;
+        self.owner.openLink(value) catch return false;
+        return true;
+    }
+
+    fn onCursorPositionChanged(event: ICursorPositionChangedEvent, self: *OutputEditor) !void {
+        if (event.reason != .Explicit) return;
+        if (self.owner.configuration) |configuration| {
+            if (!configuration.getBool("output.smartScroll.enabled", true)) return;
+        }
+        const control = self.editor orelse return;
+        if (!control.hasModel()) return;
+        const last_line = control.model.getLineCount();
+        self.owner.setScrollLock(last_line != event.position.lineNumber);
+    }
+
+    fn onModelContentChanged(event: ModelContentChangedEvent, self: *OutputEditor) !void {
+        var full = event.changes.items.len == 0;
+        for (event.changes.items) |change| {
+            if (change.range.startLineNumber <= self.filter_end_line) {
+                full = true;
+                break;
+            }
+        }
+        if (full) {
+            try self.applyFilters(true, 1);
+        } else {
+            try self.applyFilters(false, self.filter_end_line + 1);
+        }
+        if (!self.owner.scroll_lock) self.revealLastLine();
+        self.owner.requestRender();
+    }
+
+    fn syncFilterState(self: *OutputEditor) !void {
+        if (self.editor == null or self.document == null) return;
+        if (self.filter_snapshot.matches(self.owner.service)) return;
+        try self.filter_snapshot.update(self.allocator(), self.owner.service);
+        try self.applyFilters(true, 1);
+        self.owner.requestRender();
+    }
+
+    fn computeEndLine(model: anytype) usize {
+        const line_count = model.getLineCount();
+        if (line_count > 1 and model.getLineMaxColumn(line_count) == 1) return line_count - 1;
+        return line_count;
+    }
+
+    fn currentFilters(self: *const OutputEditor) outputServices.OutputFilters {
+        return .{
+            .text = self.owner.service.filterText(),
+            .trace = self.owner.service.filter_trace,
+            .debug = self.owner.service.filter_debug,
+            .info = self.owner.service.filter_info,
+            .warning = self.owner.service.filter_warning,
+            .error_level = self.owner.service.filter_error,
+        };
+    }
+
+    fn filterActive(filters: outputServices.OutputFilters) bool {
+        return (filters.text != null and filters.text.?.len > 0) or
+            !filters.trace or !filters.debug or !filters.info or !filters.warning or !filters.error_level;
+    }
+
+    fn applyFilters(self: *OutputEditor, full: bool, from_line: usize) !void {
+        const control = self.editor orelse return;
+        if (!control.hasModel()) return;
+        const model = control.model;
+        const filters = self.currentFilters();
+        // Match computeEndLineNumber: a trailing empty line produced by a
+        // final newline is not a filterable content line. Keeping it outside
+        // the hidden areas also keeps incremental append filtering stable.
+        const line_count = computeEndLine(model);
+        if (full) {
+            self.hidden_areas.clearRetainingCapacity();
+            self.filter_matches.clearRetainingCapacity();
+            if (self.decorations) |*collection| collection.clear() catch {};
+        }
+        const start_line = @max(from_line, 1);
+        if (filterActive(filters) and start_line <= line_count) {
+            var line_number = start_line;
+            while (line_number <= line_count) : (line_number += 1) {
+                const line = try model.getLineContent(line_number);
+                defer line.deinit();
+                const trimmed = std.mem.trimEnd(u8, line.items, "\r");
+                if (!outputServices.matchesOutputFilters(filters, trimmed)) {
+                    try self.hidden_areas.append(self.allocator(), Range.init(line_number, 1, line_number, model.getLineMaxColumn(line_number)));
+                    continue;
+                }
+                if (filters.text) |text| try self.collectMatches(model, line_number, text);
+            }
+        }
+        control.setHiddenAreas(self.hidden_areas.items) catch {};
+        if (self.decorations) |*collection| {
+            if (self.filter_matches.items.len > 0) {
+                collection.set(self.filter_matches.items) catch {};
+            } else {
+                collection.clear() catch {};
+            }
+        }
+        self.filter_end_line = computeEndLine(model);
+    }
+
+    fn collectMatches(self: *OutputEditor, model: anytype, line_number: usize, filter_text: []const u8) !void {
+        var terms = std.mem.splitScalar(u8, filter_text, ',');
+        while (terms.next()) |raw| {
+            const term = std.mem.trim(u8, raw, " \t");
+            if (term.len == 0 or term[0] == '!') continue;
+            const range = Range.init(line_number, 1, line_number, model.getLineMaxColumn(line_number));
+            var line_scope = [_]Range{range};
+            var found = try model.findMatches(term, line_scope[0..], false, false, null, false, std.math.maxInt(usize));
+            defer FindMatch.freeList(&found, model.getAllocator());
+            for (found.items) |match| {
+                try self.filter_matches.append(self.allocator(), .{
+                    .range = match.range,
+                    .kind = .find_match,
+                    .show_in_overview_ruler = true,
+                });
+            }
+        }
     }
 };
 
@@ -308,286 +932,339 @@ pub fn linkTarget(line: []const u8) ?[]const u8 {
     return candidate;
 }
 
-/// Builds the output body under `doc`'s root: the channel title row (or the
-/// no-channel message), then the visible lines selected by the existing
-/// bottom-anchored `scroll` offset. `page_rows` is derived and clamped exactly
-/// as the cell painter did.
-fn renderBodyDom(
-    root: *ui.Node,
-    rect: ui.Rect,
-    title: ?[]const u8,
-    text: []const u8,
-    scroll: *usize,
-    page_rows: *usize,
-    focused: bool,
-    fg: ui.Color,
-    filters: @import("outputServices.zig").OutputFilters,
-) !void {
-    const doc = root.ownerDocument();
-    const left = rect.x.snap();
-    const top = rect.y.snap();
-    const width = rect.w.snap();
-    const height = rect.h.snap();
-    if (width == 0 or height == 0) return;
-    var cursor = root.firstChild();
-    const label = title orelse {
-        _ = try reuseTextSpan(doc, root, &cursor, left, top, width, "No output channels", fg, false);
-        hideAfter(cursor);
-        return;
-    };
-    _ = try reuseTextSpan(doc, root, &cursor, left, top, width, label, fg, focused);
-    if (height <= 1) {
-        hideAfter(cursor);
-        return;
-    }
-    page_rows.* = height - 1;
-    var visible: usize = 0;
-    var counter = std.mem.splitScalar(u8, text, '\n');
-    while (counter.next()) |line| {
-        if (@import("outputServices.zig").matchesOutputFilters(filters, std.mem.trimEnd(u8, line, "\r"))) visible += 1;
-    }
-    const max_scroll = visible -| page_rows.*;
-    scroll.* = @min(scroll.*, max_scroll);
-    const first = max_scroll - scroll.*;
-    var lines = std.mem.splitScalar(u8, text, '\n');
-    var visible_index: usize = 0;
-    var rendered: usize = 0;
-    while (lines.next()) |line| {
-        const trimmed = std.mem.trimEnd(u8, line, "\r");
-        if (!@import("outputServices.zig").matchesOutputFilters(filters, trimmed)) continue;
-        if (visible_index < first) {
-            visible_index += 1;
-            continue;
-        }
-        if (rendered >= page_rows.*) break;
-        const line_span = try reuseTextSpan(doc, root, &cursor, left, top + 1 + rendered, width, trimmed, fg, false);
-        if (trimmed.len != 0 and width != 0) try dom_list.setRowIndex(line_span, rendered);
-        rendered += 1;
-        visible_index += 1;
-    }
-    hideAfter(cursor);
-}
-
-/// Reuses the next child span (or appends one when the visible row count
-/// grows). The span keeps its identity and clips at `width` without an
-/// ellipsis, matching the cell painter's hard truncation at the line width.
-fn reuseTextSpan(
-    doc: *ui.Document,
-    parent: *ui.Node,
-    cursor: *?*ui.Node,
-    left: usize,
-    top: usize,
-    width: usize,
-    value: []const u8,
-    fg: ui.Color,
-    bold: bool,
-) !*ui.Node {
-    const span = cursor.* orelse blk: {
-        const created = try doc.createElement(.span);
-        _ = try parent.appendChild(created);
-        break :blk created;
-    };
-    cursor.* = span.nextSibling();
-    try span.setStyle(.{
-        .position = .absolute,
-        .left = .{ .cells = @floatFromInt(left) },
-        .top = .{ .cells = @floatFromInt(top) },
-        .width = .{ .cells = @floatFromInt(width) },
-        .height = .{ .cells = 1 },
-        // `pre` preserves the leading indentation the cell painter wrote and,
-        // like `nowrap`, never wraps; `nowrap` would collapse and trim spaces.
-        .white_space = .pre,
-        .overflow = .hidden,
-    });
-    var buffer: std.ArrayList(u8) = .empty;
-    defer buffer.deinit(doc.allocator);
-    const text = span.firstChild() orelse blk: {
-        const created = try doc.createText("");
-        _ = try span.appendChild(created);
-        break :blk created;
-    };
-    try text.setTextContent(try visibleLine(doc.allocator, &buffer, value));
-    try text.setStyle(.{ .color = fg, .bold = bold });
-    return span;
-}
-
-fn hideAfter(cursor: ?*ui.Node) void {
-    var node = cursor;
-    while (node) |span| : (node = span.nextSibling()) span.setStyle(.{ .display = .none }) catch {};
-}
-
-/// Drops ASCII control bytes from a line before it becomes a DOM text run.
-/// The cell painter skipped control characters without advancing a cell, so
-/// they must not reach the text layout either. Lines without controls keep
-/// their original slice.
-fn visibleLine(allocator: std.mem.Allocator, buffer: *std.ArrayList(u8), line: []const u8) ![]const u8 {
-    for (line) |byte| {
-        if (byte >= 0x20 and byte != 0x7f) continue;
-        for (line) |value| {
-            if (value < 0x20 or value == 0x7f) continue;
-            try buffer.append(allocator, value);
-        }
-        return buffer.items;
-    }
-    return line;
-}
-
-test "View: output body builds the title, lines and no-channel message" {
-    const allocator = std.testing.allocator;
-    var surface = try ui.Window.init(allocator, .{ .cols = 20, .rows = 4 });
-    defer surface.deinit();
-    const doc = surface.document();
-    const bg = ui.Color{ .r = 30, .g = 30, .b = 33 };
-    const fg = ui.Color{ .r = 210, .g = 210, .b = 210 };
-    const root = try doc.createElement(.div);
-    try root.setStyle(.{
-        .position = .absolute,
-        .left = .{ .cells = 0 },
-        .top = .{ .cells = 0 },
-        .width = .{ .cells = 20 },
-        .height = .{ .cells = 4 },
-        .background = bg,
-    });
-    doc.setRoot(root);
-
-    var scroll: usize = 0;
-    var page_rows: usize = 0;
-    try renderBodyDom(doc.root.?, ui.Rect.fromFloats(0, 0, 20, 4), "task", "one\ntwo\nthree\nfour", &scroll, &page_rows, true, fg, .{});
-    try std.testing.expectEqual(@as(usize, 3), page_rows);
-    // Bottom-anchored: scroll 0 shows the tail, so "two", "three" and "four".
-    const title = root.firstChild().?;
-    try std.testing.expectEqualStrings("task", title.firstChild().?.textData());
-    try std.testing.expect(title.firstChild().?.paintStyle().?.bold orelse false);
-    var child = title.nextSibling();
-    var row: usize = 1;
-    while (child) |span| : (child = span.nextSibling()) {
-        const style = span.style();
-        try std.testing.expectEqual(ui.Position.absolute, style.position.?);
-        try std.testing.expectEqual(ui.WhiteSpace.pre, style.white_space.?);
-        try std.testing.expectEqual(ui.Overflow.hidden, style.overflow.?);
-        try std.testing.expectEqual(@as(f64, @floatFromInt(row)), style.top.?.cells);
-        row += 1;
-    }
-    try std.testing.expectEqual(@as(usize, 4), row);
-    const first_line = title.nextSibling().?;
-    try std.testing.expectEqualStrings("two", first_line.firstChild().?.textData());
-
-    // Hit testing resolves the visible span at its row, not the root.
-    try std.testing.expectEqual(title, (try surface.elementFromPoint(0, 0)).?);
-    try std.testing.expectEqual(title.nextSibling().?, (try surface.elementFromPoint(0, 1)).?);
-
-    // Scrolling up keeps the existing offset semantics: one line per unit.
-    scroll = 1;
-    try renderBodyDom(doc.root.?, ui.Rect.fromFloats(0, 0, 20, 4), "task", "one\ntwo\nthree\nfour", &scroll, &page_rows, false, fg, .{});
-    try std.testing.expectEqualStrings("one", root.firstChild().?.nextSibling().?.firstChild().?.textData());
-    try std.testing.expectEqual(title, root.firstChild().?);
-    try std.testing.expectEqual(first_line, root.firstChild().?.nextSibling().?);
-
-    // Without an active channel the body is the no-channel message only.
-    try renderBodyDom(doc.root.?, ui.Rect.fromFloats(0, 0, 20, 4), null, "", &scroll, &page_rows, false, fg, .{});
-    try std.testing.expect(root.firstChild() != null);
-    try std.testing.expectEqual(title, root.firstChild().?);
-    try std.testing.expectEqual(first_line, root.firstChild().?.nextSibling().?);
-    try std.testing.expect(first_line.style().display == .none);
-    try std.testing.expectEqualStrings("No output channels", root.firstChild().?.firstChild().?.textData());
-
-    // Filtered rendering keeps only matching lines and clamps scrolling to the
-    // filtered count.
-    scroll = 0;
-    try renderBodyDom(doc.root.?, ui.Rect.fromFloats(0, 0, 20, 4), "task", "one\ntwo\nthree\nfour", &scroll, &page_rows, false, fg, .{ .text = "two" });
-    try std.testing.expectEqual(@as(usize, 3), page_rows);
-    try std.testing.expectEqualStrings("two", root.firstChild().?.nextSibling().?.firstChild().?.textData());
-    try std.testing.expectEqual(title, root.firstChild().?);
-    try std.testing.expectEqual(first_line, root.firstChild().?.nextSibling().?);
-    try std.testing.expect(first_line.style().display != .none);
-}
-
-test "View: mounted output link and wheel dispatch use the mounted row nodes" {
-    const allocator = std.testing.allocator;
+const testing_helpers = struct {
     const file_service = @import("../../../../platform/files/common/fileService.zig");
     const FileLoggerService = @import("../../../../platform/log/common/fileLog.zig").FileLoggerService;
+    const StandaloneView = @import("../../../../editor/standalone/browser/terminalEditorView.zig").View;
+
     const Host = struct {
         opens: usize = 0,
-        changes: usize = 0,
         last: ?[]u8 = null,
-        force_text: bool = false,
+        allocator: std.mem.Allocator,
 
-        fn changed(context: *anyopaque) void {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            self.changes += 1;
-        }
-        fn open(context: *anyopaque, path: []const u8, options: editor.OpenOptions) !void {
-            const self: *@This() = @ptrCast(@alignCast(context));
+        fn open(context: *anyopaque, path: []const u8, _: editor.OpenOptions) !void {
+            const self: *Host = @ptrCast(@alignCast(context));
             self.opens += 1;
-            self.force_text = options.force_text;
-            if (self.last) |last| allocator.free(last);
-            self.last = null;
-            self.last = try allocator.dupe(u8, path);
+            if (self.last) |last| self.allocator.free(last);
+            self.last = try self.allocator.dupe(u8, path);
         }
     };
 
-    var files = file_service.ProviderFileService.init(allocator);
-    defer files.deinit();
-    var loggers = FileLoggerService.init(allocator, std.testing.io, files.interface());
-    defer loggers.deinit();
-    var output_service = OutputService.init(allocator, files.interface(), &loggers);
-    defer output_service.deinit();
-    _ = try output_service.registerChannel(.{ .id = "links", .label = "Links" });
-    try output_service.append("links", "first\nsecond\nthird\nfourth\nsrc/app.zig:3:4: error\n");
+    const Context = struct {
+        allocator: std.mem.Allocator,
+        files: file_service.ProviderFileService,
+        loggers: FileLoggerService,
+        output: OutputService,
+        workspace: *workspace_context.WorkspaceContextService,
+        host: Host,
+        editors: editor.IEditorService,
+        window: ui.Window,
+        view: *OutputViewPane,
 
-    var window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 5 });
-    defer window.deinit();
-    const root = try window.document().createElement(.div);
-    window.document().setRoot(root);
-    var host = Host{};
-    defer if (host.last) |last| allocator.free(last);
-    window.setPresentationScheduler(.{ .context = &host, .request = Host.changed });
-    defer window.setPresentationScheduler(null);
-    var editors: editor.IEditorService = undefined;
-    editors.context = &host;
-    editors.open_editor_fn = Host.open;
-    const workspace = try workspace_context.WorkspaceContextService.initEmpty(allocator, "links");
-    defer workspace.deinit();
-    var view = OutputViewPane{
-        .service = &output_service,
-        .editors = &editors,
-        .workspace = workspace,
+        fn init(allocator: std.mem.Allocator, width: usize, height: usize) !*Context {
+            const ctx = try allocator.create(Context);
+            errdefer allocator.destroy(ctx);
+            ctx.allocator = allocator;
+            ctx.files = file_service.ProviderFileService.init(allocator);
+            errdefer ctx.files.deinit();
+            ctx.loggers = FileLoggerService.init(allocator, std.testing.io, ctx.files.interface());
+            errdefer ctx.loggers.deinit();
+            ctx.output = OutputService.init(allocator, std.testing.io, ctx.files.interface(), &ctx.loggers);
+            errdefer ctx.output.deinit();
+            try ctx.output.attach();
+            ctx.workspace = try workspace_context.WorkspaceContextService.initEmpty(allocator, "output-test");
+            errdefer ctx.workspace.deinit();
+            ctx.host = .{ .allocator = allocator };
+            ctx.editors = undefined;
+            ctx.editors.context = &ctx.host;
+            ctx.editors.open_editor_fn = Host.open;
+            ctx.window = try ui.Window.init(allocator, .{ .cols = width, .rows = height });
+            errdefer ctx.window.deinit();
+            const root = try ctx.window.document().createElement(.div);
+            try root.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = 0 },
+                .width = .{ .cells = @floatFromInt(width) },
+                .height = .{ .cells = @floatFromInt(height) },
+            });
+            ctx.window.document().setRoot(root);
+            ctx.view = try allocator.create(OutputViewPane);
+            ctx.view.* = .{
+                .service = &ctx.output,
+                .editors = &ctx.editors,
+                .workspace = ctx.workspace,
+                .io = std.testing.io,
+                .view_factory = StandaloneView.createWorkbenchHandle,
+            };
+            errdefer allocator.destroy(ctx.view);
+            errdefer ctx.view.deinit();
+            try ctx.view.mount(root);
+            try ctx.view.attach();
+            return ctx;
+        }
+
+        fn deinit(ctx: *Context) void {
+            ctx.view.deinit();
+            ctx.allocator.destroy(ctx.view);
+            if (ctx.host.last) |last| ctx.allocator.free(last);
+            ctx.output.deinit();
+            ctx.loggers.deinit();
+            ctx.files.deinit();
+            ctx.workspace.deinit();
+            ctx.window.deinit();
+            ctx.allocator.destroy(ctx);
+        }
+
+        fn render(ctx: *Context, width: usize, height: usize, focused: bool) !void {
+            ctx.view.render(ui.Rect.fromFloats(0, 0, @floatFromInt(width), @floatFromInt(height)), focused, null);
+            try ctx.window.paintFrame();
+        }
+
+        fn editorParts(ctx: *Context) !struct { editor: *Editor, document: *EditorDocument } {
+            const output_editor = ctx.view.output_editor orelse return error.TestExpectedOutputEditor;
+            return .{
+                .editor = output_editor.editor orelse return error.TestExpectedOutputEditor,
+                .document = output_editor.document orelse return error.TestExpectedOutputEditor,
+            };
+        }
     };
-    defer view.deinit();
-    try view.mount(root);
-    const rect = ui.Rect.fromFloats(0, 0, 40, 5);
-    view.render(rect, true, null);
-    try window.paintFrame();
+};
 
-    // The link line is the last visible row. Hit testing retargets its text
-    // box to the nested line span, not the owning body container.
-    const target = (try window.elementFromPoint(3, 3)) orelse return error.TestUnexpectedResult;
-    try std.testing.expect(target != view.body.element.?);
-    try std.testing.expect(target.isElement() and target.tag() == .span);
-    try std.testing.expect(std.mem.indexOf(u8, target.firstChild().?.textData(), "src/app.zig:3:4: error") != null);
-    var click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = 3, .y = 3 };
-    try view.openLink("src/app.zig");
-    try std.testing.expectEqual(@as(usize, 0), host.opens);
-    try workspace.addFolder("project");
-    _ = try window.dispatchMouseAt(&click);
-    try std.testing.expectEqual(@as(usize, 1), host.opens);
-    const expected = try std.fs.path.join(allocator, &.{ "project", "src/app.zig" });
-    defer allocator.free(expected);
-    try std.testing.expectEqualStrings(expected, host.last.?);
-    try std.testing.expect(host.force_text);
-    try std.testing.expect(click.default_prevented);
+test "Output view: editor renders channel content and highlights log output" {
+    const ctx = try testing_helpers.Context.init(std.testing.allocator, 60, 10);
+    defer ctx.deinit();
+    _ = try ctx.output.registerChannel(.{ .id = "log", .label = "Log Channel", .log = true });
+    try std.testing.expect(try ctx.output.setActiveChannel("log"));
+    ctx.output.setVisible(true);
+    const sample = "2026-01-01T12:34:56.789Z [info] started\n";
+    try ctx.output.append("log", sample);
+    try ctx.render(60, 10, true);
 
-    // Each wheel event scrolls one row and schedules the next frame.
-    const changes_before_wheel = host.changes;
-    var wheel: ui.MouseEvent = .{ .kind = .wheel, .x = 3, .y = 2, .delta_y = -1 };
-    _ = try window.dispatchMouseAt(&wheel);
-    try std.testing.expectEqual(@as(usize, 1), view.scroll);
-    try std.testing.expect(!view.auto_scroll);
-    try std.testing.expectEqual(changes_before_wheel + 1, host.changes);
-    try std.testing.expect(wheel.default_prevented);
-    try window.paintFrame();
-    var wheel_again: ui.MouseEvent = .{ .kind = .wheel, .x = 3, .y = 2, .delta_y = -1 };
-    _ = try window.dispatchMouseAt(&wheel_again);
-    try std.testing.expectEqual(@as(usize, 2), view.scroll);
-    try std.testing.expectEqual(changes_before_wheel + 2, host.changes);
+    const parts = try ctx.editorParts();
+    try std.testing.expect(parts.editor.hasModel());
+    try std.testing.expectEqualStrings("log", parts.editor.languageId());
+    try std.testing.expect(ctx.view.body.element != null);
+    try std.testing.expectEqual(ctx.view.header_node.?, ctx.view.body.element.?.firstChild().?);
+    try std.testing.expect(ctx.view.output_editor.?.view != null);
+
+    const grammar = @import("../../../../editor/common/tokenizationRegistry.zig").TokenizationRegistry;
+    try std.testing.expect(grammar.instance.get("log") != null);
+    parts.editor.model.forceTokenization(1);
+    var tokens = try parts.editor.model.tokenization().getLineTokens(1);
+    defer tokens.deinit();
+    try std.testing.expect(tokens.getCount() > 1);
+    var saw_color = false;
+    for (0..tokens.getCount()) |index| {
+        if (tokens.getForeground(index) != @import("../../../../editor/common/encodedTokenAttributes.zig").ColorId.DefaultForeground) {
+            saw_color = true;
+            break;
+        }
+    }
+    try std.testing.expect(saw_color);
+
+    const grid = ctx.window.grid();
+    var found = false;
+    for (0..grid.rows) |row| {
+        const line = try grid.rowText(std.testing.allocator, row);
+        defer std.testing.allocator.free(line);
+        if (std.mem.indexOf(u8, line, "started") != null or std.mem.indexOf(u8, line, "Log Channel") != null) found = true;
+    }
+    try std.testing.expect(found);
+}
+
+test "Output view: plain and custom channel languages, read-only and config overrides" {
+    const ctx = try testing_helpers.Context.init(std.testing.allocator, 60, 10);
+    defer ctx.deinit();
+    _ = try ctx.output.registerChannel(.{ .id = "plain", .label = "Plain" });
+    _ = try ctx.output.registerChannel(.{ .id = "custom", .label = "Custom", .language_id = "json" });
+    try std.testing.expect(try ctx.output.setActiveChannel("plain"));
+    ctx.output.setVisible(true);
+    try ctx.output.append("plain", "first line\nsecond line\n");
+    try ctx.render(60, 10, true);
+    var parts = try ctx.editorParts();
+    try std.testing.expectEqualStrings("Log", parts.editor.languageId());
+    try std.testing.expectEqual(@as(usize, 0), parts.editor.gutterNumberWidth());
+    try std.testing.expectEqual(@as(usize, 0), parts.editor.gutterGlyphWidth());
+    try std.testing.expectEqual(@as(usize, 2), parts.editor.lineDecorationsWidth());
+    try std.testing.expect(parts.editor.isReadOnly());
+    try std.testing.expectError(error.ReadOnly, parts.editor.typeCharacter("x"));
+    try std.testing.expectEqualStrings("first line\nsecond line\n", ctx.output.getChannel("plain").?.model.content);
+
+    _ = try ctx.output.setActiveChannel("custom");
+    try ctx.render(60, 10, true);
+    parts = try ctx.editorParts();
+    try std.testing.expectEqualStrings("json", parts.editor.languageId());
+}
+
+test "Output view: filtering hides lines through editor hidden areas and decorates matches" {
+    const ctx = try testing_helpers.Context.init(std.testing.allocator, 60, 10);
+    defer ctx.deinit();
+    _ = try ctx.output.registerChannel(.{ .id = "filter", .label = "Filter" });
+    _ = try ctx.output.setActiveChannel("filter");
+    ctx.output.setVisible(true);
+    try ctx.output.append("filter", "keep one\nskip two\nkeep three\n[trace] hidden trace\n");
+    try ctx.render(60, 10, true);
+
+    try ctx.output.setFilterText("keep");
+    const selection = ctx.view.output_editor.?;
+    try std.testing.expectEqual(@as(usize, 2), selection.hidden_areas.items.len);
+    const editor_control = selection.editor orelse return error.TestExpectedOutputEditor;
+    // The trailing empty line remains visible; the two hidden content lines
+    // leave three visible view lines.
+    try std.testing.expectEqual(@as(usize, 3), editor_control.viewLineCount());
+    try std.testing.expect(selection.filter_matches.items.len >= 2);
+
+    ctx.output.setFilterLevel(.trace, false);
+    try std.testing.expectEqual(@as(usize, 2), selection.hidden_areas.items.len);
+    try ctx.output.setFilterText("");
+    try std.testing.expectEqual(@as(usize, 1), selection.hidden_areas.items.len);
+    ctx.output.setFilterLevel(.trace, true);
+    try std.testing.expectEqual(@as(usize, 0), selection.hidden_areas.items.len);
+    try std.testing.expectEqual(@as(usize, 0), selection.filter_matches.items.len);
+}
+
+test "Output view: smart scroll follows content and explicit cursor moves" {
+    const ctx = try testing_helpers.Context.init(std.testing.allocator, 40, 8);
+    defer ctx.deinit();
+    _ = try ctx.output.registerChannel(.{ .id = "scroll", .label = "Scroll" });
+    _ = try ctx.output.setActiveChannel("scroll");
+    ctx.output.setVisible(true);
+    var clean = std.ArrayList(u8).empty;
+    defer clean.deinit(std.testing.allocator);
+    var line_buffer: [32]u8 = undefined;
+    for (0..30) |index| try clean.appendSlice(std.testing.allocator, try std.fmt.bufPrint(&line_buffer, "line {d}\n", .{index}));
+    try ctx.output.append("scroll", clean.items);
+    try ctx.render(40, 8, true);
+    const parts = try ctx.editorParts();
+    try std.testing.expect(parts.editor.topViewLine() > 1);
+    try std.testing.expect(!ctx.view.scroll_lock);
+
+    _ = try parts.editor.updateSelectionsWithReason(&.{@import("../../../../editor/common/core/selection.zig").Selection.init(10, 1, 10, 1)}, .Explicit);
+    try std.testing.expect(ctx.view.scroll_lock);
+    try ctx.render(40, 8, true);
+    const top_before = parts.editor.topViewLine();
+
+    try ctx.output.append("scroll", "new line\n");
+    try ctx.render(40, 8, true);
+    try std.testing.expectEqual(top_before, parts.editor.topViewLine());
+    try std.testing.expect(ctx.view.scroll_lock);
+
+    ctx.view.toggleAutoScroll();
+    try std.testing.expect(!ctx.view.scroll_lock);
+    try ctx.render(40, 8, true);
+    try std.testing.expect(parts.editor.topViewLine() > top_before);
+
+    _ = try ctx.output.showChannel("scroll", false);
+    try ctx.render(40, 8, true);
+    try std.testing.expect(!ctx.view.scroll_lock);
+}
+
+test "Output view: no-channel empty state and channel switch update the editor" {
+    const ctx = try testing_helpers.Context.init(std.testing.allocator, 50, 6);
+    defer ctx.deinit();
+    ctx.output.setVisible(true);
+    try ctx.render(50, 6, false);
+    try std.testing.expect(ctx.view.output_editor == null or ctx.view.output_editor.?.view == null);
+    const header_text = ctx.view.header_text orelse return error.ExpectedHeader;
+    try std.testing.expectEqualStrings("No output channels", header_text.textData());
+
+    const first = try ctx.output.registerChannel(.{ .id = "first", .label = "First" });
+    const second = try ctx.output.registerChannel(.{ .id = "second", .label = "Second", .log = true });
+    try std.testing.expectEqual(first, ctx.output.active.?);
+    try ctx.output.append("first", "first output\n");
+    try ctx.output.append("second", "second output\n");
+    try ctx.render(50, 6, true);
+    var parts = try ctx.editorParts();
+    try std.testing.expectEqualStrings("Log", parts.editor.languageId());
+    try std.testing.expectEqual(first.document, parts.document);
+
+    _ = try ctx.output.setActiveChannel("second");
+    try ctx.render(50, 6, true);
+    parts = try ctx.editorParts();
+    try std.testing.expectEqualStrings("log", parts.editor.languageId());
+    try std.testing.expectEqual(second.document, parts.document);
+
+    ctx.output.removeChannel("second");
+    try ctx.render(50, 6, true);
+    parts = try ctx.editorParts();
+    try std.testing.expectEqual(first.document, parts.document);
+}
+
+test "Output view: filtering updates incrementally on append and resets on replace" {
+    const ctx = try testing_helpers.Context.init(std.testing.allocator, 60, 10);
+    defer ctx.deinit();
+    _ = try ctx.output.registerChannel(.{ .id = "inc", .label = "Inc" });
+    _ = try ctx.output.setActiveChannel("inc");
+    ctx.output.setVisible(true);
+    try ctx.output.append("inc", "keep one\nskip two\n");
+    try ctx.render(60, 10, true);
+    try ctx.output.setFilterText("keep");
+    const selection = ctx.view.output_editor.?;
+    try std.testing.expectEqual(@as(usize, 1), selection.hidden_areas.items.len);
+    try std.testing.expectEqual(@as(usize, 1), selection.filter_matches.items.len);
+    try ctx.output.append("inc", "keep three\nskip four\n");
+    try std.testing.expectEqual(@as(usize, 2), selection.hidden_areas.items.len);
+    try std.testing.expectEqual(@as(usize, 2), selection.filter_matches.items.len);
+    try ctx.output.replace("inc", "skip only\n");
+    try std.testing.expectEqual(@as(usize, 1), selection.hidden_areas.items.len);
+    try std.testing.expectEqual(@as(usize, 0), selection.filter_matches.items.len);
+    try ctx.output.replace("inc", "keep final\n");
+    try std.testing.expectEqual(@as(usize, 0), selection.hidden_areas.items.len);
+    try std.testing.expectEqual(@as(usize, 1), selection.filter_matches.items.len);
+}
+
+test "Output view: keyboard shortcuts and editor default path work through focus" {
+    const ctx = try testing_helpers.Context.init(std.testing.allocator, 60, 10);
+    defer ctx.deinit();
+    _ = try ctx.output.registerChannel(.{ .id = "keys", .label = "Keys" });
+    _ = try ctx.output.setActiveChannel("keys");
+    ctx.output.setVisible(true);
+    var lines: std.ArrayList(u8) = .empty;
+    defer lines.deinit(std.testing.allocator);
+    var buffer: [32]u8 = undefined;
+    for (0..20) |index| try lines.appendSlice(std.testing.allocator, try std.fmt.bufPrint(&buffer, "line {d}\n", .{index}));
+    try ctx.output.append("keys", lines.items);
+    try ctx.render(60, 10, true);
+    ctx.view.focus();
+    try ctx.render(60, 10, true);
+    const parts = try ctx.editorParts();
+    try std.testing.expect(ctx.view.output_editor.?.view.?.hasWidgetFocus());
+    const before = parts.editor.topViewLine();
+    var key: ui.KeyEvent = .{ .key = .page_up };
+    _ = ctx.window.document().dispatchEvent(&key);
+    try ctx.render(60, 10, true);
+    try std.testing.expect(parts.editor.topViewLine() < before);
+
+    var ctrl_f: ui.KeyEvent = .{ .key = .{ .char = 'f' }, .mods = .{ .ctrl = true } };
+    _ = ctx.window.document().dispatchEvent(&ctrl_f);
+    try std.testing.expect(ctrl_f.default_prevented);
+}
+
+test "Output view: rapid channel switches keep only the final document bound" {
+    const ctx = try testing_helpers.Context.init(std.testing.allocator, 50, 6);
+    defer ctx.deinit();
+    const first = try ctx.output.registerChannel(.{ .id = "rapid-a", .label = "A" });
+    const second = try ctx.output.registerChannel(.{ .id = "rapid-b", .label = "B", .log = true });
+    _ = try ctx.output.setActiveChannel("rapid-a");
+    ctx.output.setVisible(true);
+    try ctx.output.append("rapid-a", "alpha\n");
+    try ctx.output.append("rapid-b", "beta\n");
+    _ = try ctx.output.setActiveChannel("rapid-b");
+    _ = try ctx.output.setActiveChannel("rapid-a");
+    _ = try ctx.output.setActiveChannel("rapid-b");
+    _ = try ctx.output.setActiveChannel("rapid-a");
+    try ctx.render(50, 6, true);
+    var parts = try ctx.editorParts();
+    try std.testing.expectEqual(first.document, parts.document);
+    const content = try parts.editor.document.model.getValue(.TextDefined, true);
+    defer content.deinit();
+    try std.testing.expectEqualStrings("alpha\n", content.items);
+    _ = try ctx.output.setActiveChannel("rapid-b");
+    _ = try ctx.output.setActiveChannel("rapid-a");
+    _ = try ctx.output.setActiveChannel("rapid-b");
+    try ctx.render(50, 6, true);
+    parts = try ctx.editorParts();
+    try std.testing.expectEqual(second.document, parts.document);
+    try std.testing.expectEqualStrings("log", parts.editor.languageId());
 }

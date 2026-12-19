@@ -3419,15 +3419,28 @@ interactive tooltip links/commands remain portable work, not terminal limits.
 ### Extension Output channels
 
 The Output panel selects a file-backed channel and follows channel visibility and
-model-change events. Source-less channels (the task log) keep the same
-append/replace/clear contract in an owned buffer instead of a delegated log file
-plus editor model. Up/down and Page Up/Down scroll, Home/End jump, and left/right
-cycle channels when the panel has focus; `Show Output Channels...` opens a
-quick pick, and `Tasks: Show Task Log` selects and reveals the tasks channel.
-The channel title and visible output lines are a DOM body surface; the terminal
-renders a read-only text slice instead of mounting an editor. Editor-backed
-selection and links, file save/import/export, compound logs, log-level controls
-and the inline filter widget remain portable output-panel work.
+model-change events. Each channel owns a shared `EditorDocument` synchronized
+with its append/replace/clear buffer (an append extends the document so earlier
+lines and selections survive), and the panel mounts the same ported
+`Editor`/`IEditorView` pipeline as file editors. `OutputEditor` applies the
+upstream option overrides (word wrap on with the `[Log]` override, line numbers,
+folding, glyph margin and line highlight off, read-only, unicode highlight
+disabled, two-cell line-decorations width), requests tokenization and updates
+theme colors. Log channels use the built-in `log` TextMate grammar and channels
+with an explicit `languageId` use that language; ordinary output channels use
+the plain `Log` mode. The one-row channel/filter header remains the terminal
+substitute for the unported filter widget and view-title channel menu.
+
+Content changes follow upstream scroll lock: new output reveals the last line
+unless `outputView.scrollLock` is set, explicit cursor moves update the lock
+when `output.smartScroll.enabled` is true (both exposed as the Toggle Output
+Auto Scroll command), and the editor owns cursor movement, selection, copy and
+wheel scrolling. `Show Output Channels...` opens a quick pick, and `Tasks: Show
+Task Log` selects and reveals the tasks channel. The inline `FilterViewPane`
+widget/more-filters menu, compound logs, parsed log-entry categories, the
+`OutputLinkProvider` link decorations/underlines and a raster minimap remain
+open portable output-panel work; file links stay clickable through the editor
+mouse-target adapter.
 
 ### Extension progress
 
@@ -3558,6 +3571,6 @@ A reflow or document replacement clears row-coordinate ranges. Rich HTML
 clipboard and arbitrary browser inline-layout ranges are not implemented.
 
 
-Output panel: Ctrl+F opens a text filter for the active channel; comma-separated terms are includes and `!term` excludes. Escape clears an active filter before returning focus to the editor, Enter opens the channel picker, the channel title shows the active filter, and clicking a `file:line`/`file(line,col)` path in an output line opens it. Task configuration changes clear the Tasks channel, matching the upstream log reset. Output channels also expose Clear Output and Show Trace/Debug/Info/Warning/Error Output commands that filter tagged log lines, Clear Output Filter resets the text filter, and Open Active Log Output File opens a file-backed channel through the workbench opener, Save Active Output As writes the active channel through a path prompt, and Toggle Output Auto Scroll keeps the view pinned to new output or holds the scrolled position.
+Output panel: output lines render through the read-only editor pane with TextMate syntax highlighting for log channels/custom output languages, selection, copy and wheel scrolling. Ctrl+F opens a text filter for the active channel; comma-separated terms are includes and `!term` excludes, filtered lines are hidden through editor hidden areas and positive matches get find decorations. Escape clears an active filter before returning focus to the editor, Enter opens the channel picker, Left/Right cycles channels when unmodified, the channel title shows the active filter, and clicking a `file:line`/`file(line,col)` path in an output line opens it. Task configuration changes clear the Tasks channel, matching the upstream log reset. Output channels also expose Clear Output and Show Trace/Debug/Info/Warning/Error Output commands that filter tagged log lines, Clear Output Filter resets the text filter, and Open Active Log Output File opens a file-backed channel through the workbench opener, Save Active Output As writes the active channel through a path prompt, and Toggle Output Auto Scroll controls upstream scroll lock (`outputView.scrollLock` / `output.smartScroll.enabled`) so new output follows the tail or holds the scrolled position.
 
 Focus hints (F4, TUI-specific): the workbench appends a full-window DOM overlay as the last viewport child and paints it above the parts. The overlay root is a focusable `div` with `tab_index = -1`; opening it calls `Document.focus`, so normal DOM `keydown` dispatch owns hint input rather than a feature-specific branch in the application key router. Labels are absolutely positioned spans measured from the last completed layout. All visible focusable/interactive controls are collected into one flat level, together with the workbench's hit-tested panel/sidebar tabs and status-bar entries. Focusable leaves use `Node.focus()`; other controls are activated by synthesizing the normal mouse route. Labels are always two characters. Escape/Tab or a wheel/PageUp/PageDown scroll closes the overlay and restores focus, Backspace clears the typed prefix, and resize cancels it. Editor word selection reveals the chosen range with Helix's scrolloff rule. The typed label prefix is inverted and non-matching labels are dimmed on every keystroke. Editor-only `gw` reuses the same overlay with word targets measured by the editor view; its labels are always two characters, start in the text area (not the gutter), and it does not label workbench chrome.
