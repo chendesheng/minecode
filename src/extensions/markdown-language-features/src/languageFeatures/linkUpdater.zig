@@ -569,6 +569,7 @@ const FakeWorkingCopyFile = struct {
         return .{
             .context = self,
             .run = run,
+            .get_dirty_fn = getDirty,
             .on_will_run = &self.on_will,
             .on_did_run = &self.on_did,
             .on_did_fail = &self.on_fail,
@@ -576,6 +577,9 @@ const FakeWorkingCopyFile = struct {
     }
     fn run(_: *anyopaque, _: working.Operations, _: cancellation.CancellationToken, _: working.IFileOperationUndoRedoInfo) anyerror!void {
         return error.Unsupported;
+    }
+    fn getDirty(_: *anyopaque, allocator: Allocator, _: std.Uri) anyerror![]const *const @import("../../../../vs/workbench/services/workingCopy/common/workingCopy.zig").IWorkingCopy {
+        return allocator.alloc(*const @import("../../../../vs/workbench/services/workingCopy/common/workingCopy.zig").IWorkingCopy, 0);
     }
 };
 

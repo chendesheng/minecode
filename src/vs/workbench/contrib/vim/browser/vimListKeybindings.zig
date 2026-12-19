@@ -13,6 +13,11 @@
 // IListService like the Explorer tree, but they are not in the side bar, so
 // they name their own focus key. `/` is omitted because it maps to list type
 // navigation (`list.triggerTypeNavigation`), which is not ported.
+//
+// The Explorer file operation keys (`a`, `r`, `d`) mirror the common
+// VSCodeVim Explorer mappings to VS Code core commands (`explorer.newFile`,
+// `renameFile`, `deleteFile`) and use the upstream Explorer focus/resource
+// preconditions.
 const key_codes = @import("../../../../base/common/keyCodes.zig");
 const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
 const keybinding_registry = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
@@ -40,6 +45,24 @@ const slash_when = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr
     &when,
     &explorer_focus,
 }) };
+const not_explorer_root = contextkey.Expr{ .Not = "explorerResourceIsRoot" };
+const not_explorer_readonly = contextkey.Expr{ .Not = "explorerResourceReadonly" };
+const not_moveable_to_trash = contextkey.Expr{ .Not = "explorerResourceMoveableToTrash" };
+const explorer_new_file_when = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{
+    &when,
+    &explorer_focus,
+}) };
+const explorer_rename_when = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{
+    &when,
+    &explorer_focus,
+    &not_explorer_root,
+    &not_explorer_readonly,
+}) };
+const explorer_delete_when = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{
+    &when,
+    &explorer_focus,
+    &not_moveable_to_trash,
+}) };
 
 const weight = @backingInt(keybinding_registry.KeybindingWeight.BuiltinExtension);
 
@@ -54,4 +77,7 @@ pub const rules = [_]keybinding_registry.IKeybindingRule{
     .{ .id = "list.focusPageDown", .weight = weight, .when = &when, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyD) } },
     .{ .id = "list.focusPageUp", .weight = weight, .when = &when, .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyU) } },
     .{ .id = "list.triggerTypeNavigation", .weight = weight, .when = &slash_when, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Slash) } },
+    .{ .id = "explorer.newFile", .weight = weight, .when = &explorer_new_file_when, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.KeyA) } },
+    .{ .id = "renameFile", .weight = weight, .when = &explorer_rename_when, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.KeyR) } },
+    .{ .id = "deleteFile", .weight = weight, .when = &explorer_delete_when, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.KeyD) } },
 };

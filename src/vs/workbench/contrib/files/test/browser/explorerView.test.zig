@@ -1047,10 +1047,10 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try std.testing.expect(!wb.list_search_controller.listSearchActive());
             try std.testing.expectEqualStrings("alpha.txt", wb.explorer.view.?.selectedNode().?.name);
 
-            var delta_char = ui.KeyEvent{ .key = .{ .char = 'd' } };
-            try std.testing.expect(dispatchWindowKey(wb, &delta_char));
+            var beta_char = ui.KeyEvent{ .key = .{ .char = 'b' } };
+            try std.testing.expect(dispatchWindowKey(wb, &beta_char));
             try std.testing.expect(wb.list_search_controller.listSearchActive());
-            try std.testing.expectEqualStrings("delta.txt", wb.explorer.view.?.selectedNode().?.name);
+            try std.testing.expectEqualStrings("beta.txt", wb.explorer.view.?.selectedNode().?.name);
             try std.testing.expect(dispatchWindowKey(wb, &escape));
             try std.testing.expectEqualStrings("alpha.txt", wb.explorer.view.?.selectedNode().?.name);
 
@@ -1437,6 +1437,415 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             const last_row = try wb.ui_window.grid().rowText(allocator, body_y + body_h - 1);
             defer allocator.free(last_row);
             try std.testing.expect(std.mem.indexOf(u8, last_row, "f19.txt") != null);
+        }
+
+        test "Workbench: Explorer context keys follow the selected resource" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.createDirPath(io, "folder");
+            const path_a = try seedFile(allocator, io, &tmp, "a.txt", "a");
+            defer allocator.free(path_a);
+            const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+            defer allocator.free(root);
+            const folder_path = try std.fmt.allocPrint(allocator, "{s}/folder", .{root});
+            defer allocator.free(folder_path);
+
+            const window = try TestWindow.init(allocator, io, &.{}, 70, 14);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            wb.focusSidebar();
+            const sidebar = wb.explorer.view.?;
+            try sidebar.revealPath(path_a);
+            pumpSidebarForTests(wb);
+
+            const keys = &wb.context_keys;
+            try std.testing.expect(keys.getValue("foldersViewVisible").boolean);
+            try std.testing.expect(keys.getValue("filesExplorerFocus").boolean);
+            try std.testing.expect(!keys.getValue("explorerResourceIsRoot").boolean);
+            try std.testing.expect(!keys.getValue("explorerResourceIsFolder").boolean);
+            try std.testing.expect(!keys.getValue("explorerResourceReadonly").boolean);
+            try std.testing.expect(!keys.getValue("explorerResourceParentReadonly").boolean);
+            try std.testing.expect(!keys.getValue("explorerResourceMoveableToTrash").boolean);
+
+            try wb.files_configuration.updateReadonly(.{ .scheme = "file", .path = .{ .raw = path_a } }, true);
+            try std.testing.expect(keys.getValue("explorerResourceReadonly").boolean);
+            try wb.files_configuration.updateReadonly(.{ .scheme = "file", .path = .{ .raw = path_a } }, null);
+            try std.testing.expect(!keys.getValue("explorerResourceReadonly").boolean);
+
+            try wb.files_configuration.updateReadonly(.{ .scheme = "file", .path = .{ .raw = root } }, true);
+            try std.testing.expect(keys.getValue("explorerResourceParentReadonly").boolean);
+            try std.testing.expect(!keys.getValue("explorerResourceReadonly").boolean);
+            try wb.files_configuration.updateReadonly(.{ .scheme = "file", .path = .{ .raw = root } }, null);
+
+            try sidebar.revealPath(folder_path);
+            pumpSidebarForTests(wb);
+            try std.testing.expect(keys.getValue("explorerResourceIsFolder").boolean);
+            try std.testing.expect(!keys.getValue("explorerResourceIsRoot").boolean);
+
+            wb.focusEditor();
+            try std.testing.expect(!keys.getValue("filesExplorerFocus").boolean);
+            _ = try wb.showActivityById("search");
+            try std.testing.expect(!keys.getValue("foldersViewVisible").boolean);
+            _ = try wb.showActivityById("explorer");
+            wb.focusSidebar();
+            try std.testing.expect(keys.getValue("foldersViewVisible").boolean);
+        }
+
+        test "Workbench: Explorer rename and delete commands update disk, tabs and tree" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const time_compat = @import("../../../../../base/common/timeCompat.zig");
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path_a = try window_fixture.seedBinary(allocator, io, &tmp, "a.txt", "alpha");
+            defer allocator.free(path_a);
+            const path_b = try window_fixture.seedBinary(allocator, io, &tmp, "b.txt", "beta");
+            defer allocator.free(path_b);
+            const root = std.fs.path.dirname(path_a).?;
+
+            const window = try TestWindow.init(allocator, io, &.{path_a}, 100, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            try wb.openPath(path_a);
+            pumpSidebarForTests(wb);
+            wb.focusSidebar();
+            const sidebar = wb.explorer.view.?;
+            try sidebar.revealPath(path_a);
+            pumpSidebarForTests(wb);
+            try std.testing.expectEqualStrings("a.txt", sidebar.selectedNode().?.name);
+
+            try wb.commands.execute("renameFile");
+            const picker = wb.quick_access.inputService().pickerRef();
+            try std.testing.expect(wb.quick_access.isOpen());
+            try std.testing.expectEqualStrings("a.txt", picker.value.items);
+
+            // Invalid names and duplicates stay in the input like upstream.
+            try picker.setValue("b.txt");
+            try std.testing.expect(std.mem.indexOf(u8, picker.validation_message, "already exists") != null);
+            picker.accept();
+            try std.testing.expect(wb.quick_access.isOpen());
+            try picker.setValue("   ");
+            try std.testing.expect(std.mem.indexOf(u8, picker.validation_message, "must be provided") != null);
+            picker.accept();
+            try std.testing.expect(wb.quick_access.isOpen());
+            try picker.setValue("renamed.txt");
+            try std.testing.expectEqualStrings("", picker.validation_message);
+            picker.accept();
+            try std.testing.expect(!wb.quick_access.isOpen());
+            try wb.bulk_edit_service.file_jobs.await(wb.window_events.io);
+            for (0..20) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+            pumpSidebarForTests(wb);
+            pumpOpenForTests(wb);
+
+            try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "a.txt", .{}));
+            _ = try tmp.dir.statFile(io, "renamed.txt", .{});
+            try std.testing.expectEqualStrings("renamed.txt", sidebar.selectedNode().?.name);
+            try std.testing.expectEqualStrings("renamed.txt", wb.activeTab().?.input.getName());
+
+            const renamed_path = try std.fmt.allocPrint(allocator, "{s}/renamed.txt", .{root});
+            defer allocator.free(renamed_path);
+            try sidebar.revealPath(renamed_path);
+            pumpSidebarForTests(wb);
+            wb.focusSidebar();
+
+            // Cancelling keeps the file; confirming deletes it and closes its tab.
+            try wb.commands.execute("deleteFile");
+            try std.testing.expect(wb.isDialogOpen());
+            try std.testing.expect(std.mem.indexOf(u8, wb.dialog_service.model.first().?.args.message, "permanently delete 'renamed.txt'") != null);
+            wb.dialog_service.model.close(1);
+            _ = try tmp.dir.statFile(io, "renamed.txt", .{});
+
+            try wb.commands.execute("deleteFile");
+            try std.testing.expect(wb.isDialogOpen());
+            wb.dialog_service.model.close(0);
+            try wb.bulk_edit_service.file_jobs.await(wb.window_events.io);
+            for (0..20) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+            pumpSidebarForTests(wb);
+            pumpOpenForTests(wb);
+            try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "renamed.txt", .{}));
+            try std.testing.expectEqual(@as(usize, 0), wb.tabCount());
+            try std.testing.expectEqualStrings("b.txt", sidebar.selectedNode().?.name);
+        }
+
+        test "Workbench: Explorer Vim a/r/d keys invoke new, rename and delete" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const time_compat = @import("../../../../../base/common/timeCompat.zig");
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path_a = try window_fixture.seedBinary(allocator, io, &tmp, "a.txt", "alpha");
+            defer allocator.free(path_a);
+            const path_b = try window_fixture.seedBinary(allocator, io, &tmp, "b.txt", "beta");
+            defer allocator.free(path_b);
+            const root = std.fs.path.dirname(path_a).?;
+
+            const window = try TestWindow.init(allocator, io, &.{}, 100, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            wb.focusSidebar();
+            const sidebar = wb.explorer.view.?;
+            try sidebar.revealPath(path_a);
+            pumpSidebarForTests(wb);
+            try std.testing.expectEqualStrings("a.txt", sidebar.selectedNode().?.name);
+
+            const picker = wb.quick_access.inputService().pickerRef();
+            var key_a = ui.KeyEvent{ .key = .{ .char = 'a' } };
+            try std.testing.expect(dispatchWindowKey(wb, &key_a));
+            try std.testing.expect(wb.quick_access.isOpen());
+            try std.testing.expectEqualStrings("File name", picker.placeholder);
+            try picker.setValue("vim_new.txt");
+            picker.accept();
+            try wb.bulk_edit_service.file_jobs.await(wb.window_events.io);
+            for (0..20) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+            pumpSidebarForTests(wb);
+            pumpOpenForTests(wb);
+            _ = try tmp.dir.statFile(io, "vim_new.txt", .{});
+            try std.testing.expectEqualStrings("vim_new.txt", wb.activeTab().?.input.getName());
+
+            wb.focusSidebar();
+            try sidebar.revealPath(path_a);
+            pumpSidebarForTests(wb);
+            var text_r = ui.KeyEvent{ .key = .{ .text = "r" } };
+            try std.testing.expect(dispatchWindowKey(wb, &text_r));
+            try std.testing.expect(wb.quick_access.isOpen());
+            try std.testing.expectEqualStrings("a.txt", picker.value.items);
+            try picker.setValue("vim_renamed.txt");
+            picker.accept();
+            try wb.bulk_edit_service.file_jobs.await(wb.window_events.io);
+            for (0..20) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+            pumpSidebarForTests(wb);
+            pumpOpenForTests(wb);
+            try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "a.txt", .{}));
+            _ = try tmp.dir.statFile(io, "vim_renamed.txt", .{});
+            try std.testing.expectEqualStrings("vim_renamed.txt", sidebar.selectedNode().?.name);
+
+            const renamed_path = try std.fmt.allocPrint(allocator, "{s}/vim_renamed.txt", .{root});
+            defer allocator.free(renamed_path);
+            try sidebar.revealPath(renamed_path);
+            pumpSidebarForTests(wb);
+            wb.focusSidebar();
+            var key_d = ui.KeyEvent{ .key = .{ .char = 'd' } };
+            try std.testing.expect(dispatchWindowKey(wb, &key_d));
+            try std.testing.expect(wb.isDialogOpen());
+            try std.testing.expect(std.mem.indexOf(u8, wb.dialog_service.model.first().?.args.message, "vim_renamed.txt") != null);
+            wb.dialog_service.model.close(0);
+            try wb.bulk_edit_service.file_jobs.await(wb.window_events.io);
+            for (0..20) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+            pumpSidebarForTests(wb);
+            pumpOpenForTests(wb);
+            try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "vim_renamed.txt", .{}));
+            try std.testing.expect(sidebar.selectedNode() != null);
+
+            // The keys remain list-scoped: the editor still receives ordinary typing.
+            wb.focusEditor();
+            var editor_key = ui.KeyEvent{ .key = .{ .char = 'a' } };
+            _ = dispatchWindowKey(wb, &editor_key);
+            try std.testing.expect(!wb.quick_access.isOpen());
+            try std.testing.expect(!wb.isDialogOpen());
+        }
+
+        test "Workbench: Explorer create validation, subfolders and nested rename" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const time_compat = @import("../../../../../base/common/timeCompat.zig");
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path_a = try window_fixture.seedBinary(allocator, io, &tmp, "existing.txt", "alpha");
+            defer allocator.free(path_a);
+            const root = std.fs.path.dirname(path_a).?;
+
+            const window = try TestWindow.init(allocator, io, &.{}, 100, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            wb.focusSidebar();
+            const sidebar = wb.explorer.view.?;
+            try sidebar.revealPath(path_a);
+            pumpSidebarForTests(wb);
+
+            try wb.commands.execute("explorer.newFile");
+            const picker = wb.quick_access.inputService().pickerRef();
+            try picker.setValue("existing.txt");
+            try std.testing.expect(std.mem.indexOf(u8, picker.validation_message, "already exists") != null);
+            picker.accept();
+            try std.testing.expect(wb.quick_access.isOpen());
+            try picker.setValue("/bad");
+            try std.testing.expect(std.mem.indexOf(u8, picker.validation_message, "start with a slash") != null);
+            picker.accept();
+            try std.testing.expect(wb.quick_access.isOpen());
+            try picker.setValue("created.txt");
+            try std.testing.expectEqualStrings("", picker.validation_message);
+            picker.accept();
+            try wb.bulk_edit_service.file_jobs.await(wb.window_events.io);
+            for (0..20) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+            pumpSidebarForTests(wb);
+            pumpOpenForTests(wb);
+            _ = try tmp.dir.statFile(io, "created.txt", .{});
+
+            wb.focusSidebar();
+            try wb.commands.execute("workbench.files.action.createFolderFromExplorer");
+            try std.testing.expectEqualStrings("Folder name", picker.placeholder);
+            try picker.setValue("sub/");
+            picker.accept();
+            try wb.bulk_edit_service.file_jobs.await(wb.window_events.io);
+            for (0..20) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+            pumpSidebarForTests(wb);
+            var sub_dir = try tmp.dir.openDir(io, "sub", .{});
+            defer sub_dir.close(io);
+            try std.testing.expectEqualStrings("sub", sidebar.selectedNode().?.name);
+
+            wb.focusSidebar();
+            try sidebar.revealPath(path_a);
+            pumpSidebarForTests(wb);
+            try std.testing.expectEqualStrings("existing.txt", sidebar.selectedNode().?.name);
+            try wb.commands.execute("renameFile");
+            try picker.setValue("sub/moved.txt");
+            picker.accept();
+            try wb.bulk_edit_service.file_jobs.await(wb.window_events.io);
+            for (0..20) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+            pumpSidebarForTests(wb);
+            pumpOpenForTests(wb);
+            try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "existing.txt", .{}));
+            _ = try sub_dir.statFile(io, "moved.txt", .{});
+            try std.testing.expectEqualStrings("moved.txt", sidebar.selectedNode().?.name);
+
+            const moved_path = try std.fmt.allocPrint(allocator, "{s}/sub/moved.txt", .{root});
+            defer allocator.free(moved_path);
+            wb.focusSidebar();
+            try sidebar.revealPath(moved_path);
+            pumpSidebarForTests(wb);
+            const sub_path = try std.fmt.allocPrint(allocator, "{s}/sub", .{root});
+            defer allocator.free(sub_path);
+            try wb.files_configuration.updateReadonly(.{ .scheme = "file", .path = .{ .raw = sub_path } }, true);
+            try std.testing.expectError(error.ParentFolderIsReadonly, wb.commands.execute("explorer.newFile"));
+            try std.testing.expect(!wb.quick_access.isOpen());
+            try wb.files_configuration.updateReadonly(.{ .scheme = "file", .path = .{ .raw = sub_path } }, null);
+
+            wb.focusSidebar();
+            try sidebar.revealPath(sub_path);
+            pumpSidebarForTests(wb);
+            try std.testing.expectEqualStrings("sub", sidebar.selectedNode().?.name);
+            try wb.commands.execute("deleteFile");
+            try std.testing.expect(wb.isDialogOpen());
+            try std.testing.expect(std.mem.indexOf(u8, wb.dialog_service.model.first().?.args.message, "permanently delete 'sub' and its contents") != null);
+            wb.dialog_service.model.close(0);
+            try wb.bulk_edit_service.file_jobs.await(wb.window_events.io);
+            for (0..20) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+            pumpSidebarForTests(wb);
+            pumpOpenForTests(wb);
+            try std.testing.expectError(error.FileNotFound, tmp.dir.openDir(io, "sub", .{}));
+            try std.testing.expect(sidebar.selectedNode() != null);
+        }
+
+        test "Workbench: Explorer delete confirms dirty and read-only files" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const time_compat = @import("../../../../../base/common/timeCompat.zig");
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try window_fixture.seedBinary(allocator, io, &tmp, "dirty.txt", "alpha");
+            defer allocator.free(path);
+            const root = std.fs.path.dirname(path).?;
+            const settings_path = try std.fmt.allocPrint(allocator, "{s}/settings.json", .{root});
+            defer allocator.free(settings_path);
+
+            const window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.setUserSettingsPaths(&.{settings_path});
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            wb.focusSidebar();
+            try wb.explorer.view.?.revealPath(path);
+            pumpSidebarForTests(wb);
+            try std.testing.expectEqualStrings("dirty.txt", wb.explorer.view.?.selectedNode().?.name);
+
+            try wb.activeTab().?.editor.insertText("edited");
+            try std.testing.expect(wb.activeTab().?.input.isDirty());
+            try wb.commands.execute("deleteFile");
+            try std.testing.expect(wb.isDialogOpen());
+            const dirty_dialog = wb.dialog_service.model.first().?;
+            try std.testing.expectEqualStrings("You are deleting dirty.txt with unsaved changes. Do you want to continue?", dirty_dialog.args.message);
+            try std.testing.expectEqualStrings("Your changes will be lost if you don't save them.", dirty_dialog.args.detail);
+            wb.dialog_service.model.close(1);
+            try std.testing.expect(!wb.isDialogOpen());
+            _ = try tmp.dir.statFile(io, "dirty.txt", .{});
+
+            try wb.commands.execute("workbench.action.files.revert");
+            try std.testing.expect(!wb.activeTab().?.input.isDirty());
+            try wb.files_configuration.updateReadonly(.{ .scheme = "file", .path = .{ .raw = path } }, true);
+            wb.focusSidebar();
+            try wb.explorer.view.?.revealPath(path);
+            pumpSidebarForTests(wb);
+            try wb.commands.execute("deleteFile");
+            try std.testing.expect(wb.isDialogOpen());
+            const readonly_dialog = wb.dialog_service.model.first().?;
+            try std.testing.expectEqualStrings("You are deleting a file dirty.txt that is configured to be read-only. Do you want to continue?", readonly_dialog.args.message);
+            try std.testing.expectEqualStrings("The read-only protection will be overridden if you continue.", readonly_dialog.args.detail);
+            wb.dialog_service.model.close(1);
+            try wb.files_configuration.updateReadonly(.{ .scheme = "file", .path = .{ .raw = path } }, null);
+
+            try wb.configuration_api.updateValue("explorer.confirmDelete", .{ .bool = false }, .USER);
+            wb.focusSidebar();
+            try wb.explorer.view.?.revealPath(path);
+            pumpSidebarForTests(wb);
+            try wb.commands.execute("deleteFile");
+            try std.testing.expect(!wb.isDialogOpen());
+            try wb.bulk_edit_service.file_jobs.await(wb.window_events.io);
+            for (0..20) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+            pumpSidebarForTests(wb);
+            pumpOpenForTests(wb);
+            try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "dirty.txt", .{}));
+            try std.testing.expectEqual(@as(usize, 0), wb.tabCount());
+            try wb.configuration_api.updateValue("explorer.confirmDelete", .{ .bool = true }, .USER);
+        }
+
+        test "Workbench: Explorer F2 and Delete keybindings route to file actions" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try window_fixture.seedBinary(allocator, io, &tmp, "keys.txt", "alpha");
+            defer allocator.free(path);
+            const root = std.fs.path.dirname(path).?;
+
+            const window = try TestWindow.init(allocator, io, &.{}, 100, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            wb.focusSidebar();
+            try wb.explorer.view.?.revealPath(path);
+            pumpSidebarForTests(wb);
+
+            var f2 = ui.KeyEvent{ .key = .f2 };
+            try std.testing.expect(dispatchWindowKey(wb, &f2));
+            try std.testing.expect(wb.quick_access.isOpen());
+            try std.testing.expectEqualStrings("keys.txt", wb.quick_access.inputService().pickerRef().value.items);
+            wb.quick_access.inputService().pickerRef().hide();
+            try std.testing.expect(!wb.quick_access.isOpen());
+
+            var delete = ui.KeyEvent{ .key = .delete };
+            try std.testing.expect(dispatchWindowKey(wb, &delete));
+            try std.testing.expect(wb.isDialogOpen());
+            wb.dialog_service.model.close(1);
+            try std.testing.expect(!wb.isDialogOpen());
+
+            var shift_delete = ui.KeyEvent{ .key = .delete, .mods = .{ .shift = true } };
+            try std.testing.expect(dispatchWindowKey(wb, &shift_delete));
+            try std.testing.expect(wb.isDialogOpen());
+            wb.dialog_service.model.close(1);
+            try std.testing.expect(!wb.isDialogOpen());
+            _ = try tmp.dir.statFile(io, "keys.txt", .{});
         }
     };
 }

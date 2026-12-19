@@ -107,6 +107,31 @@ pub const IDialogService = struct {
 /// summarizes the remainder.
 pub const max_confirm_files: usize = 10;
 
+/// Port of `getFileNamesMessage` from `src/vs/platform/dialogs/common/dialogs.ts`.
+/// Lists at most `max_confirm_files` names, summarizes the remainder and ends
+/// with an empty line.
+pub fn getFileNamesMessage(allocator: Allocator, file_names: []const []const u8) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    const shown = @min(file_names.len, max_confirm_files);
+    for (file_names[0..shown]) |name| {
+        try out.appendSlice(allocator, name);
+        try out.append(allocator, '\n');
+    }
+    if (file_names.len > max_confirm_files) {
+        const hidden = file_names.len - max_confirm_files;
+        if (hidden == 1) {
+            try out.appendSlice(allocator, "...1 additional file not shown");
+        } else {
+            try out.print(allocator, "...{d} additional files not shown", .{hidden});
+        }
+        try out.append(allocator, '\n');
+    }
+    // Upstream `[...names, ''].join('\n')`: every non-final entry is followed
+    // by a separator; the trailing empty entry contributes no bytes.
+    return out.toOwnedSlice(allocator);
+}
+
 pub const save_label = "Save";
 pub const save_all_label = "Save All";
 pub const dont_save_label = "Don't Save";

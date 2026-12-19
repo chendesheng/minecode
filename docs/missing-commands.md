@@ -55,9 +55,11 @@ clipboard read capability. Suggest best-completion and reset-size remain outstan
 inputs remain single-line fields; the argument path supplies the search state
 and Go to Match previews the match using the model decoration collection.
 
-The Explorer port has a single-selection tree and no Open Editors view;
-the file actions use the shared URI label service, including selected tabs
-when a resource argument identifies one of them. F6 skips the non-focusable
+The Explorer port has no Open Editors view; its New File/New Folder, Rename,
+Delete and Move to Trash commands, filename validation, resource context keys
+and delete confirmations are ported. The file actions use the shared URI label
+service, including selected tabs when a resource argument identifies one of
+them. F6 skips the non-focusable
 activity rail and absent auxiliary bar. The default terminal profile picker
 lists native discovered shells; contributed/default custom profile creation
 and registration are still outside that picker.
@@ -141,7 +143,9 @@ Selection-anchor actions were already registered in this checkout and are no lon
 - `workbench.action.files.saveWithoutFormatting` — **File: Save without Formatting**
 - `workbench.action.files.saveFiles` / `saveAll` / `workbench.files.action.saveAllInGroup` — **File: Save All** / **Save All in Group** *(service method `EditorService.saveAll` exists for extension host `$saveAll`, not as a user command)*
 - `workbench.action.toggleAutoSave` — **File: Toggle Auto Save**
-- `renameFile`, `deleteFile`
+- *(ported Explorer file actions: `explorer.newFile`, `explorer.newFolder`,
+  `renameFile`, `deleteFile`, `moveFileToTrash`, and the title/context-menu
+  action registrations in `fileActions.zig`)*
 - `workbench.action.files.setActiveEditorReadonlyInSession`, `setActiveEditorWriteableInSession`, `toggleActiveEditorReadonlyInSession`
 - `workbench.action.quickOpenRecent` — **Quick Open Recent...** (quick navigation)
 - `workbench.action.closeFolder` — **File: Close Folder/Workspace**

@@ -4,6 +4,7 @@
 // handling is kept where it is pure string logic (drive roots, basename rules).
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const strings = @import("strings.zig");
 
 pub fn toSlashes(path: []const u8, allocator: Allocator) ![]u8 {
     const result = try allocator.dupe(u8, path);
@@ -122,11 +123,56 @@ pub fn sanitizeFilePath(candidate: []const u8, cwd: []const u8, allocator: Alloc
     return removeTrailingPathSeparator(normalized, allocator, false);
 }
 
-pub fn isValidBasename(name: []const u8) bool {
-    if (name.len == 0) return false;
-    if (std.mem.indexOfScalar(u8, name, '/') != null) return false;
-    if (std.mem.indexOfScalar(u8, name, 0) != null) return false;
+/// Port of `isValidBasename` from `src/vs/base/common/extpath.ts`.
+pub fn isValidBasename(name: []const u8, is_windows: bool) bool {
+    if (name.len == 0 or strings.trimJsWhitespace(name).len == 0) return false;
+
+    if (is_windows) {
+        for (name) |ch| {
+            switch (ch) {
+                '\\', '/', ':', '*', '?', '"', '<', '>', '|' => return false,
+                else => {},
+            }
+        }
+        if (isWindowsForbiddenName(name)) return false;
+        if (name[name.len - 1] == '.') return false;
+        if (strings.trimJsWhitespace(name).len != name.len) return false;
+    } else if (std.mem.indexOfScalar(u8, name, '/') != null) {
+        return false;
+    }
+
+    if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return false;
+    if (utf16Length(name) > 255) return false;
     return true;
+}
+
+fn isWindowsForbiddenName(name: []const u8) bool {
+    const stem = if (std.mem.indexOfScalar(u8, name, '.')) |dot| name[0..dot] else name;
+    if (std.ascii.eqlIgnoreCase(stem, "con") or
+        std.ascii.eqlIgnoreCase(stem, "prn") or
+        std.ascii.eqlIgnoreCase(stem, "aux") or
+        std.ascii.eqlIgnoreCase(stem, "clock$") or
+        std.ascii.eqlIgnoreCase(stem, "nul"))
+    {
+        return true;
+    }
+    if (stem.len == 4 and stem[3] >= '0' and stem[3] <= '9') {
+        return std.ascii.eqlIgnoreCase(stem[0..3], "lpt") or std.ascii.eqlIgnoreCase(stem[0..3], "com");
+    }
+    return false;
+}
+
+fn utf16Length(value: []const u8) usize {
+    var length: usize = 0;
+    var offset: usize = 0;
+    while (offset < value.len) {
+        const bytes = std.unicode.utf8ByteSequenceLength(value[offset]) catch 1;
+        const end = @min(offset + bytes, value.len);
+        const scalar = std.unicode.utf8Decode(value[offset..end]) catch 0xfffd;
+        length += if (scalar > 0xffff) 2 else 1;
+        offset = end;
+    }
+    return length;
 }
 
 /// Case-aware substring index, or null when absent.
@@ -239,9 +285,41 @@ test "extpath toSlashes and getRoot" {
 }
 
 test "extpath basename validation and path index" {
-    try std.testing.expect(!isValidBasename(""));
-    try std.testing.expect(isValidBasename("test.txt"));
-    try std.testing.expect(!isValidBasename("/test.txt"));
+    try std.testing.expect(!isValidBasename("", true));
+    try std.testing.expect(!isValidBasename("", false));
+    try std.testing.expect(isValidBasename("test.txt", true));
+    try std.testing.expect(isValidBasename("test.txt", false));
+    try std.testing.expect(!isValidBasename("/test.txt", true));
+    try std.testing.expect(!isValidBasename("/test.txt", false));
+    try std.testing.expect(!isValidBasename("\\test.txt", true));
+    try std.testing.expect(isValidBasename("\\test.txt", false));
+
+    // Upstream Windows invalid character and reserved-name rules.
+    try std.testing.expect(!isValidBasename("aux", true));
+    try std.testing.expect(!isValidBasename("Aux", true));
+    try std.testing.expect(!isValidBasename("LPT0", true));
+    try std.testing.expect(!isValidBasename("aux.txt", true));
+    try std.testing.expect(!isValidBasename("com0.abc", true));
+    try std.testing.expect(isValidBasename("LPT00", true));
+    try std.testing.expect(isValidBasename("aux1", true));
+    try std.testing.expect(isValidBasename("aux1.txt", true));
+    try std.testing.expect(isValidBasename("aux1.aux.txt", true));
+    try std.testing.expect(!isValidBasename("test.txt.", true));
+    try std.testing.expect(!isValidBasename("test.txt..", true));
+    try std.testing.expect(!isValidBasename("test.txt ", true));
+    try std.testing.expect(!isValidBasename("test.txt\t", true));
+    try std.testing.expect(!isValidBasename("tes:t.txt", true));
+    try std.testing.expect(!isValidBasename("tes\"t.txt", true));
+    try std.testing.expect(!isValidBasename("foo*bar", true));
+    try std.testing.expect(!isValidBasename("foo?bar", true));
+    try std.testing.expect(!isValidBasename("foo<bar", true));
+    try std.testing.expect(!isValidBasename("foo>bar", true));
+    try std.testing.expect(!isValidBasename("foo|bar", true));
+    try std.testing.expect(isValidBasename("foo:bar", false));
+    try std.testing.expect(isValidBasename("foo*bar", false));
+    try std.testing.expect(!isValidBasename(".", false));
+    try std.testing.expect(!isValidBasename("..", false));
+    try std.testing.expect(!isValidBasename("   ", true));
     try std.testing.expectEqual(null, indexOfPath("/foo", "/bar", true));
     try std.testing.expectEqual(@as(?usize, 0), indexOfPath("/foo", "/FOO", true));
     try std.testing.expectEqual(@as(?usize, 10), indexOfPath("/some/long/path", "/PATH", true));

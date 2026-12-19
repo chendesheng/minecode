@@ -131,6 +131,33 @@ const list_service = @import("../../../../../platform/list/browser/listService.z
 const SignalSubscription = @import("../../../../../base/common/event.zig").SignalSubscription;
 const IConfigurationService = @import("../../../../../platform/configuration/common/configuration.zig").IConfigurationService;
 const IEditorService = @import("../../../../services/editor/common/editorService.zig").IEditorService;
+const contextkey = @import("../../../../../platform/contextkey/common/contextkey.zig");
+const file_system = @import("../../../../../platform/files/common/files.zig");
+const files_configuration_mod = @import("../../../../services/filesConfiguration/common/filesConfigurationService.zig");
+const path_separators = if (std.fs.path.sep == '/') "/" else "/\\";
+
+/// Explorer resource context keys bound by `ExplorerView` upstream.
+/// `foldersViewVisible` is driven by the view container; the remaining keys
+/// follow the selected/focused Explorer item.
+pub const ExplorerContextKeys = struct {
+    folders_view_visible: contextkey.IContextKey,
+    resource_is_folder: contextkey.IContextKey,
+    resource_is_root: contextkey.IContextKey,
+    resource_readonly: contextkey.IContextKey,
+    resource_parent_readonly: contextkey.IContextKey,
+    resource_moveable_to_trash: contextkey.IContextKey,
+
+    pub fn create(service: contextkey.IContextKeyService) !ExplorerContextKeys {
+        return .{
+            .folders_view_visible = try service.createKey("foldersViewVisible", .{ .boolean = false }),
+            .resource_is_folder = try service.createKey("explorerResourceIsFolder", .{ .boolean = false }),
+            .resource_is_root = try service.createKey("explorerResourceIsRoot", .{ .boolean = false }),
+            .resource_readonly = try service.createKey("explorerResourceReadonly", .{ .boolean = false }),
+            .resource_parent_readonly = try service.createKey("explorerResourceParentReadonly", .{ .boolean = false }),
+            .resource_moveable_to_trash = try service.createKey("explorerResourceMoveableToTrash", .{ .boolean = false }),
+        };
+    }
+};
 
 pub const Sidebar = struct {
     pub const ID = "explorer";
@@ -168,6 +195,10 @@ pub const Sidebar = struct {
     /// Pending `explorer.autoReveal` target. The async tree loads ancestors on
     /// demand; the children-resolved callback resumes the walk.
     pending_reveal: ?[]u8 = null,
+    context_keys: ?ExplorerContextKeys = null,
+    files_configuration: ?*files_configuration_mod.FilesConfigurationService = null,
+    file_service: ?*const file_system.IFileService = null,
+    readonly_listener: ?SignalSubscription = null,
 
     /// Test/standalone entry point: uses the caller's Io for both the model and
     /// the async listing jobs.
@@ -267,6 +298,7 @@ pub const Sidebar = struct {
     pub fn deinit(self: *Sidebar) void {
         if (self.color_listener) |listener| listener.dispose();
         if (self.editor_listener) |listener| listener.dispose();
+        if (self.readonly_listener) |listener| listener.dispose();
         if (self.resource_navigator) |navigator| navigator.dispose();
         self.resource_navigator = null;
         self.list_focus.deinit();
@@ -285,6 +317,62 @@ pub const Sidebar = struct {
     /// the workbench Io; this remains for callers that install it later.
     pub fn setAsyncIo(self: *Sidebar, io: Io) void {
         self.data_source.io = io;
+    }
+
+    pub fn attachContext(
+        self: *Sidebar,
+        keys: ExplorerContextKeys,
+        files_configuration: *files_configuration_mod.FilesConfigurationService,
+        file_service: *const file_system.IFileService,
+    ) !void {
+        if (self.readonly_listener) |listener| listener.dispose();
+        self.context_keys = keys;
+        self.files_configuration = files_configuration;
+        self.file_service = file_service;
+        self.readonly_listener = try files_configuration.on_did_change_readonly.listenSignal(self, onReadonlyChanged);
+        self.updateContextKeys();
+    }
+
+    fn onReadonlyChanged(self: *Sidebar) !void {
+        self.updateContextKeys();
+    }
+
+    fn updateContextKeys(self: *Sidebar) void {
+        const keys = self.context_keys orelse return;
+        const selected = self.selectedNode();
+        var stat = selected;
+        if (stat == null) {
+            const folders = self.model.context.getWorkspace().folders.items;
+            if (folders.len > 0) {
+                stat = self.model.findClosest(folders[folders.len - 1].resource);
+            }
+        }
+        var is_readonly = false;
+        var parent_readonly = false;
+        var moveable_to_trash = false;
+        if (stat) |item| {
+            const resource: std.Uri = .{ .scheme = "file", .path = .{ .raw = item.resource } };
+            if (self.files_configuration) |files_configuration| {
+                is_readonly = files_configuration.isReadonly(resource);
+                if (item.parent) |parent| {
+                    parent_readonly = files_configuration.isReadonly(.{ .scheme = "file", .path = .{ .raw = parent.resource } });
+                }
+            }
+            if (selected != null) {
+                if (self.file_service) |file_service| {
+                    const enable_trash = if (self.reveal_configuration) |configuration|
+                        configuration.getBool("files.enableTrash", true)
+                    else
+                        true;
+                    moveable_to_trash = enable_trash and file_service.hasCapability(resource, file_system.FileSystemProviderCapabilities.Trash);
+                }
+            }
+        }
+        keys.resource_is_folder.set(.{ .boolean = if (stat) |item| item.is_directory else false });
+        keys.resource_is_root.set(.{ .boolean = if (stat) |item| item.parent == null else false });
+        keys.resource_readonly.set(.{ .boolean = if (stat != null) is_readonly else false });
+        keys.resource_parent_readonly.set(.{ .boolean = if (stat != null) parent_readonly else false });
+        keys.resource_moveable_to_trash.set(.{ .boolean = moveable_to_trash });
     }
 
     pub fn hasPendingLoad(self: *const Sidebar) bool {
@@ -350,6 +438,7 @@ pub const Sidebar = struct {
         const list_widget = &self.tree.tree.view.widget;
         list_widget.selection_context = self;
         list_widget.on_selection = onListSelection;
+        list_widget.on_focus = onListFocus;
         list_widget.view.setScrollObserver(.{ .context = self, .callback = onListScroll });
         try service.register(.{
             .context = self,
@@ -460,6 +549,12 @@ pub const Sidebar = struct {
     fn onListSelection(context: ?*anyopaque, _: ?usize) void {
         const self: *Sidebar = @ptrCast(@alignCast(context.?));
         self.list_focus.notifySelectionChanged();
+        self.updateContextKeys();
+    }
+
+    fn onListFocus(context: ?*anyopaque) void {
+        const self: *Sidebar = @ptrCast(@alignCast(context.?));
+        self.updateContextKeys();
     }
 
     fn listScrollBoundary(context: *anyopaque) list_service.ListScrollBoundary {
@@ -548,6 +643,7 @@ pub const Sidebar = struct {
     fn onFilterChanged(context: *anyopaque) void {
         const self: *Sidebar = @ptrCast(@alignCast(context));
         _ = self.tree.updateChildren(null, true, false) catch return;
+        self.updateContextKeys();
     }
 
     pub fn selectActiveFile(self: *Sidebar) !void {
@@ -566,6 +662,7 @@ pub const Sidebar = struct {
     pub fn setPaneFocused(self: *Sidebar, focused: bool) void {
         self.tree.setFocus(focused);
         self.list_focus.setFocused(focused);
+        self.updateContextKeys();
     }
 
     fn runListCommand(context: *anyopaque, operation: list_service.Navigation) !void {
@@ -782,7 +879,7 @@ pub const Sidebar = struct {
     pub fn refreshCreatedResource(self: *Sidebar, path: []const u8, folder: bool) !void {
         const ws = self.model.context.getWorkspaceFolder(path) orelse return;
         var parent = self.model.findClosest(ws.resource) orelse return;
-        var parts = std.mem.tokenizeAny(u8, path[ws.resource.len..], "/\\");
+        var parts = std.mem.tokenizeAny(u8, path[ws.resource.len..], path_separators);
         while (parts.next()) |name| {
             if (!parent.is_directory_resolved) return; // The listing will include the new entry.
             if (parent.getChild(name)) |existing| {
@@ -800,6 +897,83 @@ pub const Sidebar = struct {
             const tree_parent = if (!self.show_roots and parent.parent == null) null else parent;
             if (tree_parent == null or self.tree.hasNode(parent)) _ = try self.tree.updateChildren(tree_parent, false, true);
             parent = child;
+        }
+        self.updateContextKeys();
+    }
+
+    fn findItem(self: *Sidebar, path: []const u8) ?*ExplorerItem {
+        for (self.model.roots.items) |root| {
+            if (root.find(path)) |item| return item;
+        }
+        return null;
+    }
+
+    fn updateTreeForParent(self: *Sidebar, parent: *ExplorerItem) void {
+        if (!self.show_roots and parent.parent == null) {
+            _ = self.tree.updateChildren(null, false, true) catch {};
+        } else if (self.tree.hasNode(parent)) {
+            _ = self.tree.updateChildren(parent, false, true) catch {};
+        }
+    }
+
+    /// Upstream `ExplorerService` applies a rename to its model item and
+    /// refreshes the parent level once the file operation finishes.
+    pub fn applyRenamedResource(self: *Sidebar, old_path: []const u8, new_name: []const u8) !void {
+        const item = self.findItem(old_path) orelse return;
+        const parent = item.parent orelse return;
+        try item.rename(new_name);
+        parent.sortChildren(self.sort_order);
+        self.updateTreeForParent(parent);
+        if (self.tree.hasNode(item)) self.selectElement(item);
+        self.updateContextKeys();
+        self.list_focus.notifySelectionChanged();
+    }
+
+    /// Removes an item from the model/tree, selects a neighboring row when it
+    /// was selected, and destroys the detached item.
+    fn removeItem(self: *Sidebar, item: *ExplorerItem) void {
+        const parent = item.parent orelse return;
+        var old_index: ?usize = null;
+        for (0..self.count()) |index| {
+            if (self.renderedItem(index) == item) {
+                old_index = index;
+                break;
+            }
+        }
+        const was_selected = self.selectedNode() == item;
+        parent.removeChild(item);
+        self.updateTreeForParent(parent);
+        if (was_selected or self.selectedNode() == item) {
+            const rows = self.count();
+            if (rows > 0) {
+                const index = if (old_index) |value| @min(value, rows - 1) else rows - 1;
+                if (self.renderedItem(index)) |next| self.selectElement(next);
+            } else {
+                self.tree.setSelectionElement(null);
+            }
+        }
+        item.destroy();
+        self.updateContextKeys();
+        self.list_focus.notifySelectionChanged();
+    }
+
+    /// Applies a rename whose target path contains separators. The old entry is
+    /// removed and the new nested entry is attached like a created resource;
+    /// the move itself already happened on disk through the bulk edit.
+    pub fn applyRenamedResourcePath(self: *Sidebar, old_path: []const u8, target_path: []const u8) !void {
+        const item = self.findItem(old_path) orelse return;
+        const folder = item.is_directory;
+        self.removeItem(item);
+        self.refreshCreatedResource(target_path, folder) catch {};
+        try self.revealPath(target_path);
+        self.updateContextKeys();
+        self.list_focus.notifySelectionChanged();
+    }
+
+    pub fn applyDeletedResources(self: *Sidebar, resources: []const []const u8) void {
+        for (resources) |resource| {
+            const item = self.findItem(resource) orelse continue;
+            self.removeItem(item);
         }
     }
 
@@ -877,6 +1051,22 @@ pub const Sidebar = struct {
 
     pub fn selectedNode(self: *Sidebar) ?*ExplorerItem {
         return self.tree.selectionElement();
+    }
+
+    /// Upstream `ExplorerView.getContext(respectMultiSelection)` for the
+    /// terminal tree's selection traits.
+    pub fn selectedItems(self: *Sidebar, allocator: Allocator) ![]*ExplorerItem {
+        var items: std.ArrayList(*ExplorerItem) = .empty;
+        errdefer items.deinit(allocator);
+        const indices = self.tree.tree.view.widget.getSelection();
+        if (indices.len > 0) {
+            for (indices) |index| {
+                if (self.renderedItem(index)) |item| try items.append(allocator, item);
+            }
+        } else if (self.selectedNode()) |item| {
+            try items.append(allocator, item);
+        }
+        return items.toOwnedSlice(allocator);
     }
 
     pub fn renderedItem(self: *Sidebar, index: usize) ?*ExplorerItem {

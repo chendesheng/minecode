@@ -52,6 +52,7 @@ pub const Operations = union(enum) {
 pub const IWorkingCopyFileService = struct {
     context: *anyopaque,
     run: *const fn (*anyopaque, Operations, cancellation.CancellationToken, IFileOperationUndoRedoInfo) anyerror!void,
+    get_dirty_fn: *const fn (*anyopaque, Allocator, Uri) anyerror![]const *const working_copy.IWorkingCopy,
     on_will_run: *Emitter(WorkingCopyFileEvent),
     on_did_run: *Emitter(WorkingCopyFileEvent),
     on_did_fail: *Emitter(WorkingCopyFileEvent),
@@ -70,6 +71,11 @@ pub const IWorkingCopyFileService = struct {
     }
     pub fn delete(self: @This(), operations: []const IDeleteOperation, token: cancellation.CancellationToken, info: IFileOperationUndoRedoInfo) !void {
         try self.run(self.context, .{ .delete = operations }, token, info);
+    }
+    /// Port of `IWorkingCopyFileService.getDirty`: dirty working copies equal
+    /// to or contained by `resource`.
+    pub fn getDirty(self: IWorkingCopyFileService, a: Allocator, resource: Uri) ![]const *const working_copy.IWorkingCopy {
+        return self.get_dirty_fn(self.context, a, resource);
     }
 };
 
@@ -93,7 +99,12 @@ pub const WorkingCopyFileService = struct {
         self.on_did_fail.deinit();
     }
     pub fn interface(self: *WorkingCopyFileService) IWorkingCopyFileService {
-        return .{ .context = self, .run = run, .on_will_run = &self.on_will_run, .on_did_run = &self.on_did_run, .on_did_fail = &self.on_did_fail };
+        return .{ .context = self, .run = run, .get_dirty_fn = getDirtyContext, .on_will_run = &self.on_will_run, .on_did_run = &self.on_did_run, .on_did_fail = &self.on_did_fail };
+    }
+
+    fn getDirtyContext(context: *anyopaque, a: Allocator, resource: Uri) ![]const *const working_copy.IWorkingCopy {
+        const self: *WorkingCopyFileService = @ptrCast(@alignCast(context));
+        return self.getDirty(a, resource);
     }
 
     /// A folder operation also affects its descendant working copies.

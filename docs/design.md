@@ -2142,6 +2142,36 @@ remains separate from the service's optional delegate.
   the compressed-label navigation controller (per-segment focus/hover). The
   side-bar divider is draggable; that is part-size resizing, not Explorer file
   drag/drop.
+- The Explorer implements the upstream file-operation commands and
+  preconditions: `explorer.newFile` / `explorer.newFolder` (Command Palette,
+  registered Explorer menu contributions and title actions), `renameFile`
+  (`F2`; the upstream macOS `Enter` binding is registered while the terminal
+  tree keeps `Enter` for open/toggle),
+  `deleteFile` (`Shift+Delete`, and `Delete` when the resource cannot be
+  moved to trash) and `moveFileToTrash`. The Explorer view binds the upstream
+  resource context keys (`explorerResourceIsFolder`, `explorerResourceIsRoot`,
+  `explorerResourceReadonly`, `explorerResourceParentReadonly`,
+  `explorerResourceMoveableToTrash`) plus `foldersViewVisible` from selection,
+  focus and read-only configuration changes. `validateFileName` and
+  `extpath.isValidBasename` are ported with the upstream empty/whitespace,
+  duplicate, slash, invalid-character, reserved-name, trailing-dot and length
+  rules. Terminal adaptation: the inline rename/create input box is the shared
+  Quick Input session with the existing name prefilled and selected; filename
+  validation updates the picker message and errors block accept. New
+  file/folder entries use bulk edit with the upstream undo labels and retry
+  prompt, rename edits the open editor tabs through the working-copy move flow,
+  and delete uses the upstream dirty-working-copy, read-only, irreversible and
+  restore-confirmation messages plus `explorer.confirmDelete`,
+  `explorer.enableUndo` and `explorer.confirmUndo` defaults. The deletion
+  "Do not ask me again" checkbox is not part of the terminal dialog contract,
+  the inline input's `F2` prefix/extension/all selection cycling is not ported
+  (the initial prefix selection is applied), and the disk provider does not
+  advertise Trash capability, so
+  `moveFileToTrash` is unavailable from the default Explorer keybindings.
+  Selection fallback, model/tree refresh after create/rename/delete and the
+  Vim `a`/`r`/`d` Explorer keys are covered by mounted workbench tests. The
+  terminal tree does not yet mount a right-click context menu for the
+  registered Explorer menu items.
 
 ### Settings, themes, and keybindings
 
@@ -2377,14 +2407,18 @@ remains separate from the service's optional delegate.
   synthesizes the corresponding list navigation for the focused Explorer,
   Search or Source Control view (`focusUp/Down/First/Last/PageUp/PageDown`,
   `collapse`, `expand`, `toggleExpand`, `select`); Explorer file-operation
-  commands (rename/delete/copy/cut/paste/new file/folder) remain unported and
-  are filtered as unknown. A focused side bar view now passes keys it did not
+  commands for new file/folder, rename and delete are registered; copy, cut and
+  paste and the refresh/collapse toolbar commands remain unported. A focused
+  side bar view now passes keys it did not
   handle to the global resolver before consuming them, so `listFocus` bindings
   work on the real input path. The native Vim contribution ships VSCodeVim's
   list bindings as always-on defaults
   (`src/vs/workbench/contrib/vim/browser/vimListKeybindings.zig`) gated on
   `listFocus && !inputFocus` and the Explorer/Search/SCM/multi-diff view focus
-  keys. In Search, the query field keeps text input. The results tree
+  keys. The same file also ships the Vim Explorer file keys `a`
+  (`explorer.newFile`), `r` (`renameFile`) and `d` (`deleteFile`) gated on
+  Explorer focus and the upstream root/read-only/trash preconditions. In
+  Search, the query field keeps text input. The results tree
   passes unhandled keys to the resolver and uses visible row depths to
   find the parent for `list.collapse`. `list.toggleExpand` toggles groups
   without opening a match.
@@ -2571,8 +2605,9 @@ remains separate from the service's optional delegate.
   (`…`); the Source Control overflow manages the Changes and Graph views. Right-click a
   pane header for view visibility and movement. The Commit dropdown and the
   Changes, Graph and Outline overflow buttons open anchored native menus.
-  The Explorer's New File/New Folder/Refresh/Collapse All actions
-  are not ported as commands. `Ctrl-0` focuses the side bar,
+  The Explorer title toolbar exposes **New File...** and **New Folder...**;
+  Refresh Explorer and Collapse Folders in Explorer are not ported. `Ctrl-0`
+  focuses the side bar,
   `workbench.action.closeSidebar` closes it,
   `workbench.action.toggleSidebarVisibility` toggles it and
   `workbench.action.previousSideBarView`/`nextSideBarView` cycle the visible

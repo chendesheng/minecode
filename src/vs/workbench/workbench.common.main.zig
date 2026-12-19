@@ -270,6 +270,8 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     try commands.registerAction(instantiation, @import("contrib/files/browser/fileActions.zig").focus_files_explorer);
     try commands.registerAction(instantiation, @import("contrib/files/browser/fileActions.zig").show_active_file_in_explorer);
     for (@import("contrib/files/browser/fileActions.zig").file_actions) |action| try commands.registerAction(instantiation, action);
+    for (@import("contrib/files/browser/fileActions.zig").explorer_command_actions) |action| try commands.registerAction(instantiation, action);
+    try @import("contrib/files/browser/fileActions.zig").registerExplorerMenus(&commands.menus);
     try commands.registerAction(instantiation, @import("contrib/files/browser/fileCommands.zig").new_untitled);
     try commands.registerAction(instantiation, @import("contrib/files/browser/fileCommands.zig").compare_saved);
     for (@import("browser/actions/workspaceActions.zig").descriptors) |action| try commands.registerAction(instantiation, action);

@@ -173,6 +173,24 @@ type-navigation callbacks ignore the command.
 The bindings are ordinary `list.*` defaults, so `keybindings.json` can override
 or remove them.
 
+## Explorer file operations
+
+With the Explorer tree focused and no text input active, the terminal also
+ships the common Vim Explorer file mappings as always-on defaults (independent
+of `vim.enabled`, like the list navigation above):
+
+| Key | Command |
+| --- | --- |
+| `a` | `explorer.newFile` |
+| `r` | `renameFile` |
+| `d` | `deleteFile` |
+
+`r` requires a non-root writable item, matching the `F2` keybinding; `d`
+opens the same permanent-delete confirmation as `Delete`/`Shift+Delete` and
+ignores roots. Like the list navigation keys they take precedence over
+automatic type navigation. These are ordinary keybindings, so they can be
+overridden or removed in `keybindings.json`.
+
 ## Markdown preview
 
 Focused Markdown previews accept `j`/`k` to scroll one rendered row,

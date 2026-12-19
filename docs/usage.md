@@ -301,6 +301,12 @@ Type `File:` in the Command Palette to create a file or folder in the selected
 Explorer directory, create an untitled text editor, or open a file, folder or
 `.code-workspace` file. The path picker accepts typed paths and directory
 navigation. On macOS, **Open...** accepts either a file or a folder.
+The Explorer title bar also offers **New File...** and **New Folder...**.
+With the Explorer focused, `F2` renames, `Delete` deletes, and
+`Shift+Delete` permanently deletes. New names are validated as in VS Code
+(duplicate, invalid character and reserved names are rejected); rename and
+delete confirmations honor `explorer.confirmDelete`, and deletion warns about
+unsaved changes and read-only files.
 **Open Recent...** lists folders, workspaces and files. **Clear Recently
 Opened...** asks for confirmation before clearing both application-wide
 recents and the current workspace's recent files. **Reopen Closed Editor**
@@ -1432,6 +1438,9 @@ Explorer or Outline opens a search input in the side bar title row; typing
 jumps to the first visible label with that prefix, Enter keeps the match and
 Escape restores the previous selection. Text inputs and views without a
 registered list ignore the list keys. Override the keys in `keybindings.json`.
+In the Explorer, `a` creates a new file, `r` renames the selected item and
+`d` deletes it; these bindings follow the same always-on, `keybindings.json`-
+overridable model and honor the Explorer root/read-only/writable conditions.
 
 The status bar keeps the mode label visible while a separate item shows
 pending keys such as `2d3`. In both Vim and Helix, press `:` to edit a command

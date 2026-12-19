@@ -9,6 +9,8 @@ const ExplorerItem = explorer.ExplorerItem;
 const ExplorerModel = explorer.ExplorerModel;
 const workspace_context = @import("../../../../services/workspaces/common/workspaceContextService.zig");
 const WorkspaceContextService = workspace_context.WorkspaceContextService;
+const file_actions = @import("../../browser/fileActions.zig");
+const platform = @import("../../../../../base/common/platform.zig");
 
 test "ExplorerItem: properties, children and find" {
     const allocator = std.testing.allocator;
@@ -165,4 +167,92 @@ test "ExplorerItem: fetchChildren resolves symbolic link targets" {
     try std.testing.expect(!dangling.is_directory);
     try std.testing.expect(dangling.is_symbolic_link);
     try std.testing.expect(dangling.unknown);
+}
+
+fn validateTargetForTest(parent: ?*ExplorerItem, existing: ?*ExplorerItem, existing_name: []const u8, resource: []const u8) file_actions.FileNameTarget {
+    return .{ .parent = parent, .existing = existing, .existing_name = existing_name, .resource = resource };
+}
+
+test "validateFileName: create and rename cases from upstream" {
+    const allocator = std.testing.allocator;
+    const s = try ExplorerItem.create(allocator, "/path/to/stat", "sName", null, true);
+    defer s.destroy();
+    const child = try ExplorerItem.create(allocator, "/path/to/stat/alles.klar", "alles.klar", s, true);
+    try s.addChild(child);
+
+    const create_target = validateTargetForTest(null, s, s.name, s.resource);
+    const create_cases = [_]struct { name: ?[]const u8, invalid_windows: bool = false }{
+        .{ .name = null },
+        .{ .name = "" },
+        .{ .name = "  " },
+        .{ .name = "Read Me" },
+        .{ .name = "foo:bar", .invalid_windows = true },
+        .{ .name = "foo*bar", .invalid_windows = true },
+        .{ .name = "foo?bar", .invalid_windows = true },
+        .{ .name = "foo<bar", .invalid_windows = true },
+        .{ .name = "foo>bar", .invalid_windows = true },
+        .{ .name = "foo|bar", .invalid_windows = true },
+        .{ .name = "alles.klar" },
+        .{ .name = ".foo" },
+        .{ .name = "foo.bar" },
+        .{ .name = "foo" },
+    };
+    for (create_cases, 0..) |case, index| {
+        const linux_result = try file_actions.validateFileName(allocator, create_target, case.name, .Linux);
+        const windows_result = try file_actions.validateFileName(allocator, create_target, case.name, .Windows);
+        defer if (linux_result) |result| result.deinit(allocator);
+        defer if (windows_result) |result| result.deinit(allocator);
+        const invalid_linux = index < 3;
+        try std.testing.expectEqual(invalid_linux, linux_result != null);
+        const invalid_windows = invalid_linux or case.invalid_windows;
+        try std.testing.expectEqual(invalid_windows, windows_result != null);
+    }
+
+    const rename_target = validateTargetForTest(s, child, child.name, child.resource);
+    for ([_][]const u8{ "alles.klar", "Alles.klar", "Alles.Klar", ".foo", "foo.bar", "foo" }) |name| {
+        const result = try file_actions.validateFileName(allocator, rename_target, name, platform.OS);
+        defer if (result) |value| value.deinit(allocator);
+        try std.testing.expect(result == null);
+    }
+}
+
+test "validateFileName: multi-path, duplicate and warning cases" {
+    const allocator = std.testing.allocator;
+    const root = try ExplorerItem.create(allocator, "/", "workspaceFolder", null, true);
+    defer root.destroy();
+    const child = try ExplorerItem.create(allocator, "/existing", "existing", root, false);
+    try root.addChild(child);
+    const root_target = validateTargetForTest(null, root, root.name, root.resource);
+
+    for ([_][]const u8{ "foo/bar", "foo\\bar", "all/slashes/are/same", "theres/one/different\\slash" }) |name| {
+        const result = try file_actions.validateFileName(allocator, root_target, name, .Linux);
+        defer if (result) |value| value.deinit(allocator);
+        try std.testing.expect(result == null);
+    }
+    {
+        const result = try file_actions.validateFileName(allocator, root_target, "/slashAtBeginning", .Linux);
+        defer if (result) |value| value.deinit(allocator);
+        try std.testing.expect(result != null);
+        try std.testing.expectEqual(@import("../../../../../base/common/severity.zig").Severity.Error, result.?.severity);
+    }
+
+    const create_target = validateTargetForTest(root, null, "", root.resource);
+    {
+        const result = try file_actions.validateFileName(allocator, create_target, "existing", .Linux);
+        defer if (result) |value| value.deinit(allocator);
+        try std.testing.expect(result != null);
+        try std.testing.expect(std.mem.indexOf(u8, result.?.content, "already exists") != null);
+    }
+    {
+        const result = try file_actions.validateFileName(allocator, create_target, "foo*bar", .Windows);
+        defer if (result) |value| value.deinit(allocator);
+        try std.testing.expect(result != null);
+        try std.testing.expect(std.mem.indexOf(u8, result.?.content, "foo\\*bar") != null);
+    }
+    {
+        const result = try file_actions.validateFileName(allocator, create_target, " spaced ", .Linux);
+        defer if (result) |value| value.deinit(allocator);
+        try std.testing.expect(result != null);
+        try std.testing.expectEqual(@import("../../../../../base/common/severity.zig").Severity.Warning, result.?.severity);
+    }
 }

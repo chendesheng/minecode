@@ -697,6 +697,8 @@ pub const TerminalWorkbench = struct {
                 .layout = &self.layout_api,
             },
         };
+        self.files_configuration = .{ .allocator = self.allocator, .marker_service = &self.marker_service, .configuration = &self.configuration_api, .workspace = self.workspace, .on_did_change_readonly = .init(self.allocator) };
+        errdefer self.files_configuration.deinit();
         self.explorer = .{
             .menus = &self.sidebar_menus,
             .cell_borders = &self.part.cell_borders,
@@ -713,14 +715,15 @@ pub const TerminalWorkbench = struct {
                 .palette = &self.theme_controller.theme_palette,
                 .color_changes = &self.theme_controller.on_did_change_colors,
                 .theme_service = &self.theme_controller.theme_service,
+                .context_keys = self.context_keys.interface(),
+                .files_configuration = &self.files_configuration,
+                .files = &self.file_service_api,
             },
         };
         try self.explorer.create();
         self.configured_languages = .{ .allocator = allocator, .models = self.model_service_api, .configuration = self.configuration_api };
         try self.configured_languages.attach();
         errdefer self.configured_languages.deinit();
-        self.files_configuration = .{ .allocator = self.allocator, .marker_service = &self.marker_service, .configuration = &self.configuration_api, .workspace = self.workspace, .on_did_change_readonly = .init(self.allocator) };
-        errdefer self.files_configuration.deinit();
         self.editor_configuration = .{ .files_configuration = &self.files_configuration, .part = self.part, .io = self.io, .configuration = self.configuration_api, .theme = &self.theme_controller.theme_palette, .tab_focus = &self.tab_focus };
         try self.editor_configuration.attach();
         errdefer self.editor_configuration.deinit();

@@ -6,9 +6,6 @@ const codicons = @import("../../../../base/common/codicons.zig");
 const terminal_icon = @import("../../../../platform/theme/common/iconPresentation.zig");
 
 pub fn registerViewContainer(registry: *views.ViewContainersRegistry, keys: @import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService) !void {
-    // The resource operations that consume these defaults are not yet mounted.
-    _ = try keys.createKey("explorerResourceIsRoot", .{ .boolean = false });
-    _ = try keys.createKey("explorerResourceReadonly", .{ .boolean = false });
     _ = try registry.register(.{
         .id = "explorer",
         .visibility_key = try keys.createKey("explorerViewletVisible", .{ .boolean = false }),
@@ -44,6 +41,7 @@ fn showExplorer(_: *anyopaque, accessor: Accessor) !void {
 const std = @import("std");
 const ui = @import("ui");
 const Sidebar = @import("views/explorerView.zig").Sidebar;
+const ExplorerContextKeys = @import("views/explorerView.zig").ExplorerContextKeys;
 const part = @import("../../../browser/parts/sidebar/sidebarPart.zig");
 const containers = @import("../../../browser/parts/views/viewPaneContainer.zig");
 const Pane = containers.Pane;
@@ -60,8 +58,10 @@ pub const ExplorerViewPaneContainer = struct {
     descriptors: *Descriptors,
     model: Model = undefined,
     container: ?*containers.ViewPaneContainer = null,
+    context_keys: ?ExplorerContextKeys = null,
 
     pub fn create(self: *@This()) !void {
+        self.context_keys = try ExplorerContextKeys.create(self.services.context_keys);
         self.model = Model.init(self.sidebar.allocator, .{ .id = "explorer", .title = "Explorer", .icon = "E" });
         errdefer self.model.deinit();
         self.folders_listener = try self.services.workspace.on_did_change_workspace_folders.listenSignal(self, onFoldersChanged);
@@ -82,6 +82,14 @@ pub const ExplorerViewPaneContainer = struct {
     }
 
     fn disposeView(self: *@This()) void {
+        if (self.context_keys) |*keys| {
+            keys.folders_view_visible.reset();
+            keys.resource_is_folder.reset();
+            keys.resource_is_root.reset();
+            keys.resource_readonly.reset();
+            keys.resource_parent_readonly.reset();
+            keys.resource_moveable_to_trash.reset();
+        }
         const view = self.view orelse return;
         self.view = null;
         view.deinit();
@@ -109,6 +117,9 @@ pub const ExplorerViewPaneContainer = struct {
         palette: *const ?*@import("../../../browser/themeColors.zig").ThemeColors,
         color_changes: *@import("../../../browser/themeColors.zig").ColorChanges,
         theme_service: *const ?*@import("../../../services/themes/browser/workbenchThemeService.zig").ThemeService,
+        context_keys: @import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService,
+        files_configuration: *@import("../../../services/filesConfiguration/common/filesConfigurationService.zig").FilesConfigurationService,
+        files: *const @import("../../../../platform/files/common/files.zig").IFileService,
     };
 
     fn createView(context: *anyopaque) !void {
@@ -117,6 +128,11 @@ pub const ExplorerViewPaneContainer = struct {
         if (self.view != null) return;
         const view = try Sidebar.initWithAsyncIo(self.sidebar.allocator, services.io, services.async_io, services.workspace, services.settings, services.window);
         errdefer view.deinit();
+        try view.attachContext(self.context_keys.?, services.files_configuration, services.files);
+        if (self.context_keys) |*keys| {
+            const visible = if (self.container) |container| container.isBodyVisible("explorer") else false;
+            keys.folders_view_visible.set(.{ .boolean = visible });
+        }
         try view.registerList(services.lists, services.editors);
         try view.attachEditorService(services.editors, services.settings);
         view.theme_service = services.theme_service.*;
@@ -176,12 +192,26 @@ pub const ExplorerViewPaneContainer = struct {
     }
 
     fn explorerPaneBodyVisible(context: *anyopaque, visible: bool) void {
-        if (!visible) return;
         const self = fromContext(context);
+        if (self.context_keys) |*keys| keys.folders_view_visible.set(.{ .boolean = visible });
+        if (!visible) return;
         if (self.view) |sidebar| sidebar.selectActiveFile() catch {};
     }
 
     fn explorerPaneTitleActions(_: *anyopaque) []const views.TitleAction {
-        return &.{};
+        return &explorer_title_actions;
     }
+};
+
+const explorer_title_actions = [_]views.TitleAction{
+    .{
+        .id = "workbench.files.action.createFileFromExplorer",
+        .label = "New File...",
+        .icon = terminal_icon.codicon(codicons.Codicon.newFile, "+"),
+    },
+    .{
+        .id = "workbench.files.action.createFolderFromExplorer",
+        .label = "New Folder...",
+        .icon = terminal_icon.codicon(codicons.Codicon.newFolder, "+"),
+    },
 };

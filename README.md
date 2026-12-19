@@ -53,6 +53,9 @@ input while the result tab is active.
 
 Use **Reopen Closed Editor** (`Ctrl-Shift-T`) to restore a closed tab.
 If your terminal reserves that shortcut, use the Command Palette.
+In the Explorer, create files and folders from the title bar or Command
+Palette, rename with `F2` and delete with `Delete`; filenames are validated
+like VS Code and delete confirmations warn about unsaved and read-only files.
 
 Use `Ctrl-Space` for completions. The selected suggestion can show its
 signature inline. Press `Ctrl-Space` again or click the chevron on the
@@ -94,7 +97,8 @@ in code blocks and template strings without a language server.
 
 In [Vim mode](docs/vim.md), use `v`, `V` or `Ctrl-V` to select characters,
 lines or a rectangle. Use `gv` to restore the previous selection and `gn`
-or `gN` to select a search match.
+or `gN` to select a search match. With the Explorer focused, `a` creates a
+file, `r` renames and `d` deletes, also outside Vim mode.
 
 Press `:` in [Helix](docs/helix.md) or Vim to edit a command in the status
 bar. Helix uses the same input for live search (`/`, `?`), selection (`s`)

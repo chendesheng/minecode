@@ -23,6 +23,7 @@ pub const properties = [_]registry.PropertySchema{
     },
     .{ .key = "files.trimTrailingWhitespaceInRegexAndStrings", .value_type = "boolean", .description = "When enabled, trailing whitespace will be removed from multiline strings and regexes on save or when executing 'editor.action.trimTrailingWhitespace'.", .default = .{ .bool = true }, .scope = .LANGUAGE_OVERRIDABLE },
     .{ .key = "files.insertFinalNewline", .value_type = "boolean", .description = "When enabled, insert a final new line at the end of the file when saving it.", .default = .{ .bool = false }, .scope = .LANGUAGE_OVERRIDABLE },
+    .{ .key = "files.enableTrash", .value_type = "boolean", .description = "Moves files/folders to the OS trash (recycle bin on Windows) when deleting. Disabling this will delete files/folders permanently.", .default = .{ .bool = true } },
     .{
         .key = "files.exclude",
         .value_type = "object",
@@ -41,6 +42,16 @@ pub const properties = [_]registry.PropertySchema{
 pub const explorer_properties = [_]registry.PropertySchema{
     .{ .key = "explorer.copyRelativePathSeparator", .value_type = "string", .enum_values = &.{ .{ .string = "/" }, .{ .string = "\\" }, .{ .string = "auto" } }, .description = "The path separation character used when copying relative file paths.", .default = .{ .string = "auto" } },
     .{ .key = "explorer.copyPathSeparator", .value_type = "string", .enum_values = &.{ .{ .string = "/" }, .{ .string = "\\" }, .{ .string = "auto" } }, .description = "The path separation character used when copying file paths.", .default = .{ .string = "auto" } },
+    .{ .key = "explorer.confirmDelete", .value_type = "boolean", .description = "Controls whether the Explorer should ask for confirmation when deleting files and folders.", .default = .{ .bool = true } },
+    .{ .key = "explorer.enableUndo", .value_type = "boolean", .description = "Controls whether the Explorer should support undoing file and folder operations.", .default = .{ .bool = true } },
+    .{
+        .key = "explorer.confirmUndo",
+        .value_type = "string",
+        .enum_values = &.{ .{ .string = "verbose" }, .{ .string = "default" }, .{ .string = "light" } },
+        .enum_descriptions = &.{ "Explorer will prompt before all undo operations.", "Explorer will prompt before destructive undo operations.", "Explorer will not prompt before undo operations when focused." },
+        .description = "Controls whether the Explorer should ask for confirmation when undoing.",
+        .default = .{ .string = "default" },
+    },
     .{
         .key = "explorer.excludeGitIgnore",
         .value_type = "boolean",
