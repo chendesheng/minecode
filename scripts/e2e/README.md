@@ -299,12 +299,14 @@ Use `click text="target"` to search the whole screen. Quote literal targets such
 | `.picker:2` | The second visible result row. Row numbers start at 1 within the region. |
 | `.sidebar` | Inside the primary sidebar frame, excluding the activity bar. |
 | `.editor` | Inside the editor group frame, including its tabs and breadcrumbs. |
+| `.panel` | Inside the bottom panel frame below the editor, including its title bar. |
 | `.status` | The workbench status bar area across the bottom of the terminal. |
 | `:last` or `.picker:last` | The last row of the screen or of the picker results. |
 
 The pane locators read the rounded borders drawn by the default installed-test
 layout. They follow the visible sash after resizing and support one editor group
-with the sidebar beside the activity bar. An unrecognized layout yields no rows.
+with the sidebar beside the activity bar and a bottom panel below the editor. A
+hidden or maximized panel has no separate frame and yields no `.panel` rows.
 
 A click waits for a match, then clicks its first terminal cell. For example,
 `click .picker, text="View: Close Editor Group"` selects that result even when it

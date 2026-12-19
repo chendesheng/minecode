@@ -130,7 +130,7 @@ pub const Screen = struct {
                 if (r.right == s.cols) return null;
                 r.y = 2;
             },
-            else => {
+            .sidebar, .panel, .editor => {
                 var frames: [2]Span = undefined;
                 var count: usize = 0;
                 var x: usize = 0;
@@ -145,14 +145,34 @@ pub const Screen = struct {
                     frames[count] = .{ .start = start, .end = x };
                     count += 1;
                 }
-                const frame = if (count == 1 and region == .editor) frames[0] else if (count == 2 and (frames[0].start == 0) != (frames[1].end + 1 == s.cols))
-                    frames[@intFromBool((region == .editor) == (frames[0].start > 0))]
+                const column_region = region == .editor or region == .panel;
+                const frame = if (count == 1 and column_region) frames[0] else if (count == 2 and (frames[0].start == 0) != (frames[1].end + 1 == s.cols))
+                    frames[@intFromBool(column_region == (frames[0].start > 0))]
                 else
                     return null;
+                if (region == .panel) {
+                    // The bottom panel is the framed region below the editor
+                    // in the same column. A hidden panel has no split frame.
+                    var y: usize = 1;
+                    while (y < s.rows) : (y += 1) {
+                        if (s.cp(frame.start, y) != '╭' or s.cp(frame.end, y) != '╮') continue;
+                        var bottom = y + 1;
+                        while (bottom < s.rows and !(s.cp(frame.start, bottom) == '╰' and s.cp(frame.end, bottom) == '╯')) bottom += 1;
+                        if (bottom >= s.rows) return null;
+                        r.x = frame.start + 1;
+                        r.right = frame.end;
+                        r.y = y + 1;
+                        if (r.y >= bottom or r.x >= r.right) return null;
+                        r.bottom = bottom;
+                        return r;
+                    }
+                    return null;
+                }
                 r.x = frame.start + 1;
                 r.right = frame.end;
                 r.y = 1;
             },
+            else => return null,
         }
         if (r.y >= s.rows or r.x >= r.right) return null;
         for (r.y..s.rows) |y| {
@@ -481,4 +501,42 @@ test "an empty picker has no item region while its results are loading" {
     t.feed("  ╭──────╮\r\n  │query │\r\n  ╰──────╯");
     const s = try t.frame(arena.allocator());
     try std.testing.expect(!s.hasRegion(.picker));
+}
+
+test "the bottom panel locator isolates the framed region below the editor" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var t: Terminal = .{};
+    try t.init(std.testing.allocator, std.testing.io, 24, 7);
+    defer t.deinit();
+    t.feed("  ╭──────╮╭────────────╮\r\n" ++
+        "  │side  ││editor      │\r\n" ++
+        "  │      │╰────────────╯\r\n" ++
+        "  │      │╭────────────╮\r\n" ++
+        "  │      ││Output      │\r\n" ++
+        "  │      ││Tasks       │\r\n" ++
+        "  ╰──────╯╰────────────╯");
+    const s = try t.frame(a);
+    var at: dsl.Location = .{};
+    const steps = try dsl.parse(a,
+        \\launch
+        \\expect screen(.panel) "Output"
+        \\expect screen(.panel) "Tasks"
+        \\expect-not screen(.panel) "editor"
+        \\expect screen(.editor) "editor"
+        \\expect-not screen(.editor) "Output"
+        \\expect screen(.sidebar) "side"
+    , &at);
+    for (steps[1..]) |step| try std.testing.expect(s.matches(step) != step.negated);
+
+    t.feed("\x1b[2J\x1b[H" ++
+        "  ╭──────╮╭────────────╮\r\n" ++
+        "  │side  ││editor      │\r\n" ++
+        "  │      ││            │\r\n" ++
+        "  │      ││            │\r\n" ++
+        "  │      ││            │\r\n" ++
+        "  │      ││            │\r\n" ++
+        "  ╰──────╯╰────────────╯");
+    try std.testing.expect(!(try t.frame(a)).hasRegion(.panel));
 }

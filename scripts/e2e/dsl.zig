@@ -83,6 +83,7 @@ pub const Region = enum {
     picker,
     status,
     sidebar,
+    panel,
     editor,
     @"sidepanel.scm",
     @"sidepanel.scm.changes",
