@@ -124,6 +124,10 @@ pub const ViewPaneContainer = struct {
     allocator: Allocator,
     io: std.Io,
     location: views.ViewContainerLocation = .sidebar,
+    /// Optional built-in test id for the container's mounted element.
+    test_id: ?[]const u8 = null,
+    /// Per-pane test ids applied to rendered pane headers.
+    pane_test_ids: std.StringHashMapUnmanaged([]const u8) = .empty,
     model: *model_mod.ViewContainerModel,
     panes: std.ArrayList(Pane),
     headers: std.ArrayList(view_pane.Header),
@@ -259,10 +263,20 @@ pub const ViewPaneContainer = struct {
         const element = try parent.ownerDocument().createElement(.div);
         _ = try parent.appendChild(element);
         errdefer element.remove();
+        try element.setTestId(self.test_id);
         element.setFocusable(true);
         try element.setTabIndex(-1);
         try element.addEventListener(.{ .context = self, .key_down = onKeyDown, .mouse_move = onHeaderMouse, .mouse_leave = onMouseLeave, .mouse_down = onHeaderMouse, .click = onHeaderMouse });
         self.element = element.retain();
+    }
+
+    pub fn setTestId(self: *ViewPaneContainer, id: ?[]const u8) !void {
+        self.test_id = id;
+        if (self.element) |element| try element.setTestId(id);
+    }
+
+    pub fn setPaneTestId(self: *ViewPaneContainer, id: []const u8, test_id: []const u8) !void {
+        try self.pane_test_ids.put(self.allocator, id, test_id);
     }
 
     /// Releases the header surfaces and lists. The owner destroys the struct,
@@ -276,6 +290,7 @@ pub const ViewPaneContainer = struct {
             element.release();
         }
         for (self.model_listeners) |listener| if (listener) |value| value.dispose();
+        self.pane_test_ids.deinit(self.allocator);
         self.on_title_area_update.deinit();
         self.on_did_change_view_focus.deinit();
         self.on_did_change_view_visibility.deinit();
@@ -1292,6 +1307,7 @@ pub const ViewPaneContainer = struct {
                 header.setActions(if (show) pane.title_actions(pane.context) else &.{});
                 header.focused_action = if (header_focused) self.focused_action else null;
                 header.native_outline = self.native_outline;
+                header.test_id = self.pane_test_ids.get(section.id);
                 try header.render(self.element orelse return error.ViewNotMounted, section.header_rect, palette, header_focused and self.focused_action == null);
             }
             if (section.body_rect.floatH() > 0) {

@@ -2072,6 +2072,7 @@ pub const SCMViewPane = struct {
         _ = try doc.registerSheet(css.sheet);
         const root = try doc.createElement(.div);
         errdefer root.remove();
+        try root.setTestId("sidepanel.scm.input");
         const editor = try doc.createElement(.div);
         try editor.addClass(css.Class.scm_editor);
         _ = try root.appendChild(editor);
@@ -2511,8 +2512,12 @@ pub const SCMViewPane = struct {
     ) anyerror!void {
         const self: *SCMViewPane = @ptrCast(@alignCast(context));
         const template: *ScmDomTemplate = @ptrCast(@alignCast(template_ptr));
-        if (index >= self.rows.items.len) return;
+        if (index >= self.rows.items.len) {
+            try template.row.setTestId(null);
+            return;
+        }
         const row = self.rows.items[index];
+        try template.row.setTestId(scmRowTestId(row));
         const palette = self.colors();
         const selected = details.selected;
         const background = if (selected)
@@ -2631,6 +2636,16 @@ pub const SCMViewPane = struct {
             },
             .resource => try self.renderScmResourceTemplate(template, index, width, background, dim_fg, palette, base_fg, selected and details.focused),
         }
+    }
+
+    fn scmRowTestId(row: Row) ?[]const u8 {
+        if (row.kind == .repository or row.kind == .welcome) return null;
+        const group = row.group orelse return null;
+        if (std.mem.eql(u8, group.id, "index")) return "sidepanel.scm.staged";
+        if (std.mem.eql(u8, group.id, "working") or std.mem.eql(u8, group.id, "workingTree")) return "sidepanel.scm.changes";
+        if (std.mem.eql(u8, group.id, "merge")) return "sidepanel.scm.merge";
+        if (std.mem.eql(u8, group.id, "untracked")) return "sidepanel.scm.untracked";
+        return null;
     }
 
     fn renderFileIcon(self: *SCMViewPane, template: *ScmDomTemplate, row: Row, col: usize) !usize {
@@ -3047,12 +3062,20 @@ const Fixture = struct {
     view: SCMViewPane = undefined,
 
     fn init(self: *Fixture, allocator: Allocator, specs: []const GroupSpec, config: Config) !void {
-        try self.initWithMenus(allocator, specs, config, null);
+        try self.initInternal(allocator, specs, config, null, false);
     }
 
     fn initWithMenus(self: *Fixture, allocator: Allocator, specs: []const GroupSpec, config: Config, services: ?Host.Menus) !void {
+        try self.initInternal(allocator, specs, config, services, false);
+    }
+
+    fn initWithTestIds(self: *Fixture, allocator: Allocator, specs: []const GroupSpec, config: Config) !void {
+        try self.initInternal(allocator, specs, config, null, true);
+    }
+
+    fn initInternal(self: *Fixture, allocator: Allocator, specs: []const GroupSpec, config: Config, services: ?Host.Menus, test_ids: bool) !void {
         self.allocator = allocator;
-        self.window = try ui.Window.init(allocator, .{ .cols = 120, .rows = 40 });
+        self.window = try ui.Window.init(allocator, .{ .cols = 120, .rows = 40, .test_ids = test_ids });
         errdefer self.window.deinit();
         self.window.document().setRoot(try self.window.document().createElement(.div));
         self.host = .{};
@@ -3206,6 +3229,7 @@ test "scmView: welcome text without providers" {
     var view = SCMViewPane.init(allocator, &interface, .{});
     defer view.deinit();
     try view.mountInput(parent);
+    try testing.expect(ui_window.document().findByAttribute("data-testid", "sidepanel.scm.input") == null);
     view.refresh();
     try testing.expectEqual(@as(usize, 1), view.rows.items.len);
     try testing.expectEqual(RowKind.welcome, view.rows.items[0].kind);
@@ -3281,6 +3305,50 @@ test "scmView: DOM row host reuses templates across scroll at a nonzero origin" 
     }
     try testing.expect(reused);
     try testing.expect(dropped);
+}
+
+test "scmView: test ids follow SCM group and resource rows" {
+    const allocator = testing.allocator;
+    var fixture: Fixture = undefined;
+    try fixture.initWithTestIds(allocator, &.{
+        .{ .id = "index", .label = "Staged Changes", .resources = &.{
+            .{ .relative = "staged.zig", .letter = 'M', .tooltip = "Modified" },
+        } },
+        .{ .id = "working", .label = "Changes", .resources = &.{
+            .{ .relative = "working.zig", .letter = 'M', .tooltip = "Modified" },
+        } },
+        .{ .id = "untracked", .label = "Untracked Changes", .resources = &.{
+            .{ .relative = "new.zig", .letter = 'U', .tooltip = "Untracked" },
+        } },
+    }, .{});
+    defer fixture.deinit();
+    const view = &fixture.view;
+    const window = &fixture.window;
+    const rect = ui.Rect.fromFloats(0, 0, 40, 10);
+    try view.render(rect, true, .{ .show_header = false });
+    try window.paintFrame();
+    try testing.expect(window.document().findByTestId("sidepanel.scm.input") != null);
+    var saw_staged = false;
+    var saw_changes = false;
+    var saw_untracked = false;
+    for (view.row_host.?.rows.items) |host_row| {
+        const row = view.rows.items[host_row.index];
+        const expected = SCMViewPane.scmRowTestId(row);
+        if (expected) |id| {
+            try testing.expectEqualStrings(id, host_row.node.getTestId() orelse return error.MissingTestId);
+            if (std.mem.eql(u8, id, "sidepanel.scm.staged")) saw_staged = true;
+            if (std.mem.eql(u8, id, "sidepanel.scm.changes")) saw_changes = true;
+            if (std.mem.eql(u8, id, "sidepanel.scm.untracked")) saw_untracked = true;
+        } else try testing.expect(host_row.node.getTestId() == null);
+    }
+    try testing.expect(saw_staged and saw_changes and saw_untracked);
+    const rects = try window.testIdRects(allocator);
+    defer allocator.free(rects);
+    var found_changes = false;
+    for (rects) |entry| {
+        if (std.mem.eql(u8, entry.test_id, "sidepanel.scm.changes")) found_changes = true;
+    }
+    try testing.expect(found_changes);
 }
 
 test "scmView: list rows, labels, badges and file decorations" {

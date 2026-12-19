@@ -204,6 +204,12 @@ pub const Workbench = struct {
         const element = try main.ownerDocument().createElement(if (id == .statusbar) .footer else .div);
         try element.setAttribute("id", "workbench.parts." ++ @tagName(id));
         try element.setAttribute("role", role);
+        switch (id) {
+            .statusbar => try element.setTestId("status"),
+            .sidebar => try element.setTestId("sidebar"),
+            .panel => try element.setTestId("panel"),
+            else => {},
+        }
         try element.addClass(workbench_css.part.Class.part);
         for (classes) |class| try element.addClass(class);
         if (id == .statusbar) try element.setAttribute("aria-live", "off");

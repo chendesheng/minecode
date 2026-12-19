@@ -57,6 +57,7 @@ pub const Header = struct {
     focused_action: ?usize = null,
     native_outline: bool = false,
     outdated: bool = false,
+    test_id: ?[]const u8 = null,
     body: @import("../../../../base/browser/ui/viewBody.zig").ViewBody = .{},
     nodes: std.array_list.Managed(NodeRef),
     signature: u64 = 0,
@@ -147,6 +148,7 @@ pub const Header = struct {
         if (self.body.element == null) _ = try parent.ownerDocument().registerSheet(css.sheet);
         try self.body.mount(parent);
         const holder = try self.body.layout(x, y, width, height, null);
+        try holder.setTestId(self.test_id);
         const doc = parent.ownerDocument();
         if (!holder.isFocusableFlag()) {
             holder.setFocusable(true);

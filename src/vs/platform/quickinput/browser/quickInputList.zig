@@ -646,6 +646,7 @@ pub const QuickPickWidget = struct {
         });
         try row.setAttribute("role", "option");
         try row.setAttribute("data-part", "row");
+        try row.setTestId("picker");
         if (is_active) try row.setAttribute("aria-selected", "true");
         _ = try root.appendChild(row);
 
@@ -2274,6 +2275,49 @@ test "QuickPickWidget: exposes item id metadata and clears it when absent" {
     _ = try renderTestWidget(widget, &window, &picker, 0);
     const recycled = findClass(window.document().root.?, css.Class.entry).?;
     try std.testing.expect(recycled.getAttribute("data-quick-input-id") == null);
+}
+
+test "QuickPickWidget: result rows expose picker test ids only when enabled" {
+    const allocator = std.testing.allocator;
+    var window = try ui.Window.init(allocator, .{ .cols = 50, .rows = 8, .test_ids = true });
+    defer window.deinit();
+    window.document().setRoot(try window.document().createElement(.div));
+    var picker = try QuickPick.init(allocator, std.testing.io);
+    defer picker.deinit();
+    const items = [_]model.QuickPickItem{
+        .{ .item = .{ .label = "first" } },
+        .{ .item = .{ .label = "second" } },
+    };
+    try picker.setItems(&items);
+    const widget = try QuickPickWidget.init(allocator);
+    defer widget.deinit();
+    _ = try renderTestWidget(widget, &window, &picker, 0);
+    const rows = try window.document().findAllByTestId(allocator, "picker");
+    defer allocator.free(rows);
+    try std.testing.expectEqual(@as(usize, 2), rows.len);
+    try std.testing.expectEqualStrings("row", rows[0].getAttribute("data-part").?);
+    try std.testing.expectEqualStrings("row", rows[1].getAttribute("data-part").?);
+    const input_row = widget.input_row.?;
+    try std.testing.expect(input_row.getTestId() == null);
+    const rects = try window.testIdRects(allocator);
+    defer allocator.free(rects);
+    try std.testing.expectEqual(@as(usize, 2), rects.len);
+    try std.testing.expectEqualStrings("picker", rects[0].test_id);
+    try std.testing.expectEqualStrings("picker", rects[1].test_id);
+    try std.testing.expectEqual(rects[0].rect.bottom, rects[1].rect.y);
+
+    var disabled = try ui.Window.init(allocator, .{ .cols = 50, .rows = 8 });
+    defer disabled.deinit();
+    disabled.document().setRoot(try disabled.document().createElement(.div));
+    var other_picker = try QuickPick.init(allocator, std.testing.io);
+    defer other_picker.deinit();
+    try other_picker.setItems(&items);
+    const disabled_widget = try QuickPickWidget.init(allocator);
+    defer disabled_widget.deinit();
+    _ = try renderTestWidget(disabled_widget, &disabled, &other_picker, 0);
+    const attr = try disabled.document().findAllByAttribute(allocator, "data-testid", "picker");
+    defer allocator.free(attr);
+    try std.testing.expectEqual(@as(usize, 0), attr.len);
 }
 
 test "QuickPickWidget: title bar is hidden when empty" {

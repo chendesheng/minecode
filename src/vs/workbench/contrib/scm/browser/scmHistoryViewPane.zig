@@ -1857,6 +1857,7 @@ pub const SCMHistoryViewPane = struct {
     ) anyerror!void {
         const self: *SCMHistoryViewPane = @ptrCast(@alignCast(context));
         const template: *HistoryDomTemplate = @ptrCast(@alignCast(template_ptr));
+        try template.row.setTestId("sidepanel.scm.graph");
         if (template.rendered_signature) |version| if (version == self.render_signature) return;
         template.rendered_signature = self.render_signature;
         if (self.rows.items.len == 0) {

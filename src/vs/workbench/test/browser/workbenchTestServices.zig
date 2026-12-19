@@ -65,9 +65,13 @@ pub fn TestWindow(comptime Window: type, comptime factory: @import("../../browse
         }
 
         pub fn initWithOptions(allocator: std.mem.Allocator, io: std.Io, paths: []const []const u8, cols: usize, rows: usize, options: WorkbenchOptions, previous: ?Window.PreviousState) !Self {
+            return initWithTestIds(allocator, io, paths, cols, rows, options, previous, false);
+        }
+
+        pub fn initWithTestIds(allocator: std.mem.Allocator, io: std.Io, paths: []const []const u8, cols: usize, rows: usize, options: WorkbenchOptions, previous: ?Window.PreviousState, test_ids: bool) !Self {
             const ui_window = try allocator.create(ui.Window);
             errdefer allocator.destroy(ui_window);
-            try @import("../../electron-browser/terminalHost.zig").initUiWindow(ui_window, allocator, cols, rows);
+            try @import("../../electron-browser/terminalHost.zig").initUiWindowWithOptions(ui_window, allocator, cols, rows, .{ .test_ids = test_ids });
             errdefer ui_window.deinit();
             const workbench = try @import("../../electron-browser/desktop.main.zig").DesktopMain.open(factory, allocator, io, ui_window, paths, previous, options);
             return .{ .ui_window = ui_window, .workbench = workbench };

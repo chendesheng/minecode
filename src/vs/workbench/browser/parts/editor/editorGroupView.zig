@@ -1331,6 +1331,7 @@ const GroupDom = struct {
         const split_view = try doc.createElement(.div);
         errdefer split_view.remove();
         try split_view.addClass(css.splitview.Class.split_view_view);
+        try split_view.setTestId("editor");
         _ = try grid.appendChild(split_view);
         const group = try doc.createElement(.div);
         _ = try split_view.appendChild(group);

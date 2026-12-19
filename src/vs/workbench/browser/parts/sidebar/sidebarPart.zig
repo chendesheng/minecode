@@ -829,6 +829,8 @@ pub fn renderTitle(
     const parent = part.base.getContainer() orelse return;
     const doc = parent.ownerDocument();
     const window = doc.defaultView() orelse return;
+    const root = part.base.title_area orelse return;
+    try root.setTestId(if (std.mem.eql(u8, part.pane.active_id orelse "", "scm")) "sidepanel.scm" else null);
 
     var hasher = std.hash.Wyhash.init(0);
     hashRect(&hasher, x, y, width, height);
@@ -859,7 +861,6 @@ pub fn renderTitle(
     part.title_nodes.clearRetainingCapacity();
 
     const colors = sidebarColors(palette);
-    const root = part.base.title_area orelse return;
     root.clearChildren();
     const bounds = part.base.bounds orelse ui.Rect{};
     try root.setStyle(.{

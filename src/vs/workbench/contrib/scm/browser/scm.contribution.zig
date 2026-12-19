@@ -208,6 +208,8 @@ pub const SCMContribution = struct {
         }
         try sidebar.registerViewPaneContainer(container);
         self.container = container;
+        try container.setTestId("sidepanel.scm");
+        try container.setPaneTestId("graph", "sidepanel.scm.graph");
         container.setContainerMenuAction(.{ .id = "workbench.scm.action.showMenu", .label = "More Actions", .icon = terminal_icon.codicon(codicons.Codicon.ellipsis, "…") });
     }
 

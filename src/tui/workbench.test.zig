@@ -5629,3 +5629,46 @@ test "Workbench: unsupported split reports through the registered status bar" {
     const hint = wb.statusbar.model().findEntry("workbench.hint").?;
     try std.testing.expectEqualStrings("Split Editor is unavailable for this editor type", hint.item.text());
 }
+
+test "Workbench: e2e test ids mark parts, editor groups and clear when disabled" {
+    const allocator = std.testing.allocator;
+    const window = try TestWindow.initWithTestIds(allocator, std.testing.io, &.{}, 100, 24, .{}, null, true);
+    defer window.deinit();
+    const wb = window.workbench;
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try terminal_workbench.renderFrame(wb, &out.writer);
+    const doc = wb.ui_window.document();
+    for ([_][]const u8{ "status", "sidebar", "panel", "editor" }) |id| {
+        try std.testing.expect(doc.findByTestId(id) != null);
+    }
+    const rects = try wb.ui_window.testIdRects(allocator);
+    defer allocator.free(rects);
+    var saw_status = false;
+    var saw_editor = false;
+    for (rects) |entry| {
+        try std.testing.expect(entry.rect.right > entry.rect.x and entry.rect.bottom > entry.rect.y);
+        if (std.mem.eql(u8, entry.test_id, "status")) saw_status = true;
+        if (std.mem.eql(u8, entry.test_id, "editor")) saw_editor = true;
+    }
+    try std.testing.expect(saw_status and saw_editor);
+    var enabled_out: std.Io.Writer.Allocating = .init(allocator);
+    defer enabled_out.deinit();
+    var enabled_host = try terminal_workbench.TerminalHostLoop.init(wb, &enabled_out.writer, null, null);
+    defer enabled_host.deinit();
+    try enabled_host.render();
+    try std.testing.expect(std.mem.indexOf(u8, enabled_out.written(), "\x1b]777;minecode-testids;[") != null);
+    try std.testing.expect(std.mem.indexOf(u8, enabled_out.written(), "[\"status\",") != null);
+
+    const disabled = try TestWindow.initWithTestIds(allocator, std.testing.io, &.{}, 60, 12, .{}, null, false);
+    defer disabled.deinit();
+    try terminal_workbench.renderFrame(disabled.workbench, &out.writer);
+    try std.testing.expect(disabled.workbench.ui_window.document().findByAttribute("data-testid", "status") == null);
+    try std.testing.expect(disabled.workbench.ui_window.document().findByAttribute("data-testid", "editor") == null);
+    var disabled_out: std.Io.Writer.Allocating = .init(allocator);
+    defer disabled_out.deinit();
+    var disabled_host = try terminal_workbench.TerminalHostLoop.init(disabled.workbench, &disabled_out.writer, null, null);
+    defer disabled_host.deinit();
+    try disabled_host.render();
+    try std.testing.expect(std.mem.indexOf(u8, disabled_out.written(), "minecode-testids") == null);
+}

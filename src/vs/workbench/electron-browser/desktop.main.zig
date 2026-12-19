@@ -686,7 +686,11 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     );
 
     var surface: ui.Window = undefined;
-    try terminal_workbench.initUiWindow(&surface, allocator, size.width, size.height);
+    const e2e_test_ids = if (init.environ_map.get("MINECODE_E2E_TESTIDS")) |value|
+        value.len != 0 and !std.mem.eql(u8, value, "0")
+    else
+        false;
+    try terminal_workbench.initUiWindowWithOptions(&surface, allocator, size.width, size.height, .{ .test_ids = e2e_test_ids });
     defer surface.deinit();
     var workbench: *Workbench = undefined;
     var restored = false;

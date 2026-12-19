@@ -13,7 +13,26 @@ const WorkbenchGrid = @import("../browser/layout.zig").WorkbenchGrid;
 
 /// Creates the terminal document and its window element at a stable address.
 pub fn initUiWindow(surface: *ui.Window, allocator: std.mem.Allocator, cols: usize, rows: usize) !void {
-    surface.* = try ui.Window.init(allocator, .{ .cols = @max(cols, 1), .rows = @max(rows, 1) });
+    return initUiWindowWithOptions(surface, allocator, cols, rows, .{});
+}
+
+pub const UiWindowOptions = struct {
+    /// Enable the built-in `Node.setTestId` feature for e2e launches.
+    test_ids: bool = false,
+};
+
+pub fn initUiWindowWithOptions(
+    surface: *ui.Window,
+    allocator: std.mem.Allocator,
+    cols: usize,
+    rows: usize,
+    options: UiWindowOptions,
+) !void {
+    surface.* = try ui.Window.init(allocator, .{
+        .cols = @max(cols, 1),
+        .rows = @max(rows, 1),
+        .test_ids = options.test_ids,
+    });
     errdefer surface.deinit();
     const document = surface.document();
     document.setRoot(try document.createElement(.div));
@@ -204,10 +223,45 @@ pub const TerminalHostLoop = struct {
     pub fn render(self: *TerminalHostLoop) !void {
         // A hook can schedule the next frame while the current one paints.
         self.frame_requested = false;
-        try self.workbench.ui_window.render(self.output, .{});
+        const metadata: ?ui.AfterLayoutHook = if (self.workbench.ui_window.testIdsEnabled())
+            .{ .context = self, .run = writeTestIdMetadata }
+        else
+            null;
+        try self.workbench.ui_window.render(self.output, .{ .after_layout = metadata });
         try self.output.flush();
     }
+
+    fn writeTestIdMetadata(context: ?*anyopaque, window: *ui.Window, writer: *std.Io.Writer) !void {
+        const self: *TerminalHostLoop = @ptrCast(@alignCast(context.?));
+        try writeTestIdMetadataRecord(self.workbench.allocator, window, writer);
+    }
 };
+
+/// Writes the OSC 777 test-id record used by the installed e2e driver. The
+/// payload is a JSON array of `[id, x, y, right, bottom]` cell rectangles.
+pub fn writeTestIdMetadataRecord(allocator: std.mem.Allocator, window: *ui.Window, writer: *std.Io.Writer) !void {
+    const rects = try window.testIdRects(allocator);
+    defer allocator.free(rects);
+    try writer.writeAll("\x1b]777;minecode-testids;[");
+    for (rects, 0..) |entry, index| {
+        if (index != 0) try writer.writeByte(',');
+        try writer.writeAll("[\"");
+        for (entry.test_id) |byte| {
+            switch (byte) {
+                '"' => try writer.writeAll("\\\""),
+                '\\' => try writer.writeAll("\\\\"),
+                '\n' => try writer.writeAll("\\n"),
+                '\r' => try writer.writeAll("\\r"),
+                '\t' => try writer.writeAll("\\t"),
+                0...8, 11...12, 14...0x1f => try writer.print("\\u{x:0>4}", .{byte}),
+                else => try writer.writeByte(byte),
+            }
+        }
+        try writer.writeByte('"');
+        try writer.print(",{d},{d},{d},{d}]", .{ entry.rect.x, entry.rect.y, entry.rect.right, entry.rect.bottom });
+    }
+    try writer.writeAll("]\x07");
+}
 
 /// Presents the window directly through `ui.Window`. Mounted parts and overlays
 /// synchronize their retained DOM nodes through registered `BeforePaintHook`s.
@@ -254,4 +308,30 @@ fn suspendToBackground(context: *anyopaque) !void {
 
 pub fn workbenchSashHighlighted(self: *const Workbench, sash: WorkbenchGrid.Sash) bool {
     return self.layout.isSashHighlighted(sash);
+}
+
+test "terminal host: test-id metadata record carries duplicate ids and coordinates" {
+    const allocator = std.testing.allocator;
+    var window = try ui.Window.init(allocator, .{ .cols = 12, .rows = 4, .test_ids = true });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const first = try doc.createElement(.div);
+    try first.setStyle(.{ .position = .absolute, .left = .{ .cells = 1 }, .top = .{ .cells = 0 }, .width = .{ .cells = 3 }, .height = .{ .cells = 1 } });
+    _ = try root.appendChild(first);
+    try first.setTestId("picker");
+    const second = try doc.createElement(.div);
+    try second.setStyle(.{ .position = .absolute, .left = .{ .cells = 5 }, .top = .{ .cells = 1 }, .width = .{ .cells = 2 }, .height = .{ .cells = 1 } });
+    _ = try root.appendChild(second);
+    try second.setTestId("picker");
+    try first.setTestId("a\"b");
+    try window.ensureLayout();
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try writeTestIdMetadataRecord(allocator, &window, &out.writer);
+    try std.testing.expectEqualStrings(
+        "\x1b]777;minecode-testids;[[\"a\\\"b\",1,0,4,1],[\"picker\",5,1,7,2]]\x07",
+        out.written(),
+    );
 }
