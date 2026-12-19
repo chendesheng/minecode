@@ -13,3 +13,101 @@ expect screen() "leaf.txt" --right-of "deeper"
 click text="leaf.txt"
 type Enter
 expect screen() "ExplorerTargetText"
+
+# F2 renames the selected item, updates the tree and open tab, and preserves
+# the file's contents.
+click .sidebar, text="root.txt"
+type Ctrl+P ">Focus on Files Explorer"
+expect screen(.picker) "Focus on Files Explorer"
+type Enter
+type F2
+type Ctrl+A "renamed.txt" Enter
+expect file("renamed.txt") equals "RootText\n"
+expect-not file("root.txt") exists
+expect-all
+    expect screen(.sidebar) "renamed.txt"
+    expect-not screen(.sidebar) "root.txt"
+    expect screen(.editor) "renamed.txt"
+end
+
+# New File and New Folder are available from the File command palette entries.
+type Ctrl+P ">File: New File..."
+expect screen(.picker) "File: New File..."
+type Enter
+expect screen() "File name"
+type "created.txt" Enter
+expect file("created.txt") exists
+expect screen(.editor) "created.txt"
+type Ctrl+P ">File: New Folder..."
+expect screen(.picker) "File: New Folder..."
+type Enter
+expect screen() "Folder name"
+type "empty-dir/" Enter
+expect screen(.sidebar) "empty-dir"
+
+# Vim a/r/d keys operate on the focused Explorer item: create a file inside
+# the folder, rename another file, then delete it.
+click .sidebar, text="empty-dir"
+type Ctrl+P ">Focus on Files Explorer"
+expect screen(.picker) "Focus on Files Explorer"
+type Enter
+type "a"
+expect screen() "File name"
+type "inside.txt" Enter
+expect file("empty-dir/inside.txt") exists
+expect screen(.editor) "inside.txt"
+click .sidebar, text="created.txt"
+type Ctrl+P ">Focus on Files Explorer"
+expect screen(.picker) "Focus on Files Explorer"
+type Enter
+type "r"
+type Ctrl+A "renamed-created.txt" Enter
+expect file("renamed-created.txt") exists
+expect-not file("created.txt") exists
+expect-all
+    expect screen(.sidebar) "renamed-created.txt"
+    expect screen(.editor) "renamed-created.txt"
+end
+
+# Deleting can be cancelled and confirmed; confirming closes the file and tab.
+click .sidebar, text="renamed-created.txt"
+type Ctrl+P ">Focus on Files Explorer"
+expect screen(.picker) "Focus on Files Explorer"
+type Enter
+type "d"
+expect screen() "permanently delete"
+expect screen() "restore this file"
+type Escape
+expect file("renamed-created.txt") exists
+type "d"
+expect screen() "permanently delete"
+type Enter
+expect-not file("renamed-created.txt") exists
+expect-all
+    expect-not screen(.sidebar) "renamed-created.txt"
+    expect-not screen(.editor) "renamed-created.txt"
+end
+
+# Deleting a folder removes its contents, and the Delete key shares the same
+# confirmation path as the Vim key.
+click .sidebar, text="empty-dir"
+type Ctrl+P ">Focus on Files Explorer"
+expect screen(.picker) "Focus on Files Explorer"
+type Enter
+type "d"
+expect screen() "permanently delete"
+type Enter
+expect-not file("empty-dir/inside.txt") exists
+expect-not screen(.sidebar) "empty-dir"
+click .sidebar, text="renamed.txt"
+type Ctrl+P ">Focus on Files Explorer"
+expect screen(.picker) "Focus on Files Explorer"
+type Enter
+type Delete
+expect screen() "permanently delete"
+type Enter
+expect-not file("renamed.txt") exists
+expect-all
+    expect-not screen(.sidebar) "renamed.txt"
+    expect-not screen(.editor) "renamed.txt"
+end
