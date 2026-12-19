@@ -39,6 +39,7 @@ pub fn Tests(comptime Window: type, comptime factory: @import("../../../../brows
             try std.testing.expectEqualSlices(@TypeOf(main.group.id), &.{main.group.id}, state.most_recent_active_groups);
             var out: std.Io.Writer.Allocating = .init(a);
             defer out.deinit();
+            wb.preparePresentation();
             try wb.ui_window.render(&out.writer, .{});
             try std.testing.expectEqual(@as(usize, 0), modal.chromeHeight());
             try std.testing.expect(modal.rect.x.snap() > 0 and modal.rect.y.snap() > 0);
@@ -112,10 +113,12 @@ pub fn Tests(comptime Window: type, comptime factory: @import("../../../../brows
             const settings = wb.activeTab().?;
             var out: std.Io.Writer.Allocating = .init(a);
             defer out.deinit();
+            wb.preparePresentation();
             try wb.ui_window.render(&out.writer, .{});
             try wb.commands.execute("workbench.action.moveModalEditorToMain");
             try std.testing.expect(wb.part.modal.view == null);
             try std.testing.expectEqual(settings, main.activeTab().?);
+            wb.preparePresentation();
             try wb.ui_window.render(&out.writer, .{});
             try std.testing.expect(main.tabs_visible);
         }

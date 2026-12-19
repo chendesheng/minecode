@@ -250,7 +250,6 @@ pub const SCMHistoryViewPane = struct {
     last_rect: ui.Rect = ui.Rect.fromFloats(0, 0, 0, 0),
     ui_window: ?*ui.Window = null,
     delayed_hover: @import("../../../../platform/hover/browser/hoverService.zig").DelayedHover = .{},
-    hover_before_paint: ?ui.Window.BeforePaintRegistration = null,
 
     pub fn attachHoverWindow(self: *SCMHistoryViewPane, win: ?*ui.Window) void {
         self.clearHover();
@@ -259,18 +258,16 @@ pub const SCMHistoryViewPane = struct {
 
     fn showHover(context: *anyopaque) void {
         const self: *SCMHistoryViewPane = @ptrCast(@alignCast(context));
-        if (self.host.layout == null or self.hover_before_paint != null) return;
+        if (self.host.layout == null) return;
         const target = self.ui_window orelse return;
-        self.hover_before_paint = target.addBeforePaint(.{
-            .context = self,
-            .run = beforePaintHover,
-            .order = 81,
-        }) catch return;
+        self.updateHover() catch |err| {
+            std.log.scoped(.scm).err("SCM history hover render failed: {s}", .{@errorName(err)});
+            return;
+        };
         target.requestPresentation();
     }
 
-    fn beforePaintHover(context: *anyopaque) anyerror!void {
-        const self: *SCMHistoryViewPane = @ptrCast(@alignCast(context));
+    fn updateHover(self: *SCMHistoryViewPane) !void {
         const layout = self.host.layout orelse return;
         const container = layout.getContainer(null) orelse return;
         const sidebar = layout.getPartBounds(.sidebar) orelse return;
@@ -1677,10 +1674,6 @@ pub const SCMHistoryViewPane = struct {
 
     pub fn clearHover(self: *SCMHistoryViewPane) void {
         self.delayed_hover.hideHover();
-        if (self.hover_before_paint) |reg| {
-            self.hover_before_paint = null;
-            self.ui_window.?.removeBeforePaint(reg);
-        }
         self.hover.deinit();
         self.hovered_row = null;
         self.hovered_action = false;
@@ -1803,6 +1796,7 @@ pub const SCMHistoryViewPane = struct {
         if (total > 0) {
             for (host.rows.items) |row| try dom_list.setRowIndex(row.node, row.index);
         }
+        if (self.hover_content != null and self.hover.element != null) self.updateHover() catch {};
     }
 
     const HistoryDomTemplate = struct {
@@ -2332,6 +2326,9 @@ fn paintScmHistoryHover(
         _ = try holder.appendChild(element);
         break :root element;
     };
+    if (root.firstChild()) |child| {
+        if (child.kind() == .text and !std.mem.eql(u8, child.textData(), content)) try root.setTextContent(content);
+    } else try root.setTextContent(content);
     const style = ui.Style{
         .position = .absolute,
         .left = .{ .cells = 0 },

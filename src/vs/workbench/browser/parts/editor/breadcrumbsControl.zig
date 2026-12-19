@@ -844,7 +844,8 @@ pub const BreadcrumbsControlCollection = struct {
     }
 
     fn requestPresentation(self: *BreadcrumbsControlCollection) void {
-        if (self.ui_window) |window| window.requestPresentation();
+        self.part.requestUpdate();
+        if (self.part.group_host == null) if (self.ui_window) |window| window.requestPresentation();
     }
 
     pub fn attachWindow(self: *BreadcrumbsControlCollection, window: ?*ui.Window) void {

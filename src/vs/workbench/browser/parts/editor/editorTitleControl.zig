@@ -41,6 +41,8 @@ pub const Host = struct {
     menus: *menus.MenuService,
     context_keys: *const contextkey.IContextKeyService,
     window: *@import("ui").Window,
+    request_update: ?*const fn (context: *anyopaque) void = null,
+    update_context: ?*anyopaque = null,
 };
 
 /// EditorPane.getActionViewItem may supply a dropdown alongside a primary
@@ -198,11 +200,20 @@ pub const EditorTitleControl = struct {
     /// computeTabLabels and the active tab layout in renderGroup.
     pub fn updateEditorLabel(self: *EditorTitleControl, _: *@import("../../../common/editor/editorInput.zig").EditorInput) void {
         self.clearTabLabels();
-        if (self.host) |host| host.window.requestPresentation();
+        self.requestUpdate();
     }
 
     fn onMenuChanged(self: *EditorTitleControl) !void {
-        if (self.host) |host| host.window.requestPresentation();
+        self.requestUpdate();
+    }
+
+    fn requestUpdate(self: *EditorTitleControl) void {
+        const host = self.host orelse return;
+        if (host.request_update) |update| {
+            update(host.update_context orelse return);
+            return;
+        }
+        host.window.requestPresentation();
     }
 
     fn context(self: *EditorTitleControl) contextkey.IContext {

@@ -1387,9 +1387,10 @@ state checks live in separate integration binaries.
 
 The fixture sets `MINECODE_E2E_TESTIDS=1`, which enables the UI library's
 built-in `Node.setTestId` (`data-testid`) support in the installed binary,
-including release builds. After before-paint hooks and layout, the terminal
-host emits a test-only OSC 777 record listing visible test-id cell rectangles
-before the frame bytes; the e2e driver strips and parses it to resolve `.editor`,
+including release builds. Before painting a frame, the terminal host queries
+the laid-out test-id rectangles on demand and emits a test-only OSC 777 record
+listing visible test-id cell rectangles before the frame bytes; the e2e driver
+strips and parses it to resolve `.editor`,
 `.picker`, `.status`, `.sidebar`, `.panel` and `.sidepanel.scm*` locators.
 Without this environment flag no test-id attributes are allocated and no extra
 terminal output is produced. The e2e harness still observes only the rendered

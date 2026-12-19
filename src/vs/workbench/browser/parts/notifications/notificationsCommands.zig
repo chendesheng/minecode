@@ -84,7 +84,8 @@ pub const NotificationsController = struct {
     ui_window: ?*ui.Window = null,
     cursor_provider: ?ui.Window.CursorRegistration = null,
     layout_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
-    before_paint: ?ui.Window.BeforePaintRegistration = null,
+    rendering: bool = false,
+    render_again: bool = false,
     render_container: ?*ui.Node = null,
     theme: ?*const ThemeColors = null,
     color_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
@@ -175,10 +176,6 @@ pub const NotificationsController = struct {
             self.cursor_provider = null;
             if (self.ui_window) |prev| prev.removeCursorProvider(reg);
         }
-        if (self.before_paint) |reg| {
-            self.before_paint = null;
-            if (self.ui_window) |prev| prev.removeBeforePaint(reg);
-        }
         self.ui_window = null;
         if (self.render_container != container) self.list.unmount();
         self.ui_window = window;
@@ -204,22 +201,24 @@ pub const NotificationsController = struct {
 
     fn scheduleRender(self: *NotificationsController) void {
         const window = self.ui_window orelse return;
-        if (self.before_paint != null or self.render_container == null) return;
-        if (!self.center.is_visible and self.toasts.toasts.items.len == 0 and self.list.dom_root == null) return;
-        self.before_paint = window.addBeforePaint(.{
-            .context = self,
-            .run = beforePaint,
-            .order = 80,
-        }) catch return;
-        window.requestPresentation();
-    }
-
-    fn beforePaint(context: *anyopaque) anyerror!void {
-        const self: *NotificationsController = @ptrCast(@alignCast(context));
-        if (self.before_paint) |reg| self.ui_window.?.removeBeforePaint(reg);
-        self.before_paint = null;
         const container = self.render_container orelse return;
-        try self.render(container, self.theme);
+        if (!self.center.is_visible and self.toasts.toasts.items.len == 0 and self.list.dom_root == null) return;
+        if (self.rendering) {
+            self.render_again = true;
+            return;
+        }
+        self.rendering = true;
+        defer self.rendering = false;
+        var passes: usize = 0;
+        while (passes < 8) : (passes += 1) {
+            self.render_again = false;
+            self.render(container, self.theme) catch |err| {
+                std.log.scoped(.workbench).err("notification render failed: {s}", .{@errorName(err)});
+                break;
+            };
+            if (!self.render_again) break;
+        }
+        window.requestPresentation();
     }
 
     fn resolveCursor(context: *anyopaque) ui.Window.CursorResult {

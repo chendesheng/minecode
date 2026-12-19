@@ -5540,6 +5540,7 @@ test "Workbench: ui.Window.render presents parts directly without terminalHost.r
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
+    wb.preparePresentation();
     try wb.ui_window.render(&out.writer, .{});
     const first_text = try frameText(allocator, wb.ui_window.grid());
     defer allocator.free(first_text);
@@ -5578,6 +5579,8 @@ test "Workbench: retained editor layout updates inactive splits and tab targets 
 
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
+    wb.preparePresentation();
+    wb.preparePresentation();
     try wb.ui_window.render(&out.writer, .{});
     try std.testing.expect(first.hits.items.len > 0);
     try std.testing.expect(second.hits.items.len > 0);
@@ -5585,12 +5588,14 @@ test "Workbench: retained editor layout updates inactive splits and tab targets 
     const second_before = second.rect;
     const chrome_with_tabs = first.chromeHeight();
     out.clearRetainingCapacity();
+    wb.preparePresentation();
     try wb.ui_window.render(&out.writer, .{});
     try std.testing.expectEqual(@as(usize, 0), out.written().len);
 
     // Focusing another split changes the active group without discarding
     // either pane's geometry or hit targets.
     wb.part.service.activateGroup(first.group);
+    wb.preparePresentation();
     try wb.ui_window.render(&out.writer, .{});
     try std.testing.expectEqual(first.group, wb.part.service.activeGroup());
     try std.testing.expect(first.hits.items.len > 0 and second.hits.items.len > 0);
@@ -5602,11 +5607,13 @@ test "Workbench: retained editor layout updates inactive splits and tab targets 
     try wb.setUserConfigurationValue("workbench.editor.showTabs", .{ .string = "none" });
     try std.testing.expect(!first.tabs_visible and !second.tabs_visible);
     try std.testing.expect(first.chromeHeight() < chrome_with_tabs);
+    wb.preparePresentation();
     try wb.ui_window.render(&out.writer, .{});
     try std.testing.expectEqual(@as(usize, 0), first.hits.items.len);
     try std.testing.expectEqual(@as(usize, 0), second.hits.items.len);
     try wb.setUserConfigurationValue("workbench.editor.showTabs", .{ .string = "multiple" });
     try std.testing.expect(first.tabs_visible and second.tabs_visible);
+    wb.preparePresentation();
     try wb.ui_window.render(&out.writer, .{});
     try std.testing.expect(first.hits.items.len > 0 and second.hits.items.len > 0);
     for (first.hits.items) |hit| {
@@ -5617,6 +5624,7 @@ test "Workbench: retained editor layout updates inactive splits and tab targets 
     // Resizing updates retained split geometry and hit targets.
     try wb.resize(64, 14);
     try std.testing.expect(first.rect.w != first_before.w or second.rect.w != second_before.w);
+    wb.preparePresentation();
     try wb.ui_window.render(&out.writer, .{});
     for (wb.part.group_views.items) |pane| {
         const dimensions = pane.contentDimensions();

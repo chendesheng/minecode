@@ -59,7 +59,7 @@ pub const CompositeBody = struct {
     unmount: ?*const fn (*anyopaque) void = null,
     /// Retained controls receive geometry when shown, resized or restyled.
     layout_controls: ?*const fn (*anyopaque, *ui.Node, ui.Rect, CompositeLayout) void = null,
-    /// The remaining terminal rows still present on the window paint hook.
+    /// The remaining terminal rows still present on the mounted part.
     layout: ?*const fn (*anyopaque, *ui.Node, CompositeLayout) anyerror!bool = null,
     focus: ?*const fn (*anyopaque) void = null,
     set_focused: ?*const fn (*anyopaque, bool) void = null,

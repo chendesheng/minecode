@@ -167,20 +167,20 @@ pub const StatusbarModel = struct {
             self.allocator.free(owned_id);
             return;
         };
-        self.updateVisibility(id, true);
         if (self.focused_handle) |handle| {
             if (self.findByHandle(handle)) |entry| {
                 if (std.mem.eql(u8, entry.id, id)) self.focused_handle = null;
             }
         }
         self.markFirstLastVisibleEntry();
+        self.updateVisibility(id, true);
     }
 
     pub fn show(self: *StatusbarModel, id: []const u8) void {
         const removed = self.hidden.fetchRemove(id) orelse return;
         defer self.allocator.free(removed.key);
-        self.updateVisibility(id, true);
         self.markFirstLastVisibleEntry();
+        self.updateVisibility(id, true);
     }
 
     pub fn findEntry(self: *const StatusbarModel, id: []const u8) ?*const Entry {
@@ -318,11 +318,6 @@ pub const StatusbarModel = struct {
 
     fn updateVisibility(self: *StatusbarModel, id: []const u8, trigger: bool) void {
         const visible = !self.isHidden(id);
-        for (self.entries_list.items) |*entry| {
-            if (!std.mem.eql(u8, entry.id, id)) continue;
-            entry.first_visible = false;
-            entry.last_visible = false;
-        }
         if (trigger) {
             self.on_did_change_entry_visibility.fire(.{ .id = id, .visible = visible }) catch {};
         }

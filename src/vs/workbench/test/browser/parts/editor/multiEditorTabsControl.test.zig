@@ -490,7 +490,7 @@ pub fn Tests(comptime Desktop: type, comptime createView: anytype, comptime nati
                 fn run(w: *Workbench, pane: anytype, index: usize, shift: bool) !void {
                     var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
                     defer out.deinit();
-                    try w.ui_window.render(&out.writer, .{});
+                    try renderFrame(w, &out.writer);
                     try std.testing.expect(pane.hits.items.len > index);
                     var event = ui.MouseEvent{
                         .kind = .down,
@@ -534,7 +534,7 @@ pub fn Tests(comptime Desktop: type, comptime createView: anytype, comptime nati
             try workbench.setUserSettingsPaths(&.{settings});
             var out: std.Io.Writer.Allocating = .init(allocator);
             defer out.deinit();
-            try workbench.ui_window.render(&out.writer, .{});
+            try renderFrame(workbench, &out.writer);
 
             const pane = workbench.part.group_views.items[0];
             const row = try workbench.ui_window.grid().rowText(allocator, pane.rect.y.snap());
@@ -563,7 +563,7 @@ pub fn Tests(comptime Desktop: type, comptime createView: anytype, comptime nati
                 }
             }.name;
             // A presentation without a label event keeps the group's current labels.
-            try workbench.ui_window.render(&out.writer, .{});
+            try renderFrame(workbench, &out.writer);
             const retained = try workbench.ui_window.grid().rowText(allocator, pane.rect.y.snap());
             defer allocator.free(retained);
             try std.testing.expectEqualStrings(row, retained);
@@ -571,7 +571,7 @@ pub fn Tests(comptime Desktop: type, comptime createView: anytype, comptime nati
             try std.testing.expect(pane.title_control.tab_labels == null);
             try pane.activeTab().?.input.fireLabel();
             try std.testing.expectEqual(@as(usize, 1), requests);
-            try workbench.ui_window.render(&out.writer, .{});
+            try renderFrame(workbench, &out.writer);
             const updated = try workbench.ui_window.grid().rowText(allocator, pane.rect.y.snap());
             defer allocator.free(updated);
             try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, updated, "same.txt"));
@@ -579,7 +579,7 @@ pub fn Tests(comptime Desktop: type, comptime createView: anytype, comptime nati
 
             try workbench.setUserConfigurationValue("workbench.editor.labelFormat", .{ .string = "short" });
             try std.testing.expectEqual(.short, pane.title_control.label_format);
-            try workbench.ui_window.render(&out.writer, .{});
+            try renderFrame(workbench, &out.writer);
             const described = try workbench.ui_window.grid().rowText(allocator, pane.rect.y.snap());
             defer allocator.free(described);
             try std.testing.expect(std.mem.indexOf(u8, described, "same.txt ") != null);
@@ -608,7 +608,7 @@ pub fn Tests(comptime Desktop: type, comptime createView: anytype, comptime nati
             defer workbench_window.deinit();
             var out: std.Io.Writer.Allocating = .init(allocator);
             defer out.deinit();
-            try workbench.ui_window.render(&out.writer, .{});
+            try renderFrame(workbench, &out.writer);
 
             const pane = workbench.part.group_views.items[0];
             try std.testing.expect(pane.hits.items.len > 0);
@@ -652,7 +652,7 @@ pub fn Tests(comptime Desktop: type, comptime createView: anytype, comptime nati
 
             var out: std.Io.Writer.Allocating = .init(allocator);
             defer out.deinit();
-            try workbench.ui_window.render(&out.writer, .{});
+            try renderFrame(workbench, &out.writer);
 
             const pane = workbench.part.group_views.items[0];
             var down = ui.MouseEvent{
@@ -690,7 +690,7 @@ pub fn Tests(comptime Desktop: type, comptime createView: anytype, comptime nati
             defer workbench_window.deinit();
             var out: std.Io.Writer.Allocating = .init(allocator);
             defer out.deinit();
-            try workbench.ui_window.render(&out.writer, .{});
+            try renderFrame(workbench, &out.writer);
 
             const pane = workbench.part.group_views.items[0];
             var down = ui.MouseEvent{
@@ -724,7 +724,7 @@ pub fn Tests(comptime Desktop: type, comptime createView: anytype, comptime nati
             try workbench.group_actions.activateIndex(1);
             var out: std.Io.Writer.Allocating = .init(allocator);
             defer out.deinit();
-            try workbench.ui_window.render(&out.writer, .{});
+            try renderFrame(workbench, &out.writer);
 
             const pane = workbench.part.group_views.items[0];
             var down = ui.MouseEvent{
@@ -759,7 +759,7 @@ pub fn Tests(comptime Desktop: type, comptime createView: anytype, comptime nati
             defer workbench_window.deinit();
             var out: std.Io.Writer.Allocating = .init(allocator);
             defer out.deinit();
-            try workbench.ui_window.render(&out.writer, .{});
+            try renderFrame(workbench, &out.writer);
 
             const pane = workbench.part.group_views.items[0];
             var down = ui.MouseEvent{
@@ -798,7 +798,7 @@ pub fn Tests(comptime Desktop: type, comptime createView: anytype, comptime nati
             try workbench.group_actions.activateIndex(0);
             var out: std.Io.Writer.Allocating = .init(allocator);
             defer out.deinit();
-            try workbench.ui_window.render(&out.writer, .{});
+            try renderFrame(workbench, &out.writer);
 
             const pane = workbench.part.group_views.items[0];
             const root = pane.tab_dom_root.?;
@@ -815,7 +815,7 @@ pub fn Tests(comptime Desktop: type, comptime createView: anytype, comptime nati
             try std.testing.expect(ui.event.dispatchEventInFocusScope(workbench.ui_window.document(), &right, null));
             try std.testing.expectEqual(pane.tabAtIndex(allocator, 1), pane.activeTab());
             try workbench.resize(95, 12);
-            try workbench.ui_window.render(&out.writer, .{});
+            try renderFrame(workbench, &out.writer);
             try std.testing.expectEqual(root, pane.tab_dom_root.?);
             try std.testing.expectEqualStrings("1", doc.focusedElement().?.getAttribute("data-tab").?);
             var edge = ui.KeyEvent{ .key = .right };
@@ -845,7 +845,7 @@ pub fn Tests(comptime Desktop: type, comptime createView: anytype, comptime nati
 
             var out: std.Io.Writer.Allocating = .init(allocator);
             defer out.deinit();
-            try workbench.ui_window.render(&out.writer, .{});
+            try renderFrame(workbench, &out.writer);
 
             const pane = workbench.activePane().?;
             const hit = pane.hits.items[0];
@@ -865,7 +865,7 @@ pub fn Tests(comptime Desktop: type, comptime createView: anytype, comptime nati
             try std.testing.expect(workbench.part.maximized_group == null);
 
             // The UI repaints the now-pinned label without italics.
-            try workbench.ui_window.render(&out.writer, .{});
+            try renderFrame(workbench, &out.writer);
             const hit_after = pane.hits.items[0];
             var col = hit_after.start;
             while (col < hit_after.end) : (col += 1) {
@@ -880,7 +880,7 @@ pub fn Tests(comptime Desktop: type, comptime createView: anytype, comptime nati
             try std.testing.expect(workbench.part.maximized_group == pane);
 
             // And another double click restores the split layout.
-            try workbench.ui_window.render(&out.writer, .{});
+            try renderFrame(workbench, &out.writer);
             var fifth = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
             try std.testing.expect(dispatchTabPointer(workbench, &fifth));
             var sixth = ui.MouseEvent{ .kind = .down, .x = x, .y = y, .button = .left };
@@ -905,7 +905,7 @@ pub fn Tests(comptime Desktop: type, comptime createView: anytype, comptime nati
 
             var out: std.Io.Writer.Allocating = .init(allocator);
             defer out.deinit();
-            try workbench.ui_window.render(&out.writer, .{});
+            try renderFrame(workbench, &out.writer);
 
             const pane = workbench.activePane().?;
             const hit = pane.hits.items[0];
@@ -943,7 +943,7 @@ pub fn Tests(comptime Desktop: type, comptime createView: anytype, comptime nati
 
             var out: std.Io.Writer.Allocating = .init(allocator);
             defer out.deinit();
-            try workbench.ui_window.render(&out.writer, .{});
+            try renderFrame(workbench, &out.writer);
 
             const pane = workbench.part.group_views.items[0];
             const tab_x = pane.hits.items[0].start + 1;

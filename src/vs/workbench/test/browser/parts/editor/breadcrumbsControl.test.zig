@@ -512,13 +512,11 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
             try std.testing.expectEqual(@as(usize, 2), view.find_match_count);
             try std.testing.expectEqual(@as(usize, 2), view.widget.view.find_matches.len);
             try std.testing.expect(view.widget.view.find_current != null);
-            try std.testing.expect(wb.breadcrumbs.picker.?.render_request != null);
 
             var out: std.Io.Writer.Allocating = .init(allocator);
             defer out.deinit();
             try renderFrame(wb, &out.writer);
             const layer = picker.dom.node orelse return error.TestUnexpectedResult;
-            try std.testing.expect(wb.breadcrumbs.picker.?.render_request == null);
             try std.testing.expect(wb.breadcrumbs.pickerVisible());
             try std.testing.expect(wb.ui_window.document().focusedElement() == layer);
 

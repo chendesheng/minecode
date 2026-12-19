@@ -221,19 +221,13 @@ pub const TerminalHostLoop = struct {
     }
 
     pub fn render(self: *TerminalHostLoop) !void {
-        // A hook can schedule the next frame while the current one paints.
+        // Preparation or presentation can schedule the next frame.
         self.frame_requested = false;
-        const metadata: ?ui.AfterLayoutHook = if (self.workbench.ui_window.testIdsEnabled())
-            .{ .context = self, .run = writeTestIdMetadata }
-        else
-            null;
-        try self.workbench.ui_window.render(self.output, .{ .after_layout = metadata });
+        self.workbench.preparePresentation();
+        if (self.workbench.ui_window.testIdsEnabled())
+            try writeTestIdMetadataRecord(self.workbench.allocator, self.workbench.ui_window, self.output);
+        try self.workbench.ui_window.render(self.output, .{});
         try self.output.flush();
-    }
-
-    fn writeTestIdMetadata(context: ?*anyopaque, window: *ui.Window, writer: *std.Io.Writer) !void {
-        const self: *TerminalHostLoop = @ptrCast(@alignCast(context.?));
-        try writeTestIdMetadataRecord(self.workbench.allocator, window, writer);
     }
 };
 
@@ -263,9 +257,10 @@ pub fn writeTestIdMetadataRecord(allocator: std.mem.Allocator, window: *ui.Windo
     try writer.writeAll("]\x07");
 }
 
-/// Presents the window directly through `ui.Window`. Mounted parts and overlays
-/// synchronize their retained DOM nodes through registered `BeforePaintHook`s.
+/// Presents the window directly through `ui.Window`. Mounted parts update their
+/// retained DOM nodes from model/view events before this presentation.
 pub fn renderFrame(workbench: *Workbench, writer: *std.Io.Writer) !void {
+    workbench.preparePresentation();
     try workbench.ui_window.render(writer, .{});
 }
 

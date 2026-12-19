@@ -26,6 +26,7 @@ const ui = @import("ui");
 
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const layout_service = @import("../../../services/layout/browser/layoutService.zig");
+const theme_colors_mod = @import("../../themeColors.zig");
 const editor_options = @import("editor.zig");
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
 const Disposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
@@ -94,6 +95,22 @@ pub fn EditorPart(comptime GroupView: type) type {
         tab_navigation: ?@import("editorGroupView.zig").TabNavigation = null,
         pane_registry: ?*@import("editorPaneRegistry.zig").Registry = null,
         title_host: ?@import("editorTitleControl.zig").Host = null,
+        group_host: ?GroupRenderHost = null,
+        rendering: bool = false,
+        render_again: bool = false,
+
+        pub const PresentationInfo = struct {
+            centered: bool,
+            collapsed_sash: ?ui.Rect,
+        };
+
+        pub const GroupRenderHost = struct {
+            context: *anyopaque,
+            render_pane: *const fn (*anyopaque, *GroupView, bool) anyerror!void,
+            presentation_info: *const fn (*anyopaque) ?PresentationInfo,
+            palette: *const fn (*anyopaque) ?*const theme_colors_mod.ThemeColors,
+            release: *const fn (*anyopaque) void,
+        };
 
         pub fn bindContextKeys(self: *Self, keys: @import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService) !void {
             self.focus_key = try keys.createKey("editorFocus", .{ .boolean = false });
@@ -101,9 +118,58 @@ pub fn EditorPart(comptime GroupView: type) type {
         }
 
         pub fn attachPresentation(self: *Self, win: *ui.Window, services: anytype) !void {
-            try self.base.bindPresentation(win, self, services, 40, beforePaint);
+            const Binding = struct {
+                part: *Self,
+                services: @TypeOf(services),
+                allocator: Allocator,
+
+                fn renderPane(context: *anyopaque, pane: *GroupView, active: bool) anyerror!void {
+                    const binding: *@This() = @ptrCast(@alignCast(context));
+                    const window = binding.part.base.ui_window orelse return;
+                    try pane.render(window.document(), &binding.services.group, active, binding.part.cell_borders);
+                }
+                fn presentationInfo(context: *anyopaque) ?PresentationInfo {
+                    const binding: *@This() = @ptrCast(@alignCast(context));
+                    const manager = binding.services.layout_service;
+                    const geometry = manager.terminal_geometry orelse return null;
+                    const collapsed_sash = if (manager.isSashHighlighted(.sidebar) and !geometry.sidebarShown()) blk: {
+                        const rects = geometry.workbenchGridLayout();
+                        break :blk ui.Rect.fromFloats(@floatFromInt(rects.sidebarSashCell()), rects.sidebar.floatY(), 1, rects.sidebar.floatH());
+                    } else null;
+                    return .{
+                        .centered = manager.isMainEditorCenteredEffective(),
+                        .collapsed_sash = collapsed_sash,
+                    };
+                }
+                fn palette(context: *anyopaque) ?*const theme_colors_mod.ThemeColors {
+                    const binding: *@This() = @ptrCast(@alignCast(context));
+                    return binding.services.group.tabs_options.palette.*;
+                }
+                fn release(context: *anyopaque) void {
+                    const binding: *@This() = @ptrCast(@alignCast(context));
+                    binding.allocator.destroy(binding);
+                }
+            };
+            const binding = try self.allocator.create(Binding);
+            errdefer self.allocator.destroy(binding);
+            binding.* = .{ .part = self, .services = services, .allocator = self.allocator };
+            if (self.group_host) |old| old.release(old.context);
+            self.group_host = .{
+                .context = binding,
+                .render_pane = Binding.renderPane,
+                .presentation_info = Binding.presentationInfo,
+                .palette = Binding.palette,
+                .release = Binding.release,
+            };
+            self.base.ui_window = win;
             self.watermark_shortcuts = services.shortcuts;
-            self.title_host = .{ .menus = services.menu_service, .context_keys = services.context_keys, .window = win };
+            self.title_host = .{
+                .menus = services.menu_service,
+                .context_keys = services.context_keys,
+                .window = win,
+                .request_update = requestUpdateErased,
+                .update_context = self,
+            };
             self.modal.registry = services.commands;
             self.tab_navigation = .{
                 .layout = services.layout_service.interface(),
@@ -113,39 +179,74 @@ pub fn EditorPart(comptime GroupView: type) type {
             for (self.group_views.items) |view| view.tab_navigation = &self.tab_navigation.?;
         }
 
-        fn beforePaint(self: *Self, services: anytype) !void {
+        fn requestUpdateErased(context: *anyopaque) void {
+            const self: *Self = @ptrCast(@alignCast(context));
+            self.requestUpdate();
+        }
+
+        pub fn requestUpdate(self: *Self) void {
+            if (self.base.ui_window) |window| window.requestPresentation();
+        }
+
+        /// Host presentation step: synchronize the editor groups and their
+        /// retained views before the window paints the frame.
+        pub fn renderForPresentation(self: *Self) void {
+            self.updateDom();
+        }
+
+        fn layoutContents(base: *Part) void {
+            const self: *Self = @fieldParentPtr("base", base);
+            self.requestUpdate();
+        }
+
+        fn renderOnce(self: *Self) !void {
+            const host = self.group_host orelse return;
             const win = self.base.ui_window orelse return;
-            const manager = services.layout_service;
-            const geometry = manager.terminal_geometry orelse return;
+            const presentation = host.presentation_info(host.context) orelse return;
+            if (self.grid_element == null or self.base.bounds == null) return;
             try self.prepareEditorArea();
-            const palette = services.group.tabs_options.palette.*;
+            const palette = host.palette(host.context);
             const active = self.service.activeGroup();
             if (self.visible) {
                 if (self.maximized_group) |expanded| {
-                    try expanded.render(win.document(), &services.group, expanded.group == active, self.cell_borders);
+                    try host.render_pane(host.context, expanded, expanded.group == active);
                 } else {
                     for (self.group_views.items) |pane| {
                         if (pane == self.modal.view) continue;
-                        try pane.render(win.document(), &services.group, pane.group == active, self.cell_borders);
+                        try host.render_pane(host.context, pane, pane.group == active);
                     }
                 }
             }
 
-            const collapsed_sash = if (manager.isSashHighlighted(.sidebar) and !geometry.sidebarShown()) blk: {
-                const rects = geometry.workbenchGridLayout();
-                break :blk ui.Rect.fromFloats(@floatFromInt(rects.sidebarSashCell()), rects.sidebar.floatY(), 1, rects.sidebar.floatH());
-            } else null;
             const sash_css = @import("../../../../base/browser/ui/sash/sash_css.zig");
             try self.renderDecorations(
                 self.visible,
-                manager.isMainEditorCenteredEffective(),
+                presentation.centered,
                 palette,
                 sash_css.hoverStyle(if (palette) |colors| colors.sashHoverBorder() else null).background.?,
-                collapsed_sash,
+                presentation.collapsed_sash,
             );
-            if (self.modal.view) |view| {
-                try self.modal.render(win, palette);
-                try view.render(win.document(), &services.group, view.group == active, self.cell_borders);
+            if (comptime @hasDecl(GroupView, "activeTab")) {
+                if (self.modal.view) |view| {
+                    try self.modal.render(win, palette);
+                    try host.render_pane(host.context, view, view.group == active);
+                }
+            }
+        }
+
+        fn updateDom(self: *Self) void {
+            if (self.group_host == null) return;
+            if (self.rendering) {
+                self.render_again = true;
+                return;
+            }
+            self.rendering = true;
+            defer self.rendering = false;
+            var passes: usize = 0;
+            while (passes < 8) : (passes += 1) {
+                self.render_again = false;
+                self.renderOnce() catch break;
+                if (!self.render_again) break;
             }
         }
 
@@ -176,6 +277,7 @@ pub fn EditorPart(comptime GroupView: type) type {
                 .root = undefined,
             };
             self.base.create_content_area = createContentArea;
+            self.base.layout_contents = layoutContents;
             errdefer self.base.deinit();
             errdefer self.on_did_change_editor_part_options.deinit();
             errdefer self.group_views.deinit(self.allocator);
@@ -271,6 +373,10 @@ pub fn EditorPart(comptime GroupView: type) type {
         }
 
         pub fn deinit(self: *Self) void {
+            if (self.group_host) |host| {
+                host.release(host.context);
+                self.group_host = null;
+            }
             self.sashes.deinit(self.allocator);
             self.when_restored.deinit(self.allocator);
             if (self.part_configuration_listener) |listener| listener.dispose();
@@ -482,7 +588,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             errdefer self.modal.detach();
             const view = try self.createView(group);
             self.modal.layout();
-            if (self.base.ui_window) |window| window.requestPresentation();
+            self.requestUpdate();
             self.on_did_add_group.fire(view) catch {};
             return view;
         }
@@ -1056,6 +1162,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         /// Update mounted editor panes after the native surface is sized.
         /// Only the visible group is laid out when the group is maximized.
         pub fn layoutEditorArea(self: *Self, show_tips: bool, colors: @import("editorGroupWatermark.zig").Colors, shortcuts: @import("editorGroupView.zig").WatermarkShortcuts) !void {
+            if (comptime !@hasDecl(GroupView, "layoutEditorArea")) return;
             for (self.group_views.items) |pane| {
                 if (@hasDecl(GroupView, "setVisible")) pane.setVisible(self.groupViewVisible(pane));
                 if (self.modal.view == pane) {
@@ -1150,7 +1257,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         // as GridView does for a split, move, maximize or removal.
         fn layoutGrid(self: *Self) void {
             self.layout(self.viewport);
-            if (self.base.ui_window) |window| window.requestPresentation();
+            self.requestUpdate();
         }
 
         /// Assigns rectangles to every group view and lays out its title
@@ -1174,6 +1281,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             if (self.maximized_group == null) {
                 if (self.grid_element) |parent| self.layoutDividers(parent, self.root, self.base.bounds orelse rect) catch {};
             }
+            self.requestUpdate();
         }
 
         pub fn cancelSashDrag(self: *Self) void {

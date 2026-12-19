@@ -70,7 +70,6 @@ pub fn Tests(comptime Window: type, comptime factory: @import("../../../../brows
                 try std.testing.expectEqual(before + 2, wb.lists.lists.items.len);
                 try std.testing.expect(wb.sidebar_part.getViewPaneContainer("scm") == wb.scm.container.?);
                 try std.testing.expect(wb.scm.history.?.ui_window == wb.ui_window);
-                try std.testing.expect(wb.scm.history.?.hover_before_paint == null);
                 try std.testing.expect(wb.scm.history.?.delayed_hover.deadline.at == null);
                 try std.testing.expect(wb.scm.sidebar_menus == &wb.sidebar_menus);
                 try std.testing.expect(wb.scm.changes.?.input_box.copy_support == &wb.copy_support);

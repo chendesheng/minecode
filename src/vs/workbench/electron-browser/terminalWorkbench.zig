@@ -1720,6 +1720,12 @@ pub const TerminalWorkbench = struct {
     }
 
     pub fn deinit(self: *TerminalWorkbench) void {
+        self.sidebar_part.base.ui_window = null;
+        self.panel_part.base.ui_window = null;
+        self.activity_bar_part.base.ui_window = null;
+        self.titlebar_part.base.ui_window = null;
+        self.statusbar.main_part.ui_window = null;
+        self.part.base.ui_window = null;
         if (self.focus_hints) |*controller| controller.deinit();
         self.focus_hints = null;
         self.window_events.joinHandlers();
@@ -2384,6 +2390,16 @@ pub const TerminalWorkbench = struct {
 
     pub fn requestFrame(self: *TerminalWorkbench) void {
         self.ui_window.requestPresentation();
+    }
+
+    /// Flush deferred editor view groups before the host paints a frame.
+    pub fn preparePresentation(self: *TerminalWorkbench) void {
+        self.part.renderForPresentation();
+        self.sidebar_part.renderForPresentation();
+        self.panel_part.renderForPresentation();
+        self.statusbar.main_part.renderForPresentation();
+        self.editor_drop_target.renderForPresentation();
+        self.quick_access.renderForPresentation();
     }
 
     pub fn resize(self: *TerminalWorkbench, cols: usize, rows: usize) !void {

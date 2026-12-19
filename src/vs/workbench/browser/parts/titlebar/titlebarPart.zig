@@ -20,24 +20,25 @@ pub const TitlebarPart = struct {
     pub fn init(allocator: std.mem.Allocator) TitlebarPart {
         var base = Part.init(allocator, .titlebar, TitlebarPart);
         base.create_content_area = createContentArea;
+        base.layout_contents = layoutContents;
         return .{ .base = base };
     }
 
     pub fn attachWindow(self: *TitlebarPart, win: ?*ui.Window) void {
-        self.base.attachBeforePaint(win, if (win != null) .{
-            .context = self,
-            .run = beforePaint,
-            .order = 60,
-        } else null);
+        self.base.ui_window = win;
+        if (win != null) self.render(self.theme) catch {};
     }
 
     pub fn setThemeColors(self: *TitlebarPart, palette: ?*const ThemeColors) void {
         self.theme = palette;
+        self.render(palette) catch {};
+        if (self.base.ui_window) |window| window.requestPresentation();
     }
 
-    fn beforePaint(context: *anyopaque) anyerror!void {
-        const self: *TitlebarPart = @ptrCast(@alignCast(context));
-        try self.render(self.theme);
+    fn layoutContents(base: *Part) void {
+        const self: *TitlebarPart = @fieldParentPtr("base", base);
+        self.render(self.theme) catch {};
+        if (self.base.ui_window) |window| window.requestPresentation();
     }
 
     pub fn deinit(self: *TitlebarPart) void {

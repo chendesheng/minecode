@@ -35,7 +35,6 @@ pub const AccessibleView = struct {
     container: ?*ui.Node = null,
     caption: ?*ui.Node = null,
     editor_container: ?*ui.Node = null,
-    editor_paint: ?ui.Window.BeforePaintRegistration = null,
 
     fn create(allocator: std.mem.Allocator, io: std.Io, factory: views.EditorViewFactory, provider: api.AccessibleContentProvider, content: []const u8, theme: ?*const theme_mod.ThemeColors, window: ?*@import("../../../../base/common/windowDispatch.zig").Queue) !AccessibleView {
         const path = try std.fmt.allocPrint(allocator, "accessible-view-{s}", .{api.providerIdString(provider.id)});
@@ -67,7 +66,6 @@ pub const AccessibleView = struct {
     }
 
     fn deinit(self: *AccessibleView) void {
-        if (self.editor_paint) |registration| self.container.?.ownerDocument().defaultView().?.removeBeforePaint(registration);
         self.view.deinit();
         if (self.layer) |node| {
             node.remove();
@@ -170,6 +168,7 @@ pub const AccessibleView = struct {
         });
         try self.updateToolbar(theme);
         try self.view.mountInto(self.editor_container.?, x, y + 1, 0);
+        if (self.view.isMounted()) try self.view.paint();
     }
 
     fn updateToolbar(self: *AccessibleView, theme: ?*const theme_mod.ThemeColors) !void {
@@ -304,15 +303,6 @@ pub const AccessibleViewService = struct {
         try container.setTabIndex(-1);
         _ = container.focus();
         try view.layout(parent, self.theme);
-        // Only the embedded editor participates in subsequent frame flushes.
-        // The caption follows layout, theme, actions and provider changes.
-        const win = parent.ownerDocument().defaultView() orelse return;
-        view.editor_paint = try win.addBeforePaint(.{ .context = view.view, .run = paintEditor, .order = 86 });
-    }
-
-    fn paintEditor(context: *anyopaque) !void {
-        const view: *views.IEditorView = @ptrCast(@alignCast(context));
-        if (view.isMounted()) try view.paint();
     }
 
     fn layoutContext(context: *anyopaque, parent: *ui.Node) !void {
@@ -421,6 +411,7 @@ pub const AccessibleViewService = struct {
         const content = try self.resolveContent(view.provider);
         defer self.allocator.free(content);
         try view.editor.replaceGeneratedContents(content, false);
+        if (view.view.isMounted()) try view.view.paint();
         if (view.focused_action) |index| if (view.actionAt(index)) |action| {
             if (!action.enabled) view.focusContent();
         };

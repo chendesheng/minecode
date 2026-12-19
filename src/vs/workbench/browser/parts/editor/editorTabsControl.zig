@@ -123,7 +123,7 @@ pub const EditorTabsControl = struct {
 
         fn run(self: *Context, id: []const u8) !void {
             const owner = self.owner;
-            defer owner.window.requestPresentation();
+            defer owner.groups.part.requestUpdate();
             const pane = self.groupView() orelse return;
             if (std.mem.startsWith(u8, id, "overflow:")) {
                 const index = std.fmt.parseInt(usize, id[9..], 10) catch return;

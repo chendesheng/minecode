@@ -724,6 +724,7 @@ pub fn MountedTests(comptime Host: type, comptime createView: anytype) type {
             const multi = multi_diff_editor_mod.fromTab(tab) orelse return error.TestExpectedMultiDiffTab;
             var out: std.Io.Writer.Allocating = .init(a);
             defer out.deinit();
+            wb.preparePresentation();
             try wb.ui_window.render(&out.writer, .{});
             const scroll = multi.widget.impl.scroll_view;
             try std.testing.expect(scroll.layout.scrollHeight > scroll.height);
@@ -744,6 +745,7 @@ pub fn MountedTests(comptime Host: type, comptime createView: anytype) type {
             try std.testing.expect(wb.window_events.pointer_capture == null);
 
             out.clearRetainingCapacity();
+            wb.preparePresentation();
             try wb.ui_window.render(&out.writer, .{});
             const items = multi.widget.getViewModel().?.items();
             try std.testing.expect(multi.widget.impl.visibleItems().len > 0);

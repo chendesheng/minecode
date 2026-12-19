@@ -291,6 +291,7 @@ pub fn EditorGroupView(comptime View: type) type {
             try self.createEditorActions();
             try tab.fireDidChangeControl();
             try self.on_did_change_active_editor_pane.fire(tab);
+            self.requestUpdate();
         }
 
         pub fn disposeEditorMenus(self: *Self) void {
@@ -318,16 +319,27 @@ pub fn EditorGroupView(comptime View: type) type {
             if (event.old.label_format != event.new.label_format) {
                 self.title_control.clearTabLabels();
                 self.title_control.label_format = event.new.label_format;
-                if (self.title_control.host) |host| host.window.requestPresentation();
             }
             self.updatePartOptions(event.new.show_tabs, event.new.breadcrumbs_enabled);
             if (event.old.show_tabs != event.new.show_tabs or event.old.breadcrumbs_enabled != event.new.breadcrumbs_enabled) {
                 if (self.panes.page_position != null) self.layout();
                 if (self.dom) |dom| {
                     self.layoutTitle(dom);
-                    if (dom.group.ownerDocument().defaultView()) |window| window.requestPresentation();
                 }
             }
+            self.requestUpdate();
+        }
+
+        fn requestUpdate(self: *Self) void {
+            if (self.title_control.host) |host| {
+                if (host.request_update) |update| {
+                    update(host.update_context orelse return);
+                    return;
+                }
+                host.window.requestPresentation();
+                return;
+            }
+            if (self.dom) |dom| if (dom.group.ownerDocument().defaultView()) |window| window.requestPresentation();
         }
 
         pub fn disposeModelListeners(self: *Self) void {
@@ -352,16 +364,19 @@ pub fn EditorGroupView(comptime View: type) type {
                 .EDITOR_LABEL => |change| self.onDidChangeEditorLabel(change.editor),
                 else => {},
             }
+            self.requestUpdate();
         }
 
         fn onDidChangeEditorLabel(self: *Self, input: *EditorInput) void {
             self.title_control.updateEditorLabel(input);
+            self.requestUpdate();
         }
 
         // Upstream always pins a dirty editor. The title control reads the
         // group's model when it paints; it does not need a separate scan.
         fn onDidChangeEditorDirty(self: *Self, input: *@import("../../../common/editor/editorInput.zig").EditorInput) !void {
             _ = try self.group.model.pin(input);
+            self.requestUpdate();
         }
 
         /// Disposes the tab views, like upstream `EditorGroupView.dispose()`

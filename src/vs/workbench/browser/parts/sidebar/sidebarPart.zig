@@ -35,6 +35,7 @@ const view_pane = @import("../views/viewPane.zig");
 const pane = @import("../paneCompositePart.zig");
 const activity_bar_mod = @import("../activitybar/activitybarPart.zig");
 const layout_service = @import("../../../services/layout/browser/layoutService.zig");
+const workbench_layout = @import("../../layout.zig");
 const theme_colors_mod = @import("../../themeColors.zig");
 const views = @import("../../../common/views.zig");
 const ui = @import("ui");
@@ -91,7 +92,10 @@ pub const SidebarPart = struct {
     layout_service_api: ?layout_service.IWorkbenchLayoutService = null,
     list_search: ?*ListSearchController = null,
     geometry: ?*const ?@import("../../layout.zig").TerminalGeometry = null,
+    layout_manager: ?*workbench_layout.Layout = null,
     palette: ?*const ?*theme_colors_mod.ThemeColors = null,
+    rendering: bool = false,
+    render_again: bool = false,
     /// Inputs used to build the retained title and composite-bar elements.
     title_signature: ?u64 = null,
     bar_signature: ?u64 = null,
@@ -342,20 +346,23 @@ pub const SidebarPart = struct {
     fn onActivityChanged(context: *anyopaque) void {
         const self: *SidebarPart = @ptrCast(@alignCast(context));
         self.bar_signature = null;
-        if (self.base.ui_window) |window| window.requestPresentation();
+        self.requestRender();
     }
 
     pub fn attachPresentation(self: *SidebarPart, window: *ui.Window, activity_service: *ActivityService, services: anytype) !void {
         try self.bindActivities(activity_service);
         self.list_search = services.list_search;
         self.geometry = &services.layout_service.terminal_geometry;
+        self.layout_manager = services.layout_service;
         self.palette = services.palette;
-        try self.base.bindPresentation(window, self, services, 30, beforePaint);
+        self.base.ui_window = window;
+        self.requestRender();
     }
 
     fn layoutContents(base: *Part) void {
         const self: *SidebarPart = @fieldParentPtr("base", base);
         self.layoutContent();
+        self.requestRender();
     }
 
     fn layoutContent(self: *SidebarPart) void {
@@ -383,11 +390,36 @@ pub const SidebarPart = struct {
         if (self.focused and self.visible) self.pane.focusBody();
     }
 
-    fn beforePaint(self: *SidebarPart, services: anytype) !void {
-        const manager = services.layout_service;
+    fn renderNow(self: *SidebarPart) void {
+        if (self.base.ui_window == null) return;
+        if (self.rendering) {
+            self.render_again = true;
+            return;
+        }
+        self.rendering = true;
+        defer self.rendering = false;
+        var passes: usize = 0;
+        while (passes < 8) : (passes += 1) {
+            self.render_again = false;
+            self.renderOnce() catch break;
+            if (!self.render_again) break;
+        }
+    }
+
+    pub fn renderForPresentation(self: *SidebarPart) void {
+        self.renderNow();
+    }
+
+    fn requestRender(self: *SidebarPart) void {
+        if (self.base.ui_window) |window| window.requestPresentation();
+    }
+
+    fn renderOnce(self: *SidebarPart) !void {
+        if (self.base.parent == null) return;
+        const manager = self.layout_manager orelse return;
         const geom = manager.terminal_geometry orelse return;
         const rects = geom.workbenchGridLayout();
-        const palette = services.palette.*;
+        const palette = (self.palette orelse return).*;
         const shown = geom.sidebarShown();
         if (shown) {
             const rect = geom.sidebarRect();
@@ -458,6 +490,7 @@ pub const SidebarPart = struct {
         self.focused = focused;
         self.pane.setFocusTarget(focused);
         self.focusActiveContainer(focused and self.visible);
+        self.requestRender();
     }
 
     pub fn setVisible(self: *SidebarPart, visible: bool) !void {
@@ -538,7 +571,10 @@ pub const SidebarPart = struct {
     /// Port of `SidebarPart.updateCompositeBar` (also called after the view
     /// containers register, like the upstream extension-registration listener).
     pub fn updateCompositeBar(self: *SidebarPart) !void {
-        if (try self.pane.setCompositeBar(self.shouldShowCompositeBar(), self.getCompositeBarPosition())) self.layoutContent();
+        if (try self.pane.setCompositeBar(self.shouldShowCompositeBar(), self.getCompositeBarPosition())) {
+            self.layoutContent();
+            self.requestRender();
+        }
     }
 
     /// Port of `SidebarPart.shouldShowCompositeBar`.
@@ -627,6 +663,7 @@ pub const SidebarPart = struct {
         const container = self.getViewPaneContainer(self.pane.active_id orelse return) orelse return;
         const primary = container.mergedTitleActions() catch null;
         self.pane.setTitleActions(primary orelse &.{}, if (container.container_menu_action) |action| &.{action} else &.{}) catch {};
+        self.requestRender();
     }
 
     pub fn activePaneComposite(self: *const SidebarPart) ?pane.PaneCompositeDescriptor {

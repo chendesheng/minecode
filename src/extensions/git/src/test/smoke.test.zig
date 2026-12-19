@@ -1618,12 +1618,11 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             const hover_deadline = history_view.delayed_hover.deadline.at orelse return error.MissingHoverDeadline;
             try renderFrame(workbench, &hover_frame.writer);
             try std.testing.expect(history_view.hover.element == null);
-            try std.testing.expect(history_view.hover_before_paint == null);
             for (0..256) |_| {
                 if (history_view.delayed_hover.deadline.at == null) break;
                 _ = workbench.window_events.dispatch(hover_deadline);
             }
-            try std.testing.expect(history_view.hover_before_paint != null);
+            try std.testing.expect(history_view.hover.element != null);
 
             // The history hover keeps all four rounded corners and the same content
             // inset with either kind of border.
@@ -1656,7 +1655,7 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             }
             workbench.setCellBorderCapabilities(null);
             history_view.clearHover();
-            try std.testing.expect(history_view.hover_before_paint == null);
+            try std.testing.expect(history_view.hover.element == null);
 
             // A press on Graph transfers focus from the Changes input. Right
             // expands the commit immediately, before another presentation.

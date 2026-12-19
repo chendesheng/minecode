@@ -65,11 +65,13 @@ pub const ActivityBarPart = struct {
     pub const compact_width: usize = 2;
 
     pub fn init(allocator: Allocator) ActivityBarPart {
-        return .{
+        var part = ActivityBarPart{
             .base = Part.init(allocator, .activitybar, ActivityBarPart),
             .allocator = allocator,
             .activities = .empty,
         };
+        part.base.layout_contents = layoutContents;
+        return part;
     }
 
     pub fn attachWindow(self: *ActivityBarPart, window: *ui.Window, service: *ActivityService) !void {
@@ -80,7 +82,7 @@ pub const ActivityBarPart = struct {
         for (self.activities.items) |*item| {
             item.activity_action = try ViewContainerActivityAction.create(self.allocator, item.id, source);
         }
-        self.base.attachBeforePaint(window, .{ .context = self, .run = beforePaint, .order = 20 });
+        self.base.ui_window = window;
         self.markDirty();
     }
 
@@ -95,7 +97,6 @@ pub const ActivityBarPart = struct {
     fn onActivityChanged(context: *anyopaque) void {
         const self: *ActivityBarPart = @ptrCast(@alignCast(context));
         self.markDirty();
-        if (self.base.ui_window) |window| window.requestPresentation();
     }
 
     pub fn setThemeColors(self: *ActivityBarPart, palette: ?*const theme_colors_mod.ThemeColors) void {
@@ -104,16 +105,21 @@ pub const ActivityBarPart = struct {
     }
 
     pub fn setSidebarFocused(self: *ActivityBarPart, focused: bool) void {
+        if (self.sidebar_focused == focused) return;
         self.sidebar_focused = focused;
+        self.renderNow();
     }
 
-    // Layout has already assigned the rail its cell bounds. The retained
-    // composite bar updates in the window's presentation phase.
-    fn beforePaint(context: *anyopaque) !void {
-        const self: *ActivityBarPart = @ptrCast(@alignCast(context));
+    fn layoutContents(base: *Part) void {
+        const self: *ActivityBarPart = @fieldParentPtr("base", base);
+        self.renderNow();
+    }
+
+    fn renderNow(self: *ActivityBarPart) void {
         const parent = self.base.parent orelse return;
         const bounds = self.base.bounds orelse return;
-        try renderDom(self, parent.ownerDocument(), bounds, self.activeIndex() orelse 0, self.sidebar_focused, self.theme);
+        renderDom(self, parent.ownerDocument(), bounds, self.activeIndex() orelse 0, self.sidebar_focused, self.theme) catch return;
+        if (self.base.ui_window) |window| window.requestPresentation();
     }
 
     pub fn deinit(self: *ActivityBarPart) void {
@@ -236,12 +242,14 @@ pub const ActivityBarPart = struct {
     /// Marks the retained DOM stale after a model/theme change.
     pub fn markDirty(self: *ActivityBarPart) void {
         self.dom_dirty = true;
+        self.renderNow();
     }
 
     pub fn setVisible(self: *ActivityBarPart, visible: bool) !void {
         if (self.visible == visible) return;
         self.visible = visible;
         self.dom_dirty = true;
+        self.renderNow();
         try self.base.setVisible(visible);
         try self.base.fireChange();
     }
@@ -260,6 +268,7 @@ pub const ActivityBarPart = struct {
         if (self.compact == compact) return;
         self.compact = compact;
         self.dom_dirty = true;
+        self.renderNow();
         try self.base.fireChange();
     }
 
@@ -272,6 +281,7 @@ pub const ActivityBarPart = struct {
                 existing.activity_action = action;
                 if (action) |attached| attached.id = activity.id;
                 if (self.active_id == null and activity.visible) self.active_id = activity.id;
+                self.renderNow();
                 try self.base.fireChange();
                 _ = index;
                 return;
@@ -286,6 +296,7 @@ pub const ActivityBarPart = struct {
         item.activity_action = if (self.activity_source) |source| try ViewContainerActivityAction.create(self.allocator, activity.id, source) else null;
         self.activities.insertAssumeCapacity(insert_at, item);
         if (self.active_id == null and activity.visible) self.active_id = activity.id;
+        self.renderNow();
         try self.base.fireChange();
     }
 
@@ -298,6 +309,7 @@ pub const ActivityBarPart = struct {
             if (self.active_id != null and std.mem.eql(u8, self.active_id.?, id)) {
                 self.active_id = self.firstVisibleId();
             }
+            self.renderNow();
             try self.base.fireChange();
             return;
         }
@@ -347,6 +359,7 @@ pub const ActivityBarPart = struct {
         for (self.activities.items) |activity| {
             if (!std.mem.eql(u8, activity.id, id) or !activity.visible) continue;
             self.active_id = activity.id;
+            self.renderNow();
             try self.base.fireChange();
             return true;
         }

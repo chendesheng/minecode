@@ -306,7 +306,6 @@ pub const EditorDropTarget = struct {
     /// Retained drop-zone rectangle on the window overlay surface.
     drop_preview: ?*ui.Node = null,
     last_tab_click: ?tab_bar.TabClick = null,
-    before_paint: ?ui.Window.BeforePaintRegistration = null,
     add_listener: ?usize = null,
     remove_listener: ?usize = null,
     move_listeners: std.AutoHashMapUnmanaged(*GroupPane, usize) = .empty,
@@ -375,32 +374,25 @@ pub const EditorDropTarget = struct {
         return .{ .queue = queue, .context = self, .run = onEditorDragDeadline };
     }
 
-    fn stopPresentation(self: *EditorDropTarget) void {
-        const registration = self.before_paint orelse return;
-        self.before_paint = null;
-        self.surface.removeBeforePaint(registration);
-    }
-
-    fn beforePaint(context: *anyopaque) anyerror!void {
-        const self: *EditorDropTarget = @ptrCast(@alignCast(context));
-        const queue = self.drag_task.queue orelse return;
-        self.renderDom(
-            self.part.cell_borders,
-            animationsEnabled(self.configuration),
-            time_compat.milliTimestamp(queue.io),
-        ) catch |err| std.log.scoped(.workbench).err("drag overlay render failed: {s}", .{@errorName(err)});
-    }
-
     pub fn deinit(self: *EditorDropTarget) void {
         if (self.add_listener) |id| self.part.on_did_add_group.unlisten(id);
         if (self.remove_listener) |id| self.part.on_did_remove_group.unlisten(id);
         var listeners = self.move_listeners.iterator();
         while (listeners.next()) |entry| entry.key_ptr.*.on_will_move_editor.unlisten(entry.value_ptr.*);
         self.move_listeners.deinit(self.allocator);
-        self.stopPresentation();
         self.clearTabDrag();
         self.destroyDragNodes();
         self.drag_task.schedule(null);
+    }
+
+    pub fn renderForPresentation(self: *EditorDropTarget) void {
+        const queue = self.drag_task.queue orelse return;
+        if (self.drag_target == null and self.drag_ghost == null and self.drop_preview == null) return;
+        self.renderDom(
+            self.part.cell_borders,
+            animationsEnabled(self.configuration),
+            time_compat.milliTimestamp(queue.io),
+        ) catch |err| std.log.scoped(.workbench).err("drag overlay render failed: {s}", .{@errorName(err)});
     }
 
     fn activeTab(self: *EditorDropTarget) ?*Tab {
@@ -502,7 +494,6 @@ pub const EditorDropTarget = struct {
                 if (self.activeTab()) |active| active.editor.setMessage("Drop failed: {s}", .{@errorName(err)});
             },
             .dragend => {
-                self.stopPresentation();
                 if (event.data_transfer.payload) |tabs| self.allocator.free(tabs);
                 self.drag_target = null;
                 self.drag_tab_drop = null;
@@ -511,6 +502,15 @@ pub const EditorDropTarget = struct {
                 self.surface.pointer = .default;
             },
         }
+        if (event.kind != .dragend) {
+            const now = if (self.drag_task.queue) |queue| time_compat.milliTimestamp(queue.io) else 0;
+            self.renderDom(
+                self.part.cell_borders,
+                animationsEnabled(self.configuration),
+                now,
+            ) catch |err| std.log.scoped(.workbench).err("drag overlay render failed: {s}", .{@errorName(err)});
+        }
+        self.surface.requestPresentation();
     }
 
     /// Builds upstream's drag image as a retained overlay node. A single tab
@@ -520,11 +520,6 @@ pub const EditorDropTarget = struct {
         const source = event.source;
         // DragSession delivers dragend even for a cancelled start. Keep
         // animation and pointer projection bound to that lifetime.
-        self.before_paint = try self.surface.addBeforePaint(.{
-            .context = self,
-            .run = beforePaint,
-            .order = 88,
-        });
         self.tabs.clearHover();
         if (self.breadcrumbs.activeControl()) |control| control.clearHover();
         var tabs: std.ArrayList(*Tab) = .empty;
@@ -749,6 +744,14 @@ pub const EditorDropTarget = struct {
                     }
                 }
             }
+        }
+        if (redraw) {
+            self.renderDom(
+                self.part.cell_borders,
+                animate,
+                now,
+            ) catch |err| std.log.scoped(.workbench).err("drag overlay render failed: {s}", .{@errorName(err)});
+            self.surface.requestPresentation();
         }
         return redraw;
     }

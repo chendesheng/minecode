@@ -387,7 +387,6 @@ pub fn Tests(comptime Host: type, comptime createView: anytype, comptime native:
                 // The drag image and the drop zone are retained overlay DOM nodes, not
                 // cell grids, and the drop zone paints under the ghost.
                 const overlays = workbench.ui_window.document();
-                try std.testing.expect(workbench.editor_drop_target.before_paint != null);
                 const ghost = workbench.editor_drop_target.drag_ghost orelse return error.MissingDragGhost;
                 try std.testing.expect(workbench.editor_drop_target.editor_drag.data_transfer.image == null);
                 try std.testing.expect(ghost.parent == overlays.root);
@@ -430,7 +429,6 @@ pub fn Tests(comptime Host: type, comptime createView: anytype, comptime native:
                 try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
                 try std.testing.expect(workbench.editor_drop_target.drag_target == null and workbench.editor_drop_target.editor_drag.source == null);
                 try std.testing.expect(workbench.editor_drop_target.drag_ghost == null and workbench.editor_drop_target.drop_preview == null);
-                try std.testing.expect(workbench.editor_drop_target.before_paint == null);
             }
         }
 

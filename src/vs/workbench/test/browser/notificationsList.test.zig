@@ -87,7 +87,6 @@ pub fn Tests(comptime Window: type, comptime factory: @import("../../browser/par
             defer output.deinit();
             try wb.ui_window.render(&output.writer, .{});
             try std.testing.expect(controller.list.hits.items.len > 0);
-            try std.testing.expect(controller.before_paint == null);
             const retained = controller.list.dom_root.?.firstChild().?.retain();
             defer retained.release();
             try wb.ui_window.render(&output.writer, .{});

@@ -186,7 +186,7 @@ pub const QuickAccessService = struct {
     on_show: @import("../../../../base/common/event.zig").Emitter(void),
     on_hide: @import("../../../../base/common/event.zig").Emitter(void),
     ui_window: ?*ui.Window = null,
-    before_paint: ?ui.Window.BeforePaintRegistration = null,
+    layout_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     workspace_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     recent_history_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
 
@@ -221,7 +221,7 @@ pub const QuickAccessService = struct {
         self.host = host;
         self.file_session_active = false;
         self.ui_window = null;
-        self.before_paint = null;
+        self.layout_listener = null;
         self.workspace_listener = null;
         self.recent_history_listener = null;
         self.on_show = .init(allocator);
@@ -295,6 +295,9 @@ pub const QuickAccessService = struct {
         self.workspace_listener = try workspace.on_did_change_workspace_folders.listenDisposable(self, onWorkspaceChanged);
         self.recent_history_listener = try history.on_did_change_recent.listenDisposable(self, onRecentHistoryChanged);
         errdefer if (self.recent_history_listener) |listener| listener.dispose();
+        if (host.layout_service) |layout| {
+            self.layout_listener = try layout.on_did_layout_main_container.listenDisposable(self, onLayoutChanged);
+        }
 
         return self;
     }
@@ -347,7 +350,7 @@ pub const QuickAccessService = struct {
 
     fn detachWindow(self: *QuickAccessService) void {
         if (self.ui_window) |window| _ = window.document().removeEventListener(self.listeners());
-        self.stopPresentation();
+        self.animation.schedule(null);
         self.ui_window = null;
     }
 
@@ -356,25 +359,7 @@ pub const QuickAccessService = struct {
         try win.document().addEventListener(self.listeners());
         self.ui_window = win;
         errdefer self.detachWindow();
-        if (self.isOpen()) try self.startPresentation();
-    }
-
-    fn startPresentation(self: *QuickAccessService) !void {
-        const win = self.ui_window orelse return;
-        if (self.before_paint == null) {
-            self.before_paint = try win.addBeforePaint(.{
-                .context = self,
-                .run = beforePaint,
-                .order = 84,
-            });
-        }
-    }
-
-    fn stopPresentation(self: *QuickAccessService) void {
-        self.animation.schedule(null);
-        const token = self.before_paint orelse return;
-        self.before_paint = null;
-        self.ui_window.?.removeBeforePaint(token);
+        if (self.isOpen()) self.refreshPresentation();
     }
 
     fn applyWidgetOptions(self: *QuickAccessService) void {
@@ -383,12 +368,24 @@ pub const QuickAccessService = struct {
         self.widget.open_to_bottom = groups.preferredSideBySideGroupDirection(if (self.host.configuration) |service| service.* else null) == .DOWN;
     }
 
-    fn beforePaint(context: *anyopaque) anyerror!void {
-        const self: *QuickAccessService = @ptrCast(@alignCast(context));
+    fn onLayoutChanged(_: @import("../../../../platform/layout/browser/layoutService.zig").Dimension, self: *QuickAccessService) !void {
+        self.refreshPresentation();
+    }
+
+    fn refreshPresentation(self: *QuickAccessService) void {
+        const window = self.ui_window orelse return;
+        self.renderForPresentation();
+        window.requestPresentation();
+    }
+
+    pub fn renderForPresentation(self: *QuickAccessService) void {
+        if (self.ui_window == null) return;
         const layout = self.host.layout_service orelse return;
         const container = layout.activeContainer() orelse return;
         self.applyWidgetOptions();
-        try self.render(container);
+        self.render(container) catch |err| {
+            self.host.report_error(self.host.context, @errorName(err));
+        };
     }
 
     pub fn deinit(self: *QuickAccessService) void {
@@ -396,6 +393,8 @@ pub const QuickAccessService = struct {
         self.workspace_listener = null;
         if (self.recent_history_listener) |listener| listener.dispose();
         self.recent_history_listener = null;
+        if (self.layout_listener) |listener| listener.dispose();
+        self.layout_listener = null;
         self.detachWindow();
         if (self.quick_input_context) |*context| context.dispose();
         self.input.deinit();
@@ -413,11 +412,13 @@ pub const QuickAccessService = struct {
     pub fn setThemeColors(self: *QuickAccessService, palette: ?*const theme_colors_mod.ThemeColors) void {
         self.widget.setStyles(resolveStyles(palette));
         self.widget.icon_presenter = if (palette) |value| value.icons else null;
+        if (self.isOpen()) self.refreshPresentation();
     }
 
     /// Refresh the file-icon presentation used by the open picker.
     pub fn onFileIconThemeChanged(self: *QuickAccessService) !void {
         self.widget.dom_dirty = true;
+        if (self.isOpen()) self.refreshPresentation();
     }
 
     pub fn setWorkspace(self: *QuickAccessService, workspace: *WorkspaceContextService) !void {
@@ -437,12 +438,16 @@ pub const QuickAccessService = struct {
         // session frees it.
         if (self.controller.isVisible()) self.controller.pickerRef().clearItems();
         if (self.isFilePickerActive()) self.startFileSession();
-        if (self.controller.isVisible()) try self.controller.refresh();
+        if (self.controller.isVisible()) {
+            try self.controller.refresh();
+            self.refreshPresentation();
+        }
     }
 
     fn onRecentHistoryChanged(_: void, self: *QuickAccessService) !void {
         if (!self.isFilePickerActive()) return;
         try self.controller.refresh();
+        self.refreshPresentation();
     }
 
     /// Ends a running listing so the old workspace can be released. The
@@ -543,6 +548,7 @@ pub const QuickAccessService = struct {
     pub fn handleKey(self: *QuickAccessService, event: *ui.KeyEvent) bool {
         if (self.input.isVisible()) {
             _ = self.widget.handleKey(self.input.pickerRef(), event);
+            self.refreshPresentation();
             return true;
         }
         if (!self.controller.isVisible()) return false;
@@ -554,15 +560,20 @@ pub const QuickAccessService = struct {
         if (isCtrlShiftChar(event, 'p') or isAltChar(event, 'p')) return true;
 
         _ = self.widget.handleKey(picker, event);
+        self.refreshPresentation();
         return true;
     }
 
     pub fn handleMouse(self: *QuickAccessService, event: *ui.MouseEvent) bool {
         if (self.input.isVisible()) {
-            return self.handlePickMouse(event, self.input.pickerRef());
+            const handled = self.handlePickMouse(event, self.input.pickerRef());
+            if (handled) self.refreshPresentation();
+            return handled;
         }
         if (!self.controller.isVisible()) return false;
-        return self.handlePickMouse(event, self.controller.pickerRef());
+        const handled = self.handlePickMouse(event, self.controller.pickerRef());
+        if (handled) self.refreshPresentation();
+        return handled;
     }
 
     /// The pointer shape over the visible picker: text over the input row,
@@ -604,8 +615,12 @@ pub const QuickAccessService = struct {
         const filter = std.mem.trim(u8, picker.value.items, " \t");
         const result_ready = filter.len != 0 and self.file_search.hasResult(filter);
         const was_busy = picker.busy;
-        if (result_ready) self.controller.refresh() catch |err| self.host.report_error(self.host.context, @errorName(err));
+        if (result_ready) {
+            self.controller.refresh() catch |err| self.host.report_error(self.host.context, @errorName(err));
+            self.refreshPresentation();
+        }
         picker.setBusy(self.file_search.isBusy());
+        self.refreshPresentation();
         return result_ready or was_busy != picker.busy;
     }
 
@@ -616,6 +631,7 @@ pub const QuickAccessService = struct {
 
     fn animationFrame(context: *anyopaque, _: i64, _: bool) bool {
         const self: *QuickAccessService = @ptrCast(@alignCast(context));
+        self.refreshPresentation();
         return self.visiblePicker() != null;
     }
 
@@ -642,14 +658,13 @@ pub const QuickAccessService = struct {
 
     fn showWidget(self: *QuickAccessService, picker: *QuickPick) !void {
         self.widget.resetInteraction();
-        try self.startPresentation();
-        errdefer self.stopPresentation();
         self.applyWidgetOptions();
         if (self.host.layout_service) |layout| {
             if (layout.activeContainer()) |parent| {
                 try self.widget.renderForShow(parent, picker, time_compat.milliTimestamp(self.io));
             }
         }
+        if (self.ui_window) |window| window.requestPresentation();
         // A terminal has no browser cursor update when the overlay appears.
         // A stationary pointer must not keep highlighting the covered view.
         if (self.ui_window) |window| {
@@ -662,13 +677,14 @@ pub const QuickAccessService = struct {
     }
 
     fn didHide(self: *QuickAccessService) void {
-        self.stopPresentation();
+        self.animation.schedule(null);
         self.widget.description_hover.hide();
         if (self.widget.controller.hide()) {
             if (self.host.layout_service) |layout| layout.focus();
         }
         self.input.resetContextKeys();
         self.on_hide.fire({}) catch {};
+        if (self.ui_window) |window| window.requestPresentation();
     }
 
     fn presenterInputHide(context: *anyopaque) void {

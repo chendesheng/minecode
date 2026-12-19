@@ -312,7 +312,7 @@ pub const MultiEditorTabsControl = struct {
         const self: *MultiEditorTabsControl = @ptrCast(@alignCast(context));
         self.menus.invalidateTab(tab);
         if (self.hovered_tab == tab) self.clearHover();
-        self.menus.window.requestPresentation();
+        self.menus.groups.part.requestUpdate();
     }
 
     pub fn clearHover(self: *MultiEditorTabsControl) void {
@@ -384,7 +384,7 @@ pub const MultiEditorTabsControl = struct {
                 if (!action.enabled) return;
                 pane.title_control.runAction(action, menu, .mouse(event), event.mods.alt or event.mods.shift) catch |err| self.reportTitleActionError(err);
                 if (self.menus.context_menu.current == null) self.layout.focusPart(.editor);
-                self.menus.window.requestPresentation();
+                self.menus.groups.part.requestUpdate();
             },
             .overflow => if (event.button == .left) {
                 _ = self.menus.showOverflowMenu(pane, .mouse(event)) catch false;
@@ -494,7 +494,7 @@ pub const MultiEditorTabsControl = struct {
         } else {
             _ = pane.group.model.pin(previous.tab.input) catch {};
         }
-        self.menus.window.requestPresentation();
+        self.menus.groups.part.requestUpdate();
         return true;
     }
 

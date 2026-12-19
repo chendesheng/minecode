@@ -84,6 +84,8 @@ pub const PanelPart = struct {
     focused: bool = false,
     layout_service: ?*layout_mod.Layout = null,
     palette: ?*const ?*theme_colors_mod.ThemeColors = null,
+    rendering: bool = false,
+    render_again: bool = false,
     show_labels: bool = true,
     composite_bar: @import("../paneCompositeBar.zig").PaneCompositeBar = .{},
     view_pane_containers: std.StringHashMapUnmanaged(ContainerRegistration) = .empty,
@@ -440,17 +442,18 @@ pub const PanelPart = struct {
     fn onActivityChanged(context: *anyopaque) void {
         const self: *PanelPart = @ptrCast(@alignCast(context));
         self.title_signature = null;
-        if (self.base.ui_window) |window| window.requestPresentation();
+        self.requestRender();
     }
 
     pub fn attachPresentation(self: *PanelPart, window: *ui.Window, activity_service: *ActivityService, services: anytype) !void {
         try self.bindActivities(activity_service);
         _ = try self.pane.on_did_change.listenSignal(self, onTitleMenuChanged);
-        try self.base.bindPresentation(window, self, services, 50, beforePaint);
         self.layout_service = services.layout_service;
         self.palette = services.palette;
         self.menu_service = services.menu_service;
         self.context_keys = services.context_keys;
+        self.base.ui_window = window;
+        self.requestRender();
     }
 
     fn layoutContents(base: *Part) void {
@@ -458,6 +461,7 @@ pub const PanelPart = struct {
         const manager = self.layout_service orelse return;
         const geom = manager.terminal_geometry orelse return;
         self.pane.layoutComposite(base, if (geom.panelShown()) self.compositeLayout(geom.panelRect(), (self.palette orelse return).*) else null, null);
+        self.requestRender();
     }
 
     fn compositeLayout(self: *PanelPart, rect: ui.Rect, palette: ?*const theme_colors_mod.ThemeColors) pane.CompositeLayout {
@@ -473,11 +477,39 @@ pub const PanelPart = struct {
         };
     }
 
-    fn beforePaint(self: *PanelPart, services: anytype) !void {
-        const manager = services.layout_service;
+    fn renderNow(self: *PanelPart) void {
+        if (self.base.ui_window == null) return;
+        if (self.rendering) {
+            self.render_again = true;
+            return;
+        }
+        self.rendering = true;
+        defer self.rendering = false;
+        var passes: usize = 0;
+        while (passes < 8) : (passes += 1) {
+            self.render_again = false;
+            self.renderOnce() catch break;
+            if (!self.render_again) break;
+        }
+    }
+
+    pub fn renderForPresentation(self: *PanelPart) void {
+        self.renderNow();
+    }
+
+    fn requestRender(self: *PanelPart) void {
+        if (self.base.ui_window) |window| window.requestPresentation();
+    }
+
+    fn renderOnce(self: *PanelPart) !void {
+        if (self.base.parent == null) return;
+        const manager = self.layout_service orelse return;
         const geom = manager.terminal_geometry orelse return;
-        const palette = services.palette.*;
+        const palette = (self.palette orelse return).*;
         const shown = geom.panelShown();
+        if (!shown) {
+            self.pane.layoutComposite(&self.base, null, null);
+        }
         if (shown) {
             const rect = geom.panelRect();
             const toolbar_width = self.pane.activeToolbarWidth(rect);
@@ -512,6 +544,7 @@ pub const PanelPart = struct {
             const panel = self.base.getContainer() orelse return;
             if (!panel.contains(panel.ownerDocument().focusedElement())) self.pane.focusBody();
         }
+        self.requestRender();
     }
 
     pub fn setVisible(self: *PanelPart, visible: bool) !void {
@@ -575,6 +608,7 @@ pub const PanelPart = struct {
             return;
         }
         self.hovered_id = id;
+        self.requestRender();
     }
 
     /// Opens a panel container and reveals the panel. Upstream reveals the

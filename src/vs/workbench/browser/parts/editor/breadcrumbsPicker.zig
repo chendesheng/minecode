@@ -984,10 +984,11 @@ pub const OutlinePicker = struct {
 };
 
 /// The context view mounts and lays out the selected tree. Tree, theme
-/// and input events request one update before the next presentation.
-/// Dismissal releases the pending callback with the list registration.
+/// and input events update the retained DOM directly, matching upstream's
+/// event-driven tree updates.
 pub const Picker = struct {
-    render_request: ?struct { window: *ui.Window, token: ui.Window.BeforePaintRegistration } = null,
+    rendering: bool = false,
+    render_again: bool = false,
     allocator: Allocator,
     file: ?*FilePicker = null,
     outline: ?*OutlinePicker = null,
@@ -1028,7 +1029,6 @@ pub const Picker = struct {
     }
 
     pub fn deinit(self: *Picker) void {
-        self.cancelRender();
         if (self.file_find) |listener| listener.dispose();
         if (self.file_pattern) |listener| listener.dispose();
         if (self.file_render) |listener| listener.dispose();
@@ -1598,7 +1598,6 @@ pub const Picker = struct {
     }
 
     pub fn close(self: *Picker) void {
-        self.cancelRender();
         self.closeFile();
         self.closeOutline();
         self.syncListFocus();
@@ -1616,7 +1615,6 @@ pub const Picker = struct {
     /// so a hidden one hides its retained frame instead of leaving stale cells
     /// in the overlay document.
     pub fn renderDom(self: *Picker, parent: *ui.Node, cell_borders: bool) !void {
-        self.cancelRender();
         const previous = self.root();
         if (self.file) |picker| try picker.renderDom(parent, cell_borders);
         if (self.outline) |picker| try picker.renderDom(parent, cell_borders);
@@ -1632,29 +1630,24 @@ pub const Picker = struct {
     }
 
     pub fn scheduleRender(self: *Picker) void {
-        if (self.render_request != null) return;
-        const node = self.root() orelse return;
-        const window = node.ownerDocument().defaultView() orelse return;
-        if (self.file) |file| file.dom.dirty = true;
-        if (self.outline) |outline| outline.dom.dirty = true;
-        const token = window.addBeforePaint(.{ .context = self, .run = flushRender, .order = 86 }) catch return;
-        self.render_request = .{ .window = window, .token = token };
-        window.requestPresentation();
-    }
-
-    fn cancelRender(self: *Picker) void {
-        const request = self.render_request orelse return;
-        self.render_request = null;
-        request.window.removeBeforePaint(request.token);
-    }
-
-    fn flushRender(context: *anyopaque) !void {
-        const self: *Picker = @ptrCast(@alignCast(context));
-        const window = self.render_request.?.window;
-        self.cancelRender();
-        const node = self.root() orelse return;
-        const parent = node.parent orelse return;
-        try self.renderDom(parent, window.cellBorders());
+        if (self.rendering) {
+            self.render_again = true;
+            return;
+        }
+        self.rendering = true;
+        defer self.rendering = false;
+        var passes: usize = 0;
+        while (passes < 8) : (passes += 1) {
+            self.render_again = false;
+            const node = self.root() orelse return;
+            const parent = node.parent orelse return;
+            const window = node.ownerDocument().defaultView() orelse return;
+            if (self.file) |file| file.dom.dirty = true;
+            if (self.outline) |outline| outline.dom.dirty = true;
+            self.renderDom(parent, window.cellBorders()) catch return;
+            window.requestPresentation();
+            if (!self.render_again) break;
+        }
     }
 
     fn root(self: *Picker) ?*ui.Node {
