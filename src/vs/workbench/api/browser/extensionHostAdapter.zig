@@ -6895,6 +6895,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(reference_providers.len > 0);
 
             // Extension command names reach the same workbench actions.
+            // The fixture definition targets line 1; start on line 2 so the
+            // single-result alternative command does not open references here.
+            try selection_editor.setCursorPosition(Position.init(2, 1));
             try std.testing.expect(runLspCommand(workbench.extensionHostServices(), "editor.action.goToDeclaration"));
             try waitNavigation(workbench);
             try std.testing.expectEqual(@as(usize, 1), workbench.activeTab().?.editor.modelCursorPosition().lineNumber);

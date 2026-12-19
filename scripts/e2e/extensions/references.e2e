@@ -10,8 +10,12 @@ expect extension-host() ready
 type Ctrl+P ">Run Fixture Command"
 expect screen(.picker) "Run Fixture Command"
 type Enter
-expect screen(.picker) "target.json"
-click .picker, text="target.json"
+expect screen() "References (3)"
+expect screen() "target.json"
+type F4 F4
+expect screen(.editor) "target.json"
+expect screen(.status) "Ln 1, Col 4"
+type Escape
 expect screen(.editor) "é😀x"
 expect screen(.status) "Ln 1, Col 4"
 type Home "edited "

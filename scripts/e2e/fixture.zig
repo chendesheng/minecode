@@ -162,7 +162,12 @@ pub const Fixture = struct {
         if (dsl.starts(name, "logs/") or dsl.starts(name, "logs\\")) {
             const rest = name["logs/".len..];
             if (rest.len == 0) return error.InvalidFixturePath;
-            return checked(a, f.io, f.profile, try join(a, &.{ "logs", rest }));
+            var parts: std.ArrayList(Str) = .empty;
+            try parts.append(a, "logs");
+            var tokens = mem.tokenizeAny(u8, rest, "/\\");
+            while (tokens.next()) |part| try parts.append(a, part);
+            if (parts.items.len < 2) return error.InvalidFixturePath;
+            return checked(a, f.io, f.profile, try join(a, parts.items));
         }
         return checked(a, f.io, f.workspace, name);
     }
@@ -302,8 +307,8 @@ test "logs paths resolve under the profile logs directory" {
         .artifacts = try join(a, &.{ root, "artifacts" }),
         .shell = "/bin/sh",
     };
-    try std.testing.expectEqualStrings(try join(a, &.{ profile, "logs/main.log" }), try f.file(a, "logs/main.log"));
-    try std.testing.expectEqualStrings(try join(a, &.{ profile, "logs/vendor/server.log" }), try f.file(a, "logs/vendor/server.log"));
+    try std.testing.expectEqualStrings(try join(a, &.{ profile, "logs", "main.log" }), try f.file(a, "logs/main.log"));
+    try std.testing.expectEqualStrings(try join(a, &.{ profile, "logs", "vendor", "server.log" }), try f.file(a, "logs/vendor/server.log"));
     try std.testing.expectEqualStrings(try join(a, &.{ workspace, "main.log" }), try f.file(a, "main.log"));
     try std.testing.expectError(error.InvalidFixturePath, f.file(a, "logs/../main.log"));
     try std.testing.expectError(error.InvalidFixturePath, f.file(a, "logs/"));

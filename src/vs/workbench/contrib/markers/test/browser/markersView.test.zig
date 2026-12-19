@@ -839,6 +839,7 @@ pub fn Tests(comptime Host: type, comptime createView: anytype, comptime native:
             const wb = window.workbench;
             const keys = wb.context_keys.interface();
             try wb.setUserSettingsPaths(&.{settings_path});
+            wb.theme_controller.applyThemeSettings();
             try std.testing.expectEqualStrings("tree", keys.getContextKeyValue("problemsViewMode").string);
 
             try wb.setUserConfigurationValue(markers_common.MARKERS_VIEW_MODE_SETTING, .{ .string = "table" });
