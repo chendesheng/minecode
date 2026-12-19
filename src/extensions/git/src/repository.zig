@@ -1471,12 +1471,12 @@ pub const Repository = struct {
         self.base.detail = self.branch;
         self.updateActionButton();
         self.base.fresh_repository = if (state.head) |head| head.ref.commit == null else true;
-        // Upstream inserts the accept-command keybinding into the template.
-        // This terminal input currently accepts Enter.
+        // Upstream leaves `{0}` for SCMInputWidget to replace with the
+        // accept-input keybinding label.
         self.base.input_box_placeholder = if (self.branch) |branch|
-            std.fmt.bufPrint(&self.input_placeholder_buffer, "Message (Enter to commit on \"{s}\")", .{branch}) catch "Message (Enter to commit)"
+            std.fmt.bufPrint(&self.input_placeholder_buffer, "Message ({{0}} to commit on \"{s}\")", .{branch}) catch "Message ({0} to commit)"
         else
-            "Message (Enter to commit)";
+            "Message ({0} to commit)";
     }
 
     /// Upstream `Repository.isBranchProtected`.

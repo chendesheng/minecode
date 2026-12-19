@@ -2715,28 +2715,33 @@ remains separate from the service's optional delegate.
   `scm.compactFolders` (tree mode) are honored. The Changes overflow and the
   `Source Control: View as List/Tree` and `Source Control: Sort Changes by ...`
   commands switch modes and sort keys. The commit message and action button
-  scroll with the file rows. The input shows the branch-aware placeholder
-  (`Message (Enter to commit on "branch")`), with the split Commit button
-  below it. Its dropdown opens Commit, Commit (Amend), Commit & Push, and
-  Commit & Sync. A clean branch can show Publish Branch or Sync Changes.
-  `Enter`, the primary button or `Ctrl-Enter` from the list commits. Staged
-  changes are committed as-is; otherwise `git.enableSmartCommit` or the
+  scroll with the file rows. The commit input is multiline and word-wrapped:
+  `Enter` inserts a newline and grows the box within `scm.inputMinLineCount`
+  and `scm.inputMaxLineCount` (1..50, defaults 1 and 10). The input shows the
+  branch-aware placeholder (`Message (Ctrl+Enter to commit on "branch")`),
+  formatting the provider's `{0}` template with the `scm.acceptInput`
+  keybinding label like upstream `SCMInputWidget`, with the split Commit
+  button below it. Its dropdown opens Commit, Commit (Amend), Commit & Push,
+  and Commit & Sync. A clean branch can show Publish Branch or Sync Changes.
+  `Ctrl-Enter` or the primary button commits. Staged changes are committed
+  as-is; otherwise `git.enableSmartCommit` or the
   `git.suggestSmartCommit` Yes/Always/Never prompt stages the
   working/untracked changes (`git.smartCommitChanges` `all`/`tracked`) and
   commits them. With nothing to commit the input offers "Create Empty Commit",
   and `git.enableCommitSigning`/`git.alwaysSignOff` are applied to the commit.
   `git.showCommitInput`, `scm.showActionButton`, and the terminal
   `scm.showInputActionButton` setting are honored.
-  `Up`/`Down`/`Home`/`End`/`PageUp`/`PageDown` move the selection,
-  `Left`/`Right`/`Space` collapse and expand groups and folders, `Enter` or a
+  `Up`/`Down`/`Home`/`End`/`PageUp`/`PageDown` move the selection; while the
+  multiline input is focused, `Up`/`Down` move between its lines and
+  `Home`/`End` move to line boundaries. `Left`/`Right`/`Space` collapse and
+  expand groups and folders, `Enter` or a
   click opens the change, `r` refreshes and `Escape` returns to the editor;
   the mouse wheel scrolls and rows paint hover/selection backgrounds. Tree
   guides follow `workbench.tree.renderIndentGuides`. File rows show inline
   Open File, Stage, Unstage and Discard actions as applicable. Discard asks
   before restoring tracked files or permanently deleting an untracked file.
-  Gaps include multi-line commit messages, input
-  validation/history, hover tooltips, multi-selection, the tree filter/find,
-  drag/drop and auto-reveal. The status bar is projected from the active
+  Gaps include input validation/history, hover tooltips, multi-selection,
+  the tree filter/find, drag/drop and auto-reveal. The status bar is projected from the active
   provider's `statusBarCommands`. Hosted commands retain the extension's
   arguments.
   A checkout entry (`⎇ branch` plus `*`/`+`/`!`

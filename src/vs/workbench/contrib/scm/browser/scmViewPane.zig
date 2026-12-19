@@ -15,14 +15,18 @@
 // collapse behavior follow the tree widget contract.
 //
 // Terminal adaptations:
-// - The commit message uses a single-line InputBox and scrolls with the Git
-//   action button and resource rows. Named branches have a split commit menu.
+// - `SCMInputWidget`'s editor is projected as a wrapped multiline InputBox:
+//   Enter inserts a newline and grows the box up to `scm.inputMaxLineCount`
+//   lines, while Ctrl+Enter accepts the input. The placeholder is formatted
+//   with the `scm.acceptInput` keybinding label like upstream's
+//   `SCMInputWidget`. The input scrolls with the Git action button and
+//   resource rows. Named branches have a split commit menu.
 // - Both compiled and extension-host providers own the input command and
 //   action button. Codicon markup becomes cells in the button label.
 // - File and folder icons use the active workbench file icon theme. Rows and the tree
 //   scrollbar are one cell tall.
-// - Multiline messages, input validation/history, multi-selection, tree
-//   filtering and automatic reveal are unported.
+// - Input validation/history, multi-selection, tree filtering and automatic
+//   reveal are unported.
 const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
 const std = @import("std");
 const support_sort = @import("../../../../../support/sort.zig");
@@ -133,8 +137,12 @@ pub const Config = struct {
     inline_open_file_action: bool = true,
     open_diff_on_click: bool = true,
     /// `scm.showInputActionButton`: hide the commit toolbar while keeping the
-    /// message box and its Enter shortcut.
+    /// message box and its accept shortcut.
     show_input_action_button: bool = true,
+    /// `scm.inputMinLineCount`/`scm.inputMaxLineCount`, clamped to 1..50 as
+    /// upstream `SCMInputWidget.getContentHeight` does.
+    input_min_line_count: usize = 1,
+    input_max_line_count: usize = 10,
 
     pub fn read(service: IConfigurationService) Config {
         var config = Config{};
@@ -150,6 +158,8 @@ pub const Config = struct {
         config.compact_folders = service.getBool("scm.compactFolders", config.compact_folders);
         config.show_input_action_button = service.getBool("scm.showInputActionButton", config.show_input_action_button);
         config.show_action_button = service.getBool("scm.showActionButton", config.show_action_button);
+        config.input_min_line_count = readLineCount(service, "scm.inputMinLineCount", config.input_min_line_count);
+        config.input_max_line_count = readLineCount(service, "scm.inputMaxLineCount", config.input_max_line_count);
         const decorations = service.getBool("git.decorations.enabled", true);
         config.decoration_colors = decorations and service.getBool("explorer.decorations.colors", config.decoration_colors);
         config.decoration_badges = decorations and service.getBool("explorer.decorations.badges", config.decoration_badges);
@@ -160,6 +170,17 @@ pub const Config = struct {
     }
 };
 
+fn readLineCount(service: IConfigurationService, key: []const u8, default: usize) usize {
+    const value = service.getValue(key) orelse return default;
+    const number: f64 = switch (value.*) {
+        .integer => |integer| @floatFromInt(integer),
+        .float => |float| float,
+        else => return default,
+    };
+    if (std.math.isNan(number)) return default;
+    return @intFromFloat(std.math.clamp(@round(number), 1, 50));
+}
+
 pub const Host = struct {
     const Menus = struct { service: *MenuService, keys: keys.IContextKeyService };
     layout: ?*const @import("../../../services/layout/browser/layoutService.zig").IWorkbenchLayoutService = null,
@@ -168,6 +189,9 @@ pub const Host = struct {
     editor_service: ?@import("../../../services/editor/common/editorService.zig").IEditorService = null,
     context_menu: ?@import("../../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService = null,
     views_service: ?@import("../../../services/views/common/viewsService.zig").IViewsService = null,
+    /// Upstream `SCMInputWidget` looks up `scm.acceptInput` through the
+    /// keybinding service to format `{0}` in the placeholder.
+    command_labels: ?@import("../../../../platform/keybinding/common/keybinding.zig").CommandKeybindingLabels = null,
 };
 
 const RowKind = enum { repository, group, folder, resource, welcome };
@@ -270,6 +294,7 @@ pub const SCMViewPane = struct {
     arena: std.heap.ArenaAllocator,
     /// The terminal projection of `SCMInputWidget` for the active repository.
     input_box: ui.InputBox,
+    input_box_width: usize = 0,
     formatted_placeholder: ?[]u8 = null,
     input_area: ?*ui.Node = null,
     input_editor: ?*ui.Node = null,
@@ -612,8 +637,8 @@ pub const SCMViewPane = struct {
     }
 
     pub fn activeChanged(self: *SCMViewPane) void {
-        self.input_rows = self.inputRowCount();
         self.syncInput();
+        self.input_rows = self.inputRowCount();
     }
 
     fn refreshChildren(self: *SCMViewPane, target: ?*ISCMRepository) void {
@@ -648,9 +673,12 @@ pub const SCMViewPane = struct {
         if (self.input_box.callback_context == context) return;
         self.input_box.callback_context = self;
         self.input_box.on_change = onInputChange;
-        self.input_box.on_enter = onInputEnter;
         self.input_box.on_escape = onInputEscape;
         self.input_box.placeholder_when_focused = true;
+        // Upstream `SCMInputWidget` uses a wrapped CodeEditorWidget: Enter
+        // inserts a newline and Ctrl+Enter reaches `scm.acceptInput`.
+        self.input_box.multiline = true;
+        self.input_box.word_wrap = true;
     }
 
     fn activeRepository(self: *const SCMViewPane) ?*const ISCMRepository {
@@ -674,9 +702,26 @@ pub const SCMViewPane = struct {
         return input.visible();
     }
 
+    fn inputDocument(self: *const SCMViewPane) ?*ui.Document {
+        const area = self.input_area orelse return null;
+        return area.ownerDocument();
+    }
+
+    fn inputLineCount(self: *const SCMViewPane) usize {
+        if (!self.inputVisible()) return 0;
+        return @max(self.input_box.visibleLineCount(self.inputDocument(), self.input_box_width), 1);
+    }
+
+    /// The editor rows plus the one-row gap before the action button. Upstream
+    /// `InputRenderer.getHeight` adds 10px below the editor content.
+    fn inputAreaHeight(self: *const SCMViewPane) usize {
+        if (!self.inputVisible()) return 0;
+        return self.inputLineCount() + 1;
+    }
+
     fn inputRowCount(self: *const SCMViewPane) usize {
         if (self.showActionButton()) return self.actionButtonRow() + 1;
-        return if (self.inputVisible()) 2 else 0;
+        return self.inputAreaHeight();
     }
 
     fn providerButton(self: *const SCMViewPane) ?*const scm.ActionButton {
@@ -719,17 +764,39 @@ pub const SCMViewPane = struct {
         const repository = self.activeRepository() orelse {
             self.input_box.placeholder = "";
             self.setInputFocused(false);
+            self.input_rows = self.inputRowCount();
             return;
         };
         const input = repository.input;
         self.input_box.setEnabled(input.enabled());
+        self.input_box.multiline = true;
+        self.input_box.word_wrap = true;
+        self.input_box.min_lines = self.config.input_min_line_count;
+        self.input_box.max_lines = self.config.input_max_line_count;
         // scmInput.ts formats the provider template with the accept-input
-        // binding. The single-line terminal input accepts Enter.
-        if (self.formatted_placeholder) |text| self.allocator.free(text);
-        self.formatted_placeholder = std.mem.replaceOwned(u8, self.allocator, input.placeholder(), "{0}", "Enter") catch null;
-        self.input_box.placeholder = self.formatted_placeholder orelse "";
+        // binding label (`Ctrl+Enter` in the terminal keybinding layer).
+        self.setInputPlaceholder(input.placeholder());
         self.input_box.setValue(input.value()) catch {};
         if (!input.visible() or !input.enabled()) self.setInputFocused(false);
+        self.input_rows = self.inputRowCount();
+    }
+
+    fn acceptInputLabel(self: *const SCMViewPane) []const u8 {
+        if (self.host.command_labels) |labels| {
+            if (labels.lookup(labels.context, "scm.acceptInput")) |label| return label;
+        }
+        // Upstream falls back to `Cmd+Enter` on macOS, but the terminal
+        // keybinding layer resolves `CtrlCmd` to Ctrl on every platform
+        // because terminals do not deliver Cmd.
+        return "Ctrl+Enter";
+    }
+
+    fn setInputPlaceholder(self: *SCMViewPane, template: []const u8) void {
+        const label = self.acceptInputLabel();
+        const formatted = std.mem.replaceOwned(u8, self.allocator, template, "{0}", label) catch null;
+        if (self.formatted_placeholder) |text| self.allocator.free(text);
+        self.formatted_placeholder = formatted;
+        self.input_box.placeholder = formatted orelse "";
     }
 
     /// Accept the active provider's input. The provider reads and clears its
@@ -788,11 +855,7 @@ pub const SCMViewPane = struct {
         const self: *SCMViewPane = @ptrCast(@alignCast(context orelse return));
         const input = self.activeInput() orelse return;
         input.setValue(value, true);
-    }
-
-    fn onInputEnter(context: ?*anyopaque) void {
-        const self: *SCMViewPane = @ptrCast(@alignCast(context orelse return));
-        _ = self.commitInput();
+        self.input_rows = self.inputRowCount();
     }
 
     fn onInputEscape(context: ?*anyopaque) void {
@@ -1367,11 +1430,15 @@ pub const SCMViewPane = struct {
 
         // Ctrl-Enter is the upstream `scm.acceptInput` shortcut and commits
         // from the list as well as from the message box.
-        if (event.mods.ctrl and event.key == .enter) return self.commitInput();
+        if (event.mods.ctrl and !event.mods.alt and event.key == .enter) return self.commitInput();
 
         if (self.input_focused and self.inputVisible()) {
             self.input_box.focused = true;
-            if (self.input_box.handleKey(event)) return true;
+            if (self.input_box.handleKey(event)) {
+                self.input_rows = self.inputRowCount();
+                self.clampScroll();
+                return true;
+            }
             switch (event.key) {
                 .up => {
                     self.setInputFocused(false);
@@ -1707,7 +1774,7 @@ pub const SCMViewPane = struct {
         const row = self.scroll + event.y - top;
         if (row < self.input_rows) {
             if (self.actionAt(col, row, list_width) != null) return .pointer;
-            return if (row == 0 and self.inputVisible()) .text else .default;
+            return if (self.scroll == 0 and row < self.inputLineCount() and self.inputVisible()) .text else .default;
         }
         if (self.hovered_row) |index| {
             if (index < self.rows.items.len) {
@@ -1729,7 +1796,7 @@ pub const SCMViewPane = struct {
     }
 
     fn actionButtonRow(self: *const SCMViewPane) usize {
-        return if (self.inputVisible()) css.action_button_row else 0;
+        return self.inputAreaHeight();
     }
 
     fn handleInputMouse(
@@ -1739,7 +1806,8 @@ pub const SCMViewPane = struct {
         event: *const ui.MouseEvent,
     ) !bool {
         const action = self.actionAt(local.x, local.y, width);
-        const over_input = self.inputVisible() and local.y == 0 and
+        const input_lines = self.inputLineCount();
+        const over_input = self.scroll == 0 and self.inputVisible() and local.y < input_lines and
             local.x >= css.gutter and local.x < width -| css.right_inset;
 
         var mouse = event.*;
@@ -1932,6 +2000,7 @@ pub const SCMViewPane = struct {
         if (width == 0 or height == 0) return;
 
         self.ensureInputConfigured();
+        self.input_box_width = width -| (css.gutter + css.right_inset) -| 2;
         self.syncInput();
         const palette = self.colors();
 
@@ -1945,8 +2014,15 @@ pub const SCMViewPane = struct {
         self.input_rows = self.inputRowCount();
         const list_top = y + self.header_rows;
         const list_height = height -| self.header_rows;
-        const total_rows = self.contentRowCount();
-        const list_width = ui.ScrollView.contentWidth(width, list_height, total_rows);
+        var total_rows = self.contentRowCount();
+        var list_width = ui.ScrollView.contentWidth(width, list_height, total_rows);
+        const list_box_width = list_width -| (css.gutter + css.right_inset) -| 2;
+        if (list_box_width != self.input_box_width) {
+            self.input_box_width = list_box_width;
+            self.input_rows = self.inputRowCount();
+            total_rows = self.contentRowCount();
+            list_width = ui.ScrollView.contentWidth(width, list_height, total_rows);
+        }
         const resized = self.visible_rows != list_height;
         self.visible_rows = list_height;
         self.list_focused = focused and !self.input_focused;
@@ -2099,6 +2175,7 @@ pub const SCMViewPane = struct {
     ) !void {
         const control_width = width -| (css.gutter + css.right_inset);
         if (control_width == 0) return;
+        self.input_box_width = control_width -| 2;
         const root = self.input_area orelse return;
         const doc = root.ownerDocument();
         const window = doc.defaultView();
@@ -2116,12 +2193,15 @@ pub const SCMViewPane = struct {
         const cell_borders = if (window) |value| value.cellBorders() else false;
 
         if (first_row == 0 and self.inputVisible()) {
+            const input_lines = @max(self.inputLineCount(), 1);
             const editor = self.input_editor.?;
             try editor.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = css.gutter },
                 .top = .{ .cells = 0 },
                 .width = .{ .cells = @floatFromInt(control_width) },
+                .height = .{ .cells = @floatFromInt(input_lines) },
+                .overflow = .hidden,
                 .background = palette.input_background,
                 .border = if (cell_borders) ui.EdgeDecl.all(1) else null,
                 .border_color = if (self.input_focused) palette.focus_border else palette.input_border,
@@ -2136,7 +2216,7 @@ pub const SCMViewPane = struct {
                 .left = .{ .cells = 1 },
                 .top = .{ .cells = 0 },
                 .width = .{ .cells = @floatFromInt(control_width -| 2) },
-                .height = .{ .cells = 1 },
+                .height = .{ .cells = @floatFromInt(input_lines) },
             });
             if (self.input_box.currentNode() == null) {
                 const node = try self.input_box.build(doc, control_width -| 2);
@@ -4011,7 +4091,7 @@ test "scmView: commit message input and commit button" {
     const repositories = fixture.service.interfaces.items;
     var input = repositories[0].input;
     input.setVisible(true);
-    input.setPlaceholder("Message (Enter to commit on \"main\")");
+    input.setPlaceholder("Message ({0} to commit on \"main\")");
     view.refresh();
 
     const rect = ui.Rect.fromFloats(0, 0, 40, 8);
@@ -4021,7 +4101,7 @@ test "scmView: commit message input and commit button" {
     // The message row shares an inset with the split action button.
     const input_row = try rowText(allocator, &fixture.window, 0);
     defer allocator.free(input_row);
-    try testing.expect(std.mem.indexOf(u8, input_row, "Message (Enter to commit on") != null);
+    try testing.expect(std.mem.indexOf(u8, input_row, "Message (Ctrl+Enter to commit on") != null);
     const border_row = try rowText(allocator, &fixture.window, 1);
     defer allocator.free(border_row);
     try testing.expectEqualStrings("", std.mem.trim(u8, border_row, " "));
@@ -4050,12 +4130,27 @@ test "scmView: commit message input and commit button" {
     try testing.expect(try view.handleKey(&typed));
     try testing.expectEqualStrings("hello!", input.value());
 
-    // Accept dispatches the command. Only the provider can confirm success.
+    // Enter inserts a newline and grows the input instead of committing.
     var enter = ui.KeyEvent{ .key = .enter };
     try testing.expect(try view.handleKey(&enter));
+    try testing.expectEqual(@as(usize, 0), fixture.host.committed);
+    try testing.expectEqualStrings("hello!\n", input.value());
+    try testing.expectEqual(@as(usize, 4), view.input_rows);
+    var line_two = ui.KeyEvent{ .key = .{ .char = 'x' } };
+    try testing.expect(try view.handleKey(&line_two));
+    try testing.expectEqualStrings("hello!\nx", input.value());
+    try view.render(rect, true, .{ .show_header = false });
+    try fixture.window.paintFrame();
+    const second_input_row = try rowText(allocator, &fixture.window, 1);
+    defer allocator.free(second_input_row);
+    try testing.expect(std.mem.indexOf(u8, second_input_row, "x") != null);
+
+    // Ctrl+Enter is `scm.acceptInput`; it dispatches the provider command.
+    var accept = ui.KeyEvent{ .key = .enter, .mods = .{ .ctrl = true } };
+    try testing.expect(try view.handleKey(&accept));
     try testing.expectEqual(@as(usize, 1), fixture.host.committed);
-    try testing.expectEqualStrings("hello!", fixture.host.last_commit.?);
-    try testing.expectEqualStrings("hello!", input.value());
+    try testing.expectEqualStrings("hello!\nx", fixture.host.last_commit.?);
+    try testing.expectEqualStrings("hello!\nx", input.value());
     input.setValue("", false);
     view.refresh();
     // Accept does not force an unrelated refresh before completion.
@@ -4103,6 +4198,83 @@ test "scmView: commit message input and commit button" {
     const first_row = try rowText(allocator, &fixture.window, 0);
     defer allocator.free(first_row);
     try testing.expect(std.mem.indexOf(u8, first_row, "Changes") != null);
+}
+
+test "scmView: multiline commit input honors line limits and word wrap" {
+    const allocator = testing.allocator;
+    var fixture: Fixture = undefined;
+    try fixture.init(allocator, &.{
+        .{ .id = "working", .label = "Changes", .resources = &.{
+            .{ .relative = "a.zig", .letter = 'M', .tooltip = "Modified" },
+        } },
+    }, .{ .input_min_line_count = 1, .input_max_line_count = 3 });
+    defer fixture.deinit();
+    const view = &fixture.view;
+    var input = fixture.service.interfaces.items[0].input;
+    input.setVisible(true);
+    input.setPlaceholder("Message ({0} to commit on \"main\")");
+    input.setValue("one\ntwo\nthree", false);
+    view.refresh();
+
+    const rect = ui.Rect.fromFloats(0, 0, 40, 8);
+    try view.render(rect, true, .{ .show_header = false });
+    try fixture.window.paintFrame();
+    try testing.expectEqual(@as(usize, 5), view.input_rows);
+    for ([_][]const u8{ "one", "two", "three" }, 0..) |expected, row| {
+        const text = try rowText(allocator, &fixture.window, row);
+        defer allocator.free(text);
+        try testing.expect(std.mem.indexOf(u8, text, expected) != null);
+    }
+    const newline_row = try rowText(allocator, &fixture.window, 3);
+    defer allocator.free(newline_row);
+    try testing.expectEqualStrings("", std.mem.trim(u8, newline_row, " "));
+
+    // Growing past scm.inputMaxLineCount keeps the height capped while the
+    // box scrolls to keep the newly inserted line visible.
+    try testing.expect(try clickAt(view, rect, 6, 0));
+    try testing.expect(view.input_focused);
+    view.input_box.select(.{ .start = input.value().len, .end = input.value().len });
+    var enter = ui.KeyEvent{ .key = .enter };
+    try testing.expect(try view.handleKey(&enter));
+    try testing.expectEqualStrings("one\ntwo\nthree\n", input.value());
+    try testing.expectEqual(@as(usize, 5), view.input_rows);
+    try view.render(rect, true, .{ .show_header = false });
+    try fixture.window.paintFrame();
+    const scrolled_first = try rowText(allocator, &fixture.window, 0);
+    defer allocator.free(scrolled_first);
+    try testing.expect(std.mem.indexOf(u8, scrolled_first, "two") != null);
+
+    var accept = ui.KeyEvent{ .key = .enter, .mods = .{ .ctrl = true } };
+    try testing.expect(try view.handleKey(&accept));
+    try testing.expectEqualStrings("one\ntwo\nthree\n", fixture.host.last_commit.?);
+
+    // A wrapped message grows the input without explicit newlines.
+    var wrapped_fixture: Fixture = undefined;
+    try wrapped_fixture.init(allocator, &.{
+        .{ .id = "working", .label = "Changes", .resources = &.{
+            .{ .relative = "a.zig", .letter = 'M', .tooltip = "Modified" },
+        } },
+    }, .{ .input_min_line_count = 1, .input_max_line_count = 4 });
+    defer wrapped_fixture.deinit();
+    var wrapped_input = wrapped_fixture.service.interfaces.items[0].input;
+    wrapped_input.setVisible(true);
+    wrapped_input.setValue("alpha beta gamma delta", false);
+    wrapped_fixture.view.refresh();
+    const narrow = ui.Rect.fromFloats(0, 0, 20, 8);
+    try wrapped_fixture.view.render(narrow, true, .{ .show_header = false });
+    try wrapped_fixture.window.paintFrame();
+    // Two wrapped content rows, the row gap, and the commit button.
+    try testing.expectEqual(@as(usize, 4), wrapped_fixture.view.input_rows);
+    const wrapped_second = try rowText(allocator, &wrapped_fixture.window, 1);
+    defer allocator.free(wrapped_second);
+    try testing.expect(std.mem.indexOf(u8, wrapped_second, "gamma") != null);
+
+    // `scm.inputMinLineCount` keeps empty inputs at the configured minimum.
+    wrapped_fixture.view.setConfig(.{ .input_min_line_count = 3, .input_max_line_count = 4 });
+    wrapped_input.setValue("", false);
+    wrapped_fixture.view.refresh();
+    try wrapped_fixture.view.render(narrow, true, .{ .show_header = false });
+    try testing.expectEqual(@as(usize, 5), wrapped_fixture.view.input_rows);
 }
 
 test "scmView: nonzero-origin input keeps its mounted surface and caret" {

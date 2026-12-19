@@ -238,6 +238,8 @@ pub const SCMContribution = struct {
         changes_host.editor_service = (try accessor.get(@import("../../../services/editor/common/editorService.zig").editor_service_id)).*;
         changes_host.views_service = (try accessor.get(@import("../../../services/views/common/viewsService.zig").views_service_id)).*;
         changes_host.context_menu = (try accessor.get(@import("../../../../platform/contextview/browser/contextMenuService.zig").context_menu_service_id)).*;
+        const command_labels = accessor.get(@import("../../../../platform/keybinding/common/keybinding.zig").command_labels_id) catch null;
+        changes_host.command_labels = if (command_labels) |labels| labels.* else null;
         const scm_views = try accessor.get(scm.scm_view_service_id);
         const view = try allocator.create(scm_view.SCMViewPane);
         view.* = scm_view.SCMViewPane.init(allocator, api, changes_host);
@@ -636,6 +638,24 @@ pub const properties = [_]@import("../../../../platform/configuration/common/con
     },
     .{ .key = "scm.diffDecorationsGutterPattern.added", .value_type = "boolean", .description = "Show the added line decoration in the gutter.", .default = .{ .bool = false }, .scope = .RESOURCE },
     .{ .key = "scm.diffDecorationsGutterPattern.modified", .value_type = "boolean", .description = "Show the modified line decoration in the gutter.", .default = .{ .bool = true }, .scope = .RESOURCE },
+    .{
+        .key = "scm.inputMaxLineCount",
+        .value_type = "number",
+        .markdown_description = "Controls the maximum number of lines that the input will auto-grow to.",
+        .minimum = 1,
+        .maximum = 50,
+        .default = .{ .integer = 10 },
+        .scope = .WINDOW,
+    },
+    .{
+        .key = "scm.inputMinLineCount",
+        .value_type = "number",
+        .markdown_description = "Controls the minimum number of lines that the input will auto-grow from.",
+        .minimum = 1,
+        .maximum = 50,
+        .default = .{ .integer = 1 },
+        .scope = .WINDOW,
+    },
 };
 
 pub const git_properties = [_]@import("../../../../platform/configuration/common/configurationRegistry.zig").PropertySchema{

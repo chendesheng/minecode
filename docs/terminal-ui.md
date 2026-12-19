@@ -2991,14 +2991,19 @@ Terminal substitutions and their reasons:
   toggles a collapsible row and opens a change row), no multi-selection, no
   tree filter/find, no hover tooltip, no drag/drop and no auto-reveal. The
   commit-message input and Commit button scroll with the tree. The terminal
-  message input is single-line, and its placeholder substitutes Enter for the
-  `Ctrl-Enter` binding label, and Enter (or the labelled Commit button below
-  the input, or Ctrl-Enter from the list) commits. Staged changes commit
+  message input projects upstream's wrapped editor as a multiline InputBox:
+  Enter inserts a newline and grows the box between `scm.inputMinLineCount`
+  and `scm.inputMaxLineCount`, wrapping long lines at the available width;
+  its placeholder formats the provider's `{0}` with the `Ctrl-Enter` accept
+  binding label. Ctrl-Enter (or the labelled Commit button below the input)
+  commits. `scm.inputFontFamily`, `scm.inputFontSize` and the `scminput`
+  `editor.wordWrap` override have no cell-font equivalent; cells stay on the
+  terminal monospace grid and wrap at the panel width. Staged changes commit
   as-is; with an empty index
   the terminal replaces upstream's smart-commit prompt by staging changed
   files (`git.smartCommitChanges` all/tracked) and committing. The commit
-  dropdown (amend/signed/push), staging/discard commands, multi-line
-  messages, validation/history, the Git action button and the inline
+  dropdown (amend/signed/push), staging/discard commands, validation/history,
+  the Git action button and the inline
   staging/discard actions remain unported; the list/tree and sort-key
   commands are reachable from the pane title action and the command palette
   because the view-title dropdown menu is not ported.
@@ -3297,11 +3302,13 @@ listed in [DOM view bodies](#83-dom-view-bodies).
   listeners. Hiding or removing focusability from the focused element keeps it
   focused, matching Chrome's dynamic behavior; only removing the node clears
   focus (silently).
-- The one-line input has no system clipboard (host hooks only) and no
-  validation message/context view; history (`HistoryInputBox`) stays
-  host-owned. Its
+- InputBox has no system clipboard (host hooks only) and no validation
+  message/context view; history (`HistoryInputBox`) stays host-owned. Its
   selection and editing are codepoint based, so combining marks/graphemes are
-  not grouped. For a box built into a `Document`, focus/blur listeners keep
+  not grouped. Multiline mode preserves newlines (normalizing CRLF/CR to LF),
+  wraps at the cell width, moves Up/Down between visual lines, and clamps its
+  visible rows to `min_lines`..`max_lines`; single-line mode remains the
+  default. For a box built into a `Document`, focus/blur listeners keep
   `InputBox.focused` in sync with `document.activeElement`, and the retained
   node is validated against the document generation so `Document.clear` cannot
   leave a dangling node behind. `deinit` does not touch the document; a host
@@ -3510,12 +3517,15 @@ rich diff/Markdown and stack-frame navigation remain unported.
 
 ## Input box submission
 
-An InputBox can accept Enter according to the event modifiers. By default
-all Enter combinations submit. A declined Enter leaves the edit group
-intact and the event available to ancestor listeners. Search uses this for
-Alt+Enter and Ctrl+Alt+Enter. The UI package has no command or context
-registry. The browser adapter maps element identity to a context scope
-and follows the target's parent chain during keybinding resolution.
+In single-line mode an InputBox can accept Enter according to the event
+modifiers. By default all Enter combinations submit. Multiline inputs insert
+a newline for unmodified Enter and leave modified Enter available to ancestor
+listeners (the SCM input resolves Ctrl+Enter as `scm.acceptInput`). A declined
+Enter leaves the edit group intact and the event available to ancestor
+listeners. Search uses this for Alt+Enter and Ctrl+Alt+Enter. The UI package
+has no command or context registry. The browser adapter maps element identity
+to a context scope and follows the target's parent chain during keybinding
+resolution.
 
 ## Paste and drop options
 

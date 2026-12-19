@@ -1551,10 +1551,10 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             try std.testing.expect(std.mem.indexOf(u8, scm_frame.written(), "staged.txt") != null);
             try std.testing.expect(std.mem.indexOf(u8, scm_frame.written(), "untracked.txt") != null);
             // The Changes tree starts with the branch-aware message input and Commit button.
-            try std.testing.expect(std.mem.indexOf(u8, scm_frame.written(), "Message (Enter to") != null);
+            try std.testing.expect(std.mem.indexOf(u8, scm_frame.written(), "Message (Ctrl+Enter to") != null);
             try std.testing.expect(std.mem.indexOf(u8, scm_frame.written(), "\u{2713} Commit") != null);
             try std.testing.expectEqualStrings(
-                "Message (Enter to commit on \"main\")",
+                "Message ({0} to commit on \"main\")",
                 workbench.scm.service_api.?.repositories()[0].input.placeholder(),
             );
             workbench.scm.view_model.?.setCollapsed("graph", false);

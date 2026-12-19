@@ -1386,3 +1386,115 @@ test "InputBox: double click selects a word and triple click the paragraph" {
     try std.testing.expectEqual(@as(usize, 0), all.start);
     try std.testing.expectEqual(@as(usize, 12), all.end);
 }
+
+test "InputBox: multiline Enter inserts newlines and clamps visible height" {
+    const allocator = std.testing.allocator;
+    var surface = try Surface.init(allocator, .{ .cols = 20, .rows = 6 });
+    defer surface.deinit();
+
+    var input = InputBox.init(allocator);
+    defer input.deinit();
+    input.focused = true;
+    input.multiline = true;
+    input.max_lines = 3;
+    try input.setValue("a");
+
+    const row = try renderRow(&surface, &input, allocator, 10);
+    defer allocator.free(row);
+    try std.testing.expectEqualStrings("a", std.mem.trimEnd(u8, row, " "));
+    try std.testing.expectEqual(@as(usize, 1), input.content_rows);
+    try std.testing.expectEqual(ui.screen.TextCursor{ .row = 0, .col = 1 }, surface.grid().text_cursor.?);
+
+    var enter = KeyEvent{ .key = .enter };
+    try std.testing.expect(input.handleKey(&enter));
+    try std.testing.expectEqualStrings("a\n", input.getValue());
+    try std.testing.expectEqual(@as(usize, 2), input.content_rows);
+    try surface.paintFrame();
+    try std.testing.expectEqual(ui.screen.TextCursor{ .row = 1, .col = 0 }, surface.grid().text_cursor.?);
+
+    var b = KeyEvent{ .key = .{ .char = 'b' } };
+    try std.testing.expect(input.handleKey(&b));
+    try std.testing.expectEqualStrings("a\nb", input.getValue());
+    try std.testing.expectEqual(@as(usize, 2), input.content_rows);
+    try surface.paintFrame();
+    try std.testing.expectEqual(ui.screen.TextCursor{ .row = 1, .col = 1 }, surface.grid().text_cursor.?);
+    const second = try surface.grid().rowText(allocator, 1);
+    defer allocator.free(second);
+    try std.testing.expect(std.mem.startsWith(u8, second, "b"));
+
+    // Two more newlines exceed max_lines=3; the input stops growing and
+    // scrolls so the caret remains visible.
+    try std.testing.expect(input.handleKey(&enter));
+    try std.testing.expect(input.handleKey(&enter));
+    try std.testing.expectEqualStrings("a\nb\n\n", input.getValue());
+    try std.testing.expectEqual(@as(usize, 3), input.content_rows);
+    try std.testing.expectEqual(@as(usize, 1), input.scroll_y);
+    try surface.paintFrame();
+    try std.testing.expectEqual(ui.screen.TextCursor{ .row = 2, .col = 0 }, surface.grid().text_cursor.?);
+    try std.testing.expectEqual(@as(usize, 3), input.visibleLineCount(surface.document(), 10));
+    input.max_lines = 2;
+    try input.render(10);
+    try std.testing.expectEqual(@as(usize, 2), input.content_rows);
+
+    // Setting a minimum height keeps empty multiline inputs open.
+    try input.setValue("");
+    input.min_lines = 3;
+    try input.render(10);
+    try std.testing.expectEqual(@as(usize, 3), input.content_rows);
+}
+
+test "InputBox: multiline word wrap shares the height clamp" {
+    const allocator = std.testing.allocator;
+    var surface = try Surface.init(allocator, .{ .cols = 20, .rows = 4 });
+    defer surface.deinit();
+
+    var input = InputBox.init(allocator);
+    defer input.deinit();
+    input.focused = true;
+    input.multiline = true;
+    input.max_lines = 4;
+    try input.setValue("alpha beta gamma");
+
+    try std.testing.expectEqual(@as(usize, 2), input.visibleLineCount(surface.document(), 10));
+    const first = try renderRow(&surface, &input, allocator, 10);
+    defer allocator.free(first);
+    try std.testing.expectEqual(@as(usize, 2), input.content_rows);
+    try std.testing.expectEqualStrings("alpha", std.mem.trimEnd(u8, first, " "));
+    const second = try surface.grid().rowText(allocator, 1);
+    defer allocator.free(second);
+    try std.testing.expect(std.mem.startsWith(u8, second, "beta"));
+}
+
+test "InputBox: multiline navigation and mouse hit testing follow visual rows" {
+    const allocator = std.testing.allocator;
+    var surface = try Surface.init(allocator, .{ .cols = 20, .rows = 4 });
+    defer surface.deinit();
+
+    var input = InputBox.init(allocator);
+    defer input.deinit();
+    input.focused = true;
+    input.multiline = true;
+    try input.setValue("one\ntwo");
+    try expectRow(&surface, &input, allocator, 10, "one");
+
+    var up = KeyEvent{ .key = .up };
+    try std.testing.expect(input.handleKey(&up));
+    try std.testing.expectEqual(@as(usize, 3), input.cursor);
+    try std.testing.expectEqual(@as(usize, 3), input.anchor);
+    var down = KeyEvent{ .key = .down };
+    try std.testing.expect(input.handleKey(&down));
+    try std.testing.expectEqual(@as(usize, 7), input.cursor);
+    var home = KeyEvent{ .key = .home };
+    try std.testing.expect(input.handleKey(&home));
+    try std.testing.expectEqual(@as(usize, 4), input.cursor);
+    var end = KeyEvent{ .key = .end };
+    try std.testing.expect(input.handleKey(&end));
+    try std.testing.expectEqual(@as(usize, 7), input.cursor);
+
+    try expectRow(&surface, &input, allocator, 10, "one");
+    var click = MouseEvent{ .kind = .down, .x = 1, .y = 1, .button = .left };
+    try std.testing.expect(input.handleMouse(&click));
+    try std.testing.expectEqual(@as(usize, 5), input.cursor);
+    try surface.paintFrame();
+    try std.testing.expectEqual(ui.screen.TextCursor{ .row = 1, .col = 1 }, surface.grid().text_cursor.?);
+}

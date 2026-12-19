@@ -1,4 +1,5 @@
-//! A single-line terminal input box.
+//! A terminal input box, single-line by default and multiline when a view
+//! (the SCM commit message) opts into the editor-like mode.
 //!
 //! Terminal adaptation of `src/vs/base/browser/ui/inputbox/inputBox.ts`: the
 //! browser input owns an `<input>` element, so the browser supplies selection,
@@ -17,9 +18,11 @@
 //!
 //! Terminal constraints: no system clipboard (the host wires `on_copy` /
 //! `on_paste`, e.g. OSC 52), no grapheme segmentation (editing and selection
-//! are codepoint based), and Up/Down stay host-owned for list/history
-//! navigation. A double-click selects a word and a triple-click selects the
-//! single-line paragraph (the whole value); the same word/paragraph
+//! are codepoint based), and Up/Down stay host-owned for single-line inputs.
+//! Multiline inputs accept newlines, wrap at the available cell width,
+//! auto-grow within `min_lines`..`max_lines`, and use Up/Down to move between
+//! visual lines while a line exists in that direction. A double-click selects
+//! a word and a triple-click selects the paragraph; the same word/paragraph
 //! granularity extends a held-button drag. Validation messages, action bars,
 //! tooltips and browser form types belong to the host or the browser layer.
 
@@ -49,6 +52,7 @@ pub const InputBox = struct {
 
     const EditGroup = enum { none, insert, delete };
     const Snapshot = struct { value: []u8, cursor: usize, anchor: usize };
+    const VisualLine = struct { start: usize, end: usize };
     const max_undo = 100;
 
     allocator: Allocator,
@@ -101,6 +105,21 @@ pub const InputBox = struct {
     /// The last built input, used for focus and pointer hit testing.
     node: ?*Node = null,
     document_generation: Document.Generation = .{},
+
+    // Multiline mode. Upstream `SCMInputWidget` uses a wrapped
+    // `CodeEditorWidget` whose height is clamped by
+    // `scm.inputMinLineCount`/`scm.inputMaxLineCount`; the terminal projects
+    // that editor as wrapped rows of this InputBox.
+    multiline: bool = false,
+    word_wrap: bool = true,
+    min_lines: usize = 1,
+    max_lines: usize = 10,
+    /// Number of visible content rows after min/max clamping.
+    content_rows: usize = 1,
+    /// First visible visual row when wrapped content exceeds the height.
+    scroll_y: usize = 0,
+    caret_visual_row: usize = 0,
+    caret_visual_col: usize = 0,
 
     /// Whether layout should keep the caret inside the visible window. Manual
     /// scrolling clears it; edits, caret moves and resizes re-arm it.
@@ -169,11 +188,27 @@ pub const InputBox = struct {
     }
 
     /// Replaces the whole value. Control characters are stripped so the value
-    /// always stays on one line. The caret moves to the end, the selection
-    /// collapses and the edit history is reset. Setting the same value is a
-    /// no-op: the caret, selection and history are left untouched.
+    /// always stays on one line in single-line mode; multiline inputs keep
+    /// newlines (normalizing CRLF/CR to LF). The caret moves to the end, the
+    /// selection collapses and the edit history is reset. Setting the same
+    /// value is a no-op: the caret, selection and history are left untouched.
     pub fn setValue(self: *InputBox, value: []const u8) !void {
-        if (isCleanUtf8(value)) {
+        if (self.multiline and isCleanMultiline(value)) {
+            if (std.mem.eql(u8, self.value.items, value)) return;
+            self.clearHistory();
+            try self.value.ensureTotalCapacity(self.allocator, value.len);
+            self.value.clearRetainingCapacity();
+            self.value.appendSliceAssumeCapacity(value);
+        } else if (self.multiline) {
+            var sanitized = try self.sanitizeMultiline(value);
+            defer sanitized.deinit(self.allocator);
+            if (std.mem.eql(u8, self.value.items, sanitized.items)) return;
+
+            self.clearHistory();
+            self.value.deinit(self.allocator);
+            self.value = sanitized;
+            sanitized = .empty;
+        } else if (isCleanUtf8(value)) {
             if (std.mem.eql(u8, self.value.items, value)) return;
             self.clearHistory();
             try self.value.ensureTotalCapacity(self.allocator, value.len);
@@ -194,6 +229,9 @@ pub const InputBox = struct {
         self.anchor = self.cursor;
         self.view_start = 0;
         self.scroll_x.offset = 0;
+        self.scroll_y = 0;
+        self.caret_visual_row = 0;
+        self.caret_visual_col = 0;
         self.follow_caret = true;
         self.last_edit_group = .none;
         self.mouse_unit = null;
@@ -310,12 +348,28 @@ pub const InputBox = struct {
             },
             .left => self.moveHorizontal(false, event.mods.shift, event.mods.ctrl or event.mods.alt),
             .right => self.moveHorizontal(true, event.mods.shift, event.mods.ctrl or event.mods.alt),
-            .home => self.moveTo(0, event.mods.shift),
-            .end => self.moveTo(self.value.items.len, event.mods.shift),
+            .up => {
+                handled = if (self.multiline) self.moveVertical(false, event.mods.shift) else false;
+            },
+            .down => {
+                handled = if (self.multiline) self.moveVertical(true, event.mods.shift) else false;
+            },
+            .home => self.moveTo(if (self.multiline) self.lineStartAt(self.cursor) else 0, event.mods.shift),
+            .end => self.moveTo(if (self.multiline) self.lineEndAt(self.cursor) else self.value.items.len, event.mods.shift),
             .enter => {
-                if (self.accepts_enter) |accepts| if (!accepts(event.mods)) return false;
-                self.last_edit_group = .none;
-                if (self.on_enter) |callback| callback(self.callback_context);
+                if (self.multiline and !(event.mods.ctrl or event.mods.alt)) {
+                    self.last_edit_group = .none;
+                    self.insertText("\n") catch {};
+                    self.last_edit_group = .none;
+                } else {
+                    if (self.accepts_enter) |accepts| if (!accepts(event.mods)) return false;
+                    self.last_edit_group = .none;
+                    if (self.on_enter) |callback| {
+                        callback(self.callback_context);
+                    } else if (self.multiline) {
+                        handled = false;
+                    }
+                }
             },
             .escape => {
                 self.last_edit_group = .none;
@@ -341,6 +395,7 @@ pub const InputBox = struct {
     pub fn build(self: *InputBox, doc: *Document, width: usize) !*Node {
         self.render_width = width;
         const text_width = self.textWidth(width);
+        if (self.multiline) self.updateMultilineMetrics(doc, text_width);
         const root = try doc.createElement(.input);
         root.setFocusable(self.enabled);
         self.releaseNode();
@@ -369,10 +424,21 @@ pub const InputBox = struct {
         self.render_width = width;
         const root = self.currentNode() orelse return;
         const text_width = self.textWidth(width);
+        if (self.multiline) self.updateMultilineMetrics(root.ownerDocument(), text_width);
         root.setFocusable(self.enabled);
         try root.setStyle(self.rootStyle(text_width));
         root.clearChildren();
         try self.renderContents(root, text_width);
+    }
+
+    /// Visible row count for `value` laid out at `width` text cells. SCM's
+    /// view uses this to size the editor row before building its layout;
+    /// `doc` may be null before the box is mounted.
+    pub fn visibleLineCount(self: *const InputBox, doc: ?*Document, width: usize) usize {
+        if (!self.multiline) return 1;
+        var lines = self.layoutVisualLines(self.allocator, doc, width) catch return @max(self.min_lines, 1);
+        defer lines.deinit(self.allocator);
+        return self.clampContentRows(lines.items.len);
     }
 
     /// State changed outside the host's next render call (keys, pointer
@@ -394,6 +460,11 @@ pub const InputBox = struct {
             self.follow_caret = true;
             self.last_edit_group = .none;
             self.last_focused = self.focused;
+        }
+
+        if (self.multiline) {
+            try self.renderContentsMultiline(root, doc, text_width);
+            return;
         }
 
         if (self.value.items.len == 0 and
@@ -458,6 +529,22 @@ pub const InputBox = struct {
     fn updateTextCursor(self: *const InputBox, node: *Node) void {
         const doc = node.ownerDocument();
         const active = doc.focusedElement();
+        if (self.multiline) {
+            if (active == node and self.focused and self.enabled and !self.hasSelection() and
+                self.caret_visual_row >= self.scroll_y and
+                self.caret_visual_row < self.scroll_y + self.content_rows and
+                self.caret_visual_col < self.last_width)
+            {
+                doc.text_cursor = .{
+                    .owner = node,
+                    .row = self.caret_visual_row - self.scroll_y,
+                    .column = self.caret_visual_col,
+                };
+                return;
+            }
+            doc.clearTextCursor(node);
+            return;
+        }
         if (active == node and self.focused and self.enabled and !self.hasSelection() and self.cursor >= self.view_start) {
             const column = self.measureValue(doc, self.value.items[self.view_start..self.cursor]);
             if (column < self.last_width) {
@@ -475,6 +562,7 @@ pub const InputBox = struct {
         if (!self.enabled) return false;
         const root = self.currentNode() orelse return false;
         const doc = root.ownerDocument();
+        if (self.multiline) return self.handleMultilineMouse(root, doc, event);
 
         switch (event.kind) {
             .wheel => {
@@ -556,6 +644,297 @@ pub const InputBox = struct {
         }
     }
 
+    fn handleMultilineMouse(self: *InputBox, root: *Node, doc: *Document, event: *MouseEvent) bool {
+        switch (event.kind) {
+            .wheel => return false,
+            .down, .move => {
+                if (event.button != .left) return false;
+                const rect = root.boundingRect();
+                const left = rect.x.snap();
+                const top = rect.y.snap();
+                const local_x = event.x -| (left + self.textInset());
+                const local_y = event.y -| top;
+                var lines = self.layoutVisualLines(self.allocator, doc, self.last_width) catch return false;
+                defer lines.deinit(self.allocator);
+                if (lines.items.len == 0) return false;
+                const visual_index = @min(self.scroll_y + local_y, lines.items.len - 1);
+                const line = lines.items[visual_index];
+                const position = self.cellOffsetInLine(doc, line, local_x);
+
+                if (event.kind == .down) {
+                    self.mouse_selecting = true;
+                    self.mouse_unit = null;
+                    if (event.mods.shift) {
+                        self.cursor = position;
+                    } else {
+                        const granularity: ?selection.Granularity = if (event.detail >= 3)
+                            .paragraph
+                        else if (event.detail == 2)
+                            .word
+                        else
+                            null;
+                        if (granularity) |unit| {
+                            const range = self.unitRangeAt(position, unit);
+                            if (range.end > range.start) {
+                                self.anchor = range.start;
+                                self.cursor = range.end;
+                                self.mouse_unit = .{ .granularity = unit, .press = position, .range = range };
+                            } else {
+                                self.anchor = position;
+                                self.cursor = position;
+                            }
+                        } else {
+                            self.anchor = position;
+                            self.cursor = position;
+                        }
+                    }
+                } else if (self.mouse_selecting) {
+                    self.applyMousePosition(position);
+                } else {
+                    self.anchor = position;
+                    self.cursor = position;
+                }
+                self.follow_caret = true;
+                self.last_edit_group = .none;
+                self.refreshNode();
+                return true;
+            },
+            else => return false,
+        }
+    }
+
+    fn renderContentsMultiline(self: *InputBox, root: *Node, doc: *Document, text_width: usize) !void {
+        self.last_width = text_width;
+        self.last_cursor = self.cursor;
+        if (self.value.items.len == 0 and
+            (!self.focused or !self.enabled or self.placeholder_when_focused))
+        {
+            self.content_rows = self.clampContentRows(1);
+            self.scroll_y = 0;
+            self.caret_visual_row = 0;
+            self.caret_visual_col = 0;
+            try appendText(doc, root, self.placeholder, .{ .color = self.placeholder_color, .dim = true });
+            return;
+        }
+
+        self.clampState();
+        var lines = try self.layoutVisualLines(self.allocator, doc, text_width);
+        defer lines.deinit(self.allocator);
+        self.content_rows = self.clampContentRows(lines.items.len);
+        self.updateCaretVisual(doc, lines.items);
+
+        if (self.focused and self.enabled) {
+            if (self.caret_visual_row < self.scroll_y) {
+                self.scroll_y = self.caret_visual_row;
+            } else if (self.caret_visual_row >= self.scroll_y + self.content_rows) {
+                self.scroll_y = self.caret_visual_row -| (self.content_rows - 1);
+            }
+        } else {
+            self.scroll_y = 0;
+        }
+        const max_scroll = lines.items.len -| self.content_rows;
+        if (self.scroll_y > max_scroll) self.scroll_y = max_scroll;
+
+        const base = self.baseStyle();
+        const selected = self.focused and self.enabled and self.hasSelection();
+        const selection_start = self.selectionStart();
+        const selection_end = self.selectionEnd();
+        var row_index: usize = 0;
+        while (row_index < self.content_rows) : (row_index += 1) {
+            const visual_index = self.scroll_y + row_index;
+            if (visual_index >= lines.items.len) break;
+            const line = lines.items[visual_index];
+            const row = try doc.createElement(.div);
+            try row.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = @floatFromInt(row_index) },
+                .width = .{ .cells = @floatFromInt(text_width) },
+                .height = .{ .cells = 1 },
+                .white_space = .pre,
+                .overflow = .hidden,
+                .color = self.color,
+            });
+            const value = self.value.items;
+            if (!selected) {
+                try appendText(doc, row, value[line.start..line.end], base);
+            } else {
+                const start = @max(line.start, selection_start);
+                const end = @min(line.end, selection_end);
+                if (end <= start) {
+                    try appendText(doc, row, value[line.start..line.end], base);
+                } else {
+                    if (start > line.start) try appendText(doc, row, value[line.start..start], base);
+                    try appendText(doc, row, value[start..end], self.selectionStyle());
+                    if (end < line.end) try appendText(doc, row, value[end..line.end], base);
+                }
+            }
+            _ = try root.appendChild(row);
+        }
+    }
+
+    fn updateMultilineMetrics(self: *InputBox, doc: *Document, text_width: usize) void {
+        var lines = self.layoutVisualLines(self.allocator, doc, text_width) catch return;
+        defer lines.deinit(self.allocator);
+        self.content_rows = self.clampContentRows(lines.items.len);
+    }
+
+    fn clampContentRows(self: *const InputBox, line_count: usize) usize {
+        const min = std.math.clamp(self.min_lines, 1, 50);
+        const max = std.math.clamp(@max(self.max_lines, min), 1, 50);
+        return std.math.clamp(line_count, @min(min, max), max);
+    }
+
+    fn layoutVisualLines(self: *const InputBox, allocator: Allocator, doc: ?*Document, width: usize) !std.ArrayList(VisualLine) {
+        var lines: std.ArrayList(VisualLine) = .empty;
+        errdefer lines.deinit(allocator);
+        const value = self.value.items;
+        var line_start: usize = 0;
+        while (true) {
+            const line_end = std.mem.indexOfScalarPos(u8, value, line_start, '\n') orelse value.len;
+            try self.appendVisualLine(allocator, &lines, doc, line_start, line_end, width);
+            if (line_end >= value.len) break;
+            line_start = line_end + 1;
+        }
+        return lines;
+    }
+
+    fn appendVisualLine(
+        self: *const InputBox,
+        allocator: Allocator,
+        lines: *std.ArrayList(VisualLine),
+        doc: ?*Document,
+        start: usize,
+        end: usize,
+        width: usize,
+    ) !void {
+        if (start == end or width == 0 or !self.word_wrap) {
+            try lines.append(allocator, .{ .start = start, .end = end });
+            return;
+        }
+        const value = self.value.items;
+        var pos = start;
+        while (pos < end) {
+            var fit = pos;
+            var iter = pos;
+            while (iter < end) {
+                const next = nextCodepointAt(value, iter, end);
+                if (self.measureSlice(doc, value[pos..next]) > width) break;
+                fit = next;
+                iter = next;
+            }
+            if (fit == pos) fit = nextCodepointAt(value, pos, end);
+            if (fit < end) {
+                var break_at = fit;
+                var scan = pos;
+                while (scan < fit) {
+                    if (value[scan] == ' ' or value[scan] == '\t') {
+                        const next = nextCodepointAt(value, scan, end);
+                        if (next <= fit) break_at = next;
+                    }
+                    scan = nextCodepointAt(value, scan, fit);
+                }
+                if (break_at > pos) fit = break_at;
+            }
+            try lines.append(allocator, .{ .start = pos, .end = fit });
+            pos = fit;
+        }
+    }
+
+    fn measureSlice(self: *const InputBox, doc: ?*Document, text: []const u8) usize {
+        if (text.len == 0) return 0;
+        if (self.password) {
+            var count: usize = 0;
+            for (text) |byte| if (byte & 0xc0 != 0x80) {
+                count += 1;
+            };
+            return count;
+        }
+        if (doc) |d| return d.measureText(text);
+        var count: usize = 0;
+        var offset: usize = 0;
+        while (offset < text.len) {
+            const decoded = dom.decodeAt(text, offset);
+            if (decoded.len == 0) break;
+            offset += decoded.len;
+            count += 1;
+        }
+        return count;
+    }
+
+    fn visualLineIndex(self: *const InputBox, lines: []const VisualLine, offset: usize) usize {
+        _ = self;
+        var result: usize = 0;
+        for (lines, 0..) |line, index| {
+            if (line.start <= offset) result = index else break;
+        }
+        return result;
+    }
+
+    fn updateCaretVisual(self: *InputBox, doc: ?*Document, lines: []const VisualLine) void {
+        if (lines.len == 0) {
+            self.caret_visual_row = 0;
+            self.caret_visual_col = 0;
+            return;
+        }
+        const index = self.visualLineIndex(lines, self.cursor);
+        const line = lines[index];
+        const end = @min(@max(self.cursor, line.start), line.end);
+        self.caret_visual_row = index;
+        self.caret_visual_col = self.measureSlice(doc, self.value.items[line.start..end]);
+    }
+
+    fn cellOffsetInLine(self: *const InputBox, doc: ?*Document, line: VisualLine, target_cell: usize) usize {
+        if (target_cell == 0 or line.start == line.end) return line.start;
+        const value = self.value.items;
+        var column: usize = 0;
+        var offset = line.start;
+        while (offset < line.end) {
+            const next = nextCodepointAt(value, offset, line.end);
+            const width = self.measureSlice(doc, value[offset..next]);
+            if (target_cell < column + width) {
+                return if (width > 1 and target_cell > column) next else offset;
+            }
+            column += width;
+            offset = next;
+        }
+        return line.end;
+    }
+
+    fn moveVertical(self: *InputBox, down: bool, extend: bool) bool {
+        const doc = if (self.currentNode()) |node| node.ownerDocument() else null;
+        var lines = self.layoutVisualLines(self.allocator, doc, self.last_width) catch return false;
+        defer lines.deinit(self.allocator);
+        if (lines.items.len == 0) return false;
+        const current_index = self.visualLineIndex(lines.items, self.cursor);
+        if (down) {
+            if (current_index + 1 >= lines.items.len) return false;
+        } else {
+            if (current_index == 0) return false;
+        }
+        const target_index = if (down) current_index + 1 else current_index - 1;
+        const current_line = lines.items[current_index];
+        const current_end = @min(@max(self.cursor, current_line.start), current_line.end);
+        const column = self.measureSlice(doc, self.value.items[current_line.start..current_end]);
+        const target = self.cellOffsetInLine(doc, lines.items[target_index], column);
+        self.cursor = target;
+        if (!extend) self.anchor = target;
+        self.follow_caret = true;
+        self.last_edit_group = .none;
+        return true;
+    }
+
+    fn lineStartAt(self: *const InputBox, offset: usize) usize {
+        const clamped = @min(offset, self.value.items.len);
+        if (std.mem.lastIndexOfScalar(u8, self.value.items[0..clamped], '\n')) |newline| return newline + 1;
+        return 0;
+    }
+
+    fn lineEndAt(self: *const InputBox, offset: usize) usize {
+        const clamped = @min(offset, self.value.items.len);
+        return std.mem.indexOfScalarPos(u8, self.value.items, clamped, '\n') orelse self.value.items.len;
+    }
+
     fn unitRangeAt(self: *const InputBox, position: usize, granularity: selection.Granularity) selection.TextRange {
         if (self.password) return .{ .start = 0, .end = self.value.items.len };
         return selection.textUnitBounds(self.allocator, self.value.items, position, granularity) catch .{
@@ -582,7 +961,7 @@ pub const InputBox = struct {
     /// Scrolls the visible window by roughly `delta_cells` cells. Positive
     /// values move the window right. Returns whether the window moved.
     pub fn scrollBy(self: *InputBox, doc: *Document, delta_cells: isize) bool {
-        if (delta_cells == 0 or self.value.items.len == 0) return false;
+        if (self.multiline or delta_cells == 0 or self.value.items.len == 0) return false;
         const before = self.view_start;
         self.scroll_x.setExtents(0, self.measureValue(doc, self.value.items));
         const delta: i32 = @intCast(std.math.clamp(
@@ -604,6 +983,7 @@ pub const InputBox = struct {
 
     /// Sets the horizontal window in cells, clamped to the value width.
     pub fn scrollTo(self: *InputBox, doc: *Document, cell_offset: usize) bool {
+        if (self.multiline) return false;
         const before = self.view_start;
         self.scroll_x.setExtents(0, self.measureValue(doc, self.value.items));
         _ = self.scroll_x.scrollTo(cell_offset);
@@ -643,7 +1023,7 @@ pub const InputBox = struct {
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
             .width = if (self.borderless) .{ .percent = 100 } else .{ .cells = @floatFromInt(text_width) },
-            .height = .{ .cells = 1 },
+            .height = .{ .cells = @floatFromInt(if (self.multiline) self.content_rows else 1) },
             .overflow = .hidden,
             .color = self.color,
             .background = self.backgroundFor(self.focused),
@@ -783,7 +1163,7 @@ pub const InputBox = struct {
     fn paintFlash(self: *InputBox) void {
         const node = self.currentNode() orelse return;
         const range = self.flashed_range;
-        if (!self.flash.active() or range.end <= self.view_start or range.end > self.value.items.len) {
+        if (self.multiline or !self.flash.active() or range.end <= self.view_start or range.end > self.value.items.len) {
             node.setTextFlash(null);
             return;
         }
@@ -821,7 +1201,8 @@ pub const InputBox = struct {
 
     fn insertText(self: *InputBox, text: []const u8) !void {
         if (text.len == 0) return;
-        if (isCleanUtf8(text)) {
+        const clean = if (self.multiline) isCleanMultiline(text) else isCleanUtf8(text);
+        if (clean) {
             _ = try self.applyEdit(
                 .insert,
                 self.selectionStart(),
@@ -830,7 +1211,7 @@ pub const InputBox = struct {
             );
             return;
         }
-        var filtered = try self.sanitize(text);
+        var filtered = if (self.multiline) try self.sanitizeMultiline(text) else try self.sanitize(text);
         defer filtered.deinit(self.allocator);
         if (filtered.items.len == 0) return;
         _ = try self.applyEdit(
@@ -975,6 +1356,16 @@ pub const InputBox = struct {
         return !has_non_ascii or std.unicode.utf8ValidateSlice(text);
     }
 
+    fn isCleanMultiline(text: []const u8) bool {
+        var has_non_ascii = false;
+        for (text) |byte| {
+            if (byte == '\r' or byte == 0x7f) return false;
+            if (byte < 0x20 and byte != '\n' and byte != '\t') return false;
+            if (byte >= 0x80) has_non_ascii = true;
+        }
+        return !has_non_ascii or std.unicode.utf8ValidateSlice(text);
+    }
+
     fn sanitize(self: *InputBox, text: []const u8) !std.ArrayList(u8) {
         var result: std.ArrayList(u8) = .empty;
         errdefer result.deinit(self.allocator);
@@ -984,6 +1375,28 @@ pub const InputBox = struct {
             if (decoded.len == 0) break;
             offset += decoded.len;
             if (decoded.cp < 0x20 or decoded.cp == 0x7f) continue;
+            var buffer: [4]u8 = undefined;
+            const length = std.unicode.utf8Encode(decoded.cp, &buffer) catch continue;
+            try result.appendSlice(self.allocator, buffer[0..length]);
+        }
+        return result;
+    }
+
+    fn sanitizeMultiline(self: *InputBox, text: []const u8) !std.ArrayList(u8) {
+        var result: std.ArrayList(u8) = .empty;
+        errdefer result.deinit(self.allocator);
+        var offset: usize = 0;
+        while (offset < text.len) {
+            const decoded = dom.decodeAt(text, offset);
+            if (decoded.len == 0) break;
+            offset += decoded.len;
+            if (decoded.cp == '\r') {
+                if (offset < text.len and text[offset] == '\n') offset += 1;
+                try result.append(self.allocator, '\n');
+                continue;
+            }
+            if (decoded.cp < 0x20 and decoded.cp != '\n' and decoded.cp != '\t') continue;
+            if (decoded.cp == 0x7f) continue;
             var buffer: [4]u8 = undefined;
             const length = std.unicode.utf8Encode(decoded.cp, &buffer) catch continue;
             try result.appendSlice(self.allocator, buffer[0..length]);
@@ -1138,7 +1551,13 @@ pub const InputBox = struct {
 };
 
 fn isWordSpace(cp: u21) bool {
-    return cp == ' ' or cp == '\t';
+    return cp == ' ' or cp == '\t' or cp == '\n' or cp == '\r';
+}
+
+fn nextCodepointAt(text: []const u8, index: usize, limit: usize) usize {
+    if (index >= limit) return limit;
+    const length = std.unicode.utf8ByteSequenceLength(text[index]) catch 1;
+    return @min(index + length, limit);
 }
 
 fn appendText(doc: *Document, parent: *Node, text: []const u8, style: style_mod.Style) !void {

@@ -457,6 +457,8 @@ working-tree diff and click a changed line to reveal its **Stage Block**
 (`+`) gutter button. To unstage lines, open the file under **Staged Changes**,
 select the lines on the right, then right-click and choose **Unstage Selected
 Ranges**. A right-click on a single changed line selects that line for the action.
+In the commit message box, Enter inserts a newline and the box grows up to
+`scm.inputMaxLineCount` lines; press Ctrl+Enter or click Commit to commit.
 
 In the Source Control Graph, use **Open Changes** on a commit with a
 parent to review its files in Multi Diff. Expand the commit to open an
