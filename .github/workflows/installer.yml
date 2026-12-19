@@ -6,6 +6,10 @@ on:
   pull_request:
     paths: ['scripts/install.sh', 'scripts/publish-nightly.sh', 'scripts/e2e/test_installer.py', 'scripts/e2e/test_publish_nightly.py', '.github/workflows/installer.yml']
 
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: aarch64-musl-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
