@@ -1502,6 +1502,10 @@ pub const ExtensionEditor = struct {
 
     pub fn layout(self: *ExtensionEditor, w: usize, h: usize) !void {
         if (w == 0 or h == 0) return;
+        // Layout can run again at the same size (for example when focus moves
+        // into the editor). Keep the retained DOM mounted so an in-flight
+        // pointer target stays in the tree.
+        if (self.width == w and self.height == h) return;
         const width_changed = self.width != w;
         self.width = w;
         self.height = h;
