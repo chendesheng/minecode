@@ -81,6 +81,19 @@ test "processes: Windows spawn preserves redirected standard output" {
     try std.testing.expectEqualStrings("spawn-ok", std.mem.trim(u8, result.stdout, "\r\n "));
 }
 
+test "processes: Windows command timeout cancels pending pipe reads" {
+    if (builtin.os.tag != .windows) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    const started = std.Io.Timestamp.now(io, .awake).toMilliseconds();
+    try std.testing.expectError(error.Timeout, std.process.run(a, io, .{
+        .argv = &.{ "cmd.exe", "/d", "/c", "ping.exe", "-n", "11", "127.0.0.1" },
+        .timeout = .{ .duration = .{ .raw = .fromMilliseconds(300), .clock = .awake } },
+    }));
+    const elapsed = std.Io.Timestamp.now(io, .awake).toMilliseconds() - started;
+    try std.testing.expect(elapsed < 5_000);
+}
+
 test "processes: Windows spawn preserves output redirected to a file" {
     if (builtin.os.tag != .windows) return error.SkipZigTest;
     const a = std.testing.allocator;

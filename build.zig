@@ -53,7 +53,8 @@ fn applyCompileOptions(compile: *std.Build.Step.Compile, options: CodegenOptions
     }
 }
 
-/// Use the pinned SDK's implementation with a narrow Windows spawn backport.
+/// Use the pinned SDK's implementation with narrow Windows process and I/O
+/// backports.
 /// The generated library lives in the build cache, never in the installed SDK.
 fn windowsZigLib(b: *std.Build, target: std.Build.ResolvedTarget) ?std.Build.LazyPath {
     if (target.result.os.tag != .windows) return null;

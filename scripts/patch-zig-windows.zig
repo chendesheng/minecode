@@ -1,5 +1,6 @@
-//! Build-local backport for Zig 0.17.1's Windows Threaded process launcher.
-//! Apply only to the exact matching implementation; never modify the SDK.
+//! Build-local backports for Zig 0.17.1's Windows Threaded process launcher
+//! and batch cancellation. Apply only to the exact matching implementation;
+//! never modify the SDK.
 const std = @import("std");
 
 const Edit = struct { before: []const u8, after: []const u8 };
@@ -106,6 +107,26 @@ const edits = [_]Edit{
         .before = "            .TRUE,\n            flags,\n            if (env_block) |block| block.slice.ptr else null,",
         .after = "            if (flags.extended_startupinfo_present) .TRUE else .FALSE,\n            flags,\n            if (env_block) |block| block.slice.ptr else null,",
     },
+    .{
+        .before =
+        \\fn batchCancel(userdata: ?*anyopaque, b: *Io.Batch) void {
+        \\    const t: *Threaded = @ptrCast(@alignCast(userdata));
+        \\    if (is_windows) {
+        \\        if (b.pending.head == .none) return;
+        \\        waitForApcOrAlert();
+        \\        var index = b.pending.head;
+        ,
+        .after =
+        \\fn batchCancel(userdata: ?*anyopaque, b: *Io.Batch) void {
+        \\    const t: *Threaded = @ptrCast(@alignCast(userdata));
+        \\    if (is_windows) {
+        \\        if (b.pending.head == .none) return;
+        \\        // Cancel outstanding reads before waiting for APCs. Waiting
+        \\        // first blocks forever when no I/O has completed yet, turning
+        \\        // an I/O timeout into a wait for the child to close its pipes.
+        \\        var index = b.pending.head;
+        ,
+    },
 };
 
 pub fn main(init: std.process.Init) !void {
@@ -117,7 +138,7 @@ pub fn main(init: std.process.Init) !void {
     source = try std.mem.replaceOwned(u8, arena, source, "\r\n", "\n");
     for (edits) |edit| {
         if (std.mem.count(u8, source, edit.before) != 1) {
-            std.debug.print("Zig Windows spawn patch no longer matches SDK: {s}\n", .{edit.before});
+            std.debug.print("Zig Windows backport no longer matches SDK: {s}\n", .{edit.before});
             return error.IncompatibleZigSdk;
         }
         source = try std.mem.replaceOwned(u8, arena, source, edit.before, edit.after);
