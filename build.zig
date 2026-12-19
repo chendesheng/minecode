@@ -311,7 +311,7 @@ pub fn build(b: *std.Build) void {
 
         const pool = TestPoolOptions{
             .workers = b.option(u16, "test-workers", "Shared unit and E2E worker limit (default: logical CPUs minus one)"),
-            .timeout_ms = b.option(u32, "test-case-timeout-ms", "Wall-clock timeout for each parallel test case in milliseconds"),
+            .timeout_ms = b.option(u32, "test-case-timeout-ms", "Wall-clock timeout for each parallel test case in milliseconds (E2E adds a 5s teardown grace to the worker kill)"),
         };
         if (pool.workers == 0) @panic("-Dtest-workers must be at least 1");
         const tests = setupTests(b, pool, target, optimize, codegen, onig, workspace_search, vscode_textmate, ui, ui_dep.module("ui_tests"), minimist, servers, vscode_syntax, terminal_vt, sqlite, onig_paths, onig_static, ui_bench_args);
@@ -329,6 +329,15 @@ const TestPoolOptions = struct {
     fn addArgs(self: TestPoolOptions, b: *std.Build, run: *std.Build.Step.Run) void {
         run.addArg(if (self.workers) |n| b.fmt("--minecode-test-workers={d}", .{n}) else "--minecode-test-workers=auto");
         if (self.timeout_ms) |ms| run.addArg(b.fmt("--minecode-test-timeout-ms={d}", .{ms}));
+    }
+    fn addE2eArgs(self: TestPoolOptions, b: *std.Build, run: *std.Build.Step.Run) void {
+        run.addArg(if (self.workers) |n| b.fmt("--minecode-test-workers={d}", .{n}) else "--minecode-test-workers=auto");
+        if (self.timeout_ms) |ms| {
+            const hard = @min(@as(u64, ms) + 5_000, std.math.maxInt(u32));
+            run.addArg(b.fmt("--minecode-test-timeout-ms={d}", .{hard}));
+            run.addArg("--case-timeout-ms");
+            run.addArg(b.fmt("{d}", .{ms}));
+        }
     }
 };
 
@@ -362,23 +371,38 @@ fn setupInstalledTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.R
     const check = b.addRunArtifact(runner);
     check.addArgs(&.{ "--suite", "all", "--check" });
     test_step.dependOn(&check.step);
+    const integration = b.addExecutable(.{
+        .name = "e2e_runner_integration",
+        .root_module = b.createModule(.{ .root_source_file = b.path("scripts/e2e/runner_test.zig"), .target = target, .optimize = optimize }),
+    });
+    applyCompileOptions(integration, codegen);
+    const stub = b.addExecutable(.{
+        .name = "e2e_runner_stub",
+        .root_module = b.createModule(.{ .root_source_file = b.path("scripts/e2e/runner_stub.zig"), .target = target, .optimize = optimize }),
+    });
+    applyCompileOptions(stub, codegen);
+    const run_integration = b.addRunArtifact(integration);
+    run_integration.addArtifactArg(runner);
+    run_integration.addArtifactArg(stub);
+    run_integration.stdio = .inherit;
+    test_step.dependOn(&run_integration.step);
     const run = b.addRunArtifact(runner);
-    pool.addArgs(b, run);
+    pool.addE2eArgs(b, run);
     run.stdio = .inherit;
     const local = b.addRunArtifact(runner);
-    pool.addArgs(b, local);
+    pool.addE2eArgs(b, local);
     stageInstalledTests(b, local, host);
     local.addPassthruArgs();
     b.step("test-e2e-local", "Stage Minecode and run the installed workflows").dependOn(&local.step);
     run.addPassthruArgs();
     b.step("test-e2e", "Drive installed Minecode through a PTY or ConPTY").dependOn(&run.step);
     const typescript = b.addRunArtifact(runner);
-    pool.addArgs(b, typescript);
+    pool.addE2eArgs(b, typescript);
     stageInstalledTests(b, typescript, host);
     typescript.addArgs(&.{ "--suite", "gallery", "--test", "typescript-*" });
     b.step("test-gallery-typescript", "Exercise installed TypeScript through the terminal").dependOn(&typescript.step);
     const downloaded = b.addRunArtifact(runner);
-    pool.addArgs(b, downloaded);
+    pool.addE2eArgs(b, downloaded);
     stageInstalledTests(b, downloaded, host);
     downloaded.addArgs(&.{ "--suite", "gallery" });
     gallery.dependOn(&downloaded.step);

@@ -46,6 +46,8 @@ zig build test-e2e -- --install-dir /tmp/minecode-e2e
 zig build test-e2e -Dtest-workers=4 -- --install-dir /tmp/minecode-e2e
 zig build test-e2e -- --install-dir /tmp/minecode-e2e --test editor --test 'terminal*'
 zig build test-e2e -- --install-dir /tmp/minecode-e2e ./my-test.e2e
+zig build test-e2e -- --install-dir /tmp/minecode-e2e --retries 1
+zig build test-e2e -- --install-dir /tmp/minecode-e2e --case-timeout-ms 60000
 
 # Test pinned language servers and SDK separately from the slim install.
 zig build test-e2e-local -Dgallery-extensions=false --prefix /tmp/minecode-pinned -- --suite pinned
@@ -69,7 +71,26 @@ The default limit is the number of logical CPUs minus one, with at least
 one worker and at most one per selected script. Use `-Dtest-workers=1`
 to run serially. The same option applies to `test-e2e-local` and the
 installed gallery workflows. Set `-Dtest-case-timeout-ms` to impose a
-whole-script deadline in addition to individual step timeouts.
+whole-script deadline in addition to individual step timeouts. The runner
+receives that value as a graceful budget and the worker pool is killed five
+seconds later if it does not return, leaving time to preserve diagnostics.
+`--case-timeout-ms N` sets the same runner budget directly.
+
+Every script has a whole-case wall-clock budget. The default is 120 seconds
+for `offline`, `cases`, `extensions` and `pinned`, 90 seconds for `smoke` and
+`languages`, and 600 seconds for `gallery` and `all`. All waits and fixture
+commands are capped by the remaining budget, so an exhausted script reports
+`CaseTimeout` at its active line and preserves artifacts before cleanup.
+Failure cleanup gives the application a short fixed grace instead of waiting
+for the successful-shutdown deadline.
+
+`--retries N` reruns each failed script up to N times, in a fresh workspace
+and profile, after all first attempts finish. It defaults to 0 locally; CI
+passes `--retries 1`. A retry passes the suite and reports `FLAKY <case>`
+with the first attempt's failure, while a script that still fails reports
+both attempts. Each attempt is stored under
+`<artifacts-dir>/<case>/attempt-<n>/`; the final diagnostic is also written
+to `<artifacts-dir>/<case>/failure.txt` when the case exhausts its retries.
 
 **Extension workflows** use the installed CLI. For example,
 `install-extension fixtures/tree-view.vsix` packages the checked-in extension
@@ -206,7 +227,7 @@ end
 | `scroll [locator,] text="text" <up\|down\|left\|right> [N] [--timeout N]` | Wait for the first matching location and send mouse wheel scroll events at its terminal cell. |
 | `resize columns rows` | Resize the PTY and wait for a repaint. |
 | `remember-row name row` | Save the current text of a screen row for a later comparison. |
-| `sh "script"` | Run a POSIX shell script in the fixture workspace with the isolated fixture environment and Git identity. Use the heredoc form for multi-line setup. `sh` also runs while the app is open, so a script can create a remote, install an executable hook, or commit from outside the editor. |
+| `sh "script"` | Run a POSIX shell script in the fixture workspace with the isolated fixture environment and Git identity (30s timeout). Use the heredoc form for multi-line setup. `sh` also runs while the app is open, so a script can create a remote, install an executable hook, or commit from outside the editor. |
 
 ```text
 sh <<SETUP
@@ -264,7 +285,10 @@ Assertions wait against the current completed terminal frame (or the
 associated filesystem/log state) rather than old terminal output. The
 default timeout is 20 seconds; `expect extension-host() ready` defaults to 45 seconds. Override
 with `--timeout seconds`. File and log assertions are immediate if
-there is no active application session.
+there is no active application session. Extension installation defaults to
+120 seconds (`--timeout` overrides it); fixture packaging defaults to 60
+seconds, and interactive shell startup defaults to 10 seconds. Successful
+implicit shutdown at the end of a script waits up to 10 seconds.
 
 | Command | Description |
 |---|---|

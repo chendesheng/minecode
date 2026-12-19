@@ -14,6 +14,9 @@ const Allocator = mem.Allocator;
 const join = std.fs.path.join;
 const cwd = Io.Dir.cwd;
 const now = fixture.now;
+const sh_timeout_s: f64 = 30;
+const package_timeout_s: f64 = 60;
+const implicit_quit_timeout_ms: i64 = 10_000;
 const Watch = opaque {};
 extern fn e2e_watch_start(root: [*:0]const u8, log: [*:0]const u8) ?*Watch;
 extern fn e2e_watch_drain(w: *Watch) c_int;
@@ -27,8 +30,10 @@ remembered: std.StringHashMapUnmanaged(Str) = .empty,
 launches: usize = 0,
 track: bool = false,
 at: *dsl.Location,
+case_deadline: i64,
 
-pub fn run(a: Allocator, io: Io, env: *const std.process.Environ.Map, root: Str, launcher: Str, artifacts: Str, smoke_name: Str, dependencies: ?Str, native_only: bool, steps: []const Step, at: *dsl.Location) !void {
+pub fn run(a: Allocator, io: Io, env: *const std.process.Environ.Map, root: Str, launcher: Str, artifacts: Str, smoke_name: Str, dependencies: ?Str, native_only: bool, timeout_ms: u32, steps: []const Step, at: *dsl.Location) !void {
+    const case_deadline = now(io) + @as(i64, timeout_ms);
     var f = try fixture.Fixture.init(a, io, env, root, launcher, artifacts);
     if (native_only) try f.excludeNodeFromLauncherPath();
     try smoke.setup(&f, smoke_name, dependencies);
@@ -36,7 +41,7 @@ pub fn run(a: Allocator, io: Io, env: *const std.process.Environ.Map, root: Str,
     const browser = eq(smoke_name, "simple-browser");
     if (browser) try site.start(&f, steps);
     defer if (browser) site.stop(io);
-    var r = Runner{ .f = &f, .at = at };
+    var r = Runner{ .f = &f, .at = at, .case_deadline = case_deadline };
     defer if (r.app) |app| app.deinit();
     defer r.stopWatch() catch |err| std.debug.print("Error closing fswatch: {s}\n", .{@errorName(err)});
     errdefer if (r.app) |app| app.dump() catch |err| std.debug.print("Error writing terminal dump: {s}\n", .{@errorName(err)});
@@ -50,6 +55,7 @@ pub fn run(a: Allocator, io: Io, env: *const std.process.Environ.Map, root: Str,
     while (i < steps.len) {
         const s = steps[i];
         at.* = .{ .line = s.line, .source = s.source };
+        if (now(io) >= r.case_deadline) return error.CaseTimeout;
         const end = if (s.cmd == .@"expect-all") s.group_end else i + 1;
         try r.execute(s, steps[i + 1 .. end]);
         i = end;
@@ -57,8 +63,13 @@ pub fn run(a: Allocator, io: Io, env: *const std.process.Environ.Map, root: Str,
     if (r.app) |app| {
         if (app.active) {
             at.source = "implicit Alt+Q";
+            if (now(io) >= r.case_deadline) return error.CaseTimeout;
             if (!try app.pump()) try app.send("\x1bq");
-            try app.stop(false, now(io) + 15000);
+            const deadline = @min(now(io) + implicit_quit_timeout_ms, r.case_deadline);
+            app.stop(false, deadline) catch |err| {
+                if (isTimeoutError(err) and now(io) >= r.case_deadline) return error.CaseTimeout;
+                return err;
+            };
         }
     }
 }
@@ -72,17 +83,35 @@ fn stopWatch(r: *Runner) !void {
     try cwd().copyFile(file, .cwd(), try join(f.a, &.{ f.artifacts, "logs", r.watch_log }), f.io, .{ .make_path = true });
     if (drained == 0) return error.WatcherFailed;
 }
+fn isTimeoutError(err: anyerror) bool {
+    return switch (err) {
+        error.AssertionTimeout, error.ProcessTimeout, error.RepaintTimeout, error.ExitTimeout, error.JobStateTimeout, error.CommandTimeout, error.Timeout, error.ShellStartupFailed, error.ShellJobMissing => true,
+        else => false,
+    };
+}
+fn remainingSeconds(r: *Runner) f64 {
+    const remaining_ms = r.case_deadline - now(r.f.io);
+    return if (remaining_ms <= 0) 0 else @as(f64, @floatFromInt(remaining_ms)) / 1000;
+}
 fn execute(r: *Runner, s: Step, children: []const Step) !void {
+    if (now(r.f.io) >= r.case_deadline) return error.CaseTimeout;
+    return r.executeStep(s, children) catch |err| {
+        if (isTimeoutError(err) and now(r.f.io) >= r.case_deadline) return error.CaseTimeout;
+        return err;
+    };
+}
+fn executeStep(r: *Runner, s: Step, children: []const Step) !void {
     const f = r.f;
     const a = f.a;
     const io = f.io;
     const v = s.args;
-    const deadline = now(io) + @as(i64, @intFromFloat(1000 * (s.timeout orelse @as(f64, switch (s.cmd) {
+    const step_deadline = now(io) + @as(i64, @intFromFloat(1000 * (s.timeout orelse @as(f64, switch (s.cmd) {
         .@"extension-host" => 45,
         .children, .app => 15,
         .process => if (!s.running() and r.app.?.active) @as(f64, 1) else 20,
         else => 20,
     }))));
+    const deadline = @min(step_deadline, r.case_deadline);
     switch (s.cmd) {
         .launch => {
             if (r.app) |app| {
@@ -90,13 +119,25 @@ fn execute(r: *Runner, s: Step, children: []const Step) !void {
                 r.app = null;
             }
             r.launches += 1;
-            r.app = try Session.launch(f, s, r.launches, r.track);
+            r.app = try Session.launch(f, s, r.launches, r.track, r.case_deadline);
         },
         .file => try fixture.write(io, try f.file(a, v[0]), v[1]),
         .settings => try f.settings(v[0]),
-        .sh => _ = try f.command(a, &.{ f.shell, "-c", v[0] }, 300),
-        .@"package-fixture" => try f.package(v[0], try f.file(a, try std.fmt.allocPrint(a, "fixtures/{s}.vsix", .{v[0]})), 120),
-        .@"install-extension" => try f.install(s),
+        .sh => {
+            const timeout = @min(sh_timeout_s, remainingSeconds(r));
+            if (timeout <= 0) return error.CaseTimeout;
+            _ = try f.command(a, &.{ f.shell, "-c", v[0] }, timeout);
+        },
+        .@"package-fixture" => {
+            const timeout = @min(package_timeout_s, remainingSeconds(r));
+            if (timeout <= 0) return error.CaseTimeout;
+            try f.package(v[0], try f.file(a, try std.fmt.allocPrint(a, "fixtures/{s}.vsix", .{v[0]})), timeout);
+        },
+        .@"install-extension" => {
+            const remaining = remainingSeconds(r);
+            if (remaining <= 0) return error.CaseTimeout;
+            try f.install(s, remaining);
+        },
         .fswatch => {
             const root = try checkedRoot(f, v[0]);
             const log = try f.log(a, v[1]);

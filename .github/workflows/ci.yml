@@ -139,7 +139,7 @@ jobs:
 
       - name: Test installed TUI workflows (POSIX)
         if: ${{ !cancelled() && runner.os != 'Windows' && steps.integration_assets.outcome == 'success' }}
-        timeout-minutes: 30
+        timeout-minutes: 15
         shell: bash
         run: |
           set -euo pipefail
@@ -154,16 +154,16 @@ jobs:
           zig build builtin-extensions -Dcpu=baseline -Dstrip=true --prefix "$native"
           mkdir -p "$native/bin"
           cp zig-out/bin/minecode "$native/bin/"
-          zig build test-e2e -Dcpu=baseline -Dstrip=true -- --package-dir "$native" --native-only --test 'scm*' --test external-file-changes --artifacts-dir "$RUNNER_TEMP/minecode-e2e-artifacts"
+          zig build test-e2e -Dcpu=baseline -Dstrip=true -Dtest-case-timeout-ms=120000 -- --package-dir "$native" --native-only --test 'scm*' --test external-file-changes --retries 1 --artifacts-dir "$RUNNER_TEMP/minecode-e2e-artifacts"
           slim="$RUNNER_TEMP/minecode-e2e"
           stage_debug_package "$slim" true
-          zig build test-e2e -Dcpu=baseline -Dstrip=true -- --package-dir "$slim" --artifacts-dir "$RUNNER_TEMP/minecode-e2e-artifacts"
+          zig build test-e2e -Dcpu=baseline -Dstrip=true -Dtest-case-timeout-ms=120000 -- --package-dir "$slim" --retries 1 --artifacts-dir "$RUNNER_TEMP/minecode-e2e-artifacts"
           pinned="$RUNNER_TEMP/minecode-pinned-fixture"
           stage_debug_package "$pinned" false
-          zig build test-e2e -Dcpu=baseline -Dstrip=true -- --package-dir "$pinned" --suite pinned --artifacts-dir "$RUNNER_TEMP/minecode-e2e-artifacts"
+          zig build test-e2e -Dcpu=baseline -Dstrip=true -Dtest-case-timeout-ms=120000 -- --package-dir "$pinned" --suite pinned --retries 1 --artifacts-dir "$RUNNER_TEMP/minecode-e2e-artifacts"
       - name: Test installed TUI workflows (Windows)
         if: ${{ !cancelled() && runner.os == 'Windows' && steps.integration_assets.outcome == 'success' }}
-        timeout-minutes: 60
+        timeout-minutes: 15
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -174,7 +174,7 @@ jobs:
           Copy-Item zig-out\bin\minecode.exe (Join-Path $native 'bin') -Force
           # Concurrent cold starts of the native package can stall all three
           # ConPTY sessions before the first frame on Windows runners.
-          zig build test-e2e -Dcpu=baseline -Dstrip=true -Dtest-workers=1 -- --package-dir $native --native-only --test 'scm*' --artifacts-dir "$env:RUNNER_TEMP\minecode-e2e-artifacts"
+          zig build test-e2e -Dcpu=baseline -Dstrip=true -Dtest-case-timeout-ms=120000 -Dtest-workers=1 -- --package-dir $native --native-only --test 'scm*' --retries 1 --artifacts-dir "$env:RUNNER_TEMP\minecode-e2e-artifacts"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           foreach ($suite in @('offline', 'pinned')) {
             $package = (Join-Path $env:RUNNER_TEMP "minecode-$suite").Replace('\', '/')
@@ -183,12 +183,13 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             New-Item -ItemType Directory -Force (Join-Path $package 'bin') | Out-Null
             Copy-Item zig-out\bin\minecode.exe (Join-Path $package 'bin') -Force
-            zig build test-e2e -Dcpu=baseline -Dstrip=true -- --package-dir $package --suite $suite --artifacts-dir "$env:RUNNER_TEMP\minecode-e2e-artifacts"
+            zig build test-e2e -Dcpu=baseline -Dstrip=true -Dtest-case-timeout-ms=120000 -- --package-dir $package --suite $suite --retries 1 --artifacts-dir "$env:RUNNER_TEMP\minecode-e2e-artifacts"
             $code = $LASTEXITCODE
             if ($code -ne 0) { break }
           }
           if ($code -ne 0 -and (Test-Path "$env:RUNNER_TEMP\minecode-e2e-artifacts")) {
             Get-ChildItem "$env:RUNNER_TEMP\minecode-e2e-artifacts" -Recurse -Filter failure.txt -ErrorAction SilentlyContinue |
+              Where-Object { $_.Directory.Name -notlike 'attempt-*' } |
               ForEach-Object { Write-Output ("::error::" + $_.FullName); Get-Content $_.FullName | Select-Object -First 30 }
           }
           exit $code

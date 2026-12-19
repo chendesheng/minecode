@@ -13,6 +13,8 @@ const Io = std.Io;
 const join = std.fs.path.join;
 const fmt = std.fmt.allocPrint;
 const now = fixture.now;
+const shell_startup_timeout_ms: i64 = 10_000;
+const teardown_grace_ms: i64 = 3_000;
 const Session = @This();
 f: *fixture.Fixture,
 process: pty.PtyProcess,
@@ -38,7 +40,7 @@ fn shellCommand(a: mem.Allocator, args: []const Str) !Str {
     return cmd.items;
 }
 
-pub fn launch(f: *fixture.Fixture, s: dsl.Step, number: usize, track: bool) !*Session {
+pub fn launch(f: *fixture.Fixture, s: dsl.Step, number: usize, track: bool, case_deadline: i64) !*Session {
     const a = f.a;
     const self = try a.create(Session);
     const dir = try join(a, &.{ f.artifacts, try fmt(a, "session-{d}", .{number}) });
@@ -86,7 +88,7 @@ pub fn launch(f: *fixture.Fixture, s: dsl.Step, number: usize, track: bool) !*Se
     try self.terminal.init(std.heap.c_allocator, f.io, s.cols, s.rows);
     errdefer self.terminal.deinit();
     if (s.shell) {
-        const deadline = now(f.io) + 15000;
+        const deadline = @min(now(f.io) + shell_startup_timeout_ms, case_deadline);
         while (mem.find(u8, self.transcript.items, "MCE2E> ") == null) {
             if (now(f.io) > deadline or try self.pump()) return error.ShellStartupFailed;
         }
@@ -181,7 +183,7 @@ pub fn deinit(self: *Session) void {
     if (!self.exited) {
         if (!self.shell) {
             self.send("\x1bq") catch {};
-            self.stop(false, now(self.f.io) + 3000) catch {};
+            self.stop(false, now(self.f.io) + teardown_grace_ms) catch {};
         }
         if (!self.exited) self.tree.observe(self.f.io, true) catch {};
     }

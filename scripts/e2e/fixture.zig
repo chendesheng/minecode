@@ -174,7 +174,13 @@ pub const Fixture = struct {
         try write(f.io, target, try std.json.Stringify.valueAlloc(f.a, values, .{}));
     }
     pub fn command(f: *Fixture, a: Allocator, args: []const Str, timeout: f64) !Str {
-        const res = try std.process.run(a, f.io, .{ .argv = args, .cwd = .{ .path = f.workspace }, .environ_map = &f.env, .timeout = .{ .duration = .{ .clock = .awake, .raw = .fromMilliseconds(@intFromFloat(timeout * 1000)) } } });
+        const res = std.process.run(a, f.io, .{ .argv = args, .cwd = .{ .path = f.workspace }, .environ_map = &f.env, .timeout = .{ .duration = .{ .clock = .awake, .raw = .fromMilliseconds(@intFromFloat(timeout * 1000)) } } }) catch |err| switch (err) {
+            error.Timeout => {
+                try write(f.io, try join(a, &.{ f.artifacts, "command.txt" }), try fmt(a, "{s} timed out after {d} ms\n", .{ args[0], @as(i64, @intFromFloat(timeout * 1000)) }));
+                return error.CommandTimeout;
+            },
+            else => return err,
+        };
         if (res.term != .exited or res.term.exited != 0) {
             std.debug.print("{s} failed: {s}\n{s}\n", .{ args[0], res.stdout, res.stderr });
             try write(f.io, try join(a, &.{ f.artifacts, "command.txt" }), try mem.concat(a, u8, &.{ res.stdout, res.stderr }));
@@ -193,9 +199,9 @@ pub const Fixture = struct {
         const builder = try cwd().realPathFileAlloc(f.io, "host/package-fixture.mjs", f.a);
         _ = try f.command(f.a, &.{ "node", builder, name, target }, timeout);
     }
-    pub fn install(f: *Fixture, step: dsl.Step) !void {
+    pub fn install(f: *Fixture, step: dsl.Step, remaining: f64) !void {
         const a = f.a;
-        const timeout = step.timeout orelse 120;
+        const timeout = @min(step.timeout orelse 120, remaining);
         var spec = step.args[0];
         var parts = mem.splitScalar(u8, spec, '@');
         var id = parts.first();

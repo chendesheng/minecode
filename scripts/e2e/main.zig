@@ -19,15 +19,32 @@ const Job = struct {
     artifacts: Str,
     dependencies: ?Str,
     root: Str,
+    timeout_ms: u32,
 };
 const Suite = enum { offline, cases, extensions, pinned, gallery, smoke, languages, all };
 const usage =
     \\zig build test-e2e [-Dtest-workers=N] -- [--package-dir DIR | --install-dir DIR]
     \\    [--suite offline|cases|extensions|pinned|gallery|smoke|languages|all] [--dependencies DIR]
-    \\    [--native-only] [--test GLOB ...] [--list | --check] [--artifacts-dir DIR] [FILE.e2e ...]
+    \\    [--native-only] [--test GLOB ...] [--retries N] [--case-timeout-ms N]
+    \\    [--list | --check] [--artifacts-dir DIR] [FILE.e2e ...]
     \\The default offline suite includes cases and extensions.
     \\
 ;
+fn defaultCaseTimeoutMs(suite: Suite) u32 {
+    return switch (suite) {
+        .offline, .cases, .extensions, .pinned => 120_000,
+        .smoke, .languages => 90_000,
+        .gallery, .all => 600_000,
+    };
+}
+fn parseCaseTimeout(value: Str) !u32 {
+    const parsed = std.fmt.parseInt(u32, value, 10) catch return error.InvalidTimeout;
+    if (parsed == 0) return error.InvalidTimeout;
+    return parsed;
+}
+fn parseRetries(value: Str) !usize {
+    return std.fmt.parseInt(u8, value, 10) catch return error.InvalidRetries;
+}
 fn applicable(raw: Str) !bool {
     var lines = mem.splitScalar(u8, raw, '\n');
     while (lines.next()) |line| {
@@ -110,6 +127,8 @@ pub fn main(init: std.process.Init) !u8 {
     var artifacts: ?Str = null;
     var dependencies: ?Str = null;
     var suite: Suite = .offline;
+    var retries: usize = 0;
+    var case_timeout_ms: ?u32 = null;
     var i: usize = 1;
     while (i < args.len) : (i += 1) {
         const arg = args[i];
@@ -136,6 +155,10 @@ pub fn main(init: std.process.Init) !u8 {
                 suite = std.meta.stringToEnum(Suite, value) orelse return error.InvalidSuite;
             } else if (eq(arg, "--dependencies")) {
                 dependencies = value;
+            } else if (eq(arg, "--retries")) {
+                retries = try parseRetries(value);
+            } else if (eq(arg, "--case-timeout-ms")) {
+                case_timeout_ms = try parseCaseTimeout(value);
             } else if (eq(arg, "--artifacts-dir")) {
                 artifacts = value;
             } else if (eq(arg, "--package-dir") or eq(arg, "--install-dir")) {
@@ -211,48 +234,105 @@ pub fn main(init: std.process.Init) !u8 {
     }
     const launcher = try fixture.installation(a, io, prefix orelse return error.MissingInstallOrPackageDir, staged, native_only);
     const target = artifacts orelse try fixture.temp(a, io, init.environ_map, "artifacts");
-    // The coordinator owns the directories even if a worker crashes or is
-    // killed by the per-case timeout. A session never spans two workers.
-    var roots = try std.ArrayList(Str).initCapacity(a, scripts.items.len);
-    var cleaned: usize = 0;
-    defer for (roots.items[cleaned..]) |root| cleanup(io, root);
-    var pool: Pool = undefined;
-    try pool.init(init.minimal, null);
-    defer pool.deinit();
-    try print(io, "Platform: {s}\nInstalled launcher: {s}\nWorkers: {d}\n", .{ platform, launcher, @min(pool.worker_count, scripts.items.len) });
-    const inputs = try a.alloc(Str, scripts.items.len);
-    for (scripts.items, inputs) |script, *input| {
-        const root = try fixture.temp(a, io, init.environ_map, "e2e");
-        roots.appendAssumeCapacity(root);
-        input.* = try std.json.Stringify.valueAlloc(a, Job{
+    const timeout_ms = case_timeout_ms orelse defaultCaseTimeoutMs(suite);
+    var display_pool: Pool = undefined;
+    try display_pool.init(init.minimal, null);
+    const workers = @min(display_pool.worker_count, scripts.items.len);
+    display_pool.deinit();
+    try print(io, "Platform: {s}\nInstalled launcher: {s}\nWorkers: {d}\n", .{ platform, launcher, workers });
+    const State = struct { outcome: enum { pending, passed, flaky, failed } = .pending };
+    const states = try a.alloc(State, scripts.items.len);
+    @memset(states, .{});
+    var pending: std.ArrayList(usize) = .empty;
+    for (0..scripts.items.len) |index| try pending.append(a, index);
+    var attempt: usize = 1;
+    while (pending.items.len != 0) {
+        const batch = try a.dupe(usize, pending.items);
+        const results = try runBatch(a, io, init.minimal, init.environ_map, scripts.items, batch, launcher, target, dependencies, native_only, timeout_ms, attempt);
+        var retry: std.ArrayList(usize) = .empty;
+        for (batch, results) |index, result| {
+            const script = scripts.items[index];
+            const state = &states[index];
+            if (result.passed) {
+                if (attempt == 1) {
+                    state.outcome = .passed;
+                    try print(io, "PASS {s} ({d} ms)\n", .{ script.name, result.elapsed_ms });
+                } else {
+                    state.outcome = .flaky;
+                    try print(io, "FLAKY {s} (passed on attempt {d} in {d} ms)\n", .{ script.name, attempt, result.elapsed_ms });
+                }
+                continue;
+            }
+            if (attempt <= retries) {
+                try print(io, "RETRY {s} (attempt {d} failed)\n{s}", .{ script.name, attempt, result.failure });
+                try retry.append(a, index);
+            } else {
+                state.outcome = .failed;
+                try fixture.write(io, try std.fs.path.join(a, &.{ target, script.name, "failure.txt" }), result.failure);
+                try print(io, "{s}", .{result.failure});
+            }
+        }
+        pending = retry;
+        attempt += 1;
+    }
+    var flaky: usize = 0;
+    var failures: usize = 0;
+    for (states) |state| switch (state.outcome) {
+        .passed => {},
+        .flaky => flaky += 1,
+        .failed => failures += 1,
+        .pending => unreachable,
+    };
+    try print(io, "{d} passed ({d} flaky), {d} failed\nArtifacts: {s}\n", .{ scripts.items.len - failures, flaky, failures, target });
+    return @intFromBool(failures != 0);
+}
+
+const BatchResult = struct { passed: bool, elapsed_ms: i64, failure: Str = "" };
+
+fn runBatch(a: mem.Allocator, io: std.Io, proc: std.process.Init.Minimal, env: *const std.process.Environ.Map, scripts: []const Script, batch: []const usize, launcher: Str, target: Str, dependencies: ?Str, native_only: bool, timeout_ms: u32, attempt: usize) ![]BatchResult {
+    const results = try a.alloc(BatchResult, batch.len);
+    @memset(results, .{ .passed = false, .elapsed_ms = 0 });
+    const roots = try a.alloc(Str, batch.len);
+    @memset(roots, "");
+    defer for (roots) |root| if (root.len != 0) cleanup(io, root);
+    const inputs = try a.alloc(Str, batch.len);
+    for (batch, 0..) |index, j| {
+        const script = scripts[index];
+        const attempt_dir = try std.fs.path.join(a, &.{ target, script.name, try std.fmt.allocPrint(a, "attempt-{d}", .{attempt}) });
+        try cwd().createDirPath(io, attempt_dir);
+        const root = try fixture.temp(a, io, env, "e2e");
+        roots[j] = root;
+        inputs[j] = try std.json.Stringify.valueAlloc(a, Job{
             .script = script,
             .launcher = launcher,
             .native_only = native_only,
             .root = root,
-            .artifacts = try std.fs.path.join(a, &.{ target, script.name }),
+            .artifacts = attempt_dir,
             .dependencies = dependencies,
+            .timeout_ms = timeout_ms,
         }, .{});
     }
+    var pool: Pool = undefined;
+    try pool.init(proc, null);
+    defer pool.deinit();
     try pool.startCases(inputs);
-    var failures: usize = 0;
-    for (scripts.items, 0..) |script, index| {
-        const slot = pool.waitCase(index);
-        cleanup(io, roots.items[index]);
-        cleaned += 1;
+    for (batch, 0..) |index, j| {
+        const script = scripts[index];
+        const slot = pool.waitCase(j);
+        cleanup(io, roots[j]);
+        roots[j] = "";
         if (slot.stderr.len != 0) try std.Io.File.stderr().writeStreamingAll(io, slot.stderr);
         if (slot.flags.status == .pass) {
-            try print(io, "PASS {s} ({d} ms)\n", .{ script.name, slot.elapsed_ms });
+            results[j] = .{ .passed = true, .elapsed_ms = slot.elapsed_ms };
             continue;
         }
-        failures += 1;
-        const path = try std.fs.path.join(a, &.{ target, script.name, "failure.txt" });
+        const path = try std.fs.path.join(a, &.{ target, script.name, try std.fmt.allocPrint(a, "attempt-{d}", .{attempt}), "failure.txt" });
         if (slot.err) |err| {
             try fixture.write(io, path, try std.fmt.allocPrint(a, "FAIL {s}: worker {s}\n", .{ script.path, @errorName(err) }));
         }
-        try print(io, "{s}", .{try fixture.read(a, io, path) orelse return error.MissingCaseFailure});
+        results[j] = .{ .passed = false, .elapsed_ms = slot.elapsed_ms, .failure = try fixture.read(a, io, path) orelse return error.MissingCaseFailure };
     }
-    try print(io, "{d} passed, {d} failed\nArtifacts: {s}\n", .{ scripts.items.len - failures, failures, target });
-    return @intFromBool(failures != 0);
+    return results;
 }
 
 fn cleanup(io: std.Io, root: Str) void {
@@ -269,7 +349,7 @@ fn runCase(init: std.process.Init, input: Str) !bool {
     const steps = try dsl.parse(a, script.source, &at);
     const group = std.fs.path.basename(std.fs.path.dirname(script.path) orelse "");
     const smoke_case = if (eq(group, "smoke")) script.name else "";
-    @import("runner.zig").run(a, init.io, init.environ_map, job.root, job.launcher, job.artifacts, smoke_case, job.dependencies, job.native_only, steps, &at) catch |err| {
+    @import("runner.zig").run(a, init.io, init.environ_map, job.root, job.launcher, job.artifacts, smoke_case, job.dependencies, job.native_only, job.timeout_ms, steps, &at) catch |err| {
         const message = try std.fmt.allocPrint(a, "FAIL {s}:{d}: {s} ({s})\n", .{ script.path, at.line, at.source, @errorName(err) });
         try fixture.write(init.io, try std.fs.path.join(a, &.{ job.artifacts, "failure.txt" }), message);
         return false;
@@ -288,6 +368,21 @@ test "glob filters" {
     defer a.free(pattern);
     try std.testing.expect(try dsl.matches(pattern, "foo-ba1.txt"));
     try std.testing.expect(!try dsl.matches(pattern, "foo-ba1_txt"));
+}
+test "case budgets and retry options are validated" {
+    try std.testing.expectEqual(@as(u32, 120_000), defaultCaseTimeoutMs(.offline));
+    try std.testing.expectEqual(@as(u32, 120_000), defaultCaseTimeoutMs(.pinned));
+    try std.testing.expectEqual(@as(u32, 90_000), defaultCaseTimeoutMs(.smoke));
+    try std.testing.expectEqual(@as(u32, 600_000), defaultCaseTimeoutMs(.gallery));
+    try std.testing.expectEqual(@as(u32, 600_000), defaultCaseTimeoutMs(.all));
+    try std.testing.expectEqual(@as(u32, 1), try parseCaseTimeout("1"));
+    try std.testing.expectError(error.InvalidTimeout, parseCaseTimeout("0"));
+    try std.testing.expectError(error.InvalidTimeout, parseCaseTimeout("-1"));
+    try std.testing.expectError(error.InvalidTimeout, parseCaseTimeout("nope"));
+    try std.testing.expectEqual(@as(usize, 0), try parseRetries("0"));
+    try std.testing.expectEqual(@as(usize, 1), try parseRetries("1"));
+    try std.testing.expectError(error.InvalidRetries, parseRetries("-1"));
+    try std.testing.expectError(error.InvalidRetries, parseRetries("300"));
 }
 test {
     _ = @import("dsl.zig");
