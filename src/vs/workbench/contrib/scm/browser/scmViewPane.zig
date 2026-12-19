@@ -2390,6 +2390,7 @@ pub const SCMViewPane = struct {
         row: *ui.Node,
         surface: *ui.Node,
         guides: *ui.Node,
+        active_guide: *ui.Node,
         twistie: *ui.Node,
         icon: *ui.Node,
         label: *ui.Node,
@@ -2473,6 +2474,9 @@ pub const SCMViewPane = struct {
         const guides = try doc.createElement(.div);
         try guides.setStyle(scmHiddenStyle());
         _ = try surface.appendChild(guides);
+        const active_guide = try doc.createElement(.div);
+        try active_guide.setStyle(scmHiddenStyle());
+        _ = try surface.appendChild(active_guide);
         const twistie = try doc.createElement(.div);
         _ = try surface.appendChild(twistie);
         const icon = try doc.createElement(.div);
@@ -2493,6 +2497,7 @@ pub const SCMViewPane = struct {
             .row = container,
             .surface = surface,
             .guides = guides,
+            .active_guide = active_guide,
             .twistie = twistie,
             .icon = icon,
             .label = label,
@@ -2539,35 +2544,64 @@ pub const SCMViewPane = struct {
         try template.surface.setStyle(scmRowSurfaceStyle(background));
 
         template.guides.setTextContent("") catch {};
+        template.active_guide.setTextContent("") catch {};
         var guide_text: std.ArrayList(u8) = .empty;
         defer guide_text.deinit(self.allocator);
+        var guide_cells: usize = 0;
+        var has_inactive_guide = false;
+        var active_depth: ?usize = null;
         if (self.config.indent_guides != .none) {
+            const active_guide = self.activeGuide();
+            const show_inactive = self.config.indent_guides == .always or (self.config.indent_guides == .on_hover and details.list_hovered);
             for (0..row.depth) |depth| {
                 const col = 1 + depth * 2;
                 if (col >= width) break;
-                const active = if (self.activeGuide()) |g| g.depth == depth and index >= g.first and index < g.end else false;
-                if (!active and !(self.config.indent_guides == .always or (self.config.indent_guides == .on_hover and details.list_hovered))) continue;
-                const fallback = if (active) ui.Color{ .r = 88, .g = 88, .b = 88 } else ui.Color{ .r = 57, .g = 57, .b = 57 };
-                const token = if (active) "tree.indentGuidesStroke" else "tree.inactiveIndentGuidesStroke";
-                const color = if (self.theme) |theme| theme.colorOr(token, fallback) else fallback;
-                _ = color;
-                while (guide_text.items.len < depth * 2) try guide_text.append(self.allocator, ' ');
-                try guide_text.appendSlice(self.allocator, "│");
+                const active = if (active_guide) |g| g.depth == depth and index >= g.first and index < g.end else false;
+                if (!active and !show_inactive) continue;
+                // Guides occupy one cell every two columns, aligned with the
+                // twisties of the rows they descend from.
+                while (guide_cells < depth * 2) : (guide_cells += 1) try guide_text.append(self.allocator, ' ');
+                if (active) {
+                    active_depth = depth;
+                    try guide_text.append(self.allocator, ' ');
+                } else {
+                    try guide_text.appendSlice(self.allocator, "│");
+                    has_inactive_guide = true;
+                }
+                guide_cells += 1;
             }
         }
-        if (guide_text.items.len > 0) {
+        if (has_inactive_guide) {
+            const fallback = ui.Color{ .r = 57, .g = 57, .b = 57 };
+            const color = if (self.theme) |theme| theme.colorOr("tree.inactiveIndentGuidesStroke", fallback) else fallback;
             try template.guides.setTextContent(guide_text.items);
             try template.guides.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 1 },
                 .top = .{ .cells = 0 },
-                .width = .{ .cells = @floatFromInt(guide_text.items.len) },
+                .width = .{ .cells = @floatFromInt(guide_cells) },
                 .height = .{ .cells = 1 },
                 .white_space = .pre,
-                .color = palette.dim,
+                .color = color,
             });
         } else {
             try template.guides.setStyle(scmHiddenStyle());
+        }
+        if (active_depth) |depth| {
+            const fallback = ui.Color{ .r = 88, .g = 88, .b = 88 };
+            const color = if (self.theme) |theme| theme.colorOr("tree.indentGuidesStroke", fallback) else fallback;
+            try template.active_guide.setTextContent("│");
+            try template.active_guide.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = @floatFromInt(1 + depth * 2) },
+                .top = .{ .cells = 0 },
+                .width = .{ .cells = 1 },
+                .height = .{ .cells = 1 },
+                .white_space = .pre,
+                .color = color,
+            });
+        } else {
+            try template.active_guide.setStyle(scmHiddenStyle());
         }
 
         const label_col = 3 + row.depth * 2;
@@ -3215,6 +3249,50 @@ test "scmView: hover reveals ancestor guides and resource actions" {
     try view.render(rect, false, .{ .show_header = false });
     try fixture.window.paintFrame();
     try testing.expect(fixture.window.grid().cluster[fixture.window.grid().index(1, 1)] != '│');
+}
+
+test "scmView: indent guides align with ancestor twisties at every depth" {
+    const allocator = testing.allocator;
+    var fixture: Fixture = undefined;
+    try fixture.init(allocator, &.{
+        .{ .id = "working", .label = "Changes", .resources = &.{
+            .{ .relative = "src/a.zig", .letter = 'M', .tooltip = "Modified" },
+            .{ .relative = "src/b.zig", .letter = 'M', .tooltip = "Modified" },
+        } },
+    }, .{
+        .always_show_repositories = true,
+        .default_view_mode = .tree,
+        .indent_guides = .always,
+    });
+    defer fixture.deinit();
+    const view = &fixture.view;
+    try testing.expectEqual(@as(usize, 5), view.rows.items.len);
+    // Selecting the expanded Changes group marks its guide as active.
+    view.selection = 1;
+    const rect = ui.Rect.fromFloats(0, 0, 40, 5);
+    try view.render(rect, true, .{ .show_header = false });
+    try fixture.window.paintFrame();
+    const grid = fixture.window.grid();
+    // Repository, group, folder and resource rows place guides at columns
+    // 1, 3 and 5, aligned with the twisties two cells apart.
+    try testing.expectEqual(@as(u32, '│'), grid.cluster[grid.index(1, 3)]);
+    try testing.expectEqual(@as(u32, '│'), grid.cluster[grid.index(3, 3)]);
+    try testing.expectEqual(@as(u32, '│'), grid.cluster[grid.index(5, 3)]);
+    try testing.expect(grid.cluster[grid.index(2, 3)] != '│');
+    try testing.expect(grid.cluster[grid.index(4, 3)] != '│');
+    const active_guide = ui.cell.packColor(.{ .r = 88, .g = 88, .b = 88 });
+    const inactive_guide = ui.cell.packColor(.{ .r = 57, .g = 57, .b = 57 });
+    try testing.expectEqual(active_guide, grid.fg[grid.index(3, 3)]);
+    try testing.expectEqual(inactive_guide, grid.fg[grid.index(1, 3)]);
+    try testing.expectEqual(inactive_guide, grid.fg[grid.index(5, 3)]);
+
+    // On hover reveals the inactive guides, but the active guide stays visible.
+    view.config.indent_guides = .on_hover;
+    try view.render(rect, true, .{ .show_header = false });
+    try fixture.window.paintFrame();
+    try testing.expectEqual(@as(u32, '│'), grid.cluster[grid.index(3, 3)]);
+    try testing.expect(grid.cluster[grid.index(1, 3)] != '│');
+    try testing.expect(grid.cluster[grid.index(5, 3)] != '│');
 }
 
 test "scmView: welcome text without providers" {
