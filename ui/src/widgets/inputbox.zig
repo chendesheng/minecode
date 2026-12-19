@@ -107,6 +107,7 @@ pub const InputBox = struct {
     follow_caret: bool = true,
     last_cursor: usize = 0,
     last_width: usize = 0,
+    render_width: usize = 0,
     last_focused: bool = false,
     mouse_selecting: bool = false,
     /// The word/paragraph selected by the press and extended by a drag.
@@ -197,6 +198,7 @@ pub const InputBox = struct {
         self.last_edit_group = .none;
         self.mouse_unit = null;
         self.notifyChange();
+        self.refreshNode();
     }
 
     pub fn clear(self: *InputBox) !void {
@@ -219,6 +221,7 @@ pub const InputBox = struct {
         }
         self.follow_caret = true;
         self.last_edit_group = .none;
+        self.refreshNode();
     }
 
     pub fn selectAll(self: *InputBox) void {
@@ -244,6 +247,7 @@ pub const InputBox = struct {
         self.last_edit_group = .none;
         try self.insertText(text);
         self.last_edit_group = .none;
+        self.refreshNode();
     }
 
     pub fn setEnabled(self: *InputBox, enabled: bool) void {
@@ -324,6 +328,7 @@ pub const InputBox = struct {
         if (handled) {
             event.stopPropagation();
             event.preventDefault();
+            self.refreshNode();
         }
         return handled;
     }
@@ -334,6 +339,7 @@ pub const InputBox = struct {
     /// spends four of those cells on its border ring and padding; a dense box
     /// uses the whole width for text.
     pub fn build(self: *InputBox, doc: *Document, width: usize) !*Node {
+        self.render_width = width;
         const text_width = self.textWidth(width);
         const root = try doc.createElement(.input);
         root.setFocusable(self.enabled);
@@ -360,12 +366,24 @@ pub const InputBox = struct {
 
     /// Repaints the existing input element while preserving document focus.
     pub fn render(self: *InputBox, width: usize) !void {
+        self.render_width = width;
         const root = self.currentNode() orelse return;
         const text_width = self.textWidth(width);
         root.setFocusable(self.enabled);
         try root.setStyle(self.rootStyle(text_width));
         root.clearChildren();
         try self.renderContents(root, text_width);
+    }
+
+    /// State changed outside the host's next render call (keys, pointer
+    /// selection, focus or programmatic edits). Update the retained node
+    /// immediately, like a browser input's DOM update.
+    fn refreshNode(self: *InputBox) void {
+        const root = self.currentNode() orelse return;
+        const width = if (self.render_width != 0) self.render_width else root.boundingRect().w.snap();
+        if (width == 0) return;
+        self.render(width) catch {};
+        if (root.ownerDocument().defaultView()) |window| window.requestPresentation();
     }
 
     fn renderContents(self: *InputBox, root: *Node, text_width: usize) !void {
@@ -461,7 +479,7 @@ pub const InputBox = struct {
         switch (event.kind) {
             .wheel => {
                 if (event.delta_x == 0) return false;
-                _ = self.scrollBy(doc, event.delta_x);
+                if (self.scrollBy(doc, event.delta_x)) self.refreshNode();
                 return true;
             },
             .down, .move => {
@@ -500,6 +518,7 @@ pub const InputBox = struct {
                     }
                     self.follow_caret = true;
                     self.last_edit_group = .none;
+                    self.refreshNode();
                     return true;
                 }
 
@@ -508,6 +527,7 @@ pub const InputBox = struct {
                         _ = self.scrollBy(doc, -1);
                         self.applyMousePosition(self.caretAtCell(doc, 0));
                         self.follow_caret = true;
+                        self.refreshNode();
                     }
                     return true;
                 }
@@ -516,6 +536,7 @@ pub const InputBox = struct {
                         _ = self.scrollBy(doc, 1);
                         self.applyMousePosition(self.caretAtCell(doc, self.last_width));
                         self.follow_caret = true;
+                        self.refreshNode();
                     }
                     return true;
                 }
@@ -528,6 +549,7 @@ pub const InputBox = struct {
                     self.cursor = position;
                 }
                 self.follow_caret = true;
+                self.refreshNode();
                 return true;
             },
             else => return false,
