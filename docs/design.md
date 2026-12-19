@@ -5091,10 +5091,12 @@ hand-written in the terminal shell:
   default branch and submodules, installs dependencies and builds a VSIX with
   the project's npm packaging script in a temporary checkout. The CLI caller
   may pass clone arguments and select the script; the workbench command
-  accepts VSIX paths or Git URLs and uses the defaults. The local VSIX
-  transaction validates and publishes the package. Its profile location
-  includes the commit so different revisions with the same manifest version
-  can be selected independently.
+  accepts VSIX paths or Git URLs and uses the defaults. Background workbench
+  installs capture clone and packaging stdio and stream it to the Extensions
+  output channel, revealing the panel without taking focus, instead of writing
+  over the active terminal screen. The local VSIX transaction validates and
+  publishes the package. Its profile location includes the commit so different
+  revisions with the same manifest version can be selected independently.
 
 ## Observable library
 

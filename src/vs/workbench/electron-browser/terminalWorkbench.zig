@@ -541,6 +541,10 @@ pub const TerminalWorkbench = struct {
             .id = @import("../services/output/common/output.zig").TASKS_OUTPUT_CHANNEL_ID,
             .label = @import("../services/output/common/output.zig").TASKS_OUTPUT_CHANNEL_LABEL,
         });
+        _ = try self.output_service.registerChannel(.{
+            .id = extensions_workbench_service.extensions_output_channel_id,
+            .label = extensions_workbench_service.extensions_output_channel_label,
+        });
         self.task_host = null;
         self.working_copy_file_service = .init(allocator, self.file_service_api, &self.working_copy_service);
         errdefer self.working_copy_file_service.deinit();
@@ -2159,6 +2163,7 @@ pub const TerminalWorkbench = struct {
     pub fn setExtensionsService(self: *TerminalWorkbench, service: *extensions_workbench_service.ExtensionsWorkbenchService) void {
         if (service.feature_registry.getExtensionFeatures().len == 0) @import("../workbench.common.main.zig").registerExtensionFeatures(&service.feature_registry) catch {};
         _ = self.services.set(extensions_workbench_service.extensions_workbench_service_id, service) catch {};
+        service.output_service = &self.output_service;
         self.extensions_controller.setService(service);
     }
 

@@ -374,8 +374,17 @@ pub fn installVSIXFileWithRevision(allocator: Allocator, io: std.Io, location: [
 /// revision so different revisions of the same manifest version stay
 /// independently selectable.
 pub fn installVSIXFileOrRepository(allocator: Allocator, io: std.Io, location: []const u8, system_location: ?[]const u8, service_url: []const u8, input: []const u8) !void {
+    return installVSIXFileOrRepositoryWithOutput(allocator, io, location, system_location, service_url, input, null);
+}
+
+/// Background Git installs pass a sink so clone and packaging output can be
+/// displayed in an output channel instead of being written to the terminal.
+pub fn installVSIXFileOrRepositoryWithOutput(allocator: Allocator, io: std.Io, location: []const u8, system_location: ?[]const u8, service_url: []const u8, input: []const u8, output: ?git_package.Sink) !void {
     if (!git_package.isRepository(input)) return installVSIXFile(allocator, io, location, system_location, service_url, input);
-    const package = try git_package.prepare(allocator, io, location, input, &.{}, null);
+    const package = if (output) |sink|
+        try git_package.prepareStreaming(allocator, io, location, input, &.{}, null, sink)
+    else
+        try git_package.prepareQuiet(allocator, io, location, input, &.{}, null);
     defer package.deinit(allocator, io);
     return installVSIXFileWithRevision(allocator, io, location, system_location, service_url, package.path, package.revision);
 }

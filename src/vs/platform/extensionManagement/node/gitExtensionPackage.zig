@@ -1,6 +1,8 @@
-// Minecode CLI adaptation: prepare a local VSIX from an extension Git remote.
-// The published installation and profile stay owned by extensionManagementService.
+// Minecode adaptation: prepare a local VSIX from an extension Git remote for
+// the CLI and the background workbench install command. The published
+// installation and profile stay owned by extensionManagementService.
 const std = @import("std");
+const processes = @import("../../../base/node/processes.zig");
 
 pub fn isRepository(input: []const u8) bool {
     if (std.mem.startsWith(u8, input, "https://") or std.mem.startsWith(u8, input, "ssh://")) return true;
@@ -24,7 +26,35 @@ pub const Package = struct {
     }
 };
 
+/// Gate between inheriting the controlling terminal (the headless CLI) and
+/// detaching child stdio (background workbench installs).
+pub const Output = enum { inherit, ignore, stream };
+
+/// Receives child output chunks while a background install runs. The sink is
+/// called on the worker thread and must copy or enqueue bytes before returning.
+pub const Sink = struct {
+    context: *anyopaque,
+    write: *const fn (*anyopaque, []const u8) void,
+};
+
 pub fn prepare(allocator: std.mem.Allocator, io: std.Io, location: []const u8, remote: []const u8, git_args: []const []const u8, npm_script: ?[]const u8) !Package {
+    return prepareWithOutput(allocator, io, location, remote, git_args, npm_script, .inherit, null);
+}
+
+/// Workbench installs run while the editor TUI owns the terminal. Discard
+/// clone/package output and disconnect stdin so subprocesses cannot draw over
+/// or read from the active screen.
+pub fn prepareQuiet(allocator: std.mem.Allocator, io: std.Io, location: []const u8, remote: []const u8, git_args: []const []const u8, npm_script: ?[]const u8) !Package {
+    return prepareWithOutput(allocator, io, location, remote, git_args, npm_script, .ignore, null);
+}
+
+/// Workbench installs stream clone/package output to the sink instead of
+/// inheriting the terminal, keeping the TUI intact while preserving progress.
+pub fn prepareStreaming(allocator: std.mem.Allocator, io: std.Io, location: []const u8, remote: []const u8, git_args: []const []const u8, npm_script: ?[]const u8, sink: Sink) !Package {
+    return prepareWithOutput(allocator, io, location, remote, git_args, npm_script, .stream, sink);
+}
+
+fn prepareWithOutput(allocator: std.mem.Allocator, io: std.Io, location: []const u8, remote: []const u8, git_args: []const []const u8, npm_script: ?[]const u8, output: Output, sink: ?Sink) !Package {
     const cwd = std.Io.Dir.cwd();
     try cwd.createDirPath(io, location);
     var random: [16]u8 = undefined;
@@ -41,7 +71,7 @@ pub fn prepare(allocator: std.mem.Allocator, io: std.Io, location: []const u8, r
     try clone.appendSlice(allocator, &.{ "git", "clone", "--depth=1" });
     try clone.appendSlice(allocator, git_args);
     try clone.appendSlice(allocator, &.{ "--", remote, "repo" });
-    try run(io, stage, clone.items, error.GitCloneFailed);
+    try run(allocator, io, stage, clone.items, error.GitCloneFailed, output, sink);
     const checkout = try std.fs.path.join(allocator, &.{ stage, "repo" });
     defer allocator.free(checkout);
     const head = try std.process.run(allocator, io, .{
@@ -61,7 +91,7 @@ pub fn prepare(allocator: std.mem.Allocator, io: std.Io, location: []const u8, r
             std.mem.eql(u8, arg, "--recurse-submodules") or std.mem.eql(u8, arg, "--no-recurse-submodules") or
             std.mem.startsWith(u8, arg, "--recurse-submodules=")) break "clone";
     } else "declared";
-    try run(io, checkout, &.{ "node", "--input-type=commonjs", "-e", @embedFile("packageGitExtension.cjs"), "--", npm_script orelse "", submodules }, error.ExtensionPackagingFailed);
+    try run(allocator, io, checkout, &.{ "node", "--input-type=commonjs", "-e", @embedFile("packageGitExtension.cjs"), "--", npm_script orelse "", submodules }, error.ExtensionPackagingFailed, output, sink);
     const path = try std.fs.path.join(allocator, &.{ stage, "extension.vsix" });
     errdefer allocator.free(path);
     // A release and a preview build can share both commit and manifest version.
@@ -72,10 +102,48 @@ pub fn prepare(allocator: std.mem.Allocator, io: std.Io, location: []const u8, r
     return .{ .stage = stage, .path = path, .revision = build_key };
 }
 
-fn run(io: std.Io, directory: []const u8, argv: []const []const u8, failure: anyerror) !void {
-    var child = try std.process.spawn(io, .{ .argv = argv, .cwd = .{ .path = directory } });
-    defer child.kill(io);
-    if (!(try child.wait(io)).success()) return failure;
+fn run(allocator: std.mem.Allocator, io: std.Io, directory: []const u8, argv: []const []const u8, failure: anyerror, output: Output, sink: ?Sink) !void {
+    switch (output) {
+        .inherit, .ignore => {
+            const stdio: std.process.SpawnOptions.StdIo = switch (output) {
+                .inherit => .inherit,
+                .ignore => .ignore,
+                .stream => unreachable,
+            };
+            var child = try processes.spawn(io, .{ .argv = argv, .cwd = .{ .path = directory }, .stdin = stdio, .stdout = stdio, .stderr = stdio, .create_no_window = true });
+            defer child.killAndWait(io);
+            if (!(try child.wait(io)).success()) return failure;
+        },
+        .stream => {
+            const destination = sink orelse return error.MissingOutputSink;
+            var child = try processes.spawn(io, .{ .argv = argv, .cwd = .{ .path = directory }, .stdin = .ignore, .stdout = .pipe, .stderr = .pipe, .create_no_window = true });
+            defer child.killAndWait(io);
+            var buffer: std.Io.File.MultiReader.Buffer(2) = undefined;
+            var reader: std.Io.File.MultiReader = undefined;
+            reader.init(allocator, io, buffer.toStreams(), &.{ child.stdout.?, child.stderr.? });
+            defer reader.deinit();
+            while (true) {
+                reader.fill(4096, .none) catch |err| switch (err) {
+                    error.EndOfStream => break,
+                    else => return err,
+                };
+                drainStream(&reader, 0, destination);
+                drainStream(&reader, 1, destination);
+            }
+            drainStream(&reader, 0, destination);
+            drainStream(&reader, 1, destination);
+            try reader.checkAnyError();
+            if (!(try child.wait(io)).success()) return failure;
+        },
+    }
+}
+
+fn drainStream(reader: *std.Io.File.MultiReader, index: usize, sink: Sink) void {
+    const stream = reader.reader(index);
+    const bytes = stream.buffered();
+    if (bytes.len == 0) return;
+    sink.write(sink.context, bytes);
+    stream.tossBuffered();
 }
 
 test "Git extension URLs preserve gallery id and local VSIX parsing" {

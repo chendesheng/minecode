@@ -101,7 +101,8 @@ example `2/3 sels`.
 Minecode reads folder settings, tasks, and extension recommendations from
 `.minecode/settings.json`, `.minecode/tasks.json`, and `.minecode/extensions.json`.
 Install extensions from Open VSX, a VSIX file, or a Git repository URL with
-**Extensions: Install from VSIX...**.
+**Extensions: Install from VSIX...**. Git installs stream their clone and
+packaging output to the **Extensions** output channel.
 For tasks that run when a folder opens, Minecode checks the user setting
 `task.allowAutomaticTasks` and can prompt once per workspace. Use **Manage
 Automatic Tasks** to change this choice. The **Running Tasks** status item

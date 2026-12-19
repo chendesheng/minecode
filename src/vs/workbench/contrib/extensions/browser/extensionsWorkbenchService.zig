@@ -17,6 +17,7 @@ const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const management = @import("../../../../platform/extensionManagement/node/extensionManagementService.zig");
 const git_package = @import("../../../../platform/extensionManagement/node/gitExtensionPackage.zig");
 const gallery = @import("../../../../platform/extensionManagement/common/extensionGalleryService.zig");
+const OutputService = @import("../../output/browser/outputServices.zig").OutputService;
 const dialogs = @import("../../../../platform/dialogs/common/dialogs.zig");
 const quick = @import("../../../../platform/quickinput/common/quickInput.zig");
 const EnablementState = model.EnablementState;
@@ -27,6 +28,9 @@ const time = @import("../../../../base/common/timeCompat.zig");
 const extension_status = @import("../../../services/extensions/common/extensions.zig");
 const registry = @import("../../../services/extensions/common/extensionsRegistry.zig");
 const RuntimeInventory = @import("../../../services/extensions/common/abstractExtensionService.zig").RuntimeInventory;
+
+pub const extensions_output_channel_id = "extensions";
+pub const extensions_output_channel_label = "Extensions";
 
 pub const Options = struct {
     system_location: ?[]const u8 = null,
@@ -153,6 +157,65 @@ fn runUpdates(job: *UpdateJob) anyerror!UpdateState {
 }
 
 const Operation = enum { install, uninstall, install_vsix, update_metadata };
+
+/// Thread-safe handoff for Git install output: the worker enqueues bytes and
+/// schedules a window task that appends them to the Extensions channel on the
+/// window thread.
+const OutputRelay = struct {
+    allocator: Allocator,
+    queue: *dispatch.Queue,
+    service: *ExtensionsWorkbenchService,
+    mutex: std.Io.Mutex = .init,
+    pending: std.ArrayList(u8) = .empty,
+    task: dispatch.Task = .{},
+
+    fn init(self: *OutputRelay, allocator: Allocator, queue: *dispatch.Queue, service: *ExtensionsWorkbenchService) void {
+        self.* = .{ .allocator = allocator, .queue = queue, .service = service };
+        self.task = .{ .queue = queue, .context = self, .run = runTask };
+    }
+
+    fn sink(self: *OutputRelay) git_package.Sink {
+        return .{ .context = self, .write = write };
+    }
+
+    fn write(context: *anyopaque, bytes: []const u8) void {
+        const self: *OutputRelay = @ptrCast(@alignCast(context));
+        const worker = self.queue.workerIo();
+        self.mutex.lockUncancelable(worker);
+        self.pending.appendSlice(self.allocator, bytes) catch {
+            self.mutex.unlock(worker);
+            return;
+        };
+        self.mutex.unlock(worker);
+        self.task.schedule(0);
+    }
+
+    fn runTask(context: *anyopaque, _: i64, _: bool) bool {
+        const self: *OutputRelay = @ptrCast(@alignCast(context));
+        self.drain();
+        return true;
+    }
+
+    fn drain(self: *OutputRelay) void {
+        const worker = self.queue.workerIo();
+        self.mutex.lockUncancelable(worker);
+        const bytes = self.pending.toOwnedSlice(self.allocator) catch {
+            self.mutex.unlock(worker);
+            return;
+        };
+        self.mutex.unlock(worker);
+        defer self.allocator.free(bytes);
+        if (bytes.len == 0) return;
+        self.service.appendOutput(bytes);
+    }
+
+    fn dispose(self: *OutputRelay, allocator: Allocator) void {
+        self.task.detach();
+        self.pending.deinit(self.allocator);
+        allocator.destroy(self);
+    }
+};
+
 const ManagementJob = struct {
     service: *ExtensionsWorkbenchService,
     operation: Operation,
@@ -170,11 +233,13 @@ const ManagementJob = struct {
     uuid: ?[]const u8,
     verify_signature: bool,
     require_verified: bool,
+    output: ?*OutputRelay = null,
     future: std.Io.Future(anyerror!void),
     completion: dispatch.Task,
 
     fn deinit(self: *ManagementJob) void {
         const allocator = self.service.allocator;
+        if (self.output) |relay| relay.dispose(allocator);
         self.arena.deinit();
         allocator.destroy(self);
     }
@@ -185,7 +250,10 @@ fn runManagement(job: *ManagementJob) anyerror!void {
     const io = job.service.window.?.io;
     switch (job.operation) {
         .install => try dispatch.workerCall(io, management.installFromGallery, .{ job.service.allocator, dispatch.backingIo(io), job.location, job.system_location, job.gallery_url, job.url, job.identifier, job.version, job.prerelease, job.pinned, job.target_platform, job.uuid, job.verify_signature, job.require_verified }),
-        .install_vsix => try dispatch.workerCall(io, management.installVSIXFileOrRepository, .{ job.service.allocator, dispatch.backingIo(io), job.location, job.system_location, job.gallery_url, job.url }),
+        .install_vsix => {
+            const sink: ?git_package.Sink = if (job.output) |relay| relay.sink() else null;
+            try dispatch.workerCall(io, management.installVSIXFileOrRepositoryWithOutput, .{ job.service.allocator, dispatch.backingIo(io), job.location, job.system_location, job.gallery_url, job.url, sink });
+        },
         .update_metadata => try dispatch.workerCall(io, management.updatePinned, .{ job.service.allocator, dispatch.backingIo(io), job.location, job.identifier, job.pinned }),
         .uninstall => try dispatch.workerCall(io, management.uninstallMany, .{ job.service.allocator, dispatch.backingIo(io), job.location, job.identifiers }),
     }
@@ -314,6 +382,7 @@ pub const ExtensionsWorkbenchService = struct {
     workspace_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     management_job: ?*ManagementJob = null,
     management_error: ?anyerror = null,
+    output_service: ?*OutputService = null,
     version_job: ?*VersionJob = null,
     version_picker: ?*VersionPicker = null,
     quick_input: ?quick.IQuickInputService = null,
@@ -814,6 +883,7 @@ pub const ExtensionsWorkbenchService = struct {
         if (self.version_picker) |picker| picker.owner = null;
         self.version_picker = null;
         self.quick_input = null;
+        self.output_service = null;
         self.pane_service = null;
         if (self.pending_dialog) |handle| {
             self.pending_dialog = null;
@@ -1108,7 +1178,21 @@ pub const ExtensionsWorkbenchService = struct {
         const target_platform = if (target) |platform| try allocator.dupe(u8, platform) else null;
         const uuid_copy = if (uuid) |value| try allocator.dupe(u8, value) else null;
         const verify_signature = if (self.update_configuration) |config| config.getBool("extensions.verifySignature", true) else true;
-        job.* = .{ .service = self, .operation = operation, .arena = arena, .location = location_copy, .identifier = identifier_copy, .identifiers = ids, .version = version_copy, .url = url_copy, .system_location = system_location, .gallery_url = gallery_url, .prerelease = prerelease, .pinned = pinned, .target_platform = target_platform, .uuid = uuid_copy, .verify_signature = verify_signature, .require_verified = require_verified, .future = undefined, .completion = .{ .queue = window, .context = self, .run = applyManagement, .progress = true } };
+        var output_relay: ?*OutputRelay = null;
+        if (operation == .install_vsix and git_package.isRepository(url)) {
+            if (self.output_service) |output| {
+                if (output.registerChannel(.{ .id = extensions_output_channel_id, .label = extensions_output_channel_label })) |_| {} else |_| {}
+                output.clearChannel(extensions_output_channel_id) catch {};
+                const header = try std.fmt.allocPrint(allocator, "Installing extension from {s}...\n", .{url});
+                output.append(extensions_output_channel_id, header) catch {};
+                _ = output.showChannel(extensions_output_channel_id, true) catch false;
+                const relay = try self.allocator.create(OutputRelay);
+                errdefer self.allocator.destroy(relay);
+                relay.init(self.allocator, window, self);
+                output_relay = relay;
+            }
+        }
+        job.* = .{ .service = self, .operation = operation, .arena = arena, .location = location_copy, .identifier = identifier_copy, .identifiers = ids, .version = version_copy, .url = url_copy, .system_location = system_location, .gallery_url = gallery_url, .prerelease = prerelease, .pinned = pinned, .target_platform = target_platform, .uuid = uuid_copy, .verify_signature = verify_signature, .require_verified = require_verified, .output = output_relay, .future = undefined, .completion = .{ .queue = window, .context = self, .run = applyManagement, .progress = true } };
         self.management_error = null;
         self.management_job = job;
         job.future = window.io.async(runManagement, .{job});
@@ -1120,16 +1204,30 @@ pub const ExtensionsWorkbenchService = struct {
         const job = self.management_job orelse return false;
         self.management_job = null;
         defer job.deinit();
-        const result = job.future.await(self.window.?.io);
-        result catch |err| {
+        const outcome = job.future.await(self.window.?.io);
+        outcome catch |err| {
             self.management_error = err;
         };
+        if (job.output) |relay| {
+            relay.drain();
+            if (outcome) |_| {} else |err| {
+                var buffer: [256]u8 = undefined;
+                if (std.fmt.bufPrint(&buffer, "Extension installation failed: {s}\n", .{@errorName(err)})) |line| {
+                    self.appendOutput(line);
+                } else |_| self.appendOutput("Extension installation failed\n");
+            }
+        }
         self.refresh() catch |err| {
             self.management_error = err;
             self.on_change.fire({}) catch {};
         };
         if (job.require_verified) self.scheduleAutoUpdate() else self.scheduleUpdateCheck(0);
         return true;
+    }
+
+    fn appendOutput(self: *ExtensionsWorkbenchService, bytes: []const u8) void {
+        const output = self.output_service orelse return;
+        output.append(extensions_output_channel_id, bytes) catch {};
     }
 
     pub fn galleryExtensions(self: *const ExtensionsWorkbenchService) []const IExtension {

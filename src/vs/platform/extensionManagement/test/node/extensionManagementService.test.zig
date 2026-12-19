@@ -190,3 +190,70 @@ test "ExtensionManagementService: installs local and Git sources through one com
     defer inventory.deinit(allocator);
     try std.testing.expect(inventory.find("pub.example") != null);
 }
+
+test "ExtensionManagementService: Git install streams clone and packaging output" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const git_package = @import("../../node/gitExtensionPackage.zig");
+    for ([_][]const []const u8{ &.{ "git", "--version" }, &.{ "node", "--version" }, &.{ "npm", "--version" } }) |probe| {
+        const result = std.process.run(allocator, io, .{ .argv = probe, .stdout_limit = .limited(1024), .stderr_limit = .limited(1024) }) catch return error.SkipZigTest;
+        defer allocator.free(result.stdout);
+        defer allocator.free(result.stderr);
+        if (!result.term.success()) return error.SkipZigTest;
+    }
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "repo");
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "repo/package.json",
+        .data =
+        \\{"name":"stream-test","publisher":"pub","version":"1.0.0","engines":{"vscode":"*"},"scripts":{"package":"node pack.js"}}
+        ,
+    });
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "repo/pack.js",
+        .data =
+        \\const fs = require('node:fs');
+        \\console.log('STREAM_OUT_MARKER');
+        \\console.error('STREAM_ERR_MARKER');
+        \\fs.copyFileSync('fixture.vsix', 'out.vsix');
+        ,
+    });
+    try tmp.dir.writeFile(io, .{ .sub_path = "repo/fixture.vsix", .data = @embedFile("fixture.vsix") });
+    try tmp.dir.writeFile(io, .{ .sub_path = "repo/.npmrc", .data = "audit=false\nfund=false\nupdate-notifier=false\noffline=true\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "repo/.gitignore", .data = "node_modules\npackage-lock.json\nout.vsix\n" });
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const len = try tmp.dir.realPath(io, &path_buffer);
+    const root = path_buffer[0..len];
+    const repo = try std.fs.path.join(allocator, &.{ root, "repo" });
+    defer allocator.free(repo);
+    const extensions = try std.fs.path.join(allocator, &.{ root, "extensions" });
+    defer allocator.free(extensions);
+    // Snapshot the fixture before the packaging script copies it, so the new
+    // archive is selected by the packager.
+    for ([_][]const []const u8{
+        &.{ "git", "init" },
+        &.{ "git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "add", "." },
+        &.{ "git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-m", "fixture" },
+    }) |argv| {
+        const result = try std.process.run(allocator, io, .{ .argv = argv, .cwd = .{ .path = repo } });
+        defer allocator.free(result.stdout);
+        defer allocator.free(result.stderr);
+        try std.testing.expect(result.term.success());
+    }
+    const Sink = struct {
+        allocator: std.mem.Allocator,
+        output: std.ArrayList(u8) = .empty,
+        fn write(context: *anyopaque, bytes: []const u8) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.output.appendSlice(self.allocator, bytes) catch {};
+        }
+    };
+    var sink: Sink = .{ .allocator = allocator };
+    defer sink.output.deinit(allocator);
+    const package = try git_package.prepareStreaming(allocator, io, extensions, repo, &.{}, null, .{ .context = &sink, .write = Sink.write });
+    defer package.deinit(allocator, io);
+    try std.testing.expect(std.mem.indexOf(u8, sink.output.items, "STREAM_OUT_MARKER") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sink.output.items, "STREAM_ERR_MARKER") != null);
+    _ = try std.Io.Dir.cwd().statFile(io, package.path, .{});
+}

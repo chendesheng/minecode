@@ -222,7 +222,8 @@ minecode --install-extension https://github.com/roc-lang/roc-vscode.git
 
 The `Extensions: Install from VSIX...` command also accepts a local VSIX path
 or either Git address form from its input prompt. Git installs use the default
-shallow clone and packaging script selection.
+shallow clone and packaging script selection. Clone and packaging output is
+streamed to the **Extensions** channel in the Output panel.
 
 Minecode shallow-clones the default branch and initializes declared submodules.
 Use `--git-arg=--branch=<branch-or-tag>` to choose a revision by name. Each
