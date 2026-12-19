@@ -1323,6 +1323,8 @@ fn titleActionIcon(icon: []const u8, checked: ?bool) ?icon_presentation.Icon {
     if (std.mem.eql(u8, icon, "panel-close")) return icon_presentation.codicon(codicons.Codicon.close, "×");
     if (std.mem.eql(u8, icon, "group-by-ref-type")) return icon_presentation.codicon(codicons.Codicon.groupByRefType, "≣");
     if (std.mem.eql(u8, icon, "ungroup-by-ref-type")) return icon_presentation.codicon(codicons.Codicon.ungroupByRefType, "≡");
+    if (std.mem.eql(u8, icon, "list-flat")) return icon_presentation.codicon(codicons.Codicon.listFlat, "≡");
+    if (std.mem.eql(u8, icon, "list-tree")) return icon_presentation.codicon(codicons.Codicon.listTree, "⊢");
     return null;
 }
 

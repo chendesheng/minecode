@@ -851,6 +851,9 @@ pub fn Tests(comptime Host: type, comptime createView: anytype, comptime native:
             try renderFrame(wb, &out.writer);
             try std.testing.expect(findPanelTitleActionCell(wb, markers_common.Markers.MARKERS_VIEW_AS_TREE_ACTION_ID) != null);
             try std.testing.expect(findPanelTitleActionCell(wb, "workbench.action.toggleMaximizedPanel") != null);
+            const tree_x = findPanelTitleActionCell(wb, markers_common.Markers.MARKERS_VIEW_AS_TREE_ACTION_ID) orelse return error.TestUnexpectedResult;
+            const tree_y = ui.cell.snap(wb.geometry().panelRect().y);
+            try std.testing.expectEqual(@as(u32, 0xeb86), wb.ui_window.grid().cluster[wb.ui_window.grid().index(tree_x + 1, tree_y)]);
 
             try wb.commands.execute(markers_common.Markers.MARKERS_VIEW_AS_TREE_ACTION_ID);
             try std.testing.expectEqual(markers_common.MarkersViewMode.tree, view.viewMode());
@@ -859,6 +862,8 @@ pub fn Tests(comptime Host: type, comptime createView: anytype, comptime native:
             try renderFrame(wb, &out.writer);
             try std.testing.expect(findPanelTitleActionCell(wb, markers_common.Markers.MARKERS_VIEW_AS_TABLE_ACTION_ID) != null);
             try std.testing.expect(findPanelTitleActionCell(wb, "workbench.action.toggleMaximizedPanel") != null);
+            const table_x = findPanelTitleActionCell(wb, markers_common.Markers.MARKERS_VIEW_AS_TABLE_ACTION_ID) orelse return error.TestUnexpectedResult;
+            try std.testing.expectEqual(@as(u32, 0xeb84), wb.ui_window.grid().cluster[wb.ui_window.grid().index(table_x + 1, tree_y)]);
 
             try wb.commands.execute(markers_common.Markers.MARKERS_VIEW_AS_TABLE_ACTION_ID);
             try std.testing.expectEqual(markers_common.MarkersViewMode.table, view.viewMode());
