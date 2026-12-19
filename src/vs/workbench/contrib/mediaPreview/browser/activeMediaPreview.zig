@@ -7,12 +7,12 @@ const Editor = @import("../../../services/editor/common/editorService.zig");
 const Disposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
 const Subscription = @import("../../../../base/common/event.zig").SignalSubscription;
 const Image = @import("imagePreviewPane.zig").ImagePreviewPane;
-const media = @import("../common/mediaPreview.zig");
+const ImagePreviewEditor = @import("imagePreviewEditor.zig").ImagePreviewEditor;
 pub const ActiveImagePreviewContext = contextkey.Expr{ .Defined = "activeImagePreview" };
 
 pub fn getImageViewer(editors: Editor.IEditorService) ?*Image {
     const pane = editors.activeEditorPane() orelse return null;
-    if (!std.mem.eql(u8, pane.getId(), media.IMAGE_PREVIEW_EDITOR_ID)) return null;
+    if (!std.mem.eql(u8, pane.getId(), ImagePreviewEditor.ID)) return null;
     return @ptrCast(@alignCast(pane.getControl() orelse return null));
 }
 

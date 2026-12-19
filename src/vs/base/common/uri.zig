@@ -223,7 +223,7 @@ fn pathBasename(path: []const u8) []const u8 {
     return if (slash) |index| path[index + 1 .. end] else path[0..end];
 }
 
-fn pathExtname(path: []const u8) []const u8 {
+pub fn extnamePath(path: []const u8) []const u8 {
     const base = pathBasename(path);
     if (base.len == 0) return "";
     const dot = std.mem.lastIndexOfScalar(u8, base, '.') orelse return "";
@@ -246,7 +246,7 @@ pub fn basename(uri: *const URI) []const u8 {
 }
 
 pub fn extname(uri: *const URI) []const u8 {
-    return pathExtname(uri.path);
+    return extnamePath(uri.path);
 }
 
 pub fn uriToFsPath(uri: *const URI, allocator: Allocator) ![]u8 {

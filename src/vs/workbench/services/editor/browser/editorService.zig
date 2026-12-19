@@ -28,6 +28,7 @@ const WorkspaceContextService = @import("../../workspaces/common/workspaceContex
 const Subscription = @import("../../../../base/common/event.zig").SignalSubscription;
 const Event = @import("../../../../base/common/event.zig").Emitter(void);
 const TextEditorSelectionSource = @import("../../../../editor/common/cursorEvents.zig").TextEditorSelectionSource;
+const DEFAULT_EDITOR_ASSOCIATION = @import("../../../common/editor.zig").DEFAULT_EDITOR_ASSOCIATION;
 
 pub const OpenOptions = @import("../common/editorService.zig").OpenOptions;
 const EditorTarget = @import("../common/editorService.zig").EditorTarget;
@@ -1696,7 +1697,21 @@ pub const EditorOpening = struct {
 
     fn resourceInputFactory(self: *const EditorOpening, path: []const u8, options: OpenOptions) ?editor_pane_registry.ResourceInputFactory {
         if (options.force_text) return null;
-        return (self.panes orelse return null).resourceInputFor(path);
+        const factory = (self.panes orelse return null).resourceInputFor(path) orelse return null;
+        if (factory.editor_id.len == 0) return factory;
+        if (options.override_editor_id) |id| {
+            return if (std.mem.eql(u8, id, factory.editor_id)) factory else null;
+        }
+        const resolver = self.editor_resolver orelse return factory;
+        const default_id = resolver.resolveDefaultEditorId(self.allocator, path, false) catch return factory;
+        defer self.allocator.free(default_id);
+        return if (std.mem.eql(u8, default_id, factory.editor_id)) factory else null;
+    }
+
+    fn resourceInputForEditor(self: *const EditorOpening, path: []const u8, editor_id: []const u8) ?editor_pane_registry.ResourceInputFactory {
+        const factory = (self.panes orelse return null).resourceInputFor(path) orelse return null;
+        if (!std.mem.eql(u8, factory.editor_id, editor_id)) return null;
+        return factory;
     }
 
     pub fn openPathWithOptions(self: *EditorOpening, path: []const u8, options: OpenOptions) !void {
@@ -1735,16 +1750,29 @@ pub const EditorOpening = struct {
         const destination = self.part.viewForGroup(group) orelse return;
         for (replacements) |item| {
             const old = destination.tabForInput(item.editor) orelse continue;
-            if (item.options.override_editor_id) |id| {
-                // A text-backed custom editor shares the original input. Keep
-                // its working copy, selection, preview and sticky state intact.
+            var options = item.options;
+            if (options.override_editor_id) |id| {
                 if (!self.samePath(item.resource, item.editor.resource orelse continue)) return error.ReplacementNotSupported;
-                const resolver = self.editor_resolver orelse return error.ReplacementNotSupported;
-                try resolver.resolveTextEditor(group_id, old.input, id);
-                self.ui_window.requestPresentation();
-                continue;
+                if (old.isImage()) {
+                    // Image previews are separate resource-backed inputs.
+                    // Reopening one as text replaces it like the failed-load
+                    // button and the working-copy rename path.
+                    if (!std.mem.eql(u8, id, DEFAULT_EDITOR_ASSOCIATION.id)) continue;
+                    options.override_editor_id = null;
+                    options.force_text = true;
+                } else if (self.resourceInputForEditor(item.resource, id)) |factory| {
+                    try self.replaceWithResourceInput(destination, group, old, item, factory, options);
+                    continue;
+                } else {
+                    // A text-backed custom editor shares the original input. Keep
+                    // its working copy, selection, preview and sticky state intact.
+                    const resolver = self.editor_resolver orelse return error.ReplacementNotSupported;
+                    try resolver.resolveTextEditor(group_id, old.input, id);
+                    self.ui_window.requestPresentation();
+                    continue;
+                }
             }
-            if (!item.options.force_text) return error.ReplacementNotSupported;
+            if (!options.force_text) return error.ReplacementNotSupported;
             const index = group.model.indexOf(.{ .input = item.editor }) orelse continue;
             const sticky = group.model.isSticky(.{ .editor = item.editor });
             self.part.service.activateGroup(group);
@@ -1755,20 +1783,20 @@ pub const EditorOpening = struct {
                 for (pane.tabs.items) |tab| {
                     const input = tab.file_input orelse continue;
                     if (!self.samePath(input.document.path, item.resource)) continue;
-                    replacement = if (pane == destination) tab else try destination.copyEditor(tab, .{ .pinned = item.options.pinned, .active = true }, self.group_actions.transfer.copy);
+                    replacement = if (pane == destination) tab else try destination.copyEditor(tab, .{ .pinned = options.pinned, .active = true }, self.group_actions.transfer.copy);
                     break :outer;
                 }
             }
             const already_open = replacement != null;
             if (replacement) |tab| {
                 try destination.activateTab(tab);
-                if (item.options.pinned) _ = try group.model.pin(tab.input);
+                if (options.pinned) _ = try group.model.pin(tab.input);
                 try self.history.add(item.resource);
             } else {
                 // Keep the source preview alive until its explicit REPLACE
                 // close. Opening another unpinned preview would otherwise
                 // dispose the source before this transaction can use it.
-                var open_options = item.options;
+                var open_options = options;
                 open_options.pinned = true;
                 open_options.preferred_group = .source;
                 try self.openPathWithOptions(item.resource, open_options);
@@ -1777,11 +1805,63 @@ pub const EditorOpening = struct {
             const tab = replacement orelse return error.EditorOpeningUnavailable;
             if (tab == old or tab.file_input == null) return error.ReplacementNotSupported;
             try self.part.closeEditorWithContext(destination, old, .REPLACE, self.group_actions.transfer);
-            if (sticky) _ = try group.model.stick(tab.input) else if (!item.options.pinned and !already_open and !tab.input.isDirty()) _ = try group.model.unpin(tab.input);
+            if (sticky) _ = try group.model.stick(tab.input) else if (!options.pinned and !already_open and !tab.input.isDirty()) _ = try group.model.unpin(tab.input);
             _ = try group.model.moveEditor(tab.input, @intCast(index));
             destination.syncActivePane();
-            if (!item.options.preserve_focus) destination.focus();
+            if (!options.preserve_focus) destination.focus();
         }
+    }
+
+    fn replaceWithResourceInput(
+        self: *EditorOpening,
+        destination: *GroupView,
+        group: *EditorGroup,
+        old: *Tab,
+        item: EditorReplacement,
+        factory: editor_pane_registry.ResourceInputFactory,
+        options: OpenOptions,
+    ) !void {
+        const index = group.model.indexOf(.{ .input = old.input }) orelse return;
+        const sticky = group.model.isSticky(.{ .editor = old.input });
+        const pinned = group.model.isPinned(.{ .editor = old.input });
+        self.part.service.activateGroup(group);
+
+        var replacement: ?*Tab = null;
+        if (self.findOpenImageInput(item.resource)) |existing| {
+            if (destination.tabForInput(existing.base)) |tab| replacement = tab;
+        }
+        if (replacement) |tab| {
+            try destination.activateTab(tab);
+            if (pinned) _ = try group.model.pin(tab.input);
+            try self.history.add(item.resource);
+        } else {
+            var open_options = options;
+            open_options.preferred_group = .source;
+            open_options.pinned = true;
+            open_options.preserve_focus = true;
+            open_options.force_text = false;
+            open_options.override_editor_id = factory.editor_id;
+            // Opening the path through the normal resource editor path keeps
+            // the pane, terminal image and serializer ownership in one place.
+            const existing = self.findOpenImageInput(item.resource);
+            if (existing != null) {
+                const previous_group = self.opening_group;
+                self.opening_group = group;
+                defer self.opening_group = previous_group;
+                try self.openResourcePane(factory, item.resource, open_options, null);
+            } else {
+                try self.openPathWithOptions(item.resource, open_options);
+            }
+            replacement = destination.activeTab();
+        }
+        const tab = replacement orelse return error.EditorOpeningUnavailable;
+        if (tab == old or tab.input == old.input or tab.image_input == null) return error.ReplacementNotSupported;
+        try self.part.closeEditorWithContext(destination, old, .REPLACE, self.group_actions.transfer);
+        if (sticky) _ = try group.model.stick(tab.input);
+        if (!pinned) _ = try group.model.unpin(tab.input);
+        _ = try group.model.moveEditor(tab.input, @intCast(index));
+        destination.syncActivePane();
+        if (!options.preserve_focus) destination.focus();
     }
 
     /// The quick access SIDE_GROUP target uses the configured split direction,

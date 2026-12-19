@@ -771,6 +771,9 @@ const pane_registry = @import("../../../browser/parts/editor/editorPaneRegistry.
 const Opening = @import("../../../services/editor/browser/editorService.zig").EditorOpening;
 const Input = @import("imagePreviewEditorInput.zig").ImagePreviewEditorInput;
 const BaseInput = @import("../../../common/editor/editorInput.zig").EditorInput;
+const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
+const resolver_common = @import("../../../services/editor/common/editorResolverService.zig");
+const DEFAULT_EDITOR_ASSOCIATION = @import("../../../common/editor.zig").DEFAULT_EDITOR_ASSOCIATION;
 
 const IEditorService = @import("../../../services/editor/common/editorService.zig").IEditorService;
 
@@ -779,9 +782,31 @@ pub const PaneFactory = struct {
     editors: IEditorService,
 
     pub fn descriptor(self: *PaneFactory) pane_registry.Descriptor {
-        return .{ .id = media_preview.IMAGE_PREVIEW_EDITOR_ID, .input_type_id = Input.ID, .context = self, .create = createPaneAt, .resource_input = .{ .matches = media_preview.opensInImagePreview, .create = createInput } };
+        return .{
+            .id = ImagePreviewEditor.ID,
+            .input_type_id = Input.ID,
+            .context = self,
+            .create = createPaneAt,
+            .resource_input = .{ .editor_id = media_preview.IMAGE_PREVIEW_EDITOR_ID, .matches = media_preview.opensInImagePreview, .create = createInput },
+        };
+    }
+
+    /// Port of the image preview registration in
+    /// `MediaPreviewEditorResolverContribution`. Text-only builds keep SVG
+    /// source available by declining resources the decoder cannot render.
+    pub fn registerResolver(self: *PaneFactory, resolver: resolver_common.IEditorResolverService) !IDisposable {
+        return resolver.registerEditor(media_preview.IMAGE_PREVIEW_FILE_PATTERN, .{
+            .id = media_preview.IMAGE_PREVIEW_EDITOR_ID,
+            .label = "Image Preview",
+            .detail = DEFAULT_EDITOR_ASSOCIATION.provider_display_name,
+            .priority = resolver_common.toRegisteredEditorPriorityInfo(.builtin),
+        }, .{ .context = self, .can_support_resource = canSupportResource }, false);
     }
 };
+
+fn canSupportResource(_: ?*anyopaque, resource: []const u8) bool {
+    return media_preview.opensInImagePreview(resource);
+}
 
 fn createInput(allocator: Allocator, path: []const u8) !editor_pane.ResourceInput {
     return imageHandle(try Input.init(allocator, path));

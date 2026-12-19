@@ -144,6 +144,7 @@ test "imagePreviewEditor: a failed show leaves no image and reports a read error
 const Io = std.Io;
 const ui = @import("ui");
 const seedBinary = window_fixture.seedBinary;
+const seedFile = window_fixture.seedFile;
 const test_png_1x1 = window_fixture.test_png_1x1;
 const window_fixture = @import("../../../../test/browser/workbenchTestServices.zig");
 
@@ -155,6 +156,56 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
         fn paneTextAlloc(allocator: Allocator, pane: *@import("../../browser/imagePreviewPane.zig").ImagePreviewPane) ![]u8 {
             const root = pane.body.element orelse return allocator.alloc(u8, 0);
             return root.textContentAlloc(allocator);
+        }
+
+        fn hasPalettePick(wb: anytype, allocator: Allocator, command_id: []const u8) !bool {
+            const source = wb.commands.source();
+            const picks = try source.get_picks(source.context, allocator);
+            defer allocator.free(picks);
+            for (picks) |pick| {
+                if (std.mem.eql(u8, pick.command_id, command_id)) return true;
+            }
+            return false;
+        }
+
+        fn pumpConfigUpdatesForTests(wb: anytype) !void {
+            const config = wb.configuration orelse return;
+            const time_compat = @import("../../../../../base/common/timeCompat.zig");
+            const deadline = time_compat.milliTimestamp(std.testing.io) + 5000;
+            while (config.updates.items.len != 0 or config.update_group.token.load(.acquire) != null) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+                if (time_compat.milliTimestamp(std.testing.io) >= deadline) return error.TestExpectedOperationCompletion;
+                std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
+            }
+            _ = wb.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
+        }
+
+        fn chooseContextMenuSubmenuItem(wb: anytype, submenu_label: []const u8, item_label: []const u8) !void {
+            const service = &wb.context_menu_service;
+            try std.testing.expect(service.handleKey(&.{ .key = .home }));
+            const count = service.current.?.items.items.len;
+            var opened = false;
+            for (0..count) |_| {
+                if (service.current.?.popup.?.focusedItem()) |item| {
+                    if (std.mem.eql(u8, item.label, submenu_label)) {
+                        try std.testing.expect(service.handleKey(&.{ .key = .right }));
+                        opened = true;
+                        break;
+                    }
+                }
+                try std.testing.expect(service.handleKey(&.{ .key = .down }));
+            }
+            if (!opened) return error.TestUnexpectedResult;
+            for (0..16) |_| {
+                if (service.current.?.popup.?.focusedItem()) |item| {
+                    if (std.mem.eql(u8, item.label, item_label)) {
+                        try std.testing.expect(service.handleKey(&.{ .key = .enter }));
+                        return;
+                    }
+                }
+                try std.testing.expect(service.handleKey(&.{ .key = .down }));
+            }
+            return error.TestUnexpectedResult;
         }
 
         test "Workbench: image files open in an image preview tab without touching the file" {
@@ -280,6 +331,249 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
             try std.testing.expectEqual(@as(usize, 1), target.group.model.count());
             try std.testing.expectEqual(@as(usize, 2), workbench.groupCount());
             try std.testing.expect(source.activeTab().?.editor.model == workbench.activeTab().?.editor.model);
+        }
+
+        test "Workbench: SVG image preview and source text switch through title actions and commands" {
+            if (!mediaImage.magickwand_available) return error.SkipZigTest;
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"8\"><rect width=\"16\" height=\"8\" fill=\"#ff0000\"/></svg>";
+            const path = try seedBinary(allocator, io, &tmp, "badge.svg", svg);
+            defer allocator.free(path);
+
+            const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+            defer window.deinit();
+            const wb = window.workbench;
+            try TestWindow.restoreContributions(wb);
+            const pane = wb.activePane().?;
+            const group_id = pane.group.id;
+            try std.testing.expect(wb.activeTab().?.isImage());
+            try std.testing.expectEqualStrings("imagePreview.previewEditor", wb.activeTab().?.input.editor_id.?);
+            try std.testing.expectEqualStrings("workbench.editor.imagePreview", wb.editor_api.activeEditorPane().?.getId());
+            try std.testing.expectEqualStrings("workbench.editor.imagePreview", wb.context_keys.getValue("activeEditor").string);
+            try std.testing.expectEqualStrings(".svg", wb.context_keys.getValue("resourceExtname").string);
+            try std.testing.expect(wb.context_keys.getValue("activeImagePreview").boolean);
+
+            var frame: std.Io.Writer.Allocating = .init(allocator);
+            defer frame.deinit();
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expectEqual(@as(usize, 1), pane.toolbar_hits.items.len);
+            try std.testing.expectEqualStrings("imagePreview.reopenAsText", pane.toolbar_hits.items[0].id);
+            try std.testing.expectEqualStrings("imagePreview.reopenAsText", pane.title_control.primaryActions()[0].id());
+
+            // The breadcrumbs row shows the SVG path and image preview editor type.
+            const control = wb.breadcrumbs.getControl(pane).?;
+            try std.testing.expectEqualStrings("Image Preview", control.editor_type_label.?);
+            try std.testing.expect(control.editor_type_hit != null);
+            try std.testing.expect(try hasPalettePick(wb, allocator, "imagePreview.reopenAsText"));
+            try std.testing.expect(!try hasPalettePick(wb, allocator, "imagePreview.reopenAsPreview"));
+
+            // The title action reopens the same tab as source text.
+            var click = ui.MouseEvent{ .kind = .down, .button = .left, .x = pane.toolbar_hits.items[0].start + 1, .y = pane.rect.y.snap() };
+            try std.testing.expect(TestWindow.dispatchDomPointer(wb, &click));
+            const text_tab = wb.activeTab().?;
+            try std.testing.expect(!text_tab.isImage());
+            try std.testing.expectEqualStrings(path, text_tab.editor.path);
+            try std.testing.expectEqual(@as(usize, 1), pane.group.model.count());
+            try std.testing.expectEqual(group_id, wb.activePane().?.group.id);
+            var line = try text_tab.editor.model.getLineContent(1);
+            defer line.deinit();
+            try std.testing.expectEqualStrings(svg, line.items);
+            try std.testing.expectEqualStrings("workbench.editors.files.textFileEditor", wb.context_keys.getValue("activeEditor").string);
+            try std.testing.expectEqualStrings(".svg", wb.context_keys.getValue("resourceExtname").string);
+            try std.testing.expect(!wb.context_keys.getValue("activeImagePreview").boolean);
+            try std.testing.expect(!try hasPalettePick(wb, allocator, "imagePreview.reopenAsText"));
+            try std.testing.expect(try hasPalettePick(wb, allocator, "imagePreview.reopenAsPreview"));
+
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expectEqual(@as(usize, 1), pane.toolbar_hits.items.len);
+            try std.testing.expectEqualStrings("imagePreview.reopenAsPreview", pane.toolbar_hits.items[0].id);
+            try std.testing.expectEqualStrings("Text Editor", control.editor_type_label.?);
+
+            // Reopen as Image Preview through the title action restores the
+            // image tab in the same slot and updates the context keys.
+            click.x = pane.toolbar_hits.items[0].start + 1;
+            try std.testing.expect(TestWindow.dispatchDomPointer(wb, &click));
+            try std.testing.expect(wb.activeTab().?.isImage());
+            try std.testing.expectEqual(@as(usize, 1), pane.group.model.count());
+            try std.testing.expectEqualStrings(path, wb.activeTab().?.input.resource.?);
+            try std.testing.expectEqualStrings("workbench.editor.imagePreview", wb.context_keys.getValue("activeEditor").string);
+            try std.testing.expectEqualStrings("Image Preview", control.editor_type_label.?);
+
+            // The commands execute the same replacement.
+            _ = try wb.commands.platform.execute("imagePreview.reopenAsText");
+            try std.testing.expect(!wb.activeTab().?.isImage());
+            _ = try wb.commands.platform.execute("imagePreview.reopenAsPreview");
+            try std.testing.expect(wb.activeTab().?.isImage());
+        }
+
+        test "Workbench: SVG reopen action is limited to SVG and the editor type picker switches in place" {
+            if (!mediaImage.magickwand_available) return error.SkipZigTest;
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\"/>";
+            const svg_path = try seedBinary(allocator, io, &tmp, "icon.svg", svg);
+            defer allocator.free(svg_path);
+            const png_path = try seedBinary(allocator, io, &tmp, "icon.png", &test_png_1x1);
+            defer allocator.free(png_path);
+            const second_svg = try seedBinary(allocator, io, &tmp, "second.svg", svg);
+            defer allocator.free(second_svg);
+            const settings_path = try seedFile(allocator, io, &tmp, "settings.json", "{}");
+            defer allocator.free(settings_path);
+
+            const window = try TestWindow.init(allocator, io, &.{ svg_path, png_path }, 80, 20);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.setUserSettingsPaths(&.{settings_path});
+            try TestWindow.restoreContributions(wb);
+            const pane = wb.activePane().?;
+            var frame: std.Io.Writer.Allocating = .init(allocator);
+            defer frame.deinit();
+
+            // A non-SVG image has no SVG reopen action.
+            try std.testing.expect(std.mem.endsWith(u8, pane.activeTab().?.input.resource.?, ".png"));
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expectEqual(@as(usize, 0), pane.toolbar_hits.items.len);
+
+            var svg_tab: ?*@import("../../../../browser/parts/editor/editorPane.zig").Tab = null;
+            for (pane.tabs.items) |tab| {
+                if (tab.isImage() and std.mem.eql(u8, tab.input.resource.?, svg_path)) svg_tab = tab;
+            }
+            try pane.activateTab(svg_tab orelse return error.ExpectedSvgTab);
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expectEqual(@as(usize, 1), pane.toolbar_hits.items.len);
+            try std.testing.expectEqualStrings("imagePreview.reopenAsText", pane.toolbar_hits.items[0].id);
+
+            // Switch to Text Editor from the breadcrumbs editor-type picker.
+            const control = wb.breadcrumbs.getControl(pane).?;
+            const breadcrumb_y = pane.rect.y.snap() + pane.titleHeight();
+            const hit = control.editor_type_hit.?;
+            try std.testing.expect(TestWindow.dispatchDomPointer(wb, &.{ .kind = .down, .button = .left, .x = hit.start + 1, .y = breadcrumb_y }));
+            try TestWindow.chooseContextMenuItem(wb, "Text Editor");
+            try std.testing.expect(!pane.activeTab().?.isImage());
+            try std.testing.expectEqualStrings("Text Editor", control.editor_type_label.?);
+
+            // Switch back to Image Preview from the picker.
+            try renderFrame(wb, &frame.writer);
+            const hit_back = control.editor_type_hit.?;
+            try std.testing.expect(TestWindow.dispatchDomPointer(wb, &.{ .kind = .down, .button = .left, .x = hit_back.start + 1, .y = breadcrumb_y }));
+            try TestWindow.chooseContextMenuItem(wb, "Image Preview");
+            try std.testing.expect(pane.activeTab().?.isImage());
+            try std.testing.expectEqualStrings("Image Preview", control.editor_type_label.?);
+
+            // Set Default persists the editor association and applies it to
+            // newly opened SVG files.
+            try renderFrame(wb, &frame.writer);
+            const default_hit = control.editor_type_hit.?;
+            try std.testing.expect(TestWindow.dispatchDomPointer(wb, &.{ .kind = .down, .button = .left, .x = default_hit.start + 1, .y = breadcrumb_y }));
+            try chooseContextMenuSubmenuItem(wb, "Set Default for '*.{jpg,jpe,jpeg,png,bmp,gif,ico,webp,avif,svg}'", "Text Editor");
+            try pumpConfigUpdatesForTests(wb);
+            try std.testing.expect(!pane.activeTab().?.isImage());
+            try std.testing.expectEqualStrings("Text Editor", control.editor_type_label.?);
+            try wb.openPath(second_svg);
+            try std.testing.expect(!wb.activeTab().?.isImage());
+            try std.testing.expectEqualStrings(second_svg, wb.activeTab().?.editor.path);
+
+            // Restore the natural Image Preview default.
+            try renderFrame(wb, &frame.writer);
+            const restore_hit = control.editor_type_hit.?;
+            try std.testing.expect(TestWindow.dispatchDomPointer(wb, &.{ .kind = .down, .button = .left, .x = restore_hit.start + 1, .y = breadcrumb_y }));
+            try chooseContextMenuSubmenuItem(wb, "Set Default for '*.{jpg,jpe,jpeg,png,bmp,gif,ico,webp,avif,svg}'", "Image Preview");
+            try pumpConfigUpdatesForTests(wb);
+            try std.testing.expect(wb.activeTab().?.isImage());
+            try std.testing.expectEqualStrings("Image Preview", control.editor_type_label.?);
+        }
+
+        test "Workbench: relative SVG paths still get the preview and source actions" {
+            if (!mediaImage.magickwand_available) return error.SkipZigTest;
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\"/>";
+            const path = try seedFile(allocator, io, &tmp, "relative.svg", svg);
+            defer allocator.free(path);
+
+            const window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+            defer window.deinit();
+            const wb = window.workbench;
+            const pane = wb.activePane().?;
+            try std.testing.expect(wb.activeTab().?.isImage());
+            try std.testing.expectEqualStrings(".svg", wb.context_keys.getValue("resourceExtname").string);
+            try std.testing.expectEqualStrings("workbench.editor.imagePreview", wb.context_keys.getValue("activeEditor").string);
+            var frame: std.Io.Writer.Allocating = .init(allocator);
+            defer frame.deinit();
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expectEqual(@as(usize, 1), pane.toolbar_hits.items.len);
+            try std.testing.expectEqualStrings("imagePreview.reopenAsText", pane.toolbar_hits.items[0].id);
+            const control = wb.breadcrumbs.getControl(pane).?;
+            try std.testing.expectEqualStrings("Image Preview", control.editor_type_label.?);
+            _ = try wb.commands.platform.execute("imagePreview.reopenAsText");
+            try std.testing.expect(!wb.activeTab().?.isImage());
+            _ = try wb.commands.platform.execute("imagePreview.reopenAsPreview");
+            try std.testing.expect(wb.activeTab().?.isImage());
+        }
+
+        test "Workbench: SVG reopen commands replace selected tabs and preserve their order" {
+            if (!mediaImage.magickwand_available) return error.SkipZigTest;
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\"/>";
+            const first = try seedBinary(allocator, io, &tmp, "first.svg", svg);
+            defer allocator.free(first);
+            const second = try seedBinary(allocator, io, &tmp, "second.svg", svg);
+            defer allocator.free(second);
+            const third = try seedBinary(allocator, io, &tmp, "third.svg", svg);
+            defer allocator.free(third);
+
+            const Tab = @import("../../../../browser/parts/editor/editorPane.zig").Tab;
+            const tabForPath = struct {
+                fn find(pane: anytype, path: []const u8) ?*Tab {
+                    for (pane.tabs.items) |tab| {
+                        if (tab.input.resource) |resource| {
+                            if (std.mem.eql(u8, resource, path)) return tab;
+                        }
+                    }
+                    return null;
+                }
+            }.find;
+
+            const window = try TestWindow.init(allocator, io, &.{ first, second, third }, 80, 20);
+            defer window.deinit();
+            const wb = window.workbench;
+            const pane = wb.activePane().?;
+            try pane.activateTab(pane.tabs.items[1]);
+            try std.testing.expectEqualStrings(second, wb.activeTab().?.input.resource.?);
+            const active_input = pane.activeTab().?.input;
+            try pane.group.model.setSelection(active_input, &.{pane.tabs.items[0].input});
+            _ = try wb.commands.platform.execute("imagePreview.reopenAsText");
+            try std.testing.expectEqual(@as(usize, 3), pane.group.model.count());
+            try std.testing.expect(!pane.activeTab().?.isImage());
+            try std.testing.expectEqualStrings(second, pane.activeTab().?.editor.path);
+            try std.testing.expect(!tabForPath(pane, first).?.isImage());
+            try std.testing.expect(!tabForPath(pane, second).?.isImage());
+            try std.testing.expect(tabForPath(pane, third).?.isImage());
+
+            const editors = try pane.group.model.getEditors(allocator, .SEQUENTIAL, false);
+            defer allocator.free(editors);
+            try std.testing.expectEqual(@as(usize, 3), editors.len);
+            try std.testing.expectEqualStrings(first, editors[0].resource.?);
+            try std.testing.expectEqualStrings(second, editors[1].resource.?);
+            try std.testing.expectEqualStrings(third, editors[2].resource.?);
+
+            try pane.group.model.setSelection(pane.activeTab().?.input, &.{tabForPath(pane, first).?.input});
+            _ = try wb.commands.platform.execute("imagePreview.reopenAsPreview");
+            try std.testing.expectEqual(@as(usize, 3), pane.group.model.count());
+            try std.testing.expect(tabForPath(pane, first).?.isImage());
+            try std.testing.expect(tabForPath(pane, second).?.isImage());
+            try std.testing.expect(tabForPath(pane, third).?.isImage());
+            try std.testing.expectEqualStrings(second, pane.activeTab().?.input.resource.?);
         }
     };
 }

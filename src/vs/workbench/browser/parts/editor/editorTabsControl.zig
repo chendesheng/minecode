@@ -106,6 +106,7 @@ pub const EditorTabsControl = struct {
             if (std.mem.eql(u8, name, "editorTabsVisible")) return .{ .boolean = pane.tabs_visible };
             if (std.mem.eql(u8, name, "splitEditorsVertically")) return .{ .boolean = self.owner.groups.preferredSideBySideDirection() == .DOWN };
             if (std.mem.eql(u8, name, "resourceScheme")) return .{ .string = @import("../../../common/contextkeys.zig").ResourceContextKey.scheme(tab.input) orelse return .undefined_value };
+            if (std.mem.eql(u8, name, "resourceExtname")) return .{ .string = @import("../../../common/contextkeys.zig").ResourceContextKey.extname(tab.input) orelse return .undefined_value };
             const value = self.owner.context_keys.getContextKeyValue(name);
             if (std.mem.eql(u8, name, "config.workbench.editor.enablePreview") and value == .undefined_value) return .{ .boolean = true };
             return value;

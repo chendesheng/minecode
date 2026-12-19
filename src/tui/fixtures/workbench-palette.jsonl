@@ -496,6 +496,8 @@
 ["imagePreview.zoomIn","Zoom In","Image Preview","",true,false,true,false,false]
 ["imagePreview.zoomOut","Zoom Out","Image Preview","",true,false,true,false,false]
 ["imagePreview.selectZoomLevel","Select Zoom Level","Image Preview","",true,false,true,false,false]
+["imagePreview.reopenAsText","Reopen as Source Text","Image Preview","",true,false,true,false,false]
+["imagePreview.reopenAsPreview","Reopen as Image Preview","Image Preview","",true,false,true,false,false]
 ["imagePreview.openInTextEditor","Open in Text Editor","Image Preview","",true,true,false,false,true]
 ["workbench.action.showAllSymbols","Go to Symbol in Workspace...","","",true,false,false,true,true]
 ["workbench.action.findInFiles","Find in Files","Search","",true,false,false,true,true]

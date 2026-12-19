@@ -1195,7 +1195,7 @@ pub const BreadcrumbsControlCollection = struct {
 
     pub fn showEditorTypePicker(self: *BreadcrumbsControlCollection, pane: *GroupPane, anchor_x: usize, opening_press: bool) !void {
         const active_tab = pane.panes.activePane() orelse return;
-        if (active_tab.isImage() or active_tab.terminal_control != null or active_tab.text_editor_header != null or active_tab.markdown_panel != null) return;
+        if (active_tab.terminal_control != null or active_tab.text_editor_header != null or active_tab.markdown_panel != null) return;
         const info = BreadcrumbsControlFactory.activeEditorInfoForTab(active_tab) orelse return;
         const resolver = self.host.editor_resolver orelse return;
         const context_menu = self.host.context_menu orelse return;
@@ -1295,7 +1295,7 @@ pub const BreadcrumbsControlFactory = struct {
 
     fn currentTab(self: *BreadcrumbsControlFactory) ?*Tab {
         const tab = self.pane.panes.activePane() orelse return null;
-        if (tab.isImage() or tab.terminal_control != null or tab.text_editor_header != null or tab.markdown_panel != null) return null;
+        if (tab.terminal_control != null or tab.text_editor_header != null or tab.markdown_panel != null) return null;
         return tab;
     }
 
@@ -1432,7 +1432,11 @@ pub const BreadcrumbsControlFactory = struct {
         const input = tab.editorInput();
         const original = EditorResourceAccessor.getOriginalUri(input, .{ .support_side_by_side = .PRIMARY });
         const canonical = EditorResourceAccessor.getCanonicalUri(input, .{ .support_side_by_side = .PRIMARY });
-        const uri = original orelse canonical orelse return null;
+        const image_path = if (tab.isImage()) tab.imagePath() else null;
+        const uri = original orelse canonical orelse blk: {
+            const path = image_path orelse return null;
+            break :blk std.Uri{ .scheme = "file", .path = .{ .raw = path } };
+        };
         const path = switch (uri.path) {
             .raw => |value| value,
             .percent_encoded => |value| value,
@@ -1442,6 +1446,8 @@ pub const BreadcrumbsControlFactory = struct {
         if (std.mem.eql(u8, uri.scheme, "file")) {
             if (file) |file_input| {
                 if (!std.fs.path.isAbsolute(file_input.document.path)) relative_path = file_input.document.path;
+            } else if (image_path) |image| {
+                if (!std.fs.path.isAbsolute(image)) relative_path = image;
             }
         }
         return .{
@@ -1458,6 +1464,7 @@ pub const BreadcrumbsControlFactory = struct {
     fn outlineEditor(context: *anyopaque) ?OutlineEditor {
         const self: *BreadcrumbsControlFactory = @ptrCast(@alignCast(context));
         const tab = self.currentTab() orelse return null;
+        if (tab.isImage()) return null;
         return .{ .context = tab, .control = tab.editor, .resource = tab.editor.path, .language_id = tab.editor.languageId() };
     }
     fn fileIcon(context: *anyopaque) ?file_icon_mod.Icon {

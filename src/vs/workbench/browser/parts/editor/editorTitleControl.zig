@@ -88,6 +88,7 @@ pub const EditorTitleControl = struct {
     custom_editor_id: ?[]const u8 = null,
     pane_id: ?[]const u8 = null,
     resource_scheme: ?[]const u8 = null,
+    resource_extname: ?[]const u8 = null,
     widget: ?*DiffWidget = null,
     multi_view: ?MultiDiffView = null,
     widget_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
@@ -132,6 +133,7 @@ pub const EditorTitleControl = struct {
         self.custom_editor_id = null;
         self.pane_id = null;
         self.resource_scheme = null;
+        self.resource_extname = null;
         if (self.widget_listener) |listener| listener.dispose();
         self.widget_listener = null;
         if (self.focused_side_listener) |listener| listener.dispose();
@@ -144,6 +146,7 @@ pub const EditorTitleControl = struct {
         if (self.menu == null) return;
         self.detachWidget();
         self.resource_scheme = model.uri().scheme;
+        self.resource_extname = @import("../../../common/contextkeys.zig").ResourceContextKey.extnameFromUri(model.uri());
         self.text = .{ .model = model, .listener = try model.listenDidChangeLanguage(self, onLanguageChanged), .custom_id = custom_id };
         try self.refresh();
     }
@@ -164,7 +167,9 @@ pub const EditorTitleControl = struct {
         self.detachWidget();
         self.pane_id = pane_id;
         self.custom_editor_id = if (input.resource != null) input.custom_editor_view_type else null;
-        self.resource_scheme = @import("../../../common/contextkeys.zig").ResourceContextKey.scheme(input);
+        const resource_keys = @import("../../../common/contextkeys.zig").ResourceContextKey;
+        self.resource_scheme = resource_keys.scheme(input);
+        self.resource_extname = resource_keys.extname(input);
         if (widget) |value| {
             self.widget = value;
             errdefer self.detachWidget();
@@ -231,6 +236,7 @@ pub const EditorTitleControl = struct {
         if (std.mem.eql(u8, key, "activeWebviewPanelId")) return .{ .string = self.webview_id orelse "" };
         if (std.mem.eql(u8, key, "activeCustomEditorId")) return .{ .string = if (self.text) |text| text.custom_id orelse "" else self.custom_editor_id orelse "" };
         if (std.mem.eql(u8, key, "resourceScheme")) return .{ .string = self.resource_scheme orelse return .undefined_value };
+        if (std.mem.eql(u8, key, "resourceExtname")) return .{ .string = self.resource_extname orelse return .undefined_value };
         if (std.mem.eql(u8, key, "resourceLangId")) return .{ .string = if (self.text) |text| text.model.getLanguageId() else "" };
         if (std.mem.eql(u8, key, "editorLangId")) {
             const text = self.text orelse return .undefined_value;
@@ -299,6 +305,7 @@ pub const EditorTitleControl = struct {
         if (std.mem.eql(u8, icon, "diff-editor-toggle-whitespace")) return icon_presentation.codicon(codicons.Codicon.whitespace, "␣");
         if (std.mem.eql(u8, icon, "open-preview")) return icon_presentation.codicon(codicons.Codicon.openPreview, "◫⌕");
         if (std.mem.eql(u8, icon, "search-refresh")) return icon_presentation.codicon(codicons.Codicon.refresh, "↻");
+        if (std.mem.eql(u8, icon, "go-to-file")) return icon_presentation.codicon(codicons.Codicon.goToFile, "⇥");
         if (std.mem.eql(u8, icon, "preview")) return icon_presentation.codicon(codicons.Codicon.preview, "◫");
         if (std.mem.eql(u8, icon, "file-code")) return icon_presentation.codicon(codicons.Codicon.fileCode, "<>");
         if (std.mem.eql(u8, icon, "map")) return icon_presentation.codicon(codicons.Codicon.map, "▤");

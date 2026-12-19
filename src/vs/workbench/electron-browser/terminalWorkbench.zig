@@ -341,6 +341,7 @@ pub const TerminalWorkbench = struct {
     editor_resolver: editor_resolver_impl.EditorResolverService,
     editor_resolver_api: editor_resolver_common.IEditorResolverService,
     default_editor_registration: IDisposable = .none,
+    image_editor_registration: IDisposable = .none,
     symbol_navigation: go_to_commands.SymbolNavigationActionHost,
     symbol_quick_access: goto_symbol_quick_access.GotoSymbolQuickAccessProvider,
     tunnel_view: ?@import("../contrib/remote/browser/tunnelView.zig").TunnelView = null,
@@ -397,6 +398,7 @@ pub const TerminalWorkbench = struct {
     /// workbench in place. Its layout and service pointers are already stable.
     pub fn initInPlace(self: *TerminalWorkbench, allocator: Allocator, io: Io, view_factory: @import("../browser/parts/editor/editorPane.zig").EditorViewFactory, surface: *ui.Window, services: *ServiceCollection, storage: *storage_mod.StorageService, options: IWorkbenchOptions, state: ?PreviousState) !void {
         const configuration = self.configuration orelse return error.ConfigurationNotInitialized;
+        self.image_editor_registration = .none;
         self.themes_actions = .{};
         self.global_activity_status = .{};
         self.environment_api = .{ .cwd = try @import("../services/textfile/common/textFileService.zig").absolutePath(allocator, io, ".") };
@@ -1188,6 +1190,11 @@ pub const TerminalWorkbench = struct {
         try self.multi_diff_opening.register(&self.editor_panes, self.editor_api);
         self.image_editor_factory = .{ .opening = &self.editor_opening, .editors = self.editor_api };
         try self.editor_panes.registerEditorPane(self.image_editor_factory.descriptor());
+        self.image_editor_registration = try self.image_editor_factory.registerResolver(self.editor_resolver_api);
+        errdefer {
+            self.image_editor_registration.dispose();
+            self.image_editor_registration = .none;
+        }
         self.terminal_editor_factory = .{ .opening = &self.editor_opening, .actions = &self.terminal_controller.action_services };
         try self.editor_panes.registerEditorPane(self.terminal_editor_factory.descriptor());
         try @import("../contrib/searchEditor/browser/searchEditor.contribution.zig").registerPane(&self.editor_opening, &self.editor_panes, &self.icon_registry);
@@ -1789,6 +1796,8 @@ pub const TerminalWorkbench = struct {
         self.breadcrumbs.deinit();
         self.context_view_service.deinit();
         self.markdown_previews.deinit();
+        self.image_editor_registration.dispose();
+        self.image_editor_registration = .none;
         self.default_editor_registration.dispose();
         self.editor_resolver.deinit();
         self.symbol_navigation.deinit();

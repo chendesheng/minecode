@@ -2022,8 +2022,10 @@ remains separate from the service's optional delegate.
   rows use the same text ellipsis, so a file or symbol name that cannot fit
   ends in a trailing `…` instead of a hard cut. The right-aligned editor-type
   dropdown (`breadcrumbsControl.ts`, `editorTypePicker.ts`,
-  `EditorResolverService`) is ported for switching between Text Editor and
-  Markdown Preview (and configuring `workbench.editorAssociations`). Breadcrumb
+  `EditorResolverService`) is ported for switching between Text Editor,
+  Markdown Preview and Image Preview (and configuring
+  `workbench.editorAssociations`). Image preview tabs now show the file-path
+  breadcrumbs row and dropdown too. Breadcrumb
   drag-and-drop, tab context menus/actions toolbar and the symbol-kind filters
   are not ported.
 
@@ -3869,12 +3871,21 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
 - Opening a file that matches the image preview pattern
   (`*.{jpg,jpe,jpeg,png,bmp,gif,ico,webp,avif,svg}`) creates a read-only image
   tab. Already-open images are reused and image tabs restore from `--session`.
-  The PNG-only build continues to open SVG as text.
+  The PNG-only build continues to open SVG as text. The image preview editor is
+  registered with the editor resolver as a built-in editor (`Image Preview`),
+  so the breadcrumbs editor-type dropdown, `workbench.editorAssociations` and
+  Set Default switch between **Text Editor** and **Image Preview** in place.
 - LunaSVG renders static SVG once at its intrinsic size, using the viewBox
   when available. The terminal scales that PNG on zoom. SVG text uses system
   fonts. External image references, scripts, filters and animations are
-  unavailable. **Open in Text Editor** opens SVG source. The SVG-specific
-  upstream action for switching back to preview is still unported.
+  unavailable. For SVG files, the **Reopen as Source Text**
+  (`imagePreview.reopenAsText`, `go-to-file` title action) and **Reopen as
+  Image Preview** (`imagePreview.reopenAsPreview`, `preview` title action)
+  commands replace the active or selected tab through
+  `reopenActiveEditorWith`. They are gated by `activeEditor`/
+  `resourceExtname` (`.svg`) and can be hidden through
+  `hasCustomImagePreview`. The terminal-specific **Image Preview: Open in Text
+  Editor** command remains for the unsupported-terminal message button.
 - Images render with the kitty graphics protocol's Unicode placeholders
   (`U+10EEEE` plus row/column diacritics; the 24-bit image id is the cell
   foreground). The terminal is probed once at startup; kitty and Ghostty are

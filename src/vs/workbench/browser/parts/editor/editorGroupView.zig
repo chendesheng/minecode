@@ -76,6 +76,7 @@ pub const EditorGroupContextKeys = struct {
     can_toggle_readonly: contextkeys.IContextKey,
     active_editor_pane: contextkeys.IContextKey,
     resource_scheme: contextkeys.IContextKey,
+    resource_extname: contextkeys.IContextKey,
     in_multi_diff_editor: contextkeys.IContextKey,
     text_compare_editor_active: contextkeys.IContextKey,
     active_compare_editor_can_swap: contextkeys.IContextKey,
@@ -100,6 +101,7 @@ pub const EditorGroupContextKeys = struct {
             .diff_keys = try .init(keys),
             .can_toggle_readonly = try keys.createKey("activeEditorCanToggleReadonly", .{ .boolean = false }),
             .resource_scheme = try keys.createKey("resourceScheme", null),
+            .resource_extname = try keys.createKey("resourceExtname", null),
             .active_editor_pane = try keys.createKey("activeEditor", .{ .string = "" }),
             .in_multi_diff_editor = try keys.createKey("inMultiDiffEditor", .{ .boolean = false }),
             .text_compare_editor_active = try keys.createKey("textCompareEditorActive", .{ .boolean = false }),
@@ -130,6 +132,8 @@ pub const EditorGroupContextKeys = struct {
         const multi = if (tab) |t| t.isMultiDiff() else false;
         const scheme = @import("../../../common/contextkeys.zig").ResourceContextKey.scheme(if (pane) |p| p.input else null);
         if (scheme) |value| self.resource_scheme.set(.{ .string = value }) else self.resource_scheme.reset();
+        const extname = @import("../../../common/contextkeys.zig").ResourceContextKey.extname(if (pane) |p| p.input else null);
+        if (extname) |value| self.resource_extname.set(.{ .string = value }) else self.resource_extname.reset();
         self.active_editor_pane.set(.{ .string = if (pane) |p| p.getId() else "" });
         self.text_compare_editor_active.set(.{ .boolean = diff != null });
         // Snapshot panes can swap their retained sides even for read-only

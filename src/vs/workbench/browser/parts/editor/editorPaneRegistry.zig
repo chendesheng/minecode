@@ -25,6 +25,8 @@ pub const PanePlacement = struct {
 };
 
 pub const ResourceInputFactory = struct {
+    /// Editor resolver id of the resource editor this factory creates.
+    editor_id: []const u8 = "",
     matches: *const fn ([]const u8) bool,
     create: *const fn (Allocator, []const u8) anyerror!@import("editor.zig").ResourceInput,
 };

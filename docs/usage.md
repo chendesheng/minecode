@@ -780,8 +780,13 @@ terminal-specific tests without compiling the editor.
 Markdown previews and extension READMEs can display PNG, JPEG, GIF, BMP, ICO,
 TIFF and static SVG images in terminals with kitty graphics support. The
 decoder uses the first image in GIF, ICO and TIFF files. Local `.ico` and
-`.svg` files open in the image preview. Use **Image Preview: Open in Text
-Editor** to edit the SVG source.
+`.svg` files open in the image preview. Use the **Reopen as Source Text**
+title action (or **Image Preview: Reopen as Source Text**) to edit the SVG
+source; **Reopen as Image Preview** switches an SVG source tab back. The
+editor-type dropdown in the breadcrumbs row also switches between **Text
+Editor** and **Image Preview** and can save the default for matching files.
+**Image Preview: Open in Text Editor** remains available for the
+unsupported-terminal message button.
 
 The first click in an unfocused image viewer gives it focus. Click again
 to zoom in. Hold **Alt** on macOS or **Ctrl** on Linux and Windows while

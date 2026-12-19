@@ -23,6 +23,7 @@ const editor_input_dispatch = @import("../../../../editor/browser/widget/codeEdi
 const FileEditorInput = @import("../../../common/editor.zig").IFileEditorInput;
 const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
 const TextResourceEditorInput = @import("../../../common/editor/textResourceEditorInput.zig").TextResourceEditorInput;
+const text_file_editor_id = "workbench.editors.files.textFileEditor";
 pub const DiffView = @import("./textDiffEditor.zig").DiffView;
 pub const MultiDiffControl = struct {
     context: *anyopaque,
@@ -344,6 +345,7 @@ pub const Tab = struct {
             .view = view,
             .file_input = input,
             .input = &input.base,
+            .pane_id = text_file_editor_id,
         };
         return self;
     }
@@ -363,6 +365,7 @@ pub const Tab = struct {
             .view = view,
             .file_input = input,
             .input = &input.base,
+            .pane_id = text_file_editor_id,
         };
         return self;
     }
@@ -389,6 +392,7 @@ pub const Tab = struct {
             .file_input = null,
             .text_resource_input = input.retain(),
             .input = input.interface(),
+            .pane_id = text_file_editor_id,
         };
         return self;
     }

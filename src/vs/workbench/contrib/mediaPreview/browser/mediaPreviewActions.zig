@@ -4,7 +4,8 @@
 // Zoom actions resolve the active editor and quick input through Action2.
 // The active image context gates the zoom commands. imagePreview.openInTextEditor
 // is the terminal counterpart of the upstream failed-load message button and
-// `reopenInTextEditor`. The SVG-specific `reopenAsPreview` action is unported.
+// `reopenInTextEditor`. The SVG reopen actions switch between the source text
+// editor and the image preview through `reopenActiveEditorWith`.
 
 pub const category = "Image Preview";
 
@@ -20,19 +21,55 @@ pub const select_zoom_level_title = "Select Zoom Level";
 pub const open_in_text_id = "imagePreview.openInTextEditor";
 pub const open_in_text_title = "Open in Text Editor";
 
-test "mediaPreviewActions: command ids match upstream" {
+pub const reopen_as_text_id = "imagePreview.reopenAsText";
+pub const reopen_as_text_title = "Reopen as Source Text";
+
+pub const reopen_as_preview_id = "imagePreview.reopenAsPreview";
+pub const reopen_as_preview_title = "Reopen as Image Preview";
+
+test "mediaPreviewActions: command ids and metadata match upstream" {
     try @import("std").testing.expectEqualStrings("imagePreview.zoomIn", zoom_in_id);
     try @import("std").testing.expectEqualStrings("imagePreview.zoomOut", zoom_out_id);
     try @import("std").testing.expectEqualStrings("imagePreview.selectZoomLevel", select_zoom_level_id);
+    try @import("std").testing.expectEqualStrings("imagePreview.reopenAsText", reopen_as_text_id);
+    try @import("std").testing.expectEqualStrings("Reopen as Source Text", reopen_as_text_title);
+    try @import("std").testing.expectEqualStrings("imagePreview.reopenAsPreview", reopen_as_preview_id);
+    try @import("std").testing.expectEqualStrings("Reopen as Image Preview", reopen_as_preview_title);
+    try @import("std").testing.expectEqualStrings("go-to-file", svg_actions[0].command.icon.?);
+    try @import("std").testing.expectEqualStrings("preview", svg_actions[1].command.icon.?);
+    try @import("std").testing.expect(svg_actions[0].f1 and svg_actions[1].f1);
+    try @import("std").testing.expect(svg_actions[0].command.precondition != null);
+    try @import("std").testing.expect(svg_actions[1].command.precondition != null);
 }
 
 const std = @import("std");
 const actions = @import("../../../../platform/actions/common/actions.zig");
+const Expr = @import("../../../../platform/contextkey/common/contextkey.zig").Expr;
 const ServicesAccessor = @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 const editor_service = @import("../../../services/editor/common/editorService.zig");
 const quick_input = @import("../../../../platform/quickinput/common/quickInput.zig");
 const active = @import("activeMediaPreview.zig");
 const getImageViewer = active.getImageViewer;
+const image_preview_editor = @import("imagePreviewEditor.zig");
+const media_preview = @import("../common/mediaPreview.zig");
+const editor_commands = @import("../../../browser/parts/editor/editorCommands.zig");
+const DEFAULT_EDITOR_ASSOCIATION = @import("../../../common/editor.zig").DEFAULT_EDITOR_ASSOCIATION;
+const workbench_commands = @import("../../../browser/commands.zig");
+const commands_mod = @import("../../../../platform/commands/common/commands.zig");
+const text_editor_id = @import("../../../services/textfile/common/textFileEditorModel.zig").TYPE_ID;
+
+const image_preview_active = Expr{ .Equals = .{ .key = "activeEditor", .value = .{ .string = image_preview_editor.ImagePreviewEditor.ID } } };
+const resource_svg = Expr{ .Equals = .{ .key = "resourceExtname", .value = .{ .string = ".svg" } } };
+const svg_image_preview_active = Expr{ .And = @constCast(&[_]*const Expr{ &image_preview_active, &resource_svg }) };
+const text_editor_active = Expr{ .Equals = .{ .key = "activeEditor", .value = .{ .string = text_editor_id } } };
+const svg_text_editor_active = Expr{
+    .And = @constCast(&[_]*const Expr{
+        &text_editor_active,
+        &resource_svg,
+        // Extensions can hide this action by setting the context key.
+        &.{ .Not = "hasCustomImagePreview" },
+    }),
+};
 
 fn zoomIn(_: *anyopaque, accessor: ServicesAccessor) anyerror!void {
     if (getImageViewer((try accessor.get(editor_service.editor_service_id)).*)) |viewer| viewer.zoomIn();
@@ -101,4 +138,50 @@ pub const open_in_text_action: actions.Action2 = .{
     .f1 = true,
     .context = @constCast(&{}),
     .run_fn = openInTextEditor,
+};
+
+fn executeReopen(accessor: ServicesAccessor, editor_id: []const u8) !void {
+    const registry = try accessor.get(workbench_commands.commands_id);
+    const args = editor_commands.ReopenActiveEditorWithArgs{ .editor_id = editor_id };
+    _ = try registry.platform.executeWithArgument(
+        editor_commands.REOPEN_ACTIVE_EDITOR_WITH_COMMAND_ID,
+        commands_mod.CommandArgument.from(editor_commands.ReopenActiveEditorWithArgs, &args),
+    );
+}
+
+fn reopenAsText(_: *anyopaque, accessor: ServicesAccessor) anyerror!void {
+    try executeReopen(accessor, DEFAULT_EDITOR_ASSOCIATION.id);
+}
+
+fn reopenAsPreview(_: *anyopaque, accessor: ServicesAccessor) anyerror!void {
+    try executeReopen(accessor, media_preview.IMAGE_PREVIEW_EDITOR_ID);
+}
+
+pub const svg_actions = [_]actions.Action2{
+    .{
+        .command = .{
+            .id = reopen_as_text_id,
+            .title = reopen_as_text_title,
+            .category = category,
+            .icon = "go-to-file",
+            .precondition = &svg_image_preview_active,
+        },
+        .f1 = true,
+        .menus = &.{.{ .id = actions.menu_ids.EditorTitle, .group = "navigation", .when = &svg_image_preview_active }},
+        .context = @constCast(&{}),
+        .run_fn = reopenAsText,
+    },
+    .{
+        .command = .{
+            .id = reopen_as_preview_id,
+            .title = reopen_as_preview_title,
+            .category = category,
+            .icon = "preview",
+            .precondition = &svg_text_editor_active,
+        },
+        .f1 = true,
+        .menus = &.{.{ .id = actions.menu_ids.EditorTitle, .group = "navigation", .when = &svg_text_editor_active }},
+        .context = @constCast(&{}),
+        .run_fn = reopenAsPreview,
+    },
 };

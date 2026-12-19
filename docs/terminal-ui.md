@@ -1482,7 +1482,11 @@ scripts, filters and animation are disabled or unsupported.
 `src/vs/workbench/contrib/mediaPreview/browser/imagePreviewPane.zig` paints the message chrome through a `Window` and the
 image through placeholder cells. Image Preview reads focus and modifiers
 on press. The mounted body handles the matching release and modified wheel
-reports. The message button uses the window's normal click dispatch.
+reports. The message button uses the window's normal click dispatch. The
+pane is registered with `EditorResolverService` as `Image Preview`, so image
+tabs expose the breadcrumbs row and editor-type dropdown. SVG tabs show the
+`Reopen as Source Text`/`Reopen as Image Preview` title actions and commands,
+which switch the active or selected tab through `reopenActiveEditorWith`.
 Clipboard image copy, context menus, native touch gestures, CSS scrollbars
 and pixelated rendering remain open as documented in `docs/design.md`.
 

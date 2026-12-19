@@ -62,6 +62,10 @@ pub const Host = struct {
 };
 
 pub const ImagePreviewEditor = struct {
+    /// Upstream `ImagePreviewEditor.ID`, used as the editor pane id and the
+    /// `activeEditor` context key value.
+    pub const ID = "workbench.editor.imagePreview";
+
     allocator: Allocator,
     host: Host,
     path: []u8,
