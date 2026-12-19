@@ -4,13 +4,19 @@ const std = @import("std");
 const Input = @import("../../common/extensionsInput.zig").ExtensionsInput;
 const IExtension = @import("../../common/extensions.zig").IExtension;
 
-fn collectTag(node: *ui.Node, tag: ui.dom.Tag, out: []*ui.Node, count: *usize) void {
-    if (node.isElement() and node.tag() == tag and count.* < out.len) {
+fn collectActionButtons(node: *ui.Node, in_toolbar: bool, out: []*ui.Node, count: *usize) void {
+    var toolbar = in_toolbar;
+    if (node.isElement() and node.tag() == .ul) {
+        if (node.getAttribute("role")) |role| {
+            if (std.mem.eql(u8, role, "toolbar")) toolbar = true;
+        }
+    }
+    if (toolbar and node.isElement() and node.tag() == .button and count.* < out.len) {
         out[count.*] = node;
         count.* += 1;
     }
     var child = node.firstChild();
-    while (child) |next| : (child = next.nextSibling()) collectTag(next, tag, out, count);
+    while (child) |next| : (child = next.nextSibling()) collectActionButtons(next, toolbar, out, count);
 }
 
 test "ExtensionsInput: owns gallery identity across result replacement" {
@@ -239,8 +245,8 @@ test "ExtensionEditor: mounted pane renders, scrolls, switches tabs and detaches
     defer window.deinit();
     const document_root = try window.document().createElement(.div);
     window.document().setRoot(document_root);
-    try pane.mount(document_root);
-    try pane.paint(0, 0, 70, 20);
+    try pane.createEditor(document_root);
+    try pane.layout(70, 20);
     try window.paintFrame();
 
     const title = try window.grid().rowText(allocator, 0);
@@ -259,7 +265,7 @@ test "ExtensionEditor: mounted pane renders, scrolls, switches tabs and detaches
     // Upstream's ActionBar hierarchy renders each action item as a button.
     var action_buttons: [8]*ui.Node = undefined;
     var action_button_count: usize = 0;
-    collectTag(pane.body.?, .button, &action_buttons, &action_button_count);
+    collectActionButtons(pane.body.?, false, &action_buttons, &action_button_count);
     try std.testing.expectEqual(@as(usize, 3), action_button_count);
     for (action_buttons[0..action_button_count]) |button| {
         try std.testing.expect(button.getAttribute("aria-label") != null);
@@ -274,6 +280,10 @@ test "ExtensionEditor: mounted pane renders, scrolls, switches tabs and detaches
     const click_y = disable_rect.y.snap();
     var action_down = ui.MouseEvent{ .kind = .down, .button = .left, .x = click_x, .y = click_y };
     _ = try window.dispatchMouseAt(&action_down);
+    // A frame can render between the physical press and release. The retained
+    // action button must keep its DOM identity and activate on release.
+    try window.paintFrame();
+    try std.testing.expectEqual(disable_button, action_buttons[0]);
     var action_up = action_down;
     action_up.kind = .up;
     _ = try window.dispatchMouseAt(&action_up);
@@ -288,7 +298,6 @@ test "ExtensionEditor: mounted pane renders, scrolls, switches tabs and detaches
     try std.testing.expect(std.mem.indexOf(u8, first_row, "Extension Guide") != null);
     try std.testing.expect(try pane.handleKey(&.{ .key = .page_down }));
     try std.testing.expect(pane.scroll > 0);
-    try pane.paint(0, 0, 70, 20);
     try window.paintFrame();
     const scrolled_row = try window.grid().rowText(allocator, 7);
     defer allocator.free(scrolled_row);
@@ -296,13 +305,11 @@ test "ExtensionEditor: mounted pane renders, scrolls, switches tabs and detaches
 
     // Tab switching replaces the subview content while keeping the same DOM
     // surface, and returning to Details restores the README row projection.
-    try pane.selectTab(.features);
+    try pane.openTab(.features);
     try std.testing.expect(pane.active_tab == .features);
-    try pane.paint(0, 0, 70, 20);
     try window.paintFrame();
     _ = window.grid();
-    try pane.selectTab(.readme);
-    try pane.paint(0, 0, 70, 20);
+    try pane.openTab(.readme);
     try window.paintFrame();
     const restored = try window.grid().rowText(allocator, 7);
     defer allocator.free(restored);
@@ -474,7 +481,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             // Select a substring of the rendered README instead of its Markdown
             // source. The existing clipboard service receives only that substring.
             try renderFrame(workbench, &out.writer);
-            const layout = &detail.layout.?;
+            const layout = &detail.content_layout.?;
             for (layout.rows, 0..) |row, index| {
                 const value = try layout.rowText(allocator, index);
                 defer allocator.free(value);
@@ -491,8 +498,8 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
                 }
             } else return error.ExpectedReadmeSelectionRow;
 
-            try std.testing.expectEqual(@as(usize, 4), detail.tab_count);
-            try detail.selectTab(.changelog);
+            try std.testing.expectEqual(@as(usize, 4), detail.template.?.navbar.actions.items.len);
+            try detail.openTab(.changelog);
             try std.testing.expectEqualStrings("# Changes\n\nVersion two.", detail.changelog.?);
             try @import("../../browser/extensionEditor.zig").openExtension(&workbench.editor_opening, service, "PUB.USER-EXT");
             try std.testing.expect(workbench.activeTab().? == active);
@@ -532,10 +539,10 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try chooseContextMenuItem(workbench, "Auto Update");
             try std.testing.expect(!service.isAutoUpdateEnabledFor(service.findLocal("pub.user-ext").?.*));
             try std.testing.expectEqualStrings("[\"pub.user-ext\"]", workbench.core.storage_api.get("extensions.donotAutoUpdate", .application, null).?);
-            try detail.selectTab(.dependencies);
+            try detail.openTab(.dependencies);
             out.clearRetainingCapacity();
             try renderFrame(workbench, &out.writer);
-            const link = detail.layout.?.links[0];
+            const link = detail.content_layout.?.links[0];
             try std.testing.expectEqualStrings("minecode-extension-id:pub.system-ext", link.href);
             const link_origin = detail.body.?.boundingRect();
             const link_x = link_origin.x.snap() + 1 + link.start;

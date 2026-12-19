@@ -185,7 +185,9 @@ pub const RegisteredPane = struct {
     context: *anyopaque,
     /// Control exposed by the pane in place of the tab's text editor.
     editor_control: ?*anyopaque = null,
-    paint: *const fn (*anyopaque, usize, usize, usize, usize) anyerror!void,
+    /// Legacy per-frame renderer callback for cell-projected panes. A pane
+    /// that owns retained DOM mounts and updates it itself and omits `paint`.
+    paint: ?*const fn (*anyopaque, usize, usize, usize, usize) anyerror!void = null,
     theme: *const fn (*anyopaque, ?*const theme_colors_mod.ThemeColors) void,
     destroy: *const fn (*anyopaque) void,
     release_input: ?*const fn (*EditorInput) void = null,
@@ -218,10 +220,18 @@ pub const RegisteredPane = struct {
                 get(context).deinit();
             }
             fn mount(context: *anyopaque, parent: *ui.Node) !void {
+                if (comptime @hasDecl(@typeInfo(T).pointer.child, "createEditor")) return get(context).createEditor(parent);
                 try get(context).mount(parent);
             }
         };
-        return .{ .context = pane, .paint = Adapter.paint, .theme = Adapter.theme, .destroy = Adapter.destroy, .body = &pane.body, .mount = if (@hasDecl(@typeInfo(T).pointer.child, "mount")) Adapter.mount else null };
+        return .{
+            .context = pane,
+            .paint = if (comptime @hasDecl(@typeInfo(T).pointer.child, "paint")) Adapter.paint else null,
+            .theme = Adapter.theme,
+            .destroy = Adapter.destroy,
+            .body = &pane.body,
+            .mount = if (@hasDecl(@typeInfo(T).pointer.child, "createEditor") or @hasDecl(@typeInfo(T).pointer.child, "mount")) Adapter.mount else null,
+        };
     }
 };
 
@@ -769,7 +779,8 @@ pub const Tab = struct {
                     self.last_height = h;
                 }
             }
-            return pane.paint(pane.context, x, y, w, h);
+            if (pane.paint) |paint_pane| return paint_pane(pane.context, x, y, w, h);
+            return;
         }
         if (self.terminal_control) |control| return control.render(control.instance, self.element.?, w, h);
         if (self.multi_diff) |multi| {

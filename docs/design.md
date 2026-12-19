@@ -4377,7 +4377,10 @@ a palette item.
   and resolves through the product icon theme. Switching extensions publishes
   the new preview before disposing the old one. The window event fiber waits
   for canceled gallery I/O while other input and frame delivery continue.
-  The README/changelog body is a Markdown row projection like the preview.
+  The editor follows upstream's `createEditor`/`render`/`renderNavbar`/
+  `onNavbarChange`/`open*` lifecycle on a retained DOM template, with no
+  per-frame paint rebuild. The README/changelog body is a Markdown row
+  projection like the preview.
   Images the details webview CSP allows (`https:` and `data:`) share line
   boxes with text and links and are published as ui `img` elements through a pane-owned
   `ui.ImageStore`; the host fetch uses the ported request service with the

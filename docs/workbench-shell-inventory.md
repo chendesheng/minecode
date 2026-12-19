@@ -655,7 +655,10 @@ Settings, Extension Details and Image Preview use body listeners.
   terminal body handles the original pointer sample and projects it into
   the virtual Markdown layout. The dependency test verifies that a press
   alone never opens an editor. The link opens asynchronously on release.
-  Individual header action targets and retained document updates remain open.
+  Header actions, navbar tabs and feature rows are retained DOM controls
+  updated by the upstream `createEditor`/`render`/`open` lifecycle instead
+  of per-frame paint rebuilds. Markdown link activation still resolves
+  through the projected document layout.
 
 ## Method review for themes and menus
 

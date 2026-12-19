@@ -1,14 +1,20 @@
 // Port of `src/vs/workbench/contrib/extensions/browser/extensionEditor.ts`.
-// Terminal adaptation: header, action bar, navbar, feature column and the
-// visible Markdown rows are DOM nodes in the owning `ui.Window`; the header
+// The upstream ExtensionEditor/NavBar lifecycle is preserved: `createEditor`
+// builds the retained template once, `render`/`renderNavbar`/`onNavbarChange`
+// and the `open*` tab methods update it from model and service events, and
+// `layout` reflows the active contents. There is no per-frame paint callback.
+// Terminal adaptations: header, action bar, navbar, feature list and the
+// visible Markdown rows are DOM nodes in the owning `ui.Window`. The header
 // action bar keeps upstream's `.actions-status-container > .monaco-action-bar
-// > .actions-container > .action-item` hierarchy, with `<button>` action labels
-// because terminal activation tracking only synthesizes clicks for controls.
-// The shared Markdown document layout replaces the README/changelog webviews. Local
-// or gallery manifest/README/changelog data is displayed without executing HTML.
-// README images are published as replaced `img` elements over the row layout
-// through a pane-owned image store; as in the details webview's `renderBody`,
-// only `https:` and `data:` sources are displayable.
+// > .actions-container > .action-item` hierarchy with `<button>` action labels
+// and the NavBar renders its actions as buttons. The shared Markdown document
+// layout replaces the README/changelog webviews; dependencies and extension
+// packs use the same Markdown projection instead of browser trees/grids, and
+// Markdown scroll/selection/theme re-projection is handled by terminal view
+// helpers. Local or gallery manifest/README/changelog data is displayed without
+// executing HTML. README images are published as replaced `img` elements over
+// the row layout through a pane-owned image store; as in the details webview's
+// `renderBody`, only `https:` and `data:` sources are displayable.
 const std = @import("std");
 const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
@@ -26,6 +32,7 @@ const app_theme = @import("../../../../platform/theme/common/theme.zig");
 const theme = @import("../../../browser/themeColors.zig");
 const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
 const RequestService = @import("../../../../platform/request/node/requestService.zig").RequestService;
+const additionalDetailsText = renderAdditionalDetails;
 
 pub const Tab = enum {
     readme,
@@ -44,6 +51,39 @@ pub const Tab = enum {
         };
     }
 };
+
+const Action = enum {
+    enable,
+    disable,
+    enable_workspace,
+    disable_workspace,
+    install,
+    uninstall,
+    update,
+    versions,
+    manage,
+    restart_extensions,
+    installing,
+    uninstalling,
+    fn label(self: Action) []const u8 {
+        return switch (self) {
+            .enable => "Enable",
+            .disable => "Disable",
+            .enable_workspace => "Enable (Workspace)",
+            .disable_workspace => "Disable (Workspace)",
+            .install => "Install",
+            .uninstall => "Uninstall",
+            .update => "Update",
+            .versions => "Versions…",
+            .manage => "⚙",
+            .restart_extensions => "Restart Extensions",
+            .installing => "Installing…",
+            .uninstalling => "Uninstalling…",
+        };
+    }
+};
+const action_slot_count = @typeInfo(Action).@"enum".field_names.len;
+const tab_slot_count = @typeInfo(Tab).@"enum".field_names.len;
 
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const gallery = @import("../../../../platform/extensionManagement/common/extensionGalleryService.zig");
@@ -75,16 +115,15 @@ pub const ExtensionEditor = struct {
     input: *input_mod.ExtensionsInput,
     listener: ?SignalSubscription = null,
     arena: std.heap.ArenaAllocator,
+    template: ?Template = null,
     extension: ?model.IExtension = null,
     manifest: std.json.Value = .null,
     feature_tab: features.ExtensionFeaturesTab,
     readme: []const u8 = "No README available.",
     changelog: ?[]const u8 = null,
-    tabs: [5]Tab = undefined,
-    tab_count: usize = 0,
     active_tab: Tab = .readme,
     content: ?markdown.Content = null,
-    layout: ?document.Document = null,
+    content_layout: ?document.Document = null,
     additional_content: ?markdown.Content = null,
     additional_layout: ?document.Document = null,
     additional_scroll: usize = 0,
@@ -94,16 +133,19 @@ pub const ExtensionEditor = struct {
     scroll: usize = 0,
     viewport: usize = 0,
     width: usize = 0,
+    height: usize = 0,
     palette: ?*const theme.ThemeColors = null,
     status: []const u8 = "",
     focus_area: enum { body, actions, navbar, feature_list, additional } = .body,
     focused_action: usize = 0,
-    action_origin_x: usize = 0,
-    action_origin_y: usize = 0,
-    action_bindings: [6]ActionBinding = undefined,
-    action_nodes: [6]?*ui.Node = @splat(null),
+    action_bindings: [action_slot_count]ActionBinding = undefined,
+    action_entries: [action_slot_count]ActionEntry = @splat(.{}),
+    action_order: [6]Action = undefined,
+    action_order_len: usize = 0,
+    feature_rows: std.array_list.Managed(FeatureRow),
     window: ?*dispatch.Queue = null,
     body: ?*ui.Node = null,
+    current_identifier: []const u8 = "",
     asset_job: ?*AssetJob = null,
     mermaid: mermaid_renderer.Renderer,
     mermaid_completion: dispatch.Task = .{},
@@ -132,8 +174,10 @@ pub const ExtensionEditor = struct {
             .mermaid = .{ .allocator = allocator },
             .images = undefined,
             .image_specs = std.array_list.Managed(document.ImageSpec).init(allocator),
+            .feature_rows = std.array_list.Managed(FeatureRow).init(allocator),
         };
         self.images = ui.ImageStore.init(allocator, runtime, "") catch |err| {
+            self.feature_rows.deinit();
             self.image_specs.deinit();
             allocator.destroy(self);
             return err;
@@ -142,6 +186,9 @@ pub const ExtensionEditor = struct {
         self.image_runtime = runtime;
         self.images.setOnChange(.{ .context = self, .notify = onImagesChanged });
         self.images.on_runtime_change = .{ .context = self, .notify = onImageRuntimeChanged };
+        for (&self.action_bindings, 0..) |*binding, index| {
+            binding.* = .{ .editor = self, .action = @fromBackingInt(@intCast(index)), .index = 0 };
+        }
         if (window) |queue| {
             self.image_completion = .{ .queue = queue, .context = self, .run = onImageCompletion, .progress = true };
             self.mermaid_completion = .{ .queue = queue, .context = self, .run = onMermaidCompletion, .progress = true };
@@ -169,7 +216,12 @@ pub const ExtensionEditor = struct {
         self.images.deinit();
         if (self.request_service) |*service| service.deinit();
         self.request_service = null;
+        self.feature_rows.deinit();
         self.image_specs.deinit();
+        if (self.template) |*template| {
+            template.navbar.deinit();
+            self.template = null;
+        }
         if (self.body) |body| {
             body.remove();
             body.release();
@@ -199,6 +251,8 @@ pub const ExtensionEditor = struct {
         self.remote_assets = job.future.await(self.window.?.io) catch null;
         self.update() catch {
             self.status = "Unable to load extension details.";
+            self.renderTemplateSafe();
+            self.renderActiveViewSafe();
         };
         return true;
     }
@@ -219,6 +273,8 @@ pub const ExtensionEditor = struct {
         // from observing the new inventory.
         self.update() catch {
             self.status = "Unable to load extension details.";
+            self.renderTemplateSafe();
+            self.renderActiveViewSafe();
         };
     }
 
@@ -289,9 +345,12 @@ pub const ExtensionEditor = struct {
         // The renderer result changes the parsed content (code fence to image
         // or terminal diagram), unlike an image source that only changes the
         // row projection. Re-parse with the cached result.
-        self.refreshContent() catch {
+        self.reloadMarkdown() catch {
             self.status = "Unable to render Mermaid diagram.";
+            self.renderTemplateSafe();
+            self.renderActiveViewSafe();
         };
+        self.renderActiveViewSafe();
         return true;
     }
 
@@ -337,17 +396,19 @@ pub const ExtensionEditor = struct {
     fn rebuildDocumentAfterImages(self: *ExtensionEditor) void {
         self.syncImages() catch {
             self.status = "Unable to load extension details.";
+            self.renderTemplateSafe();
             return;
         };
         if (self.width == 0) return;
         const content = if (self.content) |*value| value else return;
-        if (self.layout) |*layout| layout.deinit();
-        self.layout = null;
-        self.layout = document.build(self.allocator, content, self.documentWidth() -| 2, self.buildOptions()) catch null;
+        if (self.content_layout) |*document_layout| document_layout.deinit();
+        self.content_layout = null;
+        self.content_layout = document.build(self.allocator, content, self.documentWidth() -| 2, self.buildOptions()) catch null;
         // Inline images can move a selection's columns even when the number
         // of rows stays the same, just as in MarkdownPreview.
         if (self.selection_area == .body) self.selection.clear();
         self.clampScroll();
+        self.renderActiveViewSafe();
     }
 
     fn onImageRuntimeChanged(context: *anyopaque) void {
@@ -357,15 +418,15 @@ pub const ExtensionEditor = struct {
 
     fn clearContent(self: *ExtensionEditor) void {
         if (self.selection_area == .body) self.selection.clear();
-        if (self.layout) |*layout| layout.deinit();
-        self.layout = null;
+        if (self.content_layout) |*document_layout| document_layout.deinit();
+        self.content_layout = null;
         if (self.content) |*content| content.deinit();
         self.content = null;
     }
 
     fn clearAdditionalDetails(self: *ExtensionEditor) void {
         if (self.selection_area == .additional) self.selection.clear();
-        if (self.additional_layout) |*layout| layout.deinit();
+        if (self.additional_layout) |*document_layout| document_layout.deinit();
         self.additional_layout = null;
         if (self.additional_content) |*content| content.deinit();
         self.additional_content = null;
@@ -394,15 +455,22 @@ pub const ExtensionEditor = struct {
     fn selectFeature(self: *ExtensionEditor, index: usize) !void {
         if (self.feature_tab.select(index)) {
             self.scroll = 0;
-            try self.refreshContent();
+            try self.reloadMarkdown();
+            self.renderActiveViewSafe();
         }
     }
 
-    fn refreshAdditionalDetails(self: *ExtensionEditor) !void {
+    fn renderAdditionalDetails(self: *ExtensionEditor, container: *ui.Node, extension: ?*const model.IExtension) !void {
         self.clearAdditionalDetails();
-        const extension = self.extension orelse return;
-        const remote = self.service.galleryInfo(extension.identifier);
-        const source = try renderAdditionalDetails(self.allocator, extension, remote, self.manifest, self.service.gallery_url);
+        const template = if (self.template) |*value| value else return;
+        const doc = container.ownerDocument();
+        const layer = try doc.createElement(.div);
+        try layer.setStyle(.{ .position = .absolute, .display = .none });
+        _ = try container.appendChild(layer);
+        template.additional_layer = layer;
+        const extension_value = extension orelse return;
+        const remote = self.service.galleryInfo(extension_value.identifier);
+        const source = try additionalDetailsText(self.allocator, extension_value.*, remote, self.manifest, self.service.gallery_url);
         defer self.allocator.free(source);
         self.additional_content = try markdown.parseDocument(self.allocator, self.io, source, self.markdownOptions());
         const width = self.additionalWidth();
@@ -416,11 +484,6 @@ pub const ExtensionEditor = struct {
             return std.Io.Dir.cwd().readFileAlloc(self.io, path, allocator, .limited(16 * 1024 * 1024)) catch continue;
         }
         return null;
-    }
-
-    fn addTab(self: *ExtensionEditor, tab: Tab) void {
-        self.tabs[self.tab_count] = tab;
-        self.tab_count += 1;
     }
 
     fn hasItems(value: std.json.Value) bool {
@@ -437,13 +500,13 @@ pub const ExtensionEditor = struct {
         self.manifest = .null;
         self.readme = "No README available.";
         self.changelog = null;
-        self.tab_count = 0;
-        self.addTab(.readme);
         const local = self.service.findLocal(self.input.identifier);
         const extension = local orelse if (self.input.snapshot.state == .Uninstalled) &self.input.snapshot else {
             self.readme = "Extension is no longer installed.";
             self.active_tab = .readme;
-            return self.refreshContent();
+            try self.feature_tab.setManifestWithRuntime(.null, false);
+            if (self.template != null) try self.render(false);
+            return;
         };
         const allocator = self.arena.allocator();
         self.extension = try extension.clone(allocator);
@@ -468,16 +531,8 @@ pub const ExtensionEditor = struct {
         } else if (self.asset_job != null) {
             self.readme = "Loading extension details…";
         }
-        if (self.manifest != .null) self.addTab(.features);
-        if (self.changelog != null) self.addTab(.changelog);
-        if (hasItems(features.property(self.manifest, "extensionDependencies"))) self.addTab(.dependencies);
-        if (hasItems(features.property(self.manifest, "extensionPack"))) self.addTab(.extensionPack);
-        for (self.tabs[0..self.tab_count]) |tab| {
-            if (tab == self.active_tab) break;
-        } else self.active_tab = .readme;
         try self.feature_tab.setManifestWithRuntime(self.manifest, self.service.getRuntimeStatus(self.input.identifier) != null);
-        try self.refreshAdditionalDetails();
-        try self.refreshContent();
+        if (self.template != null) try self.render(false);
     }
 
     fn dependencyContent(self: *ExtensionEditor, key: []const u8) ![]u8 {
@@ -492,40 +547,247 @@ pub const ExtensionEditor = struct {
         return output.toOwnedSlice();
     }
 
-    fn refreshContent(self: *ExtensionEditor) !void {
-        const source = switch (self.active_tab) {
-            .readme => try self.allocator.dupe(u8, self.readme),
-            .changelog => try self.allocator.dupe(u8, self.changelog orelse "No changelog available."),
-            .features => try self.feature_tab.renderSelectedWithRuntime(self.manifest, self.service.getRuntimeStatus(self.input.identifier)),
-            .dependencies => try self.dependencyContent("extensionDependencies"),
-            .extensionPack => try self.dependencyContent("extensionPack"),
+    fn activeMarkdownSource(self: *ExtensionEditor) ![]const u8 {
+        return switch (self.active_tab) {
+            .readme => self.readme,
+            .changelog => self.changelog orelse "No changelog available.",
+            .features => self.feature_tab.renderSelectedWithRuntime(self.manifest, self.service.getRuntimeStatus(self.input.identifier)),
+            .dependencies => self.dependencyContent("extensionDependencies"),
+            .extensionPack => self.dependencyContent("extensionPack"),
         };
-        defer self.allocator.free(source);
+    }
+
+    fn reloadMarkdown(self: *ExtensionEditor) !void {
+        const source = try self.activeMarkdownSource();
+        defer switch (self.active_tab) {
+            .features, .dependencies, .extensionPack => self.allocator.free(source),
+            else => {},
+        };
+        try self.renderMarkdown(source);
+    }
+
+    /// Upstream `renderMarkdown` renders markdown through the document
+    /// renderer and wraps it in a webview. The terminal stores the parsed
+    /// document and row layout; `renderBody` mounts the visible rows into the
+    /// active document layer.
+    fn renderMarkdown(self: *ExtensionEditor, source: []const u8) !void {
         var content = try markdown.parseDocument(self.allocator, self.io, source, self.markdownOptions());
         if (self.content) |*old| content.restoreDisclosures(old);
         self.clearContent();
         self.content = content;
         try self.syncImages();
-        if (self.width > 0) self.layout = try document.build(self.allocator, &self.content.?, self.documentWidth() -| 2, self.buildOptions());
+        if (self.width > 0) self.content_layout = try document.build(self.allocator, &self.content.?, self.documentWidth() -| 2, self.buildOptions());
         self.clampScroll();
     }
 
-    pub fn selectTab(self: *ExtensionEditor, tab: Tab) !void {
-        for (self.tabs[0..self.tab_count]) |candidate| {
-            if (candidate != tab) continue;
-            if (self.active_tab == tab) return;
-            self.clearContent();
-            self.active_tab = tab;
-            if (tab != .features and self.focus_area == .feature_list) self.focus_area = .body;
-            self.scroll = 0;
-            try self.refreshContent();
+    fn openMarkdown(self: *ExtensionEditor, source: []const u8, no_content_copy: []const u8, container: *ui.Node) !void {
+        const template = if (self.template) |*value| value else return;
+        const doc = container.ownerDocument();
+        const layer = try doc.createElement(.div);
+        try layer.setStyle(.{ .position = .absolute, .display = .none });
+        _ = try container.appendChild(layer);
+        template.document_layer = layer;
+        self.renderMarkdown(source) catch |err| {
+            if (err == error.OutOfMemory) return err;
+            const message = try doc.createElement(.p);
+            try message.setTextContent(no_content_copy);
+            _ = try container.appendChild(message);
             return;
+        };
+        try self.renderBody();
+    }
+
+    fn openDetails(self: *ExtensionEditor, extension: ?*const model.IExtension, container: *ui.Node) !void {
+        if (self.manifest != .null and hasItems(features.property(self.manifest, "extensionPack")) and self.shallRenderAsExtensionPack(self.manifest)) {
+            try self.openExtensionPackReadme(extension, self.manifest, container);
+            return;
+        }
+        try self.openMarkdown(self.readme, "No README available.", container);
+    }
+
+    fn shallRenderAsExtensionPack(self: *const ExtensionEditor, manifest: std.json.Value) bool {
+        _ = self;
+        const categories = features.property(manifest, "categories");
+        if (categories != .array) return false;
+        for (categories.array.items) |category| {
+            if (category == .string and std.ascii.eqlIgnoreCase(category.string, "extension packs")) return true;
+        }
+        return false;
+    }
+
+    fn openExtensionPackReadme(self: *ExtensionEditor, extension: ?*const model.IExtension, manifest: std.json.Value, container: *ui.Node) !void {
+        _ = extension;
+        const pack = features.property(manifest, "extensionPack");
+        var source: std.Io.Writer.Allocating = .init(self.allocator);
+        defer source.deinit();
+        if (pack == .array) {
+            try source.writer.print("Extension Pack ({d})\n\n", .{pack.array.items.len});
+            const pack_list = try self.dependencyContent("extensionPack");
+            defer self.allocator.free(pack_list);
+            try source.writer.writeAll(pack_list);
+            try source.writer.writeAll("\n\n");
+        }
+        try source.writer.writeAll(self.readme);
+        try self.openMarkdown(source.written(), "No README available.", container);
+    }
+
+    fn openChangelog(self: *ExtensionEditor, extension: ?*const model.IExtension, container: *ui.Node) !void {
+        _ = extension;
+        try self.openMarkdown(self.changelog orelse "No Changelog available.", "No Changelog available.", container);
+    }
+
+    fn openFeatures(self: *ExtensionEditor, extension: ?*const model.IExtension, container: *ui.Node) !void {
+        _ = extension;
+        if (self.manifest == .null) return;
+        const template = if (self.template) |*value| value else return;
+        const doc = container.ownerDocument();
+        const features_layer = try doc.createElement(.div);
+        try features_layer.setStyle(.{ .position = .absolute, .display = .none });
+        try features_layer.addEventListener(.{ .context = self, .click = onFeatureClick });
+        _ = try container.appendChild(features_layer);
+        template.feature_layer = features_layer;
+        const divider = try doc.createElement(.div);
+        try divider.setStyle(.{ .position = .absolute, .display = .none });
+        _ = try features_layer.appendChild(divider);
+        template.feature_divider = divider;
+        const layer = try doc.createElement(.div);
+        try layer.setStyle(.{ .position = .absolute, .display = .none });
+        _ = try container.appendChild(layer);
+        template.document_layer = layer;
+        const source = try self.activeMarkdownSource();
+        defer self.allocator.free(source);
+        try self.renderMarkdown(source);
+        try self.renderBody();
+    }
+
+    fn openExtensionDependencies(self: *ExtensionEditor, extension: ?*const model.IExtension, container: *ui.Node) !void {
+        _ = extension;
+        const source = try self.dependencyContent("extensionDependencies");
+        defer self.allocator.free(source);
+        if (source.len == 0) {
+            const message = try container.ownerDocument().createElement(.p);
+            try setStyleIfChanged(message, .{ .position = .absolute, .left = cellsDim(1), .top = cellsDim(0), .color = list.colors(self.palette).dim });
+            try setTextIfChanged(message, "No Dependencies");
+            _ = try container.appendChild(message);
+            return;
+        }
+        try self.openMarkdown(source, "No Dependencies", container);
+    }
+
+    fn openExtensionPack(self: *ExtensionEditor, extension: ?*const model.IExtension, container: *ui.Node) !void {
+        _ = extension;
+        if (self.manifest == .null) return;
+        const source = try self.dependencyContent("extensionPack");
+        defer self.allocator.free(source);
+        try self.renderExtensionPack(source, container);
+    }
+
+    fn renderExtensionPack(self: *ExtensionEditor, source: []const u8, container: *ui.Node) !void {
+        try self.openMarkdown(source, "No extension pack members", container);
+    }
+
+    fn onNavbarChangeCallback(context: *anyopaque, id: Tab, focus: bool) void {
+        const self: *ExtensionEditor = @ptrCast(@alignCast(context));
+        self.onNavbarChange(id, focus) catch |err| {
+            std.log.warn("Extension editor tab failed: {s}", .{@errorName(err)});
+        };
+    }
+
+    fn onNavbarChange(self: *ExtensionEditor, id: Tab, focus: bool) !void {
+        _ = focus;
+        const template = if (self.template) |*value| value else return;
+        self.clearContent();
+        self.clearAdditionalDetails();
+        self.feature_rows.clearRetainingCapacity();
+        template.details_container = null;
+        template.content_container = null;
+        template.additional_details_container = null;
+        template.feature_layer = null;
+        template.feature_divider = null;
+        template.document_layer = null;
+        template.additional_layer = null;
+        template.content.clearChildren();
+        self.active_tab = id;
+        if (id != .features and self.focus_area == .feature_list) self.focus_area = .body;
+        if (id != .readme and id != .features and id != .changelog and id != .dependencies and id != .extensionPack) return;
+        try self.open(id);
+        try self.renderHeader();
+        self.renderActiveViewSafe();
+        self.requestPresentation();
+    }
+
+    fn open(self: *ExtensionEditor, id: Tab) !void {
+        const template = if (self.template) |*value| value else return;
+        const doc = template.content.ownerDocument();
+        const details = try doc.createElement(.div);
+        try details.setStyle(.{ .position = .absolute, .display = .none });
+        _ = try template.content.appendChild(details);
+        template.details_container = details;
+        const content_container = try doc.createElement(.div);
+        try content_container.setStyle(.{ .position = .absolute, .display = .none });
+        _ = try details.appendChild(content_container);
+        template.content_container = content_container;
+        const additional_container = try doc.createElement(.div);
+        try additional_container.setStyle(.{ .position = .absolute, .display = .none });
+        _ = try details.appendChild(additional_container);
+        template.additional_details_container = additional_container;
+        // Render additional details synchronously to avoid flicker.
+        const extension = if (self.extension) |*value| value else null;
+        try self.renderAdditionalDetails(additional_container, extension);
+        switch (id) {
+            .readme => try self.openDetails(extension, content_container),
+            .features => try self.openFeatures(extension, content_container),
+            .changelog => try self.openChangelog(extension, content_container),
+            .dependencies => try self.openExtensionDependencies(extension, content_container),
+            .extensionPack => try self.openExtensionPack(extension, content_container),
         }
     }
 
+    pub fn openTab(self: *ExtensionEditor, tab: Tab) !void {
+        const template = if (self.template) |*value| value else return;
+        if (template.navbar.@"switch"(tab)) {
+            self.renderActiveViewSafe();
+            return;
+        }
+        if (tab == .extensionPack) _ = template.navbar.@"switch"(.readme);
+    }
+
+    pub fn clearInput(self: *ExtensionEditor) void {
+        self.clearContent();
+        self.clearAdditionalDetails();
+        self.feature_rows.clearRetainingCapacity();
+        if (self.template) |*template| {
+            template.navbar.listener = null;
+            template.navbar.clear();
+            template.content.clearChildren();
+            template.details_container = null;
+            template.content_container = null;
+            template.additional_details_container = null;
+            template.feature_layer = null;
+            template.feature_divider = null;
+            template.document_layer = null;
+            template.additional_layer = null;
+        }
+    }
+
+    fn cycleTab(self: *ExtensionEditor, reverse: bool) !void {
+        const template = if (self.template) |*value| value else return;
+        if (template.navbar.actions.items.len == 0) return;
+        const count = template.navbar.actions.items.len;
+        var current: usize = 0;
+        for (template.navbar.actions.items, 0..) |action, index| {
+            if (action.id == self.active_tab) {
+                current = index;
+                break;
+            }
+        }
+        const next = if (reverse) (current + count - 1) % count else (current + 1) % count;
+        try self.openTab(template.navbar.actions.items[next].id);
+    }
+
     fn clampScroll(self: *ExtensionEditor) void {
-        self.scroll = @min(self.scroll, if (self.layout) |*layout| layout.maxScroll(self.viewport, false) else 0);
-        self.additional_scroll = @min(self.additional_scroll, if (self.additional_layout) |*layout| layout.maxScroll(self.viewport, false) else 0);
+        self.scroll = @min(self.scroll, if (self.content_layout) |*document_layout| document_layout.maxScroll(self.viewport, false) else 0);
+        self.additional_scroll = @min(self.additional_scroll, if (self.additional_layout) |*document_layout| document_layout.maxScroll(self.viewport, false) else 0);
     }
 
     fn iconText(self: *const ExtensionEditor, value: icon_presentation.Icon) []const u8 {
@@ -539,10 +801,12 @@ pub const ExtensionEditor = struct {
         // diagrams and the resolved README colors when the theme changes.
         const changed = self.mermaid.setOptions(self.mermaidOptions());
         if (changed and self.content != null and self.window != null) {
-            self.refreshContent() catch {
+            self.reloadMarkdown() catch {
                 self.status = "Unable to refresh extension details.";
             };
         }
+        self.renderTemplateSafe();
+        self.renderActiveViewSafe();
     }
 
     fn mermaidOptions(self: *const ExtensionEditor) mermaid_renderer.Options {
@@ -564,17 +828,13 @@ pub const ExtensionEditor = struct {
         };
     }
 
-    fn cycleTab(self: *ExtensionEditor, reverse: bool) !void {
-        for (self.tabs[0..self.tab_count], 0..) |tab, i| if (tab == self.active_tab) {
-            const next = if (reverse) (i + self.tab_count - 1) % self.tab_count else (i + 1) % self.tab_count;
-            return self.selectTab(self.tabs[next]);
-        };
-    }
-
     pub fn handleKey(self: *ExtensionEditor, event: *const ui.KeyEvent) !bool {
         if (self.clipboard) |clipboard| {
-            if (self.selectionDocument()) |layout| {
-                if (try self.selection.handleKey(layout.rowSource(), self.allocator, event, .{ .context = clipboard.context, .write = clipboard.write_text })) return true;
+            if (self.selectionDocument()) |document_layout| {
+                if (try self.selection.handleKey(document_layout.rowSource(), self.allocator, event, .{ .context = clipboard.context, .write = clipboard.write_text })) {
+                    try self.renderActiveView();
+                    return true;
+                }
             }
         }
         switch (event.key) {
@@ -624,6 +884,8 @@ pub const ExtensionEditor = struct {
                         else => selected,
                     };
                     try self.selectFeature(index);
+                    self.renderTemplateSafe();
+                    try self.renderActiveView();
                     return true;
                 }
                 const scroll = if (self.focus_area == .additional) &self.additional_scroll else &self.scroll;
@@ -640,39 +902,10 @@ pub const ExtensionEditor = struct {
             else => return false,
         }
         self.clampScroll();
+        self.renderTemplateSafe();
+        try self.renderActiveView();
         return true;
     }
-
-    const Action = enum {
-        enable,
-        disable,
-        enable_workspace,
-        disable_workspace,
-        install,
-        uninstall,
-        update,
-        versions,
-        manage,
-        restart_extensions,
-        installing,
-        uninstalling,
-        fn label(self: Action) []const u8 {
-            return switch (self) {
-                .enable => "Enable",
-                .disable => "Disable",
-                .enable_workspace => "Enable (Workspace)",
-                .disable_workspace => "Disable (Workspace)",
-                .install => "Install",
-                .uninstall => "Uninstall",
-                .update => "Update",
-                .versions => "Versions…",
-                .manage => "⚙",
-                .restart_extensions => "Restart Extensions",
-                .installing => "Installing…",
-                .uninstalling => "Uninstalling…",
-            };
-        }
-    };
 
     fn actions(self: *ExtensionEditor, result: *[6]Action) []Action {
         const restart = self.service.runtimeState(self.input.identifier) == .RestartExtensions;
@@ -735,17 +968,16 @@ pub const ExtensionEditor = struct {
                 }.run);
                 errdefer menu.deinit();
                 try @import("extensionsActions.zig").addManagementActions(menu, self.service, extension, null);
-                var available: [6]Action = undefined;
-                var anchor_x = self.action_origin_x;
-                var anchor_y = self.action_origin_y;
-                for (self.actions(&available), 0..) |item, index| {
-                    if (item != .manage) continue;
-                    if (self.action_nodes[index]) |node| {
-                        const rect = node.boundingRect();
-                        anchor_x = rect.x.snap();
-                        anchor_y = rect.y.snap();
-                    }
-                    break;
+                var anchor_x: usize = 0;
+                var anchor_y: usize = 0;
+                if (self.action_entries[@backingInt(Action.manage)].button) |node| {
+                    const rect = node.boundingRect();
+                    anchor_x = rect.x.snap();
+                    anchor_y = rect.y.snap();
+                } else if (self.body) |body| {
+                    const rect = body.boundingRect();
+                    anchor_x = rect.x.snap();
+                    anchor_y = rect.y.snap() + 3;
                 }
                 try context.showContextMenu(menu, .{ .x = @min(anchor_x, self.width -| 1), .y = anchor_y });
             },
@@ -764,10 +996,6 @@ pub const ExtensionEditor = struct {
         }
     }
 
-    pub fn pointerAt(_: *ExtensionEditor, _: usize, y: usize) !?ui.Pointer {
-        return if (y == 3 or y == 5) .pointer else .default;
-    }
-
     fn onActionClick(context: ?*anyopaque, event: *ui.MouseEvent) void {
         const binding: *ActionBinding = @ptrCast(@alignCast(context.?));
         event.preventDefault();
@@ -779,12 +1007,14 @@ pub const ExtensionEditor = struct {
         self.runAction(binding.action) catch {
             self.status = "Unable to manage extension.";
         };
+        self.renderTemplateSafe();
+        self.renderActiveViewSafe();
     }
 
     fn selectionDocument(self: *ExtensionEditor) ?*document.Document {
         return switch (self.selection_area) {
-            .body => if (self.layout) |*layout| layout else null,
-            .additional => if (self.additional_layout) |*layout| layout else null,
+            .body => if (self.content_layout) |*document_layout| document_layout else null,
+            .additional => if (self.additional_layout) |*document_layout| document_layout else null,
         };
     }
 
@@ -808,16 +1038,18 @@ pub const ExtensionEditor = struct {
         var local = event.*;
         local.x -|= origin.x.snap();
         local.y -|= origin.y.snap();
-        if (event.kind == .move) if (event.document.?.defaultView()) |window| {
-            window.pointer = (self.pointerAt(local.x, local.y) catch null) orelse .default;
-        };
         // The virtual document owns text selection, including link activation
         // after a release without a drag. Suppress a second DOM selection.
         event.preventDefault();
         event.stopPropagation();
-        _ = self.handleDocumentMouse(&local) catch |err| {
+        const handled = self.handleDocumentMouse(&local) catch |err| {
             std.log.warn("Extension editor input failed: {s}", .{@errorName(err)});
+            return;
         };
+        if (handled) {
+            self.renderTemplateSafe();
+            self.renderActiveViewSafe();
+        }
     }
 
     fn handleDocumentMouse(self: *ExtensionEditor, event: *const ui.MouseEvent) !bool {
@@ -827,8 +1059,8 @@ pub const ExtensionEditor = struct {
             self.selection_area = area;
         }
         const kind = kind: {
-            if (self.selectionDocument()) |layout| {
-                switch (try self.selection.handleMouse(layout.rowSource(), self.allocator, self.selectionViewport(), event)) {
+            if (self.selectionDocument()) |document_layout| {
+                switch (try self.selection.handleMouse(document_layout.rowSource(), self.allocator, self.selectionViewport(), event)) {
                     .ignored => {},
                     .changed => {
                         self.focus_area = if (self.selection_area == .additional) .additional else .body;
@@ -841,7 +1073,7 @@ pub const ExtensionEditor = struct {
                         const source = if (additional) &self.additional_content else &self.content;
                         if (event.detail <= 1 and !event.mods.shift and event.x >= viewport.left and source.* != null) {
                             const options = if (additional) document.BuildOptions{ .indent_prefixes = true } else self.buildOptions();
-                            if (try layout.toggleDisclosure(&source.*.?, options, viewport.first_row + event.y - viewport.top, event.x - viewport.left)) {
+                            if (try document_layout.toggleDisclosure(&source.*.?, options, viewport.first_row + event.y - viewport.top, event.x - viewport.left)) {
                                 self.selection.clear();
                                 self.clampScroll();
                                 return true;
@@ -860,21 +1092,10 @@ pub const ExtensionEditor = struct {
             },
             .down => {
                 if (event.button != .left) return false;
-                if (event.y == 5) {
-                    self.focus_area = .navbar;
-                    var x: usize = 1;
-                    for (self.tabs[0..self.tab_count]) |tab| {
-                        const end = x + tab.label().len + 2;
-                        if (event.x >= x and event.x < end) return blk: {
-                            try self.selectTab(tab);
-                            break :blk true;
-                        };
-                        x = end;
-                    }
-                } else if (event.y >= 7 and event.x >= 1) {
+                if (event.y >= 7 and event.x >= 1) {
                     if (self.additionalWidth() > 0 and event.x > self.bodyWidth()) {
                         self.focus_area = .additional;
-                        if (self.additional_layout) |*layout| if (layout.linkAt(self.additional_scroll + event.y - 7, event.x -| (self.bodyWidth() + 2))) |href| {
+                        if (self.additional_layout) |*document_layout| if (document_layout.linkAt(self.additional_scroll + event.y - 7, event.x -| (self.bodyWidth() + 2))) |href| {
                             if (std.mem.startsWith(u8, href, "minecode-extension-category:")) {
                                 const category = href["minecode-extension-category:".len..];
                                 const query = try std.fmt.allocPrint(self.allocator, "@category:\"{s}\"", .{category});
@@ -887,19 +1108,15 @@ pub const ExtensionEditor = struct {
                         return true;
                     }
                     const feature_width = self.featureListWidth();
-                    if (feature_width > 0 and event.x < feature_width) {
-                        self.focus_area = .feature_list;
-                        try self.selectFeature(event.y - 7);
-                        return true;
-                    }
+                    if (feature_width > 0 and event.x < feature_width) return true;
                     self.focus_area = .body;
                     const document_x = if (feature_width > 0) feature_width + 1 else 0;
-                    if (self.layout) |*layout| if (layout.linkAt(self.scroll + event.y - 7, event.x -| (document_x + 1))) |href| {
+                    if (self.content_layout) |*document_layout| if (document_layout.linkAt(self.scroll + event.y - 7, event.x -| (document_x + 1))) |href| {
                         if ((self.active_tab == .dependencies or self.active_tab == .extensionPack) and std.mem.startsWith(u8, href, "minecode-extension-id:")) {
                             const identifier = href["minecode-extension-id:".len..];
                             try self.service.open(identifier);
                         } else if (std.mem.startsWith(u8, href, "#")) {
-                            if (layout.anchorElement(href)) |target| self.scroll = @intFromFloat(@max(0, target.top));
+                            if (document_layout.anchorElement(href)) |target| self.scroll = @intFromFloat(@max(0, target.top));
                         } else if (std.mem.startsWith(u8, href, "https://") or std.mem.startsWith(u8, href, "http://")) {
                             if (self.opener) |opener| opener.requestOpen(href) catch {};
                         }
@@ -921,13 +1138,16 @@ pub const ExtensionEditor = struct {
         }
     }
 
-    pub fn mount(self: *ExtensionEditor, parent: *ui.Node) !void {
+    pub fn createEditor(self: *ExtensionEditor, parent: *ui.Node) !void {
         if (self.body) |body| {
             if (body.parent != parent) _ = try parent.appendChild(body);
+            try self.render(false);
             return;
         }
-        const body = try parent.ownerDocument().createElement(.div);
-        try body.addEventListener(.{
+        const doc = parent.ownerDocument();
+        const root = try doc.createElement(.div);
+        try root.setAttribute("role", "document");
+        try root.addEventListener(.{
             .context = self,
             .key_down = onKeyDown,
             .mouse_down = onMouse,
@@ -936,71 +1156,187 @@ pub const ExtensionEditor = struct {
             .click = onMouse,
             .wheel = onMouse,
         });
-        _ = try parent.appendChild(body);
-        self.body = body.retain();
+        try root.setStyle(.{ .position = .absolute, .overflow = .hidden });
+        _ = try parent.appendChild(root);
+        self.body = root.retain();
+        errdefer {
+            root.remove();
+            root.release();
+            self.body = null;
+        }
+
+        const header = try doc.createElement(.div);
+        _ = try root.appendChild(header);
+        const icon_container = try doc.createElement(.div);
+        _ = try header.appendChild(icon_container);
+        const icon = try RetainedText.create(doc, icon_container);
+        const details = try doc.createElement(.div);
+        _ = try header.appendChild(details);
+        const name = try RetainedText.create(doc, details);
+        const subtitle = try RetainedText.create(doc, details);
+        const description = try RetainedText.create(doc, details);
+        const actions_status = try doc.createElement(.div);
+        _ = try details.appendChild(actions_status);
+        const action_bar = try doc.createElement(.div);
+        try setStyleIfChanged(action_bar, .{
+            .position = .absolute,
+            .left = cellsDim(0),
+            .top = cellsDim(0),
+            .width = .{ .percent = 100 },
+            .height = cellsDim(1),
+            .overflow = .hidden,
+        });
+        _ = try actions_status.appendChild(action_bar);
+        const action_list = try doc.createElement(.ul);
+        try action_list.setAttribute("role", "toolbar");
+        try setStyleIfChanged(action_list, .{
+            .display = .flex,
+            .flex_direction = .row,
+            .align_items = .center,
+            .gap = .{ .column = 1 },
+            .margin = .all(0),
+            .padding = .all(0),
+            .width = .{ .percent = 100 },
+            .height = cellsDim(1),
+            .white_space = .nowrap,
+            .overflow = .hidden,
+        });
+        _ = try action_bar.appendChild(action_list);
+        const status_text = try RetainedText.create(doc, actions_status);
+
+        const body_node = try doc.createElement(.div);
+        _ = try root.appendChild(body_node);
+        const navbar_element = try doc.createElement(.div);
+        _ = try body_node.appendChild(navbar_element);
+        const content = try doc.createElement(.div);
+        _ = try body_node.appendChild(content);
+
+        self.template = .{
+            .root = root,
+            .header = header,
+            .icon_container = icon_container,
+            .icon = icon,
+            .details = details,
+            .name = name,
+            .subtitle = subtitle,
+            .description = description,
+            .actions_status_container = actions_status,
+            .extension_action_bar = action_bar,
+            .action_list = action_list,
+            .status_text = status_text,
+            .body = body_node,
+            .navbar = NavBar.init(self.allocator, self, navbar_element),
+            .content = content,
+        };
+        try self.render(false);
     }
 
-    pub fn paint(self: *ExtensionEditor, x: usize, y: usize, w: usize, h: usize) !void {
-        if (w == 0 or h == 0) return;
-        self.action_origin_x = x;
-        self.action_origin_y = y + 3;
+    fn render(self: *ExtensionEditor, preserve_focus: bool) !void {
+        const template = if (self.template) |*value| value else return;
+        template.extension = self.extension;
+        template.manifest = self.manifest;
+        try self.renderHeader();
+        try self.renderNavbar(preserve_focus);
+    }
+
+    fn renderNavbar(self: *ExtensionEditor, preserve_focus: bool) !void {
+        const template = if (self.template) |*value| value else return;
+        template.navbar.listener = null;
+        template.content.clearChildren();
+        self.clearContent();
+        self.clearAdditionalDetails();
+        self.feature_rows.clearRetainingCapacity();
+        template.details_container = null;
+        template.content_container = null;
+        template.additional_details_container = null;
+        template.feature_layer = null;
+        template.feature_divider = null;
+        template.document_layer = null;
+        template.additional_layer = null;
+        if (!std.mem.eql(u8, self.current_identifier, self.input.identifier)) {
+            self.current_identifier = self.input.identifier;
+            self.scroll = 0;
+            self.additional_scroll = 0;
+        }
+        template.navbar.clear();
+        try template.navbar.push(.readme, "Details", "Extension details, rendered from the extension's 'README.md' file");
+        if (self.manifest != .null) {
+            try template.navbar.push(.features, "Features", "Lists features contributed by this extension");
+        }
+        if (self.changelog != null) {
+            try template.navbar.push(.changelog, "Changelog", "Extension update history, rendered from the extension's 'CHANGELOG.md' file");
+        }
+        if (hasItems(features.property(self.manifest, "extensionDependencies"))) {
+            try template.navbar.push(.dependencies, "Dependencies", "Lists extensions this extension depends on");
+        }
+        if (hasItems(features.property(self.manifest, "extensionPack")) and !self.shallRenderAsExtensionPack(self.manifest)) {
+            try template.navbar.push(.extensionPack, "Extension Pack", "Lists extensions those will be installed together with this extension");
+        }
+        if (self.active_tab != .readme) {
+            if (!template.navbar.@"switch"(self.active_tab)) self.active_tab = .readme;
+        }
+        const current = template.navbar.current_id orelse .readme;
+        self.active_tab = current;
+        try self.renderHeader();
+        try self.onNavbarChange(current, !preserve_focus);
+        template.navbar.listener = .{ .context = self, .notify = onNavbarChangeCallback };
+    }
+
+    fn renderHeader(self: *ExtensionEditor) !void {
+        const template = if (self.template) |*value| value else return;
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
+        const allocator = scratch.allocator();
         const colors = list.colors(self.palette);
         const bg = if (self.palette) |p| p.colorOr("editor.background", colors.background) else colors.background;
         const fg = if (self.palette) |p| p.colorOr("editor.foreground", colors.foreground) else colors.foreground;
-        if (self.width != w) {
-            self.selection.clear();
-            if (self.layout) |*layout| layout.deinit();
-            self.layout = null;
-            self.width = w;
-            if (self.content) |*content| self.layout = try document.build(self.allocator, content, self.documentWidth() -| 2, self.buildOptions());
-            if (self.additional_layout) |*layout| layout.deinit();
-            self.additional_layout = null;
-            if (self.additionalWidth() > 0) if (self.additional_content) |*content| {
-                self.additional_layout = try document.build(self.allocator, content, self.additionalWidth() -| 2, .{ .indent_prefixes = true });
-            };
-            if (self.additionalWidth() == 0 and self.focus_area == .additional) self.focus_area = .body;
-        }
-        self.viewport = h -| 7;
-        self.clampScroll();
-        const body = self.body orelse return;
-        try body.setStyle(.{ .position = .absolute, .width = .{ .cells = @floatFromInt(w) }, .height = .{ .cells = @floatFromInt(h) }, .background = bg, .overflow = .hidden });
-        body.clearChildren();
-        try self.renderDom(body, w, h, fg, bg, colors);
-    }
-
-    /// Builds the editor body from the existing header/markdown layout. The
-    /// header rows, action bar, tabs, feature column, dividers and document
-    /// lines become absolutely positioned nodes in the retained body surface;
-    /// the cell geometry (columns, widths, scroll offsets and truncation) is
-    /// unchanged. Mouse handling still uses the owner's coordinate formulas.
-    fn renderDom(self: *ExtensionEditor, root: *ui.Node, width: usize, height: usize, foreground: ui.Color, background: ui.Color, colors: list.Colors) !void {
-        const doc = root.ownerDocument();
-        const header_height = @min(height, 6);
-        const header = try doc.createElement(.div);
-        try header.setStyle(.{
+        const width = self.width;
+        const height = self.height;
+        const visible = width > 0 and height > 0;
+        try setStyleIfChanged(template.root, .{
             .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = @floatFromInt(width) },
-            .height = .{ .cells = @floatFromInt(header_height) },
+            .width = cellsDim(width),
+            .height = cellsDim(height),
+            .background = bg,
             .overflow = .hidden,
         });
-        _ = try root.appendChild(header);
+        try setStyleIfChanged(template.header, .{
+            .position = .absolute,
+            .left = cellsDim(0),
+            .top = cellsDim(0),
+            .width = cellsDim(width),
+            .height = cellsDim(@min(height, 6)),
+            .overflow = .hidden,
+        });
+        const has_extension = self.extension != null;
+        const details_left: usize = if (has_extension) 1 else 0;
+        if (visible and has_extension) {
+            try setStyleIfChanged(template.icon_container, .{
+                .position = .absolute,
+                .left = cellsDim(0),
+                .top = cellsDim(0),
+                .width = cellsDim(1),
+                .height = cellsDim(1),
+                .overflow = .hidden,
+            });
+        } else try hideNode(template.icon_container);
+        if (visible) {
+            try setStyleIfChanged(template.details, .{
+                .position = .absolute,
+                .left = cellsDim(details_left),
+                .top = cellsDim(0),
+                .width = cellsDim(width -| details_left),
+                .height = cellsDim(@min(height, 6)),
+                .overflow = .hidden,
+            });
+        } else try hideNode(template.details);
 
-        const strong = TextStyle{ .color = foreground, .bold = true };
-        const normal = TextStyle{ .color = foreground };
+        const strong = TextStyle{ .color = fg, .bold = true };
+        const normal = TextStyle{ .color = fg };
         const dim = TextStyle{ .color = colors.dim };
-        // Upstream marks the focused action button with a `focusBorder`
-        // outline. Cell text spans cannot draw an outline, so the terminal
-        // uses that color as the focused action's background instead of an
-        // underline (which reads as a link decoration).
-        const focus_background = if (self.palette) |palette|
-            palette.colorOr("focusBorder", .{ .r = 0, .g = 127, .b = 212 })
-        else
-            ui.Color{ .r = 0, .g = 127, .b = 212 };
         if (self.extension) |extension| {
-            _ = try appendEllipsizedText(doc, header, 0, 0, 1, self.iconText(icon_presentation.codicon(codicons.Codicon.extensions, "X")), strong);
-            _ = try appendEllipsizedText(doc, header, 2, 0, width -| 2, extension.display_name, strong);
+            try template.icon.set(allocator, 0, 0, if (visible) 1 else 0, self.iconText(icon_presentation.codicon(codicons.Codicon.extensions, "X")), strong);
+            try template.name.set(allocator, 1, 0, if (visible) width -| 2 else 0, extension.display_name, strong);
             var info_buffer: [512]u8 = undefined;
             var count_buffer: [32]u8 = undefined;
             var rating_buffer: [32]u8 = undefined;
@@ -1009,147 +1345,400 @@ pub const ExtensionEditor = struct {
             const verified = if (extension.publisher_verified) self.iconText(icon_presentation.codicon(codicons.Codicon.verifiedFilled, "✓")) else "";
             const download = if (installs != null) self.iconText(icon_presentation.codicon(codicons.Codicon.cloudDownload, "↓")) else "";
             const info = std.fmt.bufPrint(&info_buffer, "{s}{s}  v{s}  {s}{s}{s}{s}{s}", .{ verified, extension.publisher, extension.version, if (extension.is_pre_release) "Pre-Release" else if (extension.state == .Uninstalled) "Marketplace" else if (extension.is_builtin) "Built-in" else "Installed", download, installs orelse "", if (rating != null) "  " else "", rating orelse "" }) catch extension.publisher;
-            if (height > 1) _ = try appendEllipsizedText(doc, header, 1, 1, width -| 1, info, dim);
-            if (height > 2) _ = try appendEllipsizedText(doc, header, 1, 2, width -| 1, extension.description, normal);
-        } else _ = try appendEllipsizedText(doc, header, 0, 0, width, self.input.base.getName(), strong);
+            try template.subtitle.set(allocator, 0, 1, if (visible and height > 1) width -| 1 else 0, info, dim);
+            try template.description.set(allocator, 0, 2, if (visible and height > 2) width -| 1 else 0, extension.description, normal);
+        } else {
+            try template.icon.set(allocator, 0, 0, 0, "", strong);
+            try template.name.set(allocator, 0, 0, if (visible) width else 0, self.input.base.getName(), strong);
+            try template.subtitle.set(allocator, 0, 1, 0, "", dim);
+            try template.description.set(allocator, 0, 2, 0, "", normal);
+        }
+        const status = if (self.service.management_error != null) "Extension management operation failed." else if (self.service.runtimeState(self.input.identifier)) |action| switch (action) {
+            .RestartExtensions => "Restart Extensions to apply the change.",
+        } else self.status;
+        if (visible and height > 3) {
+            try setStyleIfChanged(template.actions_status_container, .{
+                .position = .absolute,
+                .left = cellsDim(0),
+                .top = cellsDim(3),
+                .width = cellsDim(width -| 1),
+                .height = cellsDim(2),
+                .overflow = .hidden,
+            });
+        } else try hideNode(template.actions_status_container);
+        try template.status_text.set(allocator, 0, 1, if (visible and height > 4) width -| 1 else 0, status, dim);
+        try self.renderActions(colors);
+        try setStyleIfChanged(template.body, .{
+            .position = .absolute,
+            .left = cellsDim(0),
+            .top = cellsDim(0),
+            .width = cellsDim(width),
+            .height = cellsDim(height),
+            .overflow = .hidden,
+            .pointer_events = .none,
+        });
+        if (visible and height > 5) {
+            try setStyleIfChanged(template.navbar.element, .{
+                .position = .absolute,
+                .left = cellsDim(0),
+                .top = cellsDim(5),
+                .width = cellsDim(width),
+                .height = cellsDim(1),
+                .overflow = .hidden,
+                .pointer_events = .auto,
+            });
+        } else try hideNode(template.navbar.element);
+        try template.navbar.render(width, height, fg, colors.dim);
+        if (visible and height > 7) {
+            try setStyleIfChanged(template.content, .{
+                .position = .absolute,
+                .left = cellsDim(0),
+                .top = cellsDim(7),
+                .width = cellsDim(width),
+                .height = cellsDim(height - 7),
+                .overflow = .hidden,
+                .pointer_events = .auto,
+            });
+        } else try hideNode(template.content);
+    }
 
-        if (height > 3) {
-            const actions_status = try doc.createElement(.div);
-            try actions_status.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = 1 },
-                .top = .{ .cells = 3 },
-                .width = .{ .cells = @floatFromInt(width -| 1) },
-                .height = .{ .cells = 1 },
-                .overflow = .hidden,
-            });
-            _ = try header.appendChild(actions_status);
-            const action_bar = try doc.createElement(.div);
-            try action_bar.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = 0 },
-                .top = .{ .cells = 0 },
-                .width = .{ .percent = 100 },
-                .height = .{ .cells = 1 },
-                .overflow = .hidden,
-            });
-            _ = try actions_status.appendChild(action_bar);
-            const action_list = try doc.createElement(.ul);
-            try action_list.setAttribute("role", "toolbar");
-            try action_list.setStyle(.{
-                .display = .flex,
-                .flex_direction = .row,
-                .align_items = .center,
-                .gap = .{ .column = 1 },
-                .margin = .all(0),
-                .padding = .all(0),
-                .width = .{ .percent = 100 },
-                .height = .{ .cells = 1 },
-                .white_space = .nowrap,
-                .overflow = .hidden,
-            });
-            _ = try action_bar.appendChild(action_list);
-            var available: [6]Action = undefined;
-            for (self.actions(&available), 0..) |action, i| {
-                const action_text = if (action == .manage)
-                    self.iconText(icon_presentation.codicon(codicons.Codicon.gear, "⚙"))
-                else
-                    action.label();
-                const focused = self.focus_area == .actions and self.focused_action == i;
-                self.action_bindings[i] = .{ .editor = self, .action = action, .index = i };
-                self.action_nodes[i] = null;
-                const action_item = try doc.createElement(.li);
-                try action_item.setAttribute("role", "presentation");
-                try action_item.setStyle(.{
-                    .display = .block,
-                    .flex_shrink = 0,
-                    .overflow = .hidden,
-                });
-                _ = try action_list.appendChild(action_item);
+    fn renderActions(self: *ExtensionEditor, colors: list.Colors) !void {
+        const template = if (self.template) |*value| value else return;
+        const list_node = template.action_list;
+        const focus_background = if (self.palette) |palette|
+            palette.colorOr("focusBorder", .{ .r = 0, .g = 127, .b = 212 })
+        else
+            ui.Color{ .r = 0, .g = 127, .b = 212 };
+        var available: [6]Action = undefined;
+        const current = self.actions(&available);
+        var present: [action_slot_count]bool = @splat(false);
+        for (current, 0..) |action, visible_index| {
+            const index = @backingInt(action);
+            present[index] = true;
+            const doc = list_node.ownerDocument();
+            if (self.action_entries[index].button == null) {
+                const item = try doc.createElement(.li);
+                try item.setAttribute("role", "presentation");
                 const button = try doc.createElement(.button);
                 try button.setAttribute("type", "button");
+                const text = try doc.createText(action.label());
+                _ = try button.appendChild(text);
+                try button.addEventListener(.{ .context = &self.action_bindings[index], .click = onActionClick });
+                _ = try item.appendChild(button);
+                _ = try list_node.appendChild(item);
+                self.action_entries[index] = .{ .item = item, .button = button, .text = text };
+            }
+            const entry = &self.action_entries[index];
+            const item = entry.item.?;
+            const button = entry.button.?;
+            const text = entry.text.?;
+            const action_text = if (action == .manage)
+                self.iconText(icon_presentation.codicon(codicons.Codicon.gear, "⚙"))
+            else
+                action.label();
+            if (button.getAttribute("aria-label") == null or !std.mem.eql(u8, button.getAttribute("aria-label").?, action_text))
                 try button.setAttribute("aria-label", action_text);
-                try button.setStyle(.{
-                    .display = .flex,
-                    .align_items = .center,
-                    .height = .{ .cells = 1 },
-                    .padding = .{ .left = 1, .right = 1 },
-                    .white_space = .pre,
-                    .overflow = .hidden,
-                    .user_select = .none,
-                    .pointer = .pointer,
-                    .color = colors.selection_foreground,
-                    .background = if (focused) focus_background else colors.active_selection,
-                });
-                try button.setTextContent(action_text);
-                try button.addEventListener(.{ .context = &self.action_bindings[i], .click = onActionClick });
-                _ = try action_item.appendChild(button);
-                self.action_nodes[i] = button;
+            try setTextIfChanged(text, action_text);
+            const focused = self.focus_area == .actions and self.focused_action == visible_index;
+            try setStyleIfChanged(button, .{
+                .display = .flex,
+                .align_items = .center,
+                .height = cellsDim(1),
+                .padding = .{ .left = 1, .right = 1 },
+                .white_space = .pre,
+                .overflow = .hidden,
+                .user_select = .none,
+                .pointer = .pointer,
+                .color = colors.selection_foreground,
+                .background = if (focused) focus_background else colors.active_selection,
+            });
+            try setStyleIfChanged(item, .{
+                .display = .block,
+                .flex_shrink = 0,
+                .overflow = .hidden,
+            });
+            self.action_bindings[index].action = action;
+            self.action_bindings[index].index = visible_index;
+        }
+        for (&self.action_entries, 0..) |*entry, index| {
+            if (present[index]) continue;
+            if (entry.item) |item| try hideNode(item);
+        }
+        var same_order = self.action_order_len == current.len;
+        if (same_order) {
+            for (current, 0..) |action, index| {
+                if (self.action_order[index] != action) {
+                    same_order = false;
+                    break;
+                }
             }
         }
-        if (height > 4) _ = try appendEllipsizedText(doc, header, 1, 4, width -| 1, if (self.service.management_error != null) "Extension management operation failed." else if (self.service.runtimeState(self.input.identifier)) |action| switch (action) {
-            .RestartExtensions => "Restart Extensions to apply the change.",
-        } else self.status, dim);
-        if (height > 5) {
-            var col: usize = 1;
-            for (self.tabs[0..self.tab_count]) |tab| {
-                if (col >= width) break;
-                const style = if (tab == self.active_tab) strong else dim;
-                _ = try appendEllipsizedText(doc, header, col, 5, width - col, tab.label(), style);
-                col += tab.label().len + 2;
+        if (!same_order) {
+            for (current) |action| {
+                const item = self.action_entries[@backingInt(action)].item.?;
+                _ = try list_node.appendChild(item);
             }
+            for (current, 0..) |action, index| self.action_order[index] = action;
+            self.action_order_len = current.len;
         }
+    }
+    fn renderActiveViewSafe(self: *ExtensionEditor) void {
+        self.renderActiveView() catch |err| {
+            std.log.warn("Extension editor content update failed: {s}", .{@errorName(err)});
+        };
+        self.requestPresentation();
+    }
 
-        if (height <= 7) return;
-        const body = try doc.createElement(.div);
-        try body.setStyle(.{
+    fn renderTemplateSafe(self: *ExtensionEditor) void {
+        self.renderHeader() catch |err| {
+            std.log.warn("Extension editor template update failed: {s}", .{@errorName(err)});
+        };
+    }
+
+    fn requestPresentation(self: *ExtensionEditor) void {
+        const body = self.body orelse return;
+        if (body.ownerDocument().defaultView()) |window| window.requestPresentation();
+    }
+
+    pub fn layout(self: *ExtensionEditor, w: usize, h: usize) !void {
+        if (w == 0 or h == 0) return;
+        const width_changed = self.width != w;
+        self.width = w;
+        self.height = h;
+        self.viewport = h -| 7;
+        if (width_changed) {
+            self.selection.clear();
+            if (self.content_layout) |*layout_value| layout_value.deinit();
+            self.content_layout = null;
+            if (self.content) |*content| self.content_layout = try document.build(self.allocator, content, self.documentWidth() -| 2, self.buildOptions());
+            if (self.additional_layout) |*layout_value| layout_value.deinit();
+            self.additional_layout = null;
+            if (self.additionalWidth() > 0) if (self.additional_content) |*content| {
+                self.additional_layout = try document.build(self.allocator, content, self.additionalWidth() -| 2, .{ .indent_prefixes = true });
+            };
+            if (self.additionalWidth() == 0 and self.focus_area == .additional) self.focus_area = .body;
+        }
+        self.clampScroll();
+        try self.renderHeader();
+        try self.renderActiveView();
+    }
+
+    fn renderActiveView(self: *ExtensionEditor) !void {
+        const template = if (self.template) |*value| value else return;
+        if (self.width == 0 or self.height <= 7) return;
+        const colors = list.colors(self.palette);
+        const bg = if (self.palette) |p| p.colorOr("editor.background", colors.background) else colors.background;
+        const fg = if (self.palette) |p| p.colorOr("editor.foreground", colors.foreground) else colors.foreground;
+        const viewport = self.viewport;
+        const details = template.details_container orelse return;
+        try setStyleIfChanged(details, .{
             .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 7 },
-            .width = .{ .cells = @floatFromInt(width) },
-            .height = .{ .cells = @floatFromInt(height - 7) },
+            .left = cellsDim(0),
+            .top = cellsDim(0),
+            .width = cellsDim(self.width),
+            .height = cellsDim(self.height - 7),
             .overflow = .hidden,
         });
-        _ = try root.appendChild(body);
-
+        const content_container = template.content_container orelse return;
+        try setStyleIfChanged(content_container, .{
+            .position = .absolute,
+            .left = cellsDim(0),
+            .top = cellsDim(0),
+            .width = cellsDim(self.bodyWidth()),
+            .height = cellsDim(viewport),
+            .overflow = .hidden,
+        });
+        const additional_container = template.additional_details_container orelse return;
+        const additional_width = self.additionalWidth();
+        if (additional_width > 0 and self.additional_layout != null and viewport > 0) {
+            try setStyleIfChanged(additional_container, .{
+                .position = .absolute,
+                .left = cellsDim(self.bodyWidth()),
+                .top = cellsDim(0),
+                .width = cellsDim(additional_width + 1),
+                .height = cellsDim(viewport),
+                .overflow = .hidden,
+            });
+        } else try hideNode(additional_container);
+        const doc = content_container.ownerDocument();
         const feature_width = self.featureListWidth();
-        if (feature_width > 0) {
-            for (self.feature_tab.available[0..@min(self.feature_tab.available.len, self.viewport)], 0..) |feature, index| {
-                const selected = index == self.feature_tab.selected;
-                const focused = selected and self.focus_area == .feature_list;
-                const row = try doc.createElement(.div);
-                try row.setStyle(.{
+        if (template.feature_layer) |layer| {
+            if (feature_width > 0 and viewport > 0) {
+                try setStyleIfChanged(layer, .{
                     .position = .absolute,
-                    .left = .{ .cells = 0 },
-                    .top = .{ .cells = @floatFromInt(index) },
-                    .width = .{ .cells = @floatFromInt(feature_width) },
-                    .height = .{ .cells = 1 },
+                    .left = cellsDim(0),
+                    .top = cellsDim(0),
+                    .width = cellsDim(feature_width + 1),
+                    .height = cellsDim(viewport),
                     .overflow = .hidden,
-                    // Upstream's list keeps the selected row on
-                    // `list.activeSelectionBackground` while the list owns the
-                    // focus and falls back to the inactive color otherwise.
-                    .background = if (selected)
-                        (if (focused) colors.active_selection else colors.inactive_selection)
-                    else
-                        background,
                 });
-                _ = try body.appendChild(row);
-                _ = try appendEllipsizedText(doc, row, 1, 0, feature_width -| 1, feature.label, .{
-                    .color = if (selected) colors.selection_foreground else foreground,
-                });
-            }
-            for (0..self.viewport) |row| try appendGlyph(doc, body, feature_width, row, '│', dim);
+                if (template.feature_divider) |divider| {
+                    try setStyleIfChanged(divider, .{
+                        .position = .absolute,
+                        .left = cellsDim(feature_width),
+                        .top = cellsDim(0),
+                        .width = cellsDim(1),
+                        .height = cellsDim(viewport),
+                        .overflow = .hidden,
+                    });
+                    divider.clearChildren();
+                    for (0..viewport) |row| try appendGlyph(doc, divider, 0, row, '│', .{ .color = colors.dim });
+                }
+                try self.renderFeatureRows(colors, fg, bg, feature_width);
+            } else try hideNode(layer);
         }
+        try self.renderBody();
+        try self.renderAdditionalBody(colors, fg);
+        self.requestPresentation();
+    }
+
+    fn renderBody(self: *ExtensionEditor) !void {
+        const template = if (self.template) |*value| value else return;
+        const layer = template.document_layer orelse return;
+        const doc = layer.ownerDocument();
+        layer.clearChildren();
+        if (self.viewport == 0) return;
+        const layout_value = if (self.content_layout) |*value| value else return;
+        const feature_width = self.featureListWidth();
         const document_x = if (feature_width > 0) feature_width + 1 else 0;
-        if (self.layout) |*layout| {
-            try renderSelectedDocumentDom(doc, body, layout, self.scroll, self.viewport, document_x, 0, self.documentWidth(), foreground, colors.dim, if (self.selection_area == .body) &self.selection else &.{}, colors.active_selection);
-            // Publish the visible images over their measured inline rectangles.
-            try self.appendImageNodes(doc, body, layout, self.scroll, self.viewport, document_x);
+        const document_width = self.documentWidth();
+        if (document_width == 0) return;
+        const colors = list.colors(self.palette);
+        const fg = if (self.palette) |p| p.colorOr("editor.foreground", colors.foreground) else colors.foreground;
+        try setStyleIfChanged(layer, .{
+            .position = .absolute,
+            .left = cellsDim(document_x),
+            .top = cellsDim(0),
+            .width = cellsDim(document_width),
+            .height = cellsDim(self.viewport),
+            .overflow = .hidden,
+        });
+        try renderSelectedDocumentDom(doc, layer, layout_value, self.scroll, self.viewport, 0, 0, document_width, fg, colors.dim, if (self.selection_area == .body) &self.selection else &.{}, colors.active_selection);
+        try self.appendImageNodes(doc, layer, layout_value, self.scroll, self.viewport, 0);
+    }
+
+    fn renderAdditionalBody(self: *ExtensionEditor, colors: list.Colors, foreground: ui.Color) !void {
+        const template = if (self.template) |*value| value else return;
+        const layer = template.additional_layer orelse return;
+        const additional_width = self.additionalWidth();
+        if (additional_width == 0 or self.additional_layout == null or self.viewport == 0) {
+            try hideNode(layer);
+            return;
         }
-        if (self.additional_layout) |*layout| {
-            const left = self.bodyWidth();
-            for (0..self.viewport) |row| try appendGlyph(doc, body, left, row, '│', dim);
-            try renderSelectedDocumentDom(doc, body, layout, self.additional_scroll, self.viewport, left + 1, 0, self.additionalWidth(), foreground, colors.dim, if (self.selection_area == .additional) &self.selection else &.{}, colors.active_selection);
+        const doc = layer.ownerDocument();
+        try setStyleIfChanged(layer, .{
+            .position = .absolute,
+            .left = cellsDim(0),
+            .top = cellsDim(0),
+            .width = cellsDim(additional_width + 1),
+            .height = cellsDim(self.viewport),
+            .overflow = .hidden,
+        });
+        layer.clearChildren();
+        for (0..self.viewport) |row| try appendGlyph(doc, layer, 0, row, '│', .{ .color = colors.dim });
+        if (self.additional_layout) |*layout_value| {
+            try renderSelectedDocumentDom(doc, layer, layout_value, self.additional_scroll, self.viewport, 1, 0, additional_width, foreground, colors.dim, if (self.selection_area == .additional) &self.selection else &.{}, colors.active_selection);
+        }
+    }
+
+    fn renderFeatureRows(self: *ExtensionEditor, colors: list.Colors, foreground: ui.Color, background: ui.Color, feature_width: usize) !void {
+        const template = if (self.template) |*value| value else return;
+        const layer = template.feature_layer orelse return;
+        const doc = layer.ownerDocument();
+        const available = self.feature_tab.available;
+        while (self.feature_rows.items.len < available.len) {
+            const index = self.feature_rows.items.len;
+            const button = try doc.createElement(.button);
+            try button.setAttribute("type", "button");
+            try button.setStyle(.{ .position = .absolute, .display = .none });
+            var index_buffer: [32]u8 = undefined;
+            const index_text = try std.fmt.bufPrint(&index_buffer, "{d}", .{index});
+            try button.setAttribute("data-feature-index", index_text);
+            const span = try doc.createElement(.span);
+            try span.setStyle(.{
+                .position = .absolute,
+                .left = cellsDim(1),
+                .top = cellsDim(0),
+                .width = cellsDim(0),
+                .height = cellsDim(1),
+                .white_space = .pre,
+                .overflow = .hidden,
+                .text_overflow = .ellipsis,
+                .user_select = .none,
+            });
+            const text = try doc.createText(available[index].label);
+            _ = try span.appendChild(text);
+            _ = try button.appendChild(span);
+            if (template.feature_divider) |divider| {
+                if (divider.parent == layer) _ = layer.insertBefore(button, divider) catch try layer.appendChild(button);
+            } else _ = try layer.appendChild(button);
+            self.feature_rows.append(.{ .button = button, .span = span, .text = text }) catch |err| {
+                button.remove();
+                return err;
+            };
+        }
+        for (self.feature_rows.items, 0..) |row, index| {
+            if (index >= available.len or index >= self.viewport) {
+                try hideNode(row.button);
+                continue;
+            }
+            const selected = index == self.feature_tab.selected;
+            const focused = selected and self.focus_area == .feature_list;
+            try setStyleIfChanged(row.button, .{
+                .position = .absolute,
+                .display = .block,
+                .left = cellsDim(0),
+                .top = cellsDim(index),
+                .width = cellsDim(feature_width),
+                .height = cellsDim(1),
+                .overflow = .hidden,
+                .user_select = .none,
+                .pointer = .pointer,
+                .padding = .all(0),
+                .margin = .all(0),
+                // Upstream's list keeps the selected row on
+                // `list.activeSelectionBackground` while the list owns the
+                // focus and falls back to the inactive color otherwise.
+                .background = if (selected)
+                    (if (focused) colors.active_selection else colors.inactive_selection)
+                else
+                    background,
+            });
+            try setStyleIfChanged(row.span, .{
+                .position = .absolute,
+                .left = cellsDim(1),
+                .top = cellsDim(0),
+                .width = cellsDim(feature_width -| 1),
+                .height = cellsDim(1),
+                .white_space = .pre,
+                .overflow = .hidden,
+                .text_overflow = .ellipsis,
+                .user_select = .none,
+                .color = if (selected) colors.selection_foreground else foreground,
+            });
+            try setTextIfChanged(row.text, available[index].label);
+        }
+    }
+
+    fn onFeatureClick(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *ExtensionEditor = @ptrCast(@alignCast(context.?));
+        if (event.button != .left) return;
+        const layer = if (self.template) |*template| template.feature_layer else null;
+        const feature_layer = layer orelse return;
+        var node: ?*ui.Node = event.target;
+        while (node) |current| : (node = current.parent) {
+            if (current == feature_layer) break;
+            const value = current.getAttribute("data-feature-index") orelse continue;
+            const index = std.fmt.parseInt(usize, value, 10) catch return;
+            event.preventDefault();
+            event.stopPropagation();
+            self.focus_area = .feature_list;
+            self.selectFeature(index) catch {
+                self.status = "Unable to show the extension feature.";
+            };
+            self.renderTemplateSafe();
+            self.renderActiveViewSafe();
+            return;
         }
     }
 
@@ -1157,9 +1746,9 @@ pub const ExtensionEditor = struct {
     /// replaced `img` element positioned over its reserved `cols x rows` grid.
     /// The store owns the kitty upload/placement; an unresolved source keeps
     /// the alt text the row projection already laid out.
-    fn appendImageNodes(self: *ExtensionEditor, doc: *ui.Document, parent: *ui.Node, layout: *const document.Document, scroll: usize, viewport: usize, left: usize) !void {
+    fn appendImageNodes(self: *ExtensionEditor, doc: *ui.Document, parent: *ui.Node, document_layout: *const document.Document, scroll: usize, viewport: usize, left: usize) !void {
         const viewport_end = scroll + viewport;
-        for (layout.images) |placement| {
+        for (document_layout.images) |placement| {
             if (placement.row + placement.rows <= scroll or placement.row >= viewport_end) continue;
             const node = try doc.createElement(.img);
             if (placement.url.len > 0) try node.setAttribute("src", placement.url);
@@ -1194,11 +1783,231 @@ const TextStyle = struct {
     underline: bool = false,
 };
 
+const RetainedText = struct {
+    line: *ui.Node,
+    text: *ui.Node,
+
+    fn create(doc: *ui.Document, parent: *ui.Node) !RetainedText {
+        const line = try doc.createElement(.span);
+        const text = try doc.createText("");
+        _ = try line.appendChild(text);
+        _ = try parent.appendChild(line);
+        return .{ .line = line, .text = text };
+    }
+
+    fn set(self: RetainedText, allocator: std.mem.Allocator, left: usize, top: usize, max_width: usize, value: []const u8, style: TextStyle) !void {
+        if (value.len == 0 or max_width == 0) {
+            try hideNode(self.line);
+            return;
+        }
+        const sanitized = try singleLineText(allocator, value);
+        try setStyleIfChanged(self.line, .{
+            .position = .absolute,
+            .left = cellsDim(left),
+            .top = cellsDim(top),
+            .width = cellsDim(max_width),
+            .height = cellsDim(1),
+            .white_space = .pre,
+            .overflow = .hidden,
+            .text_overflow = .ellipsis,
+            .user_select = style.user_select,
+            .color = style.color,
+            .background = style.background,
+            .bold = style.bold,
+            .italic = style.italic,
+            .underline = style.underline,
+        });
+        try setTextIfChanged(self.text, sanitized);
+    }
+};
+
+const ActionEntry = struct {
+    item: ?*ui.Node = null,
+    button: ?*ui.Node = null,
+    text: ?*ui.Node = null,
+};
+
 const ActionBinding = struct {
     editor: *ExtensionEditor,
-    action: ExtensionEditor.Action,
+    action: Action,
     index: usize,
 };
+
+const NavAction = struct {
+    navbar: *NavBar,
+    id: Tab,
+    label: []const u8,
+    tooltip: []const u8,
+    button: *ui.Node,
+    text: *ui.Node,
+
+    fn onClick(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const action: *NavAction = @ptrCast(@alignCast(context.?));
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.button != .left) return;
+        action.navbar.editor.focus_area = .navbar;
+        _ = action.navbar.@"switch"(action.id);
+    }
+
+    fn run(self: *NavAction) void {
+        self.navbar.update(self.id, true);
+    }
+};
+
+/// Port of the `NavBar` class in extensionEditor.ts. Actions are pushed after
+/// `clear()` on every navbar render; the first action selects the Readme tab.
+const NavBar = struct {
+    allocator: std.mem.Allocator,
+    editor: *ExtensionEditor,
+    element: *ui.Node,
+    actions: std.ArrayListUnmanaged(*NavAction) = .empty,
+    current_id: ?Tab = null,
+    listener: ?TabChangeListener = null,
+
+    const TabChangeListener = struct {
+        context: *anyopaque,
+        notify: *const fn (*anyopaque, Tab, bool) void,
+    };
+
+    fn init(allocator: std.mem.Allocator, editor: *ExtensionEditor, element: *ui.Node) NavBar {
+        return .{ .allocator = allocator, .editor = editor, .element = element };
+    }
+
+    fn deinit(self: *NavBar) void {
+        self.clear();
+        self.actions.deinit(self.allocator);
+    }
+
+    fn push(self: *NavBar, id: Tab, label: []const u8, tooltip: []const u8) !void {
+        const action = try self.allocator.create(NavAction);
+        errdefer self.allocator.destroy(action);
+        const doc = self.element.ownerDocument();
+        const button = try doc.createElement(.button);
+        errdefer button.remove();
+        try button.setAttribute("type", "button");
+        try button.setAttribute("aria-label", label);
+        const text = try doc.createText(label);
+        _ = try button.appendChild(text);
+        action.* = .{
+            .navbar = self,
+            .id = id,
+            .label = label,
+            .tooltip = tooltip,
+            .button = button,
+            .text = text,
+        };
+        try button.addEventListener(.{ .context = action, .click = NavAction.onClick });
+        _ = try self.element.appendChild(button);
+        try self.actions.append(self.allocator, action);
+        if (self.actions.items.len == 1) self.update(id, false);
+    }
+
+    fn clear(self: *NavBar) void {
+        for (self.actions.items) |action| {
+            action.button.remove();
+            self.allocator.destroy(action);
+        }
+        self.actions.clearRetainingCapacity();
+    }
+
+    fn @"switch"(self: *NavBar, id: Tab) bool {
+        for (self.actions.items) |action| {
+            if (action.id == id) {
+                action.run();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    fn update(self: *NavBar, id: Tab, focus: bool) void {
+        self.current_id = id;
+        if (self.listener) |listener| listener.notify(listener.context, id, focus);
+    }
+
+    fn render(self: *NavBar, width: usize, height: usize, foreground: ui.Color, dim: ui.Color) !void {
+        var col: usize = 1;
+        for (self.actions.items) |action| {
+            if (width > 0 and height > 5 and col < width) {
+                const active = self.current_id != null and self.current_id.? == action.id;
+                try setStyleIfChanged(action.button, .{
+                    .position = .absolute,
+                    .left = cellsDim(col),
+                    .top = cellsDim(0),
+                    .width = cellsDim(@min(width - col, action.label.len + 2)),
+                    .height = cellsDim(1),
+                    .white_space = .pre,
+                    .overflow = .hidden,
+                    .text_overflow = .ellipsis,
+                    .user_select = .none,
+                    .pointer = .pointer,
+                    .padding = .all(0),
+                    .margin = .all(0),
+                    .color = if (active) foreground else dim,
+                    .bold = active,
+                });
+            } else try hideNode(action.button);
+            col += action.label.len + 2;
+        }
+    }
+};
+
+const Template = struct {
+    root: *ui.Node,
+    header: *ui.Node,
+    icon_container: *ui.Node,
+    icon: RetainedText,
+    details: *ui.Node,
+    name: RetainedText,
+    subtitle: RetainedText,
+    description: RetainedText,
+    actions_status_container: *ui.Node,
+    extension_action_bar: *ui.Node,
+    action_list: *ui.Node,
+    status_text: RetainedText,
+    body: *ui.Node,
+    navbar: NavBar,
+    content: *ui.Node,
+    details_container: ?*ui.Node = null,
+    content_container: ?*ui.Node = null,
+    additional_details_container: ?*ui.Node = null,
+    feature_layer: ?*ui.Node = null,
+    feature_divider: ?*ui.Node = null,
+    document_layer: ?*ui.Node = null,
+    additional_layer: ?*ui.Node = null,
+    extension: ?model.IExtension = null,
+    gallery: ?model.IExtension = null,
+    manifest: std.json.Value = .null,
+};
+
+const FeatureRow = struct {
+    button: *ui.Node,
+    span: *ui.Node,
+    text: *ui.Node,
+};
+
+fn cellsDim(value: usize) ui.Dimension {
+    return .{ .cells = @floatFromInt(value) };
+}
+
+fn hideNode(node: *ui.Node) !void {
+    try setStyleIfChanged(node, .{ .position = .absolute, .display = .none });
+}
+
+fn setStyleIfChanged(node: *ui.Node, style: ui.Style) !void {
+    if (std.meta.eql(node.style(), style)) return;
+    try node.setStyle(style);
+}
+
+fn setTextIfChanged(node: *ui.Node, value: []const u8) !void {
+    if (node.kind() != .text) {
+        try node.setTextContent(value);
+        return;
+    }
+    if (std.mem.eql(u8, node.textData(), value)) return;
+    try node.setTextContent(value);
+}
 
 fn resolveExtensionMarkdownColor(context: *anyopaque, id: []const u8) ?ui.Color {
     const palette: *const theme.ThemeColors = @ptrCast(@alignCast(context));
@@ -1430,8 +2239,21 @@ fn createTab(opening: *EditorOpening, service: *service_mod.ExtensionsWorkbenchS
     pane.clipboard = clipboard;
     var control = pane_mod.RegisteredPane.init(pane);
     control.editor_control = pane;
+    control.layout = layoutControl;
+    control.redraw = redrawControl;
     control.release_input = releaseInput;
     return pane_mod.Tab.initRegisteredPane(opening.view_factory, opening.allocator, opening.io, base, placement.width, placement.height, input.resource, true, control);
+}
+
+fn layoutControl(context: *anyopaque, w: usize, h: usize) !void {
+    const pane: *ExtensionEditor = @ptrCast(@alignCast(context));
+    try pane.layout(w, h);
+}
+
+fn redrawControl(context: *anyopaque) void {
+    const pane: *ExtensionEditor = @ptrCast(@alignCast(context));
+    pane.renderTemplateSafe();
+    pane.renderActiveViewSafe();
 }
 
 test "ExtensionEditor: Markdown options include the Mermaid renderer" {

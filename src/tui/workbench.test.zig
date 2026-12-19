@@ -2277,6 +2277,15 @@ test "Workbench: wheel scrolls the terminal viewport without moving focus" {
     try std.testing.expect(instance.view_focused);
 }
 
+fn collectImageNodes(node: *ui.Node, out: []*ui.Node, count: *usize) void {
+    if (node.isElement() and node.tag() == .img and count.* < out.len) {
+        out[count.*] = node;
+        count.* += 1;
+    }
+    var child = node.firstChild();
+    while (child) |next| : (child = next.nextSibling()) collectImageNodes(next, out, count);
+}
+
 test "Workbench: extension detail shows README images" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -2339,8 +2348,8 @@ test "Workbench: extension detail shows README images" {
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
     try renderFrame(workbench, &out.writer);
-    try std.testing.expect(detail.layout != null);
-    try std.testing.expectEqual(@as(usize, 0), detail.layout.?.images.len);
+    try std.testing.expect(detail.content_layout != null);
+    try std.testing.expectEqual(@as(usize, 0), detail.content_layout.?.images.len);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "shot") != null);
     const grid_before = workbench.ui_window.grid();
     const bullet = std.mem.indexOfScalar(u32, grid_before.cluster, '•') orelse return error.MissingListMarker;
@@ -2362,33 +2371,29 @@ test "Workbench: extension detail shows README images" {
     // The README's data image is reserved in the row layout and published as
     // the ui replaced `img` element; the local relative image stays alt text
     // because the detail webview's CSP only allows `https:` and `data:`.
-    try std.testing.expect(detail.layout != null);
-    try std.testing.expectEqual(@as(usize, 1), detail.layout.?.images.len);
-    const placement = detail.layout.?.images[0];
+    try std.testing.expect(detail.content_layout != null);
+    try std.testing.expectEqual(@as(usize, 1), detail.content_layout.?.images.len);
+    const placement = detail.content_layout.?.images[0];
     try std.testing.expectEqualStrings(image_url, placement.url);
     try std.testing.expectEqual(2, placement.cols);
     try std.testing.expectEqual(1, placement.rows);
     try std.testing.expect(detail.images.entryForSrc(image_url) != null);
+    var image_node_list: [4]*ui.Node = undefined;
     var image_nodes: usize = 0;
     if (detail.body) |body| {
-        var section = body.firstChild();
-        while (section) |node| : (section = node.nextSibling()) {
-            var child = node.firstChild();
-            while (child) |candidate| : (child = candidate.nextSibling()) {
-                if (!candidate.isElement() or candidate.tag() != .img) continue;
-                image_nodes += 1;
-                try std.testing.expectEqual(@as(f64, @floatFromInt(placement.cols)), candidate.boundingRect().floatW());
-                try std.testing.expectEqual(@as(f64, @floatFromInt(placement.rows)), candidate.boundingRect().floatH());
-                const grid = workbench.ui_window.grid();
-                const x = candidate.boundingRect().x.snap();
-                const y = candidate.boundingRect().y.snap();
-                try std.testing.expectEqual(marker_x, x - 2);
-                try std.testing.expectEqual(@as(u32, '•'), grid.cluster[grid.index(x - 2, y)]);
-                for (0..2) |col| try std.testing.expectEqual(ui.image.placeholder_codepoint, grid.cluster[grid.index(x + col, y)]);
-                for (" Linux Ctrl+P", 0..) |ch, col| try std.testing.expectEqual(ch, grid.cluster[grid.index(x + 2 + col, y)]);
-                try std.testing.expect(grid.attrs[grid.index(x + 3, y)] & ui.cell.Attr.underline != 0);
-            }
-        }
+        collectImageNodes(body, &image_node_list, &image_nodes);
+    }
+    for (image_node_list[0..image_nodes]) |candidate| {
+        try std.testing.expectEqual(@as(f64, @floatFromInt(placement.cols)), candidate.boundingRect().floatW());
+        try std.testing.expectEqual(@as(f64, @floatFromInt(placement.rows)), candidate.boundingRect().floatH());
+        const grid = workbench.ui_window.grid();
+        const x = candidate.boundingRect().x.snap();
+        const y = candidate.boundingRect().y.snap();
+        try std.testing.expectEqual(marker_x, x - 2);
+        try std.testing.expectEqual(@as(u32, '•'), grid.cluster[grid.index(x - 2, y)]);
+        for (0..2) |col| try std.testing.expectEqual(ui.image.placeholder_codepoint, grid.cluster[grid.index(x + col, y)]);
+        for (" Linux Ctrl+P", 0..) |ch, col| try std.testing.expectEqual(ch, grid.cluster[grid.index(x + 2 + col, y)]);
+        try std.testing.expect(grid.attrs[grid.index(x + 3, y)] & ui.cell.Attr.underline != 0);
     }
     try std.testing.expectEqual(@as(usize, 1), image_nodes);
 
@@ -2396,16 +2401,16 @@ test "Workbench: extension detail shows README images" {
     // authored icon is now three columns by two rows, then one cell.
     terminal_workbench.setCellPixelSize(workbench, 6, 12);
     try renderFrame(workbench, &out.writer);
-    const small_cells = detail.layout.?.images[0];
+    const small_cells = detail.content_layout.?.images[0];
     try std.testing.expectEqual(3, small_cells.cols);
     try std.testing.expectEqual(2, small_cells.rows);
-    try std.testing.expectEqualStrings("https://example.com/linux", detail.layout.?.linkAt(small_cells.row + 1, small_cells.col + 4).?);
+    try std.testing.expectEqualStrings("https://example.com/linux", detail.content_layout.?.linkAt(small_cells.row + 1, small_cells.col + 4).?);
     terminal_workbench.setCellPixelSize(workbench, 18, 36);
     try renderFrame(workbench, &out.writer);
-    const large_cells = detail.layout.?.images[0];
+    const large_cells = detail.content_layout.?.images[0];
     try std.testing.expectEqual(1, large_cells.cols);
     try std.testing.expectEqual(1, large_cells.rows);
-    try std.testing.expectEqualStrings("https://example.com/linux", detail.layout.?.linkAt(large_cells.row, large_cells.col + 2).?);
+    try std.testing.expectEqualStrings("https://example.com/linux", detail.content_layout.?.linkAt(large_cells.row, large_cells.col + 2).?);
 }
 
 test "startup opens files at the laid-out pane width with one wrapping pass" {
