@@ -374,7 +374,20 @@ pub const Text = struct {
 - **API subset for the POC:** `createElement`, `createText`, `appendChild`,
   `insertBefore`, `removeChild`, `remove`, `firstChild`, `nextSibling`,
   `parentNode`, `root`, `textContent` (read/write), `setAttribute`,
-  `getAttribute`, `removeAttribute`, `classList` (`contains/add/remove/toggle`).
+  `getAttribute`, `removeAttribute`, `hasAttribute`, `classList`
+  (`contains/add/remove/toggle`).
+- **Attribute lookup and test ids:** `Document.findByAttribute` /
+  `findAllByAttribute` and `Document.findAllWithAttribute` search attached
+  elements in tree order (there is still no CSS selector engine). Test ids are
+  a built-in feature using the `data-testid` attribute: `Node.setTestId(id)`
+  sets or clears it (`null` removes), `Node.getTestId` reads it, and
+  `Document.findByTestId` / `findAllByTestId` query it. Both `Document.Options`
+  and `Window.Options` accept `test_ids: bool` (default `false`). When disabled,
+  `setTestId` is a no-op before allocation and does not notify a style/layout
+  mutation; enabled writes also skip unchanged values and never invalidate
+  layout because test ids are non-visual. `Window.testIdRects(allocator)`
+  returns each visible node's viewport/overflow-clipped 0-based half-open cell
+  rectangle after laying out the window on demand.
 - **Not implemented until a port needs them:** `querySelector*`,
   `Range`/`Selection`, `shadowRoot`, the rest of the forms surface (form
   submission and validation, `input`/`textarea`, multiple-select list boxes),

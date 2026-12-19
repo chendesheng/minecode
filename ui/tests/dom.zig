@@ -737,3 +737,101 @@ test "Node: isCheckbox is false for non-input elements with rare data" {
     try input.setAttribute("type", "checkbox");
     try std.testing.expect(input.isCheckbox());
 }
+
+test "DOM: attribute lookup returns first and all attached element matches" {
+    const allocator = std.testing.allocator;
+    var doc = try Document.init(allocator, .{ .cols = 10, .rows = 2 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    const first = try doc.createElement(.div);
+    const text = try doc.createText("value");
+    const second = try doc.createElement(.span);
+    const other = try doc.createElement(.span);
+    _ = try first.appendChild(text);
+    _ = try root.appendChild(first);
+    _ = try root.appendChild(second);
+    _ = try root.appendChild(other);
+    doc.setRoot(root);
+    try first.setAttribute("data-role", "item");
+    try second.setAttribute("data-role", "item");
+    try other.setAttribute("data-role", "other");
+
+    try std.testing.expect(first.hasAttribute("data-role"));
+    try std.testing.expect(!text.hasAttribute("data-role"));
+    try std.testing.expectEqual(first, doc.findByAttribute("data-role", "item").?);
+    try std.testing.expect(doc.findByAttribute("data-role", "missing") == null);
+
+    const items = try doc.findAllByAttribute(allocator, "data-role", "item");
+    defer allocator.free(items);
+    try std.testing.expectEqual(@as(usize, 2), items.len);
+    try std.testing.expectEqual(first, items[0]);
+    try std.testing.expectEqual(second, items[1]);
+
+    const all = try doc.findAllWithAttribute(allocator, "data-role");
+    defer allocator.free(all);
+    try std.testing.expectEqual(@as(usize, 3), all.len);
+    try std.testing.expectEqualStrings("item", all[0].value);
+    try std.testing.expectEqual(other, all[2].node);
+
+    // Detached nodes are not part of the document lookup.
+    const detached = try doc.createElement(.div);
+    try detached.setAttribute("data-role", "item");
+    try std.testing.expectEqual(first, doc.findByAttribute("data-role", "item").?);
+    detached.remove();
+}
+
+test "DOM: setTestId is disabled by default and allocation-free when disabled" {
+    const allocator = std.testing.allocator;
+    var doc = try Document.init(allocator, .{ .cols = 10, .rows = 2 });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    try std.testing.expect(!doc.testIdsEnabled());
+    try root.setTestId("editor");
+    try std.testing.expect(!root.hasRareData());
+    try std.testing.expect(root.getAttribute("data-testid") == null);
+    try std.testing.expect(root.getTestId() == null);
+    try std.testing.expect(doc.findByTestId("editor") == null);
+    const none = try doc.findAllByTestId(allocator, "editor");
+    defer allocator.free(none);
+    try std.testing.expectEqual(@as(usize, 0), none.len);
+}
+
+test "DOM: setTestId stores data-testid, clears, skips unchanged and duplicate lookup works" {
+    const allocator = std.testing.allocator;
+    var doc = try Document.init(allocator, .{ .cols = 10, .rows = 2, .test_ids = true });
+    defer doc.deinit();
+
+    const root = try doc.createElement(.div);
+    const first = try doc.createElement(.div);
+    const second = try doc.createElement(.div);
+    _ = try root.appendChild(first);
+    _ = try root.appendChild(second);
+    doc.setRoot(root);
+    try std.testing.expect(doc.testIdsEnabled());
+
+    try first.setTestId("picker");
+    try second.setTestId("picker");
+    try std.testing.expectEqualStrings("picker", first.getTestId().?);
+    try std.testing.expectEqualStrings("picker", first.getAttribute("data-testid").?);
+    try std.testing.expectEqual(first, doc.findByTestId("picker").?);
+
+    const items = try doc.findAllByTestId(allocator, "picker");
+    defer allocator.free(items);
+    try std.testing.expectEqual(@as(usize, 2), items.len);
+    try std.testing.expectEqual(first, items[0]);
+    try std.testing.expectEqual(second, items[1]);
+
+    try first.setTestId("editor");
+    try std.testing.expectEqualStrings("editor", first.getTestId().?);
+    try first.setTestId(null);
+    try std.testing.expect(first.getTestId() == null);
+    try std.testing.expect(!first.hasAttribute("data-testid"));
+
+    const text = try first.appendChild(try doc.createText("text"));
+    try text.setTestId("ignored");
+    try std.testing.expect(text.getTestId() == null);
+    try std.testing.expect(!text.hasAttribute("data-testid"));
+}

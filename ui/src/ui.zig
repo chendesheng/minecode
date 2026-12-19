@@ -67,6 +67,7 @@ pub const AlignSelf = style.AlignSelf;
 pub const BoxTree = box.BoxTree;
 pub const BorderStyle = style.BorderStyle;
 pub const CellGrid = cell.CellGrid;
+pub const CellRect = window.CellRect;
 pub const Color = style.Color;
 pub const UserSelect = style.UserSelect;
 pub const ColorDepth = cell.ColorDepth;
@@ -145,6 +146,8 @@ pub const UnderlineStyle = style.UnderlineStyle;
 pub const WhiteSpace = style.WhiteSpace;
 pub const WordBreak = style.WordBreak;
 pub const Window = window.Window;
+pub const AfterLayoutHook = window.AfterLayoutHook;
+pub const TestIdRect = window.TestIdRect;
 pub const UiEvent = event.UiEvent;
 pub const UiEventKind = event.UiEventKind;
 

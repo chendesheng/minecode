@@ -174,6 +174,15 @@ const Attribute = struct {
     value: []u8,
 };
 
+/// The attribute name used by the built-in test-id API. The DOM contains no
+/// selector engine, so these attributes are queried directly by name/value.
+pub const test_id_attribute = "data-testid";
+
+pub const AttributeMatch = struct {
+    node: *Node,
+    value: []const u8,
+};
+
 pub const Decoration = @import("../render/decoration.zig").Decoration;
 
 /// Cold, rare per-node state pooled separately from `ElementNode` / `TextNode`.
@@ -434,6 +443,9 @@ pub const Document = struct {
     rows: usize,
     tab_size: usize,
     measure_width: *const fn (u21) u2,
+    /// Enables `Node.setTestId` and the built-in test-id queries. Disabled by
+    /// default so normal hosts create no test-id attribute storage.
+    test_ids_enabled: bool = false,
     observer: ?MutationObserver = null,
     window_document: bool = false,
     /// Listeners registered on the document itself. They survive `clear()`,
@@ -481,6 +493,8 @@ pub const Document = struct {
         image_runtime: ?*kitty.Runtime = null,
         /// Base path for relative `src` values (the Markdown document's folder).
         image_base_path: []const u8 = "",
+        /// Enable the built-in `Node.setTestId` attribute and queries.
+        test_ids: bool = false,
     };
 
     pub fn setObserver(self: *Document, observer: ?MutationObserver) void {
@@ -489,6 +503,10 @@ pub const Document = struct {
 
     pub fn setGeometryProvider(self: *Document, provider: ?GeometryProvider) void {
         self.geometry_provider = provider;
+    }
+
+    pub fn testIdsEnabled(self: *const Document) bool {
+        return self.test_ids_enabled;
     }
 
     pub fn notifyMutation(self: *Document, node: *Node, kind: MutationKind) void {
@@ -553,6 +571,7 @@ pub const Document = struct {
             .rows = @max(options.rows, 1),
             .tab_size = @max(options.tab_size, 1),
             .measure_width = options.measure_width,
+            .test_ids_enabled = options.test_ids,
             .images = images,
         };
     }
@@ -805,6 +824,78 @@ pub const Document = struct {
         };
         self.live_node_count += 1;
         return &wrapper.node;
+    }
+
+    fn nextInTree(node: *Node, root: *Node) ?*Node {
+        if (node.firstChild()) |child| return child;
+        var current = node;
+        while (current != root) {
+            if (current.nextSibling()) |sibling| return sibling;
+            current = current.parent orelse break;
+        }
+        return null;
+    }
+
+    /// First element with `name=value` in document tree preorder. Detached
+    /// trees and text nodes are ignored. The node pointer is borrowed.
+    pub fn findByAttribute(self: *const Document, name: []const u8, value: []const u8) ?*Node {
+        const root = self.root orelse return null;
+        var current: ?*Node = root;
+        while (current) |node| : (current = nextInTree(node, root)) {
+            if (node.bits.kind != .element) continue;
+            if (node.getAttribute(name)) |actual| {
+                if (std.mem.eql(u8, actual, value)) return node;
+            }
+        }
+        return null;
+    }
+
+    fn collectAttributeMatches(
+        self: *const Document,
+        allocator: std.mem.Allocator,
+        name: []const u8,
+        value: ?[]const u8,
+        out: anytype,
+    ) !void {
+        const root = self.root orelse return;
+        var current: ?*Node = root;
+        while (current) |node| : (current = nextInTree(node, root)) {
+            if (node.bits.kind != .element) continue;
+            const actual = node.getAttribute(name) orelse continue;
+            if (value) |wanted| if (!std.mem.eql(u8, actual, wanted)) continue;
+            try out.append(allocator, .{ .node = node, .value = actual });
+        }
+    }
+
+    /// Every element with `name=value` in tree preorder. Nodes and values are
+    /// borrowed; the returned slice is owned by the caller.
+    pub fn findAllByAttribute(self: *const Document, allocator: std.mem.Allocator, name: []const u8, value: []const u8) ![]*Node {
+        var matches: std.ArrayListUnmanaged(AttributeMatch) = .empty;
+        defer matches.deinit(allocator);
+        try self.collectAttributeMatches(allocator, name, value, &matches);
+        const result = try allocator.alloc(*Node, matches.items.len);
+        for (matches.items, 0..) |match, index| result[index] = match.node;
+        return result;
+    }
+
+    /// Every element carrying `name`, with its value, in tree preorder.
+    pub fn findAllWithAttribute(self: *const Document, allocator: std.mem.Allocator, name: []const u8) ![]AttributeMatch {
+        var matches: std.ArrayListUnmanaged(AttributeMatch) = .empty;
+        errdefer matches.deinit(allocator);
+        try self.collectAttributeMatches(allocator, name, null, &matches);
+        return matches.toOwnedSlice(allocator);
+    }
+
+    /// Built-in test-id lookup. Disabled documents find nothing.
+    pub fn findByTestId(self: *const Document, id: []const u8) ?*Node {
+        if (!self.test_ids_enabled) return null;
+        return self.findByAttribute(test_id_attribute, id);
+    }
+
+    /// Built-in test-id lookup. Disabled documents return an empty owned slice.
+    pub fn findAllByTestId(self: *const Document, allocator: std.mem.Allocator, id: []const u8) ![]*Node {
+        if (!self.test_ids_enabled) return allocator.alloc(*Node, 0);
+        return self.findAllByAttribute(allocator, test_id_attribute, id);
     }
 
     pub fn setRoot(self: *Document, root: *Node) void {
@@ -2552,31 +2643,14 @@ pub const Node = struct {
     pub fn setAttribute(self: *Node, name: []const u8, value: []const u8) !void {
         if (self.bits.kind != .element) return;
         const doc = self.ownerDocument();
-        const rare = try self.ensureRare();
-        var updated = false;
-        for (rare.attributes.items) |*attr| {
-            if (std.mem.eql(u8, attr.name, name)) {
-                const val = try doc.allocator.dupe(u8, value);
-                doc.allocator.free(attr.value);
-                attr.value = val;
-                updated = true;
-                break;
-            }
-        }
-        if (!updated) {
-            try rare.attributes.ensureUnusedCapacity(doc.allocator, 1);
-            const key = try doc.allocator.dupe(u8, name);
-            errdefer doc.allocator.free(key);
-            const val = try doc.allocator.dupe(u8, value);
-            rare.attributes.appendAssumeCapacity(.{ .name = key, .value = val });
-        }
+        try self.writeAttributeValue(name, value);
         const element_tag = self.elementBits().tag;
         if (element_tag == .input) {
             if (std.mem.eql(u8, name, "type")) {
                 if (std.ascii.eqlIgnoreCase(value, "checkbox")) {
                     if (self.checkboxState() == null) {
                         try self.setTextContent("☐");
-                        rare.tag_data = .{ .checkbox = .{} };
+                        self.rareData().?.tag_data = .{ .checkbox = .{} };
                         self.setFocusable(true);
                         self.updateCheckboxGlyph();
                     }
@@ -2600,21 +2674,71 @@ pub const Node = struct {
         return null;
     }
 
-    pub fn removeAttribute(self: *Node, name: []const u8) void {
+    pub fn hasAttribute(self: *const Node, name: []const u8) bool {
+        return self.getAttribute(name) != null;
+    }
+
+    pub fn getTestId(self: *const Node) ?[]const u8 {
+        if (!self.ownerDocument().test_ids_enabled) return null;
+        return self.getAttribute(test_id_attribute);
+    }
+
+    /// Sets or clears the node's `data-testid` attribute. Disabled documents
+    /// and non-elements are no-ops before any allocation. Test ids are
+    /// non-visual, so an update does not notify a style/layout mutation.
+    pub fn setTestId(self: *Node, id: ?[]const u8) !void {
+        if (self.bits.kind != .element) return;
         const doc = self.ownerDocument();
-        if (self.bits.kind == .element) {
-            if (self.rareData()) |rare| {
-                const alloc = doc.allocator;
-                for (rare.attributes.items, 0..) |attr, i| {
-                    if (std.mem.eql(u8, attr.name, name)) {
-                        alloc.free(attr.name);
-                        alloc.free(attr.value);
-                        _ = rare.attributes.swapRemove(i);
-                        break;
-                    }
-                }
+        if (!doc.test_ids_enabled) return;
+        const existing = self.getAttribute(test_id_attribute);
+        if (id) |value| {
+            if (existing) |current| if (std.mem.eql(u8, current, value)) return;
+            try self.writeAttributeValue(test_id_attribute, value);
+        } else {
+            if (existing == null) return;
+            _ = self.removeAttributeValue(test_id_attribute);
+        }
+    }
+
+    /// Writes or replaces one attribute value without DOM-specific side
+    /// effects or mutation notification. Shared by `setAttribute` and
+    /// `setTestId`.
+    fn writeAttributeValue(self: *Node, name: []const u8, value: []const u8) !void {
+        const doc = self.ownerDocument();
+        const rare = try self.ensureRare();
+        for (rare.attributes.items) |*attr| {
+            if (std.mem.eql(u8, attr.name, name)) {
+                const val = try doc.allocator.dupe(u8, value);
+                doc.allocator.free(attr.value);
+                attr.value = val;
+                return;
             }
         }
+        try rare.attributes.ensureUnusedCapacity(doc.allocator, 1);
+        const key = try doc.allocator.dupe(u8, name);
+        errdefer doc.allocator.free(key);
+        const val = try doc.allocator.dupe(u8, value);
+        rare.attributes.appendAssumeCapacity(.{ .name = key, .value = val });
+    }
+
+    fn removeAttributeValue(self: *Node, name: []const u8) bool {
+        if (self.bits.kind != .element) return false;
+        const rare = self.rareData() orelse return false;
+        const alloc = self.ownerDocument().allocator;
+        for (rare.attributes.items, 0..) |attr, i| {
+            if (std.mem.eql(u8, attr.name, name)) {
+                alloc.free(attr.name);
+                alloc.free(attr.value);
+                _ = rare.attributes.swapRemove(i);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    pub fn removeAttribute(self: *Node, name: []const u8) void {
+        const doc = self.ownerDocument();
+        _ = self.removeAttributeValue(name);
         if (self.isCheckbox()) {
             if (std.mem.eql(u8, name, "type")) self.clearCheckbox() else if (std.mem.eql(u8, name, "checked")) self.updateCheckboxGlyph();
         }

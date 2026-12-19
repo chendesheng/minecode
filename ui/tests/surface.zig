@@ -1105,3 +1105,89 @@ test "Surface: before-paint removal skips cancelled hooks and defers additions" 
     try surface.render(&out.writer, .{});
     try std.testing.expectEqualStrings("ABCBC", state.log.items);
 }
+
+test "Surface: testIdRects reports visible clipped rectangles and disabled creates none" {
+    const allocator = std.testing.allocator;
+    var window = try Surface.init(allocator, .{ .cols = 10, .rows = 4, .test_ids = true });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .top = .{ .cells = 0 }, .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
+    doc.setRoot(root);
+
+    const panel = try doc.createElement(.div);
+    try panel.setStyle(.{ .position = .absolute, .left = .{ .cells = 2 }, .top = .{ .cells = 1 }, .width = .{ .cells = 5 }, .height = .{ .cells = 2 } });
+    _ = try root.appendChild(panel);
+    try panel.setTestId("picker");
+
+    // A second node sharing the id produces a second raw entry.
+    const other = try doc.createElement(.div);
+    try other.setStyle(.{ .position = .absolute, .left = .{ .cells = 8 }, .top = .{ .cells = 0 }, .width = .{ .cells = 4 }, .height = .{ .cells = 1 } });
+    _ = try root.appendChild(other);
+    try other.setTestId("picker");
+
+    // Clipped by its parent and the viewport.
+    const clip = try doc.createElement(.div);
+    try clip.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .top = .{ .cells = 0 }, .width = .{ .cells = 4 }, .height = .{ .cells = 2 }, .overflow = .hidden });
+    _ = try root.appendChild(clip);
+    const beyond = try doc.createElement(.div);
+    try beyond.setStyle(.{ .position = .absolute, .left = .{ .cells = 2 }, .top = .{ .cells = 0 }, .width = .{ .cells = 5 }, .height = .{ .cells = 1 } });
+    _ = try clip.appendChild(beyond);
+    try beyond.setTestId("clipped");
+
+    const hidden = try doc.createElement(.div);
+    try hidden.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .top = .{ .cells = 0 }, .width = .{ .cells = 3 }, .height = .{ .cells = 1 }, .display = .none });
+    _ = try root.appendChild(hidden);
+    try hidden.setTestId("hidden");
+
+    const rects = try window.testIdRects(allocator);
+    defer allocator.free(rects);
+    try std.testing.expectEqual(@as(usize, 3), rects.len);
+    try std.testing.expectEqualStrings("picker", rects[0].test_id);
+    try std.testing.expectEqual(ui.CellRect{ .x = 2, .y = 1, .right = 7, .bottom = 3 }, rects[0].rect);
+    try std.testing.expectEqualStrings("picker", rects[1].test_id);
+    try std.testing.expectEqual(ui.CellRect{ .x = 8, .y = 0, .right = 10, .bottom = 1 }, rects[1].rect);
+    try std.testing.expectEqualStrings("clipped", rects[2].test_id);
+    try std.testing.expectEqual(ui.CellRect{ .x = 2, .y = 0, .right = 4, .bottom = 1 }, rects[2].rect);
+
+    var disabled = try Surface.init(allocator, .{ .cols = 10, .rows = 4 });
+    defer disabled.deinit();
+    const ddoc = disabled.document();
+    const droot = try ddoc.createElement(.div);
+    ddoc.setRoot(droot);
+    try droot.setTestId("editor");
+    try std.testing.expect(!disabled.testIdsEnabled());
+    const none = try disabled.testIdRects(allocator);
+    defer allocator.free(none);
+    try std.testing.expectEqual(@as(usize, 0), none.len);
+}
+
+test "Surface: after_layout hook runs after layout and can write metadata" {
+    const allocator = std.testing.allocator;
+    var window = try Surface.init(allocator, .{ .cols = 8, .rows = 2, .test_ids = true });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{ .position = .absolute, .left = .{ .cells = 1 }, .top = .{ .cells = 0 }, .width = .{ .cells = 3 }, .height = .{ .cells = 1 } });
+    doc.setRoot(root);
+    try root.setTestId("panel");
+
+    const Hook = struct {
+        calls: usize = 0,
+        fn run(context: ?*anyopaque, win: *Surface, writer: *std.Io.Writer) !void {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            self.calls += 1;
+            const rects = try win.testIdRects(std.testing.allocator);
+            defer std.testing.allocator.free(rects);
+            try std.testing.expectEqual(@as(usize, 1), rects.len);
+            try std.testing.expectEqualStrings("panel", rects[0].test_id);
+            try writer.writeAll("meta:");
+        }
+    };
+    var hook = Hook{};
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try window.render(&out.writer, .{ .after_layout = .{ .context = &hook, .run = Hook.run } });
+    try std.testing.expectEqual(@as(usize, 1), hook.calls);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "meta:") != null);
+}

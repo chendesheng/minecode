@@ -36,6 +36,8 @@ pub const Options = struct {
     tab_size: usize = 4,
     color_depth: ColorDepth = .rgb,
     measure_width: *const fn (u21) u2 = dom.defaultMeasureWidth,
+    /// Enable the built-in `Node.setTestId` attribute and test-id queries.
+    test_ids: bool = false,
     /// The terminal implements the cell-border protocol. Hosts set this after
     /// probing the terminal; when false, borders keep their box-drawing
     /// fallback and reserve layout cells.
@@ -54,6 +56,28 @@ pub const Options = struct {
 
 pub const RenderOptions = struct {
     synchronized: bool = true,
+    /// Invoked after before-paint hooks, layout and painting, before ANSI
+    /// presentation. Hosts use it for non-visual frame metadata such as e2e
+    /// test-id rectangles.
+    after_layout: ?AfterLayoutHook = null,
+};
+
+pub const AfterLayoutHook = struct {
+    context: ?*anyopaque = null,
+    run: *const fn (context: ?*anyopaque, window: *Window, writer: *std.Io.Writer) anyerror!void,
+};
+
+/// A 0-based, half-open rectangle in terminal cells.
+pub const CellRect = struct {
+    x: usize,
+    y: usize,
+    right: usize,
+    bottom: usize,
+};
+
+pub const TestIdRect = struct {
+    test_id: []const u8,
+    rect: CellRect,
 };
 
 /// A host overlay painted after the tree and before ANSI encoding. Native
@@ -213,6 +237,7 @@ pub const Window = struct {
             .rows = options.rows,
             .tab_size = options.tab_size,
             .measure_width = options.measure_width,
+            .test_ids = options.test_ids,
             .image_runtime = options.image_runtime,
             .image_base_path = options.image_base_path,
         });
@@ -367,6 +392,55 @@ pub const Window = struct {
 
     pub fn grid(self: *Window) *const cell.CellGrid {
         return self.backing.frame.present();
+    }
+
+    pub fn testIdsEnabled(self: *const Window) bool {
+        return self.doc.testIdsEnabled();
+    }
+
+    /// Visible cell rectangles for every attached node carrying `data-testid`.
+    /// The window is laid out first. The returned slice is owned by the
+    /// caller; `test_id` slices borrow the node attributes.
+    pub fn testIdRects(self: *Window, allocator: std.mem.Allocator) ![]TestIdRect {
+        if (!self.testIdsEnabled()) return allocator.alloc(TestIdRect, 0);
+        try self.ensureLayout();
+        const matches = try self.doc.findAllWithAttribute(allocator, dom.test_id_attribute);
+        defer allocator.free(matches);
+        var result: std.ArrayList(TestIdRect) = .empty;
+        errdefer result.deinit(allocator);
+        const viewport = style.Rect{
+            .x = style.LayoutUnit.zero,
+            .y = style.LayoutUnit.zero,
+            .w = style.LayoutUnit.fromUsize(self.doc.cols),
+            .h = style.LayoutUnit.fromUsize(self.doc.rows),
+        };
+        for (matches) |match| {
+            const layout_box = self.box_tree.find(match.node) orelse continue;
+            var rect = style.Rect.intersect(layout_box.rect, viewport);
+            var ancestor = layout_box.parent;
+            while (ancestor) |parent| : (ancestor = parent.parent) {
+                if (parent.isText()) continue;
+                if (parent.styleConst().overflow != .visible) {
+                    rect = style.Rect.intersect(rect, parent.paddingRect());
+                }
+            }
+            if (rect.isEmpty()) continue;
+            const left = @max(@as(i32, 0), rect.x.round());
+            const top = @max(@as(i32, 0), rect.y.round());
+            const right = @min(@as(i32, @intCast(self.doc.cols)), rect.right().round());
+            const bottom = @min(@as(i32, @intCast(self.doc.rows)), rect.bottom().round());
+            if (right <= left or bottom <= top) continue;
+            try result.append(allocator, .{
+                .test_id = match.value,
+                .rect = .{
+                    .x = @intCast(left),
+                    .y = @intCast(top),
+                    .right = @intCast(right),
+                    .bottom = @intCast(bottom),
+                },
+            });
+        }
+        return result.toOwnedSlice(allocator);
     }
 
     /// Reallocates the double buffers for a new terminal viewport and marks the
@@ -627,6 +701,7 @@ pub const Window = struct {
         const target = &self.backing.frame.next;
         if (overlay) |value| value.paint(value.context, target);
         try self.paintOverlays(target);
+        if (options.after_layout) |hook| try hook.run(hook.context, self, writer);
 
         // Painting a loaded img can queue a placement for its new geometry.
         // Send it before this frame's placeholder cells, even on a resize.
