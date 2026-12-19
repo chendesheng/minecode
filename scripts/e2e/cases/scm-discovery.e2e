@@ -54,7 +54,7 @@ launch project/tracked.txt --no-workspace
 expect screen() "Do you trust the authors"
 expect screen() "project"
 click text="Trust Folder & Continue"
-expect log("git-trust.log") contains "/.git/modules/first/index" "/.git/modules/second/index"
+expect file("logs/git-trust.log") contains "/.git/modules/first/index" "/.git/modules/second/index"
 expect-not screen() "Do you trust the authors"
 type Alt+Q
 expect app() stopped
@@ -62,7 +62,7 @@ expect app() stopped
 # The same profile remembers the approval on the next single-file launch.
 sh "git config --global trace2.eventTarget \"$PWD/../profile/logs/git-reopen.log\""
 launch project/tracked.txt --no-workspace
-expect log("git-reopen.log") contains "/.git/modules/first/index" "/.git/modules/second/index"
+expect file("logs/git-reopen.log") contains "/.git/modules/first/index" "/.git/modules/second/index"
 expect-not screen() "Do you trust the authors"
 type Alt+Q
 expect app() stopped
@@ -70,7 +70,7 @@ expect app() stopped
 # Opening a file directly inside a trusted submodule also skips the dialog.
 sh "git config --global trace2.eventTarget \"$PWD/../profile/logs/git-direct.log\""
 launch project/first/child.txt --no-workspace
-expect log("git-direct.log") contains "/.git/modules/first/index"
+expect file("logs/git-direct.log") contains "/.git/modules/first/index"
 expect-all
     expect screen(.editor) "submodule file"
     expect-not screen() "Do you trust the authors"
@@ -85,7 +85,7 @@ sh <<SETUP
     git config --global trace2.eventTarget "$PWD/../profile/logs/git-linked.log"
 SETUP
 launch linked/tracked.txt --no-workspace
-expect log("git-linked.log") contains "/.git/worktrees/linked/index"
+expect file("logs/git-linked.log") contains "/.git/worktrees/linked/index"
 expect-not screen() "Do you trust the authors"
 type Alt+Q
 expect app() stopped

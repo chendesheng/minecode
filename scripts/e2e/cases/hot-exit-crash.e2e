@@ -4,7 +4,7 @@ launch crash-test.txt
 expect screen() "CrashOriginal"
 type Home "CrashRecoveryUnique "
 expect screen() "CrashRecoveryUnique CrashOriginal"
-expect log("main.log") contains "working copy backup completed"
+expect file("logs/main.log") contains "working copy backup completed"
 crash
 launch
 expect screen() "CrashRecoveryUnique CrashOriginal"

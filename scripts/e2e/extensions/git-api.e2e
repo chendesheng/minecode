@@ -26,7 +26,7 @@ expect-all
 end
 type Ctrl+P ">Restart Extension Host"
 click .picker, text="Restart Extension Host"
-expect log("main.log") contains "extension host restarted"
+expect file("logs/main.log") contains "extension host restarted"
 type Ctrl+P ">Verify real Git API repository"
 click .picker, text="Verify real Git API repository"
 expect-all

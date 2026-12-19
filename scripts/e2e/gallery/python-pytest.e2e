@@ -40,7 +40,7 @@ click ltrb=[2,,2,], text="T" --timeout 90
 expect screen(.sidebar) "TESTING"
 # The interpreter change triggers discovery. Refreshing again here replaces
 # the test items while the run is being submitted.
-expect log("ms-python.python/Python.log") contains "Discovery complete: 1/1 projects completed" --timeout 120
+expect file("logs/ms-python.python/Python.log") contains "Discovery complete: 1/1 projects completed" --timeout 120
 click .sidebar,text="Python Tests" --timeout 120
 type Right
 expect screen(.sidebar) "test_fail" --timeout 120

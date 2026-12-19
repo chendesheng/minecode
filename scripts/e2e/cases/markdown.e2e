@@ -335,7 +335,7 @@ expect screen(ltrb=[71,4,,]) "☑ Release notes"
 # An external click sends the whole URL to the desktop opener.
 click ltrb=[71,4,,], text="Release notes"
 expect-all
-    expect log("external-opens.log") contains "<https://example.org/releases?from=README&view=full#latest>"
+    expect file("logs/external-opens.log") contains "<https://example.org/releases?from=README&view=full#latest>"
     expect screen(:2) "Preview README.md"
     expect screen(ltrb=[71,4,,]) "Arrived at destination."
 end

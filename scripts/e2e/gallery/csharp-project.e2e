@@ -39,7 +39,7 @@ sh "dotnet sln Probe.sln add App/Probe.csproj Library/Library.csproj && dotnet r
 launch App/Program.cs --cols 180 --rows 48
 expect extension-host() ready
 # Restart only after the original server has opened both projects.
-expect log("muhammad-sammy.csharp/C#.log") contains "[solution/open] [LanguageServerProjectSystem] Completed (re)load of 2 project(s)" --timeout 180
+expect file("logs/muhammad-sammy.csharp/C#.log") contains "[solution/open] [LanguageServerProjectSystem] Completed (re)load of 2 project(s)" --timeout 180
 file request.json <<JSON
 {"command":"dotnet.restartServer"}
 JSON
@@ -48,7 +48,7 @@ expect screen(.picker) "Run Fixture Command" --timeout 90
 type Enter
 expect file("result.json") equals "null" --timeout 180
 # The restart command returns before the new server has loaded the solution.
-expect log("muhammad-sammy.csharp/C#.log") matches "(?s)(Completed \\(re\\)load of 2 project\\(s\\)).*\\1" --timeout 180
+expect file("logs/muhammad-sammy.csharp/C#.log") matches "(?s)(Completed \\(re\\)load of 2 project\\(s\\)).*\\1" --timeout 180
 file request.json <<JSON
 {"command":"dotnet.generateAssets"}
 JSON

@@ -232,7 +232,7 @@ test "workspace extensions: detect .e2e and tokenize the repository grammar" {
         .{ .line = "type \"Ctrl+S\" Ctrl+S", .word = "\"Ctrl+S", .scope = "string.quoted.double.minecode-e2e" },
         .{ .line = "type Shift+F12", .word = "Shift+F12", .scope = "constant.language.key.minecode-e2e" },
         .{ .line = "    expect-not screen(.picker:last) \"item\"", .word = ".picker:last", .scope = "variable.parameter.locator.minecode-e2e" },
-        .{ .line = "expect log(\"output\") contains \"text\"", .word = "contains", .scope = "keyword.operator.comparison.minecode-e2e" },
+        .{ .line = "expect file(\"logs/output\") contains \"text\"", .word = "contains", .scope = "keyword.operator.comparison.minecode-e2e" },
         .{ .line = "settings {\"editor.wordWrap\": true}", .word = "true", .scope = "constant.language.json" },
         .{ .line = "launch --cols 100", .word = "--cols", .scope = "variable.parameter.option.minecode-e2e" },
         .{ .line = "scroll ltrb=[,4,68,], text=\"## Section 01\" down 25", .word = "ltrb", .scope = "variable.parameter.filter.minecode-e2e" },

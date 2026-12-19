@@ -217,7 +217,6 @@ pub const Command = enum {
     process,
     children,
     @"extension-host",
-    log,
     file_check,
     row_check,
     pub fn assertion(c: Command) bool {
@@ -305,14 +304,14 @@ fn parseSubject(lex: *Lexer, step: *Step, args: *std.ArrayList(Str)) !void {
     lex.rest = lex.rest[i + 1 ..];
     lex.skip();
     const names = std.StaticStringMap(Command).initComptime(.{
-        .{ "screen", .screen },   .{ "file", .file_check },                  .{ "row", .row_check },
-        .{ "log", .log },         .{ "app", .app },                          .{ "children", .children },
-        .{ "process", .process }, .{ "extension-host", .@"extension-host" },
+        .{ "screen", .screen },                    .{ "file", .file_check },   .{ "row", .row_check },
+        .{ "app", .app },                          .{ "children", .children }, .{ "process", .process },
+        .{ "extension-host", .@"extension-host" },
     });
     step.cmd = names.get(name) orelse return error.UnknownSubject;
     switch (step.cmd) {
         .screen => try lex.locator(&step.loc, true),
-        .file_check, .row_check, .log, .process => try args.append(lex.a, (try lex.token(true)).value),
+        .file_check, .row_check, .process => try args.append(lex.a, (try lex.token(true)).value),
         else => {},
     }
     lex.skip();
@@ -365,9 +364,8 @@ fn parseLine(a: Allocator, source: Str, line: usize) !Step {
         .launch => true,
         .fswatch, .file, .process, .resize, .@"remember-row" => n == 2,
         .screen, .settings, .@"install-extension", .@"package-fixture", .sh, .app, .children, .@"extension-host" => n == 1,
-        .file_check => n == 2 or n == 3,
+        .file_check => n >= 2,
         .row_check => n == 3,
-        .log => n >= 3,
         .cursor => n <= 1,
         .scroll => n == 1 or n == 2,
         else => n == 0,
@@ -382,13 +380,16 @@ fn parseLine(a: Allocator, source: Str, line: usize) !Step {
         .file => try pathName(v[0]),
         .file_check => {
             try pathName(v[0]);
-            if (!eq(v[1], if (n == 2) "exists" else "equals")) return error.InvalidFileCheck;
-        },
-        .log => {
-            try pathName(v[0]);
-            if (eq(v[1], "matches")) {
+            if (eq(v[1], "exists")) {
+                if (n != 2) return error.InvalidFileCheck;
+            } else if (eq(v[1], "equals")) {
+                if (n != 3) return error.InvalidFileCheck;
+            } else if (eq(v[1], "contains")) {
+                if (n < 3) return error.InvalidFileCheck;
+            } else if (eq(v[1], "matches")) {
+                if (n < 3) return error.InvalidFileCheck;
                 for (v[2..]) |p| _ = try matches(p, "");
-            } else if (!eq(v[1], "contains")) return error.ExpectedLogOperation;
+            } else return error.InvalidFileCheck;
         },
         .@"package-fixture" => if (!try matches("^[a-z0-9-]+$", v[0])) return error.InvalidFixture,
         .@"install-extension" => {
@@ -507,7 +508,7 @@ pub fn parse(a: Allocator, raw: Str, at: *Location) ![]Step {
             .children => if (active or !launched) return error.RequiresAppExit,
             .process => if (!active and (!launched or step.running())) return error.NoActiveSession,
             .settings, .@"install-extension", .@"package-fixture" => if (active) return error.ActiveSession,
-            .file, .sh, .file_check, .log => {},
+            .file, .sh, .file_check => {},
             else => {
                 if (!active) return error.NoActiveSession;
                 if (cmd == .@"remember-row") try remembered.put(a, step.args[0], {});
@@ -550,6 +551,24 @@ test "preserve JSON escapes, literal heredocs, shell indentation and key sequenc
     try std.testing.expectEqualStrings("\x1b[24~", steps[3].args[2]);
     try std.testing.expect(steps[4].group_end == 7 and steps[5].bg == 0xabc123 and steps[6].negated);
 }
+test "file assertions cover workspace files and logs paths" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var at: Location = .{};
+    const steps = try parse(arena.allocator(),
+        \\launch
+        \\expect file("notes.txt") exists
+        \\expect file("notes.txt") equals "hello"
+        \\expect file("logs/main.log") contains "one" "two"
+        \\expect-not file("logs/main.log") matches "bad" "worse" --timeout 5
+    , &at);
+    try std.testing.expectEqual(@as(usize, 5), steps.len);
+    try std.testing.expect(steps[1].cmd == .file_check and eq(steps[1].args[1], "exists") and steps[1].args.len == 2);
+    try std.testing.expect(steps[2].cmd == .file_check and eq(steps[2].args[1], "equals") and eq(steps[2].args[2], "hello"));
+    try std.testing.expect(steps[3].cmd == .file_check and eq(steps[3].args[1], "contains") and steps[3].args.len == 4);
+    try std.testing.expect(steps[4].negated and steps[4].cmd == .file_check and eq(steps[4].args[0], "logs/main.log") and
+        eq(steps[4].args[1], "matches") and steps[4].args.len == 4 and steps[4].timeout.? == 5);
+}
 test "reject malformed commands and invalid session transitions before launch" {
     for ([_]Str{
         "launch\ninstall-extension pub.name\n",
@@ -566,6 +585,7 @@ test "reject malformed commands and invalid session transitions before launch" {
         "launch\nexpect-not \"error\"\n",
         "launch\nclick on-row=\"stockCount\", text=\"42\"--timeout 1\n",
         "launch\nexpect file() equals \"text\"\n",
+        "launch\nexpect file(\"x\") contains\n",
         "launch\nexpect file(\"x\" equals \"text\"\n",
         "launch\nexpect file(\"x\", \"y\") equals \"text\"\n",
         "launch\nexpect file(\"x\")equals \"text\"\n",
@@ -578,7 +598,9 @@ test "reject malformed commands and invalid session transitions before launch" {
         "launch\nclick text=\"\"\n",
         "launch\nexpect screen(text=\"a\") \"b\"\n",
         "launch\nexpect-file x \"text\"\n",
-        "launch\nexpect file(\"x\") contains \"text\"\n",
+        "launch\nexpect file(\"x\") exists \"extra\"\n",
+        "launch\nexpect file(\"x\") equals \"a\" \"b\"\n",
+        "launch\nexpect file(\"x\") matches \"[\"\n",
         "launch\nexpect log(\"x\") equals \"text\"\n",
         "launch\nexpect screen(.sidepanel!scm) wrong\n",
         "launch\nexpect process(\"tsserver.js\") idle\n",

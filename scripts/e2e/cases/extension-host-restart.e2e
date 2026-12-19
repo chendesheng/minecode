@@ -14,7 +14,7 @@ expect file("restart-terminal-ready.txt") equals "ready"
 type Ctrl+P ">Restart Extension Host"
 expect screen(.picker) "Restart Extension Host"
 type Enter
-expect log("main.log") contains "extension host restarted"
+expect file("logs/main.log") contains "extension host restarted"
 # The variable only exists in the original shell. A replacement shell would
 # write an empty file, even if the panel and prompt were visually identical.
 type "printf '%s' \"$MINECODE_RESTART_SENTINEL\" > terminal-survived.txt" Enter

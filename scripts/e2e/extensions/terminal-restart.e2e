@@ -13,7 +13,7 @@ expect file("result.json") equals "true"
 type Ctrl+P ">Restart Extension Host"
 expect screen(.picker) "Restart Extension Host"
 type Enter
-expect log("main.log") contains "extension host restarted"
+expect file("logs/main.log") contains "extension host restarted"
 file result.json ""
 file request.json <<JSON
 {"extension":"minecode.terminal-api-fixture","command":"fixture.terminal.readCollection"}

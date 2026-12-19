@@ -31,7 +31,7 @@ launch App/Probe.cs --cols 180 --rows 48
 expect extension-host() ready
 # C# opens its Output channel during startup. Show Problems once the
 # solution has loaded so that startup output cannot replace the view.
-expect log("muhammad-sammy.csharp/C#.log") contains "[solution/open] [LanguageServerProjectSystem] Completed (re)load of 2 project(s)" --timeout 180
+expect file("logs/muhammad-sammy.csharp/C#.log") contains "[solution/open] [LanguageServerProjectSystem] Completed (re)load of 2 project(s)" --timeout 180
 type Ctrl+P ">Toggle Problems"
 expect screen(.picker) "Toggle Problems" --timeout 90
 type Enter

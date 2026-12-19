@@ -122,7 +122,7 @@ pub const Fixture = struct {
         try write(io, try join(a, &.{ f.profile, "User/settings.json" }), defaults);
         const e = &f.env;
         try e.put("HOME", home);
-        try e.put("MINECODE_E2E_OPEN_LOG", try f.log(a, "external-opens.log"));
+        try e.put("MINECODE_E2E_OPEN_LOG", try f.file(a, "logs/external-opens.log"));
         try e.put("MINECODE_E2E_TESTIDS", "1");
         try e.put("TERM", "xterm-256color");
         try e.put("COLORTERM", "truecolor");
@@ -159,10 +159,12 @@ pub const Fixture = struct {
         return f;
     }
     pub fn file(f: *Fixture, a: Allocator, name: Str) !Str {
+        if (dsl.starts(name, "logs/") or dsl.starts(name, "logs\\")) {
+            const rest = name["logs/".len..];
+            if (rest.len == 0) return error.InvalidFixturePath;
+            return checked(a, f.io, f.profile, try join(a, &.{ "logs", rest }));
+        }
         return checked(a, f.io, f.workspace, name);
-    }
-    pub fn log(f: *Fixture, a: Allocator, name: Str) !Str {
-        return checked(a, f.io, f.profile, try join(a, &.{ "logs", name }));
     }
     pub fn settings(f: *Fixture, raw: Str) !void {
         const target = try checked(f.a, f.io, f.profile, "User/settings.json");
@@ -274,4 +276,35 @@ test "workspace paths reject traversal and intermediate or dangling symlinks" {
     try tmp.dir.symLink(io, "missing", "dangling", .{});
     try std.testing.expectError(error.UnsafeFixturePath, checked(a, io, root, "link/file"));
     try std.testing.expectError(error.UnsafeFixturePath, checked(a, io, root, "dangling"));
+}
+
+test "logs paths resolve under the profile logs directory" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const workspace = try join(a, &.{ root, "workspace" });
+    const profile = try join(a, &.{ root, "profile" });
+    try cwd().createDirPath(io, workspace);
+    try cwd().createDirPath(io, try join(a, &.{ profile, "logs" }));
+    var f: Fixture = .{
+        .a = a,
+        .io = io,
+        .root = root,
+        .launcher = "launcher",
+        .workspace = workspace,
+        .env = Env.init(a),
+        .profile = profile,
+        .extensions = try join(a, &.{ root, "extensions" }),
+        .artifacts = try join(a, &.{ root, "artifacts" }),
+        .shell = "/bin/sh",
+    };
+    try std.testing.expectEqualStrings(try join(a, &.{ profile, "logs/main.log" }), try f.file(a, "logs/main.log"));
+    try std.testing.expectEqualStrings(try join(a, &.{ profile, "logs/vendor/server.log" }), try f.file(a, "logs/vendor/server.log"));
+    try std.testing.expectEqualStrings(try join(a, &.{ workspace, "main.log" }), try f.file(a, "main.log"));
+    try std.testing.expectError(error.InvalidFixturePath, f.file(a, "logs/../main.log"));
+    try std.testing.expectError(error.InvalidFixturePath, f.file(a, "logs/"));
 }

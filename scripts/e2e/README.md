@@ -135,7 +135,7 @@ for setup scripts.
 The runner validates all selected scripts before launching Minecode. Each
 script gets a fresh workspace, HOME, profile and extensions directory.
 The fixture records desktop URL opens in `external-opens.log`. A case can
-assert the complete argument with `expect log("external-opens.log") contains "<https://example.org/>"`.
+assert the complete argument with `expect file("logs/external-opens.log") contains "<https://example.org/>"`.
 The sidebar-install case downloads the compatible TypeScript extension through
 the Extensions view and checks server startup and cross-file type hover after
 opening a TypeScript file from Explorer, without reloading the window.
@@ -176,8 +176,9 @@ other tags keep the plain heredoc scope.
 - A subject call identifies what an assertion observes. Put its argument inside parentheses and its comparison after the closing parenthesis. Other arguments are whitespace-separated. Use double-quoted JSON strings for
   spaces, escapes (such as `\n`, `\t`, `\"`, and `\\`), or values starting
   with `--`. Strings are literal, not shell expressions.
-- Fixture paths are relative to the disposable workspace (or profile logs
-  for `log("path")`). Absolute paths and paths escaping the fixture are rejected.
+- Fixture paths are relative to the disposable workspace; paths beginning with
+  `logs/` resolve under the fixture profile's logs directory. Absolute paths and
+  paths escaping the fixture are rejected.
 - `file` also accepts a heredoc. Content is copied literally, including
   newlines and comments, up to a line containing only the delimiter:
 
@@ -288,7 +289,7 @@ including servers in their own process group.
 Assertions wait against the current completed terminal frame (or the
 associated filesystem/log state) rather than old terminal output. The
 default timeout is 20 seconds; `expect extension-host() ready` defaults to 45 seconds. Override
-with `--timeout seconds`. File and log assertions are immediate if
+with `--timeout seconds`. File assertions are immediate if
 there is no active application session. Extension installation defaults to
 120 seconds (`--timeout` overrides it); fixture packaging defaults to 60
 seconds, and interactive shell startup defaults to 10 seconds. Successful
@@ -299,11 +300,11 @@ implicit shutdown at the end of a script waits up to 10 seconds.
 | `expect screen(locator) "text" [screen options]` | Wait for a case-sensitive substring on screen. |
 | `expect-not screen(locator) "text"` | Wait for zero occurrences in the selected region. |
 | `expect screen(.editor, text="needle") has-cursor .steady-underline` | Wait for the visible terminal cursor. With `text=`, it must be on the first cell of a match. Omit the style to accept any shape. |
-| `expect file("path") exists` | Wait for a regular workspace file. |
+| `expect file("path") exists` | Wait for a regular workspace file. Paths beginning with `logs/` resolve under profile logs. |
 | `expect file("path") equals "content"` | Wait for exact UTF-8 file contents. |
+| `expect file("path") contains "text" ["more"...]` | Wait for all substrings in the file. |
+| `expect file("path") matches "pattern" ["more"...]` | Wait for all regular expressions to match the file (PCRE2 syntax, JSON-escaped strings). |
 | `expect extension-host() ready` | Wait for installed Node extension-host readiness. |
-| `expect log("path") contains "text" ["more"...]` | Wait for all substrings in a profile log. |
-| `expect log("path") matches "pattern" ["more"...]` | Wait for all regular expressions to match a profile log (PCRE2 syntax, JSON-escaped strings). |
 | `expect screen() "child" --right-of "parent"` | Wait for the first child occurrence to be indented farther right than the first parent occurrence. |
 | `expect row(:2) equals name` | Compare a single row locator with a snapshot saved by `remember-row`. |
 

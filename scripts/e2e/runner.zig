@@ -79,7 +79,7 @@ fn stopWatch(r: *Runner) !void {
     const drained = e2e_watch_drain(w);
     e2e_watch_stop(w);
     const f = r.f;
-    const file = try f.log(f.a, r.watch_log);
+    const file = try f.file(f.a, try join(f.a, &.{ "logs", r.watch_log }));
     try cwd().copyFile(file, .cwd(), try join(f.a, &.{ f.artifacts, "logs", r.watch_log }), f.io, .{ .make_path = true });
     if (drained == 0) return error.WatcherFailed;
 }
@@ -140,7 +140,7 @@ fn executeStep(r: *Runner, s: Step, children: []const Step) !void {
         },
         .fswatch => {
             const root = try checkedRoot(f, v[0]);
-            const log = try f.log(a, v[1]);
+            const log = try f.file(a, try join(a, &.{ "logs", v[1] }));
             if (dsl.starts(log, root) and (log.len == root.len or std.fs.path.isSep(log[root.len]))) return error.LogInsideWatchedDirectory;
             try cwd().createDirPath(io, std.fs.path.dirname(log).?);
             r.watch_log = v[1];
@@ -265,26 +265,26 @@ fn matches(r: *Runner, a: Allocator, frame: ?screen.Screen, s: Step) !bool {
         .row_check => return eq(frame.?.row(s.loc) orelse return false, r.remembered.get(v[2]).?),
         .file_check => {
             const file = try f.file(a, v[0]);
-            if (v.len == 2) {
+            if (eq(v[1], "exists")) {
                 const info = cwd().statFile(f.io, file, .{}) catch |err| switch (err) {
                     error.FileNotFound => return false,
                     else => return err,
                 };
                 return info.kind == .file;
             }
-            return eq((try fixture.read(a, f.io, file)) orelse return false, v[2]);
-        },
-        .log, .@"extension-host" => {
-            const host = s.cmd == .@"extension-host";
-            const file = try f.log(a, if (host) "main.log" else v[0]);
             const data = (try fixture.read(a, f.io, file)) orelse return false;
-            if (host) return mem.find(u8, data, "startup: extension-host-ready=") != null;
+            if (eq(v[1], "equals")) return eq(data, v[2]);
             for (v[2..]) |needle| {
                 if (eq(v[1], "matches")) {
                     if (!try dsl.matches(needle, data)) return false;
                 } else if (mem.find(u8, data, needle) == null) return false;
             }
             return true;
+        },
+        .@"extension-host" => {
+            const file = try f.file(a, "logs/main.log");
+            const data = (try fixture.read(a, f.io, file)) orelse return false;
+            return mem.find(u8, data, "startup: extension-host-ready=") != null;
         },
         .process => {
             const app = r.app.?;

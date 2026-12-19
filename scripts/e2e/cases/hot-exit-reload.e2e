@@ -9,7 +9,7 @@ expect extension-host() ready
 type Ctrl+P ">Restart Extension Host"
 expect screen(.picker) "Restart Extension Host"
 type Enter
-expect log("main.log") contains "extension host restarted"
+expect file("logs/main.log") contains "extension host restarted"
 expect screen() "SecondDirty SecondOriginal"
 type Ctrl+P ">Split Editor Right"
 expect screen(.picker) "Split Editor Right"
@@ -25,7 +25,7 @@ type Home "FirstDirty "
 type Ctrl+P ">Reload Window"
 expect screen(.picker) "Reload Window"
 type Enter
-expect log("main.log") contains "window reloaded"
+expect file("logs/main.log") contains "window reloaded"
 expect-all
     expect screen() "FirstDirty FirstOriginal"
     expect screen() "SecondDirty SecondOriginal"

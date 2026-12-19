@@ -116,7 +116,7 @@ pub fn taskProvider(name: Str) bool {
 }
 pub fn setup(f: *fixture.Fixture, name: Str, dependencies: ?Str) !void {
     if (eq(name, "copilot-inline")) {
-        const events = try f.log(f.a, "copilot-events");
+        const events = try f.file(f.a, "logs/copilot-events");
         try fixture.write(f.io, events, "");
         try f.env.put("COPILOT_TEST_EVENTS", events);
         try f.env.put("MINECODE_COPILOT_SERVER", try Io.Dir.cwd().realPathFileAlloc(f.io, "host/test-fixtures/copilot-server.cjs", f.a));
