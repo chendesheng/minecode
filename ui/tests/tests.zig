@@ -39,6 +39,7 @@ comptime {
     _ = @import("select.zig");
     _ = @import("list_view_dom.zig");
     _ = @import("stress.zig");
+    _ = @import("spinner.zig");
     _ = @import("style.zig");
     _ = @import("surface.zig");
     _ = @import("terminal_host.zig");

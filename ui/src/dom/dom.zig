@@ -9,12 +9,14 @@
 //! Nodes are owned by their tree, by detached builders, and by explicit
 //! retain/release pairs. The document is the lifetime boundary on reset.
 //!
-//! `img` is the only replaced element. `Node.setImage` publishes already
-//! resolved content; `Node.setSrc(uri, io)` is the browser path: the document's
-//! image store (`ui/src/image/loader.zig`) resolves, reads, fetches and decodes
-//! the source off the window thread and the element paints kitty placeholder
-//! cells once it is ready. Without content the element paints its `alt`
-//! attribute, the way a browser falls back to alt text.
+//! `img` and the built-in `<spinner>` are replaced elements. `Node.setImage`
+//! publishes already resolved image content; `Node.setSrc(uri, io)` is the
+//! browser path: the document's image store (`ui/src/image/loader.zig`)
+//! resolves, reads, fetches and decodes the source off the window thread and
+//! the element paints kitty placeholder cells once it is ready. Without
+//! content the element paints its `alt` attribute, the way a browser falls
+//! back to alt text. A `<spinner>` paints a single-cell activity glyph from
+//! its variant table and advances frames through the owning window.
 
 const std = @import("std");
 const css = @import("../style/css.zig");
@@ -22,6 +24,7 @@ const event = @import("event.zig");
 const image_loader = @import("../image/loader.zig");
 const kitty = @import("../terminal/image.zig");
 const pool = @import("pool.zig");
+const spinner_mod = @import("../spinner.zig");
 const style_mod = @import("../style/style.zig");
 const text_width = @import("../text_width.zig");
 
@@ -98,6 +101,7 @@ pub const Tag = enum(u6) {
     dd,
     details,
     summary,
+    spinner,
 };
 
 /// Resolved content of an `img` element: the terminal counterpart of a loaded
@@ -286,6 +290,7 @@ pub const Element = struct {
         quote_edges: QuoteEdges,
         summary_marker,
         list_marker: @import("../layout/list.zig").Ordinal,
+        spinner: spinner_mod.State,
     };
 
     /// First child in Lightpanda's circular-prev child list (`first_child.?.prev`
@@ -329,6 +334,13 @@ pub const MutationObserver = struct {
     pub fn notify(self: MutationObserver, node: *Node, kind: MutationKind) void {
         self.on_mutation(self.context, node, kind);
     }
+};
+
+/// The owning window listens for spinner activation, variant changes and tree
+/// connectivity changes. The window owns frame pacing and presentation.
+pub const SpinnerObserver = struct {
+    context: *anyopaque,
+    changed: *const fn (*anyopaque) void,
 };
 
 /// Read-only geometry of the last completed layout. The provider owns the
@@ -466,6 +478,11 @@ pub const Document = struct {
     /// document, survives `clear()` like the stylesheet, and is fed by
     /// `Node.setSrc`.
     images: *image_loader.Store,
+    /// Spinner nodes whose `animate` property is true. They stay registered
+    /// while detached so reattachment resumes the same phase; only connected
+    /// nodes count as active animations.
+    spinner_nodes: std.ArrayListUnmanaged(*Node) = .empty,
+    spinner_observer: ?SpinnerObserver = null,
 
     /// Captures the arena lifetime for owners that span clear(). The document
     /// must outlive the check. One generation covers all of its nodes.
@@ -511,6 +528,55 @@ pub const Document = struct {
 
     pub fn notifyMutation(self: *Document, node: *Node, kind: MutationKind) void {
         if (self.observer) |observer| observer.notify(node, kind);
+    }
+
+    pub fn setSpinnerObserver(self: *Document, observer: ?SpinnerObserver) void {
+        self.spinner_observer = observer;
+    }
+
+    fn notifySpinnerChanged(self: *Document) void {
+        if (self.spinner_observer) |observer| observer.changed(observer.context);
+    }
+
+    fn notifySpinnerTreeChanged(self: *Document) void {
+        if (self.spinner_nodes.items.len != 0) self.notifySpinnerChanged();
+    }
+
+    fn removeSpinnerNodeQuiet(self: *Document, node: *Node) bool {
+        if (std.mem.indexOfScalar(*Node, self.spinner_nodes.items, node)) |index| {
+            _ = self.spinner_nodes.swapRemove(index);
+            return true;
+        }
+        return false;
+    }
+
+    fn removeSpinnerNode(self: *Document, node: *Node) void {
+        if (self.removeSpinnerNodeQuiet(node)) self.notifySpinnerChanged();
+    }
+
+    pub fn hasActiveSpinnerAnimations(self: *const Document) bool {
+        const root = self.root orelse return false;
+        for (self.spinner_nodes.items) |node| {
+            if (!node.isTag(.spinner)) continue;
+            const state = node.spinnerStateConst() orelse continue;
+            if (state.animate and isAncestorOf(root, node)) return true;
+        }
+        return false;
+    }
+
+    /// Advances every connected spinner by one frame. Returns whether any
+    /// spinner advanced, so the host can keep the window's wake armed.
+    pub fn advanceSpinnerAnimations(self: *Document) bool {
+        const root = self.root orelse return false;
+        var advanced = false;
+        for (self.spinner_nodes.items) |node| {
+            if (!node.isTag(.spinner)) continue;
+            const state = node.spinnerStatePtr() orelse continue;
+            if (!state.animate or !isAncestorOf(root, node)) continue;
+            state.frame = (state.frame + 1) % spinner_mod.frameCount(state.variant);
+            advanced = true;
+        }
+        return advanced;
     }
 
     /// Appends a class style and returns its class ID.
@@ -578,6 +644,8 @@ pub const Document = struct {
 
     pub fn deinit(self: *Document) void {
         self.text_selection.flash.cancel();
+        self.spinner_observer = null;
+        self.spinner_nodes.deinit(self.allocator);
         self.generation +%= 1;
         self.freeExternalPayloads();
         self.rare_data.deinit(self.allocator);
@@ -618,6 +686,10 @@ pub const Document = struct {
     /// Nodes detached earlier in this generation are also invalidated.
     pub fn clear(self: *Document) void {
         self.text_selection.flash.cancel();
+        if (self.spinner_nodes.items.len != 0) {
+            self.spinner_nodes.clearRetainingCapacity();
+            self.notifySpinnerChanged();
+        }
         self.generation +%= 1;
         if (self.observer) |observer| if (observer.on_reset) |reset| reset(observer.context);
         self.freeExternalPayloads();
@@ -908,6 +980,7 @@ pub const Document = struct {
         self.clearDetachedHover();
         if (previous) |old| if (old != root) old.collectIfUnowned();
         self.notifyMutation(root, .tree);
+        self.notifySpinnerTreeChanged();
     }
 
     /// The element last hit by pointer motion, or null when the pointer is not
@@ -1340,6 +1413,7 @@ pub const Node = struct {
     }
 
     fn destroyToPool(self: *Node, doc: *Document) void {
+        if (self.isTag(.spinner)) doc.removeSpinnerNode(self);
         if (self.bits.has_rare) {
             if (doc.rare_data.fetchRemove(self)) |entry| {
                 entry.value.recycle(doc);
@@ -2094,6 +2168,79 @@ pub const Node = struct {
         return self.getAttribute("alt") orelse "";
     }
 
+    fn spinnerStatePtr(self: *Node) ?*spinner_mod.State {
+        if (!self.isTag(.spinner)) return null;
+        const rare = self.rareData() orelse return null;
+        if (rare.tag_data) |*data| {
+            if (data.* == .spinner) return &data.spinner;
+        }
+        return null;
+    }
+
+    fn spinnerStateConst(self: *const Node) ?*const spinner_mod.State {
+        if (!self.isTag(.spinner)) return null;
+        const rare = self.rareData() orelse return null;
+        if (rare.tag_data) |*data| {
+            if (data.* == .spinner) return &data.spinner;
+        }
+        return null;
+    }
+
+    fn ensureSpinnerState(self: *Node) !*spinner_mod.State {
+        const rare = try self.ensureRare();
+        if (rare.tag_data == null or rare.tag_data.? != .spinner) {
+            rare.tag_data = .{ .spinner = .{} };
+        }
+        return &rare.tag_data.?.spinner;
+    }
+
+    pub fn isSpinner(self: *const Node) bool {
+        return self.isTag(.spinner);
+    }
+
+    /// Toggles the hidden activity animation. Only `<spinner>` elements keep
+    /// spinner state; detached animating spinners pause until reattached.
+    pub fn setAnimate(self: *Node, animate: bool) !void {
+        if (!self.isTag(.spinner)) return error.NotSpinner;
+        const doc = self.ownerDocument();
+        const state = try self.ensureSpinnerState();
+        if (state.animate == animate) return;
+        if (animate) {
+            try doc.spinner_nodes.append(doc.allocator, self);
+            state.animate = true;
+        } else {
+            _ = doc.removeSpinnerNodeQuiet(self);
+            state.animate = false;
+            state.frame = 0;
+        }
+        doc.notifySpinnerChanged();
+    }
+
+    pub fn isAnimated(self: *const Node) bool {
+        const state = self.spinnerStateConst() orelse return false;
+        return state.animate;
+    }
+
+    pub fn setSpinnerVariant(self: *Node, variant: spinner_mod.SpinnerVariant) !void {
+        if (!self.isTag(.spinner)) return error.NotSpinner;
+        const state = try self.ensureSpinnerState();
+        if (state.variant == variant) return;
+        state.variant = variant;
+        state.frame = 0;
+        self.ownerDocument().notifySpinnerChanged();
+    }
+
+    pub fn spinnerVariant(self: *const Node) spinner_mod.SpinnerVariant {
+        const state = self.spinnerStateConst() orelse return .braille;
+        return state.variant;
+    }
+
+    pub fn spinnerGlyph(self: *const Node) []const u8 {
+        const state = self.spinnerStateConst();
+        if (state) |value| return spinner_mod.frameGlyph(value.variant, value.frame);
+        return spinner_mod.frameGlyph(.braille, 0);
+    }
+
     fn checkboxState(self: *const Node) ?*CheckboxState {
         const rare = self.rareData() orelse return null;
         if (rare.tag_data) |*data| {
@@ -2461,6 +2608,7 @@ pub const Node = struct {
         if (child.bits.is_hovered) Document.setHoverChain(self, true);
         doc.didInsertNode(child);
         doc.notifyMutation(child, .tree);
+        doc.notifySpinnerTreeChanged();
         return child;
     }
 
@@ -2487,6 +2635,7 @@ pub const Node = struct {
         if (child.bits.is_hovered) Document.setHoverChain(self, true);
         doc.didInsertNode(child);
         doc.notifyMutation(child, .tree);
+        doc.notifySpinnerTreeChanged();
         return child;
     }
 
@@ -2547,6 +2696,7 @@ pub const Node = struct {
         child.prev = null;
         doc.didRemoveNode(child, self);
         doc.notifyMutation(child, .tree);
+        doc.notifySpinnerTreeChanged();
         return child;
     }
 
@@ -2560,6 +2710,7 @@ pub const Node = struct {
                 doc.clearDetachedHover();
                 event.clearDetachedFocus(doc);
                 doc.notifyMutation(self, .tree);
+                doc.notifySpinnerTreeChanged();
             }
         }
         self.bits.awaiting_insertion = false;
@@ -2595,6 +2746,7 @@ pub const Node = struct {
             current.collectIfUnowned();
         }
         doc.notifyMutation(self, .tree);
+        doc.notifySpinnerTreeChanged();
     }
 
     pub fn appendText(self: *Node, data: []const u8) !*Node {
@@ -2917,8 +3069,8 @@ fn hasClassId(items: []const u16, id: u16) bool {
     return false;
 }
 
-/// HTML-ish initial display for the small tag set. `img` is inline in HTML;
-/// its replaced content participates in the inline flow as one atomic item.
+/// HTML-ish initial display for the small tag set. `img` and the built-in
+/// `spinner` replaced element participate in the inline flow as atomic items.
 /// `select` is an inline-block form control. `option` elements are not in the
 /// page's flow: a browser renders them in the select's dropdown, so this DOM
 /// keeps them out of layout and a widget renders the list.
@@ -2930,7 +3082,7 @@ pub fn defaultDisplay(tag: Tag) style_mod.Display {
         .tr => .table_row,
         .th, .td => .table_cell,
         .li => .list_item,
-        .span, .img, .a, .strong, .em, .del, .u, .mark, .small, .sup, .sub, .code, .kbd, .q, .br => .inline_,
+        .span, .img, .spinner, .a, .strong, .em, .del, .u, .mark, .small, .sup, .sub, .code, .kbd, .q, .br => .inline_,
         .button, .input, .select => .inline_block,
         .option => .none,
     };

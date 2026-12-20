@@ -59,6 +59,14 @@ See also: [root README](../README.md), [design notes](../docs/design.md).
   unset fields cascade from the parent's `ComputedStyle` when CSS makes the
   property inherited, and classes are integer IDs into a document-owned
   array-backed stylesheet. See “Styles, classes and cascade” below.
+- A built-in `<spinner>` activity indicator (`doc.createElement(.spinner)`):
+  a void replaced 1×1 element with two single-cell glyph variants, `.braille`
+  (default, ten frames) and `.circle` (four frames). Callers set
+  `Node.setAnimate(bool)` and `Node.setSpinnerVariant(...)`; the document
+  tracks connected spinners and `Window` owns the hidden 100 ms animation
+  wake (`Window.setAnimationScheduler` / `Window.tickAnimations`). Hosts that
+  render animated scenes must install the scheduler; the workbench and the
+  example runner/gallery do.
 - A **derived layout box tree** separate from the DOM: a viewport root,
   principal boxes, anonymous inline/flex boxes and text boxes. Layout and paint
   operate on that tree. `Node.boundingRect()` reads the last solved box through
@@ -210,6 +218,7 @@ The architecture and the staged editor plan are in
 zig build ui-example-hello    # colors, bold, backgrounds, inline text runs
 zig build ui-example-list     # rows, alternating backgrounds, right-aligned columns
 zig build ui-example-icons    # interactive: ui.Icon glyph list, two-cell boxes and text advance
+zig build ui-example-spinner   # built-in <spinner>: braille and circle variants, animate property
 zig build ui-example-layout   # absolute + percent layout, left/center/right text
 zig build ui-example-flex     # flex row/column, wrap, grow, gaps, auto margins
 zig build ui-example-flex-toolbar # grow spacer, justify-content, auto margins, order
@@ -268,6 +277,11 @@ one-cell terminal advance from `ui.text.width` and the reserved two-cell
 `ui.text.iconWidth`; the caller supplies only the background/color. Up/Down
 select, Enter/Space stars a row, clicking an icon counts a click, and `q`
 quits.
+`example-spinner` shows the built-in `<spinner>` element: both glyph variants
+animate automatically, one row places spinners inline with text runs, and an
+inactive row demonstrates `animate=false` (frame 0, no timer). The scene only
+sets properties; the example host repaints animation wakes without rebuilding
+the scene.
 `example-markdown` supports dragging to select text across styles, images,
 and wrapped lines. Double-click a word or triple-click a paragraph. Ctrl+C
 and Ctrl+Insert copy the selected text in terminals that allow OSC 52 clipboard
@@ -322,6 +336,30 @@ that own keyboard focus (TodoMVC, inputbox) receive keys in the gallery too;
 while one is selected, Alt+Up/Down switches scenes and Ctrl-Q quits. Mouse events over the
 content go to the example, so the mouse demos remain interactive there; run an
 individual `example-*` step for a scene without the gallery chrome.
+
+## Activity indicator
+
+`<spinner>` is a built-in replaced element, not a custom element or CSS
+animation. It draws one cell from its selected glyph table and a shared `Window`
+timer advances connected animated spinners without dirtying layout.
+
+```zig
+const spinner = try doc.createElement(.spinner);
+try spinner.setSpinnerVariant(.circle); // .braille is the default
+try spinner.setAnimate(true);            // false paints frame 0
+_ = try label.appendChild(spinner);
+```
+
+The document tracks active spinners and the window arms one host wake through
+`Window.setAnimationScheduler`. A host implements the `schedule(?u64)` callback
+to call `Window.tickAnimations()` at the deadline (the terminal host uses a
+window-queue task; examples use their `WorkerIo` timer). Tests without a host
+can call `Window.tickAnimations()` directly or install a fake scheduler.
+Changing variants resets to frame 0; detaching pauses a spinner and
+reattaching resumes it; `Document.clear` and node destruction unregister it.
+The circle variant is used by workbench `~spin` labels; the braille variant is
+the generic default. See [the terminal UI notes](../docs/terminal-ui.md) for the
+paint/replaced-element contract and `examples/spinner.zig` for a runnable scene.
 
 ## Styles, classes and cascade
 
