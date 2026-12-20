@@ -2134,16 +2134,29 @@ remains separate from the service's optional delegate.
   decompress/splice/recompress algorithm instead of rebuilding the loaded
   tree, and whose unit-height list splices keep the item array and range group
   in place instead of rebuilding the whole projection.
-  `ObjectTree`, `IndexTree`, the synchronous `DataTree`, the asynchronous
-  `AsyncDataTree`/`CompressibleAsyncDataTree` state machine and the
-  `CompressibleObjectTree` view adapter are also ported. The Explorer tree now
+  `ObjectTree`, `CompressibleObjectTree` (co-located in `objectTree.zig` like
+  upstream), `IndexTree`, the synchronous `DataTree`, the asynchronous
+  `AsyncDataTree`/`CompressibleAsyncDataTree` state machine and
+  `CollapseAllAction` (`treeDefaults.zig`) are ported. Tree models emit
+  upstream `on_did_splice_rendered_nodes`, `on_did_splice_model`,
+  `on_did_change_collapse_state` (buffered via `EventBufferer`) and
+  `on_did_change_render_node_count` events so `AbstractTree` applies O(Δ)
+  incremental list splices and retains selection/focus/anchor traits across
+  collapse/expand without full rebuilds; `CompressedObjectTreeModel` uses a
+  direct `T -> *Model.Node` map without a duplicate `RawNode` mirror tree;
+  `AsyncDataTree` wraps `ObjectTree` directly while `CompressibleAsyncDataTree`
+  wraps `CompressibleObjectTree`, batching recursive refreshes into a single
+  top-level projection. The Explorer tree now
   loads root and descendant listings lazily through the async data tree:
   `ExplorerDataSource` requests directory children on the workbench async Io,
   applies them on the poll tick, returns already-resolved children through the
   synchronous fast path, and resumes `explorer.autoReveal` after each applied
   listing. Identity-aware smart splicing is ported through the object and
-  compressed tree models. Remaining work is file drag/drop inside the tree and
-  the compressed-label navigation controller (per-segment focus/hover). The
+  compressed tree models. Remaining portable gaps are file drag/drop
+  (`ITreeDragAndDrop`), `TFilterData` generics, full ARIA accessibility, the
+  compressed-label navigation controller (per-segment focus/hover), and
+  separating `TreeRenderer`/`ComposedTreeDelegate`/`Workbench*Tree` from
+  per-consumer DOM renderers. The
   side-bar divider is draggable; that is part-size resizing, not Explorer file
   drag/drop.
 - The Explorer implements the upstream file-operation commands and
