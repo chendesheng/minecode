@@ -365,7 +365,12 @@ pub const InputBox = struct {
                     if (self.accepts_enter) |accepts| if (!accepts(event.mods)) return false;
                     self.last_edit_group = .none;
                     if (self.on_enter) |callback| {
+                        // The callback may dispose the owning widget (and
+                        // this InputBox), as the Explorer inline editor does.
+                        event.stopPropagation();
+                        event.preventDefault();
                         callback(self.callback_context);
+                        return true;
                     } else if (self.multiline) {
                         handled = false;
                     }
@@ -373,7 +378,14 @@ pub const InputBox = struct {
             },
             .escape => {
                 self.last_edit_group = .none;
-                if (self.on_escape) |callback| callback(self.callback_context) else handled = event.document == null;
+                if (self.on_escape) |callback| {
+                    event.stopPropagation();
+                    event.preventDefault();
+                    callback(self.callback_context);
+                    return true;
+                } else {
+                    handled = event.document == null;
+                }
             },
             .paste_start, .paste_end => {},
             else => handled = false,
