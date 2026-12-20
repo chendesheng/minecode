@@ -3877,8 +3877,11 @@ The preview view and renderer worker are owned by `src/extensions/markdown-langu
   build. Animated GIF sources retain every coalesced frame and play through
   the kitty animation-frame and playback-control commands. The asynchronous
   `<img>` path renders the first frame before decoding the rest and streams
-  later frames with kitty's loading playback mode; terminals without animation
-  support keep the first frame. LunaSVG rasterizes static SVG to PNG.
+  later frames with kitty's loading playback mode, compositing raw frames
+  incrementally through the streaming GIF decoder in `gif_stream.zig`, so
+  multiple GIFs in one document can play together without retaining every
+  decoded frame; terminals without animation support keep the first frame.
+  LunaSVG rasterizes static SVG to PNG.
   The decode and load pipeline
   lives in the standalone `ui` package (`ui/src/image/decode.zig` and
   `ui/src/image/loader.zig`), so the preview follows the browser split: the

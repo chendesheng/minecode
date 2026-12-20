@@ -1385,9 +1385,16 @@ Animated GIFs stream on the asynchronous `<img>` path instead of waiting for
 every frame. The loader first decodes only the root frame (`decode` with
 MagickWand bounded to one scene), publishes its entry, uploads it, and triggers
 a layout/render so the first frame appears immediately. It then creates a
-`decode.Stream` (`initStream`, which reads and coalesces the GIF once on the
-worker), and pulls one frame per worker turn with `Stream.nextFrame`. Each
-encoded frame is stored in the entry (PNG, or RGBA when PNG encoding fails),
+`decode.Stream` (`initStream` scans the GIF with the Zig streaming decoder in
+`ui/src/image/gif_stream.zig`, keeping only the compressed bytes, one RGBA
+canvas and an optional disposal snapshot) and pulls one frame per worker turn
+with `Stream.nextFrame`. `nextFrame` decompresses one LZW frame, composites
+its offset, transparency and disposal onto the canvas, and encodes the canvas
+as PNG through ImageMagick. Memory stays at a few canvas buffers per GIF
+(roughly 5 MB for a 960×635 canvas including the disposal snapshot) instead of
+holding every decoded frame, so several GIFs in one document stream and play
+concurrently. Each encoded frame is stored in the entry
+(PNG, or RGBA when PNG encoding fails),
 queued on the kitty runtime with `a=f` (repeating `a=f` on continuation chunks,
 `z=` carrying the frame gap), and announced through `Store.on_animation_frame`
 so a host with its own scheduler can request a presentation that flushes the
