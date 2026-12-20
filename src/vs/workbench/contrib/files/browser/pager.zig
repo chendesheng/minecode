@@ -322,7 +322,7 @@ pub const Page = struct {
                     var page = try openStreamText(a, io, source.buffer, .{}, pf.decoded.items, models, editors);
                     errdefer page.deinit();
                     page.finished = true;
-                    try page.openComparison(parsed);
+                    try page.openComparison(parsed, false);
                     return page;
                 }
             }
@@ -428,6 +428,10 @@ pub const Page = struct {
         self.task = .{ .queue = queue, .context = self, .run = complete, .progress = true };
         self.close_task = .{ .queue = queue, .context = self, .run = closeStream, .progress = true };
         self.failure = failure;
+        if (self.target != null and self.activation == null and self.input != null) {
+            self.activation = try self.editors.on_did_active_editor_change.listenDisposable(self, onActive);
+            try onActive(self.editors.activeEditor(), self);
+        }
         if (self.finished) return;
         if (self.inflight_prefetch) |pf| {
             pf.attachWake(&self.task);
@@ -468,7 +472,7 @@ pub const Page = struct {
                 self.finished = true;
                 if (pf.parsed) |parsed| {
                     if (parsed.files.len > 0 and self.editors.activeEditor() == input.interface()) {
-                        try self.openComparison(parsed);
+                        try self.openComparison(parsed, true);
                     }
                 }
                 return;
@@ -490,7 +494,7 @@ pub const Page = struct {
             };
             const input = self.input orelse return;
             if (parsed.files.len > 0 and self.editors.activeEditor() == input.interface())
-                try self.openComparison(parsed);
+                try self.openComparison(parsed, true);
             return;
         }
         const pending = &(self.pending orelse return);
@@ -531,7 +535,7 @@ pub const Page = struct {
 
     // Keep the streamed text visible until the regular diff pane is mounted.
     // The single-diff service computes its comparison asynchronously.
-    fn openComparison(self: *Page, parsed: patch.Patch) !void {
+    fn openComparison(self: *Page, parsed: patch.Patch, attach_listener: bool) !void {
         const files = parsed.files;
         self.keep_stream = parsed.commit_label != null;
         const resources = try self.scratch.allocator().alloc(@import("../../../common/editor.zig").IMultiDiffEditorResource, files.len);
@@ -547,7 +551,9 @@ pub const Page = struct {
             try @import("../../../../base/common/stdUri.zig").resourceKey(self.allocator, resources[0].modified.?)
         else
             try self.allocator.dupe(u8, multi_source);
-        self.activation = try self.editors.on_did_active_editor_change.listenDisposable(self, onActive);
+        if (attach_listener) {
+            self.activation = try self.editors.on_did_active_editor_change.listenDisposable(self, onActive);
+        }
         if (files.len == 1) {
             try self.editors.openDiff(.{ .resource = resources[0].original.? }, .{ .resource = resources[0].modified.? });
         } else {
