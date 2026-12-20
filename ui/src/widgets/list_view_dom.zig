@@ -96,6 +96,8 @@ pub const Selection = struct {
     /// `selected_indexes`; membership checks consider both.
     selected: ?usize = null,
     selected_indexes: []const usize = &.{},
+    /// When true, `selected_indexes` is strictly ascending and binary-searched.
+    selected_indexes_sorted: bool = false,
     /// Class toggled on rows that belong to `selected_indexes`. Zero leaves
     /// the row classes untouched, preserving callers that only consume
     /// `RowDetails.selected`.
@@ -162,6 +164,7 @@ const Row = struct {
     template_id: usize,
     top: f64,
     height: f64,
+    width: usize = 0,
 };
 
 pub const RowHost = struct {
@@ -175,6 +178,8 @@ pub const RowHost = struct {
     scroll_view: scroll_view.ScrollView = undefined,
     root: ?*dom.Node = null,
     sticky_root: ?*dom.Node = null,
+    sticky_root_width: usize = 0,
+    sticky_root_height: f64 = -1,
     rows: std.array_list.Managed(Row),
     row_pool: std.array_list.Managed(Row),
     sticky_rows: std.array_list.Managed(Row),
@@ -628,9 +633,12 @@ pub const RowHost = struct {
             var template: *anyopaque = undefined;
             var render_row = false;
             if (existing) |row| {
-                row.top = placement.top;
-                row.height = placement.height;
-                try row.node.setStyle(rowStyle(row.top, row.height, content_width));
+                if (row.top != placement.top or row.height != placement.height or row.width != content_width) {
+                    row.top = placement.top;
+                    row.height = placement.height;
+                    row.width = content_width;
+                    try row.node.setStyle(rowStyle(row.top, row.height, content_width));
+                }
                 row_node = row.node;
                 template = row.template;
             } else {
@@ -638,6 +646,7 @@ pub const RowHost = struct {
                 if (self.takePooledRow(placement.template_id)) |pooled| {
                     row_node = pooled.node;
                     template = pooled.template;
+                    row_node.removeAttribute("data-sticky-index");
                     try row_node.setStyle(rowStyle(placement.top, placement.height, content_width));
                     try self.rows.append(.{
                         .index = placement.index,
@@ -647,6 +656,7 @@ pub const RowHost = struct {
                         .template_id = placement.template_id,
                         .top = placement.top,
                         .height = placement.height,
+                        .width = content_width,
                     });
                     _ = try self.scroll_view.contentNode().appendChild(row_node);
                     row_node.release();
@@ -664,6 +674,7 @@ pub const RowHost = struct {
                         .template_id = placement.template_id,
                         .top = placement.top,
                         .height = placement.height,
+                        .width = content_width,
                     });
                     _ = try self.scroll_view.contentNode().appendChild(row_node);
                 }
@@ -703,56 +714,62 @@ pub const RowHost = struct {
     pub fn renderSticky(self: *RowHost, sticky: []const StickyRow) !void {
         if (sticky.len == 0) {
             if (self.sticky_root) |root| {
-                for (self.sticky_rows.items) |*row| self.disposeRow(row);
+                for (self.sticky_rows.items) |*row| self.releaseRow(row);
                 self.sticky_rows.clearRetainingCapacity();
                 root.remove();
                 self.sticky_root = null;
+                self.sticky_root_width = 0;
+                self.sticky_root_height = -1;
             }
             return;
         }
         if (self.root == null) return error.NotInitialized;
+        const viewport_width = self.scroll_view.viewportWidth();
         if (self.sticky_root == null) {
             const overlay = try self.doc.createElement(.div);
             try overlay.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
                 .top = .{ .cells = 0 },
-                .width = .{ .cells = @floatFromInt(self.scroll_view.viewportWidth()) },
+                .width = .{ .cells = @floatFromInt(viewport_width) },
                 .height = .{ .cells = 0 },
                 .overflow = .hidden,
             });
             _ = try self.root.?.appendChild(overlay);
             self.sticky_root = overlay;
+            self.sticky_root_width = viewport_width;
+            self.sticky_root_height = 0;
         }
         // Upstream sizes the sticky container to the last pinned row
         // (`StickyScrollController.getRootHeight`) so it never extends over the
         // rows below and steals their pointer hits.
         var overlay_height: f64 = 0;
         for (sticky) |row| overlay_height = @max(overlay_height, row.top + row.height);
-        try self.sticky_root.?.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = @floatFromInt(self.scroll_view.viewportWidth()) },
-            .height = .{ .cells = @floatCast(overlay_height) },
-            .overflow = .hidden,
-        });
+        if (self.sticky_root_width != viewport_width or self.sticky_root_height != overlay_height) {
+            self.sticky_root_width = viewport_width;
+            self.sticky_root_height = overlay_height;
+            try self.sticky_root.?.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = 0 },
+                .width = .{ .cells = @floatFromInt(viewport_width) },
+                .height = .{ .cells = @floatCast(overlay_height) },
+                .overflow = .hidden,
+            });
+        }
 
-        // Keep sticky nodes for the same row index/element; the overlay only
-        // holds a handful of rows, so a small linear scan matches the list's
-        // own sticky behavior.
+        // Keep sticky nodes for the same row index/element; evicted sticky rows
+        // are recycled into `row_pool` rather than destroyed and re-created.
         var i: usize = 0;
         while (i < self.sticky_rows.items.len) {
             const row = self.sticky_rows.items[i];
             const wanted = stickyFor(sticky, row.index) orelse {
-                self.disposeRow(&row);
-                row.node.remove();
+                self.releaseRow(&row);
                 _ = self.sticky_rows.swapRemove(i);
                 continue;
             };
             if (wanted.element != row.element or wanted.template_id != row.template_id) {
-                self.disposeRow(&row);
-                row.node.remove();
+                self.releaseRow(&row);
                 _ = self.sticky_rows.swapRemove(i);
                 continue;
             }
@@ -770,16 +787,36 @@ pub const RowHost = struct {
             var row_node: *dom.Node = undefined;
             var template: *anyopaque = undefined;
             if (existing) |row| {
-                row.top = wanted.top;
-                row.height = wanted.height;
-                try row.node.setStyle(rowStyle(row.top, row.height, self.scroll_view.viewportWidth()));
+                if (row.top != wanted.top or row.height != wanted.height or row.width != viewport_width) {
+                    row.top = wanted.top;
+                    row.height = wanted.height;
+                    row.width = viewport_width;
+                    try row.node.setStyle(rowStyle(row.top, row.height, viewport_width));
+                }
                 row_node = row.node;
                 template = row.template;
+            } else if (self.takePooledRow(wanted.template_id)) |pooled| {
+                row_node = pooled.node;
+                template = pooled.template;
+                if (self.options.row_class) |class| try row_node.addClass(class);
+                try row_node.setStyle(rowStyle(wanted.top, wanted.height, viewport_width));
+                try self.sticky_rows.append(.{
+                    .index = wanted.index,
+                    .element = wanted.element,
+                    .node = row_node,
+                    .template = template,
+                    .template_id = wanted.template_id,
+                    .top = wanted.top,
+                    .height = wanted.height,
+                    .width = viewport_width,
+                });
+                _ = try self.sticky_root.?.appendChild(row_node);
+                row_node.release();
             } else {
                 row_node = try self.doc.createElement(.div);
                 if (self.options.row_class) |class| try row_node.addClass(class);
                 if (renderer.row_class) |class| try row_node.addClass(class);
-                try row_node.setStyle(rowStyle(wanted.top, wanted.height, self.scroll_view.viewportWidth()));
+                try row_node.setStyle(rowStyle(wanted.top, wanted.height, viewport_width));
                 template = try renderer.render_template(renderer.context, row_node);
                 try self.sticky_rows.append(.{
                     .index = wanted.index,
@@ -789,6 +826,7 @@ pub const RowHost = struct {
                     .template_id = wanted.template_id,
                     .top = wanted.top,
                     .height = wanted.height,
+                    .width = viewport_width,
                 });
                 _ = try self.sticky_root.?.appendChild(row_node);
             }
@@ -832,6 +870,17 @@ fn rowStyle(top: f64, height: f64, width: usize) style.Style {
     };
 }
 
+fn containsSorted(sorted: []const usize, target: usize) bool {
+    var lo: usize = 0;
+    var hi: usize = sorted.len;
+    while (lo < hi) {
+        const mid = lo + (hi - lo) / 2;
+        if (sorted[mid] == target) return true;
+        if (sorted[mid] < target) lo = mid + 1 else hi = mid;
+    }
+    return false;
+}
+
 fn detailsFor(selection: Selection, index: usize) RowDetails {
     return .{
         .selected = isSelected(selection, index),
@@ -839,7 +888,7 @@ fn detailsFor(selection: Selection, index: usize) RowDetails {
         .hovered = selection.hovered != null and selection.hovered.? == index,
         .list_hovered = selection.list_hovered,
         .render_indent_guides = selection.render_indent_guides,
-        .find_match = isSelected(.{ .selected_indexes = selection.find_matches }, index),
+        .find_match = containsSorted(selection.find_matches, index),
         .find_current = selection.find_current != null and selection.find_current.? == index,
     };
 }
@@ -848,6 +897,9 @@ fn isSelected(selection: Selection, index: usize) bool {
     if (selection.selected) |selected| {
         if (selected == index) return true;
     }
+    if (selection.selected_indexes_sorted and selection.selected_indexes.len > 8) {
+        return containsSorted(selection.selected_indexes, index);
+    }
     for (selection.selected_indexes) |selected| {
         if (selected == index) return true;
     }
@@ -855,8 +907,13 @@ fn isSelected(selection: Selection, index: usize) bool {
 }
 
 fn placementFor(placements: []const Placement, index: usize) ?Placement {
-    for (placements) |placement| {
-        if (placement.index == index) return placement;
+    // `placements` is ordered ascending by `index` (`render` contract).
+    var lo: usize = 0;
+    var hi: usize = placements.len;
+    while (lo < hi) {
+        const mid = lo + (hi - lo) / 2;
+        if (placements[mid].index == index) return placements[mid];
+        if (placements[mid].index < index) lo = mid + 1 else hi = mid;
     }
     return null;
 }
