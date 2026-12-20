@@ -276,6 +276,9 @@ pub const Git = struct {
     /// Cached `git --version`, probed lazily before options such as
     /// `--diff-merges=first-parent` are used.
     git_version: ?GitVersion = null,
+    /// Cached empty tree object IDs keyed by repository root to avoid
+    /// spawning `git hash-object -t tree --stdin` repeatedly.
+    empty_trees: std.StringHashMapUnmanaged([]u8) = .empty,
 
     pub fn init(allocator: Allocator, options: Options) !*Git {
         const self = try allocator.create(Git);
@@ -349,6 +352,12 @@ pub const Git = struct {
         self.repo_list.deinit(self.allocator);
         self.repository_interfaces.deinit(self.allocator);
         self.cache.deinit();
+        var empty_it = self.empty_trees.iterator();
+        while (empty_it.next()) |entry| {
+            self.allocator.free(entry.key_ptr.*);
+            self.allocator.free(entry.value_ptr.*);
+        }
+        self.empty_trees.deinit(self.allocator);
         if (self.owns_io) self.threaded.deinit();
         self.allocator.free(self.exe);
         const allocator = self.allocator;
@@ -425,11 +434,21 @@ pub const Git = struct {
         cwd: []const u8,
         stdout_limit: usize,
     ) RunFailure!std.process.RunResult {
+        return self.runAlloc(self.allocator, argv, cwd, stdout_limit);
+    }
+
+    fn runAlloc(
+        self: *Git,
+        allocator: Allocator,
+        argv: []const []const u8,
+        cwd: []const u8,
+        stdout_limit: usize,
+    ) RunFailure!std.process.RunResult {
         if (self.disabled) return error.NoGit;
         if (self.cancellation) |cancellation| {
             if (cancellation.isCanceled()) return error.GitFailed;
         }
-        return self.runCancelable(self.cancellation, argv, cwd, stdout_limit) catch |err| self.mapRunFailure(err);
+        return self.runCancelableAlloc(allocator, self.cancellation, argv, cwd, stdout_limit) catch |err| self.mapRunFailure(err);
     }
 
     fn mapRunFailure(self: *Git, err: anyerror) RunFailure {
@@ -459,11 +478,22 @@ pub const Git = struct {
         cwd: []const u8,
         stdout_limit: usize,
     ) !std.process.RunResult {
+        return self.runCancelableAlloc(self.allocator, cancellation, argv, cwd, stdout_limit);
+    }
+
+    fn runCancelableAlloc(
+        self: *Git,
+        allocator: Allocator,
+        cancellation: ?*ProcessCancellation,
+        argv: []const []const u8,
+        cwd: []const u8,
+        stdout_limit: usize,
+    ) !std.process.RunResult {
         // MultiReader's timed batch is thread-affine on Windows (APCs).
         // Keep spawn, pipe collection and wait on one backing worker rather
         // than forwarding individual operations through the window fiber.
         return WorkerIo.workerCall(self.io, runCancelableOnBackend, .{
-            self.allocator, WorkerIo.backingIo(self.io), self.timeout, cancellation, argv, cwd, stdout_limit, self.environ_map,
+            allocator, WorkerIo.backingIo(self.io), self.timeout, cancellation, argv, cwd, stdout_limit, self.environ_map,
         });
     }
 
@@ -499,7 +529,7 @@ pub const Git = struct {
         const stdout_reader = multi_reader.reader(0);
         const stderr_reader = multi_reader.reader(1);
 
-        while (multi_reader.fill(4096, timeout)) |_| {
+        while (multi_reader.fill(65536, timeout)) |_| {
             if (stdout_reader.buffered().len > stdout_limit) return error.StreamTooLong;
             if (stderr_reader.buffered().len > stderr_limit) return error.StreamTooLong;
         } else |err| switch (err) {
@@ -1210,29 +1240,40 @@ pub const Git = struct {
     }
 
     fn readGitBlob(self: *Git, root: []const u8, which: []const u8, path: []const u8) !?[]u8 {
-        const bytes = self.readGitBuffer(root, if (std.mem.eql(u8, which, "index")) "" else which, path) catch |err| switch (err) {
+        return self.readGitBlobAlloc(self.allocator, root, which, path);
+    }
+
+    fn readGitBlobAlloc(self: *Git, allocator: Allocator, root: []const u8, which: []const u8, path: []const u8) !?[]u8 {
+        const bytes = self.readGitBufferAlloc(allocator, root, if (std.mem.eql(u8, which, "index")) "" else which, path) catch |err| switch (err) {
             error.OutOfMemory => return err,
             else => return null,
         };
-        defer self.allocator.free(bytes);
-        return try ownTextBlob(self.allocator, bytes, self.max_file_size);
+        if (!isValidTextBlob(bytes, self.max_file_size)) {
+            allocator.free(bytes);
+            return null;
+        }
+        return bytes;
     }
 
     /// Upstream Repository.buffer: read raw Git object bytes including
     /// binary contents and encodings, or an explicit resource-not-found error.
     /// Index stages use the real :1/:2/:3 revision syntax.
     pub fn readGitBuffer(self: *Git, root: []const u8, ref: []const u8, path: []const u8) ![]u8 {
+        return self.readGitBufferAlloc(self.allocator, root, ref, path);
+    }
+
+    pub fn readGitBufferAlloc(self: *Git, allocator: Allocator, root: []const u8, ref: []const u8, path: []const u8) ![]u8 {
         if (!isSafeRelativePath(path) or !self.directoryExists(root)) return error.FileNotFound;
         if (std.mem.indexOfScalar(u8, ref, 0) != null or std.mem.startsWith(u8, ref, "-")) return error.InvalidGitReference;
         if (std.mem.indexOfScalar(u8, ref, ':') != null and !(ref.len == 2 and ref[0] == ':' and std.ascii.isDigit(ref[1]))) return error.InvalidGitReference;
         const revision = try std.fmt.allocPrint(self.allocator, "{s}:{s}", .{ ref, path });
         defer self.allocator.free(revision);
-        const result = self.run(&.{ self.exe, "show", "--textconv", revision }, root, self.blobOutputLimit()) catch |err| switch (err) {
+        const result = self.runAlloc(allocator, &.{ self.exe, "show", "--textconv", revision }, root, self.blobOutputLimit()) catch |err| switch (err) {
             error.OutputTooLarge => return error.FileTooLarge,
             else => return err,
         };
-        defer self.allocator.free(result.stderr);
-        errdefer self.allocator.free(result.stdout);
+        defer allocator.free(result.stderr);
+        errdefer allocator.free(result.stdout);
         if (!result.term.success()) {
             if (ref.len == 40 or ref.len == 64) {
                 const empty: ?[]u8 = self.getEmptyTree(root) catch |err| switch (err) {
@@ -1242,8 +1283,8 @@ pub const Git = struct {
                 if (empty) |hash| {
                     defer self.allocator.free(hash);
                     if (std.mem.eql(u8, ref, hash)) {
-                        const bytes = try self.allocator.dupe(u8, "");
-                        self.allocator.free(result.stdout);
+                        const bytes = try allocator.dupe(u8, "");
+                        allocator.free(result.stdout);
                         return bytes;
                     }
                 }
@@ -1257,6 +1298,9 @@ pub const Git = struct {
     /// Git's empty tree hash depends on the repository object format. Feeding
     /// an empty stdin is the portable equivalent of upstream's /dev/null.
     pub fn getEmptyTree(self: *Git, root: []const u8) ![]u8 {
+        if (self.empty_trees.get(root)) |cached| {
+            return self.allocator.dupe(u8, cached);
+        }
         const result = try self.runWithInput(&.{ self.exe, "hash-object", "-t", "tree", "--stdin" }, root, "");
         defer self.allocator.free(result.stdout);
         defer self.allocator.free(result.stderr);
@@ -1264,7 +1308,14 @@ pub const Git = struct {
         const hash = std.mem.trim(u8, result.stdout, " \t\r\n");
         if (hash.len != 40 and hash.len != 64) return error.GitFailed;
         for (hash) |byte| if (!std.ascii.isHex(byte)) return error.GitFailed;
-        return self.allocator.dupe(u8, hash);
+        const owned_hash = try self.allocator.dupe(u8, hash);
+        errdefer self.allocator.free(owned_hash);
+        const cached_root = try self.allocator.dupe(u8, root);
+        errdefer self.allocator.free(cached_root);
+        const cached_hash = try self.allocator.dupe(u8, hash);
+        errdefer self.allocator.free(cached_hash);
+        try self.empty_trees.put(self.allocator, cached_root, cached_hash);
+        return owned_hash;
     }
 
     /// Submodule Git virtual resources contain the patch in the parent
@@ -1741,7 +1792,7 @@ pub const Git = struct {
         var reader: std.Io.File.MultiReader = undefined;
         reader.init(allocator, io, buffer.toStreams(), &.{ child.stdout.?, child.stderr.? });
         defer reader.deinit();
-        while (reader.fill(4096, timeout)) |_| {
+        while (reader.fill(65536, timeout)) |_| {
             if (reader.reader(0).buffered().len > discovery_output_limit or reader.reader(1).buffered().len > stderr_limit) return error.OutputTooLarge;
         } else |err| switch (err) {
             error.EndOfStream => {},
@@ -2132,9 +2183,7 @@ pub const Git = struct {
     ) !?[]u8 {
         if (!isSafeRelativePath(path)) return null;
         if (std.mem.indexOfScalar(u8, revision, 0) != null) return null;
-        const content = (try self.readGitBlob(root, revision, path)) orelse return null;
-        defer self.allocator.free(content);
-        return try allocator.dupe(u8, content);
+        return try self.readGitBlobAlloc(allocator, root, revision, path);
     }
 
     pub fn hasGitVersionAtLeast(self: *const Git, major: usize, minor: usize) bool {
@@ -2503,20 +2552,19 @@ pub fn parseBranch(allocator: Allocator, bytes: []const u8) !?GitBranch {
 
 const NumStat = struct { insertions: usize = 0, deletions: usize = 0 };
 
+fn nextNonEmptyNulSegment(bytes: []const u8, pos: *usize) ?[]const u8 {
+    while (pos.* < bytes.len) {
+        const start = pos.*;
+        const end = std.mem.indexOfScalarPos(u8, bytes, start, 0) orelse bytes.len;
+        pos.* = if (end < bytes.len) end + 1 else bytes.len;
+        if (end > start) return bytes[start..end];
+    }
+    return null;
+}
+
 /// Port of `parseGitChangesRaw`: parses the interleaved `--raw`/`--numstat -z`
 /// records into changes with status letters and line counts.
 pub fn parseGitChangesRaw(allocator: Allocator, bytes: []const u8) ![]GitDiffChange {
-    var segments: std.ArrayList([]const u8) = .empty;
-    defer segments.deinit(allocator);
-    var start: usize = 0;
-    while (start <= bytes.len) {
-        const end = std.mem.indexOfScalarPos(u8, bytes, start, 0) orelse bytes.len;
-        const segment = bytes[start..end];
-        if (segment.len > 0) try segments.append(allocator, segment);
-        if (end == bytes.len) break;
-        start = end + 1;
-    }
-
     var changes = std.array_list.Managed(GitDiffChange).init(allocator);
     errdefer {
         for (changes.items) |*change| {
@@ -2528,38 +2576,25 @@ pub fn parseGitChangesRaw(allocator: Allocator, bytes: []const u8) ![]GitDiffCha
     var num_stats = std.StringHashMap(NumStat).init(allocator);
     defer num_stats.deinit();
 
-    var index: usize = 0;
-    while (index < segments.items.len) {
-        const segment = segments.items[index];
-        if (segment.len == 0) {
-            index += 1;
-            continue;
-        }
+    var pos: usize = 0;
+    while (nextNonEmptyNulSegment(bytes, &pos)) |segment| {
         if (segment[0] == ':') {
             var parts = std.mem.splitScalar(u8, segment, ' ');
             _ = parts.next();
             _ = parts.next();
             _ = parts.next();
             _ = parts.next();
-            const status_field = parts.next() orelse {
-                index += 1;
-                continue;
-            };
-            if (status_field.len == 0) {
-                index += 1;
-                continue;
-            }
-            index += 1;
-            if (index >= segments.items.len) break;
-            const old_path = segments.items[index];
-            index += 1;
+            const status_field = parts.next() orelse continue;
+            if (status_field.len == 0) continue;
+            const old_path = nextNonEmptyNulSegment(bytes, &pos) orelse break;
             const status = status_field[0];
             var path = old_path;
             var original_path: ?[]const u8 = null;
-            if ((status == 'R' or status == 'C') and index < segments.items.len) {
-                path = segments.items[index];
-                original_path = old_path;
-                index += 1;
+            if (status == 'R' or status == 'C') {
+                if (nextNonEmptyNulSegment(bytes, &pos)) |new_path| {
+                    path = new_path;
+                    original_path = old_path;
+                }
             }
             const owned_path = try allocator.dupe(u8, path);
             errdefer allocator.free(owned_path);
@@ -2574,13 +2609,10 @@ pub fn parseGitChangesRaw(allocator: Allocator, bytes: []const u8) ![]GitDiffCha
             const deletions_text = parts.next() orelse "";
             const file_path = parts.next() orelse "";
             var stat_path = file_path;
-            index += 1; // past the numstat record
             if (file_path.len == 0) {
                 // Rename numstat: skip the old path and use the new one.
-                index += 1;
-                if (index >= segments.items.len) break;
-                stat_path = segments.items[index];
-                index += 1;
+                _ = nextNonEmptyNulSegment(bytes, &pos) orelse break;
+                stat_path = nextNonEmptyNulSegment(bytes, &pos) orelse break;
             }
             try num_stats.put(stat_path, .{
                 .insertions = std.fmt.parseInt(usize, insertions_text, 10) catch 0,
@@ -2599,11 +2631,10 @@ pub fn parseGitChangesRaw(allocator: Allocator, bytes: []const u8) ![]GitDiffCha
     return changes.toOwnedSlice();
 }
 
-fn ownTextBlob(allocator: Allocator, bytes: []const u8, max_file_size: usize) !?[]u8 {
-    if (bytes.len > max_file_size) return null;
-    if (std.mem.indexOfScalar(u8, bytes, 0) != null) return null;
-    if (!std.unicode.utf8ValidateSlice(bytes)) return null;
-    return try allocator.dupe(u8, bytes);
+fn isValidTextBlob(bytes: []const u8, max_file_size: usize) bool {
+    if (bytes.len > max_file_size) return false;
+    if (std.mem.indexOfScalar(u8, bytes, 0) != null) return false;
+    return std.unicode.utf8ValidateSlice(bytes);
 }
 
 fn isNotARepository(stderr: []const u8) bool {

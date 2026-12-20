@@ -75,6 +75,23 @@ pub fn decodeText(allocator: Allocator, bytes: []const u8) !?DecodedText {
     return .{ .text = try decode(allocator, bytes, detected), .encoding = detected };
 }
 
+/// Same contract as `decodeText`, taking ownership of `bytes` (allocated with
+/// `allocator`). Reuses `bytes` in place without copying when it is already
+/// valid UTF-8 without a BOM; otherwise frees `bytes` and returns a freshly
+/// allocated decoded buffer (or `null` for binary data).
+pub fn decodeTextOwned(allocator: Allocator, bytes: []u8) !?DecodedText {
+    const detected = if (detectBOM(bytes)) |bom| bom.encoding else Encoding.utf8;
+    if (!isUTF16(detected) and std.mem.indexOfScalar(u8, bytes, 0) != null) {
+        allocator.free(bytes);
+        return null;
+    }
+    if (detected == .utf8 and std.unicode.utf8ValidateSlice(bytes)) {
+        return .{ .text = bytes, .encoding = .utf8 };
+    }
+    defer allocator.free(bytes);
+    return .{ .text = try decode(allocator, bytes, detected), .encoding = detected };
+}
+
 /// Decodes `bytes` to UTF-8, stripping the BOM when present.
 pub fn decode(allocator: Allocator, bytes: []const u8, encoding: Encoding) ![]u8 {
     var offset: usize = 0;
@@ -200,4 +217,25 @@ test "encoding: invalid UTF-8 is decoded with replacement characters" {
     const valid = try decode(allocator, "caf\u{00E9}", .utf8);
     defer allocator.free(valid);
     try std.testing.expectEqualStrings("caf\u{00E9}", valid);
+}
+
+test "encoding: decodeTextOwned reuses valid UTF-8 buffer without copying" {
+    const allocator = std.testing.allocator;
+
+    const raw = try allocator.dupe(u8, "hello caf\u{00E9}\n");
+    const raw_ptr = raw.ptr;
+    const decoded = (try decodeTextOwned(allocator, raw)).?;
+    defer allocator.free(decoded.text);
+    try std.testing.expectEqual(Encoding.utf8, decoded.encoding);
+    try std.testing.expectEqual(raw_ptr, decoded.text.ptr);
+    try std.testing.expectEqualStrings("hello caf\u{00E9}\n", decoded.text);
+
+    const bom_raw = try allocator.dupe(u8, "\xEF\xBB\xBFhello");
+    const bom_decoded = (try decodeTextOwned(allocator, bom_raw)).?;
+    defer allocator.free(bom_decoded.text);
+    try std.testing.expectEqual(Encoding.utf8_with_bom, bom_decoded.encoding);
+    try std.testing.expectEqualStrings("hello", bom_decoded.text);
+
+    const bin_raw = try allocator.dupe(u8, "ab\x00cd");
+    try std.testing.expect((try decodeTextOwned(allocator, bin_raw)) == null);
 }

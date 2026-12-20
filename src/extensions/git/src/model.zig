@@ -83,13 +83,74 @@ const SnapshotRead = struct {
             side.resource.failure = err;
             return side;
         };
-        defer reader.allocator.free(bytes);
-        const decoded = (try Encoding.decodeText(a, bytes)) orelse return side;
+        const decoded = (try Encoding.decodeTextOwned(a, bytes)) orelse return side;
         if (working) side.resource = try self.resource(a, relative, uri_ref, true);
         side.resource.encoding = @tagName(decoded.encoding);
         side.text = decoded.text;
         side.available = true;
         return side;
+    }
+
+    const LockedAllocator = struct {
+        child: Allocator,
+        io: std.Io,
+        mutex: std.Io.Mutex = .init,
+
+        fn allocator(self: *LockedAllocator) Allocator {
+            return .{
+                .ptr = self,
+                .vtable = &.{
+                    .alloc = allocFn,
+                    .resize = resizeFn,
+                    .remap = remapFn,
+                    .free = freeFn,
+                },
+            };
+        }
+
+        fn allocFn(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret_addr: usize) ?[*]u8 {
+            const self: *LockedAllocator = @ptrCast(@alignCast(ctx));
+            self.mutex.lockUncancelable(self.io);
+            defer self.mutex.unlock(self.io);
+            return self.child.rawAlloc(len, alignment, ret_addr);
+        }
+
+        fn resizeFn(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) bool {
+            const self: *LockedAllocator = @ptrCast(@alignCast(ctx));
+            self.mutex.lockUncancelable(self.io);
+            defer self.mutex.unlock(self.io);
+            return self.child.rawResize(memory, alignment, new_len, ret_addr);
+        }
+
+        fn remapFn(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) ?[*]u8 {
+            const self: *LockedAllocator = @ptrCast(@alignCast(ctx));
+            self.mutex.lockUncancelable(self.io);
+            defer self.mutex.unlock(self.io);
+            return self.child.rawRemap(memory, alignment, new_len, ret_addr);
+        }
+
+        fn freeFn(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret_addr: usize) void {
+            const self: *LockedAllocator = @ptrCast(@alignCast(ctx));
+            self.mutex.lockUncancelable(self.io);
+            defer self.mutex.unlock(self.io);
+            self.child.rawFree(memory, alignment, ret_addr);
+        }
+    };
+
+    fn readRefConcurrent(self: *SnapshotRead, a: Allocator, relative: []const u8, ref: git.DiffRef, working: ?[]const u8, left: bool) !Side {
+        const reader = try Git.init(a, .{ .git_path = self.exe, .io = self.io });
+        defer reader.deinit();
+        reader.timeout = self.timeout;
+        reader.max_file_size = self.max_file_size;
+        return self.readRef(reader, a, relative, ref, working, left);
+    }
+
+    fn readRevisionConcurrent(self: *SnapshotRead, a: Allocator, relative: []const u8, revision: []const u8) !Side {
+        const reader = try Git.init(a, .{ .git_path = self.exe, .io = self.io });
+        defer reader.deinit();
+        reader.timeout = self.timeout;
+        reader.max_file_size = self.max_file_size;
+        return self.readSide(reader, a, relative, revision, revision, false, null);
     }
 
     fn readRef(self: *SnapshotRead, reader: *Git, a: Allocator, relative: []const u8, ref: git.DiffRef, working: ?[]const u8, left: bool) !Side {
@@ -106,16 +167,40 @@ const SnapshotRead = struct {
 
     fn read(context: *anyopaque, allocator: Allocator) !SnapshotSource.Texts {
         const self: *SnapshotRead = @ptrCast(@alignCast(context));
-        const reader = try Git.init(allocator, .{ .git_path = self.exe, .io = self.io });
-        defer reader.deinit();
-        reader.timeout = self.timeout;
-        reader.max_file_size = self.max_file_size;
+        var locked = LockedAllocator{ .child = allocator, .io = self.io };
         var original: Side = undefined;
         var modified: Side = undefined;
         switch (self.source) {
             .refs => |refs| {
-                original = try self.readRef(reader, allocator, self.original_path, refs.left, refs.working, true);
-                modified = try self.readRef(reader, allocator, self.modified_path, refs.right, refs.working, false);
+                const left_needs_io = refs.left != .empty and !(refs.left == .working and refs.working != null);
+                const right_needs_io = refs.right != .empty and !(refs.right == .working and refs.working != null);
+                if (left_needs_io and right_needs_io) {
+                    const safe = locked.allocator();
+                    if (self.io.concurrent(readRefConcurrent, .{ self, safe, self.modified_path, refs.right, refs.working, false })) |future| {
+                        var right_future = future;
+                        errdefer _ = right_future.cancel(self.io) catch {};
+                        const reader = try Git.init(safe, .{ .git_path = self.exe, .io = self.io });
+                        defer reader.deinit();
+                        reader.timeout = self.timeout;
+                        reader.max_file_size = self.max_file_size;
+                        original = try self.readRef(reader, safe, self.original_path, refs.left, refs.working, true);
+                        modified = try right_future.await(self.io);
+                    } else |_| {
+                        const reader = try Git.init(allocator, .{ .git_path = self.exe, .io = self.io });
+                        defer reader.deinit();
+                        reader.timeout = self.timeout;
+                        reader.max_file_size = self.max_file_size;
+                        original = try self.readRef(reader, allocator, self.original_path, refs.left, refs.working, true);
+                        modified = try self.readRef(reader, allocator, self.modified_path, refs.right, refs.working, false);
+                    }
+                } else {
+                    const reader = try Git.init(allocator, .{ .git_path = self.exe, .io = self.io });
+                    defer reader.deinit();
+                    reader.timeout = self.timeout;
+                    reader.max_file_size = self.max_file_size;
+                    original = try self.readRef(reader, allocator, self.original_path, refs.left, refs.working, true);
+                    modified = try self.readRef(reader, allocator, self.modified_path, refs.right, refs.working, false);
+                }
                 if (!original.available and !modified.available and !refs.has_diff) {
                     if (std.Io.Dir.cwd().access(self.io, self.path, .{})) |_| {
                         return error.DiffUnavailable;
@@ -123,9 +208,34 @@ const SnapshotRead = struct {
                 }
             },
             .revisions => |refs| {
-                const left = if (refs.left) |revision| revision else try reader.getEmptyTree(self.root);
-                original = try self.readSide(reader, allocator, self.original_path, left, refs.left, false, null);
-                modified = try self.readSide(reader, allocator, self.modified_path, refs.right, refs.right, false, null);
+                if (refs.left) |left_rev| {
+                    const safe = locked.allocator();
+                    if (self.io.concurrent(readRevisionConcurrent, .{ self, safe, self.modified_path, refs.right })) |future| {
+                        var right_future = future;
+                        errdefer _ = right_future.cancel(self.io) catch {};
+                        const reader = try Git.init(safe, .{ .git_path = self.exe, .io = self.io });
+                        defer reader.deinit();
+                        reader.timeout = self.timeout;
+                        reader.max_file_size = self.max_file_size;
+                        original = try self.readSide(reader, safe, self.original_path, left_rev, left_rev, false, null);
+                        modified = try right_future.await(self.io);
+                    } else |_| {
+                        const reader = try Git.init(allocator, .{ .git_path = self.exe, .io = self.io });
+                        defer reader.deinit();
+                        reader.timeout = self.timeout;
+                        reader.max_file_size = self.max_file_size;
+                        original = try self.readSide(reader, allocator, self.original_path, left_rev, left_rev, false, null);
+                        modified = try self.readSide(reader, allocator, self.modified_path, refs.right, refs.right, false, null);
+                    }
+                } else {
+                    const reader = try Git.init(allocator, .{ .git_path = self.exe, .io = self.io });
+                    defer reader.deinit();
+                    reader.timeout = self.timeout;
+                    reader.max_file_size = self.max_file_size;
+                    const empty = try reader.getEmptyTree(self.root);
+                    original = try self.readSide(reader, allocator, self.original_path, empty, null, false, null);
+                    modified = try self.readSide(reader, allocator, self.modified_path, refs.right, refs.right, false, null);
+                }
             },
         }
         return .{

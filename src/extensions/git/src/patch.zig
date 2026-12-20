@@ -9,6 +9,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const Buffer = std.ArrayList(u8);
+const processes = @import("../../../vs/base/node/processes.zig");
 
 pub const Comparison = struct {
     original_path: []const u8,
@@ -108,32 +109,118 @@ fn fileName(a: Allocator, raw: []const u8) ![]const u8 {
     return error.InvalidPatch;
 }
 
-fn localBlob(a: Allocator, io: Io, id: []const u8) !?[]const u8 {
-    if (id.len < 4 or id.len > 64 or std.mem.allEqual(u8, id, '0')) return null;
-    for (id) |byte| if (!std.ascii.isHex(byte)) return null;
-    const result = std.process.run(a, io, .{
-        .argv = &.{ "git", "--no-pager", "--no-lazy-fetch", "--no-replace-objects", "cat-file", "blob", id },
-        .stdout_limit = .unlimited,
-    }) catch |err| switch (err) {
+fn isValidBlobId(id: []const u8) bool {
+    if (id.len < 4 or id.len > 64 or std.mem.allEqual(u8, id, '0')) return false;
+    for (id) |byte| if (!std.ascii.isHex(byte)) return false;
+    return true;
+}
+
+fn writeBatchInput(io: Io, input: Io.File, data: []const u8) !void {
+    defer input.close(io);
+    try input.writeStreamingAll(io, data);
+}
+
+fn runCatFileBatch(a: Allocator, io: Io, stdin_data: []const u8) anyerror!?[]u8 {
+    var child = try processes.spawn(io, .{
+        .argv = &.{ "git", "--no-pager", "--no-lazy-fetch", "--no-replace-objects", "cat-file", "--batch" },
+        .stdin = .pipe,
+        .stdout = .pipe,
+        .stderr = .ignore,
+    });
+    defer child.killAndWait(io);
+
+    var writer = try io.concurrent(writeBatchInput, .{ io, child.stdin.?, stdin_data });
+    child.stdin = null;
+    defer writer.cancel(io) catch {};
+
+    var multi_buf: Io.File.MultiReader.Buffer(1) = undefined;
+    var reader: Io.File.MultiReader = undefined;
+    reader.init(a, io, multi_buf.toStreams(), &.{child.stdout.?});
+    defer reader.deinit();
+
+    while (reader.fill(65536, .none)) |_| {} else |err| switch (err) {
+        error.EndOfStream => {},
+        else => return err,
+    }
+    try reader.checkAnyError();
+    try writer.await(io);
+    const term = try child.wait(io);
+    if (term != .exited or term.exited != 0) return null;
+
+    return try reader.toOwnedSlice(0);
+}
+
+/// Resolves all unique valid base blob IDs across a multi-file patch in a
+/// single `git cat-file --batch` invocation instead of spawning one git process
+/// per file. Missing, non-blob, binary, or non-UTF-8 objects are omitted from
+/// the returned map so callers fall back to hunk-only rendering.
+fn fetchLocalBlobs(a: Allocator, io: Io, ids: []const []const u8) !std.StringHashMapUnmanaged([]const u8) {
+    var blobs: std.StringHashMapUnmanaged([]const u8) = .empty;
+    if (ids.len == 0) return blobs;
+
+    var stdin_buf: Buffer = .empty;
+    for (ids) |id| {
+        try stdin_buf.appendSlice(a, id);
+        try stdin_buf.append(a, '\n');
+    }
+
+    const stdout = (runCatFileBatch(a, io, stdin_buf.items) catch |err| switch (err) {
         error.Canceled, error.OutOfMemory => return err,
-        else => return null,
-    };
-    if (result.term != .exited or result.term.exited != 0) return null;
-    if (!std.unicode.utf8ValidateSlice(result.stdout) or std.mem.indexOfScalar(u8, result.stdout, 0) != null) return null;
-    if (std.mem.indexOf(u8, result.stdout, "\r\n") != null) return try std.mem.replaceOwned(u8, a, result.stdout, "\r\n", "\n");
-    return result.stdout;
+        else => return blobs,
+    }) orelse return blobs;
+    try parseCatFileBatchOutput(a, ids, stdout, &blobs);
+    return blobs;
+}
+
+fn parseCatFileBatchOutput(
+    a: Allocator,
+    ids: []const []const u8,
+    stdout: []const u8,
+    blobs: *std.StringHashMapUnmanaged([]const u8),
+) !void {
+    var pos: usize = 0;
+    for (ids) |id| {
+        if (pos >= stdout.len) break;
+        const nl = std.mem.indexOfScalarPos(u8, stdout, pos, '\n') orelse break;
+        const header = stdout[pos..nl];
+        pos = nl + 1;
+
+        var fields = std.mem.splitScalar(u8, header, ' ');
+        _ = fields.next() orelse continue; // oid or query
+        const kind = fields.next() orelse continue;
+        const size_str = fields.next() orelse continue; // "missing", "ambiguous", "submodule" have only 2 fields
+        if (fields.next() != null) continue;
+        const size = std.fmt.parseUnsigned(usize, size_str, 10) catch continue;
+        if (pos + size > stdout.len) break;
+        const content = stdout[pos .. pos + size];
+        pos += size;
+        if (pos < stdout.len and stdout[pos] == '\n') pos += 1;
+
+        if (!std.mem.eql(u8, kind, "blob")) continue;
+        if (!std.unicode.utf8ValidateSlice(content) or std.mem.indexOfScalar(u8, content, 0) != null) continue;
+        const normalized = if (std.mem.indexOf(u8, content, "\r\n") != null)
+            try std.mem.replaceOwned(u8, a, content, "\r\n", "\n")
+        else
+            content;
+        try blobs.put(a, id, normalized);
+    }
 }
 
 fn apply(a: Allocator, original: []const u8, changes: []const Hunk) ![]const u8 {
     var modified: Buffer = .empty;
+    try modified.ensureTotalCapacity(a, original.len);
     var rest = original;
     var line: usize = 0;
     for (changes) |change| {
         if (line > change.before) return error.InvalidPatch;
-        while (line < change.before) : (line += 1) {
-            const end = std.mem.indexOfScalar(u8, rest, '\n') orelse return error.InvalidPatch;
-            try modified.appendSlice(a, rest[0 .. end + 1]);
-            rest = rest[end + 1 ..];
+        if (line < change.before) {
+            var pos: usize = 0;
+            while (line < change.before) : (line += 1) {
+                const end = std.mem.indexOfScalarPos(u8, rest, pos, '\n') orelse return error.InvalidPatch;
+                pos = end + 1;
+            }
+            try modified.appendSlice(a, rest[0..pos]);
+            rest = rest[pos..];
         }
         if (!std.mem.startsWith(u8, rest, change.original)) return error.InvalidPatch;
         rest = rest[change.original.len..];
@@ -144,7 +231,15 @@ fn apply(a: Allocator, original: []const u8, changes: []const Hunk) ![]const u8 
     return modified.items;
 }
 
-fn parseFile(a: Allocator, io: ?Io, section: []const u8) !Comparison {
+const ParsedFile = struct {
+    original_path: []const u8,
+    modified_path: []const u8,
+    added: bool,
+    base_id: []const u8,
+    changes: []const Hunk,
+};
+
+fn parseFileHeaderAndHunks(a: Allocator, section: []const u8) !ParsedFile {
     var lines = std.mem.splitScalar(u8, section, '\n');
     if (!std.mem.startsWith(u8, lines.first(), "diff --git ")) return error.InvalidPatch;
     var id: []const u8 = "";
@@ -188,17 +283,31 @@ fn parseFile(a: Allocator, io: ?Io, section: []const u8) !Comparison {
     if (added) left = right;
     if (deleted) right = left;
     if (left.len == 0 or right.len == 0) return error.InvalidPatch;
-    const base = if (added) "" else if (io) |worker| try localBlob(a, worker, id) else null;
+    return .{
+        .original_path = left,
+        .modified_path = right,
+        .added = added,
+        .base_id = id,
+        .changes = changes.items,
+    };
+}
+
+fn materializeComparison(
+    a: Allocator,
+    parsed: ParsedFile,
+    blobs: *const std.StringHashMapUnmanaged([]const u8),
+) !Comparison {
+    const base: ?[]const u8 = if (parsed.added) "" else blobs.get(parsed.base_id);
     if (base) |original| {
-        const modified = try apply(a, original, changes.items);
-        return .{ .original_path = left, .modified_path = right, .original = original, .modified = modified };
+        const modified = try apply(a, original, parsed.changes);
+        return .{ .original_path = parsed.original_path, .modified_path = parsed.modified_path, .original = original, .modified = modified };
     }
     // A patch from another repository may lack its base. Keep hunk headings
     // as shared separators instead of inventing the omitted lines.
     var lhs: Buffer = .empty;
     var rhs: Buffer = .empty;
-    for (changes.items) |change| {
-        if (changes.items.len > 1 or change.before != 0) {
+    for (parsed.changes) |change| {
+        if (parsed.changes.len > 1 or change.before != 0) {
             try lhs.appendSlice(a, change.header);
             try lhs.append(a, '\n');
             try rhs.appendSlice(a, change.header);
@@ -207,7 +316,7 @@ fn parseFile(a: Allocator, io: ?Io, section: []const u8) !Comparison {
         try lhs.appendSlice(a, change.original);
         try rhs.appendSlice(a, change.modified);
     }
-    return .{ .original_path = left, .modified_path = right, .original = lhs.items, .modified = rhs.items };
+    return .{ .original_path = parsed.original_path, .modified_path = parsed.modified_path, .original = lhs.items, .modified = rhs.items };
 }
 
 pub const Patch = struct {
@@ -264,7 +373,7 @@ fn pureRename(section: []const u8) bool {
 /// All allocations belong to the caller's temporary arena. Pure renames
 /// have no text hunks and remain in the retained git show stream.
 pub fn parse(a: Allocator, io: ?Io, patch: []const u8) !Patch {
-    var files: std.ArrayList(Comparison) = .empty;
+    var parsed_files: std.ArrayList(ParsedFile) = .empty;
     var rest = patch;
     var label: ?[]const u8 = null;
     if (std.mem.startsWith(u8, rest, "commit ")) {
@@ -275,8 +384,27 @@ pub fn parse(a: Allocator, io: ?Io, patch: []const u8) !Patch {
     while (rest.len > 0) {
         const end = if (std.mem.indexOf(u8, rest, "\ndiff --git ")) |i| i + 1 else rest.len;
         const section = rest[0..end];
-        if (label == null or !pureRename(section)) try files.append(a, try parseFile(a, io, section));
+        if (label == null or !pureRename(section)) try parsed_files.append(a, try parseFileHeaderAndHunks(a, section));
         rest = rest[end..];
+    }
+
+    var blobs: std.StringHashMapUnmanaged([]const u8) = .empty;
+    if (io) |worker| {
+        var seen: std.StringHashMapUnmanaged(void) = .empty;
+        var unique_ids: std.ArrayList([]const u8) = .empty;
+        for (parsed_files.items) |file| {
+            if (file.added or !isValidBlobId(file.base_id)) continue;
+            const gop = try seen.getOrPut(a, file.base_id);
+            if (!gop.found_existing) try unique_ids.append(a, file.base_id);
+        }
+        if (unique_ids.items.len > 0) {
+            blobs = try fetchLocalBlobs(a, worker, unique_ids.items);
+        }
+    }
+
+    var files = try std.ArrayList(Comparison).initCapacity(a, parsed_files.items.len);
+    for (parsed_files.items) |parsed| {
+        files.appendAssumeCapacity(try materializeComparison(a, parsed, &blobs));
     }
     return .{ .files = files.items, .commit_label = label };
 }
@@ -377,4 +505,27 @@ test "git patch: leaves mixed, binary and incomplete output intact" {
         valid ++ "@@ -3 +3 @@\n-incomplete\n",
         valid ++ "diff --git a/y b/z\nrename from y\nrename to z\n",
     }) |patch| try std.testing.expectError(error.InvalidPatch, parse(arena.allocator(), null, patch));
+}
+
+test "git patch: parses cat-file --batch output with valid, CRLF, binary, non-blob, and missing entries" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const ids = [_][]const u8{ "aaaa111", "bbbb222", "cccc333", "dddd444", "eeee555" };
+    const stdout =
+        "aaaa111000000000000000000000000000000000 blob 12\nhello\r\nworld\n" ++
+        "bbbb222 missing\n" ++
+        "cccc333000000000000000000000000000000000 blob 5\nab\x00cd\n" ++
+        "dddd444000000000000000000000000000000000 tree 4\n1234\n" ++
+        "eeee555000000000000000000000000000000000 blob 6\nplain\n\n";
+
+    var blobs: std.StringHashMapUnmanaged([]const u8) = .empty;
+    try parseCatFileBatchOutput(a, &ids, stdout, &blobs);
+    try std.testing.expectEqual(@as(usize, 2), blobs.count());
+    try std.testing.expectEqualStrings("hello\nworld", blobs.get("aaaa111").?);
+    try std.testing.expect(blobs.get("bbbb222") == null);
+    try std.testing.expect(blobs.get("cccc333") == null);
+    try std.testing.expect(blobs.get("dddd444") == null);
+    try std.testing.expectEqualStrings("plain\n", blobs.get("eeee555").?);
 }
