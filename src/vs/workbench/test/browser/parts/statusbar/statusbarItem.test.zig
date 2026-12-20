@@ -12,6 +12,37 @@ const item_mod = @import("../../../../browser/parts/statusbar/statusbarItem.zig"
 const StatusbarItem = item_mod.StatusbarItem;
 const statusbar = @import("../../../../services/statusbar/browser/statusbar.zig");
 
+fn contentText(allocator: std.mem.Allocator, content: *ui.Node) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    var child = content.firstChild();
+    while (child) |node| : (child = node.nextSibling()) {
+        if (node.kind() == .text) {
+            try out.appendSlice(allocator, node.textData());
+        } else if (node.isSpinner()) {
+            try out.appendSlice(allocator, node.spinnerGlyph());
+        }
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+fn countSpinners(content: *ui.Node) usize {
+    var count: usize = 0;
+    var child = content.firstChild();
+    while (child) |node| : (child = node.nextSibling()) {
+        if (node.isSpinner()) count += 1;
+    }
+    return count;
+}
+
+fn firstSpinner(content: *ui.Node) ?*ui.Node {
+    var child = content.firstChild();
+    while (child) |node| : (child = node.nextSibling()) {
+        if (node.isSpinner()) return node;
+    }
+    return null;
+}
+
 test "StatusbarItem: update, glyphs, command and tooltip" {
     const allocator = std.testing.allocator;
     var doc = try ui.Document.init(allocator, .{ .cols = 30, .rows = 1 });
@@ -86,10 +117,16 @@ test "StatusbarItem: renders inline codicons in Nerd Font, plain and product-the
     const nerd_nodes = try item.build(&doc, .{}, .{});
     try std.testing.expectEqualStrings("\u{ea62} repo \u{ea68} main \u{ea77}", nerd_nodes.text.textData());
 
-    // Pinned repo, lock, cloud-upload, loading, modifiers and escaped markers.
+    // Pinned repo, lock, cloud-upload, spin modifiers and escaped markers.
     item.update(.{ .name = "SCM", .text = "$(repo-pinned) $(lock) $(cloud-upload) $(loading~spin) $(sync~spin) \\$(sync)" });
     const more_nerd = try item.build(&doc, .{}, .{});
-    try std.testing.expectEqualStrings("\u{eba0} \u{ea75} \u{eac3} \u{eb19} \u{ea77} $(sync)", more_nerd.text.textData());
+    const more_text = try contentText(allocator, more_nerd.content);
+    defer allocator.free(more_text);
+    try std.testing.expectEqualStrings("\u{eba0} \u{ea75} \u{eac3} \u{25d0} \u{25d0} $(sync)", more_text);
+    try std.testing.expectEqual(@as(usize, 2), countSpinners(more_nerd.content));
+    const spin = firstSpinner(more_nerd.content).?;
+    try std.testing.expectEqual(ui.SpinnerVariant.circle, spin.spinnerVariant());
+    try std.testing.expect(spin.isAnimated());
 
     // Plain mode falls back to plain terminal glyphs and collapses empty unknown icons.
     presentation.font_mode = .plain;
@@ -106,6 +143,52 @@ test "StatusbarItem: renders inline codicons in Nerd Font, plain and product-the
     item.update(.{ .name = "Branch", .text = "$(git-branch) main" });
     const themed_nodes = try item.build(&doc, .{}, .{});
     try std.testing.expectEqualStrings("\u{ec6f} main", themed_nodes.text.textData());
+}
+
+test "StatusbarItem: spin markers create animated circle spinners and stop when static" {
+    const allocator = std.testing.allocator;
+    var window = try ui.Window.init(allocator, .{ .cols = 32, .rows = 1 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+
+    var item = StatusbarItem.init(.{ .name = "SCM", .text = "$(sync~spin) Sync Changes 2\u{2193}" });
+    const spinning = try item.build(doc, .{}, .{});
+    const spinner = firstSpinner(spinning.content).?;
+    try std.testing.expectEqual(ui.SpinnerVariant.circle, spinner.spinnerVariant());
+    try std.testing.expect(spinner.isAnimated());
+    _ = try root.appendChild(spinning.container);
+    try window.paintFrame();
+    var row = try window.grid().rowText(allocator, 0);
+    defer allocator.free(row);
+    try std.testing.expect(std.mem.indexOf(u8, row, "\u{25d0} Sync Changes 2\u{2193}") != null);
+
+    window.tickAnimations();
+    try window.paintFrame();
+    allocator.free(row);
+    row = try window.grid().rowText(allocator, 0);
+    try std.testing.expect(std.mem.indexOf(u8, row, "\u{25d3} Sync Changes 2\u{2193}") != null);
+
+    // The static sync marker keeps the resolved glyph and schedules no timer.
+    root.clearChildren();
+    item.update(.{ .name = "SCM", .text = "$(sync) Sync Changes" });
+    const idle = try item.build(doc, .{}, .{});
+    try std.testing.expectEqual(@as(usize, 0), countSpinners(idle.content));
+    const idle_text = try contentText(allocator, idle.content);
+    defer allocator.free(idle_text);
+    try std.testing.expectEqualStrings("\u{21bb} Sync Changes", idle_text);
+    try std.testing.expect(!doc.hasActiveSpinnerAnimations());
+
+    // Escaped markers stay literal.
+    root.clearChildren();
+    item.update(.{ .name = "SCM", .text = "\\$(sync~spin) ok" });
+    const escaped = try item.build(doc, .{}, .{});
+    try std.testing.expectEqual(@as(usize, 0), countSpinners(escaped.content));
+    const escaped_text = try contentText(allocator, escaped.content);
+    defer allocator.free(escaped_text);
+    try std.testing.expectEqualStrings("$(sync~spin) ok", escaped_text);
+    try std.testing.expect(!doc.hasActiveSpinnerAnimations());
 }
 
 pub fn Tests(comptime Window: type, comptime factory: @import("../../../../browser/parts/editor/editorPane.zig").EditorViewFactory) type {

@@ -1353,6 +1353,21 @@ part. An `img` without a usable image paints its `alt` text in place,
 mirroring a browser's broken-image fallback. Geometry is cell-based: the
 intrinsic pixel size converts with the terminal cell size.
 
+The same replaced-element path includes the built-in `<spinner>` activity
+indicator (`Document.createElement(.spinner)`). It is a void 1×1 inline atomic
+box with two single-cell glyph variants: `.braille` (`⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏`,
+ten frames, the default) and `.circle` (`◐ ◓ ◑ ◒`, four frames). Callers only
+set the `Node.setAnimate(bool)` and `Node.setSpinnerVariant(...)` properties;
+`animate=false` paints frame 0. The document tracks connected animating
+spinners, and the window owns one hidden wake timer: the first active spinner
+arms `Window.setAnimationScheduler` for 100 ms, `Window.tickAnimations`
+advances every connected spinner by one paint-only frame (no layout
+invalidation), re-arms while any remain, and cancels when the last one stops.
+`TerminalHostLoop.scheduleFrames` backs the scheduler with one window-queue
+task; the UI example runner and gallery use their `WorkerIo` timer. Detached
+spinners pause and resume when reattached; node destruction and
+`Document.clear` unregister them before recycling.
+
 `Node.setSrc(uri, io)` is the browser's `<img src>` pipeline in the library.
 The document's image store (`ui/src/image/loader.zig`) resolves the source
 against the document base path, handles file paths, `file://`, `data:` URLs and
@@ -1817,7 +1832,8 @@ The terminal view currently has no minimap surface that can display it.
   (including under the sidebar) and the activity/sidebar/editor part
   rectangles end above it. The ported `StatusbarModel` owns order, priority,
   visibility, overrides and focus; `StatusbarItem` owns the label, kind colors,
-  progress/beak prefix and truncation; `StatusbarPart` owns hit testing,
+  progress/beak prefix (active progress is an animated `<spinner>`) and
+  truncation; `StatusbarPart` owns hit testing,
   hover/tooltip and command activation. The item max width is the cell
   equivalent of upstream's `40vw`. Upstream wraps the right group; the terminal
   keeps it on one line and clips within the bar's one-cell horizontal padding.
@@ -1826,9 +1842,11 @@ The terminal view currently has no minimap surface that can display it.
   corresponding quick picker; the file path stays in the tab/title, matching
   upstream's status bar. `Ctrl-Alt-S` is a TUI-specific
   focus toggle, and `Focus Status Bar` is available from the command palette.
-  Not ported: the extension management UI, window-focus/inactive
-  backgrounds, auxiliary/scoped status bars, storage persistence of hidden
-  entries and codicon rendering.
+  Codicon markers resolve to terminal glyphs; `~spin` markers and active
+  `.loading`/`.syncing` progress use retained `<spinner>` elements instead of
+  rotating glyphs. Not ported: the extension management UI,
+  window-focus/inactive backgrounds, auxiliary/scoped status bars and storage
+  persistence of hidden entries.
 - Overlay widgets use the terminal adaptation of upstream `IOverlayWidget`
   in `src/vs/editor/browser/editorBrowser.zig`. A widget reports its size in
   cells, builds a `ui` subtree each frame and is anchored to a corner
@@ -3389,7 +3407,9 @@ listed in [DOM view bodies](#83-dom-view-bodies).
 - No grid formatting contexts or incremental box reuse yet. The
   box tree is rebuilt from the DOM when mutations invalidate it, then solved whole.
 - No JS interop, WebIDL, shadow DOM, custom elements, HTML parsing, or the full
-  DOM API; only the node/tree/attribute subset above.
+  DOM API; only the node/tree/attribute subset above. Built-in tags such as
+  `img`, `select` and the activity-indicator `spinner` are native element kinds,
+  not custom elements.
 - Mouse pointer shapes cover editor text, Markdown links, input boxes, widget
   rows/buttons, editor tabs, activity-bar entries, status-bar command entries,
   panel tabs, quick-pick rows, dialog buttons, sashes and terminal chrome.
@@ -3472,8 +3492,9 @@ The portable language-status service uses the existing language-feature registry
 and selector scoring. The `status.languageStatus` contribution follows the active
 text editor and model language, with severity ordering and a progress indicator
 for busy items. The terminal's status bar exposes the combined tooltip as plain
-text rather than browser DOM/animated codicons. Dedicated status pinning and
-interactive tooltip links/commands remain portable work, not terminal limits.
+text rather than browser DOM; busy progress uses the built-in `<spinner>`
+element. Dedicated status pinning and interactive tooltip links/commands remain
+portable work, not terminal limits.
 
 ### Extension Output channels
 

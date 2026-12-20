@@ -2770,7 +2770,11 @@ remains separate from the service's optional delegate.
   keybinding label like upstream `SCMInputWidget`, with the split Commit
   button below it. Its dropdown opens Commit, Commit (Amend), Commit & Push,
   and Commit & Sync. A clean branch can show Publish Branch or Sync Changes.
-  `Ctrl-Enter` or the primary button commits. Staged changes are committed
+  Action-button titles keep the upstream `$(sync~spin)` markup; the terminal
+  label builder renders `~spin` markers as retained circle `<spinner>` nodes
+  and caches the label nodes per title/theme so the sidebar's per-frame render
+  does not reset the phase. Switching back to `$(sync)` removes the spinner and
+  restores the static glyph. `Ctrl-Enter` or the primary button commits. Staged changes are committed
   as-is; otherwise `git.enableSmartCommit` or the
   `git.suggestSmartCommit` Yes/Always/Never prompt stages the
   working/untracked changes (`git.smartCommitChanges` `all`/`tracked`) and
@@ -2795,7 +2799,8 @@ remains separate from the service's optional delegate.
   markers, or tag/commit glyphs) opens the branch/tag quick pick
   (`git.checkout`), and a sync/publish entry (`↻`/`⇧`, with
   `behind↓ ahead↑` when an upstream is configured) runs `git.sync` or
-  `git.publish`. Both commands are registered in the command palette.
+  `git.publish`. While syncing, `~spin` markers in the status entry render the
+  same animated `<spinner>` component as the action button. Both commands are registered in the command palette.
   Checkout lists local/remote/tag refs per `git.checkoutType`, skips
   `origin/HEAD`, reuses a local tracking branch for a remote ref and otherwise
   creates one with `--track`; its `+ Create new branch...`,
@@ -3332,8 +3337,9 @@ noted below.
   imports the status contribution. The workbench uses its status-bar part; the
   editor view no longer renders a built-in fallback status string.
   The bar's terminal adaptations are documented in
-  [terminal-ui.md](terminal-ui.md): codicons are plain text, text ellipsis is
-  pre-truncation, focus is an underline, the tooltip is plain text, hidden
+  [terminal-ui.md](terminal-ui.md): codicons are plain glyphs, `~spin` markers
+  and active progress use the built-in `<spinner>` element, text ellipsis is
+  the clipping line's marker, focus is an underline, the tooltip is plain text, hidden
   entry state is in memory; Escape dismisses the hover tooltip, a right-click
   opens a menu with status-bar and entry visibility actions. Extension-owned entries also
   offer Manage Extension. Overlay widgets and a single-line terminal input box
