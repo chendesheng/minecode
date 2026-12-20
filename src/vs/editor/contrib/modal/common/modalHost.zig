@@ -247,6 +247,7 @@ pub const IHistoryService = struct {
 pub const IWindowService = struct {
     context: *anyopaque,
     set_message_fn: *const fn (context: *anyopaque, text: []const u8) void,
+    close_active_group_fn: *const fn (context: *anyopaque) anyerror!void,
     force_close_active_group_fn: *const fn (context: *anyopaque) anyerror!void,
     open_path_fn: *const fn (context: *anyopaque, path: []const u8) anyerror!void,
     switch_tab_fn: *const fn (context: *anyopaque, delta: isize) anyerror!void,
@@ -254,6 +255,9 @@ pub const IWindowService = struct {
 
     pub fn setMessage(self: IWindowService, text: []const u8) void {
         self.set_message_fn(self.context, text);
+    }
+    pub fn closeActiveGroup(self: IWindowService) !void {
+        return self.close_active_group_fn(self.context);
     }
     pub fn forceCloseActiveGroup(self: IWindowService) !void {
         return self.force_close_active_group_fn(self.context);

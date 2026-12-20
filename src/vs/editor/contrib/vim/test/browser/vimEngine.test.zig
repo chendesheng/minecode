@@ -247,14 +247,15 @@ test "Vim: window close commands target the group and :bd targets the buffer" {
     try quit.sendChar(':');
     try quit.sendText("q");
     try quit.send(.enter);
-    try std.testing.expectEqualStrings("workbench.action.closeEditorsAndGroup", quit.commands.last.?);
+    try std.testing.expect(quit.window.closed_group);
 
     const saved_quit = try Harness.init(std.testing.allocator, "abc");
     defer saved_quit.deinit();
     try saved_quit.sendChar(':');
     try saved_quit.sendText("wq");
     try saved_quit.send(.enter);
-    try std.testing.expectEqualStrings("workbench.action.closeEditorsAndGroup", saved_quit.commands.last.?);
+    try std.testing.expectEqualStrings("workbench.action.files.save", saved_quit.commands.last.?);
+    try std.testing.expect(saved_quit.window.closed_group);
 
     const delete = try Harness.init(std.testing.allocator, "abc");
     defer delete.deinit();
@@ -267,7 +268,7 @@ test "Vim: window close commands target the group and :bd targets the buffer" {
     defer window.deinit();
     try window.sendCtrl('w');
     try window.sendChar('q');
-    try std.testing.expectEqualStrings("workbench.action.closeEditorsAndGroup", window.commands.last.?);
+    try std.testing.expect(window.window.closed_group);
 
     const force = try Harness.init(std.testing.allocator, "abc");
     defer force.deinit();

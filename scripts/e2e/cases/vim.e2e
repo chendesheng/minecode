@@ -36,3 +36,7 @@ expect screen(.status) "-- NORMAL -- :w"
 type Enter
 expect screen(.editor) has-cursor
 expect file("modal.txt") equals "ModalEditModalText\n"
+# Closing the last file with :q quits the editor.
+type ":q"
+type Enter
+expect app() stopped

@@ -1713,6 +1713,9 @@ Each editor group retains its own Shift-click selection anchor.
 Selecting tabs in another split leaves the first group's anchor intact.
 Closing the anchor releases it. Group-relative tab switching and the
 modal extensions' explicit force-close operations use GroupActions.
+`IWindowService.closeActiveGroup` runs the normal group close and requests
+`workbench.action.quit` when the last editor was closed; the explicit force
+close from `:q!` does the same after its synchronous close.
 Editor and panel tab drags use window pointer capture in place of browser
 drag events. The editor drop target listens to each source group's
 `onWillMoveEditor` before the destination opens. Copies and same-group

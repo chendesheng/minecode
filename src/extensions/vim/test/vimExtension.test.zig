@@ -320,12 +320,14 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqual(@as(usize, 1), workbench.groupCount());
             try std.testing.expectEqual(@as(usize, 2), workbench.tabCount());
             try std.testing.expectEqualStrings("b.txt", workbench.activeTab().?.input.getName());
+            try std.testing.expect(!workbench.lifecycle.will_shutdown);
 
-            // A second close on the last group closes its tabs and leaves the
-            // empty editor surface, as the terminal workbench does elsewhere.
+            // A second close on the last group closes its tabs and quits the
+            // program because the last file was closed.
             try sendEx(host, "q");
             try std.testing.expectEqual(@as(usize, 0), workbench.tabCount());
             try std.testing.expect(workbench.activeTab() == null);
+            try std.testing.expect(workbench.lifecycle.will_shutdown);
         }
 
         test "Vim extension: :bd closes only the active buffer in a split view" {
@@ -363,6 +365,54 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const active = workbench.activePane().?;
             try std.testing.expectEqual(@as(usize, 1), active.tabs.items.len);
             try std.testing.expectEqualStrings("b.txt", active.activeTab().?.input.getName());
+        }
+
+        test "Vim extension: :q confirms a dirty last file before quitting" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.writeFile(io, .{ .sub_path = "dirty.txt", .data = "alpha\n" });
+            var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const path_len = try tmp.dir.realPathFile(io, "dirty.txt", &path_buffer);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path_buffer[0..path_len]}, 80, 24);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+
+            var host = try BuiltinExtensionHost.init(allocator, workbench.builtinExtensionServices());
+            defer host.deinit();
+            try host.registerBuiltin(try vim_extension.create(allocator));
+            host.activate();
+
+            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'i' } }));
+            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .text = "X" } }));
+            try std.testing.expect(host.dispatchKey(&.{ .key = .escape }));
+
+            try sendEx(host, "q");
+            try std.testing.expect(workbench.isDialogOpen());
+            try std.testing.expect(!workbench.lifecycle.will_shutdown);
+            try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
+            var escape = ui.KeyEvent{ .key = .escape };
+            workbench.ui_window.document().dispatchEvent(&escape);
+            try std.testing.expect(escape.default_prevented);
+            try std.testing.expect(!workbench.isDialogOpen());
+            try std.testing.expect(!workbench.lifecycle.will_shutdown);
+            try std.testing.expectEqual(@as(usize, 1), workbench.tabCount());
+            try std.testing.expect(workbench.activeTab().?.editor.isDirty());
+
+            // Discarding the changes closes the last file and quits.
+            try sendEx(host, "q");
+            try std.testing.expect(workbench.isDialogOpen());
+            var down = ui.KeyEvent{ .key = .down };
+            workbench.ui_window.document().dispatchEvent(&down);
+            try std.testing.expect(down.default_prevented);
+            var enter = ui.KeyEvent{ .key = .enter };
+            workbench.ui_window.document().dispatchEvent(&enter);
+            try std.testing.expect(enter.default_prevented);
+            try std.testing.expect(!workbench.isDialogOpen());
+            try std.testing.expectEqual(@as(usize, 0), workbench.tabCount());
+            try std.testing.expect(workbench.lifecycle.will_shutdown);
         }
     };
 }

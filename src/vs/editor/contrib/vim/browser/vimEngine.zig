@@ -2031,12 +2031,12 @@ pub const VimEngine = struct {
         if (std.mem.eql(u8, command, "w")) {
             _ = try self.commands.execute("workbench.action.files.save");
         } else if (std.mem.eql(u8, command, "q")) {
-            _ = try self.commands.execute("workbench.action.closeEditorsAndGroup");
+            try self.window.closeActiveGroup();
         } else if (std.mem.eql(u8, command, "q!")) {
             try self.window.forceCloseActiveGroup();
         } else if (std.mem.eql(u8, command, "wq")) {
             _ = try self.commands.execute("workbench.action.files.save");
-            _ = try self.commands.execute("workbench.action.closeEditorsAndGroup");
+            try self.window.closeActiveGroup();
         } else if (std.mem.eql(u8, command, "bn")) {
             try self.window.switchTab(1);
         } else if (std.mem.eql(u8, command, "bp")) {
@@ -2315,8 +2315,7 @@ pub const VimEngine = struct {
             'w' => _ = try self.commands.execute("workbench.action.navigateEditorGroups"),
             's' => _ = try self.commands.execute("workbench.action.splitEditorDown"),
             'v' => _ = try self.commands.execute("workbench.action.splitEditorRight"),
-            'c' => _ = try self.commands.execute("workbench.action.closeEditorsAndGroup"),
-            'q' => _ = try self.commands.execute("workbench.action.closeEditorsAndGroup"),
+            'c', 'q' => try self.window.closeActiveGroup(),
             else => return false,
         }
         return true;

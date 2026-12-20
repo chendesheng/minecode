@@ -468,9 +468,15 @@ pub const GroupActions = struct {
     /// the last tab empties the group; the editor part removes it when another
     /// non-empty group remains.
     pub fn closeEditorsAndGroup(self: *GroupActions) !void {
+        try self.closeEditorsAndGroupWithOptions(.{});
+    }
+
+    /// `closeEditorsAndGroup` with a completion delivered when the operation
+    /// settles, including cancellation or dialog disposal.
+    pub fn closeEditorsAndGroupWithOptions(self: *GroupActions, options: GroupView.CloseEditorsOptions) !void {
         const pane = self.part.activeView() orelse return;
         if (pane.tabs.items.len == 0) return self.closeEmptyActiveGroup();
-        try pane.closeEditorsWithOptions(pane.tabs.items, self.dialog_service.*, self.closeContext(), .{});
+        try pane.closeEditorsWithOptions(pane.tabs.items, self.dialog_service.*, self.closeContext(), options);
     }
 
     /// `workbench.action.closeGroup`: remove an empty group, otherwise close

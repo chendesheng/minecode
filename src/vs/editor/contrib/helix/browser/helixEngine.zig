@@ -3980,15 +3980,15 @@ pub const HelixEngine = struct {
     }
 
     /// Closes the active view/split, matching Helix's `:q`/`:wq`/`:x`. The
-    /// command closes every editor in the active group.
+    /// host closes every editor in the active group and exits when that closes
+    /// the last file.
     fn closeActiveGroup(self: *HelixEngine) !void {
-        if (try self.commands.execute("workbench.action.closeEditorsAndGroup")) {
-            self.editor_closed = true;
-        }
+        try self.window.closeActiveGroup();
+        self.editor_closed = true;
     }
 
-    /// The `:q!` force-close path. It has no command result, so the editor is
-    /// marked closed once the synchronous close returns.
+    /// The `:q!` force-close path. The host also exits when that closes the
+    /// last file.
     fn forceCloseActiveGroup(self: *HelixEngine) !void {
         try self.window.forceCloseActiveGroup();
         self.editor_closed = true;

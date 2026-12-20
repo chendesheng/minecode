@@ -158,6 +158,7 @@ pub const BuiltinExtensionHost = struct {
                 .create_status_entry_fn = createStatusEntry,
                 .set_message_fn = setWindowMessage,
                 .force_close_active_fn = forceCloseActive,
+                .close_active_group_fn = closeActiveGroup,
                 .force_close_active_group_fn = forceCloseActiveGroup,
                 .open_path_fn = openPath,
                 .switch_tab_fn = switchTab,
@@ -767,9 +768,38 @@ fn forceCloseActive(context: *anyopaque) anyerror!void {
     try self.services.group_actions.forceCloseActive();
 }
 
+fn closeActiveGroup(context: *anyopaque) anyerror!void {
+    const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+    const Request = struct {
+        allocator: Allocator,
+        host: *BuiltinExtensionHost,
+
+        fn complete(request_context: *anyopaque, success: bool) void {
+            const self_request: *@This() = @ptrCast(@alignCast(request_context));
+            const host = self_request.host;
+            self_request.allocator.destroy(self_request);
+            if (success) quitIfNoEditors(host);
+        }
+    };
+    const request = try self.allocator.create(Request);
+    request.* = .{ .allocator = self.allocator, .host = self };
+    self.services.group_actions.closeEditorsAndGroupWithOptions(.{
+        .completion = .{ .context = request, .complete = Request.complete },
+    }) catch |err| {
+        self.allocator.destroy(request);
+        return err;
+    };
+}
+
 fn forceCloseActiveGroup(context: *anyopaque) anyerror!void {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
     try self.services.group_actions.forceCloseActiveGroup();
+    quitIfNoEditors(self);
+}
+
+fn quitIfNoEditors(self: *BuiltinExtensionHost) void {
+    if (self.services.editors.tabCount() != 0) return;
+    _ = self.services.commands.execute("workbench.action.quit") catch {};
 }
 
 fn openPath(context: *anyopaque, path: []const u8) anyerror!void {

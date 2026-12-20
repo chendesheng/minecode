@@ -323,9 +323,10 @@ service, the registers fall back to the internal unnamed/named storage.
   `:format`, and
   `:set ignorecase|noignorecase|smartcase|regex|noregex`.
 - `:q`, `:q!`, `:wq`, `:x` and `Ctrl-w q`/`Ctrl-w c` close the active view
-  (the workbench editor group). `:bd`/`:bc`/`:bclose` close the active
-  buffer/tab instead. The engine ends its interaction with the closed editor
-  before the next key and never reads its state.
+  (the workbench editor group); closing the last file quits Minecode.
+  `:bd`/`:bc`/`:bclose` close the active buffer/tab instead. The engine ends
+  its interaction with the closed editor before the next key and never reads
+  its state.
 - Unknown commands report `Helix: unsupported command`.
 - The `:`, `/`, `?`, `s`/`S` and replace prompts support text input,
   Backspace, `Ctrl-u`, `Ctrl-w`, Enter and Escape.

@@ -1412,6 +1412,7 @@ find-match colors, the workbench editor navigation history (`Ctrl-O`/`Ctrl-I`),
 viewport commands (`zz`/`zt`/`zb`, `Ctrl-D`/`U`) and the
 basic `:` commands (`:w`, `:q`, `:q!`, `:wq`, `:e`, `:bn`, `:bp`, `:bd`, `:sp`,
 `:vsp`, `:noh`/`:nohlsearch`) are implemented in Zig.
+Closing the last view with `:q`, `:q!`, `:wq` or `Ctrl-w q` quits Minecode.
 
 Vim uses the editor's own state instead of a parallel history:
 
@@ -1494,6 +1495,8 @@ Helix's Gruvbox `ui.cursor.primary.select` colors (`#fe8019` background,
 `#3c3836` foreground) and the other blocks use `ui.cursor.select` (`#d65d0e`
 background, `#3c3836` foreground). Disabling Helix restores
 `editor.cursorStyle` and the theme cursor colors.
+Closing the last view with `:q`, `:q!`, `:wq`, `:x` or `Ctrl-w q` quits
+Minecode.
 
 In Helix a selected line break belongs to the line it ends. On the break
 after line 1, `o` opens a new line 2 and `J` joins lines 1 and 2. `Alt-J`

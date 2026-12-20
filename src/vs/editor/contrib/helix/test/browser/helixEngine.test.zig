@@ -433,6 +433,13 @@ test "Helix: star sets a word-boundary search" {
 }
 
 test "Helix: command line quit, edit and reload" {
+    const close = try Harness.init(std.testing.allocator, "abc");
+    defer close.deinit();
+    try close.sendChar(':');
+    try close.sendText("q");
+    try close.send(.enter);
+    try std.testing.expect(close.window.closed_group);
+
     const quit = try Harness.init(std.testing.allocator, "abc");
     defer quit.deinit();
     try quit.sendChar(':');
@@ -560,13 +567,14 @@ test "Helix: command line buffer and window commands" {
     try wq.sendChar(':');
     try wq.sendText("wq");
     try wq.send(.enter);
-    try std.testing.expectEqualStrings("workbench.action.closeEditorsAndGroup", wq.commands.last.?);
+    try std.testing.expectEqualStrings("workbench.action.files.save", wq.commands.last.?);
+    try std.testing.expect(wq.window.closed_group);
 
     const split = try Harness.init(std.testing.allocator, "abc");
     defer split.deinit();
     try split.sendCtrl('w');
     try split.sendChar('q');
-    try std.testing.expectEqualStrings("workbench.action.closeEditorsAndGroup", split.commands.last.?);
+    try std.testing.expect(split.window.closed_group);
 
     const comment = try Harness.init(std.testing.allocator, "abc");
     defer comment.deinit();
@@ -1109,7 +1117,7 @@ test "Helix: window mode dispatches navigation and layout commands" {
     defer close.deinit();
     try close.sendCtrl('w');
     try close.sendChar('q');
-    try std.testing.expectEqualStrings("workbench.action.closeEditorsAndGroup", close.commands.last.?);
+    try std.testing.expect(close.window.closed_group);
 }
 
 test "Helix: space mode dispatches its commands" {

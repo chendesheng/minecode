@@ -103,6 +103,7 @@ pub const IWindowService = struct {
     create_status_entry_fn: *const fn (context: *anyopaque, id: []const u8, name: []const u8, options: StatusEntryOptions) anyerror!IStatusEntry,
     set_message_fn: *const fn (context: *anyopaque, text: []const u8) void,
     force_close_active_fn: *const fn (context: *anyopaque) anyerror!void,
+    close_active_group_fn: *const fn (context: *anyopaque) anyerror!void,
     force_close_active_group_fn: *const fn (context: *anyopaque) anyerror!void,
     open_path_fn: *const fn (context: *anyopaque, path: []const u8) anyerror!void,
     switch_tab_fn: *const fn (context: *anyopaque, delta: isize) anyerror!void,
@@ -116,6 +117,9 @@ pub const IWindowService = struct {
     }
     pub fn forceCloseActive(self: IWindowService) !void {
         return self.force_close_active_fn(self.context);
+    }
+    pub fn closeActiveGroup(self: IWindowService) !void {
+        return self.close_active_group_fn(self.context);
     }
     pub fn forceCloseActiveGroup(self: IWindowService) !void {
         return self.force_close_active_group_fn(self.context);

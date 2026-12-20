@@ -7,6 +7,7 @@ pub fn window(service: extension_api.IWindowService) modal_host.IWindowService {
     return .{
         .context = service.context,
         .set_message_fn = service.set_message_fn,
+        .close_active_group_fn = service.close_active_group_fn,
         .force_close_active_group_fn = service.force_close_active_group_fn,
         .open_path_fn = service.open_path_fn,
         .switch_tab_fn = service.switch_tab_fn,
