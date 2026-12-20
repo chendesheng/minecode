@@ -1,12 +1,19 @@
 // Port of `src/vs/editor/common/model/pieceTreeTextBuffer/pieceTreeTextBufferBuilder.ts`.
+//
+// Adaptations:
+// - Uses UTF-8 bytes and holds back trailing incomplete UTF-8 sequences (up to
+//   3 bytes) or `\r` across chunk boundaries instead of UTF-16 high surrogates.
+// - `PieceTreeTextBufferFactory` is single-use because chunk ownership transfers
+//   directly to the created `PieceTreeTextBuffer` without copying.
 const std = @import("std");
 
 const strings = @import("../../../../base/common/strings.zig");
-const StringBuffer = @import("./pieceTreeBase.zig").StringBuffer;
+const PB = @import("./pieceTreeBase.zig");
+const StringBuffer = PB.StringBuffer;
 const Allocator = std.mem.Allocator;
 const ArrayList = std.ArrayList;
-const createLineStarts = @import("./pieceTreeBase.zig").createLineStarts;
-const createLineStartsFast = @import("./pieceTreeBase.zig").createLineStartsFast;
+const createLineStartsInto = PB.createLineStartsInto;
+const createLineStartsFastInto = PB.createLineStartsFastInto;
 const EOL = @import("../../core/misc/eolCounter.zig").EOL;
 const PieceTreeTextBuffer = @import("./pieceTreeTextBuffer.zig").PieceTreeTextBuffer;
 const replaceEOL = @import("../../core/misc/eolCounter.zig").replaceEOL;
@@ -50,10 +57,13 @@ pub const PieceTreeTextBufferFactory = struct {
 
         if (self._normalizeEOL and ((eol == .CRLF and (self._cr > 0 or self._lf > 0)) or (eol == .LF and (self._cr > 0 or self._crlf > 0)))) {
             // Normalize Pieces
+            var tmp_line_starts: std.ArrayList(u32) = .empty;
+            defer tmp_line_starts.deinit(self._allocator);
+
             for (chunks.items) |*chunk| {
                 try replaceEOL(chunk.allocator, &chunk.buffer, eol);
-                const new_line_starts = try createLineStartsFast(self._allocator, chunk.buffer.items);
-                chunk.lineStarts.deinit(self._allocator);
+                const new_line_starts = try createLineStartsFastInto(chunk.allocator, &tmp_line_starts, self._allocator, chunk.buffer.items);
+                chunk.lineStarts.deinit(chunk.allocator);
                 chunk.lineStarts = new_line_starts;
             }
         }
@@ -89,7 +99,7 @@ pub const PieceTreeBufferBuilder = struct {
     // since UTF-8 has at most 4 bytes, 3 is enough for a partial sequence
     _previousCharLen: u2,
     _previousChar: [3]u8,
-    // _tmpLineStarts: std.ArrayList(usize),  -- this is not needed anymore, because the createLineStarts no needs to have UintArray
+    _tmpLineStarts: std.ArrayList(u32),
 
     cr: usize,
     lf: usize,
@@ -106,6 +116,7 @@ pub const PieceTreeBufferBuilder = struct {
 
             ._previousCharLen = 0,
             ._previousChar = undefined,
+            ._tmpLineStarts = .empty,
 
             .cr = 0,
             .lf = 0,
@@ -116,18 +127,25 @@ pub const PieceTreeBufferBuilder = struct {
         };
     }
 
+    /// Releases any chunks still owned by the builder (for error paths before
+    /// `finish` transfers ownership to `PieceTreeTextBufferFactory`) and the
+    /// reusable line-start scratch buffer. Safe to call after `finish`.
+    pub fn deinit(self: *PieceTreeBufferBuilder) void {
+        for (self.chunks.items) |*chunk| chunk.deinit();
+        self.chunks.deinit(self.allocator);
+        self._tmpLineStarts.deinit(self.allocator);
+    }
+
     pub fn acceptChunk(self: *PieceTreeBufferBuilder, chunk: []const u8) !void {
         if (chunk.len == 0) {
             return;
         }
 
         var content = chunk;
-        if (self.chunks.items.len == 0) {
+        if (self.chunks.items.len == 0 and self._previousCharLen == 0 and self.BOM.len == 0) {
             if (strings.startsWithUTF8BOM(content)) {
                 self.BOM = strings.UTF8_BOM_CHARACTER;
                 content = content[strings.UTF8_BOM_CHARACTER.len..];
-            } else {
-                self.BOM = "";
             }
         }
         if (content.len == 0) return;
@@ -164,19 +182,27 @@ pub const PieceTreeBufferBuilder = struct {
     }
 
     fn _acceptChunk2(self: *PieceTreeBufferBuilder, chunk: []const u8) !void {
-        var buffer: std.ArrayList(u8) = .empty;
-        if (self._getPreviousChar()) |previousChar| {
-            try buffer.appendSlice(self.allocator, previousChar);
-        }
-        try buffer.appendSlice(self.allocator, chunk);
+        const previous_char = self._getPreviousChar();
+        const total_len = chunk.len + if (previous_char) |p| p.len else 0;
 
-        var stringBuffer = StringBuffer{
+        var buffer: std.ArrayList(u8) = .empty;
+        errdefer buffer.deinit(self.allocator);
+        if (total_len > 0) {
+            try buffer.ensureTotalCapacityPrecise(self.allocator, total_len);
+            if (previous_char) |p| {
+                buffer.appendSliceAssumeCapacity(p);
+            }
+            buffer.appendSliceAssumeCapacity(chunk);
+        }
+
+        var lineStarts = try createLineStartsInto(self.allocator, &self._tmpLineStarts, buffer.items);
+        errdefer lineStarts.deinit(self.allocator);
+
+        const stringBuffer = StringBuffer{
             .allocator = self.allocator,
             .buffer = buffer,
-            .lineStarts = undefined,
+            .lineStarts = lineStarts.lineStarts,
         };
-        const lineStarts = try createLineStarts(self.allocator, buffer.items);
-        stringBuffer.lineStarts = lineStarts.lineStarts;
 
         try self.chunks.append(self.allocator, stringBuffer);
         self.cr += lineStarts.cr;
@@ -198,8 +224,12 @@ pub const PieceTreeBufferBuilder = struct {
 
     pub fn finish(self: *PieceTreeBufferBuilder, normalizeEOL: bool) !PieceTreeTextBufferFactory {
         try self._finish();
+        const chunks = self.chunks;
+        self.chunks = .empty;
+        self._tmpLineStarts.deinit(self.allocator);
+        self._tmpLineStarts = .empty;
         return PieceTreeTextBufferFactory{
-            ._chunks = self.chunks,
+            ._chunks = chunks,
             ._allocator = self.allocator,
             ._BOM = self.BOM,
             ._cr = self.cr,
@@ -231,8 +261,8 @@ pub const PieceTreeBufferBuilder = struct {
             const lastChunk = &self.chunks.items[self.chunks.items.len - 1];
             try lastChunk.buffer.appendSlice(lastChunk.allocator, previousChar);
 
-            const newLineStarts = try createLineStartsFast(self.allocator, lastChunk.buffer.items);
-            lastChunk.lineStarts.deinit(self.allocator);
+            const newLineStarts = try createLineStartsFastInto(lastChunk.allocator, &self._tmpLineStarts, self.allocator, lastChunk.buffer.items);
+            lastChunk.lineStarts.deinit(lastChunk.allocator);
             lastChunk.lineStarts = newLineStarts;
             if (previousChar[0] == '\r') {
                 self.cr += 1;
@@ -244,6 +274,7 @@ pub const PieceTreeBufferBuilder = struct {
 test "PieceTreeBufferBuilder" {
     const allocator = std.testing.allocator;
     var builder = PieceTreeBufferBuilder.init(allocator);
+    defer builder.deinit();
 
     try builder.acceptChunk("Hello");
     try builder.acceptChunk("World");
@@ -262,6 +293,7 @@ test "PieceTreeBufferBuilder" {
 test "PieceTreeBufferBuilder unicode" {
     const allocator = std.testing.allocator;
     var builder = PieceTreeBufferBuilder.init(allocator);
+    defer builder.deinit();
 
     const str = "你好世界";
     try builder.acceptChunk(str[0..5]);
@@ -282,6 +314,7 @@ test "PieceTreeBufferBuilder unicode" {
 test "PieceTreeBufferBuilder: a trailing CR held back is re-added to the last chunk" {
     const allocator = std.testing.allocator;
     var builder = PieceTreeBufferBuilder.init(allocator);
+    defer builder.deinit();
     try builder.acceptChunk("a\r");
 
     var factory = try builder.finish(false);
@@ -299,9 +332,47 @@ test "PieceTreeBufferBuilder: a trailing CR held back is re-added to the last ch
     try std.testing.expectEqualStrings("", lines.items[1].items);
 }
 
+test "PieceTreeBufferBuilder: BOM preserved when first chunk holds back CR or ends after BOM" {
+    const allocator = std.testing.allocator;
+    {
+        var builder = PieceTreeBufferBuilder.init(allocator);
+        defer builder.deinit();
+        try builder.acceptChunk("\xef\xbb\xbf\r");
+        try builder.acceptChunk("\nabc");
+
+        var factory = try builder.finish(true);
+        defer factory.deinit();
+        var buffer = try factory.create(.LF);
+        defer buffer.deinit();
+
+        try std.testing.expectEqualStrings(strings.UTF8_BOM_CHARACTER, buffer.getBOM());
+        try std.testing.expectEqual(@as(usize, 2), buffer.getLineCount());
+        const l2 = try buffer.getLineContent(2);
+        defer l2.deinit();
+        try std.testing.expectEqualStrings("abc", l2.items);
+    }
+    {
+        var builder = PieceTreeBufferBuilder.init(allocator);
+        defer builder.deinit();
+        try builder.acceptChunk("\xef\xbb\xbf");
+        try builder.acceptChunk("hello");
+
+        var factory = try builder.finish(true);
+        defer factory.deinit();
+        var buffer = try factory.create(.LF);
+        defer buffer.deinit();
+
+        try std.testing.expectEqualStrings(strings.UTF8_BOM_CHARACTER, buffer.getBOM());
+        const l1 = try buffer.getLineContent(1);
+        defer l1.deinit();
+        try std.testing.expectEqualStrings("hello", l1.items);
+    }
+}
+
 test "PieceTreeTextBufferFactory: first line text clamps, strips CR and is single-use" {
     const allocator = std.testing.allocator;
     var builder = PieceTreeBufferBuilder.init(allocator);
+    defer builder.deinit();
     try builder.acceptChunk("ab\r\ncd");
 
     var factory = try builder.finish(false);

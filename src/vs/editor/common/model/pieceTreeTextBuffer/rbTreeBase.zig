@@ -1,44 +1,52 @@
 // Port of `src/vs/editor/common/model/pieceTreeTextBuffer/rbTreeBase.ts`.
+//
+// Adaptations:
+// - `SENTINEL` is immutable (no global mutable state): `rbDelete` tracks
+//   `x_parent` explicitly so `SENTINEL.parent` is never written.
+// - `calculateSubtreeMetadata` combines size and line-feed right-spine walks
+//   into a single iterative pass.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Piece = @import("./pieceTreeBase.zig").Piece;
 const usizeSub = @import("../../../../base/common/utils.zig").usizeSub;
 const usizeAdd = @import("../../../../base/common/utils.zig").usizeAdd;
 
+pub const NodeColor = enum(u8) {
+    black = 0,
+    red = 1,
+};
+
+pub const EMPTY_PIECE: Piece = .{
+    .bufferIndex = 0,
+    .start = .{ .line = 0, .column = 0 },
+    .end = .{ .line = 0, .column = 0 },
+    .length = 0,
+    .lineFeedCnt = 0,
+};
+
 pub const TreeNode = struct {
     parent: *TreeNode,
     left: *TreeNode,
     right: *TreeNode,
-    color: NodeColor,
-
-    // piece
-    piece: ?Piece,
     size_left: usize,
     lf_left: usize,
-
-    fn pieceSize(self: *const TreeNode) usize {
-        return if (self.piece != null) self.piece.?.length else 0;
-    }
-
-    fn pieceLineFeedCnt(self: *const TreeNode) usize {
-        return if (self.piece != null) self.piece.?.lineFeedCnt else 0;
-    }
+    piece: Piece,
+    color: NodeColor,
 
     fn isLeaf(self: *const TreeNode) bool {
         return self.left == SENTINEL and self.right == SENTINEL;
     }
 
     fn blackHeight(self: *const TreeNode) usize {
-        if (self == SENTINEL) return 0; // FIXME: return error??
+        if (self == SENTINEL) return 0;
 
         var h: usize = 0;
-        var current: ?*const TreeNode = self;
-        while (current) |node| {
-            if (node == SENTINEL) break;
-            if (node.color == .black) {
+        var current: *const TreeNode = self;
+        while (current != SENTINEL) {
+            if (current.color == .black) {
                 h += 1;
             }
-            current = node.parent;
+            current = current.parent;
         }
         return h;
     }
@@ -89,18 +97,21 @@ pub const TreeNode = struct {
         }
     }
 
-    pub fn create(allocator: Allocator, p: ?Piece) !*TreeNode {
-        const node = try allocator.create(TreeNode);
-        node.* = TreeNode{
+    pub fn initInPlace(node: *TreeNode, p: Piece) void {
+        node.* = .{
             .left = SENTINEL,
             .right = SENTINEL,
             .parent = SENTINEL,
             .size_left = 0,
             .lf_left = 0,
-            .color = .red,
             .piece = p,
+            .color = .red,
         };
+    }
 
+    pub fn create(allocator: Allocator, p: Piece) !*TreeNode {
+        const node = try allocator.create(TreeNode);
+        initInPlace(node, p);
         return node;
     }
 
@@ -112,44 +123,35 @@ pub const TreeNode = struct {
 };
 
 pub const Iterator = struct {
-    _root: *TreeNode,
-    _next: ?*TreeNode,
+    _next: *TreeNode,
 
     fn create(root: *TreeNode) Iterator {
         return .{
-            ._root = root,
             ._next = leftest(root),
         };
     }
 
-    pub fn next(self: *Iterator) ?*const TreeNode {
-        const ret = self._next;
-
-        if (self._next == null or self._next == SENTINEL) {
-            self._next = null;
+    pub fn next(self: *Iterator) ?*TreeNode {
+        if (self._next == SENTINEL) {
             return null;
         }
 
-        self._next = self._next.?.next();
+        const ret = self._next;
+        self._next = ret.next();
         return ret;
     }
 };
 
-const NodeColor = enum {
-    black,
-    red,
-};
-
-var sentinelValue: TreeNode = .{
-    .parent = &sentinelValue,
-    .left = &sentinelValue,
-    .right = &sentinelValue,
-    .color = .black,
-    .piece = null,
-    .lf_left = 0,
+const sentinel_storage: TreeNode = .{
+    .parent = @constCast(&sentinel_storage),
+    .left = @constCast(&sentinel_storage),
+    .right = @constCast(&sentinel_storage),
     .size_left = 0,
+    .lf_left = 0,
+    .piece = EMPTY_PIECE,
+    .color = .black,
 };
-pub const SENTINEL: *TreeNode = &sentinelValue;
+pub const SENTINEL: *TreeNode = @constCast(&sentinel_storage);
 
 pub fn leftest(node: *TreeNode) *TreeNode {
     var current = node;
@@ -167,34 +169,31 @@ pub fn rightest(node: *TreeNode) *TreeNode {
     return current;
 }
 
-fn calculateSize(node: *TreeNode) usize {
-    if (node == SENTINEL) {
-        return 0;
+const SubtreeMetadata = struct {
+    size: usize,
+    lf: usize,
+};
+
+fn calculateSubtreeMetadata(start: *const TreeNode) SubtreeMetadata {
+    var size: usize = 0;
+    var lf: usize = 0;
+    var node = start;
+    while (node != SENTINEL) {
+        size += node.size_left + node.piece.length;
+        lf += node.lf_left + node.piece.lineFeedCnt;
+        node = node.right;
     }
-
-    return node.size_left + node.pieceSize() + calculateSize(node.right);
-}
-
-fn calculateLF(node: *TreeNode) usize {
-    if (node == SENTINEL) {
-        return 0;
-    }
-
-    return node.lf_left + node.pieceLineFeedCnt() + calculateLF(node.right);
-}
-
-fn resetSentinel() void {
-    SENTINEL.parent = SENTINEL;
+    return .{ .size = size, .lf = lf };
 }
 
 pub fn leftRotate(root: *TreeNode, x: *TreeNode) *TreeNode {
     var newRoot = root;
 
-    var y = x.right;
+    const y = x.right;
 
     // fix size_left
-    y.size_left += x.size_left + x.pieceSize();
-    y.lf_left += x.lf_left + x.pieceLineFeedCnt();
+    y.size_left += x.size_left + x.piece.length;
+    y.lf_left += x.lf_left + x.piece.lineFeedCnt;
     x.right = y.left;
 
     if (y.left != SENTINEL) {
@@ -217,7 +216,7 @@ pub fn leftRotate(root: *TreeNode, x: *TreeNode) *TreeNode {
 pub fn rightRotate(root: *TreeNode, y: *TreeNode) *TreeNode {
     var newRoot = root;
 
-    var x = y.left;
+    const x = y.left;
     y.left = x.right;
     if (x.right != SENTINEL) {
         x.right.parent = y;
@@ -225,8 +224,8 @@ pub fn rightRotate(root: *TreeNode, y: *TreeNode) *TreeNode {
     x.parent = y.parent;
 
     // fix size_left
-    y.size_left -= x.size_left + x.pieceSize();
-    y.lf_left -= x.lf_left + x.pieceLineFeedCnt();
+    y.size_left -= x.size_left + x.piece.length;
+    y.lf_left -= x.lf_left + x.piece.lineFeedCnt;
 
     if (y.parent == SENTINEL) {
         newRoot = x;
@@ -261,11 +260,12 @@ pub fn rbDelete(root: *TreeNode, z: *TreeNode) *TreeNode {
     if (y == newRoot) {
         newRoot = x;
 
-        // if x is null, we are removing the only node
-        x.color = .black;
+        // if x is SENTINEL, we are removing the only node
+        if (x != SENTINEL) {
+            x.color = .black;
+            x.parent = SENTINEL;
+        }
         z.detach();
-        resetSentinel();
-        newRoot.parent = SENTINEL;
 
         return newRoot;
     }
@@ -278,18 +278,25 @@ pub fn rbDelete(root: *TreeNode, z: *TreeNode) *TreeNode {
         y.parent.right = x;
     }
 
+    var x_parent: *TreeNode = undefined;
     if (y == z) {
-        x.parent = y.parent;
-        recomputeTreeMetadata(newRoot, x);
+        x_parent = y.parent;
+        if (x != SENTINEL) {
+            x.parent = x_parent;
+        }
+        recomputeTreeMetadataWithParent(newRoot, x, x_parent);
     } else {
         if (y.parent == z) {
-            x.parent = y;
+            x_parent = y;
         } else {
-            x.parent = y.parent;
+            x_parent = y.parent;
+        }
+        if (x != SENTINEL) {
+            x.parent = x_parent;
         }
 
         // as we make changes to x's hierarchy, update size_left of subtree first
-        recomputeTreeMetadata(newRoot, x);
+        recomputeTreeMetadataWithParent(newRoot, x, x_parent);
 
         y.left = z.left;
         y.right = z.right;
@@ -322,86 +329,87 @@ pub fn rbDelete(root: *TreeNode, z: *TreeNode) *TreeNode {
 
     z.detach();
 
-    if (x.parent.left == x) {
-        const newSizeLeft = calculateSize(x);
-        const newLFLeft = calculateLF(x);
-        if (newSizeLeft != x.parent.size_left or newLFLeft != x.parent.lf_left) {
-            const delta = usizeSub(newSizeLeft, x.parent.size_left);
-            const lf_delta = usizeSub(newLFLeft, x.parent.lf_left);
-            x.parent.size_left = newSizeLeft;
-            x.parent.lf_left = newLFLeft;
-            updateTreeMetadata(newRoot, x.parent, delta, lf_delta);
+    if (x_parent.left == x) {
+        const sub = calculateSubtreeMetadata(x);
+        if (sub.size != x_parent.size_left or sub.lf != x_parent.lf_left) {
+            const delta = usizeSub(sub.size, x_parent.size_left);
+            const lf_delta = usizeSub(sub.lf, x_parent.lf_left);
+            x_parent.size_left = sub.size;
+            x_parent.lf_left = sub.lf;
+            updateTreeMetadata(newRoot, x_parent, delta, lf_delta);
         }
     }
 
-    recomputeTreeMetadata(newRoot, x.parent);
+    recomputeTreeMetadata(newRoot, x_parent);
 
     if (yWasRed) {
-        resetSentinel();
         return newRoot;
     }
 
     var w: *TreeNode = undefined;
     while (x != newRoot and x.color == .black) {
-        if (x == x.parent.left) {
-            w = x.parent.right;
+        if (x == x_parent.left) {
+            w = x_parent.right;
 
             if (w.color == .red) {
                 w.color = .black;
-                x.parent.color = .red;
-                newRoot = leftRotate(newRoot, x.parent);
-                w = x.parent.right;
+                x_parent.color = .red;
+                newRoot = leftRotate(newRoot, x_parent);
+                w = x_parent.right;
             }
 
             if (w.left.color == .black and w.right.color == .black) {
                 w.color = .red;
-                x = x.parent;
+                x = x_parent;
+                x_parent = x.parent;
             } else {
                 if (w.right.color == .black) {
                     w.left.color = .black;
                     w.color = .red;
                     newRoot = rightRotate(newRoot, w);
-                    w = x.parent.right;
+                    w = x_parent.right;
                 }
 
-                w.color = x.parent.color;
-                x.parent.color = .black;
+                w.color = x_parent.color;
+                x_parent.color = .black;
                 w.right.color = .black;
-                newRoot = leftRotate(newRoot, x.parent);
+                newRoot = leftRotate(newRoot, x_parent);
                 x = newRoot;
             }
         } else {
-            w = x.parent.left;
+            w = x_parent.left;
 
             if (w.color == .red) {
                 w.color = .black;
-                x.parent.color = .red;
-                newRoot = rightRotate(newRoot, x.parent);
-                w = x.parent.left;
+                x_parent.color = .red;
+                newRoot = rightRotate(newRoot, x_parent);
+                w = x_parent.left;
             }
 
             if (w.left.color == .black and w.right.color == .black) {
                 w.color = .red;
-                x = x.parent;
+                x = x_parent;
+                x_parent = x.parent;
             } else {
                 if (w.left.color == .black) {
                     w.right.color = .black;
                     w.color = .red;
                     newRoot = leftRotate(newRoot, w);
-                    w = x.parent.left;
+                    w = x_parent.left;
                 }
 
-                w.color = x.parent.color;
-                x.parent.color = .black;
+                w.color = x_parent.color;
+                x_parent.color = .black;
                 w.left.color = .black;
-                newRoot = rightRotate(newRoot, x.parent);
+                newRoot = rightRotate(newRoot, x_parent);
                 x = newRoot;
             }
         }
     }
 
-    x.color = .black;
-    resetSentinel();
+    if (x != SENTINEL) {
+        x.color = .black;
+    }
 
     return newRoot;
 }
@@ -422,7 +430,7 @@ pub fn insertLeft(root: *TreeNode, node: ?*TreeNode, z: *TreeNode) *TreeNode {
         node.?.left = z;
         z.parent = node.?;
     } else {
-        var prevNode = rightest(node.?.left);
+        const prevNode = rightest(node.?.left);
         prevNode.right = z;
         z.parent = prevNode;
     }
@@ -447,7 +455,7 @@ pub fn insertRight(root: *TreeNode, node: ?*TreeNode, z: *TreeNode) *TreeNode {
         node.?.right = z;
         z.parent = node.?;
     } else {
-        var nextNode = leftest(node.?.right);
+        const nextNode = leftest(node.?.right);
         nextNode.left = z;
         z.parent = nextNode;
     }
@@ -517,13 +525,23 @@ pub fn updateTreeMetadata(root: *TreeNode, node: *TreeNode, delta: isize, lineFe
 }
 
 fn recomputeTreeMetadata(root: *TreeNode, node: *TreeNode) void {
-    var delta: isize = 0;
-    var lf_delta: isize = 0;
+    if (node == root or node == SENTINEL) {
+        return;
+    }
+    recomputeTreeMetadataWithParent(root, node, node.parent);
+}
+
+fn recomputeTreeMetadataWithParent(root: *TreeNode, node: *TreeNode, initial_parent: *TreeNode) void {
     var x = node;
+    var x_parent = initial_parent;
+    if (x == root) {
+        return;
+    }
 
     // go upwards till the node whose left subtree is changed.
-    while (x != root and x == x.parent.right) {
-        x = x.parent;
+    while (x != root and x == x_parent.right) {
+        x = x_parent;
+        x_parent = x.parent;
     }
 
     if (x == root) {
@@ -531,13 +549,14 @@ fn recomputeTreeMetadata(root: *TreeNode, node: *TreeNode) void {
         return;
     }
 
-    // x is the node whose right subtree is changed.
-    x = x.parent;
+    // x is the node whose left subtree is changed.
+    x = x_parent;
 
-    delta = usizeSub(calculateSize(x.left), x.size_left);
-    lf_delta = usizeSub(calculateLF(x.left), x.lf_left);
-    x.size_left = usizeAdd(x.size_left, delta);
-    x.lf_left = usizeAdd(x.lf_left, lf_delta);
+    const sub = calculateSubtreeMetadata(x.left);
+    const delta = usizeSub(sub.size, x.size_left);
+    const lf_delta = usizeSub(sub.lf, x.lf_left);
+    x.size_left = sub.size;
+    x.lf_left = sub.lf;
 
     // go upwards till root. O(logN)
     while (x != root and (delta != 0 or lf_delta != 0)) {
@@ -559,7 +578,7 @@ pub fn freeTree(allocator: Allocator, root: *TreeNode) void {
     allocator.destroy(root);
 }
 
-fn mockPiece(length: usize, lineFeedCnt: usize) Piece {
+fn mockPiece(length: u32, lineFeedCnt: u32) Piece {
     return .{
         .bufferIndex = 0,
         .start = .{ .line = 0, .column = 0 },
@@ -606,9 +625,9 @@ test "total size" {
         root = insertLeft(root, root, node);
     }
 
-    const total: usize = calculateSize(root);
+    const total = calculateSubtreeMetadata(root).size;
 
-    try std.testing.expectEqual(n * p.length, total);
+    try std.testing.expectEqual(n * @as(usize, p.length), total);
 }
 
 test "total lf" {
@@ -624,9 +643,9 @@ test "total lf" {
         root = insertRight(root, root, node);
     }
 
-    const total: usize = calculateLF(root);
+    const total = calculateSubtreeMetadata(root).lf;
 
-    try std.testing.expectEqual(n * p.lineFeedCnt, total);
+    try std.testing.expectEqual(n * @as(usize, p.lineFeedCnt), total);
 }
 
 test "children of red nodes are black" {
@@ -637,7 +656,7 @@ test "children of red nodes are black" {
     const n = 100;
 
     for (0..n) |_| {
-        const node = try TreeNode.create(allocator, null);
+        const node = try TreeNode.create(allocator, EMPTY_PIECE);
         root = insertLeft(root, root, node);
     }
 
@@ -652,7 +671,7 @@ test "black heights are equal" {
     const n = 100;
 
     for (0..n) |_| {
-        const node = try TreeNode.create(allocator, null);
+        const node = try TreeNode.create(allocator, EMPTY_PIECE);
         root = insertRight(root, root, node);
     }
 
@@ -676,6 +695,7 @@ test "delete node" {
     root = rbDelete(root, nodeToDelete);
     defer allocator.destroy(nodeToDelete);
 
-    try std.testing.expectEqual((n - 1) * p.length, calculateSize(root));
-    try std.testing.expectEqual((n - 1) * p.lineFeedCnt, calculateLF(root));
+    const sub = calculateSubtreeMetadata(root);
+    try std.testing.expectEqual((n - 1) * @as(usize, p.length), sub.size);
+    try std.testing.expectEqual((n - 1) * @as(usize, p.lineFeedCnt), sub.lf);
 }

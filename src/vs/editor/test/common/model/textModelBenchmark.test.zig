@@ -459,6 +459,20 @@ test "benchmark: TextModel line reading methods" {
         const after = env.counter.snapshot();
         reportMetric("getLinesContent(2000 lines, fragmented)", ops, elapsed, before, after, sink);
     }
+
+    // 9. getLineLength + getLineMaxColumn (fragmented)
+    {
+        var sink: usize = 0;
+        const before = env.counter.snapshot();
+        const t0 = nowNs(std.testing.io);
+        for (1..line_count + 1) |line_no| {
+            sink +%= model.getLineLength(line_no);
+            sink +%= model.getLineMaxColumn(line_no);
+        }
+        const elapsed = nowNs(std.testing.io) - t0;
+        const after = env.counter.snapshot();
+        reportMetric("getLineLength + getLineMaxColumn (frag)", line_count * 2, elapsed, before, after, sink);
+    }
 }
 
 test "benchmark: TextModel value, range, and coordinate methods" {

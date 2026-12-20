@@ -3519,6 +3519,7 @@ pub fn createTextBuffer(allocator: Allocator, source: *Io.Reader, defaultEOL: EO
 var readerBuffer: [65535]u8 = undefined;
 fn createTextBufferFactory(allocator: Allocator, reader: *Io.Reader) !PieceTreeTextBufferFactory {
     var builder = PieceTreeBufferBuilder.init(allocator);
+    errdefer builder.deinit();
     while (true) {
         const len = try reader.readSliceShort(&readerBuffer);
         if (len == 0) {

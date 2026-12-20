@@ -1,6 +1,10 @@
 // Port of `src/vs/editor/common/model/pieceTreeTextBuffer/pieceTreeTextBuffer.ts`.
 //
-// Positions, offsets and serialized text changes are UTF-8 bytes.
+// Adaptations:
+// - Positions, offsets and serialized text changes are UTF-8 bytes.
+// - Upstream `_onDidChangeContent: Emitter<void>` (consumed only by notebook
+//   cell models holding a standalone `ITextBuffer`) is intentionally omitted
+//   until a consumer requires it; `TextModel` emits its own content events.
 const std = @import("std");
 const ArrayList = std.ArrayList;
 const Allocator = std.mem.Allocator;
@@ -171,7 +175,8 @@ pub const PieceTreeTextBuffer = struct {
 
     pub fn getCharacterCountInRange(self: *PieceTreeTextBuffer, range: Range, eol: EndOfLinePreference) !usize {
         if (self._mightContainNonBasicASCII) {
-            // we must count by iterating
+            // Count UTF-8 codepoints (non-continuation bytes: `(b & 0xC0) != 0x80`)
+            // in a single pass without failing on malformed UTF-8 sequences.
             var result: usize = 0;
 
             const fromLineNumber = range.startLineNumber;
@@ -182,14 +187,11 @@ pub const PieceTreeTextBuffer = struct {
 
                 const fromOffset = if (lineNumber == fromLineNumber) range.startColumn - 1 else 0;
                 const toOffset = if (lineNumber == toLineNumber) range.endColumn - 1 else lineContent.items.len;
-                const utf8View = try std.unicode.Utf8View.init(safeUtf8Substring(lineContent.items, fromOffset, toOffset));
-                var iter = utf8View.iterator();
-                while (iter.nextCodepointSlice()) |_| {
-                    result += 1;
-                }
+                const slice = safeUtf8Substring(lineContent.items, fromOffset, toOffset);
+                result += countUtf8Codepoints(slice);
             }
 
-            result += (if (self._getEndOfLine(eol) == .CRLF) @as(usize, @intCast(2)) else 1) * (toLineNumber - fromLineNumber);
+            result += (if (self._getEndOfLine(eol) == .CRLF) @as(usize, 2) else 1) * (toLineNumber - fromLineNumber);
 
             return result;
         }
@@ -338,12 +340,20 @@ pub const PieceTreeTextBuffer = struct {
                 }
             }
 
+            const rangeOffset = self.getOffsetAt(validatedRange.startLineNumber, validatedRange.startColumn);
+            const rangeLength: usize = if (validatedRange.isEmpty())
+                0
+            else if (validatedRange.startLineNumber == validatedRange.endLineNumber)
+                validatedRange.endColumn - validatedRange.startColumn
+            else
+                self.getOffsetAt(validatedRange.endLineNumber, validatedRange.endColumn) - rangeOffset;
+
             const validated_op = ValidatedEditOperation{
                 .sortIndex = @intCast(i),
                 .identifier = op.identifier,
                 .range = validatedRange,
-                .rangeOffset = self.getOffsetAt(validatedRange.startLineNumber, validatedRange.startColumn),
-                .rangeLength = self.getValueLengthInRange(validatedRange, .TextDefined),
+                .rangeOffset = rangeOffset,
+                .rangeLength = rangeLength,
                 .text = validText,
                 .eolCount = eolCount,
                 .firstLineLength = firstLineLength,
@@ -569,33 +579,28 @@ pub const PieceTreeTextBuffer = struct {
         var lastEndLineNumber = firstEditRange.startLineNumber;
         var lastEndColumn = firstEditRange.startColumn;
 
-        var result: std.ArrayList([]const u8) = .empty;
-        defer result.deinit(allocator);
-
-        // Keep every fetched old-text buffer alive until after the join; the
-        // slices in `result` point into these allocations.
-        var oldTexts: ArrayList(String) = .empty;
-        defer {
-            for (oldTexts.items) |oldText| oldText.deinit();
-            oldTexts.deinit(allocator);
-        }
+        var combined: std.ArrayList(u8) = .empty;
+        errdefer combined.deinit(allocator);
 
         for (operations) |operation| {
             const range = operation.range;
             forceMoveMarkers = forceMoveMarkers or operation.forceMoveMarkers;
 
             // (1) -- Push old text between the previous end and this start
-            try oldTexts.append(allocator, try self.getValueInRange(Range{
+            const old_text = try self.getValueInRange(Range{
                 .startLineNumber = lastEndLineNumber,
                 .startColumn = lastEndColumn,
                 .endLineNumber = range.startLineNumber,
                 .endColumn = range.startColumn,
-            }, .TextDefined));
-            try result.append(allocator, oldTexts.items[oldTexts.items.len - 1].items);
+            }, .TextDefined);
+            defer old_text.deinit();
+            if (old_text.items.len > 0) {
+                try combined.appendSlice(allocator, old_text.items);
+            }
 
             // (2) -- Push new text
             if (!operation.text.isEmpty()) {
-                try result.append(allocator, operation.text.items);
+                try combined.appendSlice(allocator, operation.text.items);
             }
 
             // (3) -- Update last end line number and column
@@ -603,15 +608,21 @@ pub const PieceTreeTextBuffer = struct {
             lastEndColumn = range.endColumn;
         }
 
-        const joined = try std.mem.concat(allocator, u8, result.items);
-        const text = String.initOwnedSlice(allocator, joined);
+        const text = String.initOwned(allocator, combined);
         const eolResult = countEOL(text.items);
+        const entireOffset = self.getOffsetAt(firstEditRange.startLineNumber, firstEditRange.startColumn);
+        const entireLength: usize = if (entireEditRange.isEmpty())
+            0
+        else if (entireEditRange.startLineNumber == entireEditRange.endLineNumber)
+            entireEditRange.endColumn - entireEditRange.startColumn
+        else
+            self.getOffsetAt(entireEditRange.endLineNumber, entireEditRange.endColumn) - entireOffset;
         return ValidatedEditOperation{
             .sortIndex = 0,
             .identifier = operations[0].identifier,
             .range = entireEditRange,
-            .rangeOffset = self.getOffsetAt(firstEditRange.startLineNumber, firstEditRange.startColumn),
-            .rangeLength = self.getValueLengthInRange(entireEditRange, .TextDefined),
+            .rangeOffset = entireOffset,
+            .rangeLength = entireLength,
             .text = text,
             .eolCount = eolResult.eolCount,
             .firstLineLength = eolResult.firstLineLength,
@@ -646,8 +657,10 @@ pub const PieceTreeTextBuffer = struct {
             }
 
             if (!op.text.isEmpty()) {
-                // replacement
-                try self._pieceTree.delete(op.rangeOffset, op.rangeLength);
+                // replacement or pure insertion
+                if (op.rangeLength > 0) {
+                    try self._pieceTree.delete(op.rangeOffset, op.rangeLength);
+                }
                 try self._pieceTree.insert(op.rangeOffset, op.text.items, true);
             } else {
                 // deletion
@@ -678,10 +691,31 @@ pub const PieceTreeTextBuffer = struct {
         return self._pieceTree.findMatchesLineByLine(searchRange, searchData, captureMatches, limitResultCount);
     }
 
+    pub fn getPieceTree(self: *PieceTreeTextBuffer) *PieceTreeBase {
+        return &self._pieceTree;
+    }
+
     pub fn getAllocator(self: *const PieceTreeTextBuffer) Allocator {
         return self._pieceTree.allocator;
     }
 };
+
+fn countUtf8Codepoints(bytes: []const u8) usize {
+    var count: usize = 0;
+    var i: usize = 0;
+    const Vec = @Vector(16, u8);
+    const mask_c0: Vec = @splat(0xC0);
+    const mask_80: Vec = @splat(0x80);
+    while (i + 16 <= bytes.len) : (i += 16) {
+        const chunk: Vec = bytes[i..][0..16].*;
+        const non_cont: u16 = @bitCast((chunk & mask_c0) != mask_80);
+        count += @popCount(non_cont);
+    }
+    while (i < bytes.len) : (i += 1) {
+        if ((bytes[i] & 0xC0) != 0x80) count += 1;
+    }
+    return count;
+}
 
 fn _getInverseEditRangeSingle(op: ValidatedEditOperation) Range {
     const startLineNumber = op.range.startLineNumber;
