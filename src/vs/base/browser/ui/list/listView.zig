@@ -206,6 +206,10 @@ pub const ListView = struct {
     dom_host: ?ui.RowHost = null,
     dom_placements: std.array_list.Managed(ui.RowPlacement),
     measurement_pool: std.array_list.Managed(MeasurementPoolEntry),
+    /// Incremented by `splice`, `replaceAll`, and `setScrollTop` so `renderDom`
+    /// only re-runs `updateDomPlacements` when a synchronous renderer callback
+    /// actually mutated the list or scroll offset during `host.render`.
+    dom_mutation_epoch: usize = 0,
     const measurement_pool_limit = 64;
 
     pub fn init(
@@ -350,6 +354,7 @@ pub const ListView = struct {
     /// is unchanged. Unit-height lists (the terminal trees) do not touch the
     /// range map at all; other lists fall back to a size splice.
     pub fn replaceAll(self: *ListView, elements: []const Element) !void {
+        self.dom_mutation_epoch +%= 1;
         if (elements.len != self.items.items.len) {
             try self.splice(0, self.items.items.len, elements);
             return;
@@ -373,6 +378,7 @@ pub const ListView = struct {
         delete_count: usize,
         elements: []const Element,
     ) !void {
+        self.dom_mutation_epoch +%= 1;
         self.spliceSelection(index, delete_count, elements.len);
         // A list can be hidden immediately after the splice. Release the
         // deleted rows now, even when no further paint is scheduled.
@@ -472,19 +478,20 @@ pub const ListView = struct {
         const deleted = @min(delete_count, old_len - start);
         const new_len = old_len - deleted + elements.len;
         try self.items.ensureTotalCapacity(new_len);
-        self.items.items.len = new_len;
+        const buf = self.items.allocatedSlice();
         const after = start + deleted;
         const tail_len = old_len - after;
-        if (tail_len > 0) {
-            const tail_dst = self.items.items[start + elements.len ..][0..tail_len];
-            const tail_src = self.items.items[after..][0..tail_len];
-            if (elements.len >= deleted) {
+        if (tail_len > 0 and elements.len != deleted) {
+            const tail_dst = buf[start + elements.len ..][0..tail_len];
+            const tail_src = buf[after..][0..tail_len];
+            if (elements.len > deleted) {
                 std.mem.copyBackwards(ItemState, tail_dst, tail_src);
             } else {
                 std.mem.copyForwards(ItemState, tail_dst, tail_src);
             }
         }
-        for (elements, 0..) |element, i| self.items.items[start + i] = self.entryFor(element);
+        for (elements, 0..) |element, i| buf[start + i] = self.entryFor(element);
+        self.items.items.len = new_len;
     }
 
     pub fn setViewportHeight(self: *ListView, height: f64) void {
@@ -864,8 +871,23 @@ pub const ListView = struct {
         }
     }
 
-    /// Registers a single row renderer (the common case).
+    /// Registers a single row renderer (the common case). Skips clearing the
+    /// measurement pool when the exact same renderer is already active.
     pub fn setDomRenderer(self: *ListView, renderer: list.DomRenderer) void {
+        if (self.dom_renderers == null) {
+            if (self.dom_renderer) |cur| {
+                if (cur.context == renderer.context and
+                    cur.template_id == renderer.template_id and
+                    cur.render_template == renderer.render_template and
+                    cur.render_element == renderer.render_element and
+                    cur.dispose_element == renderer.dispose_element and
+                    cur.dispose_template == renderer.dispose_template and
+                    cur.row_class == renderer.row_class)
+                {
+                    return;
+                }
+            }
+        }
         self.clearMeasurementPool();
         if (self.dom_renderers) |renderers| self.allocator.free(renderers);
         self.dom_renderers = null;
@@ -926,7 +948,8 @@ pub const ListView = struct {
     fn rowSelection(self: *const ListView) ui.RowSelection {
         return .{
             .selected = self.selected,
-            .selected_indexes = self.selection_indexes.items,
+            .selected_indexes = self.selection_sorted.items,
+            .selected_indexes_sorted = true,
             .selected_row_class = @backingInt(list_css.Class.selected),
             .focused = self.focused,
             .hovered = self.hovered,
@@ -1050,6 +1073,9 @@ pub const ListView = struct {
                     .node = row.node,
                 });
             }
+            const epoch_before = self.dom_mutation_epoch;
+            const scroll_before = self.scroll_top;
+            const height_before = self.viewport_height;
             if (first_host_render) {
                 try host.render(self.scrollHeight(), ui.cell.snap(self.scroll_top), self.dom_placements.items, row_selection);
                 first_host_render = false;
@@ -1061,7 +1087,6 @@ pub const ListView = struct {
                     row_selection,
                 );
             }
-            for (host.rows.items) |row| try setRowIndex(row.node, row.index);
             var geometry_changed = false;
             var width_changed = false;
             if (self.horizontal_scrolling and self.viewport_height > 0) {
@@ -1088,11 +1113,13 @@ pub const ListView = struct {
                     geometry_changed = true;
                 }
             }
-            // A renderer can splice, scroll or collapse the viewport
-            // synchronously. Like the model-change retry in ListView._rerender,
-            // reconcile against the current state instead of leaving stale
-            // insertion ranges in DOM.
-            try self.updateDomPlacements(@intFromFloat(@max(0, self.viewport_height)));
+            const mutated_during_render = self.dom_mutation_epoch != epoch_before or
+                self.scroll_top != scroll_before or
+                self.viewport_height != height_before or
+                geometry_changed;
+            if (mutated_during_render) {
+                try self.updateDomPlacements(@intFromFloat(@max(0, self.viewport_height)));
+            }
             if (self.support_dynamic_heights) {
                 try self.promoteRetainedMeasurements(host, &retained);
             }
@@ -1104,7 +1131,7 @@ pub const ListView = struct {
                     row_selection,
                 );
             }
-            if (!geometry_changed and self.domRowsMatchPlacements(host)) break;
+            if (!mutated_during_render or (!geometry_changed and self.domRowsMatchPlacements(host))) break;
         }
         self.scroll_left = @min(self.scroll_left, self.maxScrollLeft());
         _ = host.scroll_view.scrollToX(self.scroll_left);
