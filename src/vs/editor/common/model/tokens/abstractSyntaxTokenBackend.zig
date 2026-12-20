@@ -71,9 +71,7 @@ pub const AttachedViews = struct {
     }
 
     pub fn onDidChangeVisibleRanges(self: *AttachedViews, ctx: anytype, callback: fn (e: AttachedViewAndState, ctx: @TypeOf(ctx)) anyerror!void) !Emitter(AttachedViewAndState).ListenerId {
-        const id = try self._onDidChangeVisibleRanges.listen(ctx, callback);
-        self.triggerViewChanged() catch {};
-        return id;
+        return try self._onDidChangeVisibleRanges.listen(ctx, callback);
     }
 
     pub fn unsubscribe(self: *AttachedViews, id: Emitter(AttachedViewAndState).ListenerId) void {
@@ -85,6 +83,7 @@ pub const AttachedViews = struct {
         view.* = AttachedView.init(self, struct {
             fn handle(ctx: *anyopaque, attachedView: *AttachedView, state: AttachedViewState) void {
                 const views: *AttachedViews = @ptrCast(@alignCast(ctx));
+                views.triggerViewChanged() catch {};
                 views._onDidChangeVisibleRanges.fire(.{ .first = attachedView, .second = state }) catch {};
             }
         }.handle);
@@ -131,7 +130,6 @@ pub const AttachedViewState = struct {
     }
 
     pub fn equals(self: AttachedViewState, other: AttachedViewState) bool {
-        if (self == other) return true;
         if (!lineRangeSliceEquals(self.visibleLineRanges.items, other.visibleLineRanges.items)) return false;
         return self.stabilized == other.stabilized;
     }
@@ -154,10 +152,24 @@ pub const AttachedView = struct {
     }
 
     pub fn setVisibleLines(self: *AttachedView, allocator: Allocator, visibleLines: []const VisibleLine, stabilized: bool) !void {
+        if (self._state) |*existing| {
+            if (existing.allocator.ptr == allocator.ptr and existing.allocator.vtable == allocator.vtable) {
+                existing.visibleLineRanges.clearRetainingCapacity();
+                try existing.visibleLineRanges.ensureTotalCapacity(allocator, visibleLines.len);
+                for (visibleLines) |line| {
+                    existing.visibleLineRanges.appendAssumeCapacity(LineRange.init(line.startLineNumber, line.endLineNumber + 1));
+                }
+                existing.stabilized = stabilized;
+                self.handleStateChange(self._ctx, self, existing.*);
+                return;
+            }
+        }
+
         var visibleLineRanges: std.ArrayList(LineRange) = .empty;
         errdefer visibleLineRanges.deinit(allocator);
+        try visibleLineRanges.ensureTotalCapacity(allocator, visibleLines.len);
         for (visibleLines) |line| {
-            try visibleLineRanges.append(allocator, LineRange.init(line.startLineNumber, line.endLineNumber + 1));
+            visibleLineRanges.appendAssumeCapacity(LineRange.init(line.startLineNumber, line.endLineNumber + 1));
         }
 
         if (self._state) |*state| state.deinit();
@@ -169,45 +181,40 @@ pub const AttachedView = struct {
 
 pub const AttachedViewHandler = struct {
     allocator: Allocator,
-    _computedLineRanges: []const LineRange,
-    _lineRanges: []const LineRange,
-    /// Owned copy of the last visible ranges. The view's state array is freed
-    /// on the next `setVisibleLines`, while upstream keeps the JS array alive.
-    _ownedLineRanges: []LineRange = &[_]LineRange{},
+    _computedLineRanges: ArrayList(LineRange),
+    _lineRanges: ArrayList(LineRange),
     refreshTokens: *const fn (ctx: *anyopaque, handler: *AttachedViewHandler) void,
     _ctx: *anyopaque,
 
     pub fn init(allocator: Allocator, ctx: *anyopaque, refreshTokens: *const fn (ctx: *anyopaque, handler: *AttachedViewHandler) void) AttachedViewHandler {
         return .{
             .allocator = allocator,
-            ._computedLineRanges = &[_]LineRange{},
-            ._lineRanges = &[_]LineRange{},
+            ._computedLineRanges = .empty,
+            ._lineRanges = .empty,
             .refreshTokens = refreshTokens,
             ._ctx = ctx,
         };
     }
 
     pub fn deinit(self: *AttachedViewHandler) void {
-        if (self._ownedLineRanges.len > 0) self.allocator.free(self._ownedLineRanges);
-        self._ownedLineRanges = &[_]LineRange{};
-        self._lineRanges = &[_]LineRange{};
-        self._computedLineRanges = &[_]LineRange{};
+        self._computedLineRanges.deinit(self.allocator);
+        self._lineRanges.deinit(self.allocator);
+    }
+
+    pub fn lineRanges(self: *const AttachedViewHandler) []const LineRange {
+        return self._lineRanges.items;
     }
 
     pub fn update(self: *AttachedViewHandler) void {
-        if (lineRangeSliceEquals(self._computedLineRanges, self._lineRanges)) return;
-        self._computedLineRanges = self._lineRanges;
+        if (lineRangeSliceEquals(self._computedLineRanges.items, self._lineRanges.items)) return;
+        self._computedLineRanges.clearRetainingCapacity();
+        self._computedLineRanges.appendSlice(self.allocator, self._lineRanges.items) catch return;
         self.refreshTokens(self._ctx, self);
     }
 
     pub fn handleStateChange(self: *AttachedViewHandler, state: AttachedViewState) void {
-        const new_ranges = self.allocator.dupe(LineRange, state.visibleLineRanges.items) catch {
-            self._lineRanges = &[_]LineRange{};
-            return;
-        };
-        if (self._ownedLineRanges.len > 0) self.allocator.free(self._ownedLineRanges);
-        self._ownedLineRanges = new_ranges;
-        self._lineRanges = self._ownedLineRanges;
+        self._lineRanges.clearRetainingCapacity();
+        self._lineRanges.appendSlice(self.allocator, state.visibleLineRanges.items) catch return;
         if (state.stabilized) {
             self.update();
         }
@@ -258,3 +265,90 @@ pub const AbstractSyntaxTokenBackend = struct {
         try self._onDidChangeTokens.event(ctx, callback);
     }
 };
+
+test "AttachedViewState.equals compares ranges and stabilized flag" {
+    const allocator = std.testing.allocator;
+    var r1: std.ArrayList(LineRange) = .empty;
+    try r1.append(allocator, LineRange.init(1, 10));
+    var s1 = AttachedViewState.init(allocator, r1, true);
+    defer s1.deinit();
+
+    var r2: std.ArrayList(LineRange) = .empty;
+    try r2.append(allocator, LineRange.init(1, 10));
+    var s2 = AttachedViewState.init(allocator, r2, true);
+    defer s2.deinit();
+
+    var r3: std.ArrayList(LineRange) = .empty;
+    try r3.append(allocator, LineRange.init(1, 10));
+    var s3 = AttachedViewState.init(allocator, r3, false);
+    defer s3.deinit();
+
+    try std.testing.expect(s1.equals(s2));
+    try std.testing.expect(!s1.equals(s3));
+}
+
+test "AttachedViews updates visibleLineRanges on setVisibleLines and detachView" {
+    const allocator = std.testing.allocator;
+    var views = AttachedViews.init(allocator);
+    defer views.deinit();
+
+    const v1 = try views.attachView();
+    const v2 = try views.attachView();
+
+    try v1.setVisibleLines(allocator, &.{.{ .startLineNumber = 1, .endLineNumber = 10 }}, true);
+    try std.testing.expectEqual(@as(usize, 1), views.visibleLineRanges.items.len);
+    try std.testing.expectEqual(LineRange.init(1, 11), views.visibleLineRanges.items[0]);
+
+    try v2.setVisibleLines(allocator, &.{.{ .startLineNumber = 8, .endLineNumber = 20 }}, true);
+    try std.testing.expectEqual(@as(usize, 1), views.visibleLineRanges.items.len);
+    try std.testing.expectEqual(LineRange.init(1, 21), views.visibleLineRanges.items[0]);
+
+    try views.detachView(v1);
+    allocator.destroy(v1);
+    try std.testing.expectEqual(@as(usize, 1), views.visibleLineRanges.items.len);
+    try std.testing.expectEqual(LineRange.init(8, 21), views.visibleLineRanges.items[0]);
+}
+
+test "AttachedViewHandler handles repeated range changes safely without use-after-free" {
+    const allocator = std.testing.allocator;
+    const Counter = struct {
+        calls: usize = 0,
+        last_start: usize = 0,
+        last_end: usize = 0,
+        fn refresh(ctx: *anyopaque, handler: *AttachedViewHandler) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.calls += 1;
+            const ranges = handler.lineRanges();
+            if (ranges.len > 0) {
+                self.last_start = ranges[0].startLineNumber;
+                self.last_end = ranges[0].endLineNumberExclusive;
+            }
+        }
+    };
+    var counter = Counter{};
+    var handler = AttachedViewHandler.init(allocator, &counter, Counter.refresh);
+    defer handler.deinit();
+
+    var views = AttachedViews.init(allocator);
+    defer views.deinit();
+    const view = try views.attachView();
+
+    // First range triggers refresh.
+    try view.setVisibleLines(allocator, &.{.{ .startLineNumber = 1, .endLineNumber = 20 }}, true);
+    handler.handleStateChange(view._state.?);
+    try std.testing.expectEqual(@as(usize, 1), counter.calls);
+    try std.testing.expectEqual(@as(usize, 1), counter.last_start);
+    try std.testing.expectEqual(@as(usize, 21), counter.last_end);
+
+    // Identical range is deduplicated.
+    try view.setVisibleLines(allocator, &.{.{ .startLineNumber = 1, .endLineNumber = 20 }}, true);
+    handler.handleStateChange(view._state.?);
+    try std.testing.expectEqual(@as(usize, 1), counter.calls);
+
+    // Different range triggers refresh again (previously read freed _computedLineRanges).
+    try view.setVisibleLines(allocator, &.{.{ .startLineNumber = 25, .endLineNumber = 60 }}, true);
+    handler.handleStateChange(view._state.?);
+    try std.testing.expectEqual(@as(usize, 2), counter.calls);
+    try std.testing.expectEqual(@as(usize, 25), counter.last_start);
+    try std.testing.expectEqual(@as(usize, 61), counter.last_end);
+}

@@ -39,13 +39,13 @@ pub const TokenizationTextModelPart = struct {
     _languageId: []const u8,
     _textModel: *anyopaque,
     _languageService: *LanguageService,
-    _languageConfigurationService: ?*ILanguageConfigurationService,
+    _languageConfigurationService: ?ILanguageConfigurationService,
 
     pub fn init(
         textModel_: *TextModel,
         languageId: []const u8,
         languageService: *LanguageService,
-        languageConfigurationService: ?*ILanguageConfigurationService,
+        languageConfigurationService: ?ILanguageConfigurationService,
     ) TokenizationTextModelPart {
         const allocator = textModel_.getAllocator();
         const codec = languageService.languageIdCodec;
@@ -68,6 +68,11 @@ pub const TokenizationTextModelPart = struct {
         self.tokens.super.onDidChangeTokens(self, struct {
             fn cb(e: ModelTokensChangedEvent, part: *TokenizationTextModelPart) !void {
                 part._emitModelTokensChangedEvent(e);
+            }
+        }.cb) catch {};
+        self.tokens.super.onDidChangeBackgroundTokenizationState(self, struct {
+            fn cb(_: void, part: *TokenizationTextModelPart) !void {
+                part.textModel().bracketPairs().handleDidChangeBackgroundTokenizationState();
             }
         }.cb) catch {};
     }
@@ -104,7 +109,7 @@ pub const TokenizationTextModelPart = struct {
         try self._onDidChangeLanguageConfiguration.event(ctx, f);
     }
 
-    fn _hasListeners(self: *TokenizationTextModelPart) bool {
+    pub fn _hasListeners(self: *const TokenizationTextModelPart) bool {
         return self._onDidChangeLanguage.hasListeners() or self._onDidChangeLanguageConfiguration.hasListeners() or self._onDidChangeTokens.hasListeners();
     }
 
@@ -156,6 +161,7 @@ pub const TokenizationTextModelPart = struct {
 
     fn _emitModelTokensChangedEvent(self: *TokenizationTextModelPart, e: ModelTokensChangedEvent) void {
         if (!self.textModel()._isDisposing()) {
+            self.textModel().bracketPairs().handleDidChangeTokens(e);
             self._onDidChangeTokens.fire(e) catch {};
         }
     }
@@ -267,17 +273,16 @@ pub const TokenizationTextModelPart = struct {
 
     pub fn getWordAtPosition(self: *TokenizationTextModelPart, _position: Position) ?WordAtPosition {
         const position = self.textModel().validatePosition(_position);
-        var lineContent = self.textModel().getLineContent(position.lineNumber) catch return null;
-        defer lineContent.deinit();
         var lineTokens = self.getLineTokens(position.lineNumber) catch return null;
         defer lineTokens.deinit();
         if (lineTokens.getCount() == 0) return null;
+        const lineContent = lineTokens.getLineContent();
         const tokenIndex = lineTokens.findTokenIndexAtOffset(position.column - 1);
 
         const wordDefinition = self.getWordDefinition(lineTokens.getLanguageId(tokenIndex));
 
         const rightBoundaries = findLanguageBoundaries(&lineTokens, tokenIndex);
-        if (wordHelper.getWordAtText(self.textModel().clockIo(), position.column, wordDefinition, lineContent.items[rightBoundaries[0]..rightBoundaries[1]], rightBoundaries[0])) |match| {
+        if (wordHelper.getWordAtText(self.textModel().clockIo(), position.column, wordDefinition, lineContent[rightBoundaries[0]..rightBoundaries[1]], rightBoundaries[0])) |match| {
             if (match.startColumn <= _position.column and _position.column <= match.endColumn) {
                 return makeOwnedWord(self.textModel().getAllocator(), match);
             }
@@ -286,7 +291,7 @@ pub const TokenizationTextModelPart = struct {
         if (tokenIndex > 0 and rightBoundaries[0] == position.column - 1) {
             const leftBoundaries = findLanguageBoundaries(&lineTokens, tokenIndex - 1);
             const leftWordDefinition = self.getWordDefinition(lineTokens.getLanguageId(tokenIndex - 1));
-            if (wordHelper.getWordAtText(self.textModel().clockIo(), position.column, leftWordDefinition, lineContent.items[leftBoundaries[0]..leftBoundaries[1]], leftBoundaries[0])) |match| {
+            if (wordHelper.getWordAtText(self.textModel().clockIo(), position.column, leftWordDefinition, lineContent[leftBoundaries[0]..leftBoundaries[1]], leftBoundaries[0])) |match| {
                 if (match.startColumn <= _position.column and _position.column <= match.endColumn) {
                     return makeOwnedWord(self.textModel().getAllocator(), match);
                 }
@@ -320,18 +325,19 @@ pub const TokenizationTextModelPart = struct {
     }
 
     fn findLanguageBoundaries(lineTokens: *const LineTokens, tokenIndex: usize) [2]usize {
-        const languageId = lineTokens.getLanguageId(tokenIndex);
+        const languageId = lineTokens.getMetadata(tokenIndex).languageId;
         var startOffset: usize = 0;
         var i = tokenIndex + 1;
         while (i > 0) {
             i -= 1;
-            if (!std.mem.eql(u8, lineTokens.getLanguageId(i), languageId)) break;
+            if (lineTokens.getMetadata(i).languageId != languageId) break;
             startOffset = lineTokens.getStartOffset(i);
         }
 
         var endOffset = lineTokens.getLineContent().len;
         i = tokenIndex;
-        while (i < lineTokens.getCount() and std.mem.eql(u8, lineTokens.getLanguageId(i), languageId)) : (i += 1) {
+        const count = lineTokens.getCount();
+        while (i < count and lineTokens.getMetadata(i).languageId == languageId) : (i += 1) {
             endOffset = lineTokens.getEndOffset(i);
         }
         return .{ startOffset, endOffset };
@@ -361,9 +367,7 @@ pub const TokenizationTextModelPart = struct {
 
     pub fn getLanguageIdAtPosition(self: *TokenizationTextModelPart, lineNumber: usize, column: usize) []const u8 {
         const position = self.textModel().validatePosition(Position.init(lineNumber, column));
-        var lineTokens = self.getLineTokens(position.lineNumber) catch return self._languageId;
-        defer lineTokens.deinit();
-        const language_id = lineTokens.getLanguageId(lineTokens.findTokenIndexAtOffset(position.column - 1));
+        const language_id = self.tokens.getLanguageIdAtOffset(position.lineNumber, position.column - 1);
         // Tokenizers may leave the base language unset on plain tokens. Fall
         // back to the model language so callers such as comment commands still
         // resolve the right configuration.

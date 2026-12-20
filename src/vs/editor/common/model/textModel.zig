@@ -755,21 +755,11 @@ pub const TextModel = struct {
             ._onDidChangeInjectedText = Emitter(ModelInjectedTextChangedEvent).init(allocator),
             ._onDidChangeLineHeight = Emitter(ModelLineHeightChangedEvent).init(allocator),
             ._eventEmitter = DidChangeContentEmitter.init(allocator),
-            ._tokenizationTextModelPart = TokenizationTextModelPart.init(model, languageId, languageService, null),
+            ._tokenizationTextModelPart = TokenizationTextModelPart.init(model, languageId, languageService, languageConfigurationService.interface()),
             ._attachedViews = attachedViews,
             ._languageService = languageService,
         };
         model._tokenizationTextModelPart.registerCallbacks(&model._attachedViews);
-        model._tokenizationTextModelPart.onDidChangeTokensWithContext(&model._bracketPairs, struct {
-            fn cb(e: ModelTokensChangedEvent, pairs: *BracketPairsTextModelPart) !void {
-                pairs.handleDidChangeTokens(e);
-            }
-        }.cb) catch {};
-        model._tokenizationTextModelPart.onDidChangeBackgroundTokenizationStateWithContext(&model._bracketPairs, struct {
-            fn cb(_: void, pairs: *BracketPairsTextModelPart) !void {
-                pairs.handleDidChangeBackgroundTokenizationState();
-            }
-        }.cb) catch {};
         model._languageService.onDidChangeLanguageConfiguration.event(model, struct {
             fn cb(e: LanguageConfigurationServiceChangeEvent, m: *TextModel) !void {
                 m._bracketPairs.handleLanguageConfigurationServiceChange(e);
@@ -3620,7 +3610,7 @@ const DidChangeDecorationsEmitter = struct {
         self._actual.unlisten(id);
     }
 
-    pub fn hasListeners(self: *DidChangeDecorationsEmitter) bool {
+    pub fn hasListeners(self: *const DidChangeDecorationsEmitter) bool {
         return self._actual.hasListeners();
     }
 
@@ -3748,7 +3738,7 @@ pub const DidChangeContentEmitter = struct {
         self._slowEmitter.unlisten(id);
     }
 
-    pub fn hasListeners(self: *DidChangeContentEmitter) bool {
+    pub fn hasListeners(self: *const DidChangeContentEmitter) bool {
         return self._fastEmitter.hasListeners() or self._slowEmitter.hasListeners();
     }
 

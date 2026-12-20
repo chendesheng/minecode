@@ -542,6 +542,113 @@ test "benchmark: deferred maintenance" {
     );
 }
 
+test "benchmark: tokens model hot paths" {
+    if (!enabled()) return error.SkipZigTest;
+    const allocator = std.heap.page_allocator;
+    const io = std.testing.io;
+
+    const annotations_mod = @import("../vs/editor/common/model/tokens/annotations.zig");
+    const OffsetRange = @import("../vs/editor/common/core/ranges/offsetRange.zig").OffsetRange;
+    const string_edit = @import("../vs/editor/common/core/edits/stringEdit.zig");
+    const ContiguousMultilineTokensBuilder = @import("../vs/editor/common/tokens/contiguousMultilineTokensBuilder.zig").ContiguousMultilineTokensBuilder;
+    const ContiguousTokensStore = @import("../vs/editor/common/tokens/contiguousTokensStore.zig").ContiguousTokensStore;
+    const TokenPacked = @import("../vs/editor/common/tokens/lineTokens.zig").TokenPacked;
+    const TokenMetadata = @import("../vs/editor/common/encodedTokenAttributes.zig").TokenMetadata;
+    const ModelTokensChangedRange = @import("../vs/editor/common/textModelEvents.zig").ModelTokensChangedRange;
+    const TestModel = @import("../vs/editor/test/common/port/testSupport.zig").TestModel;
+
+    // 1. AnnotatedString.applyEdit over 10,000 annotations.
+    var annotated = annotations_mod.AnnotatedString(u32).init(allocator);
+    defer annotated.deinit();
+    const ann_count: usize = 10_000;
+    try annotated.annotations.ensureTotalCapacity(allocator, ann_count);
+    for (0..ann_count) |i| {
+        annotated.annotations.appendAssumeCapacity(.{
+            .range = OffsetRange.init(i * 4, i * 4 + 3),
+            .annotation = @intCast(i),
+        });
+    }
+    var edit = try string_edit.create(allocator, &.{
+        string_edit.StringReplacement.insert(0, "AB"),
+        string_edit.StringReplacement.replace(OffsetRange.init(20000, 20003), ""),
+        string_edit.StringReplacement.replace(OffsetRange.init(36000, 36001), "XYZ"),
+    });
+    defer edit.deinit();
+    const ann_start = nowUs(io);
+    const deleted = try annotated.applyEdit(&edit);
+    const ann_us = nowUs(io) - ann_start;
+    allocator.free(deleted);
+
+    // 2. ContiguousTokensStore.setMultilineTokens + getTokens + getLanguageIdAtPosition over 10,000 lines.
+    const line_count: usize = 10_000;
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(allocator);
+    try text.ensureTotalCapacity(allocator, line_count * 24);
+    for (0..line_count) |i| {
+        if (i > 0) text.appendAssumeCapacity('\n');
+        text.appendSliceAssumeCapacity("const value = 1234567;");
+    }
+    var ctx = try TestModel.init(allocator, text.items, "plaintext");
+    defer ctx.deinit();
+
+    var store = ContiguousTokensStore.init(allocator, ctx.codec);
+    defer store.deinit();
+
+    var md1 = TokenMetadata.default;
+    md1.foreground = 2;
+    var md2 = TokenMetadata.default;
+    md2.foreground = 5;
+    var line_toks = [_]TokenPacked{
+        .{ .endOffset = 5, .metadata = md1 },
+        .{ .endOffset = 14, .metadata = TokenMetadata.default },
+        .{ .endOffset = 22, .metadata = md2 },
+    };
+
+    var builder = ContiguousMultilineTokensBuilder.init(allocator);
+    defer builder.deinit();
+    for (1..line_count + 1) |line| try builder.add(line, &line_toks);
+
+    var serialized = try builder.serialize();
+    defer serialized.deinit(allocator);
+
+    var changes: std.ArrayList(ModelTokensChangedRange) = .empty;
+    defer changes.deinit(allocator);
+    const ingest_start = nowUs(io);
+    try store.setMultilineTokens(allocator, builder.finalize(), ctx.model.interface(), &changes);
+    const ingest_us = nowUs(io) - ingest_start;
+
+    const deser_start = nowUs(io);
+    var reader = std.Io.Reader.fixed(serialized.items);
+    var restored = try ContiguousMultilineTokensBuilder.deserialize(allocator, &reader);
+    const deser_us = nowUs(io) - deser_start;
+    defer {
+        for (restored.items) |*block| block.deinit();
+        restored.deinit(allocator);
+    }
+
+    const read_start = nowUs(io);
+    var fg_sink: usize = 0;
+    for (1..line_count + 1) |line| {
+        const content = try ctx.model.getLineContent(line);
+        var lt = try store.getTokens(ctx.model.getLanguageId(), line - 1, content);
+        fg_sink += lt.getForeground(0);
+        lt.deinit();
+    }
+    const read_us = nowUs(io) - read_start;
+
+    const lang_start = nowUs(io);
+    var lang_sink: usize = 0;
+    for (1..line_count + 1) |line| {
+        lang_sink += ctx.model.getLanguageIdAtPosition(line, 1).len;
+    }
+    const lang_us = nowUs(io) - lang_start;
+
+    std.debug.print(
+        "[bench] tokens model (10k): annotations_edit={d}us ingest={d}us deserialize={d}us getLineTokens={d}us getLanguageIdAtPos={d}us (sinks={d},{d})\n",
+        .{ ann_us, ingest_us, deser_us, read_us, lang_us, fg_sink, lang_sink },
+    );
+}
+
 test "benchmark: workbench scroll frame" {
     if (!enabled()) return error.SkipZigTest;
     const allocator = std.heap.page_allocator;

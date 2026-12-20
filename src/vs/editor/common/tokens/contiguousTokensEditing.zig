@@ -113,13 +113,12 @@ pub const ContiguousTokensEditing = struct {
         }
 
         const delta = lineTokens.items[lineTokens.items.len - 1].endOffset;
-        // Copy first because appending may reallocate `lineTokens`.
-        const copied = try allocator.dupe(TokenPacked, other.items);
-        defer allocator.free(copied);
-        for (copied) |*token| {
+        const old_len = lineTokens.items.len;
+        try lineTokens.ensureUnusedCapacity(allocator, other.items.len);
+        lineTokens.appendSliceAssumeCapacity(other.items);
+        for (lineTokens.items[old_len..]) |*token| {
             token.endOffset += delta;
         }
-        try lineTokens.appendSlice(allocator, copied);
     }
 
     pub fn insert(_lineTokens: *?std.ArrayList(TokenPacked), chIndex: usize, textLength: usize) void {

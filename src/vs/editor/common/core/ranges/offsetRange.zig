@@ -36,7 +36,11 @@ pub const OffsetRange = struct {
         } else {
             const start = @min(range.start, sortedRanges.items[i].start);
             const end = @max(range.endExclusive, sortedRanges.items[j - 1].endExclusive);
-            try sortedRanges.replaceRange(allocator, i, j - i, &[_]OffsetRange{.init(start, end)});
+            if (j - i == 1) {
+                sortedRanges.items[i] = OffsetRange.init(start, end);
+            } else {
+                try sortedRanges.replaceRange(allocator, i, j - i, &[_]OffsetRange{.init(start, end)});
+            }
         }
     }
 

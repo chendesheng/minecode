@@ -183,3 +183,134 @@ test "token primitives: line token accessors" {
     defer styles.deinit(allocator);
     try std.testing.expectEqualStrings("color: #111111;", styles.items);
 }
+
+test "token primitives: zero-alloc borrowed getTokens, zero-alloc getLanguageIdAtPosition, and ownership transfer" {
+    const CountingAllocator = struct {
+        child: std.mem.Allocator,
+        allocs: usize = 0,
+
+        fn allocator(self: *@This()) std.mem.Allocator {
+            return .{
+                .ptr = self,
+                .vtable = &.{
+                    .alloc = allocFn,
+                    .resize = resizeFn,
+                    .remap = remapFn,
+                    .free = freeFn,
+                },
+            };
+        }
+
+        fn allocFn(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret_addr: usize) ?[*]u8 {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.allocs += 1;
+            return self.child.rawAlloc(len, alignment, ret_addr);
+        }
+
+        fn resizeFn(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) bool {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            return self.child.rawResize(memory, alignment, new_len, ret_addr);
+        }
+
+        fn remapFn(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) ?[*]u8 {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            return self.child.rawRemap(memory, alignment, new_len, ret_addr);
+        }
+
+        fn freeFn(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret_addr: usize) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.child.rawFree(memory, alignment, ret_addr);
+        }
+    };
+
+    var counter = CountingAllocator{ .child = std.testing.allocator };
+    const alloc = counter.allocator();
+
+    var ctx = try TestModel.init(alloc, "const a = 1;\nconst b = 2;\n", "plaintext");
+    defer ctx.deinit();
+
+    var store = ContiguousTokensStore.init(alloc, ctx.codec);
+    defer store.deinit();
+
+    // Default (untokenized) line read does 0 heap allocations.
+    const raw_line = try ctx.model.getLineContent(1);
+    const allocs_before_default = counter.allocs;
+    var default_lt = try store.getTokens(ctx.model.getLanguageId(), 0, raw_line);
+    defer default_lt.deinit();
+    try std.testing.expectEqual(allocs_before_default, counter.allocs);
+    try std.testing.expectEqual(@as(usize, 1), default_lt.getCount());
+
+    // Populate store via setMultilineTokens using same allocator: ownership moves
+    // with 0 extra per-line allocations.
+    var builder = ContiguousMultilineTokensBuilder.init(alloc);
+    defer builder.deinit();
+    var l1 = [_]TokenPacked{
+        .{ .endOffset = 5, .metadata = metadata(2) },
+        .{ .endOffset = 12, .metadata = metadata(4) },
+    };
+    var l2 = [_]TokenPacked{
+        .{ .endOffset = 12, .metadata = metadata(3) },
+    };
+    try builder.add(1, &l1);
+    try builder.add(2, &l2);
+
+    var changes: ArrayList(ModelTokensChangedRange) = .empty;
+    defer changes.deinit(alloc);
+    try changes.ensureTotalCapacity(alloc, 4);
+    try store.setMultilineTokens(alloc, builder.finalize(), ctx.model.interface(), &changes);
+    try std.testing.expectEqual(@as(usize, 1), changes.items.len);
+
+    // Cached line read does 0 heap allocations.
+    const cached_line = try ctx.model.getLineContent(1);
+    const allocs_before_cached = counter.allocs;
+    var cached_lt = try store.getTokens(ctx.model.getLanguageId(), 0, cached_line);
+    defer cached_lt.deinit();
+    try std.testing.expectEqual(allocs_before_cached, counter.allocs);
+    try std.testing.expectEqual(@as(usize, 2), cached_lt.getCount());
+    try std.testing.expectEqual(@as(u9, 2), cached_lt.getForeground(0));
+    try std.testing.expectEqual(@as(u9, 4), cached_lt.getForeground(1));
+
+    // Unchanged slice overwrite via setTokens does 0 allocations.
+    const allocs_before_noop = counter.allocs;
+    const changed = try store.setTokens(ctx.model.getLanguageId(), 0, 12, &l1, true);
+    try std.testing.expect(!changed);
+    try std.testing.expectEqual(allocs_before_noop, counter.allocs);
+
+    // getLanguageIdAtPosition does 0 heap allocations.
+    const allocs_before_lang = counter.allocs;
+    const lang_id = ctx.model.getLanguageIdAtPosition(1, 1);
+    try std.testing.expectEqualStrings("plaintext", lang_id);
+    try std.testing.expectEqual(allocs_before_lang, counter.allocs);
+}
+
+test "token primitives: multiline serialize and deserialize round-trip" {
+    const allocator = std.testing.allocator;
+    var builder = ContiguousMultilineTokensBuilder.init(allocator);
+    defer builder.deinit();
+
+    var line1 = [_]TokenPacked{
+        .{ .endOffset = 3, .metadata = metadata(1) },
+        .{ .endOffset = 8, .metadata = metadata(5) },
+    };
+    var line2 = [_]TokenPacked{
+        .{ .endOffset = 10, .metadata = metadata(7) },
+    };
+    try builder.add(4, &line1);
+    try builder.add(5, &line2);
+
+    var serialized = try builder.serialize();
+    defer serialized.deinit(allocator);
+
+    var reader = std.Io.Reader.fixed(serialized.items);
+    var restored = try ContiguousMultilineTokensBuilder.deserialize(allocator, &reader);
+    defer {
+        for (restored.items) |*block| block.deinit();
+        restored.deinit(allocator);
+    }
+
+    try std.testing.expectEqual(@as(usize, 1), restored.items.len);
+    try std.testing.expectEqual(@as(usize, 4), restored.items[0].getStartLineNumber());
+    try std.testing.expectEqual(@as(usize, 5), restored.items[0].getEndLineNumber());
+    try std.testing.expectEqualSlices(TokenPacked, &line1, restored.items[0].getLineTokens(4).?);
+    try std.testing.expectEqualSlices(TokenPacked, &line2, restored.items[0].getLineTokens(5).?);
+}

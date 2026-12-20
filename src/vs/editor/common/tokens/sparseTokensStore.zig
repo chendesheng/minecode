@@ -156,10 +156,20 @@ pub const SparseTokensStore = struct {
 
         const pieceIndex = SparseTokensStore._findFirstPieceWithLine(self._pieces.items, lineNumber);
 
+        var total_b_len: usize = 0;
+        for (self._pieces.items[pieceIndex..]) |*piece| {
+            if (piece.getStartLineNumber() > lineNumber) break;
+            if (piece.getLineTokens(lineNumber)) |bTokens| {
+                total_b_len += bTokens.getCount();
+            }
+        }
+        if (total_b_len == 0) return aTokens;
+
         const aLen = aTokens.getCount();
         var aIndex: usize = 0;
         var result: std.ArrayList(TokenPacked) = .empty;
         errdefer result.deinit(self.allocator);
+        try result.ensureTotalCapacity(self.allocator, aLen + total_b_len * 2);
         var lastEndOffset: usize = 0;
 
         const emitToken = struct {
@@ -225,8 +235,7 @@ pub const SparseTokensStore = struct {
         }
 
         var input = aTokens;
-        input._tokens.deinit(input.allocator);
-        input._tokens = result;
+        input.replaceTokensOwned(result);
         return input;
     }
 

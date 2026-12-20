@@ -135,49 +135,72 @@ pub const TokenizerWithStateStoreAndTextModel = struct {
         return @ptrCast(@alignCast(self._textModel));
     }
 
-    pub fn forceTokenizeRange(self: *Self, builder: *ContiguousMultilineTokensBuilder, startLineNumber: usize, endLineNumber: usize) !void {
+    pub fn forceTokenizeRange(self: *Self, builder: *ContiguousMultilineTokensBuilder, startLineNumber: usize, endLineNumber: usize) !struct { heuristicTokens: bool } {
         const line_count = self.textModel().getLineCount();
         const start = @max(@as(usize, 1), @min(startLineNumber, line_count));
-        const end = @max(@as(usize, 1), @min(endLineNumber, line_count));
+        const end = @min(endLineNumber, line_count);
+        if (start > end) return .{ .heuristicTokens = false };
         // A start state is only trustworthy when no earlier end state is
         // invalid. Otherwise the heuristic guessed it, and recording the
         // downstream states would mark guessed tokens as accurate.
         const first_invalid = self.getStore().getFirstInvalidEndStateLineNumberOrMax();
         const can_record_states = start <= first_invalid and self.getStartState(start) != null;
-        var state = self.getStartState(start) orelse try self.guessStartState(start);
         const languageId = self.textModel().getLanguageId();
-        const allocator = self.super.stateAllocator();
+
+        if (can_record_states) {
+            var state = self.getStartState(start).?;
+            const allocator = self.super.stateAllocator();
+            var lineNumber = start;
+            while (lineNumber <= end) : (lineNumber += 1) {
+                const text = try self.textModel().getLineContent(lineNumber);
+                defer text.deinit();
+                self.super.resetScratch();
+                const prev_end_state = self.getStore()._tokenizationStateStore.getEndState(lineNumber);
+                const r = try safeTokenizeIncremental(self.textModel().clockIo(), self.super.scratchAllocator(), allocator, self._languageIdCodec, languageId, self.tokenizationSupport, text.items, true, state, prev_end_state);
+                try builder.add(lineNumber, r.tokens);
+                _ = try self.getStore().setEndState(lineNumber, r.endState);
+                state = r.endState;
+            }
+            return .{ .heuristicTokens = false };
+        }
+
+        // Guessed states are discarded at the end of the range; keep them in a
+        // local arena so viewport jumps never grow the document state arena.
+        var temp_state_arena = std.heap.ArenaAllocator.init(self.super.allocator);
+        defer temp_state_arena.deinit();
+        const temp_allocator = temp_state_arena.allocator();
+        var state = self.getStartState(start) orelse try self.guessStartStateWithAllocator(start, temp_allocator);
 
         var lineNumber = start;
         while (lineNumber <= end) : (lineNumber += 1) {
             const text = try self.textModel().getLineContent(lineNumber);
             defer text.deinit();
             self.super.resetScratch();
-            const r = try safeTokenize(self.textModel().clockIo(), self.super.scratchAllocator(), allocator, self._languageIdCodec, languageId, self.tokenizationSupport, text.items, true, state);
+            const r = try safeTokenize(self.textModel().clockIo(), self.super.scratchAllocator(), temp_allocator, self._languageIdCodec, languageId, self.tokenizationSupport, text.items, true, state);
             try builder.add(lineNumber, r.tokens);
-            if (can_record_states) {
-                _ = try self.getStore().setEndState(lineNumber, r.endState);
-            }
             state = r.endState;
         }
+        return .{ .heuristicTokens = true };
+    }
+
+    fn tokenizeLine(self: *Self, builder: *ContiguousMultilineTokensBuilder, lineNumber: usize, startState: IState) !void {
+        const languageId = self.textModel().getLanguageId();
+        const allocator = self.super.stateAllocator();
+        const text = try self.textModel().getLineContent(lineNumber);
+        defer text.deinit();
+
+        self.super.resetScratch();
+        const prev_end_state = self.getStore()._tokenizationStateStore.getEndState(lineNumber);
+        const r = try safeTokenizeIncremental(self.textModel().clockIo(), self.super.scratchAllocator(), allocator, self._languageIdCodec, languageId, self.tokenizationSupport, text.items, true, startState, prev_end_state);
+        try builder.add(lineNumber, r.tokens);
+        _ = try self.getStore().setEndState(lineNumber, r.endState);
     }
 
     pub fn updateTokensUntilLine(self: *Self, builder: *ContiguousMultilineTokensBuilder, lineNumber: usize) !void {
-        const languageId = self.textModel().getLanguageId();
-        const allocator = self.super.stateAllocator();
-
         while (true) {
             const lineToTokenize = try self.getFirstInvalidLine() orelse break;
             if (lineToTokenize.first > lineNumber) break;
-
-            const text = try self.textModel().getLineContent(lineToTokenize.first);
-            defer text.deinit();
-
-            self.super.resetScratch();
-            const prev_end_state = self.getStore()._tokenizationStateStore.getEndState(lineToTokenize.first);
-            const r = try safeTokenizeIncremental(self.textModel().clockIo(), self.super.scratchAllocator(), allocator, self._languageIdCodec, languageId, self.tokenizationSupport, text.items, true, lineToTokenize.second, prev_end_state);
-            try builder.add(lineToTokenize.first, r.tokens);
-            _ = try self.getStore().setEndState(lineToTokenize.first, r.endState);
+            try self.tokenizeLine(builder, lineToTokenize.first, lineToTokenize.second);
         }
     }
 
@@ -189,28 +212,20 @@ pub const TokenizerWithStateStoreAndTextModel = struct {
         const lineContent = try self.textModel().getLineContent(position.lineNumber);
         defer lineContent.deinit();
 
-        var text: std.ArrayList(u8) = .empty;
-        errdefer text.deinit(self.textModel().getAllocator());
-        try text.appendSlice(self.textModel().getAllocator(), lineContent.items[0 .. position.column - 1]);
-        try text.appendSlice(self.textModel().getAllocator(), character);
-        try text.appendSlice(self.textModel().getAllocator(), lineContent.items[position.column - 1 ..]);
-
         self.super.resetScratch();
         const scratch = self.super.scratchAllocator();
-        // The speculative end state is discarded immediately; keep it in the
-        // scratch arena so auto-closing queries never grow the document arena.
+        var text = try std.ArrayList(u8).initCapacity(scratch, lineContent.items.len + character.len);
+        text.appendSliceAssumeCapacity(lineContent.items[0 .. position.column - 1]);
+        text.appendSliceAssumeCapacity(character);
+        text.appendSliceAssumeCapacity(lineContent.items[position.column - 1 ..]);
+
+        // The speculative end state and tokens are discarded immediately; keep
+        // them in the scratch arena so auto-closing queries never hit the main
+        // heap or grow the document state arena.
         const r = try safeTokenize(self.textModel().clockIo(), scratch, scratch, self._languageIdCodec, languageId, self.tokenizationSupport, text.items, true, lineStartState);
-
-        const token_allocator = self.textModel().getAllocator();
-        var tokens: std.ArrayList(TokenPacked) = .empty;
-        errdefer tokens.deinit(token_allocator);
-        try tokens.appendSlice(token_allocator, r.tokens);
-        var lineTokens = LineTokens.init(token_allocator, tokens, text, self._languageIdCodec);
-        defer lineTokens.deinit();
-
-        if (lineTokens.getCount() == 0) return StandardTokenType.Other;
-        const tokenIndex = lineTokens.findTokenIndexAtOffset(position.column - 1);
-        return lineTokens.getStandardTokenType(tokenIndex);
+        if (r.tokens.len == 0) return StandardTokenType.Other;
+        const tokenIndex = LineTokens.findIndexInTokensArray(r.tokens, position.column - 1);
+        return r.tokens[tokenIndex].metadata.tokenType;
     }
 
     /// Assumes the tokenization state is up to date.
@@ -225,16 +240,21 @@ pub const TokenizerWithStateStoreAndTextModel = struct {
             result.deinit(allocator);
         }
 
+        // Transient states carried across `lines` are discarded on return.
+        var temp_state_arena = std.heap.ArenaAllocator.init(self.super.allocator);
+        defer temp_state_arena.deinit();
+        const temp_allocator = temp_state_arena.allocator();
+
         var state = lineStartState;
         for (lines) |line| {
             self.super.resetScratch();
-            const r = try safeTokenize(self.textModel().clockIo(), self.super.scratchAllocator(), self.super.stateAllocator(), self._languageIdCodec, languageId, self.tokenizationSupport, line, true, state);
-            var tokens: std.ArrayList(TokenPacked) = .empty;
+            const r = try safeTokenize(self.textModel().clockIo(), self.super.scratchAllocator(), temp_allocator, self._languageIdCodec, languageId, self.tokenizationSupport, line, true, state);
+            var tokens = try std.ArrayList(TokenPacked).initCapacity(allocator, r.tokens.len);
             errdefer tokens.deinit(allocator);
-            try tokens.appendSlice(allocator, r.tokens);
-            var text: std.ArrayList(u8) = .empty;
+            tokens.appendSliceAssumeCapacity(r.tokens);
+            var text = try std.ArrayList(u8).initCapacity(allocator, line.len);
             errdefer text.deinit(allocator);
-            try text.appendSlice(allocator, line);
+            text.appendSliceAssumeCapacity(line);
             try result.append(allocator, LineTokens.init(allocator, tokens, text, self._languageIdCodec));
             state = r.endState;
         }
@@ -263,7 +283,13 @@ pub const TokenizerWithStateStoreAndTextModel = struct {
             return .{ .heuristicTokens = false };
         }
 
-        var state = try self.guessStartState(startLineNumber);
+        // Heuristic states are never stored in `self.super.store`; keep them
+        // in a local arena so scrolling never grows the document state arena.
+        var temp_state_arena = std.heap.ArenaAllocator.init(self.super.allocator);
+        defer temp_state_arena.deinit();
+        const temp_allocator = temp_state_arena.allocator();
+
+        var state = try self.guessStartStateWithAllocator(startLineNumber, temp_allocator);
         const languageId = self.textModel().getLanguageId();
 
         var lineNumber = startLineNumber;
@@ -271,7 +297,7 @@ pub const TokenizerWithStateStoreAndTextModel = struct {
             const text = try self.textModel().getLineContent(lineNumber);
             defer text.deinit();
             self.super.resetScratch();
-            const r = try safeTokenize(self.textModel().clockIo(), self.super.scratchAllocator(), self.super.stateAllocator(), self._languageIdCodec, languageId, self.tokenizationSupport, text.items, true, state);
+            const r = try safeTokenize(self.textModel().clockIo(), self.super.scratchAllocator(), temp_allocator, self._languageIdCodec, languageId, self.tokenizationSupport, text.items, true, state);
             try builder.add(lineNumber, r.tokens);
             state = r.endState;
         }
@@ -279,7 +305,7 @@ pub const TokenizerWithStateStoreAndTextModel = struct {
         return .{ .heuristicTokens = true };
     }
 
-    fn guessStartState(self: *Self, lineNumber: usize) !IState {
+    fn guessStartStateWithAllocator(self: *Self, lineNumber: usize, state_allocator: Allocator) !IState {
         const res = try findLikelyRelevantLines(self.textModel(), lineNumber, &self.super);
         var likelyRelevantLines = res.likelyRelevantLines;
         defer {
@@ -289,10 +315,10 @@ pub const TokenizerWithStateStoreAndTextModel = struct {
         const initialState = res.initialState;
 
         const languageId = self.textModel().getLanguageId();
-        var state = initialState orelse (self.tokenizationSupport.getInitialState(self.super.stateAllocator()) catch return error.StartStateMustBeDefined);
+        var state = initialState orelse (self.tokenizationSupport.getInitialState(state_allocator) catch return error.StartStateMustBeDefined);
         for (likelyRelevantLines.items) |line| {
             self.super.resetScratch();
-            const r = try safeTokenize(self.textModel().clockIo(), self.super.scratchAllocator(), self.super.stateAllocator(), self._languageIdCodec, languageId, self.tokenizationSupport, line.items, false, state);
+            const r = try safeTokenize(self.textModel().clockIo(), self.super.scratchAllocator(), state_allocator, self._languageIdCodec, languageId, self.tokenizationSupport, line.items, false, state);
             state = r.endState;
         }
         return state;
@@ -564,7 +590,7 @@ pub const DefaultBackgroundTokenizer = struct {
         if (firstInvalidLine == null) {
             return self.tokenizerWithStateStore.textModel().getLineCount() + 1;
         }
-        try self.tokenizerWithStateStore.updateTokensUntilLine(builder, firstInvalidLine.?.first);
+        try self.tokenizerWithStateStore.tokenizeLine(builder, firstInvalidLine.?.first, firstInvalidLine.?.second);
         return firstInvalidLine.?.first;
     }
 
@@ -694,4 +720,51 @@ test "forceTokenizeRange does not record guessed end states as accurate" {
     test_model.model.tokenization().forceTokenizeRange(1, 10);
     try std.testing.expect(test_model.model.hasAccurateTokensForLine(10));
     try std.testing.expect(!test_model.model.hasAccurateTokensForLine(11));
+}
+
+test "transient heuristic and tokenizeLinesAt states do not grow the document state arena" {
+    const allocator = std.testing.allocator;
+    const TestModel = @import("../../test/common/port/testSupport.zig").TestModel;
+    const TokenizationRegistry = @import("../tokenizationRegistry.zig").TokenizationRegistry;
+
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(allocator);
+    for (0..60) |i| {
+        if (i > 0) try text.append(allocator, '\n');
+        try text.appendSlice(allocator, "    x = 1;");
+    }
+
+    const support = ITokenizationSupport{ .context = undefined, .vtable = &test_support_vtable };
+    try TokenizationRegistry.instance.register("auditTransientArena", support);
+    defer TokenizationRegistry.instance.unregister("auditTransientArena");
+
+    var test_model = try TestModel.init(allocator, text.items, "auditTransientArena");
+    defer test_model.deinit();
+
+    const tokenizer = test_model.model.tokenization().tokens._tokenizer.?;
+    const capacity_before = tokenizer.super.arena.queryCapacity();
+
+    // Repeated heuristic jumps must keep transient states out of the long-lived arena.
+    for (0..50) |_| {
+        var builder = ContiguousMultilineTokensBuilder.init(allocator);
+        defer builder.deinit();
+        const res = try tokenizer.tokenizeHeuristically(&builder, 40, 55);
+        try std.testing.expect(res.heuristicTokens);
+    }
+    try std.testing.expectEqual(capacity_before, tokenizer.super.arena.queryCapacity());
+
+    // Repeated tokenizeLinesAt calls must also keep transient states out of the document arena.
+    const lines = [_][]const u8{ "a", "b", "c", "d" };
+    for (0..50) |_| {
+        var result = (try tokenizer.tokenizeLinesAt(1, &lines)).?;
+        for (result.items) |*lt| lt.deinit();
+        result.deinit(allocator);
+    }
+    try std.testing.expectEqual(capacity_before, tokenizer.super.arena.queryCapacity());
+
+    // Speculative getTokenTypeIfInsertingCharacter must not grow the state arena either.
+    for (0..50) |_| {
+        _ = try tokenizer.getTokenTypeIfInsertingCharacter(Position.init(1, 2), "(");
+    }
+    try std.testing.expectEqual(capacity_before, tokenizer.super.arena.queryCapacity());
 }

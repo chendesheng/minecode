@@ -33,6 +33,7 @@ const ModelContentChangedEvent = @import("../../textModelEvents.zig").ModelConte
 const TokenizationSupportChangedEvent = @import("../../languages.zig").TokenizationSupportChangedEvent;
 const clamp = @import("../../../../base/common/utils.zig").clamp;
 const LineRangeSet = @import("../../core/ranges/lineRange.zig").LineRangeSet;
+const String = @import("../../../../base/common/strings.zig").String;
 
 pub const TokenizerSyntaxTokenBackend = struct {
     super: AbstractSyntaxTokenBackend,
@@ -110,7 +111,7 @@ pub const TokenizerSyntaxTokenBackend = struct {
                         entry.value_ptr.* = AttachedViewHandler.init(this._allocator, this, struct {
                             fn f(ctx: *anyopaque, handler: *AttachedViewHandler) void {
                                 const backend: *TokenizerSyntaxTokenBackend = @ptrCast(@alignCast(ctx));
-                                backend.refreshRanges(handler._lineRanges);
+                                backend.refreshRanges(handler.lineRanges());
                             }
                         }.f);
                     }
@@ -161,11 +162,12 @@ pub const TokenizerSyntaxTokenBackend = struct {
         if (tokenizationSupport) |support| {
             const tokenizer = self._allocator.create(TokenizerWithStateStoreAndTextModel) catch null;
             if (tokenizer) |t| {
-                t.* = TokenizerWithStateStoreAndTextModel.init(self.textModel().getLineCount(), support, self.textModel(), self.super._languageIdCodec) catch {
+                if (TokenizerWithStateStoreAndTextModel.init(self.textModel().getLineCount(), support, self.textModel(), self.super._languageIdCodec)) |initialized| {
+                    t.* = initialized;
+                    self._tokenizer = t;
+                } else |_| {
                     self._allocator.destroy(t);
-                    return;
-                };
-                self._tokenizer = t;
+                }
             }
         }
 
@@ -327,12 +329,26 @@ pub const TokenizerSyntaxTokenBackend = struct {
         if (self._backgroundTokenizer) |tokenizer| tokenizer.onDidChangeContent(&e);
     }
 
+    fn setTokensReturningChanges(self: *TokenizerSyntaxTokenBackend, tokens: []ContiguousMultilineTokens, changes: *ArrayList(ModelTokensChangedRange)) void {
+        self._tokens.setMultilineTokens(self._allocator, tokens, self.textModel().interface(), changes) catch return;
+        if (changes.items.len > 0) {
+            self.super._onDidChangeTokens.fire(.{ .semanticTokensApplied = false, .ranges = changes.items }) catch {};
+        }
+    }
+
     fn setTokensAndFire(self: *TokenizerSyntaxTokenBackend, tokens: []ContiguousMultilineTokens) void {
         var changes: ArrayList(ModelTokensChangedRange) = .empty;
         defer changes.deinit(self._allocator);
-        self._tokens.setMultilineTokens(self._allocator, tokens, self.textModel().interface(), &changes) catch return;
-        if (changes.items.len > 0) {
-            self.super._onDidChangeTokens.fire(.{ .semanticTokensApplied = false, .ranges = changes.items }) catch {};
+        self.setTokensReturningChanges(tokens, &changes);
+    }
+
+    fn requestHeuristicTokens(self: *TokenizerSyntaxTokenBackend, changes: []const ModelTokensChangedRange) void {
+        for (changes) |c| {
+            if (self._backgroundTokenizer) |backgroundTokenizer| {
+                backgroundTokenizer.requestTokens(c.fromLineNumber, c.toLineNumber + 1);
+            } else if (self._defaultBackgroundTokenizer) |*backgroundTokenizer| {
+                backgroundTokenizer.requestTokens(c.fromLineNumber, c.toLineNumber + 1);
+            }
         }
     }
 
@@ -341,28 +357,42 @@ pub const TokenizerSyntaxTokenBackend = struct {
         defer set.deinit();
         var iter = self._attachedViewStates.valueIterator();
         while (iter.next()) |handler| {
-            for (handler._lineRanges) |range| try set.addRange(range);
+            for (handler.lineRanges()) |range| try set.addRange(range);
         }
         self.refreshRanges(set.ranges());
     }
 
     pub fn refreshRanges(self: *TokenizerSyntaxTokenBackend, ranges: []const LineRange) void {
-        for (ranges) |range| self.refreshRange(range.startLineNumber, range.endLineNumberExclusive - 1);
+        for (ranges) |range| {
+            if (range.isEmpty()) continue;
+            self.refreshRange(range.startLineNumber, range.endLineNumberExclusive - 1);
+        }
     }
 
     pub fn forceRefreshRange(self: *TokenizerSyntaxTokenBackend, startLineNumber: usize, endLineNumber: usize) void {
         const tokenizer = self._tokenizer orelse return;
+        const line_count = self.textModel().getLineCount();
+        const start = clamp(startLineNumber, 1, line_count);
+        const end = @min(endLineNumber, line_count);
+        if (start > end) return;
+
         var builder = ContiguousMultilineTokensBuilder.init(self._allocator);
         defer builder.deinit();
-        tokenizer.forceTokenizeRange(&builder, startLineNumber, endLineNumber) catch return;
-        self.setTokensAndFire(builder.finalize());
+        const res = tokenizer.forceTokenizeRange(&builder, start, end) catch return;
+
+        var changes: ArrayList(ModelTokensChangedRange) = .empty;
+        defer changes.deinit(self._allocator);
+        self.setTokensReturningChanges(builder.finalize(), &changes);
+        if (res.heuristicTokens) self.requestHeuristicTokens(changes.items);
     }
 
     pub fn refreshRange(self: *TokenizerSyntaxTokenBackend, startLineNumber: usize, endLineNumber: usize) void {
         const tokenizer = self._tokenizer orelse return;
 
-        const start = clamp(startLineNumber, 1, self.textModel().getLineCount());
-        const end = clamp(endLineNumber, 1, self.textModel().getLineCount());
+        const line_count = self.textModel().getLineCount();
+        const start = clamp(startLineNumber, 1, line_count);
+        const end = @min(endLineNumber, line_count);
+        if (start > end) return;
 
         var builder = ContiguousMultilineTokensBuilder.init(self._allocator);
         defer builder.deinit();
@@ -370,28 +400,18 @@ pub const TokenizerSyntaxTokenBackend = struct {
 
         var changes: ArrayList(ModelTokensChangedRange) = .empty;
         defer changes.deinit(self._allocator);
-        self._tokens.setMultilineTokens(self._allocator, builder.finalize(), self.textModel().interface(), &changes) catch return;
-        if (changes.items.len > 0) {
-            self.super._onDidChangeTokens.fire(.{ .semanticTokensApplied = false, .ranges = changes.items }) catch {};
-        }
+        self.setTokensReturningChanges(builder.finalize(), &changes);
 
-        if (res.heuristicTokens) {
-            for (changes.items) |c| {
-                if (self._backgroundTokenizer) |backgroundTokenizer| {
-                    backgroundTokenizer.requestTokens(c.fromLineNumber, c.toLineNumber + 1);
-                } else if (self._defaultBackgroundTokenizer) |*backgroundTokenizer| {
-                    backgroundTokenizer.requestTokens(c.fromLineNumber, c.toLineNumber + 1);
-                }
-            }
-        }
+        if (res.heuristicTokens) self.requestHeuristicTokens(changes.items);
 
         if (self._defaultBackgroundTokenizer) |*backgroundTokenizer| backgroundTokenizer.checkFinished();
     }
 
     pub fn forceTokenization(self: *TokenizerSyntaxTokenBackend, lineNumber: usize) void {
+        const tokenizer = self._tokenizer orelse return;
         var builder = ContiguousMultilineTokensBuilder.init(self._allocator);
         defer builder.deinit();
-        if (self._tokenizer) |tokenizer| tokenizer.updateTokensUntilLine(&builder, lineNumber) catch {};
+        tokenizer.updateTokensUntilLine(&builder, lineNumber) catch {};
         self.setTokensAndFire(builder.finalize());
         if (self._defaultBackgroundTokenizer) |*backgroundTokenizer| backgroundTokenizer.checkFinished();
     }
@@ -415,15 +435,21 @@ pub const TokenizerSyntaxTokenBackend = struct {
         startLineNumber: usize,
         endLineNumber: usize,
     ) void {
+        const tokenizer = self._tokenizer orelse return;
+        const line_count = self.textModel().getLineCount();
+        const start = clamp(startLineNumber, 1, line_count);
+        const end = @min(endLineNumber, line_count);
+        if (start > end) return;
+
         var builder = ContiguousMultilineTokensBuilder.init(self._allocator);
         defer builder.deinit();
-        if (self._tokenizer) |tokenizer| {
-            const line_count = self.textModel().getLineCount();
-            const start = clamp(startLineNumber, 1, line_count);
-            const end = clamp(endLineNumber, start, line_count);
-            tokenizer.forceTokenizeRange(&builder, start, end) catch {};
-        }
-        self.setTokensAndFire(builder.finalize());
+        const res = tokenizer.forceTokenizeRange(&builder, start, end) catch return;
+
+        var changes: ArrayList(ModelTokensChangedRange) = .empty;
+        defer changes.deinit(self._allocator);
+        self.setTokensReturningChanges(builder.finalize(), &changes);
+
+        if (res.heuristicTokens) self.requestHeuristicTokens(changes.items);
         if (self._defaultBackgroundTokenizer) |*backgroundTokenizer| backgroundTokenizer.checkFinished();
     }
 
@@ -449,8 +475,7 @@ pub const TokenizerSyntaxTokenBackend = struct {
             const debugStates = &self._debugBackgroundStates.?;
             const tokenizer = self._tokenizer.?;
             if (debugStates.getFirstInvalidEndStateLineNumberOrMax() > lineNumber and tokenizer.getStore().getFirstInvalidEndStateLineNumberOrMax() > lineNumber) {
-                const debugText = try self.textModel().getLineContent(lineNumber);
-                var backgroundResult = try self._debugBackgroundTokens.?.getTokens(self.textModel().getLanguageId(), lineNumber - 1, debugText);
+                var backgroundResult = try self._debugBackgroundTokens.?.getTokens(self.textModel().getLanguageId(), lineNumber - 1, String.initBorrowed(result.getLineContent()));
                 defer backgroundResult.deinit();
                 if (!result.equals(&backgroundResult)) {
                     if (self._debugBackgroundTokenizer) |tokenizerDebug| tokenizerDebug.reportMismatchingTokens(lineNumber);
@@ -459,6 +484,15 @@ pub const TokenizerSyntaxTokenBackend = struct {
         }
 
         return result;
+    }
+
+    /// Zero-allocation language lookup at `(lineNumber, offset)`. Semantic
+    /// tokens never override `languageId`, so reading the syntactic token store
+    /// directly gives the exact same result as `getLineTokens`.
+    pub fn getLanguageIdAtOffset(self: *const TokenizerSyntaxTokenBackend, lineNumber: usize, offset: usize) []const u8 {
+        const tokens = self._tokens.getRawLineTokens(lineNumber - 1) orelse return self._languageId;
+        const token_index = LineTokens.findIndexInTokensArray(tokens, offset);
+        return self.super._languageIdCodec.decodeLanguageId(tokens[token_index].metadata.languageId);
     }
 
     pub fn getTokenTypeIfInsertingCharacter(self: *TokenizerSyntaxTokenBackend, lineNumber: usize, column: usize, character: []const u8) !StandardTokenType {
@@ -486,3 +520,132 @@ pub const TokenizerSyntaxTokenBackend = struct {
         return self.super.textModel();
     }
 };
+
+test "TokenizerSyntaxTokenBackend: empty refreshRange does not underflow or tokenize" {
+    const allocator = std.testing.allocator;
+    const TestModel = @import("../../../test/common/port/testSupport.zig").TestModel;
+    const EncodedTokenizationResult = @import("../../languages.zig").EncodedTokenizationResult;
+    const TokenPacked = @import("../../tokens/lineTokens.zig").TokenPacked;
+    const TokenMetadata = @import("../../encodedTokenAttributes.zig").TokenMetadata;
+    const NullState = @import("../../languages/nullTokenize.zig").NullState;
+
+    const Counter = struct {
+        calls: usize = 0,
+        fn getInitialState(_: *anyopaque, _: Allocator) anyerror!IState {
+            return NullState;
+        }
+        fn tokenizeEncoded(ctx: *anyopaque, _: std.Io, alloc: Allocator, line: []const u8, _: bool, state: IState) anyerror!EncodedTokenizationResult {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.calls += 1;
+            const tokens = try alloc.alloc(TokenPacked, 1);
+            tokens[0] = .{ .endOffset = @intCast(line.len), .metadata = TokenMetadata.default };
+            return .{ .tokens = tokens, .endState = state };
+        }
+    };
+    var counter = Counter{};
+    const lang = "emptyRefreshRangeLang";
+    try TokenizationRegistry.instance.register(lang, .{ .context = &counter, .vtable = &.{
+        .getInitialState = Counter.getInitialState,
+        .tokenizeEncoded = Counter.tokenizeEncoded,
+    } });
+    defer TokenizationRegistry.instance.unregister(lang);
+
+    var ctx = try TestModel.init(allocator, "line1\nline2", lang);
+    defer ctx.deinit();
+
+    // Empty ranges must be ignored without underflow or clamping end=0 to 1.
+    ctx.model.tokenization().tokens.refreshRanges(&.{
+        LineRange.init(1, 1),
+        LineRange.init(2, 2),
+    });
+    ctx.model.tokenization().refreshRange(1, 0);
+    ctx.model.tokenization().refreshRange(2, 1);
+    try std.testing.expectEqual(@as(usize, 0), counter.calls);
+    // Fresh model with no external listeners must report `_hasListeners() == false`.
+    try std.testing.expect(!ctx.model._hasListeners());
+}
+
+test "TokenizerSyntaxTokenBackend: heuristic forceTokenizeRange requests background repair" {
+    const allocator = std.testing.allocator;
+    const TestModel = @import("../../../test/common/port/testSupport.zig").TestModel;
+    const EncodedTokenizationResult = @import("../../languages.zig").EncodedTokenizationResult;
+    const TokenPacked = @import("../../tokens/lineTokens.zig").TokenPacked;
+    const TokenMetadata = @import("../../encodedTokenAttributes.zig").TokenMetadata;
+    const NullState = @import("../../languages/nullTokenize.zig").NullState;
+    const ITextModel = @import("../../model.zig").ITextModel;
+
+    const BgSpy = struct {
+        requests: usize = 0,
+        last_start: usize = 0,
+        last_end_exclusive: usize = 0,
+
+        fn requestTokens(ctx: *anyopaque, startLineNumber: usize, endLineNumberExclusive: usize) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.requests += 1;
+            self.last_start = startLineNumber;
+            self.last_end_exclusive = endLineNumberExclusive;
+        }
+        fn dispose(_: *anyopaque) void {}
+        fn poll(_: *anyopaque) bool {
+            return false;
+        }
+        fn isPending(_: *anyopaque) bool {
+            return false;
+        }
+        fn onDidChangeContent(_: *anyopaque, _: *const ModelContentChangedEvent) void {}
+    };
+
+    const Support = struct {
+        spy: *BgSpy,
+        fn getInitialState(_: *anyopaque, _: Allocator) anyerror!IState {
+            return NullState;
+        }
+        fn tokenizeEncoded(_: *anyopaque, _: std.Io, alloc: Allocator, line: []const u8, _: bool, state: IState) anyerror!EncodedTokenizationResult {
+            const tokens = try alloc.alloc(TokenPacked, 1);
+            var md = TokenMetadata.default;
+            md.foreground = 4;
+            tokens[0] = .{ .endOffset = @intCast(line.len), .metadata = md };
+            return .{ .tokens = tokens, .endState = state };
+        }
+        fn createBackgroundTokenizer(ctx: *anyopaque, _: ITextModel, _: IBackgroundTokenizationStore) IBackgroundTokenizer {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            return .{
+                .context = self.spy,
+                .vtable = &.{
+                    .requestTokens = BgSpy.requestTokens,
+                    .dispose = BgSpy.dispose,
+                    .poll = BgSpy.poll,
+                    .isPending = BgSpy.isPending,
+                    .onDidChangeContent = BgSpy.onDidChangeContent,
+                },
+            };
+        }
+    };
+
+    var spy = BgSpy{};
+    var support = Support{ .spy = &spy };
+    const lang = "heuristicRequestLang";
+    try TokenizationRegistry.instance.register(lang, .{ .context = &support, .vtable = &.{
+        .getInitialState = Support.getInitialState,
+        .tokenizeEncoded = Support.tokenizeEncoded,
+        .createBackgroundTokenizer = Support.createBackgroundTokenizer,
+    } });
+    defer TokenizationRegistry.instance.unregister(lang);
+
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(allocator);
+    for (0..30) |i| {
+        if (i > 0) try text.append(allocator, '\n');
+        try text.appendSlice(allocator, "let x = 1;");
+    }
+
+    var ctx = try TestModel.init(allocator, text.items, lang);
+    defer ctx.deinit();
+
+    // Jumping past line 1 forces heuristic tokenization and must request
+    // background repair for the overwritten range.
+    ctx.model.tokenization().forceTokenizeRange(20, 25);
+    try std.testing.expectEqual(@as(usize, 1), spy.requests);
+    try std.testing.expectEqual(@as(usize, 20), spy.last_start);
+    try std.testing.expectEqual(@as(usize, 26), spy.last_end_exclusive);
+}

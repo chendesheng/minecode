@@ -45,21 +45,29 @@ pub const ContiguousMultilineTokens = struct {
             for (multilineTokens.items) |*entry| deinitEntry(allocator, entry);
             multilineTokens.deinit(allocator);
         }
+        try multilineTokens.ensureTotalCapacity(allocator, count);
         var i: usize = 0;
         while (i < count) : (i += 1) {
             const byteCount = try buff.takeInt(u32, .big);
             const tokensCount: usize = byteCount / @sizeOf(TokenPacked);
-            var tokens: std.ArrayList(TokenPacked) = .empty;
+            var tokens = try std.ArrayList(TokenPacked).initCapacity(allocator, tokensCount);
             errdefer tokens.deinit(allocator);
-            var j: usize = 0;
-            while (j < tokensCount) : (j += 1) {
-                // Upstream copies the `Uint32Array` bytes verbatim, so the
-                // token payload uses the host endianness (headers stay BE).
-                const offset = try buff.takeInt(u32, native_endian);
-                const metadata = try buff.takeInt(u32, native_endian);
-                try tokens.append(allocator, LineTokens.initTokenPacked(offset, @bitCast(metadata)));
+            if (tokensCount > 0) {
+                if (comptime native_endian == .little) {
+                    tokens.items.len = tokensCount;
+                    try buff.readSliceAll(std.mem.sliceAsBytes(tokens.items));
+                } else {
+                    var j: usize = 0;
+                    while (j < tokensCount) : (j += 1) {
+                        // Upstream copies the `Uint32Array` bytes verbatim, so the
+                        // token payload uses the host endianness (headers stay BE).
+                        const offset = try buff.takeInt(u32, native_endian);
+                        const metadata = try buff.takeInt(u32, native_endian);
+                        tokens.appendAssumeCapacity(LineTokens.initTokenPacked(offset, @bitCast(metadata)));
+                    }
+                }
             }
-            try multilineTokens.append(allocator, tokens);
+            multilineTokens.appendAssumeCapacity(tokens);
         }
         try result.append(allocator, ContiguousMultilineTokens.init(allocator, startLineNumber, multilineTokens));
     }
@@ -85,6 +93,18 @@ pub const ContiguousMultilineTokens = struct {
         return null;
     }
 
+    /// Moves the owned line-token buffer out of this block, leaving `null` in
+    /// place so `deinit` does not free it. Used by `ContiguousTokensStore` to
+    /// ingest tokens without a second allocation/copy when allocators match.
+    pub fn takeLineTokens(self: *ContiguousMultilineTokens, lineNumber: usize) ?std.ArrayList(TokenPacked) {
+        if (lineNumber < self._startLineNumber) return null;
+        const index = lineNumber - self._startLineNumber;
+        if (index >= self._tokens.items.len) return null;
+        const owned = self._tokens.items[index];
+        self._tokens.items[index] = null;
+        return owned;
+    }
+
     pub fn appendLineTokens(self: *ContiguousMultilineTokens, lineTokens: []const TokenPacked) !void {
         const allocator = self.allocator;
         var owned = std.ArrayList(TokenPacked).fromOwnedSlice(try allocator.dupe(TokenPacked, lineTokens));
@@ -107,11 +127,15 @@ pub const ContiguousMultilineTokens = struct {
         for (self._tokens.items) |entry| {
             const lineTokens = entry orelse return error.NotSupported;
             try destination.writeInt(u32, @intCast(lineTokens.items.len * @sizeOf(TokenPacked)), .big);
-            for (lineTokens.items) |token| {
-                // See `deserialize`: upstream serializes raw `Uint32Array`
-                // bytes, which are host-endian.
-                try destination.writeInt(u32, token.endOffset, native_endian);
-                try destination.writeInt(u32, @bitCast(token.metadata), native_endian);
+            if (comptime native_endian == .little) {
+                try destination.writeAll(std.mem.sliceAsBytes(lineTokens.items));
+            } else {
+                for (lineTokens.items) |token| {
+                    // See `deserialize`: upstream serializes raw `Uint32Array`
+                    // bytes, which are host-endian.
+                    try destination.writeInt(u32, token.endOffset, native_endian);
+                    try destination.writeInt(u32, @bitCast(token.metadata), native_endian);
+                }
             }
         }
     }
@@ -198,9 +222,22 @@ pub const ContiguousMultilineTokens = struct {
         // `arrayInsert` appends when the index is past the end, so clamp to
         // the list length here.
         const insert_index = @min(position.lineNumber, self._tokens.items.len);
-        var i: usize = 0;
-        while (i < eolCount) : (i += 1) {
-            try self._tokens.insert(self.allocator, insert_index + i, @as(?std.ArrayList(TokenPacked), null));
-        }
+        const slots = try self._tokens.addManyAt(self.allocator, insert_index, eolCount);
+        @memset(slots, null);
     }
 };
+
+comptime {
+    // Verify that `TokenPacked` on little-endian hosts matches the wire format
+    // `[endOffset: u32 LE][metadata: u32 LE]` used by bulk serialize/deserialize.
+    if (native_endian == .little) {
+        std.debug.assert(@sizeOf(TokenPacked) == 8);
+        const probe: TokenPacked = .{
+            .endOffset = 0x11223344,
+            .metadata = @bitCast(@as(u32, 0x55667788)),
+        };
+        const bytes = std.mem.asBytes(&probe);
+        std.debug.assert(bytes[0] == 0x44 and bytes[1] == 0x33 and bytes[2] == 0x22 and bytes[3] == 0x11);
+        std.debug.assert(bytes[4] == 0x88 and bytes[5] == 0x77 and bytes[6] == 0x66 and bytes[7] == 0x55);
+    }
+}

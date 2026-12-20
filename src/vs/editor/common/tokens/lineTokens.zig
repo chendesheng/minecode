@@ -1,9 +1,12 @@
 // Port of `src/vs/editor/common/tokens/lineTokens.ts`.
 //
 // Zig adaptations: token pairs are stored as packed `TokenPacked` values
-// rather than a flat `Uint32Array`; `IViewLineTokens` is a tagged union of
-// `LineTokens`/`SliceLineTokens`; and `withInserted` returns a deep copy
-// because Zig values do not have reference identity.
+// rather than a flat `Uint32Array`; `LineTokens` supports owned, borrowed (for
+// zero-copy reads from `ContiguousTokensStore`, matching upstream), and single
+// inline token storage (avoiding heap allocation on default/empty lines);
+// `IViewLineTokens` is a tagged union of `LineTokens`/`SliceLineTokens`; and
+// `withInserted` returns a deep copy because Zig values do not have reference
+// identity.
 const std = @import("std");
 const ArrayList = std.ArrayList;
 const Allocator = std.mem.Allocator;
@@ -32,13 +35,40 @@ pub const TokenPacked = packed struct(u64) {
 };
 
 pub const LineTokens = struct {
+    pub const TokenStorage = union(enum) {
+        owned: std.ArrayList(TokenPacked),
+        borrowed: []const TokenPacked,
+        inline_one: TokenPacked,
+    };
+
     allocator: Allocator,
-    _tokens: std.ArrayList(TokenPacked),
+    _storage: TokenStorage,
     _text: String,
     languageIdCodec: *LanguageIdCodec,
 
     pub fn initTokenPacked(offset: usize, metadata: TokenMetadata) TokenPacked {
         return .{ .endOffset = @intCast(offset), .metadata = metadata };
+    }
+
+    pub fn tokensSlice(self: *const LineTokens) []const TokenPacked {
+        return switch (self._storage) {
+            .owned => |list| list.items,
+            .borrowed => |slice| slice,
+            .inline_one => |*tok| tok[0..1],
+        };
+    }
+
+    fn verifyTokenLength(tokens: []const TokenPacked, text_len: usize) void {
+        // Upstream reports this through `onUnexpectedError` and keeps going.
+        // There is no global error reporter in the port, so print the same
+        // message instead of failing the assertion.
+        const matches = if (tokens.len > 0)
+            tokens[tokens.len - 1].endOffset == text_len
+        else
+            text_len == 0;
+        if (!matches) {
+            std.debug.print("Token length and text length do not match!\n", .{});
+        }
     }
 
     /// Takes ownership of both `tokens` and `text`.
@@ -48,57 +78,90 @@ pub const LineTokens = struct {
 
     /// Takes ownership of `tokens` and `text` (borrowed or owned `String`).
     pub fn initString(tokens: std.ArrayList(TokenPacked), text: String, decoder: *LanguageIdCodec, allocator: Allocator) LineTokens {
-        // Upstream reports this through `onUnexpectedError` and keeps going.
-        // There is no global error reporter in the port, so print the same
-        // message instead of failing the assertion.
-        const matches = if (tokens.items.len > 0)
-            tokens.items[tokens.items.len - 1].endOffset == text.items.len
-        else
-            text.items.len == 0;
-        if (!matches) {
-            std.debug.print("Token length and text length do not match!\n", .{});
-        }
-        return .{ .allocator = allocator, ._tokens = tokens, ._text = text, .languageIdCodec = decoder };
+        verifyTokenLength(tokens.items, text.items.len);
+        return .{ .allocator = allocator, ._storage = .{ .owned = tokens }, ._text = text, .languageIdCodec = decoder };
+    }
+
+    /// Borrows `tokens` from a backing store (e.g. `ContiguousTokensStore`)
+    /// without copying, mirroring upstream's shared `Uint32Array` reference.
+    /// Takes ownership of `text`. Callers retaining the result across token
+    /// mutations must call `retainForView` or `clone`.
+    pub fn initBorrowedTokens(tokens: []const TokenPacked, text: String, decoder: *LanguageIdCodec, allocator: Allocator) LineTokens {
+        verifyTokenLength(tokens, text.items.len);
+        return .{ .allocator = allocator, ._storage = .{ .borrowed = tokens }, ._text = text, .languageIdCodec = decoder };
+    }
+
+    /// Stores a single token inline with zero heap allocations. Takes
+    /// ownership of `text`.
+    pub fn initSingleToken(token: TokenPacked, text: String, decoder: *LanguageIdCodec, allocator: Allocator) LineTokens {
+        verifyTokenLength((&token)[0..1], text.items.len);
+        return .{ .allocator = allocator, ._storage = .{ .inline_one = token }, ._text = text, .languageIdCodec = decoder };
     }
 
     pub fn deinit(self: *LineTokens) void {
-        self._tokens.deinit(self.allocator);
+        switch (self._storage) {
+            .owned => |*list| list.deinit(self.allocator),
+            .borrowed, .inline_one => {},
+        }
         self._text.deinit();
+    }
+
+    /// Replaces token storage with an owned list (frees any previous owned list).
+    pub fn replaceTokensOwned(self: *LineTokens, tokens: std.ArrayList(TokenPacked)) void {
+        switch (self._storage) {
+            .owned => |*list| list.deinit(self.allocator),
+            .borrowed, .inline_one => {},
+        }
+        self._storage = .{ .owned = tokens };
     }
 
     /// Deep copy of the tokens and the text, allocated with `allocator`.
     pub fn clone(self: *const LineTokens, allocator: Allocator) !LineTokens {
-        var tokens = try std.ArrayList(TokenPacked).initCapacity(allocator, self._tokens.items.len);
-        errdefer tokens.deinit(allocator);
-        tokens.appendSliceAssumeCapacity(self._tokens.items);
-
         const text = try String.dupe(allocator, self.getLineContent());
+        errdefer text.deinit();
+        if (self._storage == .inline_one) {
+            return .{ .allocator = allocator, ._storage = self._storage, ._text = text, .languageIdCodec = self.languageIdCodec };
+        }
+        const src = self.tokensSlice();
+        var tokens = try std.ArrayList(TokenPacked).initCapacity(allocator, src.len);
+        errdefer tokens.deinit(allocator);
+        tokens.appendSliceAssumeCapacity(src);
         return LineTokens.initString(tokens, text, self.languageIdCodec, allocator);
     }
 
     /// A retained ViewLine shares borrowed piece-table text without copying, or
-    /// copies an owned multi-piece line.
+    /// copies an owned multi-piece line. Token storage is materialized as
+    /// owned (or copied inline for single-token lines) so it outlives token
+    /// store mutations.
     pub fn retainForView(self: *const LineTokens, allocator: Allocator) !LineTokens {
         if (!self._text.isOwned()) {
-            var tokens = try std.ArrayList(TokenPacked).initCapacity(allocator, self._tokens.items.len);
-            tokens.appendSliceAssumeCapacity(self._tokens.items);
-            return .{ .allocator = allocator, ._tokens = tokens, ._text = self._text, .languageIdCodec = self.languageIdCodec };
+            if (self._storage == .inline_one) {
+                return .{ .allocator = allocator, ._storage = self._storage, ._text = self._text, .languageIdCodec = self.languageIdCodec };
+            }
+            const src = self.tokensSlice();
+            var tokens = try std.ArrayList(TokenPacked).initCapacity(allocator, src.len);
+            tokens.appendSliceAssumeCapacity(src);
+            return .{ .allocator = allocator, ._storage = .{ .owned = tokens }, ._text = self._text, .languageIdCodec = self.languageIdCodec };
         }
         return self.clone(allocator);
     }
 
     pub fn createEmpty(allocator: Allocator, lineContent: std.ArrayList(u8), decoder: *LanguageIdCodec) !LineTokens {
-        var tokens = try std.ArrayList(TokenPacked).initCapacity(allocator, 1);
-        errdefer tokens.deinit(allocator);
-        tokens.appendAssumeCapacity(initTokenPacked(lineContent.items.len, TokenMetadata.default));
-        return LineTokens.init(allocator, tokens, lineContent, decoder);
+        return LineTokens.initSingleToken(
+            initTokenPacked(lineContent.items.len, TokenMetadata.default),
+            String.initOwned(allocator, lineContent),
+            decoder,
+            allocator,
+        );
     }
 
     pub fn createEmptyString(allocator: Allocator, lineContent: String, decoder: *LanguageIdCodec) !LineTokens {
-        var tokens = try std.ArrayList(TokenPacked).initCapacity(allocator, 1);
-        errdefer tokens.deinit(allocator);
-        tokens.appendAssumeCapacity(initTokenPacked(lineContent.items.len, TokenMetadata.default));
-        return LineTokens.initString(tokens, lineContent, decoder, allocator);
+        return LineTokens.initSingleToken(
+            initTokenPacked(lineContent.items.len, TokenMetadata.default),
+            lineContent,
+            decoder,
+            allocator,
+        );
     }
 
     pub fn createFromTextAndMetadata(allocator: Allocator, data: []const TokenTextMetadata, decoder: *LanguageIdCodec) !LineTokens {
@@ -149,7 +212,7 @@ pub const LineTokens = struct {
     }
 
     pub fn equals(self: *const LineTokens, other: *const LineTokens) bool {
-        return self.slicedEquals(other, 0, self._tokens.items.len);
+        return self.slicedEquals(other, 0, self.getCount());
     }
 
     pub fn slicedEquals(self: *const LineTokens, other: *const LineTokens, sliceFromTokenIndex: usize, sliceTokenCount: usize) bool {
@@ -157,15 +220,16 @@ pub const LineTokens = struct {
         // strings is reference identity there. Borrowed piece-table slices
         // share the same pointer, so check pointer+len equality first.
         if ((self._text.items.ptr != other._text.items.ptr or self._text.items.len != other._text.items.len) and !std.mem.eql(u8, self._text.items, other._text.items)) return false;
-        if (self._tokens.items.len != other._tokens.items.len) return false;
-        if (sliceFromTokenIndex > self._tokens.items.len) return false;
-        if (sliceTokenCount > self._tokens.items.len - sliceFromTokenIndex) return false;
-        for (0..sliceTokenCount) |i| {
-            if (self._tokens.items[sliceFromTokenIndex + i] != other._tokens.items[sliceFromTokenIndex + i]) {
-                return false;
-            }
-        }
-        return true;
+        const self_tokens = self.tokensSlice();
+        const other_tokens = other.tokensSlice();
+        if (self_tokens.len != other_tokens.len) return false;
+        if (sliceFromTokenIndex > self_tokens.len) return false;
+        if (sliceTokenCount > self_tokens.len - sliceFromTokenIndex) return false;
+        return std.mem.eql(
+            TokenPacked,
+            self_tokens[sliceFromTokenIndex..][0..sliceTokenCount],
+            other_tokens[sliceFromTokenIndex..][0..sliceTokenCount],
+        );
     }
 
     pub fn getLineContent(self: *const LineTokens) []const u8 {
@@ -173,16 +237,16 @@ pub const LineTokens = struct {
     }
 
     pub fn getCount(self: *const LineTokens) usize {
-        return self._tokens.items.len;
+        return self.tokensSlice().len;
     }
 
     pub fn getStartOffset(self: *const LineTokens, tokenIndex: usize) usize {
-        if (tokenIndex > 0) return self._tokens.items[tokenIndex - 1].endOffset;
+        if (tokenIndex > 0) return self.tokensSlice()[tokenIndex - 1].endOffset;
         return 0;
     }
 
     pub fn getMetadata(self: *const LineTokens, tokenIndex: usize) TokenMetadata {
-        return self._tokens.items[tokenIndex].metadata;
+        return self.tokensSlice()[tokenIndex].metadata;
     }
 
     pub fn getLanguageId(self: *const LineTokens, tokenIndex: usize) []const u8 {
@@ -216,11 +280,11 @@ pub const LineTokens = struct {
     }
 
     pub fn getEndOffset(self: *const LineTokens, tokenIndex: usize) usize {
-        return self._tokens.items[tokenIndex].endOffset;
+        return self.tokensSlice()[tokenIndex].endOffset;
     }
 
     pub fn findTokenIndexAtOffset(self: *const LineTokens, offset: usize) usize {
-        return LineTokens.findIndexInTokensArray(self._tokens.items, offset);
+        return LineTokens.findIndexInTokensArray(self.tokensSlice(), offset);
     }
 
     pub fn inflate(self: *const LineTokens) *const LineTokens {
@@ -249,9 +313,10 @@ pub const LineTokens = struct {
         var newTokens: std.ArrayList(TokenPacked) = .empty;
         errdefer newTokens.deinit(self.allocator);
 
+        const self_tokens = self.tokensSlice();
         var originalEndOffset: usize = 0;
         while (true) {
-            const nextOriginalTokenEndOffset: ?usize = if (nextOriginalTokenIdx < self._tokens.items.len) self._tokens.items[nextOriginalTokenIdx].endOffset else null;
+            const nextOriginalTokenEndOffset: ?usize = if (nextOriginalTokenIdx < self_tokens.len) self_tokens[nextOriginalTokenIdx].endOffset else null;
             const nextInsertToken: ?@TypeOf(insertTokens[0]) = if (nextInsertTokenIdx < insertTokens.len) insertTokens[nextInsertTokenIdx] else null;
 
             if (nextOriginalTokenEndOffset != null and (nextInsertToken == null or nextOriginalTokenEndOffset.? <= nextInsertToken.?.offset)) {

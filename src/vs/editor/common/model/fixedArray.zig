@@ -28,8 +28,10 @@ pub fn FixedArray(comptime T: type) type {
         }
 
         pub fn set(self: *Self, index: usize, value: T) !void {
-            while (index >= self._store.items.len) {
-                try self._store.append(self.allocator, self._default);
+            if (index >= self._store.items.len) {
+                const old_len = self._store.items.len;
+                try self._store.resize(self.allocator, index + 1);
+                @memset(self._store.items[old_len..index], self._default);
             }
             self._store.items[index] = value;
         }
