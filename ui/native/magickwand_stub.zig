@@ -68,9 +68,6 @@ pub fn MagickGetImageHeight(_: *MagickWand) usize {
 pub fn MagickSetImageFormat(_: *MagickWand, _: [*c]const u8) c_int {
     return MagickFalse;
 }
-pub fn MagickConstituteImage(_: *MagickWand, _: usize, _: usize, _: [*c]const u8, _: StorageType, _: ?*const anyopaque) c_int {
-    return MagickFalse;
-}
 pub fn MagickGetImageBlob(_: *MagickWand, length: *usize) [*c]u8 {
     length.* = 0;
     return null;

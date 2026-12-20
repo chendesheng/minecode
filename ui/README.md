@@ -163,15 +163,15 @@ See also: [root README](../README.md), [design notes](../docs/design.md).
   against the document's base path, reads or fetches it (file, `data:` and
   `http(s)`) and caches the result per document. The shared decoder in
   `ui/src/image/decode.zig` passes PNG through unchanged. MagickWand handles
-  JPEG, BMP and the first image in ICO and TIFF files; animated GIFs on the
-  DOM path publish their first frame immediately, then composite and encode
-  remaining frames incrementally through the streaming decoder in
-  `src/image/gif_stream.zig` onto a reusable canvas (honoring GIF
-  offsets, transparency and disposal) through kitty animation frames and
-  playback control (`a=a` loading mode while streaming, final loop control
-  when complete), while terminals without animation keep the root frame.
-  The decoder keeps only the compressed bytes and a few canvases in memory,
-  so multiple GIFs in one document stream and play concurrently. The
+  JPEG, BMP and the first image in ICO and TIFF files. For animated GIFs the
+  asynchronous DOM path publishes the first frame immediately. For visible
+  images MagickWand composites one scene at a time, honoring frame offsets,
+  transparency and disposal. Libpng encodes changed rectangles. The window
+  schedules updates using the GIF delays and loop count, and edits a single
+  kitty canvas in place. The loader retains the compressed source and root
+  for replay. Each stream has a bounded set of canvases and one pending
+  update. Synchronous loads and terminals without frame editing show the
+  first frame. The
   media-preview decoder keeps the first GIF frame. LunaSVG
   renders static SVG to PNG using installed system fonts. External image
   references are disabled. Loads run as `ui.WorkerIo` fibers. Blocking I/O

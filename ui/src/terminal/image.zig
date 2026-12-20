@@ -2,7 +2,7 @@
 //!
 //! Images are placed with the protocol's *Unicode placeholders*: an image is
 //! transmitted once (PNG, or raw RGBA when a decoded image cannot be encoded as
-//! PNG), animation frames are added with `a=f` and started with `a=a`, and a
+//! PNG), GIFs update the root in place with `a=f,r=1`, and a
 //! virtual placement declares the `columns x rows` grid. Each cell
 //! of that grid is then an ordinary text cell containing `U+10EEEE` followed by
 //! one combining diacritic for the row and one for the column; the foreground
@@ -402,6 +402,16 @@ pub const RuntimeListener = struct {
     }
 };
 
+/// The document and embedded Markdown panes can have separate stores.
+/// Both paint placeholders using ids from this window's runtime.
+pub const AnimationClient = struct {
+    node: std.DoublyLinkedList.Node = .{},
+    visible: bool = false,
+    queued: bool = false,
+    output_node: std.DoublyLinkedList.Node = .{},
+    presented: *const fn (*AnimationClient) void,
+};
+
 /// Terminal image output state. A host owns one runtime and flushes it into the
 /// output stream before painting the frame body, so pending transmissions and
 /// virtual placements are known to the terminal before placeholder cells arrive.
@@ -416,6 +426,9 @@ pub const Runtime = struct {
     /// using this runtime and created lazily when the first remote source loads.
     http_cache: ?*http_cache.Cache = null,
     listeners: std.DoublyLinkedList = .{},
+    animations: std.AutoHashMapUnmanaged(u32, *AnimationClient) = .empty,
+    visible: std.DoublyLinkedList = .{},
+    queued: std.DoublyLinkedList = .{},
     delivery: ?*Delivery = null,
 
     const Delivery = struct {
@@ -445,6 +458,12 @@ pub const Runtime = struct {
             const listener: *RuntimeListener = @fieldParentPtr("node", node);
             listener.attach(null);
         }
+        self.beginPaint();
+        while (self.queued.popFirst()) |node| {
+            const client: *AnimationClient = @fieldParentPtr("output_node", node);
+            client.queued = false;
+        }
+        self.animations.deinit(self.allocator);
         if (self.http_cache) |cache| cache.deinit();
         self.pending.deinit(self.allocator);
         self.* = undefined;
@@ -520,6 +539,55 @@ pub const Runtime = struct {
         var description: [48]u8 = undefined;
         const text = try std.fmt.bufPrint(&description, "f=100,z={d}", .{delay_ms});
         try self.transmitAnimationFrame(image_id, text, bytes);
+    }
+
+    pub fn untrackAnimation(self: *Runtime, image_id: u32) void {
+        const item = self.animations.fetchRemove(image_id) orelse return;
+        const client = item.value;
+        if (client.visible) self.visible.remove(&client.node);
+        if (client.queued) self.queued.remove(&client.output_node);
+        client.queued = false;
+        client.visible = false;
+    }
+
+    /// Only images intersecting the new paint clip can continue animating.
+    pub fn beginPaint(self: *Runtime) void {
+        while (self.visible.popFirst()) |node| {
+            const client: *AnimationClient = @fieldParentPtr("node", node);
+            client.visible = false;
+        }
+    }
+
+    pub fn paintedImage(self: *Runtime, image_id: u32) void {
+        const client = self.animations.get(image_id) orelse return;
+        if (client.visible) return;
+        client.visible = true;
+        self.visible.append(&client.node);
+        if (!client.queued) client.presented(client);
+    }
+
+    /// Allow at most one pending frame per source, even if the host is
+    /// delayed or blocked writing to the terminal.
+    pub fn afterFlush(self: *Runtime, client: *AnimationClient) void {
+        std.debug.assert(!client.queued);
+        client.queued = true;
+        self.queued.append(&client.output_node);
+    }
+
+    /// Edit the single displayed canvas. Omitting r would allocate a full
+    /// canvas per patch in Ghostty. X=1 also replaces transparent pixels.
+    pub fn updatePng(self: *Runtime, image_id: u32, bytes: []const u8, x: usize, y: usize) !void {
+        if (!self.enabled() or image_id == 0 or bytes.len == 0) return;
+        var description: [64]u8 = undefined;
+        const text = try std.fmt.bufPrint(&description, "f=100,r=1,x={d},y={d},X=1", .{ x, y });
+        try self.transmitAnimationFrame(image_id, text, bytes);
+    }
+
+    pub fn updateRgba(self: *Runtime, image_id: u32, width: usize, height: usize, pixels: []const u8) !void {
+        if (!self.enabled() or image_id == 0 or pixels.len == 0) return;
+        var description: [64]u8 = undefined;
+        const text = try std.fmt.bufPrint(&description, "f=32,s={d},v={d},r=1,X=1", .{ width, height });
+        try self.transmitAnimationFrame(image_id, text, pixels);
     }
 
     pub fn transmitRgba(
@@ -693,5 +761,10 @@ pub const Runtime = struct {
         if (self.pending.items.len == 0) return;
         try writer.writeAll(self.pending.items);
         self.pending.clearRetainingCapacity();
+        while (self.queued.popFirst()) |node| {
+            const client: *AnimationClient = @fieldParentPtr("output_node", node);
+            client.queued = false;
+            client.presented(client);
+        }
     }
 };

@@ -1381,36 +1381,38 @@ window thread, where it updates the cache and invalidates the layout; a plain
 virtual placement for the rendered grid, so rebuilding a view tree or scrolling
 does not refetch.
 
-Animated GIFs stream on the asynchronous `<img>` path instead of waiting for
-every frame. The loader first decodes only the root frame (`decode` with
-MagickWand bounded to one scene), publishes its entry, uploads it, and triggers
-a layout/render so the first frame appears immediately. It then creates a
-`decode.Stream` (`initStream` scans the GIF with the Zig streaming decoder in
-`ui/src/image/gif_stream.zig`, keeping only the compressed bytes, one RGBA
-canvas and an optional disposal snapshot) and pulls one frame per worker turn
-with `Stream.nextFrame`. `nextFrame` decompresses one LZW frame, composites
-its offset, transparency and disposal onto the canvas, and encodes the canvas
-as PNG through ImageMagick. Memory stays at a few canvas buffers per GIF
-(roughly 5 MB for a 960×635 canvas including the disposal snapshot) instead of
-holding every decoded frame, so several GIFs in one document stream and play
-concurrently. Each encoded frame is stored in the entry
-(PNG, or RGBA when PNG encoding fails),
-queued on the kitty runtime with `a=f` (repeating `a=f` on continuation chunks,
-`z=` carrying the frame gap), and announced through `Store.on_animation_frame`
-so a host with its own scheduler can request a presentation that flushes the
-runtime. On the first extra frame the loader sends
-`a=a,i=...,r=1,z=...,s=2,q=2` (kitty's loading mode, which plays received
-frames and waits at the last one); once every frame is queued it switches to
-`a=a,i=...,r=1,z=...,s=3,v=...,q=2`. GIF delays under 20 ms, including zero,
-become 100 ms; GIF loops map to kitty's encoding (`v=1` loops forever,
-`v=plays+1` stops after the requested finite plays). The terminal advances
-frames itself, so the UI needs no per-frame timers or redraws.
-Frame payloads and timing are retained per entry and re-uploaded after a
-terminal clear, cell-size change, or protocol change; an interrupted stream
-keeps the partial animation and stops its loading playback. A synchronous
-`std.Io` load still uses `decodeAnimated` and decodes the whole GIF before
-completing. Terminals that implement Unicode placeholders without kitty
-animation ignore the frame and control commands and keep the root frame.
+Animated GIFs publish the first frame and intrinsic size before playback.
+The loader caches the root and compressed source. The asynchronous window
+path starts playback when the painter encounters a visible placeholder
+inside the clip, including placeholders from pane-owned image stores. In
+`ui/src/image/decode.zig`, `GifIndex` checks canvas and frame sizes and
+records the byte range of each compressed scene. MagickCore's `ReadStream`
+delivers scanlines during a single read. To yield between frames, the loader
+instead passes the shared header and one scene per worker turn to MagickWand.
+ImageMagick handles LZW, palette expansion, interlacing, frame metadata and
+composition. The stream clears the affected rectangle for background disposal
+and uses a temporary canvas for restore-to-previous disposal.
+
+`Stream.nextUpload` compares consecutive displayed RGBA canvases, including
+any disposal changes. The pinned libpng encodes just the changed rectangle.
+The kitty command `a=f,r=1` edits the displayed root in place, with `x=`
+and `y=` for the offset and `X=1` to overwrite even transparent pixels.
+Ghostty allocates a full canvas for every appended frame, including small
+patches. Reusing frame 1 bounds terminal storage to one canvas per uploaded
+image. Identical frames send one unchanged pixel to preserve their gap.
+
+The window fiber decodes one update ahead and waits out the remaining
+display gap on the window clock. Delays below 20 ms become 100 ms.
+`Store.on_animation_frame` requests a presentation. Only after
+`Runtime.flush` writes the update can the next one start. The last frame
+remains visible after the requested number of plays, or playback repeats
+indefinitely for a zero loop count. A new pass reuses the root payload
+and opens a fresh stream. Leaving the clip stops further updates and
+releases the stream when the current worker or timer returns. Returning
+after a pause restarts the interrupted pass. A protocol or cell-size
+change cancels playback before discarding the old terminal ids.
+Synchronous `std.Io` callers without a window clock display the root.
+Terminals without kitty frame editing also keep the root frame.
 Animations over 1024 frames or 128 million total pixels are rejected as too
 large (the streaming path falls back to the static root frame); the media
 preview's direct `decode` path still keeps only the first GIF frame.
@@ -1438,10 +1440,8 @@ service remains the transport (proxy and 30 s deadline) while `ui` owns caching.
 through `Node.setSrc` and the runner's window Io (choose the source with
 `-Durl=https://…`, default the Swift walkthrough
 `https://github.com/swiftlang/vscode-swift/raw/HEAD/assets/walkthrough/images/createNewProject.gif`).
-The block image is an animated GIF: its coalesced frames upload through the
-kitty animation commands and play while the example waits for `q`; the first
-frame renders before the rest of the GIF finishes decoding, and terminals
-without animation keep that frame. The scene also shows an atomic inline image
+The block image plays while visible using in-place kitty frame edits.
+Terminals without animation keep the first frame. The scene also shows an atomic inline image
 through the explicit `setImage` path and the alt-text fallback, and probes the
 terminal for kitty graphics after entering raw mode. A failed download keeps
 the alt text.

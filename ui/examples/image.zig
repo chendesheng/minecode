@@ -235,7 +235,7 @@ fn build(
             try std.fmt.allocPrint(scene.allocator, "animated GIF · {d}x{d} px · {d} frames · {s}", .{
                 loaded.width_px,
                 loaded.height_px,
-                animation.frames.len + 1,
+                animation.frame_count,
                 scene.url,
             })
         else

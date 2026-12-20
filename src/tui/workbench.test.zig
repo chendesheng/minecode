@@ -2390,13 +2390,30 @@ test "Workbench: extension detail shows README images" {
     _ = std.base64.standard.Encoder.encode(encoded, &test_png_1x1);
     const image_url = try std.fmt.allocPrint(allocator, "data:image/png;base64,{s}", .{encoded});
     defer allocator.free(image_url);
+    // Two 2x2 frames, repeating. Place it below the initial viewport.
+    const gif_url = "data:image/gif;base64,R0lGODlhAgACAIEAAP8AAAD/AAAA/////yH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAAgACAAACBARDcQUAIfkEABkAAAAsAAAAAAIAAgAAAgQURzAFADs=";
     const readme = try std.fmt.allocPrint(allocator,
         \\# Image guide
         \\
         \\- <img src="{s}" alt="shot" width=16 height=16/> <a href="https://example.com/linux">Linux</a> `Ctrl+P`
         \\
         \\![local](shot.png)
-    , .{image_url});
+        \\
+        \\- Step 1
+        \\- Step 2
+        \\- Step 3
+        \\- Step 4
+        \\- Step 5
+        \\- Step 6
+        \\- Step 7
+        \\- Step 8
+        \\- Step 9
+        \\- Step 10
+        \\- Step 11
+        \\- Step 12
+        \\
+        \\![walkthrough]({s})
+    , .{ image_url, gif_url });
     defer allocator.free(readme);
 
     try tmp.dir.createDirPath(io, "system");
@@ -2454,6 +2471,10 @@ test "Workbench: extension detail shows README images" {
     for (0..2000) |_| {
         while (workbench.window_events.nextTimeout(time_compat.milliTimestamp(std.testing.io), 1) == 0) _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         try renderFrame(workbench, &out.writer);
+        if (ui.image_decode.magickwand_available and detail.content_layout.?.images.len < 2) {
+            try io.sleep(.fromMilliseconds(1), .awake);
+            continue;
+        }
         if (std.mem.indexOf(u8, out.written(), "\u{10EEEE}") != null) break;
         io.sleep(.fromMilliseconds(1), .awake) catch {};
     }
@@ -2463,7 +2484,7 @@ test "Workbench: extension detail shows README images" {
     // the ui replaced `img` element; the local relative image stays alt text
     // because the detail webview's CSP only allows `https:` and `data:`.
     try std.testing.expect(detail.content_layout != null);
-    try std.testing.expectEqual(@as(usize, 1), detail.content_layout.?.images.len);
+    try std.testing.expectEqual(@as(usize, if (ui.image_decode.magickwand_available) 2 else 1), detail.content_layout.?.images.len);
     const placement = detail.content_layout.?.images[0];
     try std.testing.expectEqualStrings(image_url, placement.url);
     try std.testing.expectEqual(2, placement.cols);
@@ -2502,6 +2523,27 @@ test "Workbench: extension detail shows README images" {
     try std.testing.expectEqual(1, large_cells.cols);
     try std.testing.expectEqual(1, large_cells.rows);
     try std.testing.expectEqualStrings("https://example.com/linux", detail.content_layout.?.linkAt(large_cells.row, large_cells.col + 2).?);
+
+    if (!ui.image_decode.magickwand_available) return;
+    const gif = detail.images.entryForSrc(gif_url) orelse return error.MissingGif;
+    try std.testing.expect(!gif.uploaded and !gif.animation_started);
+    const body = detail.body.?.boundingRect();
+    out.clearRetainingCapacity();
+    for (0..16) |_| {
+        var wheel = ui.MouseEvent{ .kind = .wheel, .x = body.x.snap() + 1, .y = body.y.snap() + 1, .delta_y = 3 };
+        _ = try workbench.ui_window.dispatchMouseAt(&wheel);
+        try renderFrame(workbench, &out.writer);
+        if (gif.uploaded) break;
+    }
+    try std.testing.expect(detail.scroll > 0 and gif.uploaded);
+    for (0..2000) |_| {
+        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+        if (gif.animation_complete) break;
+        try io.sleep(.fromMilliseconds(1), .awake);
+    }
+    try renderFrame(workbench, &out.writer);
+    try std.testing.expectEqual(1, std.mem.count(u8, out.written(), "a=f,f=100,r=1,"));
+    try std.testing.expect(std.mem.indexOfScalar(u32, workbench.ui_window.grid().cluster, ui.image.placeholder_codepoint) != null);
 }
 
 test "startup opens files at the laid-out pane width with one wrapping pass" {

@@ -3887,13 +3887,15 @@ The preview view and renderer worker are owned by `src/extensions/markdown-langu
   HTML and Markdown images participate in the same inline layout.
 - Images use the image preview's kitty Unicode placeholders. PNG is sent unchanged and
   JPEG/GIF/BMP/ICO/TIFF are decoded by the pinned ImageMagick MagickWand static
-  build. Animated GIF sources retain every coalesced frame and play through
-  the kitty animation-frame and playback-control commands. The asynchronous
-  `<img>` path renders the first frame before decoding the rest and streams
-  later frames with kitty's loading playback mode, compositing raw frames
-  incrementally through the streaming GIF decoder in `gif_stream.zig`, so
-  multiple GIFs in one document can play together without retaining every
-  decoded frame; terminals without animation support keep the first frame.
+  build. The extension editor follows the browser's `openMarkdown` flow.
+  The terminal UI takes the webview's place for image playback. Only GIFs
+  with visible placeholder cells advance. The window schedules each frame
+  using the GIF delay. MagickWand composites one scene at a time and kitty
+  updates replace pixels in the same terminal canvas. This avoids Ghostty
+  evicting earlier images when a README has several long animations.
+  The loader retains the compressed source and root for replay. Synchronous
+  callers without a window scheduler and terminals without frame editing
+  display the root.
   LunaSVG rasterizes static SVG to PNG.
   The decode and load pipeline
   lives in the standalone `ui` package (`ui/src/image/decode.zig` and
