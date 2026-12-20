@@ -165,6 +165,44 @@ test "CodeEditorWidget: onDidChangeModelContent" {
     try std.testing.expect(invoked);
 }
 
+test "CodeEditorWidget: partial semantic tokens invalidate every wrapped row before the model event" {
+    const a = std.testing.allocator;
+    const editor = try editor_all.createFromText(a, std.testing.io, "a\nabcdefghij\nb", "test.txt", 40, 5);
+    defer {
+        editor.deinit();
+        a.destroy(editor);
+    }
+    editor.setWordWrapOptions(.word_wrap_column, 4, .None, false);
+    const events = @import("../../../common/viewEvents.zig");
+    const Listener = struct {
+        view: ?events.ViewTokensChangedRange = null,
+        delivered: bool = false,
+
+        fn onTokens(context: *anyopaque, event: *const events.ViewTokensChangedEvent) bool {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            if (event.ranges.len == 1) self.view = event.ranges[0];
+            return true;
+        }
+
+        fn onModel(change: @import("../../../common/textModelEvents.zig").ModelTokensChangedEvent, self: *@This()) !void {
+            self.delivered = self.view != null and change.semanticTokensApplied and change.ranges.len == 1 and
+                change.ranges[0].fromLineNumber == 2 and change.ranges[0].toLineNumber == 2;
+        }
+    };
+    var listener = Listener{};
+    var handler = @import("../../../common/viewEventHandler.zig").ViewEventHandler.init(&listener, .{ .onTokensChanged = Listener.onTokens });
+    editor.addViewEventHandler(&handler);
+    defer editor.removeViewEventHandler(&handler);
+    const subscription = try editor.on_did_change_model_tokens.listenDisposable(&listener, Listener.onModel);
+    defer subscription.dispose();
+    _ = editor.view_event_dispatcher.beginEmitViewEvents();
+    try editor.model.setPartialSemanticTokens(Range.init(2, 5, 2, 7), &.{});
+    try std.testing.expect(listener.view == null);
+    editor.view_event_dispatcher.endEmitViewEvents();
+    try std.testing.expectEqual(@as(?events.ViewTokensChangedRange, .{ .fromLineNumber = 2, .toLineNumber = 4 }), listener.view);
+    try std.testing.expect(listener.delivered);
+}
+
 test "CodeEditorWidget: onDidChangeModelOptions" {
     const allocator = std.testing.allocator;
     const editor = try editor_all.createFromText(allocator, std.testing.io, "", "test.txt", 40, 5);

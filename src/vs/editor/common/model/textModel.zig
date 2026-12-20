@@ -462,6 +462,10 @@ pub const TextModel = struct {
         return &self._tokenizationTextModelPart;
     }
 
+    pub fn listenDidChangeTokens(self: *TextModel, ctx: anytype, comptime callback: fn (ModelTokensChangedEvent, @TypeOf(ctx)) anyerror!void) !@import("../../../base/common/event.zig").SignalSubscription {
+        return self._tokenizationTextModelPart._onDidChangeTokens.listenDisposable(ctx, callback);
+    }
+
     pub fn onDidChangeTokens(self: *TextModel, callback: fn (ModelTokensChangedEvent) void) !void {
         try self._tokenizationTextModelPart.onDidChangeTokens(callback);
     }

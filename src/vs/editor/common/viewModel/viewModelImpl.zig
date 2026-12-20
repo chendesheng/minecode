@@ -2,11 +2,9 @@
 //
 // The terminal view model owns the projected lines, coordinates converter and
 // selections, and exposes the `IViewModel` surface the ported view parts read.
-// The browser cursor controller, view-model event dispatcher, glyph lanes,
-// minimap and view-zone machinery are not ported; selections/focus/viewport are
-// updated explicitly by the host. `ViewModelDecorations` is wired for the
-// inline-decoration viewport data; decoration-change events are host-driven
-// (the event dispatcher is not ported).
+// The host supplies selection, focus and viewport geometry. Both the standalone
+// view model and the terminal editor project model token changes through the
+// coordinates converter and dispatch view events before outgoing model events.
 const std = @import("std");
 const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
@@ -107,6 +105,84 @@ fn overviewRulerLaneFromModel(lane: @import("../model.zig").OverviewRulerLane) v
 
 const IViewState = @import("../editorCommon.zig").IViewState;
 const ViewLayout = @import("../viewLayout/viewLayout.zig").ViewLayout;
+
+const ModelTokensChangedEvent = @import("../textModelEvents.zig").ModelTokensChangedEvent;
+
+/// ViewModelImpl's model.onDidChangeTokens listener. Project the entire
+/// changed model line, including every continuation row after wrapping.
+pub fn onModelTokensChanged(
+    model: *text_model.TextModel,
+    converter: ICoordinatesConverter,
+    dispatcher: *ViewModelEventDispatcher,
+    event: ModelTokensChangedEvent,
+) !void {
+    const allocator = dispatcher.allocator;
+    const ranges = try allocator.alloc(view_events.ViewTokensChangedRange, event.ranges.len);
+    defer allocator.free(ranges);
+    for (event.ranges, ranges) |source, *target| {
+        const start = Position.init(source.fromLineNumber, 1);
+        const end = Position.init(source.toLineNumber, model.getLineMaxColumn(source.toLineNumber));
+        target.* = .{
+            .fromLineNumber = converter.convertModelPositionToViewPosition(converter.context, start, .None, false, false).lineNumber,
+            .toLineNumber = converter.convertModelPositionToViewPosition(converter.context, end, .None, false, false).lineNumber,
+        };
+    }
+    dispatcher.emitSingleViewEvent(.{ .ViewTokensChanged = .{ .ranges = ranges } });
+    dispatcher.emitOutgoingEvent(.{ .ModelTokensChanged = .{ .event = .{
+        .semanticTokensApplied = event.semanticTokensApplied,
+        .ranges = try allocator.dupe(@import("../textModelEvents.zig").ModelTokensChangedRange, event.ranges),
+    } } });
+}
+
+/// ViewModelImpl.getVisibleRangesPlusViewportAboveBelow. The terminal layout
+/// measures height in cells. Expand in view lines before mapping the wrapped
+/// boundary columns back to the model. The caller owns the returned ranges.
+pub fn getVisibleRangesPlusViewportAboveBelow(
+    allocator: Allocator,
+    lines: *view_model_lines.ProjectedViewModelLines,
+    converter: ICoordinatesConverter,
+    layout: *ViewLayout,
+) ![]Range {
+    const lines_around: usize = @intFromFloat(@max(20, @round(layout.viewport_height / layout.line_height)));
+    var viewport = try layout.getLinesViewportData(allocator);
+    defer viewport.deinit();
+    const start = @max(1, viewport.data.completelyVisibleStartLineNumber -| lines_around);
+    const end = @min(lines.getViewLineCount(), viewport.data.completelyVisibleEndLineNumber + lines_around);
+    return toModelVisibleRanges(allocator, lines, converter, Range.init(
+        start,
+        lines.getLineMinColumn(start),
+        end,
+        lines.getLineMaxColumn(end),
+    ));
+}
+
+fn toModelVisibleRanges(
+    allocator: Allocator,
+    lines: *view_model_lines.ProjectedViewModelLines,
+    converter: ICoordinatesConverter,
+    view_range: Range,
+) ![]Range {
+    const visible = converter.convertViewRangeToModelRange(converter.context, view_range);
+    const hidden_areas = lines.getHiddenAreas();
+    if (hidden_areas.len == 0) return allocator.dupe(Range, &.{visible});
+
+    var result: std.ArrayList(Range) = .empty;
+    errdefer result.deinit(allocator);
+    var start = visible.getStartPosition();
+    const end = visible.getEndPosition();
+    for (hidden_areas) |hidden| {
+        if (hidden.endLineNumber < start.lineNumber or hidden.startLineNumber > end.lineNumber) continue;
+        if (start.lineNumber < hidden.startLineNumber) {
+            const last = hidden.startLineNumber - 1;
+            try result.append(allocator, Range.init(start.lineNumber, start.column, last, lines.model.getLineMaxColumn(last)));
+        }
+        start = Position.init(hidden.endLineNumber + 1, 1);
+    }
+    if (start.isBefore(end)) {
+        try result.append(allocator, Range.init(start.lineNumber, start.column, end.lineNumber, end.column));
+    }
+    return result.toOwnedSlice(allocator);
+}
 
 /// ViewModelImpl.saveState/reduceRestoreState. This is shared by the terminal
 /// code editor, whose concrete layout and projected lines are separately owned.
@@ -234,6 +310,7 @@ pub const ViewModel = struct {
     decorations: *view_model_decorations.ViewModelDecorations,
     lines_adapter: LinesAdapter,
     event_dispatcher: ViewModelEventDispatcher,
+    tokens_listener: @import("../../../base/common/event.zig").SignalSubscription = undefined,
     selections: std.ArrayList(Selection),
     focus: bool = false,
     viewport: Viewport = Viewport.init(0, 0, 0, 0),
@@ -421,12 +498,19 @@ pub const ViewModel = struct {
         errdefer self.decorations.destroy();
         self.viewport_start = try ViewportStart.create(model);
         errdefer self.viewport_start.dispose();
+        self.tokens_listener = try model.listenDidChangeTokens(self, tokensChanged);
+        errdefer self.tokens_listener.dispose();
         try model.onDidChangeContentWithContext(self, onModelContentChanged);
         self.updateGlyphMarginLanes();
         return self;
     }
 
+    fn tokensChanged(event: ModelTokensChangedEvent, self: *ViewModel) !void {
+        try onModelTokensChanged(self.model, self.converter.interface(), &self.event_dispatcher, event);
+    }
+
     pub fn deinit(self: *ViewModel) void {
+        self.tokens_listener.dispose();
         self.viewport_start.dispose();
         self.decorations.destroy();
         self.lines_adapter.deinit();

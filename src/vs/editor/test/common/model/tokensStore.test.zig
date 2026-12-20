@@ -341,6 +341,28 @@ test "tokensStore: partial tokens 2" {
     try std.testing.expectEqual(3, lineTokens.getCount());
 }
 
+test "tokensStore: overlapping viewports on one wrapped line retain colors on both sides" {
+    const allocator = std.testing.allocator;
+    var ctx = try TestModel.init(allocator, "one + two + three", "nullLanguage");
+    defer ctx.deinit();
+
+    var first = [_]SparseMultilineTokens{try createSparseTokens(allocator, 1, &.{
+        0, 0, 3, metadata(), 0, 6, 9, metadata(),
+    })};
+    try ctx.model.setPartialSemanticTokens(Range.init(1, 1, 1, 11), &first);
+    var next = [_]SparseMultilineTokens{try createSparseTokens(allocator, 1, &.{
+        0, 6, 9, metadata(), 0, 12, 17, metadata(),
+    })};
+    try ctx.model.setPartialSemanticTokens(Range.init(1, 6, 1, 18), &next);
+
+    var actual = try extractState(allocator, ctx.model);
+    defer {
+        for (actual.items) |*line| line.deinit(allocator);
+        actual.deinit(allocator);
+    }
+    try std.testing.expectEqualStrings("|one| + |two| + |three|", actual.items[0].items);
+}
+
 test "tokensStore: issue #94133 semantic colors removed by empty partial update" {
     const allocator = std.testing.allocator;
     var codec = try @import("../../../common/languages.zig").LanguageIdCodec.init(allocator);

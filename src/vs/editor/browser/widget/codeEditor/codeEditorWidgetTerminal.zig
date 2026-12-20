@@ -86,6 +86,7 @@ const WordCharacterClassifier = @import("../../../common/core/wordCharacterClass
 const DefaultWordSeparators = @import("../../../common/core/wordCharacterClassifier.zig").DefaultWordSeparators;
 const ModelLanguageChangedEvent = @import("../../../common/textModelEvents.zig").ModelLanguageChangedEvent;
 const ModelContentChangedEvent = @import("../../../common/textModelEvents.zig").ModelContentChangedEvent;
+const ModelTokensChangedEvent = @import("../../../common/textModelEvents.zig").ModelTokensChangedEvent;
 const ModelOptionsChangedEvent = @import("../../../common/textModelEvents.zig").ModelOptionsChangedEvent;
 const InternalModelContentChangeEvent = @import("../../../common/textModelEvents.zig").InternalModelContentChangeEvent;
 const ModelDecorationsChangedEvent = @import("../../../common/textModelEvents.zig").ModelDecorationsChangedEvent;
@@ -278,6 +279,7 @@ pub const Editor = struct {
     content_listener_id: Emitter(InternalModelContentChangeEvent).ListenerId = 0,
     options_listener_id: usize = 0,
     decorations_listener_id: Emitter(ModelDecorationsChangedEvent).ListenerId = 0,
+    tokens_listener: @import("../../../../base/common/event.zig").SignalSubscription = undefined,
     injected_text_listener_id: usize = 0,
     /// True while this view keeps selection markers in the shared model so
     /// edits in another pane can move its cursors.
@@ -480,6 +482,7 @@ pub const Editor = struct {
     on_did_change_model_language: Emitter(ModelLanguageChangedEvent),
     on_did_change_model_content: Emitter(ModelContentChangedEvent),
     on_did_change_model_options: Emitter(ModelOptionsChangedEvent),
+    on_did_change_model_tokens: Emitter(ModelTokensChangedEvent),
     on_did_change_model_decorations: Emitter(ModelDecorationsChangedEvent),
     on_did_change_view_focus: Emitter(bool),
     on_did_type: Emitter([]const u8),
@@ -781,6 +784,7 @@ pub const Editor = struct {
             .on_did_change_model_language = .init(allocator),
             .on_did_change_model_content = .init(allocator),
             .on_did_change_model_options = .init(allocator),
+            .on_did_change_model_tokens = .init(allocator),
             .on_did_change_model_decorations = .init(allocator),
             .on_did_change_view_focus = .init(allocator),
             .on_did_type = .init(allocator),
@@ -806,6 +810,7 @@ pub const Editor = struct {
         editor.on_did_change_model_language.setDeliveryQueue(&editor.event_delivery_queue);
         editor.on_did_change_model_content.setDeliveryQueue(&editor.event_delivery_queue);
         editor.on_did_change_model_options.setDeliveryQueue(&editor.event_delivery_queue);
+        editor.on_did_change_model_tokens.setDeliveryQueue(&editor.event_delivery_queue);
         editor.on_did_change_model_decorations.setDeliveryQueue(&editor.event_delivery_queue);
         if (install) |callback| try callback(editor);
         editor.contributions.initialize();
@@ -1238,6 +1243,8 @@ pub const Editor = struct {
         errdefer model.removeDidChangeDecorationsListener(self.decorations_listener_id);
         self.injected_text_listener_id = try model.listenDidChangeInjectedText(self, injectedTextChangedCallback);
         errdefer model.removeDidChangeInjectedTextListener(self.injected_text_listener_id);
+        self.tokens_listener = try model.listenDidChangeTokens(self, tokensChangedCallback);
+        errdefer self.tokens_listener.dispose();
         self.attached_view = try model.onBeforeAttached();
         errdefer if (self.attached_view) |view| {
             model.onBeforeDetached(view) catch {};
@@ -1888,6 +1895,7 @@ pub const Editor = struct {
         self.on_did_change_model_language.deinit();
         self.on_did_change_model_content.deinit();
         self.on_did_change_model_options.deinit();
+        self.on_did_change_model_tokens.deinit();
         self.on_did_change_model_decorations.deinit();
         self.on_did_change_view_focus.deinit();
         self.on_did_type.deinit();
@@ -1937,6 +1945,7 @@ pub const Editor = struct {
         self.model.removeDidChangeOptionsListener(self.options_listener_id);
         self.model.removeDidChangeDecorationsListener(self.decorations_listener_id);
         self.model.removeDidChangeInjectedTextListener(self.injected_text_listener_id);
+        self.tokens_listener.dispose();
         if (self.viewport_start) |*viewport_start| {
             viewport_start.dispose();
             self.viewport_start = null;
@@ -2011,6 +2020,10 @@ pub const Editor = struct {
     fn languageChangedCallback(e: ModelLanguageChangedEvent, editor: *Editor) !void {
         editor.refreshCursorOptions();
         editor.view_event_dispatcher.emitOutgoingEvent(.{ .ModelLanguageChanged = .{ .event = e } });
+    }
+
+    fn tokensChangedCallback(event: ModelTokensChangedEvent, editor: *Editor) !void {
+        try view_model_impl.onModelTokensChanged(editor.model, editor.converter.interface(), &editor.view_event_dispatcher, event);
     }
 
     fn optionsChangedCallback(event: ModelOptionsChangedEvent, editor: *Editor) anyerror!void {
@@ -2793,6 +2806,7 @@ pub const Editor = struct {
             .ModelLanguageChanged => |change| try editor.on_did_change_model_language.fire(change.event),
             .ModelContentChanged => |change| try editor.on_did_change_model_content.fire(change.event),
             .ModelOptionsChanged => |change| try editor.on_did_change_model_options.fire(change.event),
+            .ModelTokensChanged => |change| try editor.on_did_change_model_tokens.fire(change.event),
             else => {},
         }
     }
@@ -3540,6 +3554,12 @@ pub const Editor = struct {
     pub fn visibleModelRange(self: *Editor) Range {
         const converter = self.converter.interface();
         return converter.convertViewRangeToModelRange(converter.context, self.visibleViewRange());
+    }
+
+    /// Caller owns the returned model ranges.
+    pub fn getVisibleRangesPlusViewportAboveBelow(self: *Editor, allocator: Allocator) ![]Range {
+        if (!self.hasModel()) return &.{};
+        return view_model_impl.getVisibleRangesPlusViewportAboveBelow(allocator, &self.view_lines, self.converter.interface(), &self.view_layout);
     }
 
     /// Matches `CursorMoveImpl._runCursorMove` after a `cursorMove` command:

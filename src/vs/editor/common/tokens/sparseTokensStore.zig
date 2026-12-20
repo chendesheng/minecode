@@ -2,7 +2,10 @@
 //
 // Zig adaptation: the store takes ownership of the pieces it receives and
 // frees them in `flush`/`deinit`; `addSparseTokens` also takes ownership of
-// the syntactic line tokens it merges into.
+// the syntactic line tokens it merges into. When materializing a UTF-8 line
+// for wrapped rows, read all partial pieces sharing that line. Upstream
+// reads a single piece, which can be just the prefix left by setPartial
+// when consecutive viewports overlap inside one model line.
 const std = @import("std");
 const ArrayList = std.ArrayList;
 const Allocator = std.mem.Allocator;
@@ -152,10 +155,8 @@ pub const SparseTokensStore = struct {
         if (self._pieces.items.len == 0) return aTokens;
 
         const pieceIndex = SparseTokensStore._findFirstPieceWithLine(self._pieces.items, lineNumber);
-        const bTokens = self._pieces.items[pieceIndex].getLineTokens(lineNumber) orelse return aTokens;
 
         const aLen = aTokens.getCount();
-        const bLen = bTokens.getCount();
         var aIndex: usize = 0;
         var result: std.ArrayList(TokenPacked) = .empty;
         errdefer result.deinit(self.allocator);
@@ -169,49 +170,54 @@ pub const SparseTokensStore = struct {
             }
         }.emit;
 
-        for (0..bLen) |bIndex| {
-            const bStartCharacter: usize = @min(bTokens.getStartCharacter(bIndex), aTokens.getTextLength());
-            const bEndCharacter: usize = @min(bTokens.getEndCharacter(bIndex), aTokens.getTextLength());
-            const bMetadata = bTokens.getMetadata(bIndex);
+        for (self._pieces.items[pieceIndex..]) |*piece| {
+            if (piece.getStartLineNumber() > lineNumber) break;
+            const bTokens = piece.getLineTokens(lineNumber) orelse continue;
+            for (0..bTokens.getCount()) |bIndex| {
+                const bStartCharacter: usize = @min(bTokens.getStartCharacter(bIndex), aTokens.getTextLength());
+                const bEndCharacter: usize = @min(bTokens.getEndCharacter(bIndex), aTokens.getTextLength());
+                const bMetadata = bTokens.getMetadata(bIndex);
 
-            var bMask: TokenMetadata = TokenMetadata.default;
-            const semanticMask: SemanticMetadata = @bitCast(bMetadata.languageId);
-            bMask.fontStyle.italic = semanticMask.useItalic;
-            bMask.fontStyle.bold = semanticMask.useBold;
-            bMask.fontStyle.underline = semanticMask.useUnderline;
-            bMask.fontStyle.strikethrough = semanticMask.useStrikethrough;
-            bMask.foreground = if (semanticMask.useForeground) ColorId.Mask else ColorId.None;
-            // Upstream's BACKGROUND_MASK covers the 8-bit background field,
-            // while ColorId.Mask is the 9-bit foreground mask.
-            bMask.background = if (semanticMask.useBackground) 0xFF else 0;
-            const aMask: u32 = ~@as(u32, @bitCast(bMask));
-            const bMaskBits: u32 = @bitCast(bMask);
+                var bMask: TokenMetadata = TokenMetadata.default;
+                const semanticMask: SemanticMetadata = @bitCast(bMetadata.languageId);
+                bMask.fontStyle.italic = semanticMask.useItalic;
+                bMask.fontStyle.bold = semanticMask.useBold;
+                bMask.fontStyle.underline = semanticMask.useUnderline;
+                bMask.fontStyle.strikethrough = semanticMask.useStrikethrough;
+                bMask.foreground = if (semanticMask.useForeground) ColorId.Mask else ColorId.None;
+                // Upstream's BACKGROUND_MASK covers the 8-bit background field,
+                // while ColorId.Mask is the 9-bit foreground mask.
+                bMask.background = if (semanticMask.useBackground) 0xFF else 0;
+                const aMask: u32 = ~@as(u32, @bitCast(bMask));
+                const bMaskBits: u32 = @bitCast(bMask);
 
-            while (aIndex < aLen and aTokens.getEndOffset(aIndex) <= bStartCharacter) {
-                try emitToken(self.allocator, &result, &lastEndOffset, aTokens.getEndOffset(aIndex), aTokens.getMetadata(aIndex));
-                aIndex += 1;
-            }
+                while (aIndex < aLen and aTokens.getEndOffset(aIndex) <= bStartCharacter) {
+                    try emitToken(self.allocator, &result, &lastEndOffset, aTokens.getEndOffset(aIndex), aTokens.getMetadata(aIndex));
+                    aIndex += 1;
+                }
 
-            if (aIndex < aLen and aTokens.getStartOffset(aIndex) < bStartCharacter) {
-                try emitToken(self.allocator, &result, &lastEndOffset, bStartCharacter, aTokens.getMetadata(aIndex));
-            }
+                if (aIndex < aLen and aTokens.getStartOffset(aIndex) < bStartCharacter) {
+                    try emitToken(self.allocator, &result, &lastEndOffset, bStartCharacter, aTokens.getMetadata(aIndex));
+                }
 
-            while (aIndex < aLen and aTokens.getEndOffset(aIndex) < bEndCharacter) {
-                const metadata: TokenMetadata = @bitCast((@as(u32, @bitCast(aTokens.getMetadata(aIndex))) & aMask) | (@as(u32, @bitCast(bMetadata)) & bMaskBits));
-                try emitToken(self.allocator, &result, &lastEndOffset, aTokens.getEndOffset(aIndex), metadata);
-                aIndex += 1;
-            }
+                while (aIndex < aLen and aTokens.getEndOffset(aIndex) < bEndCharacter) {
+                    const metadata: TokenMetadata = @bitCast((@as(u32, @bitCast(aTokens.getMetadata(aIndex))) & aMask) | (@as(u32, @bitCast(bMetadata)) & bMaskBits));
+                    try emitToken(self.allocator, &result, &lastEndOffset, aTokens.getEndOffset(aIndex), metadata);
+                    aIndex += 1;
+                }
 
-            if (aIndex < aLen) {
-                const metadata: TokenMetadata = @bitCast((@as(u32, @bitCast(aTokens.getMetadata(aIndex))) & aMask) | (@as(u32, @bitCast(bMetadata)) & bMaskBits));
-                try emitToken(self.allocator, &result, &lastEndOffset, bEndCharacter, metadata);
-                if (aTokens.getEndOffset(aIndex) == bEndCharacter) aIndex += 1;
-            } else {
-                const aMergeIndex = @min(if (aIndex == 0) 0 else aIndex - 1, aLen - 1);
-                const metadata: TokenMetadata = @bitCast((@as(u32, @bitCast(aTokens.getMetadata(aMergeIndex))) & aMask) | (@as(u32, @bitCast(bMetadata)) & bMaskBits));
-                try emitToken(self.allocator, &result, &lastEndOffset, bEndCharacter, metadata);
+                if (aIndex < aLen) {
+                    const metadata: TokenMetadata = @bitCast((@as(u32, @bitCast(aTokens.getMetadata(aIndex))) & aMask) | (@as(u32, @bitCast(bMetadata)) & bMaskBits));
+                    try emitToken(self.allocator, &result, &lastEndOffset, bEndCharacter, metadata);
+                    if (aTokens.getEndOffset(aIndex) == bEndCharacter) aIndex += 1;
+                } else {
+                    const aMergeIndex = @min(if (aIndex == 0) 0 else aIndex - 1, aLen - 1);
+                    const metadata: TokenMetadata = @bitCast((@as(u32, @bitCast(aTokens.getMetadata(aMergeIndex))) & aMask) | (@as(u32, @bitCast(bMetadata)) & bMaskBits));
+                    try emitToken(self.allocator, &result, &lastEndOffset, bEndCharacter, metadata);
+                }
             }
         }
+        if (result.items.len == 0) return aTokens;
 
         while (aIndex < aLen) {
             try emitToken(self.allocator, &result, &lastEndOffset, aTokens.getEndOffset(aIndex), aTokens.getMetadata(aIndex));

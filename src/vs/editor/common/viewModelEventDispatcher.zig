@@ -361,7 +361,7 @@ pub const ModelOptionsChangedEvent = struct {
 };
 
 pub const ModelTokensChangedEvent = struct {
-    event: *const text_events.ModelTokensChangedEvent,
+    event: text_events.ModelTokensChangedEvent,
 
     pub fn isNoOp(_: ModelTokensChangedEvent) bool {
         return false;
@@ -467,10 +467,17 @@ pub const OutgoingViewModelEvent = union(OutgoingViewModelEventKind) {
         switch (self.*) {
             .CursorStateChanged => |*event| event.deinit(allocator),
             .ModelContentChanged => |*event| event.event.deinit(allocator),
+            .ModelTokensChanged => |event| allocator.free(event.event.ranges),
             else => {},
         }
     }
 };
+
+// Token producers borrow their ranges only for the callback. A batch or
+// re-entrant dispatch may outlive it, so queued events own their ranges.
+fn releaseViewEvents(allocator: Allocator, events: []const ViewEvent) void {
+    for (events) |event| if (event == .ViewTokensChanged) allocator.free(event.ViewTokensChanged.ranges);
+}
 
 pub const ViewModelEventsCollector = struct {
     allocator: Allocator,
@@ -486,12 +493,18 @@ pub const ViewModelEventsCollector = struct {
     }
 
     pub fn deinit(self: *ViewModelEventsCollector) void {
+        releaseViewEvents(self.allocator, self.view_events.items);
         self.view_events.deinit(self.allocator);
         self.outgoing_events.deinit(self.allocator);
     }
 
     pub fn emitViewEvent(self: *ViewModelEventsCollector, event: ViewEvent) !void {
-        try self.view_events.append(self.allocator, event);
+        try self.view_events.ensureUnusedCapacity(self.allocator, 1);
+        var owned = event;
+        if (event == .ViewTokensChanged) {
+            owned.ViewTokensChanged.ranges = try self.allocator.dupe(view_events.ViewTokensChangedRange, event.ViewTokensChanged.ranges);
+        }
+        self.view_events.appendAssumeCapacity(owned);
     }
 
     pub fn emitOutgoingEvent(self: *ViewModelEventsCollector, event: OutgoingViewModelEvent) !void {
@@ -524,6 +537,7 @@ pub const ViewModelEventDispatcher = struct {
 
     pub fn deinit(self: *ViewModelEventDispatcher) void {
         if (self.view_event_queue) |*queue| {
+            releaseViewEvents(self.allocator, queue.items);
             queue.deinit(self.allocator);
             self.view_event_queue = null;
         }
@@ -608,7 +622,10 @@ pub const ViewModelEventDispatcher = struct {
             self.collector = null;
 
             for (collector.outgoing_events.items) |event| self.addOutgoingEvent(event);
-            if (collector.view_events.items.len > 0) self.emitMany(collector.view_events.items);
+            if (collector.view_events.items.len > 0) {
+                self.emitMany(collector.view_events.items);
+                collector.view_events.clearRetainingCapacity();
+            }
             collector.deinit();
         }
         self.emitOutgoingEvents();
@@ -622,10 +639,11 @@ pub const ViewModelEventDispatcher = struct {
 
     fn emitMany(self: *ViewModelEventDispatcher, events: []const ViewEvent) void {
         if (self.view_event_queue) |*queue| {
-            queue.appendSlice(self.allocator, events) catch return;
+            queue.appendSlice(self.allocator, events) catch return releaseViewEvents(self.allocator, events);
         } else {
             var queue: std.ArrayList(ViewEvent) = .empty;
             queue.appendSlice(self.allocator, events) catch {
+                releaseViewEvents(self.allocator, events);
                 queue.deinit(self.allocator);
                 return;
             };
@@ -645,18 +663,14 @@ pub const ViewModelEventDispatcher = struct {
         while (self.view_event_queue) |queue| {
             self.view_event_queue = null;
 
+            var owned = queue;
+            defer owned.deinit(self.allocator);
+            defer releaseViewEvents(self.allocator, queue.items);
             // Use a clone of the handler list; handlers may remove themselves.
-            const handlers = self.allocator.dupe(*ViewEventHandler, self.event_handlers.items) catch {
-                var owned = queue;
-                owned.deinit(self.allocator);
-                return;
-            };
+            const handlers = self.allocator.dupe(*ViewEventHandler, self.event_handlers.items) catch return;
             defer self.allocator.free(handlers);
 
             for (handlers) |handler| handler.handleEvents(queue.items);
-
-            var owned = queue;
-            owned.deinit(self.allocator);
         }
     }
 };

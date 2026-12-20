@@ -1,6 +1,7 @@
 // Port of `src/vs/editor/contrib/semanticTokens/browser/viewportSemanticTokens.ts`.
-// Editor scroll/model events schedule a cancellable visible-range query while
-// complete document coloring is unavailable. The shared sparse token store
+// Editor scroll/model events schedule cancellable queries for the viewport
+// and nearby view lines, preserving wrap columns and skipping folded lines.
+// While complete document coloring is unavailable the shared sparse token store
 // merges the result and emits the normal token-view events.
 const std = @import("std");
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
@@ -206,13 +207,18 @@ pub const ViewportSemanticTokensContribution = struct {
             if (model.hasSomeSemanticTokens()) try model.setSemanticTokens(null, false);
             return;
         }
-        if (theme == null or !svc.registry.has(model)) return;
-        const visible = self.editor.visibleModelRange();
-        const first = @min(model.getLineCount(), @max(1, visible.startLineNumber));
-        const last = @max(first, @min(model.getLineCount(), visible.endLineNumber));
-        const range = Range.init(first, 1, last, model.getLineMaxColumn(last));
+        if (!svc.registry.has(model)) {
+            if (model.hasSomeSemanticTokens()) try model.setSemanticTokens(null, false);
+            return;
+        }
+        if (theme == null) return;
+        const ranges = try self.editor.getVisibleRangesPlusViewportAboveBelow(self.editor.allocator);
+        defer self.editor.allocator.free(ranges);
+        for (ranges) |range| try self.requestRange(model, svc.registry, range);
+    }
+    fn requestRange(self: *ViewportSemanticTokensContribution, model: *TextModel, registry: *Registry, range: Range) !void {
         try self.outstanding.ensureUnusedCapacity(self.editor.allocator, 1);
-        const request = try RangeRequest.create(self.editor.allocator, svc.registry, model, .{ .context = self, .complete = ready });
+        const request = try RangeRequest.create(self.editor.allocator, registry, model, .{ .context = self, .complete = ready });
         self.outstanding.appendAssumeCapacity(.{ .handle = request, .range = range, .version = model.getVersionId(), .started = time.milliTimestamp(self.editor.clockIo()) });
         request.start(model, range);
     }
