@@ -509,7 +509,9 @@ pub fn CancelablePromise(comptime Owner: type, comptime Args: type, comptime Res
             self.pending = null;
             r.task.detach();
             r.source.cancel();
-            _ = r.future.cancel(r.queue.io) catch {};
+            if (!dispatch.cancelUnstarted(r.queue.io, &r.future, error.CancellationError)) {
+                _ = r.future.cancel(r.queue.io) catch {};
+            }
             r.dispose();
         }
     };

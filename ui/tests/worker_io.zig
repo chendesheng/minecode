@@ -586,6 +586,32 @@ test "WorkerIo cancelTask preserves caller fiber pending cancelation" {
     try parent.cancel(io);
 }
 
+test "WorkerIo cancelUnstarted removes a queued future without yielding" {
+    var runtime = try WorkerIo.init(std.testing.allocator, std.testing.io, .{});
+    defer runtime.deinit();
+    const io = runtime.io();
+    const Probe = struct {
+        ran: bool = false,
+        fn queued(self: *@This()) anyerror!u8 {
+            self.ran = true;
+            return 7;
+        }
+    };
+    var probe: Probe = .{};
+    var future = try io.concurrent(Probe.queued, .{&probe});
+    try std.testing.expect(runtime.hasReady());
+    try std.testing.expect(WorkerIo.cancelUnstarted(io, &future, error.Canceled));
+    try std.testing.expectError(error.Canceled, future.cancel(io));
+    try std.testing.expect(!probe.ran);
+    try std.testing.expect(!runtime.hasReady());
+
+    var started = try io.concurrent(Probe.queued, .{&probe});
+    try std.testing.expect(runtime.dispatch());
+    try std.testing.expect(probe.ran);
+    try std.testing.expect(!WorkerIo.cancelUnstarted(io, &started, error.Canceled));
+    try std.testing.expectEqual(@as(u8, 7), try started.await(io));
+}
+
 test "WorkerIo swapCancelProtection defers cancelation until unblocked" {
     var runtime = try WorkerIo.init(std.testing.allocator, std.testing.io, .{});
     defer runtime.deinit();

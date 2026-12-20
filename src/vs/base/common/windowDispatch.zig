@@ -17,6 +17,12 @@ pub fn backingIo(io: std.Io) std.Io {
     return WorkerIo.backingIo(io);
 }
 
+/// Cancels a queued WorkerIo future before its producer starts, without
+/// yielding the caller fiber to the window loop.
+pub fn cancelUnstarted(io: std.Io, future: anytype, canceled: @TypeOf(future.*.result)) bool {
+    return WorkerIo.cancelUnstarted(io, future, canceled);
+}
+
 pub const Wake = window_queue.Wake;
 pub const WindowEvent = window_queue.WindowEvent;
 pub const WindowEventEmitter = window_queue.WindowEventEmitter;

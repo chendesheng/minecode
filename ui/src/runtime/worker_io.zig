@@ -487,6 +487,42 @@ pub const WorkerIo = struct {
         self.enqueueLocked(task);
     }
 
+    fn removeQueued(self: *Self, task: *Task) bool {
+        self.mutex.lockUncancelable(self.backing);
+        defer self.mutex.unlock(self.backing);
+        if (task.queued) {
+            var prev: ?*Task = null;
+            var current = self.head;
+            while (current) |item| {
+                if (item == task) {
+                    if (prev) |previous| previous.next = item.next else self.head = item.next;
+                    if (self.tail == item) self.tail = prev;
+                    item.next = null;
+                    item.queued = false;
+                    return true;
+                }
+                prev = item;
+                current = item.next;
+            }
+            return false;
+        }
+        if (!task.batch_queued) return false;
+        var prev: ?*Task = null;
+        var current = self.batch_head;
+        while (current) |item| {
+            if (item == task) {
+                if (prev) |previous| previous.batch_next = item.batch_next else self.batch_head = item.batch_next;
+                if (self.batch_tail == item) self.batch_tail = prev;
+                item.batch_next = null;
+                item.batch_queued = false;
+                return true;
+            }
+            prev = item;
+            current = item.batch_next;
+        }
+        return false;
+    }
+
     fn next(self: *Self, wait: bool) ?*Task {
         var now: i96 = 0;
         var has_now = false;
@@ -623,6 +659,7 @@ pub const WorkerIo = struct {
         queued: bool = false,
         batch_next: ?*Task = null,
         batch_queued: bool = false,
+        started: bool = false,
         done: bool = false,
         cancel_state: CancelState = .none,
         cancel_protection: Io.CancelProtection = .unblocked,
@@ -635,6 +672,7 @@ pub const WorkerIo = struct {
 
         fn entry(context: *anyopaque) noreturn {
             const self: *Task = @ptrCast(@alignCast(context));
+            self.started = true;
             switch (self.start) {
                 .future => |start| start(self.args.slice().ptr, self.result.slice().ptr),
                 .group => |start| start(self.args.slice().ptr),
@@ -775,6 +813,25 @@ pub const WorkerIo = struct {
         const task: *Task = @ptrCast(@alignCast(future));
         task.requestCancel();
         self.awaitTaskInner(task, result, false);
+    }
+
+    /// Removes and destroys a future whose task is still queued, writing the
+    /// caller-supplied cancellation result. Returns false when the task has
+    /// already started or completed, in which case the caller must cancel or
+    /// await it normally.
+    pub fn cancelUnstarted(serial: Io, future: anytype, canceled: @TypeOf(future.*.result)) bool {
+        if (serial.vtable != &vtable) return false;
+        const self = fromOpaque(serial.userdata);
+        self.assertOwner();
+        const any_future = future.any_future orelse return false;
+        const task: *Task = @ptrCast(@alignCast(any_future));
+        if (task.started or task.done or task.waiter != null) return false;
+        if (!self.removeQueued(task)) return false;
+        task.done = true;
+        future.result = canceled;
+        future.any_future = null;
+        self.destroyTask(task);
+        return true;
     }
 
     const GroupState = struct {
