@@ -23,6 +23,13 @@ bundle `host/dist` or `host/dist/extensions` are deliberately absent:
   HTML language-feature packages are user downloads from Open VSX with their
   own SDKs. The shared TypeScript SDK is not installed in the archive.
 
+Swift 2.18.1 loads `node-pty` from the application directory during activation.
+Its npm tarball contains binaries for every platform. After `npm ci`,
+`stage.mjs` keeps the license, package manifest, runtime JavaScript and
+prebuilt files for the requested OS and CPU. This includes `spawn-helper`
+on macOS and the ConPTY binaries on Windows. When updating `node-pty`,
+check the file lists in `stage.mjs` against the new package.
+
 Keep the runtime package versions in sync with the corresponding versions in
 `host/package.json`, then regenerate this directory's `package-lock.json` with
 `npm install --package-lock-only --ignore-scripts`.

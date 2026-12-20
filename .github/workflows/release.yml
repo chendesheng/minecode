@@ -159,6 +159,15 @@ jobs:
           done < src/vs/platform/product/common/galleryExtensions.txt
           test ! -e zig-out/lib/minecode/extensions/node_modules/typescript
           test ! -e zig-out/lib/minecode/node_modules/typescript
+          pty=zig-out/lib/minecode/node_modules/node-pty
+          prebuilds=("$pty"/prebuilds/*)
+          test "${#prebuilds[@]}" -eq 1
+          test "${prebuilds[0]}" = "$pty/prebuilds/$MINECODE_TARGET_PLATFORM-$MINECODE_TARGET_ARCH"
+          test ! -e "$pty/third_party"
+          test -z "$(find "$pty" -name '*.pdb' -print)"
+          if [ "${{ matrix.package_target }}" != linux-aarch64-musl ]; then
+            node -e "require('node:assert/strict').equal(typeof require('./$pty').spawn, 'function')"
+          fi
           for grammar in typescript-basics/syntaxes/TypeScript html/syntaxes/html css/syntaxes/css; do
             test -s "zig-out/share/minecode/extensions/$grammar.tmLanguage.json"
           done
