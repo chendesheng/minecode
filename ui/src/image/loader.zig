@@ -6,6 +6,15 @@
 //! upload and placement. The painter then writes placeholder cells, exactly as
 //! a browser resolves `<img src>` and paints the decoded bitmap.
 //!
+//! Animated GIF sources retain every coalesced frame and are uploaded as a
+//! kitty animation (root frame, `a=f` frame transmissions, then `a=a` playback
+//! control) so the terminal advances frames without application timers. The
+//! asynchronous `WorkerIo` path publishes the decoded root frame immediately,
+//! then decodes and uploads the remaining frames one at a time while the UI
+//! renders; playback starts in kitty's loading mode and switches to the final
+//! loop control once every frame is ready. A terminal without animation
+//! support ignores the frame commands and keeps the root frame.
+//!
 //! `setSrc` takes a `ui.WorkerIo`: the load runs as a fiber,
 //! blocking file/network I/O suspends to the worker while the completion
 //! resumes on the window thread, so the cache, terminal runtime and layout can
@@ -53,6 +62,18 @@ pub const Entry = struct {
     width_px: usize,
     height_px: usize,
     payload: decode.Payload,
+    /// Animated GIF frames after the root frame, with their gaps and loop
+    /// count. Retained with the root payload for re-upload after a terminal
+    /// reset or protocol change.
+    animation: ?decode.Animation = null,
+    /// False while a background GIF stream is still appending frames.
+    animation_complete: bool = true,
+    /// Number of animation frames transmitted for the current upload.
+    uploaded_frames: usize = 0,
+    /// Animation playback control was sent for the current upload.
+    animation_started: bool = false,
+    /// Final looping/play count control was sent for the current upload.
+    animation_finished: bool = false,
     image_id: u32 = 0,
     placement_id: u32 = 0,
     uploaded: bool = false,
@@ -78,6 +99,10 @@ pub const Store = struct {
     /// Recalculate virtual document geometry synchronously when physical
     /// cell metrics or protocol support change, independently of load jobs.
     on_runtime_change: ?Wake = null,
+    /// Called when a streaming animation uploads new terminal frame commands.
+    /// Hosts with their own frame scheduler use this to request a render that
+    /// flushes `ui.image.Runtime`.
+    on_animation_frame: ?Wake = null,
     layout_invalidated: ?Wake = null,
     generation: u64 = 0,
 
@@ -95,6 +120,7 @@ pub const Store = struct {
         // finishes while the owner tears down must not schedule frame work.
         self.on_change = null;
         self.on_runtime_change = null;
+        self.on_animation_frame = null;
         self.layout_invalidated = null;
         if (self.group_io) |io| self.group.cancel(io);
         self.clearEntries();
@@ -154,6 +180,10 @@ pub const Store = struct {
 
     pub fn setOnChange(self: *Store, wake: ?Wake) void {
         self.on_change = wake;
+    }
+
+    pub fn setOnAnimationFrame(self: *Store, wake: ?Wake) void {
+        self.on_animation_frame = wake;
     }
 
     /// Called on the document thread after a load changed the cache. The
@@ -252,15 +282,48 @@ pub const Store = struct {
     pub fn ensureUploaded(self: *Store, entry: *Entry) !u32 {
         const runtime = self.imageRuntime() orelse return 0;
         if (!runtime.enabled()) return 0;
-        if (entry.uploaded and entry.image_id != 0) return entry.image_id;
         if (entry.image_id == 0) entry.image_id = runtime.allocId();
         if (entry.placement_id == 0) entry.placement_id = runtime.allocId();
-        switch (entry.payload) {
-            .png => |bytes| try runtime.transmitPng(entry.image_id, bytes),
-            .rgba => |bytes| try runtime.transmitRgba(entry.image_id, entry.width_px, entry.height_px, bytes),
+        if (!entry.uploaded) {
+            switch (entry.payload) {
+                .png => |bytes| try runtime.transmitPng(entry.image_id, bytes),
+                .rgba => |bytes| try runtime.transmitRgba(entry.image_id, entry.width_px, entry.height_px, bytes),
+            }
+            entry.uploaded = true;
+            entry.uploaded_frames = 0;
+            entry.animation_started = false;
+            entry.animation_finished = false;
         }
-        entry.uploaded = true;
+        try self.uploadAnimation(entry, runtime);
         return entry.image_id;
+    }
+
+    fn uploadAnimation(self: *Store, entry: *Entry, runtime: *kitty.Runtime) !void {
+        _ = self;
+        const animation = if (entry.animation) |*value| value else return;
+        std.debug.assert(animation.loaded <= animation.frames.len);
+        while (entry.uploaded_frames < animation.loaded) {
+            const frame = animation.frames[entry.uploaded_frames];
+            switch (frame.payload) {
+                .png => |bytes| try runtime.transmitPngFrame(entry.image_id, bytes, frame.delay_ms),
+                .rgba => |bytes| try runtime.transmitRgbaFrame(entry.image_id, entry.width_px, entry.height_px, bytes, frame.delay_ms),
+            }
+            entry.uploaded_frames += 1;
+        }
+        if (entry.uploaded_frames == 0) return;
+        if (!entry.animation_started) {
+            if (entry.animation_complete) {
+                try runtime.startAnimation(entry.image_id, animation.root_delay_ms, animation.iterations);
+                entry.animation_started = true;
+                entry.animation_finished = true;
+            } else {
+                try runtime.startLoadingAnimation(entry.image_id, animation.root_delay_ms);
+                entry.animation_started = true;
+            }
+        } else if (entry.animation_complete and !entry.animation_finished) {
+            try runtime.startAnimation(entry.image_id, animation.root_delay_ms, animation.iterations);
+            entry.animation_finished = true;
+        }
     }
 
     /// Declares the virtual placement for the rendered `cols x rows` grid. The
@@ -303,6 +366,9 @@ pub const Store = struct {
             }
             entry.uploaded = false;
             entry.has_placement = false;
+            entry.uploaded_frames = 0;
+            entry.animation_started = false;
+            entry.animation_finished = false;
             entry.image_id = 0;
             entry.placement_id = 0;
             entry.placed_cols = 0;
@@ -339,6 +405,7 @@ pub const Store = struct {
             .png => |bytes| self.allocator.free(bytes),
             .rgba => |bytes| self.allocator.free(bytes),
         }
+        if (entry.animation) |*animation| animation.deinit(self.allocator);
         self.allocator.free(entry.src);
         self.allocator.destroy(entry);
     }
@@ -387,6 +454,8 @@ pub const Store = struct {
             .width_px = decoded.width,
             .height_px = decoded.height,
             .payload = decoded.payload,
+            .animation = decoded.animation,
+            .animation_complete = true,
         };
         self.entries.put(self.allocator, entry.src, entry) catch {
             self.destroyEntry(entry);
@@ -409,7 +478,7 @@ pub const Store = struct {
     }
 
     fn runAsyncLoad(self: *Store, owned_key: []u8, io: Io) Io.Cancelable!void {
-        const decoded = load(self, self.allocator, owned_key, io) catch |err| switch (err) {
+        const bytes = self.readBytes(self.allocator, owned_key, io) catch |err| switch (err) {
             error.Canceled => {
                 self.failLoading(owned_key);
                 return error.Canceled;
@@ -420,7 +489,148 @@ pub const Store = struct {
                 return;
             },
         };
+        defer self.allocator.free(bytes);
+        if (bytes.len == 0 or bytes.len > decode.max_file_bytes) {
+            self.markFailed(owned_key);
+            self.failLoading(owned_key);
+            return;
+        }
+        if (decode.isGif(bytes)) return self.streamGif(owned_key, io, bytes);
+        const decoded = WorkerIo.workerCall(io, decodeBytes, .{ self.allocator, bytes }) catch {
+            self.markFailed(owned_key);
+            self.failLoading(owned_key);
+            return;
+        };
         self.finish(owned_key, owned_key, decoded);
+    }
+
+    fn publishRoot(self: *Store, key: []const u8, decoded: decode.Decoded) ?*Entry {
+        const entry = self.allocator.create(Entry) catch {
+            var owned = decoded;
+            owned.deinit(self.allocator);
+            return null;
+        };
+        const src = self.allocator.dupe(u8, key) catch {
+            var owned = decoded;
+            owned.deinit(self.allocator);
+            self.allocator.destroy(entry);
+            return null;
+        };
+        entry.* = .{
+            .src = src,
+            .width_px = decoded.width,
+            .height_px = decoded.height,
+            .payload = decoded.payload,
+            .animation = decoded.animation,
+        };
+        self.entries.put(self.allocator, entry.src, entry) catch {
+            self.destroyEntry(entry);
+            return null;
+        };
+        return entry;
+    }
+
+    fn streamGif(self: *Store, owned_key: []u8, io: Io, bytes: []const u8) Io.Cancelable!void {
+        var key_owned = true;
+        defer if (key_owned) self.allocator.free(owned_key);
+        const first = WorkerIo.workerCall(io, decodeFirstFrame, .{ self.allocator, bytes }) catch {
+            self.markFailed(owned_key);
+            self.failLoading(owned_key);
+            key_owned = false;
+            return;
+        };
+        const entry = self.publishRoot(owned_key, first) orelse {
+            self.failLoading(owned_key);
+            key_owned = false;
+            return;
+        };
+        _ = self.loading.fetchRemove(owned_key);
+        if (self.imageRuntime()) |runtime| {
+            if (runtime.enabled()) _ = self.ensureUploaded(entry) catch {};
+        }
+        self.generation +%= 1;
+        if (self.on_change) |wake| wake.notify(wake.context);
+        self.invalidateLayout();
+        self.notifyAnimationFrame();
+
+        var stream = WorkerIo.workerCall(io, decodeStreamInit, .{bytes}) catch {
+            entry.animation_complete = true;
+            self.invalidateLayout();
+            return;
+        };
+        defer WorkerIo.workerCall(io, decodeStreamDeinit, .{&stream});
+
+        // The quick first frame used the GIF's own frame dimensions; streamed
+        // frames are coalesced onto the logical-screen canvas. Keep the root
+        // static if those differ.
+        if (stream.width != entry.width_px or stream.height != entry.height_px) return;
+        if (stream.frame_count <= 1) return;
+        const current_entry = self.entries.get(owned_key) orelse return;
+        if (current_entry != entry) return;
+        const frames = self.allocator.alloc(decode.Frame, stream.frame_count - 1) catch return;
+        entry.animation = .{
+            .frames = frames,
+            .loaded = 0,
+            .root_delay_ms = stream.root_delay_ms,
+            .iterations = stream.iterations,
+        };
+        entry.animation_complete = false;
+        entry.uploaded_frames = 0;
+        entry.animation_started = false;
+        entry.animation_finished = false;
+        stream.skipRoot();
+
+        while (true) {
+            const maybe_frame = WorkerIo.workerCall(io, decodeStreamNext, .{ &stream, self.allocator }) catch |err| switch (err) {
+                error.Canceled => return error.Canceled,
+                else => {
+                    if (self.entries.get(owned_key)) |current| {
+                        current.animation_complete = true;
+                        if (self.imageRuntime()) |runtime| {
+                            if (runtime.enabled() and current.uploaded and current.animation_started and !current.animation_finished) {
+                                runtime.stopAnimation(current.image_id) catch {};
+                                current.animation_finished = true;
+                            }
+                        }
+                        self.invalidateLayout();
+                        self.notifyAnimationFrame();
+                    }
+                    return;
+                },
+            };
+            const frame = maybe_frame orelse break;
+            const current = self.entries.get(owned_key) orelse {
+                freePayload(self.allocator, frame.payload);
+                return;
+            };
+            const animation = if (current.animation) |*value| value else {
+                freePayload(self.allocator, frame.payload);
+                return;
+            };
+            if (animation.loaded >= animation.frames.len) {
+                freePayload(self.allocator, frame.payload);
+                return;
+            }
+            animation.frames[animation.loaded] = frame;
+            animation.loaded += 1;
+            if (self.imageRuntime()) |runtime| {
+                if (runtime.enabled()) _ = self.ensureUploaded(current) catch {};
+            }
+            self.notifyAnimationFrame();
+        }
+
+        if (self.entries.get(owned_key)) |current| {
+            current.animation_complete = true;
+            if (self.imageRuntime()) |runtime| {
+                if (runtime.enabled()) _ = self.ensureUploaded(current) catch {};
+            }
+            self.notifyAnimationFrame();
+            self.invalidateLayout();
+        }
+    }
+
+    fn notifyAnimationFrame(self: *Store) void {
+        if (self.on_animation_frame) |wake| wake.notify(wake.context);
     }
 
     fn load(self: *Store, allocator: Allocator, key: []const u8, io: Io) !decode.Decoded {
@@ -432,7 +642,30 @@ pub const Store = struct {
     }
 
     fn decodeBytes(allocator: Allocator, bytes: []const u8) (Allocator.Error || decode.DecodeError)!decode.Decoded {
+        return decode.decodeAnimated(allocator, bytes);
+    }
+
+    fn decodeFirstFrame(allocator: Allocator, bytes: []const u8) (Allocator.Error || decode.DecodeError)!decode.Decoded {
         return decode.decode(allocator, bytes);
+    }
+
+    fn decodeStreamInit(bytes: []const u8) (Allocator.Error || decode.DecodeError)!decode.Stream {
+        return decode.initStream(bytes);
+    }
+
+    fn decodeStreamNext(stream: *decode.Stream, allocator: Allocator) (decode.StreamError || error{Canceled})!?decode.Frame {
+        return stream.nextFrame(allocator);
+    }
+
+    fn decodeStreamDeinit(stream: *decode.Stream) void {
+        stream.deinit();
+    }
+
+    fn freePayload(allocator: Allocator, payload: decode.Payload) void {
+        switch (payload) {
+            .png => |value| allocator.free(value),
+            .rgba => |value| allocator.free(value),
+        }
     }
 
     fn readBytes(self: *Store, allocator: Allocator, key: []const u8, io: Io) ![]u8 {

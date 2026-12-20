@@ -142,11 +142,12 @@ See also: [root README](../README.md), [design notes](../docs/design.md).
 - `RowHost`, the retained virtualized DOM row host used by the shared list/tree
   contract: pooled visible rows, template disposal and a sticky-row overlay.
 - A double-buffered `CellGrid` renderer that emits only the ANSI frame diff.
-- Kitty graphics support in `ui/src/terminal/image.zig`: capability probe, PNG/RGBA
-  transmission, virtual placements, image deletion and Unicode-placeholder
-  cells (`U+10EEEE` + row/column diacritics + the image id in the foreground
-  color). `Runtime` owns the id space. `Window.render` flushes queued uploads
-  and placements after painting and before sending the frame. Hosts composing
+- Kitty graphics support in `ui/src/terminal/image.zig`: capability probe,
+  PNG/RGBA transmission, animation frames (`a=f`) and playback control
+  (`a=a`), virtual placements, image deletion and Unicode-placeholder cells
+  (`U+10EEEE` + row/column diacritics + the image id in the foreground color).
+  `Runtime` owns the id space. `Window.render` flushes queued uploads and
+  placements after painting and before sending the frame. Hosts composing
   their own frames flush the runtime before `Window.present`.
   `putPlaceholder` writes ordinary cells so the
   frame diff, clipping and scrolling need no special image layer.
@@ -154,9 +155,15 @@ See also: [root README](../README.md), [design notes](../docs/design.md).
   against the document's base path, reads or fetches it (file, `data:` and
   `http(s)`) and caches the result per document. The shared decoder in
   `ui/src/image/decode.zig` passes PNG through unchanged. MagickWand handles
-  JPEG, BMP and the first image in GIF, ICO and TIFF files. LunaSVG renders
-  static SVG to PNG using installed system fonts. External image references
-  are disabled. Loads run as `ui.WorkerIo` fibers. Blocking I/O suspends
+  JPEG, BMP and the first image in ICO and TIFF files; animated GIFs on the
+  DOM path publish their first frame immediately, then coalesce and encode
+  remaining frames incrementally through kitty animation frames and playback
+  control (`a=a` loading mode while streaming, final loop control when
+  complete), while terminals without animation keep the root frame. The
+  media-preview decoder keeps the first GIF frame. LunaSVG
+  renders static SVG to PNG using installed system fonts. External image
+  references are disabled. Loads run as `ui.WorkerIo` fibers. Blocking I/O
+  suspends
   to the worker and the completion resumes on the window thread,
   so the cache, terminal upload and layout are touched safely; a plain
   `std.Io` loads inline. The painter uploads lazily and declares the kitty
@@ -293,15 +300,19 @@ for ([_][]const u8{ "Install", "Launch" }) |label| {
 }
 ```
 
-`example-image` demonstrates the DOM `img` element. The block image is
-downloaded from the internet by the ui image store (`Node.setSrc` with the
-runner's `ui.WorkerIo`); the caption reports the decoded size, and
-a failed download keeps the alt text. An atomic inline image shows the explicit
-`Node.setImage` path, and a third `img` with no data paints its `alt` text. The
-default URL is `https://httpbin.org/image/png`; `-Durl=https://…` selects
-another. It probes the terminal for kitty graphics and Unicode placeholders
-after entering raw mode; kitty, Ghostty and Rex render the pixels, and any other
-terminal shows the alt-text fallback. The scene is also in the gallery.
+`example-image` demonstrates the DOM `img` element. The block image is the
+Swift walkthrough animated GIF loaded directly as `<img src="<url>">` through
+the ui image store (`Node.setSrc` with the runner's `ui.WorkerIo`); the caption
+reports the decoded size and frame count, and a failed download keeps the alt
+text. Terminals that support kitty animation play every frame; terminals
+without animation keep the first frame. An atomic inline image shows the
+explicit `Node.setImage` path, and a third `img` with no data paints its `alt`
+text. The default URL is
+`https://github.com/swiftlang/vscode-swift/raw/HEAD/assets/walkthrough/images/createNewProject.gif`;
+`-Durl=https://…` selects another. It probes the terminal for kitty graphics and
+Unicode placeholders after entering raw mode; kitty, Ghostty and Rex render the
+pixels, and any other terminal shows the alt-text fallback. The scene is also
+in the gallery.
 
 `zig build ui-examples` opens the fullscreen gallery instead of running all
 examples in sequence: a side navigation menu on the left and the selected

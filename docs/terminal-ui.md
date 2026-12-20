@@ -1366,6 +1366,33 @@ window thread, where it updates the cache and invalidates the layout; a plain
 virtual placement for the rendered grid, so rebuilding a view tree or scrolling
 does not refetch.
 
+Animated GIFs stream on the asynchronous `<img>` path instead of waiting for
+every frame. The loader first decodes only the root frame (`decode` with
+MagickWand bounded to one scene), publishes its entry, uploads it, and triggers
+a layout/render so the first frame appears immediately. It then creates a
+`decode.Stream` (`initStream`, which reads and coalesces the GIF once on the
+worker), and pulls one frame per worker turn with `Stream.nextFrame`. Each
+encoded frame is stored in the entry (PNG, or RGBA when PNG encoding fails),
+queued on the kitty runtime with `a=f` (repeating `a=f` on continuation chunks,
+`z=` carrying the frame gap), and announced through `Store.on_animation_frame`
+so a host with its own scheduler can request a presentation that flushes the
+runtime. On the first extra frame the loader sends
+`a=a,i=...,r=1,z=...,s=2,q=2` (kitty's loading mode, which plays received
+frames and waits at the last one); once every frame is queued it switches to
+`a=a,i=...,r=1,z=...,s=3,v=...,q=2`. GIF delays under 20 ms, including zero,
+become 100 ms; GIF loops map to kitty's encoding (`v=1` loops forever,
+`v=plays+1` stops after the requested finite plays). The terminal advances
+frames itself, so the UI needs no per-frame timers or redraws.
+Frame payloads and timing are retained per entry and re-uploaded after a
+terminal clear, cell-size change, or protocol change; an interrupted stream
+keeps the partial animation and stops its loading playback. A synchronous
+`std.Io` load still uses `decodeAnimated` and decodes the whole GIF before
+completing. Terminals that implement Unicode placeholders without kitty
+animation ignore the frame and control commands and keep the root frame.
+Animations over 1024 frames or 128 million total pixels are rejected as too
+large (the streaming path falls back to the static root frame); the media
+preview's direct `decode` path still keeps only the first GIF frame.
+
 Remote responses also pass through the runtime-shared HTTP response cache in
 `ui/src/net/http_cache.zig`. Its policy is a Zig port of WebKit's
 `CacheValidation` and the relevant `NetworkCache` decisions: `Cache-Control`
@@ -1385,12 +1412,17 @@ fetch returns status, headers and body, so the workbench's ported request
 service remains the transport (proxy and 30 s deadline) while `ui` owns caching.
 
 `zig build ui-example-image` (or the `image` scene in
-`zig build ui-examples`) downloads a block image from the internet through
-`Node.setSrc` and the runner's window Io (choose the source with
-`-Durl=https://…`, default `https://httpbin.org/image/png`), shows an atomic
-inline image through the explicit `setImage` path and the alt-text fallback, and
-probes the terminal for kitty graphics after entering raw mode. A failed
-download keeps the alt text.
+`zig build ui-examples`) loads a block image directly as `<img src="<url>">`
+through `Node.setSrc` and the runner's window Io (choose the source with
+`-Durl=https://…`, default the Swift walkthrough
+`https://github.com/swiftlang/vscode-swift/raw/HEAD/assets/walkthrough/images/createNewProject.gif`).
+The block image is an animated GIF: its coalesced frames upload through the
+kitty animation commands and play while the example waits for `q`; the first
+frame renders before the rest of the GIF finishes decoding, and terminals
+without animation keep that frame. The scene also shows an atomic inline image
+through the explicit `setImage` path and the alt-text fallback, and probes the
+terminal for kitty graphics after entering raw mode. A failed download keeps
+the alt text.
 
 `ul` and `ol` contain `li` boxes with generated outside markers. Following
 TermDOM, each list counts its own visible items in tree order. Ordered lists
@@ -1470,7 +1502,8 @@ The pane/view split mirrors the Markdown contribution: `mediaPreview/common`
 validates the path pattern and LFS pointers, the `ui` image decoder
 (`ui/src/image/decode.zig`, re-exported by `mediaPreview/common/mediaImage.zig`)
 decodes with the pinned MagickWand static build (PNG passes through;
-JPEG/GIF/BMP/ICO/TIFF are encoded as PNG, or RGBA when that encoder fails).
+JPEG/GIF/BMP/ICO/TIFF are encoded as PNG, or RGBA when that encoder fails;
+this preview decodes the first GIF frame).
 For ICO, the decoder identifies the format from the file header even when
 the URL has no extension. It reads the first icon, which can contain a bitmap
 or an embedded PNG. Static SVG goes through LunaSVG on the same worker.

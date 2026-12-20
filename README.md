@@ -135,7 +135,8 @@ Markdown previews and extension READMEs show nested lists, aligned numbers,
 read-only task checkboxes and tables that wrap to fit the pane. Click a
 disclosure triangle or its summary to open or close a section. Terminals
 with kitty graphics support show images inline with text and links, with
-HTML dimensions rounded to terminal cells. Other terminals show the alt text.
+HTML dimensions rounded to terminal cells. Animated GIFs play where the
+terminal supports kitty graphics animation. Other terminals show the alt text.
 Press **Ctrl-F** in a Markdown preview to find rendered text; **Enter** and
 **Shift-Enter** move through matches and **Escape** keeps the current match
 selected. **/** opens find, **j**/**k** scroll a rendered row and

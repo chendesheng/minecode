@@ -66,12 +66,52 @@ test "image: runtime chunks PNG transmissions and places a virtual grid" {
     try std.testing.expect(!runtime.hasPending());
 }
 
+test "image: runtime encodes animation frames and playback control" {
+    const allocator = std.testing.allocator;
+    var runtime = Runtime.init(allocator);
+    defer runtime.deinit();
+    runtime.setProtocol(.unicode_placeholders);
+
+    const frame_bytes = try allocator.alloc(u8, 7000);
+    defer allocator.free(frame_bytes);
+    @memset(frame_bytes, 0xCD);
+
+    try runtime.transmitPng(7, "root");
+    try runtime.transmitPngFrame(7, frame_bytes, 250);
+    try runtime.startLoadingAnimation(7, 120);
+    try runtime.startAnimation(7, 120, 0);
+    try runtime.transmitRgbaFrame(8, 2, 2, "RGBA", 80);
+    try runtime.startAnimation(8, 50, 3);
+    try runtime.stopAnimation(8);
+
+    var output: std.Io.Writer.Allocating = .init(allocator);
+    defer output.deinit();
+    try runtime.flush(&output.writer);
+    const text = output.written();
+
+    try std.testing.expect(std.mem.indexOf(u8, text, "\x1b_Ga=t,f=100,i=7,q=2,m=0;") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "\x1b_Ga=f,f=100,z=250,i=7,q=2,m=1;") != null);
+    // Animation frame continuation chunks must repeat a=f.
+    try std.testing.expect(std.mem.indexOf(u8, text, "\x1b_Ga=f,m=1;") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "\x1b_Ga=f,m=0;") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "\x1b_Ga=a,i=7,r=1,z=120,s=2,q=2\x1b\\") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "\x1b_Ga=a,i=7,r=1,z=120,s=3,v=1,q=2\x1b\\") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "\x1b_Ga=f,f=32,s=2,v=2,z=80,i=8,q=2,m=0;") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "\x1b_Ga=a,i=8,r=1,z=50,s=3,v=4,q=2\x1b\\") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "\x1b_Ga=a,i=8,s=1,q=2\x1b\\") != null);
+    try std.testing.expect(!runtime.hasPending());
+}
+
 test "image: a disabled runtime emits nothing" {
     const allocator = std.testing.allocator;
     var runtime = Runtime.init(allocator);
     defer runtime.deinit();
 
     try runtime.transmitPng(1, "not an image");
+    try runtime.transmitPngFrame(1, "not an image", 100);
+    try runtime.startLoadingAnimation(1, 100);
+    try runtime.startAnimation(1, 100, 0);
+    try runtime.stopAnimation(1);
     try runtime.placeVirtual(1, 1, 2, 2);
     try runtime.deleteImage(1);
     try std.testing.expect(!runtime.hasPending());

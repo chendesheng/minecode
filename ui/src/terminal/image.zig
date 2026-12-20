@@ -2,7 +2,8 @@
 //!
 //! Images are placed with the protocol's *Unicode placeholders*: an image is
 //! transmitted once (PNG, or raw RGBA when a decoded image cannot be encoded as
-//! PNG) and a virtual placement declares its `columns x rows` grid. Each cell
+//! PNG), animation frames are added with `a=f` and started with `a=a`, and a
+//! virtual placement declares the `columns x rows` grid. Each cell
 //! of that grid is then an ordinary text cell containing `U+10EEEE` followed by
 //! one combining diacritic for the row and one for the column; the foreground
 //! color carries the 24-bit image id. Because the placeholder is normal text,
@@ -510,6 +511,17 @@ pub const Runtime = struct {
         try self.transmit(image_id, "f=100", bytes);
     }
 
+    /// Queues an animation frame (frame 2 and later) for an existing image.
+    /// `delay_ms` is the display gap before the next frame is shown. The
+    /// root frame is uploaded with `transmitPng`/`transmitRgba` and its gap is
+    /// set by `startAnimation`.
+    pub fn transmitPngFrame(self: *Runtime, image_id: u32, bytes: []const u8, delay_ms: u32) !void {
+        if (!self.enabled() or image_id == 0 or bytes.len == 0) return;
+        var description: [48]u8 = undefined;
+        const text = try std.fmt.bufPrint(&description, "f=100,z={d}", .{delay_ms});
+        try self.transmitAnimationFrame(image_id, text, bytes);
+    }
+
     pub fn transmitRgba(
         self: *Runtime,
         image_id: u32,
@@ -523,13 +535,84 @@ pub const Runtime = struct {
         try self.transmit(image_id, description, pixels);
     }
 
+    pub fn transmitRgbaFrame(
+        self: *Runtime,
+        image_id: u32,
+        width: usize,
+        height: usize,
+        pixels: []const u8,
+        delay_ms: u32,
+    ) !void {
+        if (!self.enabled() or image_id == 0 or pixels.len == 0) return;
+        var description: [64]u8 = undefined;
+        const text = try std.fmt.bufPrint(&description, "f=32,s={d},v={d},z={d}", .{ width, height, delay_ms });
+        try self.transmitAnimationFrame(image_id, text, pixels);
+    }
+
+    /// Sets the root frame's display gap and starts terminal-driven animation.
+    /// `iterations` follows GIF semantics: 0 loops forever, 1 plays once and
+    /// N plays N times. The protocol encodes an infinite loop as `v=1` and a
+    /// finite playback count as `v=plays+1`.
+    pub fn startAnimation(self: *Runtime, image_id: u32, root_delay_ms: u32, iterations: u32) !void {
+        if (!self.enabled() or image_id == 0) return;
+        const loop_value: u64 = if (iterations == 0)
+            1
+        else
+            @min(@as(u64, iterations) + 1, std.math.maxInt(u32));
+        var control: [128]u8 = undefined;
+        const text = try std.fmt.bufPrint(&control, "a=a,i={d},r=1,z={d},s=3,v={d},q=2", .{
+            image_id,
+            root_delay_ms,
+            loop_value,
+        });
+        try self.append(text, "");
+    }
+
+    /// Starts terminal-driven playback before all frames are uploaded. The
+    /// terminal plays the available frames and pauses at the last received one
+    /// until more `a=f` frames arrive or `startAnimation` switches to normal
+    /// playback.
+    pub fn startLoadingAnimation(self: *Runtime, image_id: u32, root_delay_ms: u32) !void {
+        if (!self.enabled() or image_id == 0) return;
+        var control: [128]u8 = undefined;
+        const text = try std.fmt.bufPrint(&control, "a=a,i={d},r=1,z={d},s=2,q=2", .{
+            image_id,
+            root_delay_ms,
+        });
+        try self.append(text, "");
+    }
+
+    /// Stops playback while keeping the currently displayed frame, used when a
+    /// streaming decode fails partway through.
+    pub fn stopAnimation(self: *Runtime, image_id: u32) !void {
+        if (!self.enabled() or image_id == 0) return;
+        var control: [64]u8 = undefined;
+        const text = try std.fmt.bufPrint(&control, "a=a,i={d},s=1,q=2", .{image_id});
+        try self.append(text, "");
+    }
+
     fn transmit(self: *Runtime, image_id: u32, description: []const u8, bytes: []const u8) !void {
+        try self.transmitChunked(image_id, "a=t", description, bytes, null);
+    }
+
+    fn transmitAnimationFrame(self: *Runtime, image_id: u32, description: []const u8, bytes: []const u8) !void {
+        try self.transmitChunked(image_id, "a=f", description, bytes, "a=f");
+    }
+
+    fn transmitChunked(
+        self: *Runtime,
+        image_id: u32,
+        action: []const u8,
+        description: []const u8,
+        bytes: []const u8,
+        continuation_action: ?[]const u8,
+    ) !void {
         const max_raw = 3072; // 4096 base64 characters
         const chunk_count = (bytes.len + max_raw - 1) / max_raw;
         const encoded_total = std.base64.standard.Encoder.calcSize(bytes.len);
         // Reserve full transmission size upfront so `pending` does not grow
         // repeatedly across chunks.
-        try self.pending.ensureUnusedCapacity(self.allocator, encoded_total + chunk_count * 48 + description.len + 32);
+        try self.pending.ensureUnusedCapacity(self.allocator, encoded_total + chunk_count * 64 + description.len + 48);
 
         var offset: usize = 0;
         var first = true;
@@ -541,9 +624,15 @@ pub const Runtime = struct {
             const encoded_len = std.base64.standard.Encoder.encode(&encoded, chunk).len;
             var header: [128]u8 = undefined;
             const control = if (first)
-                try std.fmt.bufPrint(&header, "a=t,{s},i={d},q=2,m={d}", .{
+                try std.fmt.bufPrint(&header, "{s},{s},i={d},q=2,m={d}", .{
+                    action,
                     description,
                     image_id,
+                    @intFromBool(more),
+                })
+            else if (continuation_action) |continuation|
+                try std.fmt.bufPrint(&header, "{s},m={d}", .{
+                    continuation,
                     @intFromBool(more),
                 })
             else

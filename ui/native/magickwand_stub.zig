@@ -52,6 +52,9 @@ pub fn DestroyMagickWand(_: *MagickWand) c_int {
     return MagickFalse;
 }
 pub fn MinecodeMagickSetFirstFrame(_: *MagickWand) void {}
+pub fn MagickCoalesceImages(_: *MagickWand) ?*MagickWand {
+    return null;
+}
 pub fn MagickSetFormat(_: *MagickWand, _: [*c]const u8) c_int {
     return MagickFalse;
 }
@@ -59,10 +62,25 @@ pub fn MagickReadImageBlob(_: *MagickWand, _: [*c]const u8, _: usize) c_int {
     return MagickFalse;
 }
 pub fn MagickSetFirstIterator(_: *MagickWand) void {}
+pub fn MagickSetIteratorIndex(_: *MagickWand, _: isize) c_int {
+    return MagickFalse;
+}
+pub fn MagickGetNumberImages(_: *MagickWand) usize {
+    return 0;
+}
 pub fn MagickGetImageWidth(_: *MagickWand) usize {
     return 0;
 }
 pub fn MagickGetImageHeight(_: *MagickWand) usize {
+    return 0;
+}
+pub fn MagickGetImageDelay(_: *MagickWand) usize {
+    return 0;
+}
+pub fn MagickGetImageTicksPerSecond(_: *MagickWand) usize {
+    return 0;
+}
+pub fn MagickGetImageIterations(_: *MagickWand) usize {
     return 0;
 }
 pub fn MagickSetImageFormat(_: *MagickWand, _: [*c]const u8) c_int {

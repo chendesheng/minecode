@@ -30,6 +30,11 @@ fn invalidateLoadedImages(context: *anyopaque) void {
     tree.markFullRebuild();
 }
 
+fn requestAnimationFrame(context: *anyopaque) void {
+    const window: *Window = @ptrCast(@alignCast(context));
+    window.requestPresentation();
+}
+
 pub const Options = struct {
     cols: usize,
     rows: usize,
@@ -268,6 +273,7 @@ pub const Window = struct {
 
     pub fn document(self: *Window) *dom.Document {
         self.doc.owner_window = self;
+        self.doc.images.setOnAnimationFrame(.{ .context = self, .notify = requestAnimationFrame });
         return &self.doc;
     }
 

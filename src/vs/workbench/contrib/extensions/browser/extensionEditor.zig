@@ -191,6 +191,7 @@ pub const ExtensionEditor = struct {
         errdefer self.deinit();
         self.image_runtime = runtime;
         self.images.setOnChange(.{ .context = self, .notify = onImagesChanged });
+        self.images.setOnAnimationFrame(.{ .context = self, .notify = onAnimationFrame });
         self.images.on_runtime_change = .{ .context = self, .notify = onImageRuntimeChanged };
         for (&self.action_bindings, 0..) |*binding, index| {
             binding.* = .{ .editor = self, .action = @fromBackingInt(@intCast(index)), .index = 0 };
@@ -340,6 +341,11 @@ pub const ExtensionEditor = struct {
         const self: *ExtensionEditor = @ptrCast(@alignCast(context));
         self.image_changed = true;
         self.image_completion.post();
+    }
+
+    fn onAnimationFrame(context: *anyopaque) void {
+        const self: *ExtensionEditor = @ptrCast(@alignCast(context));
+        self.requestPresentation();
     }
 
     fn onImageCompletion(context: *anyopaque, _: i64, _: bool) bool {

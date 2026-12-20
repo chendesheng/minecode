@@ -3868,7 +3868,12 @@ The preview view and renderer worker are owned by `src/extensions/markdown-langu
   HTML and Markdown images participate in the same inline layout.
 - Images use the image preview's kitty Unicode placeholders. PNG is sent unchanged and
   JPEG/GIF/BMP/ICO/TIFF are decoded by the pinned ImageMagick MagickWand static
-  build. LunaSVG rasterizes static SVG to PNG. The decode and load pipeline
+  build. Animated GIF sources retain every coalesced frame and play through
+  the kitty animation-frame and playback-control commands. The asynchronous
+  `<img>` path renders the first frame before decoding the rest and streams
+  later frames with kitty's loading playback mode; terminals without animation
+  support keep the first frame. LunaSVG rasterizes static SVG to PNG.
+  The decode and load pipeline
   lives in the standalone `ui` package (`ui/src/image/decode.zig` and
   `ui/src/image/loader.zig`), so the preview follows the browser split: the
   preview only sets `img` sources and reserves rows. `ui` resolves the source
@@ -3939,8 +3944,9 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
 - PNG is transmitted as-is. JPEG, GIF, BMP, ICO and TIFF are decoded by the
   pinned ImageMagick 7 MagickWand static build (Q8, HDRI disabled, with
   pinned libjpeg-turbo, libpng, zlib and libtiff) and re-encoded as PNG. The
-  decoder uses the first image in GIF, ICO and TIFF files. WebP and AVIF
-  report an unsupported format, LFS pointer files report the
+  media-preview decoder uses the first image in GIF, ICO and TIFF files
+  (animated GIF playback applies to the DOM `<img>`/Markdown preview path).
+  WebP and AVIF report an unsupported format, LFS pointer files report the
   upstream message, and remote/`data:` resources are not fetched. Local image
   reads and decodes run on the async Io; the loading placeholder is replaced on
   the completion tick.
@@ -3957,8 +3963,9 @@ The image preview pane and its terminal image handle are owned by `src/vs/workbe
   binary image in the text editor replaces invalid UTF-8 sequences with
   U+FFFD, so it cannot break the text model.
 - Omitted or unsupported: clipboard image copy, image context menus, native
-  touch gestures, browser scrollbars and pixelated rendering, remote/animated/video/audio
-  previews, image diffs, WebP/AVIF rendering, images over 32 MiB or
+  touch gestures, browser scrollbars and pixelated rendering, animated GIF
+  playback in the image preview, remote/video/audio previews, image diffs,
+  WebP/AVIF rendering, images over 32 MiB or
   16 megapixels, and placements wider/taller than the 297-entry placeholder
   table. The terminal position lookup expects truecolor.
 

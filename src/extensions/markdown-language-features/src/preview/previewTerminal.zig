@@ -238,6 +238,7 @@ pub const MarkdownPreview = struct {
         self.images = try ui.ImageStore.init(allocator, null, self.base_dir);
         errdefer self.images.deinit();
         self.images.setOnChange(.{ .context = self, .notify = onImagesChanged });
+        self.images.setOnAnimationFrame(.{ .context = self, .notify = onAnimationFrame });
         self.images.on_runtime_change = .{ .context = self, .notify = onImageRuntimeChanged };
         self.view_handler = ViewEventHandler.init(self, .{
             .onScrollChanged = onScrollChanged,
@@ -447,6 +448,11 @@ pub const MarkdownPreview = struct {
         const self: *MarkdownPreview = @ptrCast(@alignCast(context));
         self.image_changed = true;
         self.image_completion.post();
+    }
+
+    fn onAnimationFrame(context: *anyopaque) void {
+        const self: *MarkdownPreview = @ptrCast(@alignCast(context));
+        self.requestFindFrame();
     }
 
     fn onImageCompletion(context: *anyopaque, _: i64, _: bool) bool {

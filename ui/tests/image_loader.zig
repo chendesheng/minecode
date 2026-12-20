@@ -54,6 +54,10 @@ const test_png = [_]u8{
 };
 
 const test_jpeg = @embedFile("testdata/photo.jpg").*;
+const test_two_frame_gif = @embedFile("testdata/two-frame.gif").*;
+const test_loop_gif = @embedFile("testdata/loop.gif").*;
+const test_repeat_gif = @embedFile("testdata/repeat.gif").*;
+const test_partial_gif = @embedFile("testdata/partial.gif").*;
 
 const test_png_base64 = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAgCAYAAAAbifjMAAACPUlEQVR4nBXMEaAgJgAA0I+Hh8PwMDwMh+FheBgehsNwGA7Dw3AYHobDcLa94On7+Pho/30mEElkCpVGZzBZbA6Xj49PAgKRRKZQaXQGk8XmcD+94LOAQCSRKVQancFksTnczy/4TUAgksgUKo3OYLLYHO5vLwgCApFEplBpdAaTxeZwwwu+CAhEEplCpdEZTBabw/3ygiggEElkCpVGZzBZbA43vuCrgEAkkSlUGp3BZLE53K8vSAICkUSmUGl0BpPF5nDTC34XEIgkMoVKozOYLDaH+/sLsoBAJJEpVBqdwWSxOdz8gm8CApFEplBpdAaTxeZwv72gCAhEEplCpdEZTBabwy0v+C4gEElkCpVGZzBZbA73+wuqgEAkkSlUGp3BZLE53PqCHwICkUSmUGl0BpPF5nB/vKAJCEQSmUKl0RlMFpvDbS/4Q0AgksgUKo3OYLLYHO4fL+gCApFEplBpdAaTxeZw+wv+FBCIJDKFSqMzmCw2h/vnC4aAQCSRKVQancFksTnc8YK/BAQiiUyh0ugMJovN4f71gikgEElkCpVGZzBZbA53vuCngEAkkSlUGp3BZLE53J8vWAICkUSmUGl0BpPF5nDXC/4WEIgkMoVKozOYLDaH+/cLtoBAJJEpVBqdwWSxOdz9gl8CApFEplBpdAaTxeZwf73gCAhEEplCpdEZTBabwz0v+EdAIJLIFCqNzmCy2BzuPy+4AgKRRKZQaXQGk8XmcO8L/hUQiCQyhUqjM5gsNofL//Cg5j0uUHVfAAAAAElFTkSuQmCC";
 
@@ -68,6 +72,21 @@ fn writeTestJpeg(dir: std.Io.Dir, io: std.Io, path: []const u8) !void {
     defer file.close(io);
     try file.writeStreamingAll(io, &test_jpeg);
 }
+
+fn writeTestGif(dir: std.Io.Dir, io: std.Io, path: []const u8) !void {
+    var file = try dir.createFile(io, path, .{});
+    defer file.close(io);
+    try file.writeStreamingAll(io, &test_loop_gif);
+}
+
+const AnimationFrameProbe = struct {
+    count: usize = 0,
+
+    fn notify(context: *anyopaque) void {
+        const self: *AnimationFrameProbe = @ptrCast(@alignCast(context));
+        self.count += 1;
+    }
+};
 
 fn dirPath(dir: std.Io.Dir, io: std.Io, buffer: []u8) ![]const u8 {
     const length = try dir.realPath(io, buffer);
@@ -340,4 +359,216 @@ test "image loader: a JPEG file is decoded by MagickWand and uploaded" {
     try std.testing.expectEqual(@as(f64, 1), rect.floatH());
     const grid = surface.grid();
     try std.testing.expectEqual(@as(u32, placeholder_codepoint), grid.cluster[grid.index(0, 0)]);
+}
+
+test "image loader: GIF decoding keeps frames only for the animated path" {
+    if (!ui.image_decode.magickwand_available) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+
+    // The media-preview path keeps the first frame.
+    var still = try ui.image_decode.decode(allocator, &test_loop_gif);
+    defer still.deinit(allocator);
+    try std.testing.expect(still.animation == null);
+    try std.testing.expectEqual(@as(usize, 2), still.width);
+    try std.testing.expectEqual(@as(usize, 2), still.height);
+    try std.testing.expect(ui.image_decode.pngSize(still.payload.bytes()) != null);
+
+    // The DOM <img> path retains every coalesced frame with its timing.
+    var animated = try ui.image_decode.decodeAnimated(allocator, &test_loop_gif);
+    defer animated.deinit(allocator);
+    const animation = animated.animation orelse return error.TestExpectedAnimation;
+    try std.testing.expectEqual(@as(usize, 1), animation.frames.len);
+    try std.testing.expectEqual(@as(u32, 100), animation.root_delay_ms);
+    try std.testing.expectEqual(@as(u32, 250), animation.frames[0].delay_ms);
+    try std.testing.expectEqual(@as(u32, 0), animation.iterations);
+    try std.testing.expect(ui.image_decode.pngSize(animation.frames[0].payload.bytes()) != null);
+    try std.testing.expect(!std.mem.eql(u8, animated.payload.bytes(), animation.frames[0].payload.bytes()));
+
+    // No loop extension plays once; zero GIF delays use the browser default.
+    var once = try ui.image_decode.decodeAnimated(allocator, &test_two_frame_gif);
+    defer once.deinit(allocator);
+    const once_animation = once.animation orelse return error.TestExpectedAnimation;
+    try std.testing.expectEqual(@as(usize, 1), once_animation.frames.len);
+    try std.testing.expectEqual(@as(u32, 100), once_animation.root_delay_ms);
+    try std.testing.expectEqual(@as(u32, 100), once_animation.frames[0].delay_ms);
+    try std.testing.expectEqual(@as(u32, 1), once_animation.iterations);
+
+    // A GIF loop count of 2 means three total plays.
+    var repeated = try ui.image_decode.decodeAnimated(allocator, &test_repeat_gif);
+    defer repeated.deinit(allocator);
+    try std.testing.expectEqual(@as(u32, 3), repeated.animation.?.iterations);
+
+    // Partial frames are coalesced into full-canvas frames.
+    var partial = try ui.image_decode.decodeAnimated(allocator, &test_partial_gif);
+    defer partial.deinit(allocator);
+    const partial_animation = partial.animation orelse return error.TestExpectedAnimation;
+    try std.testing.expectEqual(@as(usize, 2), partial_animation.frames.len);
+    try std.testing.expectEqual(@as(usize, 3), partial.width);
+    try std.testing.expectEqual(@as(usize, 2), partial.height);
+    try std.testing.expectEqual(@as(u32, 100), partial_animation.root_delay_ms);
+    try std.testing.expectEqual(@as(u32, 200), partial_animation.frames[0].delay_ms);
+    try std.testing.expectEqual(@as(u32, 300), partial_animation.frames[1].delay_ms);
+    try std.testing.expectEqual(ui.image_decode.Size{ .width = 3, .height = 2 }, ui.image_decode.pngSize(partial.payload.bytes()).?);
+    for (partial_animation.frames) |frame| {
+        try std.testing.expectEqual(ui.image_decode.Size{ .width = 3, .height = 2 }, ui.image_decode.pngSize(frame.payload.bytes()).?);
+    }
+}
+
+test "image loader: an animated GIF uploads frames and playback control" {
+    if (!ui.image_decode.magickwand_available) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try writeTestGif(tmp.dir, io, "loop.gif");
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const base = try dirPath(tmp.dir, io, &path_buffer);
+
+    var runtime = ui.image.Runtime.init(allocator);
+    defer runtime.deinit();
+    runtime.setProtocol(.unicode_placeholders);
+
+    var surface = try Surface.init(allocator, .{
+        .cols = 8,
+        .rows = 4,
+        .image_runtime = &runtime,
+        .image_base_path = base,
+    });
+    defer surface.deinit();
+    const doc = surface.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{ .position = .absolute, .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
+    doc.setRoot(root);
+
+    const img = try doc.createElement(.img);
+    try img.setAttribute("alt", "spinner");
+    try img.setSrc("loop.gif", io);
+    _ = try root.appendChild(img);
+    try surface.paintFrame();
+
+    const entry = doc.images.entryForSrc("loop.gif") orelse return error.TestExpectedImageEntry;
+    const animation = entry.animation orelse return error.TestExpectedAnimation;
+    try std.testing.expectEqual(@as(usize, 1), animation.frames.len);
+    try std.testing.expectEqual(@as(u32, 100), animation.root_delay_ms);
+    try std.testing.expectEqual(@as(u32, 0), animation.iterations);
+    try std.testing.expect(entry.uploaded);
+    try std.testing.expect(entry.image_id != 0);
+    const rect = img.boundingRect();
+    try std.testing.expectEqual(@as(f64, 1), rect.floatW());
+    try std.testing.expectEqual(@as(f64, 1), rect.floatH());
+    const grid = surface.grid();
+    try std.testing.expectEqual(@as(u32, placeholder_codepoint), grid.cluster[grid.index(0, 0)]);
+    try std.testing.expectEqual(@as(u32, entry.image_id), grid.fg[grid.index(0, 0)] & 0xFFFFFF);
+
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try runtime.flush(&out.writer);
+    const uploaded = out.written();
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, uploaded, "a=t,f=100"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, uploaded, "a=f,f=100,z=250"));
+    try std.testing.expect(std.mem.indexOf(u8, uploaded, "a=a,i=") != null);
+    try std.testing.expect(std.mem.indexOf(u8, uploaded, ",r=1,z=100,s=3,v=1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, uploaded, "a=p,U=1") != null);
+
+    // A terminal reset drops the upload state; the retained frames and
+    // control are sent again with the new image id.
+    const first_id = entry.image_id;
+    runtime.setCellSize(16, 32);
+    try std.testing.expect(!entry.uploaded);
+    try surface.paintFrame();
+    try std.testing.expect(entry.uploaded and entry.image_id != first_id);
+    out.clearRetainingCapacity();
+    try runtime.flush(&out.writer);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, out.written(), "a=f,f=100,z=250"));
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), ",r=1,z=100,s=3,v=1") != null);
+}
+
+test "image loader: window Io renders the root frame before streaming GIF frames" {
+    if (!ui.image_decode.magickwand_available) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try writeTestGif(tmp.dir, io, "loop.gif");
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const base = try dirPath(tmp.dir, io, &path_buffer);
+
+    var runtime_io = try WorkerIo.init(allocator, io, .{});
+    defer runtime_io.deinit();
+    const worker_io = runtime_io.io();
+
+    var runtime = ui.image.Runtime.init(allocator);
+    defer runtime.deinit();
+    runtime.setProtocol(.unicode_placeholders);
+
+    var surface = try Surface.init(allocator, .{
+        .cols = 8,
+        .rows = 4,
+        .image_runtime = &runtime,
+        .image_base_path = base,
+    });
+    defer surface.deinit();
+    const doc = surface.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{ .position = .absolute, .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
+    doc.setRoot(root);
+    const img = try doc.createElement(.img);
+    try img.setAttribute("alt", "spinner");
+    try img.setSrc("loop.gif", worker_io);
+    _ = try root.appendChild(img);
+
+    // Pump one turn at a time until the root frame is published. The fiber
+    // suspends on the stream initialization worker call immediately after
+    // publishing, before any animation frame is decoded or uploaded.
+    var attempts: usize = 0;
+    var root_entry: ?*ui.ImageEntry = null;
+    while (root_entry == null and attempts < 5000) : (attempts += 1) {
+        _ = runtime_io.dispatch();
+        root_entry = doc.images.entryForSrc("loop.gif");
+        if (root_entry == null) io.sleep(.fromMilliseconds(1), .awake) catch {};
+    }
+    const entry = root_entry orelse return error.TestExpectedImageEntry;
+    try std.testing.expect(entry.animation == null);
+    try std.testing.expect(entry.uploaded);
+    try std.testing.expect(!entry.animation_started);
+
+    try surface.paintFrame();
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try runtime.flush(&out.writer);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, out.written(), "a=t,f=100"));
+    try std.testing.expectEqual(@as(usize, 0), std.mem.count(u8, out.written(), "a=f,f=100"));
+    try std.testing.expectEqual(@as(usize, 0), std.mem.count(u8, out.written(), "a=a,i="));
+    const root_id = entry.image_id;
+    try std.testing.expect(root_id != 0);
+
+    var probe = AnimationFrameProbe{};
+    doc.images.setOnAnimationFrame(.{ .context = &probe, .notify = AnimationFrameProbe.notify });
+    attempts = 0;
+    var idle: usize = 0;
+    while (attempts < 5000 and (entry.animation == null or !entry.animation_complete or idle < 20)) : (attempts += 1) {
+        if (runtime_io.dispatch()) {
+            idle = 0;
+        } else {
+            idle += 1;
+            io.sleep(.fromMilliseconds(1), .awake) catch {};
+        }
+    }
+    const animation = entry.animation orelse return error.TestExpectedAnimation;
+    try std.testing.expect(entry.animation_complete);
+    try std.testing.expectEqual(@as(usize, 1), animation.loaded);
+    try std.testing.expectEqual(@as(usize, 1), animation.frames.len);
+    try std.testing.expectEqual(@as(u32, 100), animation.root_delay_ms);
+    try std.testing.expectEqual(@as(u32, 0), animation.iterations);
+    try std.testing.expect(probe.count >= 2);
+    try std.testing.expectEqual(root_id, entry.image_id);
+
+    try surface.paintFrame();
+    out.clearRetainingCapacity();
+    try runtime.flush(&out.writer);
+    const streamed = out.written();
+    try std.testing.expectEqual(@as(usize, 0), std.mem.count(u8, streamed, "a=t,f=100"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, streamed, "a=f,f=100,z=250"));
+    try std.testing.expect(std.mem.indexOf(u8, streamed, ",r=1,z=100,s=2,q=2") != null);
+    try std.testing.expect(std.mem.indexOf(u8, streamed, ",r=1,z=100,s=3,v=1,q=2") != null);
 }

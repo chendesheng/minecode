@@ -787,8 +787,10 @@ terminal-specific tests without compiling the editor.
 ## Image preview
 
 Markdown previews and extension READMEs can display PNG, JPEG, GIF, BMP, ICO,
-TIFF and static SVG images in terminals with kitty graphics support. The
-decoder uses the first image in GIF, ICO and TIFF files. Local `.ico` and
+TIFF and static SVG images in terminals with kitty graphics support. Animated
+GIFs play in terminals that support kitty graphics animation; terminals
+without animation support show the first frame. The image preview uses the
+first image in animated GIF, ICO and TIFF files. Local `.ico` and
 `.svg` files open in the image preview. Use the **Reopen as Source Text**
 title action (or **Image Preview: Reopen as Source Text**) to edit the SVG
 source; **Reopen as Image Preview** switches an SVG source tab back. The
@@ -1272,7 +1274,9 @@ text and links. Use `<img src="icon.png" width="16" height="16">` to request
 a 16-pixel square in a local preview. On an 8×16 cell grid, this occupies
 two columns and one row. Specifying just one dimension preserves the image's
 aspect ratio. Images without dimensions use their natural size, limited by
-the available width. A terminal without kitty graphics shows the alt text.
+the available width. Animated GIFs play automatically where kitty graphics
+animation is supported; otherwise the first frame is shown. A terminal without
+kitty graphics shows the alt text.
 
 In a Markdown preview or extension README, click the triangle or the summary
 of a `<details>` section to open or close it. A section with `<details open>`

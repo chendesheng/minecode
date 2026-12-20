@@ -1,18 +1,24 @@
 //! Terminal images as a replaced `img` element.
 //!
-//! The block image is downloaded from the internet by the ui image store:
-//! `Node.setSrc(url, io)` runs the fetch and decode as a `ui.WorkerIo` fiber
-//! while the element paints its `alt` text, then the terminal substitutes the
-//! picture. One `img` is inline in a text line to show the atomic inline
-//! baseline, and one has no image data so it paints its `alt` text — the
-//! browser's broken-image fallback. The inline image uses the explicit
-//! `Node.setImage` path with generated pixels. Terminals without kitty graphics
-//! support show the alt text for all of them.
+//! The block image is the Swift walkthrough `createNewProject.gif` loaded
+//! directly as `<img src="<url>">`: `Node.setSrc(url, io)` stores the `src`
+//! attribute and runs the fetch and animated GIF decode as a `ui.WorkerIo`
+//! fiber while the element paints its `alt` text, then the terminal substitutes
+//! the picture. The GIF's first frame renders as soon as it downloads while
+//! the remaining frames decode and upload incrementally. Terminals that
+//! support kitty animation play all GIF frames through `a=f`/`a=a`; terminals
+//! without animation keep the first frame, and terminals without kitty
+//! graphics show the alt text for every image. One
+//! `img` is inline in a text line to show the atomic inline baseline, and one
+//! has no image data so it paints its `alt` text — the browser's broken-image
+//! fallback. The inline image uses the explicit `Node.setImage` path with
+//! generated pixels.
 //!
 //! Run with `cd ui && zig build example-image [-Durl=<https://...>]`. The
-//! default URL is `https://httpbin.org/image/png`; a failing download keeps the
-//! alt text so the rest of the demo still works offline. The executable also
-//! accepts `--url <url>` when run directly.
+//! default URL is
+//! `https://github.com/swiftlang/vscode-swift/raw/HEAD/assets/walkthrough/images/createNewProject.gif`;
+//! a failing download keeps the alt text so the rest of the demo still works
+//! offline. The executable also accepts `--url <url>` when run directly.
 
 const std = @import("std");
 const ui = @import("ui");
@@ -26,22 +32,22 @@ const dim = common.rgb(140, 140, 160);
 const accent = common.rgb(120, 200, 255);
 const alt_color = common.rgb(230, 200, 120);
 
-const default_url = "https://httpbin.org/image/png";
+const default_url = "https://github.com/swiftlang/vscode-swift/raw/HEAD/assets/walkthrough/images/createNewProject.gif";
 const demo_width: usize = 64;
 const demo_height: usize = 32;
-const inline_image_id: u32 = 1;
-const demo_placement_id: u32 = 1;
 const inline_cols: usize = 6;
-/// The downloaded image fills a 16x8 grid: 128x128 terminal pixels with the
-/// default 8x16 cell size, so a square source is not distorted.
-const web_cols: usize = 16;
-const web_rows: usize = 8;
+/// The downloaded GIF fills an 18x6 grid: 144x96 terminal pixels with the
+/// default 8x16 cell size, close to the Swift GIF's 960x635 aspect ratio.
+const web_cols: usize = 18;
+const web_rows: usize = 6;
 
 const Scene = struct {
     allocator: std.mem.Allocator,
     runtime: ui.image.Runtime,
     pixels: []u8,
     url: []u8,
+    inline_image_id: u32 = 0,
+    demo_placement_id: u32 = 0,
     /// Host Io supplied through `Example.provide_io`; the runner passes its
     /// window-owned Io, the gallery its blocking Io.
     io: ?std.Io = null,
@@ -79,6 +85,10 @@ pub fn imageExampleWithUrl(allocator: std.mem.Allocator, url: []const u8) !commo
         .pixels = pixels,
         .url = owned_url,
     };
+    // Reserve ids from the runtime allocator so the explicit inline image
+    // cannot collide with the document store's downloaded image id.
+    scene.inline_image_id = scene.runtime.allocId();
+    scene.demo_placement_id = scene.runtime.allocId();
     return .{
         .title = "image",
         .context = scene,
@@ -124,7 +134,7 @@ fn sceneDeinit(context: ?*anyopaque) void {
 /// owned by the document's image store.
 fn sceneShutdown(context: ?*anyopaque) void {
     const scene: *Scene = @ptrCast(@alignCast(context orelse return));
-    scene.runtime.deleteImage(inline_image_id) catch {};
+    if (scene.inline_image_id != 0) scene.runtime.deleteImage(scene.inline_image_id) catch {};
 }
 
 /// The number of cell rows the intrinsic 64x32 demo image needs at `cols`
@@ -152,9 +162,9 @@ fn build(
     if (enabled) {
         // The inline image is host-provided content (`setImage`), so the scene
         // transmits and places it itself.
-        try scene.runtime.transmitRgba(inline_image_id, demo_width, demo_height, scene.pixels);
-        try scene.runtime.removePlacement(inline_image_id, demo_placement_id);
-        try scene.runtime.placeVirtual(inline_image_id, demo_placement_id, inline_cols, inline_rows);
+        try scene.runtime.transmitRgba(scene.inline_image_id, demo_width, demo_height, scene.pixels);
+        try scene.runtime.removePlacement(scene.inline_image_id, scene.demo_placement_id);
+        try scene.runtime.placeVirtual(scene.inline_image_id, scene.demo_placement_id, inline_cols, inline_rows);
     }
 
     const root = try common.addBox(doc, parent, .{
@@ -183,9 +193,10 @@ fn build(
         .overflow = .hidden,
     }, .{ .color = dim });
 
-    // Block image inside a bordered frame. `setSrc` resolves and loads the URL
-    // through the document's image store; the explicit grid keeps the layout
-    // stable while the download runs and the alt text paints in the meantime.
+    // Block image inside a bordered frame: the `<img src="<url>">` is loaded
+    // directly by `setSrc`, and the explicit grid keeps the layout stable while
+    // the download runs and the alt text paints in the meantime. Animated GIF
+    // frames play through the terminal's kitty animation commands.
     const frame_top: usize = 3;
     const frame = try common.addBox(doc, root, .{
         .position = .absolute,
@@ -220,11 +231,19 @@ fn build(
     const caption = if (!enabled)
         try std.fmt.allocPrint(scene.allocator, "{s} · no kitty graphics, alt text shown", .{scene.url})
     else if (store.entryForSrc(scene.url)) |loaded|
-        try std.fmt.allocPrint(scene.allocator, "{s} · downloaded {d}x{d} px by Node.setSrc", .{
-            scene.url,
-            loaded.width_px,
-            loaded.height_px,
-        })
+        if (loaded.animation) |animation|
+            try std.fmt.allocPrint(scene.allocator, "animated GIF · {d}x{d} px · {d} frames · {s}", .{
+                loaded.width_px,
+                loaded.height_px,
+                animation.frames.len + 1,
+                scene.url,
+            })
+        else
+            try std.fmt.allocPrint(scene.allocator, "{s} · downloaded {d}x{d} px by <img src>", .{
+                scene.url,
+                loaded.width_px,
+                loaded.height_px,
+            })
     else if (state == .failed)
         try std.fmt.allocPrint(scene.allocator, "{s} · download failed, alt text shown", .{scene.url})
     else
@@ -260,7 +279,7 @@ fn build(
         });
         if (enabled) {
             try inline_image.setImage(.{
-                .image_id = inline_image_id,
+                .image_id = scene.inline_image_id,
                 .width = inline_cols,
                 .height = inline_rows,
             });
@@ -290,7 +309,7 @@ fn build(
     }
 
     const status = if (enabled)
-        "kitty graphics: enabled · block image via Node.setSrc · q quits"
+        "kitty graphics: enabled · animated GIF via <img src> · q quits"
     else
         "kitty graphics: unavailable · every img shows its alt text · q quits";
     _ = try common.addLabel(doc, root, status, .{
