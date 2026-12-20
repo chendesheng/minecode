@@ -12,7 +12,8 @@
 //! Cell proportions determine its angle and spacing.
 //!
 //! Replaced `img` content paints as kitty Unicode-placeholder cells (the image
-//! id in the foreground color, `ui/src/terminal/image.zig`). A built-in
+//! id in the foreground color, `ui/src/terminal/image.zig`). As with WebKit
+//! image drawing, only painted images request animation playback. A built-in
 //! `<spinner>` paints its current single-cell activity glyph. Writing image
 //! placeholder cells interns a grapheme cluster, so painting is fallible;
 //! every other paint path is allocation-free.
@@ -50,6 +51,7 @@ pub fn paintTree(tree: *const box.BoxTree, doc: *const dom.Document, grid: *Cell
 }
 
 pub fn paintTreeWithBorderCapabilities(tree: *const box.BoxTree, doc: *const dom.Document, grid: *CellGrid, capabilities: cell_border.Capabilities) !void {
+    if (doc.images.imageRuntime()) |runtime| runtime.beginPaint();
     const viewport = Rect{
         .w = Unit.fromUsize(doc.cols),
         .h = Unit.fromUsize(doc.rows),
@@ -389,14 +391,14 @@ fn paintBoxContent(
                                 elem.content_rect.w.snap(),
                                 elem.content_rect.h.snap(),
                             );
-                            try paintImage(grid, elem.content_rect, .{
+                            try paintImage(doc.images.imageRuntime(), grid, elem.content_rect, .{
                                 .image_id = image_id,
                                 .width = image.width,
                                 .height = image.height,
                             }, own, clip);
                         }
                     } else {
-                        try paintImage(grid, elem.content_rect, image, own, clip);
+                        try paintImage(doc.images.imageRuntime(), grid, elem.content_rect, image, own, clip);
                     }
                 }
                 return;
@@ -425,6 +427,7 @@ fn paintBoxContent(
 /// diacritic indices stay relative to the whole image, so a partially scrolled
 /// image addresses the visible part instead of restarting at its origin.
 fn paintImage(
+    runtime: ?*image_mod.Runtime,
     grid: *CellGrid,
     rect: Rect,
     image: dom.Image,
@@ -451,6 +454,7 @@ fn paintImage(
     const first_row = @max(clip_top, @max(origin_y, 0));
     const last_row = @min(clip_bottom, origin_y + @min(height, max_cells));
     if (first_col >= last_col or first_row >= last_row) return;
+    if (runtime) |images| images.paintedImage(image.image_id);
 
     var row = first_row;
     while (row < last_row) : (row += 1) {

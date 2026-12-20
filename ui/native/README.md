@@ -50,10 +50,13 @@ the 117-frame walkthrough GIF in `example-image` takes about 39 seconds;
 optimizing these pinned libraries reduces that to about 2 seconds while Zig
 sources keep their Debug checks.
 
-GIF frame parsing, LZW decoding and canvas compositing live in pure Zig in
-`src/image/gif_stream.zig`; ImageMagick only encodes each composited canvas
-as PNG. The decoder keeps only the compressed bytes and a few canvases instead
-of a decoded frame cache.
+MagickWand decodes and composites one GIF scene at a time. The pinned
+MagickCore `ReadStream` API delivers scanlines during a single read. The
+loader needs to return to the window between frames, so `GifIndex` in
+`src/image/decode.zig` locates compressed scene boundaries and supplies
+the GIF header and one scene to each read. This avoids retaining a sequence
+of ImageMagick pixel caches. The same pinned libpng encodes the displayed
+canvas or its changed rectangle directly from RGBA.
 
 ## Rebuilding
 

@@ -13,6 +13,7 @@
 #define MAGICKCORE_CHANNEL_MASK_DEPTH 32
 
 #include <MagickWand/MagickWand.h>
+#include <png.h>
 
 /* Bounds GIF/ICO/TIFF reads to the first image before the blob is decoded. */
 void MinecodeMagickSetFirstFrame(MagickWand *wand);
