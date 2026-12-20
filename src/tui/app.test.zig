@@ -1107,7 +1107,7 @@ test "app: pager opens a focused read-only workbench editor with modal cursor mo
         }
         try std.testing.expectEqual(3, tab.editor.modelCursorPosition().lineNumber);
         try std.testing.expectError(error.ReadOnly, tab.editor.insertText("X"));
-        try page.input.document.appendGeneratedContents("\nfifth");
+        try page.input.?.document.appendGeneratedContents("\nfifth");
         try std.testing.expectEqual(5, tab.editor.model.getLineCount());
         try std.testing.expect(!tab.editor.isDirty());
         try terminal_workbench.renderFrame(wb, &out.writer);
@@ -1142,7 +1142,7 @@ test "app: a late pager comparison leaves the newly focused editor alone" {
     // pass through the window queue before the parser can open a diff.
     try wb.commands.execute("workbench.action.files.newUntitledFile");
     const active = wb.editor_api.activeEditor().?;
-    try std.testing.expect(active != page.input.interface());
+    try std.testing.expect(active != page.input.?.interface());
     const deadline = time_compat.milliTimestamp(io) + 6000;
     while (page.pending != null or page.comparison != null) {
         const now = time_compat.milliTimestamp(io);
@@ -1261,16 +1261,91 @@ test "app: pager opens streamed git diff and git show in the native read-only co
         }
         if (commit) {
             try wb.commands.execute("workbench.action.previousEditor");
-            try std.testing.expect(wb.editor_api.activeEditor() == page.input.interface());
-            const stream_text = try page.input.document.model.getValue(.LF, false);
+            try std.testing.expect(wb.editor_api.activeEditor() == page.input.?.interface());
+            const stream_text = try page.input.?.document.model.getValue(.LF, false);
             defer stream_text.deinit();
             try std.testing.expect(std.mem.indexOf(u8, stream_text.items, "    subject") != null);
             try std.testing.expect(std.mem.indexOf(u8, stream_text.items, "rename to new") != null);
             try wb.commands.execute("workbench.action.nextEditor");
-            try std.testing.expect(wb.editor_api.activeEditor() != page.input.interface());
+            try std.testing.expect(wb.editor_api.activeEditor() != page.input.?.interface());
         }
         try wb.commands.execute("workbench.action.closeActiveEditor");
         try std.testing.expect(!wb.isDialogOpen());
         try expectExternalEditorShutdown(wb);
     }
+}
+
+test "app: pager prefetch opens git diff directly without raw stdin tab and keeps git show stream" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const one_file = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n";
+    const two_files = one_file ++ "diff --git a/y b/y\n--- /dev/null\n+++ b/y\n@@ -0,0 +1 @@\n+added\n";
+    const show = "commit aeeaa5717f7ded56fde6641de802f9d1b1e70148\nAuthor: Example\nDate:   today\n\n    subject\n\n" ++ one_file;
+
+    for ([_]struct { data: []const u8, expect_tabs: usize, direct_diff: bool }{
+        .{ .data = one_file, .expect_tabs = 1, .direct_diff = true },
+        .{ .data = two_files, .expect_tabs = 1, .direct_diff = true },
+        .{ .data = show, .expect_tabs = 2, .direct_diff = false },
+    }) |case| {
+        try tmp.dir.writeFile(io, .{ .sub_path = "eof", .data = "" });
+        const stream = try tmp.dir.openFile(io, "eof", .{});
+        defer stream.close(io);
+
+        const buf = try a.dupe(u8, case.data);
+        defer a.free(buf);
+        const source = stdin.Input{ .keyboard = .stdin(), .buffer = buf, .first = buf.len };
+        var prefetch = try pager.Prefetch.start(a, io, &source, stream);
+        defer if (prefetch) |pf| pf.deinit();
+        try std.testing.expect(prefetch != null);
+
+        // Wait for EOF on the background prefetch (simulating overlap with workbench startup).
+        const deadline = time_compat.milliTimestamp(io) + 5000;
+        while (!prefetch.?.eof.load(.acquire)) {
+            if (time_compat.milliTimestamp(io) >= deadline) return error.PrefetchTimeout;
+            try io.sleep(.fromMilliseconds(1), .awake);
+        }
+
+        const window = try TestWindow.init(a, io, &.{}, 120, 25);
+        defer window.deinit();
+        const wb = window.workbench;
+
+        var page = try pager.Page.openWithPrefetch(a, io, &source, &prefetch, wb.text_model_api, wb.editor_api);
+        defer page.deinit();
+        try std.testing.expect(prefetch == null);
+        if (case.direct_diff) {
+            try std.testing.expect(page.input == null);
+        } else {
+            try std.testing.expect(page.input != null);
+        }
+
+        const native = wb.native_window.?;
+        try native.trackClosedWaitFiles(&page.invocation, io, &wb.window_events, &wb.working_copy_service);
+        defer native.stopTracking();
+        var failure: ?anyerror = null;
+        try page.start(stream, &wb.window_events, &failure);
+        defer page.stop();
+
+        // `openDiff` mounts asynchronously after its worker diff completes.
+        const open_deadline = time_compat.milliTimestamp(io) + 5000;
+        while (wb.tabCount() < case.expect_tabs) {
+            const now = time_compat.milliTimestamp(io);
+            if (now >= open_deadline) return error.ComparisonTimeout;
+            _ = try wb.window_events.dispatchChecked(now);
+            if (failure) |err| return err;
+            if (wb.tabCount() < case.expect_tabs) try io.sleep(.fromMilliseconds(1), .awake);
+        }
+        try std.testing.expectEqual(case.expect_tabs, wb.tabCount());
+
+        try wb.commands.execute("workbench.action.closeActiveEditor");
+        try std.testing.expect(!wb.isDialogOpen());
+        try expectExternalEditorShutdown(wb);
+    }
+
+    // Non-patch input must not start prefetching.
+    var plain = "hello world\nsecond line\n".*;
+    const plain_source = stdin.Input{ .keyboard = .stdin(), .buffer = &plain, .first = plain.len };
+    try std.testing.expect((try pager.Prefetch.start(a, io, &plain_source, .stdin())) == null);
 }

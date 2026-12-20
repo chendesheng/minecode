@@ -54,6 +54,8 @@ pub const IWorkbenchOptions = struct {
     workspace_storage_path: ?[]const u8 = null,
     /// Run terminal processes through the native out-of-process pty host.
     pty_host: bool = false,
+    /// Watch user settings files for live reloads (skipped in transient pager sessions).
+    watch_user_files: bool = true,
 };
 
 pub const Workbench = struct {

@@ -2042,6 +2042,12 @@ pub const TerminalWorkbench = struct {
         try self.user_keybindings.setPaths(paths, self.file_service_api);
     }
 
+    /// Loads user keybindings synchronously without starting a file watcher
+    /// (used by transient `--pager` sessions to avoid spawning watcher threads).
+    pub fn setKeybindingsPathsUnwatched(self: *TerminalWorkbench, paths: []const []const u8) !void {
+        try self.user_keybindings.setPaths(paths, null);
+    }
+
     pub fn workingCopyService(self: *TerminalWorkbench) *WorkingCopyService {
         return &self.working_copy_service;
     }

@@ -153,7 +153,9 @@ pub const DesktopMain = struct {
         _ = try window.services.set(@import("../browser/commands.zig").commands_id, &window.commands);
         try window.registerActions();
         try @import("../workbench.common.main.zig").registerMenus(&window.commands.menus);
-        configuration.watchSettings(window.file_service_api, window.async_io) catch {};
+        if (window.core.startup_window.?.options.watch_user_files) {
+            configuration.watchSettings(window.file_service_api, window.async_io) catch {};
+        }
         try window.part.bindPartOptions(window.configuration_api);
         try window.activity_bar_part.bindConfiguration(window.configuration_api, window.workspace);
         try window.panel_part.bindConfiguration(window.configuration_api, window.workspace);
@@ -598,6 +600,7 @@ const SessionBootstrap = struct {
             .shared_storage_path = self.shared_storage_path,
             .workspace_storage_path = self.workspace_storage_path,
             .pty_host = !is_pager,
+            .watch_user_files = !is_pager,
         };
     }
 
@@ -649,9 +652,13 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     const startup_start_ms = std.Io.Timestamp.now(io, .awake).toMilliseconds();
     const reloading = reload_state.part != null;
 
-    var ext_bootstrap: ExtensionBootstrap = undefined;
-    try ext_bootstrap.initInPlace(allocator, io, init.environ_map, profile, installed_extensions, request.folders, log_service, startup_start_ms);
-    defer ext_bootstrap.deinit();
+    // Overlap stdin drain and `git cat-file --batch` with terminal probes and
+    // workbench bootstrap when piped stdin looks like `git diff` / `git show`.
+    var pager_prefetch: ?*pager.Prefetch = if (source) |*stream|
+        try pager.Prefetch.start(allocator, io, stream, .stdin())
+    else
+        null;
+    defer if (pager_prefetch) |pf| pf.deinit();
 
     const runtime_dir = try std.fs.path.resolveAlloc(allocator, &.{ executable_dir, "../lib/minecode" });
     defer allocator.free(runtime_dir);
@@ -671,8 +678,12 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     const size = terminal_session.size;
 
     // Pipeline both capability queries under a single DA1 sentinel and overlap
-    // the terminal round-trip with local workbench initialization below.
+    // the terminal round-trip with extension scan and workbench initialization.
     const probe_session = try terminal_session.startProbe();
+
+    var ext_bootstrap: ExtensionBootstrap = undefined;
+    try ext_bootstrap.initInPlace(allocator, io, init.environ_map, profile, installed_extensions, request.folders, log_service, startup_start_ms);
+    defer ext_bootstrap.deinit();
 
     var session_boot: SessionBootstrap = undefined;
     try session_boot.initInPlace(allocator, io, args, profile, request, reloading, reload_state, log_service);
@@ -788,8 +799,12 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
         workbench.enableAsyncTokenization();
         workbench.language_extensions.enable() catch |err| report(log_service, "language features unavailable: {s}", .{@errorName(err)});
     }
-    try workbench.setKeybindingsPaths(profile.keybindings_paths);
-    if (profile.user_data_dir) |dir| workbench.terminal_controller.tabbed_view.setProfileStorage(workbench.allocator, workbench.io, dir) catch {};
+    if (args.pager) {
+        try workbench.setKeybindingsPathsUnwatched(profile.keybindings_paths);
+    } else {
+        try workbench.setKeybindingsPaths(profile.keybindings_paths);
+        if (profile.user_data_dir) |dir| workbench.terminal_controller.tabbed_view.setProfileStorage(workbench.allocator, workbench.io, dir) catch {};
+    }
 
     try workbench.prepareSidebarFromWorkspace();
     const LayoutStorage = @import("../services/storage/browser/layoutStorage.zig").LayoutStorage;
@@ -822,7 +837,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     var page: ?pager.Page = null;
     defer if (page) |*value| value.deinit();
     if (source) |*stream| {
-        page = try pager.Page.open(allocator, io, stream, workbench.text_model_api, workbench.editor_api);
+        page = try pager.Page.openWithPrefetch(allocator, io, stream, &pager_prefetch, workbench.text_model_api, workbench.editor_api);
     } else {
         try openLaunchEditors(workbench, request, &merge_editor, reloading);
     }
@@ -850,8 +865,8 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
             .environ = init.minimal.environ,
             .map = init.environ_map,
         });
+        if (profile.user_data_dir) |user_data| workbench.view_descriptor_service.setSidebarStorage(workbench.io, workbench.workspace, user_data) catch {};
     }
-    if (profile.user_data_dir) |user_data| workbench.view_descriptor_service.setSidebarStorage(workbench.io, workbench.workspace, user_data) catch {};
     if (workbench.activeTab()) |active| {
         try active.ensureControllers();
     }

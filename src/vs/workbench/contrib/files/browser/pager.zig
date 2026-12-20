@@ -125,6 +125,119 @@ const grammar =
     \\]}
 ;
 
+/// Background stdin drain + patch/blob prefetch that overlaps `git cat-file --batch`
+/// with workbench startup when piped stdin begins with a `git diff` or `git show`
+/// candidate header. If stdin is still streaming when the workbench is ready to
+/// paint, the prefetch stops cleanly after its in-flight read and hands off to
+/// live streaming without losing bytes or blocking the first frame.
+pub const Prefetch = struct {
+    const max_prefetch_bytes: usize = 4 * 1024 * 1024;
+
+    allocator: Allocator,
+    io: Io,
+    stream: Io.File,
+    first_bytes: []const u8,
+    text: Text = .{},
+    decoded: std.ArrayList(u8) = .empty,
+    first_decoded_len: usize = 0,
+    scratch: std.heap.ArenaAllocator,
+    parsed: ?patch.Patch = null,
+    eof: std.atomic.Value(bool) = .init(false),
+    stop_requested: std.atomic.Value(bool) = .init(false),
+    future: ?Io.Future(anyerror!void) = null,
+    mutex: Io.Mutex = .init,
+    done: bool = false,
+    wake_task: ?*dispatch.Task = null,
+
+    fn isPatchCandidatePrefix(allocator: Allocator, raw: []const u8) bool {
+        const sample = raw[0..@min(raw.len, 512)];
+        var probe: Text = .{};
+        defer probe.output.deinit(allocator);
+        const clean = probe.decode(allocator, sample) catch return false;
+        const first_line = std.mem.sliceTo(clean, '\n');
+        return patch.isCandidate(first_line);
+    }
+
+    pub fn start(allocator: Allocator, io: Io, source: *const stdin.Input, stream: Io.File) !?*Prefetch {
+        const first_bytes = source.buffer[0..source.first];
+        if (!isPatchCandidatePrefix(allocator, first_bytes)) return null;
+
+        const self = try allocator.create(Prefetch);
+        errdefer allocator.destroy(self);
+        self.* = .{
+            .allocator = allocator,
+            .io = io,
+            .stream = stream,
+            .first_bytes = first_bytes,
+            .scratch = .init(allocator),
+        };
+        self.future = Io.concurrent(io, run, .{self}) catch {
+            self.scratch.deinit();
+            allocator.destroy(self);
+            return null;
+        };
+        return self;
+    }
+
+    fn run(self: *Prefetch) anyerror!void {
+        defer self.markDone();
+        const first_clean = try self.text.decode(self.allocator, self.first_bytes);
+        try self.decoded.appendSlice(self.allocator, first_clean);
+        self.first_decoded_len = self.decoded.items.len;
+
+        var chunk: [64 * 1024]u8 = undefined;
+        while (!self.stop_requested.load(.acquire)) {
+            const count = try stdin.read(self.io, self.stream, &chunk);
+            const piece = try self.text.decode(self.allocator, chunk[0..count]);
+            try self.decoded.appendSlice(self.allocator, piece);
+            if (count == 0) {
+                self.eof.store(true, .release);
+                self.parsed = patch.parse(self.scratch.allocator(), self.io, self.decoded.items) catch |err| switch (err) {
+                    error.OutOfMemory, error.Canceled => return err,
+                    else => null,
+                };
+                return;
+            }
+            if (self.decoded.items.len >= max_prefetch_bytes) return;
+        }
+    }
+
+    fn markDone(self: *Prefetch) void {
+        self.mutex.lockUncancelable(self.io);
+        self.done = true;
+        const task = self.wake_task;
+        self.mutex.unlock(self.io);
+        if (task) |t| t.post();
+    }
+
+    fn attachWake(self: *Prefetch, task: *dispatch.Task) void {
+        self.mutex.lockUncancelable(self.io);
+        self.wake_task = task;
+        const already_done = self.done;
+        self.mutex.unlock(self.io);
+        if (already_done) task.post();
+    }
+
+    fn detachWake(self: *Prefetch) void {
+        self.mutex.lockUncancelable(self.io);
+        self.wake_task = null;
+        self.mutex.unlock(self.io);
+    }
+
+    pub fn deinit(self: *Prefetch) void {
+        self.detachWake();
+        self.stop_requested.store(true, .release);
+        if (self.future) |*future| {
+            _ = future.cancel(self.io) catch {};
+            self.future = null;
+        }
+        self.scratch.deinit();
+        self.decoded.deinit(self.allocator);
+        self.text.output.deinit(self.allocator);
+        self.allocator.destroy(self);
+    }
+};
+
 /// Owns the provider's reference until after the last read completes.
 /// The workbench owns the editor, cursor, keybindings and view as usual.
 pub const Page = struct {
@@ -132,11 +245,13 @@ pub const Page = struct {
     io: Io,
     buffer: []u8,
     text: Text,
-    input: *TextResourceEditorInput,
+    input: ?*TextResourceEditorInput,
     invocation: EditorInvocation,
     stream: Io.File = undefined,
     task: dispatch.Task = .{},
     pending: ?Io.Future(anyerror!usize) = null,
+    inflight_prefetch: ?*Prefetch = null,
+    finished: bool = false,
     failure: *?anyerror = undefined,
     models: ITextModelService,
     editors: IEditorService,
@@ -153,10 +268,93 @@ pub const Page = struct {
         var text: Text = .{};
         errdefer text.output.deinit(a);
         const first = try text.decode(a, source.buffer[0..source.first]);
+        return openStreamText(a, io, source.buffer, text, first, models, editors);
+    }
+
+    /// Consumes `prefetch.*` if non-null. When stdin already hit EOF during
+    /// workbench startup and parsed as a `git diff`, opens the native diff /
+    /// multi-diff editor directly without compiling the raw pager grammar or
+    /// flashing raw unified diff text.
+    pub fn openWithPrefetch(
+        a: Allocator,
+        io: Io,
+        source: *const stdin.Input,
+        prefetch_slot: *?*Prefetch,
+        models: ITextModelService,
+        editors: IEditorService,
+    ) !Page {
+        const pf = prefetch_slot.* orelse return open(a, io, source, models, editors);
+        if (pf.eof.load(.acquire)) {
+            prefetch_slot.* = null;
+            defer pf.deinit();
+            if (pf.future) |*future| {
+                const res = future.await(io);
+                pf.future = null;
+                res catch |err| switch (err) {
+                    error.OutOfMemory, error.Canceled => return err,
+                    else => {},
+                };
+            }
+            if (pf.parsed) |parsed| {
+                if (parsed.files.len > 0) {
+                    if (parsed.commit_label == null) {
+                        var page: Page = .{
+                            .allocator = a,
+                            .io = io,
+                            .buffer = source.buffer,
+                            .text = .{},
+                            .input = null,
+                            .invocation = undefined,
+                            .finished = true,
+                            .editors = editors,
+                            .models = models,
+                            .scratch = .init(a),
+                        };
+                        errdefer {
+                            for (page.refs.items) |*ref| ref.dispose();
+                            page.refs.deinit(a);
+                            page.scratch.deinit();
+                            if (page.target) |value| a.free(value);
+                        }
+                        try page.openDirectComparison(parsed);
+                        return page;
+                    }
+                    var page = try openStreamText(a, io, source.buffer, .{}, pf.decoded.items, models, editors);
+                    errdefer page.deinit();
+                    page.finished = true;
+                    try page.openComparison(parsed);
+                    return page;
+                }
+            }
+            var page = try openStreamText(a, io, source.buffer, .{}, pf.decoded.items, models, editors);
+            page.finished = true;
+            return page;
+        }
+
+        // Slow streaming input: stop prefetching after its current read and
+        // render the first chunk immediately so first-frame is never blocked.
+        pf.stop_requested.store(true, .release);
+        var page = try open(a, io, source, models, editors);
+        prefetch_slot.* = null;
+        page.inflight_prefetch = pf;
+        return page;
+    }
+
+    fn openStreamText(
+        a: Allocator,
+        io: Io,
+        buffer: []u8,
+        text_in: Text,
+        initial_text: []const u8,
+        models: ITextModelService,
+        editors: IEditorService,
+    ) !Page {
+        var text = text_in;
+        errdefer text.output.deinit(a);
         tokenizer.registerGrammar(io, "minecode-pager", "text.minecode-pager", grammar);
         tokenizer.ensureTokenizer(io, "minecode-pager");
         const resource = try std.Uri.parse("minecode-pager:/stdin");
-        const reference = try models.createModelFromText(resource, "stdin", first, null, true);
+        const reference = try models.createModelFromText(resource, "stdin", initial_text, null, true);
         const input = try TextResourceEditorInput.initFromReference(a, reference, "Standard input");
         errdefer input.destroy();
         var invocation = try EditorInvocation.init(a, &.{input.key});
@@ -168,7 +366,7 @@ pub const Page = struct {
         return .{
             .allocator = a,
             .io = io,
-            .buffer = source.buffer,
+            .buffer = buffer,
             .text = text,
             .input = input,
             .invocation = invocation,
@@ -178,14 +376,48 @@ pub const Page = struct {
         };
     }
 
+    fn openDirectComparison(self: *Page, parsed: patch.Patch) !void {
+        const files = parsed.files;
+        const resources = try self.scratch.allocator().alloc(@import("../../../common/editor.zig").IMultiDiffEditorResource, files.len);
+        try self.refs.ensureUnusedCapacity(self.allocator, files.len * 2);
+        for (files, resources) |file, *resource| {
+            resource.* = .{
+                .original = try self.snapshot(file.original_path, file.original),
+                .modified = try self.snapshot(file.modified_path, file.modified),
+            };
+        }
+        const multi_source = "multi-diff-editor:git-pager";
+        self.target = if (files.len == 1)
+            try @import("../../../../base/common/stdUri.zig").resourceKey(self.allocator, resources[0].modified.?)
+        else
+            try self.allocator.dupe(u8, multi_source);
+        self.invocation = try EditorInvocation.init(self.allocator, &.{self.target.?});
+        errdefer self.invocation.deinit(self.allocator);
+        if (files.len == 1) {
+            try self.editors.openDiff(.{ .resource = resources[0].original.? }, .{ .resource = resources[0].modified.? });
+        } else {
+            try self.editors.openMultiDiffResources(.{
+                .multiDiffSource = try std.Uri.parse(multi_source),
+                .label = parsed.commit_label orelse "Git Diff",
+                .resources = resources,
+                .isTransient = true,
+            });
+        }
+        _ = self.scratch.reset(.free_all);
+    }
+
     pub fn deinit(self: *Page) void {
+        if (self.inflight_prefetch) |pf| {
+            pf.deinit();
+            self.inflight_prefetch = null;
+        }
         for (self.refs.items) |*ref| ref.dispose();
         self.refs.deinit(self.allocator);
         self.scratch.deinit();
         if (self.patch_text) |value| value.deinit();
         if (self.target) |value| self.allocator.free(value);
         self.invocation.deinit(self.allocator);
-        self.input.destroy();
+        if (self.input) |input| input.destroy();
         self.text.output.deinit(self.allocator);
     }
 
@@ -193,9 +425,14 @@ pub const Page = struct {
     // producer can reuse it, even when Git outpaces the renderer.
     pub fn start(self: *Page, stream: Io.File, queue: *dispatch.Queue, failure: *?anyerror) !void {
         self.stream = stream;
-        self.task = .{ .queue = queue, .context = self, .run = complete };
-        self.close_task = .{ .queue = queue, .context = self, .run = closeStream };
+        self.task = .{ .queue = queue, .context = self, .run = complete, .progress = true };
+        self.close_task = .{ .queue = queue, .context = self, .run = closeStream, .progress = true };
         self.failure = failure;
+        if (self.finished) return;
+        if (self.inflight_prefetch) |pf| {
+            pf.attachWake(&self.task);
+            return;
+        }
         self.pending = try Io.concurrent(self.io, readNext, .{self});
     }
 
@@ -213,6 +450,32 @@ pub const Page = struct {
     }
 
     fn consume(self: *Page) !void {
+        if (self.inflight_prefetch) |pf| {
+            self.inflight_prefetch = null;
+            defer pf.deinit();
+            if (pf.future) |*future| {
+                const res = future.await(self.io);
+                pf.future = null;
+                try res;
+            }
+            const input = self.input orelse return;
+            if (pf.decoded.items.len > pf.first_decoded_len) {
+                try input.document.appendGeneratedContents(pf.decoded.items[pf.first_decoded_len..]);
+            }
+            self.text.decoder = pf.text.decoder;
+            self.text.cr = pf.text.cr;
+            if (pf.eof.load(.acquire)) {
+                self.finished = true;
+                if (pf.parsed) |parsed| {
+                    if (parsed.files.len > 0 and self.editors.activeEditor() == input.interface()) {
+                        try self.openComparison(parsed);
+                    }
+                }
+                return;
+            }
+            self.pending = try Io.concurrent(self.io, readNext, .{self});
+            return;
+        }
         if (self.comparison) |*future| {
             const result = future.await(self.io);
             self.comparison = null;
@@ -225,19 +488,23 @@ pub const Page = struct {
                 error.OutOfMemory => return err,
                 else => return, // The original output remains available as text.
             };
-            if (parsed.files.len > 0 and self.editors.activeEditor() == self.input.interface())
+            const input = self.input orelse return;
+            if (parsed.files.len > 0 and self.editors.activeEditor() == input.interface())
                 try self.openComparison(parsed);
             return;
         }
-        const result = self.pending.?.await(self.io);
+        const pending = &(self.pending orelse return);
+        const result = pending.await(self.io);
         self.pending = null;
         const count = try result;
-        try self.input.document.appendGeneratedContents(try self.text.decode(self.allocator, self.buffer[0..count]));
+        const input = self.input orelse return;
+        try input.document.appendGeneratedContents(try self.text.decode(self.allocator, self.buffer[0..count]));
         if (count != 0) {
             self.pending = try Io.concurrent(self.io, readNext, .{self});
             return;
         }
-        const model = self.input.document.model;
+        self.finished = true;
+        const model = input.document.model;
         const first = try model.getLineContent(1);
         defer first.deinit();
         if (!patch.isCandidate(first.items)) return;
@@ -309,10 +576,11 @@ pub const Page = struct {
         // git show keeps the message and rename metadata in the previous
         // editor. Closing the comparison still returns control to Git.
         if (self.keep_stream) return false;
+        const input = self.input orelse return false;
         const entries = self.editors.getEditors(self.allocator) catch return false;
         defer self.allocator.free(entries);
         for (entries) |item| {
-            if (item.editor == self.input.interface())
+            if (item.editor == input.interface())
                 self.editors.requestCloseEditor(item.group_id, item.editor, true) catch return false;
         }
         return true;
@@ -322,6 +590,14 @@ pub const Page = struct {
         self.task.detach();
         self.close_task.detach();
         if (self.activation) |sub| sub.dispose();
+        if (self.inflight_prefetch) |pf| {
+            pf.detachWake();
+            pf.stop_requested.store(true, .release);
+            if (pf.future) |*future| {
+                _ = future.cancel(self.io) catch {};
+                pf.future = null;
+            }
+        }
         if (self.comparison) |*future| _ = future.cancel(self.io) catch {};
         if (self.pending) |*future| _ = future.cancel(self.io) catch {};
     }

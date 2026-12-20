@@ -137,7 +137,7 @@ pub fn main(init: std.process.Init, launcher: Launcher) !u8 {
     defer profile.deinit();
 
     var file_logger: ?*logger.FileLogger = null;
-    const log_path = if (pre_args.pager) null else profile.mainLogPath(allocator) catch null;
+    const log_path = if (pre_args.pager and pre_args.logs_path == null) null else profile.mainLogPath(allocator) catch null;
     defer if (log_path) |path| allocator.free(path);
     if (log_path) |path| {
         file_logger = logger.FileLogger.create(allocator, io, path) catch |err| blk: {
