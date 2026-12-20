@@ -252,6 +252,7 @@ pub const SymbolNavigationActionHost = struct {
     language_features: *const ?*LanguageFeaturesService,
     editors: *const @import("../../../browser/services/codeEditorService.zig").ICodeEditorService,
     models: @import("../../../common/services/modelService.zig").IModelService,
+    text_model_service: ?resolver.ITextModelService = null,
     workspace: *const @import("../../../../platform/workspace/common/workspace.zig").Workspace,
     pending_locations: ?struct {
         links: []LocationLink,
@@ -259,6 +260,9 @@ pub const SymbolNavigationActionHost = struct {
         multiple: @FieldType(GenericLocationsArgs, "multiple"),
         no_results_message: ?[]const u8,
         open_in_peek: bool,
+        editor: ?*Editor = null,
+        conversion_index: usize = 0,
+        conversion_request: ?resolver.ModelReferenceRequest = null,
     } = null,
     alternative_chain: [8][]const u8 = undefined,
     alternative_chain_len: usize = 0,
@@ -509,14 +513,88 @@ pub const SymbolNavigationActionHost = struct {
     fn onLocationEditorOpened(ctx: ?*anyopaque, control: @import("../../../browser/editorBrowser.zig").ICodeEditor) void {
         const self: *SymbolNavigationActionHost = @ptrCast(@alignCast(ctx orelse return));
         const editor = Editor.fromInterface(control) orelse return;
-        self.showLocationsInEditor(editor) catch |err| {
+        const pending = if (self.pending_locations) |*value| value else return;
+        pending.editor = editor;
+        self.advanceLocationConversion();
+    }
+
+    /// Converts UTF-16 location ranges against each target model. Unopened
+    /// target models are resolved asynchronously through ITextModelService.
+    fn advanceLocationConversion(self: *SymbolNavigationActionHost) void {
+        while (true) {
+            const pending = if (self.pending_locations) |*value| value else return;
+            if (pending.conversion_index >= pending.links.len) {
+                self.finishLocationsInEditor();
+                return;
+            }
+            const link = &pending.links[pending.conversion_index];
+            const parsed = std.Uri.parse(link.uri) catch {
+                pending.conversion_index += 1;
+                continue;
+            };
+            if (self.models.getModel(parsed)) |resolved| {
+                convertLocationLinkToUtf8(link, resolved.textEditorModel);
+                pending.conversion_index += 1;
+                continue;
+            }
+            if (pending.editor) |editor| {
+                if (@import("../../../common/model.zig").uriEql(parsed, editor.model.uri())) {
+                    convertLocationLinkToUtf8(link, editor.model);
+                    pending.conversion_index += 1;
+                    continue;
+                }
+            }
+            const service = self.text_model_service orelse {
+                pending.conversion_index += 1;
+                continue;
+            };
+            const request = service.createModelReference(parsed, .{ .context = self, .complete = onLocationModelResolved }) catch {
+                pending.conversion_index += 1;
+                continue;
+            };
+            pending.conversion_request = request;
+            return;
+        }
+    }
+
+    fn onLocationModelResolved(context: *anyopaque, result: resolver.ModelReferenceResult) void {
+        const self: *SymbolNavigationActionHost = @ptrCast(@alignCast(context));
+        const pending = if (self.pending_locations) |*value| value else {
+            switch (result) {
+                .resolved => |reference| {
+                    var owned = reference;
+                    owned.dispose();
+                },
+                .failure => {},
+            }
+            return;
+        };
+        pending.conversion_request = null;
+        switch (result) {
+            .resolved => |reference| {
+                var resolved = reference;
+                defer resolved.dispose();
+                convertLocationLinkToUtf8(&pending.links[pending.conversion_index], resolved.object.textEditorModel);
+                pending.conversion_index += 1;
+                self.advanceLocationConversion();
+            },
+            .failure => {
+                pending.conversion_index += 1;
+                self.advanceLocationConversion();
+            },
+        }
+    }
+
+    fn finishLocationsInEditor(self: *SymbolNavigationActionHost) void {
+        self.finishLocationsInEditorChecked() catch |err| {
             if (self.activeEditor()) |active| active.setMessage("Navigation failed: {s}", .{@errorName(err)});
         };
     }
 
-    fn showLocationsInEditor(self: *SymbolNavigationActionHost, editor: *Editor) !void {
+    fn finishLocationsInEditorChecked(self: *SymbolNavigationActionHost) !void {
         const args = self.pending_locations orelse return;
         self.pending_locations = null;
+        const editor = args.editor orelse return;
         const links = args.links;
         const model_line_count = editor.model.getLineCount();
         const line_number = std.math.clamp(args.position.lineNumber, 1, model_line_count);
@@ -530,7 +608,6 @@ pub const SymbolNavigationActionHost = struct {
             if (args.no_results_message) |message| editor.setMessage("{s}", .{message});
             return;
         }
-        convertLocationRangesToUtf8(self, editor, links);
         const widget_range = Range.fromPositions(position, position);
         const model = try ReferencesModel.init(self.allocator, links, "Locations");
         var owned = true;
@@ -800,6 +877,9 @@ pub const SymbolNavigationActionHost = struct {
             pending.model.dispose();
             pending.request.cancel();
         }
+        if (self.pending_locations) |*pending| {
+            if (pending.conversion_request) |request| request.cancel();
+        }
         self.pending_locations = null;
         const request = self.pending_navigation orelse return;
         self.pending_navigation = null;
@@ -978,22 +1058,11 @@ fn utf16RangeToUtf8(model: *TextModel, range: Range) Range {
     );
 }
 
-fn convertLocationRangesToUtf8(host: *SymbolNavigationActionHost, editor: *Editor, links: []LocationLink) void {
-    const arena = host.arena.allocator();
-    const editor_key = std_uri.resourceKey(arena, editor.model.uri()) catch "";
-    for (links) |*link| {
-        const parsed = std.Uri.parse(link.uri) catch continue;
-        const model = if (host.models.getModel(parsed)) |resolved|
-            resolved.textEditorModel
-        else if (editor_key.len > 0 and std.mem.eql(u8, editor_key, link.uri))
-            editor.model
-        else
-            continue;
-        link.range = utf16RangeToUtf8(model, link.range);
-        link.target_selection_range = utf16RangeToUtf8(model, link.target_selection_range);
-        link.range_utf16 = null;
-        link.target_selection_range_utf16 = null;
-    }
+fn convertLocationLinkToUtf8(link: *LocationLink, model: *TextModel) void {
+    link.range = utf16RangeToUtf8(model, link.range);
+    link.target_selection_range = utf16RangeToUtf8(model, link.target_selection_range);
+    link.range_utf16 = null;
+    link.target_selection_range_utf16 = null;
 }
 
 const key_codes = @import("../../../../base/common/keyCodes.zig");

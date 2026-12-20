@@ -251,6 +251,85 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try std.testing.expectEqual(Position.init(2, 2), editor.modelCursorPosition());
         }
 
+        test "Workbench: showReferences resolves UTF-16 ranges for unopened unicode targets" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const source_path = try seedFile(allocator, io, &tmp, "source.txt", "{\n}\n");
+            defer allocator.free(source_path);
+            try tmp.dir.writeFile(io, .{ .sub_path = "unicode-target.txt", .data = "é😀x\n" });
+            const target_path = try tmp.dir.realPathFileAlloc(io, "unicode-target.txt", allocator);
+            defer allocator.free(target_path);
+            const window = try TestWindow.init(allocator, io, &.{source_path}, 80, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            var arena_state = std.heap.ArenaAllocator.init(allocator);
+            defer arena_state.deinit();
+            const arena = arena_state.allocator();
+            const source_components = try std_uri.jsonComponents(arena, wb.activeTab().?.editor.model.uri());
+            const target_key = try std_uri.resourceKeyFromComponents(arena, .{ .scheme = "file", .path = target_path });
+            const target_components = try std_uri.jsonComponents(arena, try std.Uri.parse(target_key));
+            var range: std.json.ObjectMap = .empty;
+            try range.put(arena, "startLineNumber", .{ .integer = 1 });
+            try range.put(arena, "startColumn", .{ .integer = 4 });
+            try range.put(arena, "endLineNumber", .{ .integer = 1 });
+            try range.put(arena, "endColumn", .{ .integer = 5 });
+            var location: std.json.ObjectMap = .empty;
+            try location.put(arena, "uri", target_components);
+            try location.put(arena, "range", .{ .object = range });
+            var locations = std.json.Array.init(arena);
+            try locations.append(.{ .object = location });
+            var position: std.json.ObjectMap = .empty;
+            try position.put(arena, "lineNumber", .{ .integer = 1 });
+            try position.put(arena, "column", .{ .integer = 1 });
+            var arguments = std.json.Array.init(arena);
+            try arguments.append(source_components);
+            try arguments.append(.{ .object = position });
+            try arguments.append(.{ .array = locations });
+            var arguments_value: std.json.Value = .{ .array = arguments };
+            try std.testing.expect(try wb.commands.platform.executeWithArgument("editor.action.showReferences", @import("../../../../../platform/commands/common/commands.zig").CommandArgument.from(std.json.Value, &arguments_value)));
+            const References = @import("../../browser/peek/referencesController.zig").ReferencesController;
+            const deadline = time_compat.milliTimestamp(io) + 5000;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (wb.symbol_navigation.pending_locations == null) {
+                    if (wb.activeTab().?.editor.getContribution(References)) |controller| {
+                        if (controller.widget != null and controller.model != null) break;
+                    }
+                }
+                time_compat.sleepMillis(io, 1);
+            }
+            try std.testing.expect(wb.symbol_navigation.pending_locations == null);
+            const editor = wb.activeTab().?.editor;
+            const controller = editor.getContribution(References) orelse return error.TestExpectedReferences;
+            const model = controller.model orelse return error.TestExpectedReferences;
+            var target_reference: ?*const references_model.OneReference = null;
+            for (model.references) |*reference| {
+                if (std.mem.endsWith(u8, reference.uri(), "/unicode-target.txt")) target_reference = reference;
+            }
+            const reference = target_reference orelse return error.ReferenceTargetMissing;
+            const reference_range = reference.range();
+            try std.testing.expectEqual(@as(usize, 1), reference_range.startLineNumber);
+            try std.testing.expectEqual(@as(usize, 7), reference_range.startColumn);
+            try std.testing.expectEqual(@as(usize, 8), reference_range.endColumn);
+            controller.goToNextOrPreviousReference(true);
+            const open_deadline = time_compat.milliTimestamp(io) + 5000;
+            while (time_compat.milliTimestamp(io) < open_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (wb.activeTab()) |tab| {
+                    if (std.mem.endsWith(u8, tab.editor.path, "unicode-target.txt")) break;
+                }
+                time_compat.sleepMillis(io, 1);
+            }
+            const target_editor = wb.activeTab().?.editor;
+            try std.testing.expect(std.mem.endsWith(u8, target_editor.path, "unicode-target.txt"));
+            try std.testing.expectEqual(Position.init(1, 7), target_editor.modelCursorPosition());
+            const selection = try target_editor.getModelSelections();
+            defer allocator.free(selection);
+            try std.testing.expect(selection[0].isEmpty());
+        }
+
         test "Workbench: definitions peek lists targets with source previews" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;

@@ -951,6 +951,7 @@ pub const TerminalWorkbench = struct {
             .language_features = &self.language_extensions.features,
             .editors = &self.code_editor_api,
             .models = self.model_service_api,
+            .text_model_service = self.text_model_api,
             .workspace = self.workspace.getWorkspace(),
         };
         self.symbol_quick_access = .{
