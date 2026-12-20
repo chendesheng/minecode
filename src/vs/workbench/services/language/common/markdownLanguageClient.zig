@@ -278,7 +278,7 @@ const Response = struct {
     id: u32,
     payload: ResponsePayload,
 
-    fn deinit(self: *Response, allocator: Allocator) void {
+    pub fn deinit(self: *Response, allocator: Allocator) void {
         self.payload.deinit(allocator);
         self.* = undefined;
     }
@@ -502,7 +502,7 @@ const ServerCommand = union(enum) {
     cancel: u32,
     shutdown: void,
 
-    fn deinit(self: *ServerCommand, allocator: Allocator) void {
+    pub fn deinit(self: *ServerCommand, allocator: Allocator) void {
         switch (self.*) {
             .open_document => |*v| {
                 allocator.free(v.uri);
@@ -590,6 +590,7 @@ pub const Client = struct {
     handlers: std.AutoHashMapUnmanaged(u32, PendingHandler) = .empty,
     revalidation: ?RevalidationCallback = null,
     dispatch_task: Window.Task = .{},
+    shutting_down: std.atomic.Value(bool) = .init(false),
 
     pub fn start(allocator: Allocator, worker_io: Io) !*Client {
         const self = try allocator.create(Client);
@@ -603,38 +604,29 @@ pub const Client = struct {
         self.handlers = .empty;
         self.revalidation = null;
         self.dispatch_task = .{};
+        self.shutting_down = .init(false);
         self.worker = MarkdownWorker.start(ServerThreadHooks, allocator, worker_io, self) catch {
             return Error.ServerUnavailable;
         };
         return self;
     }
 
-    pub fn deinit(self: *Client) void {
+    /// Signals the worker thread to abandon queued work and exit immediately
+    /// without blocking the caller. Pair with `deinit()` to join the thread.
+    pub fn beginShutdown(self: *Client) void {
+        self.shutting_down.store(true, .release);
         self.attachWindow(null);
+        self.worker.close(self.worker_io);
+    }
+
+    pub fn deinit(self: *Client) void {
+        self.beginShutdown();
         var handler_it = self.handlers.valueIterator();
         while (handler_it.next()) |handler| {
             switch (handler.*) {
                 .awaiter => |awaiter| awaiter.deliver(null),
                 else => {},
             }
-        }
-        while (!self.worker.postMessageOrDrop(self.worker_io, .shutdown)) {
-            const maybe_response = self.worker.tryReceive(self.worker_io) catch break;
-            if (maybe_response) |response| {
-                var owned = response;
-                owned.deinit(self.allocator);
-            } else {
-                self.worker.postMessage(self.worker_io, .shutdown) catch break;
-                break;
-            }
-        }
-        // The pump handles commands FIFO and closes the worker->main channel
-        // from teardown. Free every remaining response (for example a reply
-        // whose handler was canceled) before joining the OS thread.
-        while (true) {
-            const response = self.worker.receive(self.worker_io) catch break;
-            var owned = response;
-            owned.deinit(self.allocator);
         }
         self.worker.terminate(self.worker_io);
         for (self.deferred_responses.items) |*response| response.deinit(self.allocator);
@@ -1655,11 +1647,12 @@ pub const Client = struct {
         const allocator = runtime.client.allocator;
         var buffer: [64]ServerCommand = undefined;
         var should_stop = false;
-        while (!should_stop) {
+        while (!should_stop and !runtime.client.shutting_down.load(.acquire)) {
             const count = runtime.parent_port.receiveBatch(runtime.server_io, &buffer) catch break;
             for (buffer[0..count]) |*command| {
-                if (should_stop) {
+                if (should_stop or runtime.client.shutting_down.load(.acquire)) {
                     command.deinit(allocator);
+                    should_stop = true;
                     continue;
                 }
                 if (runtime.applyCommand(command)) should_stop = true;

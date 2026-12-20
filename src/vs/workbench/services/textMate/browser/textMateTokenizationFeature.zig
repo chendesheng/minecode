@@ -60,6 +60,7 @@ const LoaderContext = struct {
     allocator: Allocator,
     grammars: []const scopes.Grammar = &.{},
     raw_grammars: std.ArrayList(*tm_raw.RawGrammar) = .empty,
+    canceled: ?*const std.atomic.Value(bool) = null,
 
     fn clear(self: *LoaderContext) void {
         for (self.raw_grammars.items) |raw| {
@@ -94,6 +95,7 @@ const AsyncGrammarJob = struct {
     grammars_arena: std.heap.ArenaAllocator,
     grammars: []const scopes.Grammar,
     theme_snapshot: ?SharedThemeSnapshot,
+    canceled: std.atomic.Value(bool) = .init(false),
     completion: dispatch.Task,
     future: std.Io.Future(AsyncLoadResult),
 };
@@ -422,6 +424,9 @@ fn dynamicGrammarForScope(io: std.Io, scope: []const u8) ?DynamicGrammar {
 
 fn loadGrammar(context: *anyopaque, io: std.Io, scope: []const u8) anyerror!?*tm_raw.RawGrammar {
     const loader: *LoaderContext = @ptrCast(@alignCast(context));
+    if (loader.canceled) |flag| {
+        if (flag.load(.acquire)) return error.Canceled;
+    }
     const dynamic_data = if (dynamicGrammarForScope(io, scope)) |entry| entry.data else null;
     const allocator = loader.allocator;
     const grammar = scopes.forScope(loader.grammars, scope);
@@ -995,9 +1000,16 @@ fn destroyJob(job: *AsyncGrammarJob) void {
     registry_allocator.destroy(job);
 }
 
-fn cancelPendingLoads() void {
+pub fn beginCancelPendingLoads() void {
     for (pending_loads.items) |job| {
+        job.canceled.store(true, .release);
         job.completion.detach();
+    }
+}
+
+fn cancelPendingLoads() void {
+    beginCancelPendingLoads();
+    for (pending_loads.items) |job| {
         const result = job.future.cancel(job.io);
         switch (result) {
             .ready => |ready| {
@@ -1014,12 +1026,14 @@ fn cancelPendingLoads() void {
 
 fn runGrammarLoadJob(job: *AsyncGrammarJob) AsyncLoadResult {
     defer job.completion.post();
+    if (job.canceled.load(.acquire)) return .{ .err = error.Canceled };
     const backing = dispatch.backingIo(job.io);
     const worker_reg = registry_allocator.create(WorkerRegistry) catch |err| return .{ .err = err };
     worker_reg.* = WorkerRegistry.initWithGrammars(registry_allocator, job.grammars) catch |err| {
         registry_allocator.destroy(worker_reg);
         return .{ .err = err };
     };
+    worker_reg.loader.canceled = &job.canceled;
     if (job.theme_snapshot) |snap| {
         worker_reg.setTheme(snap.get()) catch {
             worker_reg.theme_target.has_theme = false;
@@ -1034,12 +1048,31 @@ fn runGrammarLoadJob(job: *AsyncGrammarJob) AsyncLoadResult {
         registry_allocator.destroy(worker_reg);
         return .empty;
     };
+    worker_reg.loader.canceled = null;
     worker_reg.loader.grammars = &.{};
+    if (job.canceled.load(.acquire)) {
+        worker_reg.deinit();
+        registry_allocator.destroy(worker_reg);
+        return .{ .err = error.Canceled };
+    }
     // Pre-warm root rule, injections, and root Oniguruma scanner off-thread
     // so the first repaint after registration does not stall the UI thread.
     var warmup = std.heap.ArenaAllocator.init(registry_allocator);
     defer warmup.deinit();
-    _ = grammar.tokenizeLine2Incremental(backing, "", null, null, 500, warmup.allocator()) catch {};
+    grammar.setCancelFlag(&job.canceled);
+    defer grammar.setCancelFlag(null);
+    _ = grammar.tokenizeLine2Incremental(backing, "", null, null, 500, warmup.allocator()) catch |err| {
+        if (err == error.Canceled or job.canceled.load(.acquire)) {
+            worker_reg.deinit();
+            registry_allocator.destroy(worker_reg);
+            return .{ .err = error.Canceled };
+        }
+    };
+    if (job.canceled.load(.acquire)) {
+        worker_reg.deinit();
+        registry_allocator.destroy(worker_reg);
+        return .{ .err = error.Canceled };
+    }
     return .{ .ready = .{ .worker_registry = worker_reg, .grammar = grammar } };
 }
 

@@ -81,6 +81,10 @@ pub const Extension = struct {
         self.adapter.features.detach();
     }
 
+    pub fn beginShutdown(self: *Extension) void {
+        if (self.adapter.features.client) |client| client.beginShutdown();
+    }
+
     pub fn deinit(self: *Extension) void {
         self.deactivate();
         self.adapter.features.deinit();

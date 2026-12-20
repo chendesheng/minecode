@@ -179,13 +179,20 @@ pub const Tokenizer = struct {
         self.next_tokenize_at_ms = time_compat.milliTimestamp(self.io) + tokenize_debounce_ms;
     }
 
+    fn isStopRequested(self: *const Tokenizer) bool {
+        const flag = self.registry.loader.canceled orelse return false;
+        return flag.load(.acquire);
+    }
+
     fn resetTokenization(self: *Tokenizer) !void {
         if (self.tokenizer) |*tokenizer| tokenizer.deinit();
         self.tokenizer = null;
         if (self.support) |support| support.dispose();
         self.support = null;
+        if (self.isStopRequested()) return;
 
         const grammar = (try self.registry.loadGrammarForLanguage(self.io, self.language_id, @as(u32, self.encoded_language_id))) orelse return;
+        grammar.setCancelFlag(self.registry.loader.canceled);
         const support = try self.registry.createSupport(self.allocator, self.language_id, grammar);
         self.support = support;
         self.tokenizer = try TokenizerWithStateStore.init(self.allocator, self.mirror.getLineCount(), support);
@@ -194,7 +201,7 @@ pub const Tokenizer = struct {
     /// Tokenizes one batch. Returns null when there is nothing invalid left.
     pub fn tokenizeBatch(self: *Tokenizer) ?protocol.TokensAndStates {
         const tokenizer = &(self.tokenizer orelse return null);
-        if (self.disposed) return null;
+        if (self.disposed or self.isStopRequested()) return null;
 
         var builder = ContiguousMultilineTokensBuilder.init(self.allocator);
         errdefer builder.deinit();
@@ -204,6 +211,11 @@ pub const Tokenizer = struct {
         const start_ms = time_compat.milliTimestamp(self.io);
         var tokenized_lines: usize = 0;
         while (tokenized_lines < max_lines_per_chunk) {
+            if (self.isStopRequested()) {
+                builder.deinit();
+                delta_builder.deinit();
+                return null;
+            }
             if (time_compat.milliTimestamp(self.io) - start_ms > tokenize_chunk_deadline_ms) break;
 
             const line_to_tokenize = tokenizer.getFirstInvalidLine() catch break orelse break;

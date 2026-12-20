@@ -162,6 +162,8 @@ pub const IDiffComputerOpts = struct {
     shouldIgnoreTrimWhitespace: bool,
     shouldMakePrettyDiff: bool,
     maxComputationTime: i64,
+    canceled: ?*const std.atomic.Value(bool) = null,
+    secondary_canceled: ?*const std.atomic.Value(bool) = null,
 };
 
 fn getFirstNonBlankColumn(text: []const u8, default_value: usize) usize {
@@ -185,12 +187,22 @@ const ContinueProcessingPredicate = struct {
     io: std.Io,
     maximum_runtime: i64,
     start_time: i64,
+    canceled: ?*const std.atomic.Value(bool) = null,
+    secondary_canceled: ?*const std.atomic.Value(bool) = null,
 
-    fn init(io: std.Io, maximum_runtime: i64) ContinueProcessingPredicate {
-        return .{ .io = io, .maximum_runtime = maximum_runtime, .start_time = time_compat.milliTimestamp(io) };
+    fn init(io: std.Io, maximum_runtime: i64, canceled: ?*const std.atomic.Value(bool), secondary_canceled: ?*const std.atomic.Value(bool)) ContinueProcessingPredicate {
+        return .{
+            .io = io,
+            .maximum_runtime = maximum_runtime,
+            .start_time = time_compat.milliTimestamp(io),
+            .canceled = canceled,
+            .secondary_canceled = secondary_canceled,
+        };
     }
 
     fn shouldContinue(self: *const ContinueProcessingPredicate) bool {
+        if (self.canceled) |flag| if (flag.load(.acquire)) return false;
+        if (self.secondary_canceled) |flag| if (flag.load(.acquire)) return false;
         if (self.maximum_runtime == 0) {
             return true;
         }
@@ -516,9 +528,9 @@ pub const DiffComputer = struct {
             .modifiedLines = modified_lines,
             .original = original,
             .modified = modified,
-            .continueLineDiff = ContinueProcessingPredicate.init(io, opts.maxComputationTime),
+            .continueLineDiff = ContinueProcessingPredicate.init(io, opts.maxComputationTime, opts.canceled, opts.secondary_canceled),
             // never run after 5s for character changes...
-            .continueCharDiff = ContinueProcessingPredicate.init(io, if (opts.maxComputationTime == 0) 0 else @min(opts.maxComputationTime, 5000)),
+            .continueCharDiff = ContinueProcessingPredicate.init(io, if (opts.maxComputationTime == 0) 0 else @min(opts.maxComputationTime, 5000), opts.canceled, opts.secondary_canceled),
             .line_lcs_scratch = LcsDiff.Scratch.init(allocator),
             .char_lcs_scratch = LcsDiff.Scratch.init(allocator),
         };
@@ -912,6 +924,8 @@ pub const LegacyLinesDiffComputer = struct {
             .shouldComputeCharChanges = true,
             .shouldMakePrettyDiff = true,
             .shouldPostProcessCharChanges = true,
+            .canceled = options.canceled,
+            .secondary_canceled = options.secondary_canceled,
         }, options.io);
         defer diff_computer.deinit();
         var result = try diff_computer.computeDiff();

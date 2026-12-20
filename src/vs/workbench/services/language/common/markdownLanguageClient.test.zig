@@ -354,3 +354,25 @@ test "markdown client: file references are delivered asynchronously and owned by
     _ = client.dispatchResponses(false);
     try testing.expectEqual(@as(usize, 1), summary.called);
 }
+
+test "markdownLanguageClient: beginShutdown discards queued requests without leaks" {
+    const allocator = testing.allocator;
+    const client = try Client.start(allocator, testing.io);
+    defer client.deinit();
+
+    try client.didOpen("file:///cancel.md", "markdown", "# Heading\n\n[link](#heading)\n");
+    const Noop = struct {
+        fn onDiag(_: *anyopaque, _: anyerror!?@import("markdownLanguageClient.zig").DiagnosticsResult) void {}
+    };
+    var dummy: u8 = 0;
+    for (0..32) |i| {
+        try client.didChange("file:///cancel.md", @intCast(i + 2), "# Heading\n\n[link](#heading)\n");
+        _ = try client.requestDiagnostics("file:///cancel.md", @intCast(i + 2), .{
+            .validate_references = .warning,
+            .validate_fragment_links = .warning,
+            .validate_file_links = .warning,
+        }, .{ .context = &dummy, .complete = Noop.onDiag });
+    }
+    client.beginShutdown();
+    client.beginShutdown();
+}

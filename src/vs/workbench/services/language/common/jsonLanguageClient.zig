@@ -369,7 +369,7 @@ const ServerCommand = union(enum) {
     cancel: u32,
     shutdown: void,
 
-    fn deinit(self: *ServerCommand, allocator: Allocator) void {
+    pub fn deinit(self: *ServerCommand, allocator: Allocator) void {
         switch (self.*) {
             .open_document => |*v| {
                 allocator.free(v.uri);
@@ -425,6 +425,7 @@ pub const Client = struct {
     next_id: u32 = 1,
     handlers: std.AutoHashMapUnmanaged(u32, PendingHandler) = .empty,
     dispatch_task: Window.Task = .{},
+    shutting_down: std.atomic.Value(bool) = .init(false),
 
     pub fn start(allocator: Allocator, worker_io: Io) !*Client {
         const self = try allocator.create(Client);
@@ -437,17 +438,25 @@ pub const Client = struct {
         self.next_id = 1;
         self.handlers = .empty;
         self.dispatch_task = .{};
+        self.shutting_down = .init(false);
         self.worker = JsonWorker.start(ServerThreadHooks, allocator, worker_io, self) catch {
             return Error.ServerUnavailable;
         };
         return self;
     }
 
-    pub fn deinit(self: *Client) void {
+    /// Signals the worker thread to abandon queued work and exit immediately
+    /// without blocking the caller. Pair with `deinit()` to join the thread.
+    pub fn beginShutdown(self: *Client) void {
+        self.shutting_down.store(true, .release);
         self.attachWindow(null);
+        self.worker.close(self.worker_io);
+    }
+
+    pub fn deinit(self: *Client) void {
+        self.beginShutdown();
         // Ask the server pump to cancel/join its fibers, then join the OS
-        // thread. `terminate` also drains unread responses.
-        _ = self.worker.postMessageOrDrop(self.worker_io, .shutdown);
+        // thread. `terminate` also drains unread commands and responses.
         self.worker.terminate(self.worker_io);
         for (self.deferred_responses.items) |*resp| resp.deinit(self.allocator);
         self.deferred_responses.deinit(self.allocator);
@@ -1457,7 +1466,7 @@ pub const Client = struct {
 
         var cleanup_future = server.server_io.concurrent(cacheCleanupFiber, .{server}) catch null;
 
-        while (true) {
+        while (!server.client.shutting_down.load(.acquire)) {
             server.reapDone();
 
             // Block for the first command, then drain the rest of the batch
@@ -1467,8 +1476,9 @@ pub const Client = struct {
 
             var should_stop = false;
             for (buffer[0..count]) |*cmd| {
-                if (should_stop) {
+                if (should_stop or server.client.shutting_down.load(.acquire)) {
                     cmd.deinit(allocator);
+                    should_stop = true;
                     continue;
                 }
                 if (server.applyCommand(cmd)) should_stop = true;

@@ -119,6 +119,11 @@ pub const LanguageExtensions = struct {
         if (self.json) |*client| client.detach();
     }
 
+    pub fn beginShutdown(self: *LanguageExtensions) void {
+        if (self.json) |*client| client.beginShutdown();
+        if (self.markdown_extension) |*extension| extension.beginShutdown();
+    }
+
     pub fn shutdown(self: *LanguageExtensions) void {
         if (self.editor_features) |providers| providers.shutdown();
     }

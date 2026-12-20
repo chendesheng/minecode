@@ -82,11 +82,14 @@ const UpdateJob = struct {
         allocator.destroy(self);
     }
 };
-fn galleryExecutesCode(allocator: Allocator, io: std.Io, version: gallery.Version, local_executes_code: bool) ?bool {
+fn galleryExecutesCode(allocator: Allocator, io: std.Io, version: gallery.Version, local_executes_code: bool) std.Io.Cancelable!?bool {
     if (version.property("Microsoft.VisualStudio.Code.ExecutesCode")) |value| return std.mem.eql(u8, value, "true");
     if (local_executes_code) return null; // no new code consent check needed
     const url = version.asset("Microsoft.VisualStudio.Code.Manifest") orelse return null;
-    const bytes = gallery.getAsset(allocator, io, url) catch return null;
+    const bytes = gallery.getAsset(allocator, io, url) catch |err| switch (err) {
+        error.Canceled => return error.Canceled,
+        else => return null,
+    };
     defer allocator.free(bytes);
     const manifest = std.json.parseFromSlice(std.json.Value, allocator, bytes, .{}) catch return null;
     defer manifest.deinit();
@@ -104,6 +107,7 @@ fn queryInstalledUpdates(allocator: Allocator, io: std.Io, url: []const u8, requ
     // The gallery names filter is OR-ed within a filter. Batch so a large
     // installed inventory does not silently drop entries from the response.
     while (offset < requests.len) {
+        try io.checkCancel();
         const batch = requests[offset..@min(offset + 50, requests.len)];
         var criteria: [50]gallery.Criterion = undefined;
         for (batch, 0..) |request, index| criteria[index] = .{ .filterType = @backingInt(gallery.FilterType.extension_name), .value = request.identifier };
@@ -140,7 +144,7 @@ fn queryInstalledUpdates(allocator: Allocator, io: std.Io, url: []const u8, requ
                     .uuid = entry.extensionId,
                     .last_updated = if (entry.lastUpdated orelse version.lastUpdated) |timestamp| gallery.parseGalleryTimestamp(timestamp) else null,
                     .release_date = if (entry.releaseDate) |timestamp| gallery.parseGalleryTimestamp(timestamp) else null,
-                    .executes_code = galleryExecutesCode(allocator, io, version, request.executes_code),
+                    .executes_code = try galleryExecutesCode(allocator, io, version, request.executes_code),
                 }).clone(scratch));
                 break;
             }

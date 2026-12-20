@@ -164,6 +164,8 @@ pub const LineDiffProvider = struct {
             .maxComputationTimeMs = options.maxComputationTimeMs,
             .computeMoves = options.computeMoves,
             .extendToSubwords = options.extendToSubwords,
+            .canceled = options.canceled,
+            .secondary_canceled = options.secondary_canceled,
         });
         // Transfer ownership of the change/move slices to the caller; do not
         // call `result.deinit`.

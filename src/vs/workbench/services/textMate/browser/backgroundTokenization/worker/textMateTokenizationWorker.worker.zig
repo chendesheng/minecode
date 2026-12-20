@@ -21,7 +21,7 @@ pub const Worker = struct {
     registry: ?textMateTokenizer.WorkerRegistry = null,
     tokenizers: AutoHashMap(u64, *Tokenizer),
 
-    pub fn init(allocator: Allocator) !*Worker {
+    pub fn init(allocator: Allocator, stop_requested: *const std.atomic.Value(bool)) !*Worker {
         const self = try allocator.create(Worker);
         errdefer allocator.destroy(self);
         self.* = .{
@@ -29,6 +29,7 @@ pub const Worker = struct {
             .tokenizers = AutoHashMap(u64, *Tokenizer).init(allocator),
         };
         self.registry = textMateTokenizer.WorkerRegistry.init(allocator) catch null;
+        if (self.registry) |*reg| reg.loader.canceled = stop_requested;
         return self;
     }
 
@@ -51,14 +52,15 @@ pub const Worker = struct {
         io: Io,
         parent_port: protocol.ParentPort,
         pending_commands: *std.atomic.Value(usize),
+        stop_requested: *const std.atomic.Value(bool),
     ) void {
         var port = parent_port;
         var buffer: [64]protocol.Command = undefined;
         var received: usize = 0;
-        while (true) {
+        while (!stop_requested.load(.acquire)) {
             // Drain everything currently queued before deciding whether the
             // worker is idle or has tokenization work to do.
-            while (true) {
+            while (!stop_requested.load(.acquire)) {
                 const maybe_command = port.tryReceive(io) catch |err| switch (err) {
                     error.Closed => return,
                 };
@@ -66,11 +68,13 @@ pub const Worker = struct {
                 received += 1;
                 self.processCommand(command, io);
             }
+            if (stop_requested.load(.acquire)) return;
 
             const now = time_compat.milliTimestamp(io);
             var next_deadline: ?i64 = null;
             var ids = self.tokenizers.keyIterator();
             while (ids.next()) |id| {
+                if (stop_requested.load(.acquire)) return;
                 const tokenizer = self.tokenizers.get(id.*) orelse continue;
                 if (!tokenizer.hasPendingWork()) continue;
 
@@ -81,6 +85,7 @@ pub const Worker = struct {
                         _ = port.postMessageOrDrop(io, owned);
                     }
                 }
+                if (stop_requested.load(.acquire)) return;
                 if (tokenizer.hasPendingWork()) {
                     const deadline = @max(tokenizer.nextDeadline(), now);
                     next_deadline = if (next_deadline) |current| @min(current, deadline) else deadline;
@@ -98,6 +103,11 @@ pub const Worker = struct {
                         error.Closed, error.Canceled => return,
                     };
                     if (maybe_command) |command| {
+                        if (stop_requested.load(.acquire)) {
+                            var owned = command;
+                            owned.deinit(self.allocator);
+                            return;
+                        }
                         received += 1;
                         self.processCommand(command, io);
                     }
@@ -111,7 +121,13 @@ pub const Worker = struct {
             if (received != 0) _ = pending_commands.fetchSub(received, .release);
             const count = port.receiveBatch(io, &buffer) catch return;
             received = count;
-            for (buffer[0..count]) |*command| self.processCommand(command.*, io);
+            for (buffer[0..count]) |*command| {
+                if (stop_requested.load(.acquire)) {
+                    command.deinit(self.allocator);
+                    continue;
+                }
+                self.processCommand(command.*, io);
+            }
         }
     }
 

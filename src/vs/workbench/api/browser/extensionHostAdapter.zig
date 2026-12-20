@@ -396,7 +396,7 @@ pub const Extensions = struct {
             const worker_io = self.services.window.workerIo();
             if (self.startup.canceled.load(.acquire)) return error.Canceled;
 
-            const owned_descriptions = try extension_service.readExtensions(self.allocator, worker_io, self.paths);
+            const owned_descriptions = try extension_service.readExtensionsCancelable(self.allocator, worker_io, self.paths, &self.startup.canceled);
             errdefer {
                 for (owned_descriptions) |*description| description.deinit(self.allocator);
                 self.allocator.free(owned_descriptions);

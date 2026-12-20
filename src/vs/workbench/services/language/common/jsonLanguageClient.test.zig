@@ -434,3 +434,22 @@ test "jsonLanguageClient: non-window-fiber request errors free their owned argum
     const positions = [_]json_language.Position{json_language.Position.create(1, 1)};
     try std.testing.expectError(error.NotInWindowFiber, client.selectionRanges(uri, &positions));
 }
+
+test "jsonLanguageClient: beginShutdown discards queued requests without leaks" {
+    const allocator = std.testing.allocator;
+    const client = try Client.start(allocator, std.testing.io);
+    defer client.deinit();
+
+    const uri = "file:///shutdown.json";
+    try client.didOpen(uri, "json", "{\"a\":1}");
+    const Noop = struct {
+        fn onDiag(_: *anyopaque, _: ?[]const json_language.Diagnostic) void {}
+    };
+    var dummy: u8 = 0;
+    for (0..32) |i| {
+        try client.didChange(uri, @intCast(i + 2), "{\"a\":2}");
+        _ = try client.requestDiagnostics(uri, .{ .context = &dummy, .complete = Noop.onDiag });
+    }
+    client.beginShutdown();
+    client.beginShutdown();
+}

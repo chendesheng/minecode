@@ -1733,7 +1733,21 @@ pub const TerminalWorkbench = struct {
         document.copy_support = &.{};
     }
 
+    /// Non-blockingly signals all background workers and helper processes to
+    /// stop so their teardown overlaps with extension-host and workbench
+    /// disposal. Idempotent; `deinit()` still joins and frees every owner.
+    pub fn beginShutdown(self: *TerminalWorkbench) void {
+        textmate_feature_mod.beginCancelPendingLoads();
+        if (self.textmate_background) |factory| factory.beginShutdown();
+        if (self.editor_opening.diff_worker) |worker| worker.beginShutdown();
+        if (self.text_model_resolver.worker) |worker| worker.beginShutdown();
+        self.language_extensions.beginShutdown();
+        self.disk_resource_provider.beginStopWatcher();
+        self.terminal_controller.beginShutdownPtyHost();
+    }
+
     pub fn deinit(self: *TerminalWorkbench) void {
+        self.beginShutdown();
         self.sidebar_part.base.ui_window = null;
         self.panel_part.base.ui_window = null;
         self.activity_bar_part.base.ui_window = null;

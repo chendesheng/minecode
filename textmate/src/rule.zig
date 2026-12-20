@@ -34,6 +34,7 @@ pub const RuleRegistry = struct {
     vtable: *const VTable,
     onig: IOnigLib,
     regex_pool: ?*onigLib.OnigRegexPool = null,
+    cancel_flag: ?*const std.atomic.Value(bool) = null,
 
     pub const VTable = struct {
         allocator: *const fn (context: *anyopaque) Allocator,
@@ -46,6 +47,11 @@ pub const RuleRegistry = struct {
 
     pub fn getRule(self: RuleRegistry, rule_id: RuleId) ?*Rule {
         return self.vtable.get_rule(self.context, rule_id);
+    }
+
+    pub fn isCanceled(self: RuleRegistry) bool {
+        const flag = self.cancel_flag orelse return false;
+        return flag.load(.acquire);
     }
 };
 
@@ -550,13 +556,17 @@ pub const CompiledRule = struct {
         allocator: Allocator,
         onig: IOnigLib,
         regex_pool: ?*onigLib.OnigRegexPool,
+        cancel_flag: ?*const std.atomic.Value(bool),
         regexps: []const []const u8,
         rules: []const RuleId,
     ) !*CompiledRule {
+        if (cancel_flag) |flag| {
+            if (flag.load(.acquire)) return error.Canceled;
+        }
         const self = try allocator.create(CompiledRule);
         errdefer allocator.destroy(self);
         const scanner = if (regex_pool) |pool|
-            try OnigScanner.initPooled(onig.allocator, pool, regexps)
+            try OnigScanner.initPooledCancelable(onig.allocator, pool, regexps, cancel_flag)
         else
             try onig.createOnigScanner(regexps);
         self.* = .{
@@ -671,7 +681,7 @@ pub const RegExpSourceList = struct {
                 regexps[i] = item.source;
                 rules[i] = item.rule_id;
             }
-            self.cached = try CompiledRule.init(self.allocator, registry.onig, registry.regex_pool, regexps, rules);
+            self.cached = try CompiledRule.init(self.allocator, registry.onig, registry.regex_pool, registry.cancel_flag, regexps, rules);
         }
         return self.cached.?;
     }
@@ -706,7 +716,7 @@ pub const RegExpSourceList = struct {
             regexps[i] = item.resolveAnchors(allow_a, allow_g);
             rules[i] = item.rule_id;
         }
-        return CompiledRule.init(self.allocator, registry.onig, registry.regex_pool, regexps, rules);
+        return CompiledRule.init(self.allocator, registry.onig, registry.regex_pool, registry.cancel_flag, regexps, rules);
     }
 };
 
@@ -1057,6 +1067,7 @@ pub const RuleFactory = struct {
 
         const pattern_list = patterns orelse &[_]Value{};
         for (pattern_list) |value| {
+            if (helper.registry.isCanceled()) return error.Canceled;
             const pattern = switch (value) {
                 .object => |object| object,
                 else => continue,

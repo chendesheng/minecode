@@ -140,6 +140,7 @@ pub const Grammar = struct {
     binary_tokens_buf: std.ArrayList(u32) = .empty,
     fonts_buf: std.ArrayList(FontInfo) = .empty,
     next_onig_string_id: u64 = 1,
+    cancel_flag: ?*const std.atomic.Value(bool) = null,
 
     pub fn create(allocator: Allocator, options: GrammarOptions) !*Grammar {
         const self = try allocator.create(Grammar);
@@ -259,6 +260,15 @@ pub const Grammar = struct {
         return str;
     }
 
+    pub fn setCancelFlag(self: *Grammar, flag: ?*const std.atomic.Value(bool)) void {
+        self.cancel_flag = flag;
+    }
+
+    pub fn isCanceled(self: *const Grammar) bool {
+        const flag = self.cancel_flag orelse return false;
+        return flag.load(.acquire);
+    }
+
     pub fn ruleRegistry(self: *Grammar) rule.RuleRegistry {
         return .{
             .context = self,
@@ -268,6 +278,7 @@ pub const Grammar = struct {
             },
             .onig = self.onig,
             .regex_pool = if (self.onig.isDefaultLib()) &self.regex_pool else null,
+            .cancel_flag = self.cancel_flag,
         };
     }
 
@@ -339,9 +350,9 @@ pub const Grammar = struct {
         return included;
     }
 
-    pub fn getInjections(self: *Grammar) []Injection {
+    pub fn getInjections(self: *Grammar) ![]Injection {
         if (self.injections) |injections| return injections;
-        const result = self.collectInjections() catch @panic("out of memory collecting injections");
+        const result = try self.collectInjections();
         self.injections = result;
         return result;
     }
@@ -353,6 +364,7 @@ pub const Grammar = struct {
         const local_grammar = self.grammar;
         if (local_grammar.getObject("injections")) |raw_injections| {
             for (raw_injections.map.keys(), raw_injections.map.values()) |expression, value| {
+                if (self.isCanceled()) return error.Canceled;
                 const injection_rule = switch (value) {
                     .object => |object| object,
                     else => continue,
@@ -363,6 +375,7 @@ pub const Grammar = struct {
 
         if (self.grammar_repository.injections(self.root_scope_name)) |injection_scope_names| {
             for (injection_scope_names) |injection_scope_name| {
+                if (self.isCanceled()) return error.Canceled;
                 const injection_grammar = try self.getExternalGrammar(injection_scope_name, null) orelse continue;
                 const selector = injection_grammar.getString("injectionSelector") orelse continue;
                 try self.collectInjection(&result, selector, injection_grammar, injection_grammar, injection_grammar);
@@ -559,6 +572,7 @@ pub const Grammar = struct {
         state_allocator: Allocator,
         token_handler: *TokenHandler,
     ) !InternalResult {
+        if (self.isCanceled()) return error.Canceled;
         if (!emit_binary) _ = self.token_arena.reset(.retain_capacity);
         _ = self.line_arena.reset(.retain_capacity);
         const scratch = self.token_arena.allocator();
@@ -567,7 +581,7 @@ pub const Grammar = struct {
         if (self.root_id == -1) {
             const helper = self.ruleFactoryHelper();
             self.root_id = try rule.RuleFactory.getCompiledRuleId(helper, self.grammar.getObject("repository").?.getObject("$self").?, self.grammar.getObject("repository").?);
-            _ = self.getInjections();
+            _ = try self.getInjections();
         }
 
         var stack = prev_state;

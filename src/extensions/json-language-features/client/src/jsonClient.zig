@@ -111,6 +111,10 @@ pub const JsonLanguageRuntime = struct {
         if (self.features) |features| features.setClient(null);
     }
 
+    pub fn beginShutdown(self: *JsonLanguageRuntime) void {
+        if (self.client) |client| client.beginShutdown();
+    }
+
     // Outstanding editor requests retain the worker through editor disposal.
     pub fn deinit(self: *JsonLanguageRuntime) void {
         self.detach();

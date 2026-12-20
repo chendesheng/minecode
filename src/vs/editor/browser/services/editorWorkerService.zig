@@ -18,25 +18,33 @@ const new_worker_capacity = 64;
 const DiffWorker = ui.Worker(ui.Transfer(*Request), ui.Transfer(*Request), .{ .capacity = new_worker_capacity });
 
 const Hooks = struct {
+    pub const Context = struct {
+        computing: *std.atomic.Value(bool),
+        stopping: *const std.atomic.Value(bool),
+    };
     pub const State = struct {
         port: DiffWorker.ParentPort = undefined,
         io: Io = undefined,
         computing: *std.atomic.Value(bool) = undefined,
+        stopping: *const std.atomic.Value(bool) = undefined,
     };
 
-    pub fn setup(state: *State, computing: *std.atomic.Value(bool), io: Io, port: DiffWorker.ParentPort) void {
+    pub fn setup(state: *State, context: Context, io: Io, port: DiffWorker.ParentPort) void {
         state.port = port;
         state.io = io;
-        state.computing = computing;
+        state.computing = context.computing;
+        state.stopping = context.stopping;
     }
 
     pub fn run(state: *State) void {
         while (true) {
             var message = state.port.receive(state.io) catch return;
             const request = message.take();
-            state.computing.store(true, .release);
-            request.compute(request);
-            state.computing.store(false, .release);
+            if (!state.stopping.load(.acquire)) {
+                state.computing.store(true, .release);
+                request.compute(request);
+                state.computing.store(false, .release);
+            }
             _ = state.port.postMessageOrDrop(state.io, ui.Transfer(*Request).init(request));
         }
     }
@@ -48,6 +56,7 @@ pub const EditorWorkerService = struct {
     io_state: std.Io.Threaded,
     worker: ?*DiffWorker = null,
     computing: std.atomic.Value(bool) = .init(false),
+    stopping: std.atomic.Value(bool) = .init(false),
     /// The reply `waitForReply` pulled out of the channel for `dispatchReplies`.
     peeked_reply: ?*Request = null,
     /// Requests posted or computed locally and not yet dispatched to their
@@ -95,7 +104,19 @@ pub const EditorWorkerService = struct {
         return false;
     }
 
+    pub fn stopFlag(self: *const EditorWorkerService) *const std.atomic.Value(bool) {
+        return &self.stopping;
+    }
+
+    /// Signals any in-flight computation to abort and closes the request port
+    /// without blocking so shutdown can overlap with other teardown work.
+    pub fn beginShutdown(self: *EditorWorkerService) void {
+        self.stopping.store(true, .release);
+        if (self.worker) |worker| worker.close(self.io_state.io());
+    }
+
     pub fn deinit(self: *EditorWorkerService) void {
+        self.beginShutdown();
         self.stopWorker();
         self.fallback_replies.deinit(self.allocator);
         self.io_state.deinit();
@@ -103,7 +124,11 @@ pub const EditorWorkerService = struct {
 
     fn startWorker(self: *EditorWorkerService) bool {
         if (self.worker != null) return true;
-        const worker = DiffWorker.start(Hooks, self.allocator, self.io_state.io(), &self.computing) catch return false;
+        self.stopping.store(false, .release);
+        const worker = DiffWorker.start(Hooks, self.allocator, self.io_state.io(), Hooks.Context{
+            .computing = &self.computing,
+            .stopping = &self.stopping,
+        }) catch return false;
         self.worker = worker;
         if (self.replies_ready.queue != null) worker.setWake(self.io_state.io(), self.workerWake());
         return true;
@@ -250,4 +275,48 @@ test "editorWorkerService: idle check does not join an in-flight computation" {
     try std.testing.expect(probe.started.load(.acquire));
     service.checkStopIdleWorker(5 * 60 * 1000 + 1);
     try std.testing.expect(service.worker != null);
+}
+
+test "editorWorkerService: beginShutdown signals stopFlag and skips queued work" {
+    const Probe = struct {
+        request: Request = .{ .compute = runProbe, .reply = replyProbe },
+        service: *EditorWorkerService,
+        started: std.atomic.Value(bool) = .init(false),
+        ran: std.atomic.Value(bool) = .init(false),
+        replied: std.atomic.Value(bool) = .init(false),
+        wait_for_stop: bool = false,
+
+        fn runProbe(message: *Request) void {
+            const self: *@This() = @fieldParentPtr("request", message);
+            self.ran.store(true, .release);
+            self.started.store(true, .release);
+            if (!self.wait_for_stop) return;
+            for (0..1000) |_| {
+                if (self.service.stopFlag().load(.acquire)) return;
+                self.service.io_state.io().sleep(.fromMilliseconds(1), .awake) catch return;
+            }
+        }
+
+        fn replyProbe(message: *Request) bool {
+            const self: *@This() = @fieldParentPtr("request", message);
+            self.replied.store(true, .release);
+            return false;
+        }
+    };
+    var service = EditorWorkerService.init();
+    var first = Probe{ .service = &service, .wait_for_stop = true };
+    var second = Probe{ .service = &service };
+    service.computeDiff(&first.request, 0);
+    for (0..1000) |_| {
+        if (first.started.load(.acquire)) break;
+        service.io_state.io().sleep(.fromMilliseconds(1), .awake) catch {};
+    }
+    try std.testing.expect(first.started.load(.acquire));
+    service.computeDiff(&second.request, 0);
+    service.beginShutdown();
+    try std.testing.expect(service.stopFlag().load(.acquire));
+    service.deinit();
+    try std.testing.expect(first.replied.load(.acquire));
+    try std.testing.expect(second.replied.load(.acquire));
+    try std.testing.expect(!second.ran.load(.acquire));
 }

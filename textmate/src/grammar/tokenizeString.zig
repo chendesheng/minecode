@@ -60,6 +60,7 @@ pub fn tokenizeString(
     defer capture_buf.deinit(g.onig.allocator);
 
     while (true) {
+        if (g.isCanceled()) return error.Canceled;
         if (time_limit != 0 and (step & 15) == 15 and nowMillis(io) - start_time > time_limit) {
             return .{ .stack = stack, .stopped_early = true };
         }
@@ -340,7 +341,7 @@ fn matchRuleOrInjections(
 ) anyerror!?MatchMeta {
     const match_result = try matchRule(g, line_text, is_first_line, line_pos, stack, anchor_position, out_captures);
 
-    const injections = g.getInjections();
+    const injections = try g.getInjections();
     if (injections.len == 0) return match_result;
 
     var inj_captures = onigLib.CaptureBuffer{};

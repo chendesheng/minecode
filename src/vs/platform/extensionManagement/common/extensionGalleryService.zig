@@ -515,6 +515,7 @@ pub const ExtensionGalleryService = struct {
         const start = @min(options.criteria.len, (options.page -| 1) *| options.page_size);
         const end = @min(options.criteria.len, start +| options.page_size);
         for (options.criteria[start..end]) |criterion| {
+            try self.io.checkCancel();
             const id = criterion.value orelse continue;
             if (!validIdentifier(id)) continue;
             // Exact requests choose from authoritative release/channel and
@@ -560,6 +561,7 @@ pub const ExtensionGalleryService = struct {
         var exact: OpenVsxExact = .{};
         var offset: usize = 0;
         while (true) {
+            try self.io.checkCancel();
             const url = try std.fmt.allocPrint(self.allocator, "{s}/api/v2/-/query?extensionId={s}&includeAllVersions={s}&size=1000&offset={d}", .{ base, identifier, if (all_versions) "true" else "false", offset });
             defer self.allocator.free(url);
             const bytes = try self.fetchAsset(url);

@@ -84,11 +84,21 @@ const DiffRequest = struct {
     message: worker_service.Request = .{ .compute = run, .reply = onReply },
     // Only the UI thread accesses this reference. Disposal detaches the reply.
     owner: ?*QuickDiffModel,
+    canceled: std.atomic.Value(bool) = .init(false),
+    worker_stopping: ?*const std.atomic.Value(bool) = null,
     succeeded: bool = false,
+
+    fn isCanceled(self: *const DiffRequest) bool {
+        if (self.canceled.load(.acquire)) return true;
+        if (self.worker_stopping) |flag| if (flag.load(.acquire)) return true;
+        return false;
+    }
 
     fn run(message: *worker_service.Request) void {
         const self: *DiffRequest = @fieldParentPtr("message", message);
+        if (self.isCanceled()) return;
         self.compute() catch return;
+        if (self.isCanceled()) return;
         self.succeeded = true;
     }
 
@@ -111,12 +121,15 @@ const DiffRequest = struct {
         @memset(self.diffs, null);
         var provider = doc_diff.LineDiffProvider.init(self.options.algorithm);
         for (self.original_texts, 0..) |original, i| {
+            if (self.isCanceled()) return;
             self.original_lines[i] = try splitLines(arena, original);
             self.diffs[i] = provider.computeDiffFromLines(self.allocator, self.original_lines[i], modified, .{
                 .ignoreTrimWhitespace = self.ignore_trim_whitespace,
                 .io = self.io,
                 .maxComputationTimeMs = self.options.max_computation_time_ms orelse std.math.maxInt(i64),
                 .computeMoves = false,
+                .canceled = &self.canceled,
+                .secondary_canceled = self.worker_stopping,
             }) catch null;
         }
     }
@@ -526,7 +539,10 @@ pub const QuickDiffModel = struct {
         if (self.modified_listener) |id| self.model.removeDidChangeContentListener(id);
         if (self.providers_listener) |id| self.service.on_did_change_providers.unlisten(id);
         if (self.repository_listener) |id| self.repository_resources.?.unlisten(id);
-        if (self.pending) |request| request.owner = null;
+        if (self.pending) |request| {
+            request.canceled.store(true, .release);
+            request.owner = null;
+        }
         if (self.provider_query) |request| request.dispose();
         self.provider_query = null;
         if (self.resolving) |pending| pending.destroy();
@@ -735,6 +751,7 @@ pub const QuickDiffModel = struct {
             .io = if (self.worker) |worker| worker.io_state.io() else self.model.clockIo(),
             .allocator = self.allocator,
             .owner = self,
+            .worker_stopping = if (self.worker) |worker| worker.stopFlag() else null,
             .arena = arena,
             .originals = originals,
             .original_texts = snapshots,

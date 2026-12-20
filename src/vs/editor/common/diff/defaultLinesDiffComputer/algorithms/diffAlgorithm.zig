@@ -315,6 +315,8 @@ pub const DateTimeout = struct {
     start_time: i64,
     timeout_ms: i64,
     valid: bool = true,
+    canceled: ?*const std.atomic.Value(bool) = null,
+    secondary_canceled: ?*const std.atomic.Value(bool) = null,
 
     pub fn init(io: std.Io, timeout_ms: i64) !Self {
         if (timeout_ms <= 0) {
@@ -327,7 +329,30 @@ pub const DateTimeout = struct {
         };
     }
 
+    pub fn initCancelOnly(io: std.Io, canceled: ?*const std.atomic.Value(bool), secondary_canceled: ?*const std.atomic.Value(bool)) Self {
+        return .{
+            .io = io,
+            .start_time = 0,
+            .timeout_ms = std.math.maxInt(i64),
+            .canceled = canceled,
+            .secondary_canceled = secondary_canceled,
+        };
+    }
+
     pub fn isValid(self: *Self) bool {
+        if (self.canceled) |flag| {
+            if (flag.load(.acquire)) {
+                self.valid = false;
+                return false;
+            }
+        }
+        if (self.secondary_canceled) |flag| {
+            if (flag.load(.acquire)) {
+                self.valid = false;
+                return false;
+            }
+        }
+        if (self.timeout_ms == std.math.maxInt(i64)) return self.valid;
         const valid = time.milliTimestamp(self.io) - self.start_time < self.timeout_ms;
         if (!valid and self.valid) {
             self.valid = false; // timeout reached

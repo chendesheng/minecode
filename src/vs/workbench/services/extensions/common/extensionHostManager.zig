@@ -26,6 +26,13 @@ pub const max_frame_size: usize = 64 * 1024 * 1024;
 // a warning, not a deadline that terminates a slow-starting host.
 pub const startup_timeout_ms: u32 = 60_000;
 
+/// Bun runs the extension host through its Node compatibility layer and the
+/// runtime plugin shim in `host/extensionHost.ts`. Bun 1.5 is the first
+/// release whose runtime `Bun.plugin` onResolve hooks handle the bare
+/// `vscode` specifier used by the upstream extension host.
+pub const minimum_bun_version = "1.5.0";
+pub const minimum_bun_version_parts = [3]u32{ 1, 5, 0 };
+
 /// The manager creates its own `Io` for the host transport, and that `Io` must
 /// carry the process environment: `std.process.spawn` resolves `node` against
 /// the `Io`'s environment, not the calling process's, so an empty one makes
@@ -85,7 +92,9 @@ pub const ExtensionDescription = struct {
 };
 
 pub const Options = struct {
-    node_path: []const u8 = "node",
+    /// Explicit runtime override. When null, a supported Bun from `PATH` is
+    /// preferred and Node.js (`node`) is the fallback.
+    node_path: ?[]const u8 = null,
     /// host/dist/extensionHost.mjs
     host_script: []const u8,
     extensions: []const *const ExtensionDescription,
@@ -105,6 +114,102 @@ pub const Options = struct {
     /// API-layer protocol fallback for unimplemented actors.
     unsupported_reply: ?rpcProtocol.UnsupportedReplyHook = null,
 };
+
+const ResolvedRuntime = struct {
+    path: []const u8,
+    owned: bool,
+
+    fn deinit(self: ResolvedRuntime, allocator: Allocator) void {
+        if (self.owned) allocator.free(self.path);
+    }
+};
+
+pub fn parseVersionPrefix(text: []const u8) ?[3]u32 {
+    const trimmed = std.mem.trim(u8, text, " \t\r\n");
+    var parts: [3]u32 = .{ 0, 0, 0 };
+    var count: usize = 0;
+    var index: usize = 0;
+    while (index < trimmed.len and count < parts.len) {
+        if (!std.ascii.isDigit(trimmed[index])) return if (count > 0) parts else null;
+        var value: u32 = 0;
+        while (index < trimmed.len and std.ascii.isDigit(trimmed[index])) : (index += 1) {
+            const digit: u32 = trimmed[index] - '0';
+            if (value > (std.math.maxInt(u32) - digit) / 10) return null;
+            value = value * 10 + digit;
+        }
+        parts[count] = value;
+        count += 1;
+        if (index < trimmed.len and trimmed[index] == '.') {
+            index += 1;
+            continue;
+        }
+        break;
+    }
+    if (count == 0) return null;
+    return parts;
+}
+
+pub fn versionAtLeast(version: [3]u32, minimum: [3]u32) bool {
+    for (version, minimum) |value, floor| {
+        if (value > floor) return true;
+        if (value < floor) return false;
+    }
+    return true;
+}
+
+fn findExecutableInPath(allocator: Allocator, io: std.Io, env: *const std.process.Environ.Map, name: []const u8) !?[]u8 {
+    const search = env.get("PATH") orelse return null;
+    var directories = std.mem.tokenizeScalar(u8, search, std.fs.path.delimiter);
+    while (directories.next()) |raw_directory| {
+        var directory = std.mem.trim(u8, raw_directory, " \t");
+        if (directory.len >= 2 and directory[0] == '"' and directory[directory.len - 1] == '"') {
+            directory = directory[1 .. directory.len - 1];
+        }
+        if (directory.len == 0) continue;
+        const candidate = try std.fs.path.resolve(allocator, &.{ directory, name });
+        if (builtin.os.tag == .windows) {
+            std.Io.Dir.cwd().access(io, candidate, .{}) catch {
+                allocator.free(candidate);
+                continue;
+            };
+        } else {
+            std.Io.Dir.cwd().access(io, candidate, .{ .execute = true }) catch {
+                allocator.free(candidate);
+                continue;
+            };
+        }
+        return candidate;
+    }
+    return null;
+}
+
+fn bunSupportsExtensionHost(allocator: Allocator, io: std.Io, executable: []const u8) bool {
+    const result = std.process.run(allocator, io, .{
+        .argv = &.{ executable, "--version" },
+        .stdout_limit = .limited(256),
+        .stderr_limit = .limited(256),
+        .timeout = .{ .duration = .{ .raw = .fromSeconds(2), .clock = .awake } },
+    }) catch return false;
+    defer allocator.free(result.stdout);
+    defer allocator.free(result.stderr);
+    if (!result.term.success()) return false;
+    const version = parseVersionPrefix(result.stdout) orelse return false;
+    return versionAtLeast(version, minimum_bun_version_parts);
+}
+
+fn resolveHostRuntime(allocator: Allocator, io: std.Io, override: ?[]const u8) !ResolvedRuntime {
+    if (override) |path| return .{ .path = path, .owned = false };
+    var env = try processEnviron().createMap(allocator);
+    defer env.deinit();
+    const bun_name = if (builtin.os.tag == .windows) "bun.exe" else "bun";
+    if (try findExecutableInPath(allocator, io, &env, bun_name)) |bun_path| {
+        if (bunSupportsExtensionHost(allocator, io, bun_path)) {
+            return .{ .path = bun_path, .owned = true };
+        }
+        allocator.free(bun_path);
+    }
+    return .{ .path = "node", .owned = false };
+}
 
 const ProtocolWriter = @import("../../../../base/parts/ipc/common/ipc.net.zig").ProtocolWriter;
 
@@ -144,6 +249,8 @@ const SendContext = struct {
 /// Port of IPCExtHostConnection's environment contract and the standalone
 /// process-launch boundary. Electron's utility process is not required.
 fn spawnHost(allocator: Allocator, io: std.Io, options: Options, endpoint: []const u8) !processes.ChildProcess {
+    const runtime = try resolveHostRuntime(allocator, io, options.node_path);
+    defer runtime.deinit(allocator);
     var env = try processEnviron().createMap(allocator);
     defer env.deinit();
     _ = env.swapRemove("VSCODE_EXTHOST_WILL_SEND_SOCKET");
@@ -167,7 +274,7 @@ fn spawnHost(allocator: Allocator, io: std.Io, options: Options, endpoint: []con
             // Keep the launcher's legacy argument while installed bundles can
             // predate the upstream IPC environment contract. Both designate
             // the same random endpoint, not a second transport.
-            .argv = &.{ options.node_path, options.host_script, "--socket", endpoint },
+            .argv = &.{ runtime.path, options.host_script, "--socket", endpoint },
             .environ_map = &env,
             .stdin = .ignore,
             .stdout = .{ .file = stdout },
@@ -180,7 +287,7 @@ fn spawnHost(allocator: Allocator, io: std.Io, options: Options, endpoint: []con
     // .file/.pipe returned EBADF in the live TUI's shared fd table. Only the
     // shell handles stdout/stderr redirection; IPC is independent of it.
     return processes.spawn(io, .{
-        .argv = &.{ "/bin/sh", "-c", "exec \"$0\" \"$1\" --socket \"$3\" </dev/null >>\"$2\" 2>&1", options.node_path, options.host_script, stderr_path, endpoint },
+        .argv = &.{ "/bin/sh", "-c", "exec \"$0\" \"$1\" --socket \"$3\" </dev/null >>\"$2\" 2>&1", runtime.path, options.host_script, stderr_path, endpoint },
         .environ_map = &env,
         .stdin = .inherit,
         .stdout = .inherit,
@@ -342,7 +449,7 @@ pub const HostManager = struct {
             self.started = false;
             const terminate = [_]u8{3};
             self.sendRawFrame(&terminate) catch {};
-            self.sender.writer.flush(.{ .duration = .{ .raw = .fromMilliseconds(250), .clock = .awake } });
+            self.sender.writer.flush(.{ .duration = .{ .raw = .fromMilliseconds(25), .clock = .awake } });
         }
         self.sender.writer.stop();
         // Interrupt any in-flight read or write before joining either

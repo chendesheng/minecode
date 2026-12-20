@@ -135,13 +135,19 @@ pub const UniversalWatcherClient = struct {
         self.allocator.destroy(self);
     }
 
-    /// Asks the worker to stop and joins it. Idempotent.
-    pub fn stop(self: *UniversalWatcherClient) void {
+    /// Signals the worker to stop without blocking the caller. Pair with
+    /// `stop()` / `deinit()` to join the thread. Idempotent.
+    pub fn requestStop(self: *UniversalWatcherClient) void {
         self.mutex.lockUncancelable(self.io);
         self.stop_requested = true;
         self.scan_cancel.store(true, .release);
         self.wake();
         self.mutex.unlock(self.io);
+    }
+
+    /// Asks the worker to stop and joins it. Idempotent.
+    pub fn stop(self: *UniversalWatcherClient) void {
+        self.requestStop();
 
         if (self.thread) |thread| {
             thread.join();

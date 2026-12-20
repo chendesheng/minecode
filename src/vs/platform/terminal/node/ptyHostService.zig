@@ -98,6 +98,8 @@ pub const PtyHostService = struct {
     processes: std.AutoHashMapUnmanaged(u32, *Process) = .empty,
     next_request: i64 = 1,
     closed: bool = false,
+    exit_monitor: ?ChildExitMonitor = null,
+    shutdown_started_ms: ?i64 = null,
 
     /// Creates a lazy host client matching upstream `PtyHostService._ensurePtyHost`:
     /// the pty host child process is not spawned until a terminal process is
@@ -185,11 +187,13 @@ pub const PtyHostService = struct {
         return self;
     }
 
-    pub fn deinit(self: *PtyHostService) void {
+    /// Sends shutdown to the pty host and closes its control socket without
+    /// waiting for the child process to exit. Pair with `deinit()` to reap it.
+    pub fn beginShutdown(self: *PtyHostService) void {
         self.detachReadiness();
-        var exit_monitor = if (self.child) |*child| ChildExitMonitor.arm(child) else ChildExitMonitor{};
-        defer exit_monitor.deinit();
-
+        if (self.exit_monitor == null) {
+            if (self.child) |*child| self.exit_monitor = ChildExitMonitor.arm(child);
+        }
         if (self.connection) |*connection| {
             if (!self.closed) {
                 var arena = std.heap.ArenaAllocator.init(self.allocator);
@@ -204,16 +208,31 @@ pub const PtyHostService = struct {
         } else {
             self.closed = true;
         }
+        if (self.shutdown_started_ms == null) {
+            self.shutdown_started_ms = time_compat.milliTimestamp(self.io);
+        }
+    }
+
+    pub fn deinit(self: *PtyHostService) void {
+        self.beginShutdown();
         if (self.child) |*child| {
-            // Wait for OS process-exit notification up to a bounded timeout so
-            // clean shutdown returns immediately without a fixed sleep, while a
-            // hung host is still forcibly terminated.
-            if (exit_monitor.wait(self.io, child, shutdown_timeout_ms)) {
+            const elapsed = @max(0, time_compat.milliTimestamp(self.io) - (self.shutdown_started_ms orelse 0));
+            const remaining_ms: u32 = if (elapsed >= shutdown_timeout_ms) 0 else @intCast(shutdown_timeout_ms - elapsed);
+            // Wait for OS process-exit notification up to the remaining bounded
+            // timeout so clean shutdown returns immediately without a fixed
+            // sleep, while a hung host is still forcibly terminated.
+            const exited = if (self.exit_monitor) |*monitor|
+                monitor.wait(self.io, child, remaining_ms)
+            else
+                false;
+            if (exited) {
                 _ = child.wait(self.io) catch child.kill(self.io);
             } else {
                 child.kill(self.io);
             }
         }
+        if (self.exit_monitor) |*monitor| monitor.deinit();
+        self.exit_monitor = null;
         var it = self.processes.valueIterator();
         while (it.next()) |process| process.*.destroy(self.allocator);
         self.processes.deinit(self.allocator);

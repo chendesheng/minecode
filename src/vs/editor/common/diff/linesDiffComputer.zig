@@ -18,6 +18,14 @@ pub const ILinesDiffComputerOptions = struct {
     maxComputationTimeMs: i64,
     computeMoves: bool,
     extendToSubwords: bool = false,
+    canceled: ?*const std.atomic.Value(bool) = null,
+    secondary_canceled: ?*const std.atomic.Value(bool) = null,
+
+    pub fn isCanceled(self: ILinesDiffComputerOptions) bool {
+        if (self.canceled) |flag| if (flag.load(.acquire)) return true;
+        if (self.secondary_canceled) |flag| if (flag.load(.acquire)) return true;
+        return false;
+    }
 };
 
 /// A set of line changes and moved texts.

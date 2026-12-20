@@ -129,6 +129,8 @@ pub const WorkerBasedDocumentDiffProvider = struct {
         modified_resource: ?SnapshotSource.Resource = null,
         options: Options,
         listener: ?Listener,
+        canceled: std.atomic.Value(bool) = .init(false),
+        worker_stopping: ?*const std.atomic.Value(bool) = null,
         result: ?Result = null,
         source: ?SnapshotSource = null,
         failure: ?anyerror = null,
@@ -136,7 +138,14 @@ pub const WorkerBasedDocumentDiffProvider = struct {
         cache_hit: bool = false,
 
         pub fn cancel(self: *Request) void {
+            self.canceled.store(true, .release);
             self.listener = null;
+        }
+
+        fn isCanceled(self: *const Request) bool {
+            if (self.canceled.load(.acquire)) return true;
+            if (self.worker_stopping) |flag| if (flag.load(.acquire)) return true;
+            return false;
         }
 
         fn splitLines(allocator: std.mem.Allocator, text: []const u8) ![][]const u8 {
@@ -148,12 +157,14 @@ pub const WorkerBasedDocumentDiffProvider = struct {
 
         fn compute(message: *worker.Request) void {
             const self: *Request = @fieldParentPtr("message", message);
+            if (self.isCanceled()) return;
             const allocator = self.arena.allocator();
             if (self.source) |source| {
                 const texts = source.read(source.context, allocator) catch |err| {
                     self.failure = err;
                     return;
                 };
+                if (self.isCanceled()) return;
                 self.original = texts.original;
                 self.modified = texts.modified;
                 self.original_resource = texts.original_resource;
@@ -169,13 +180,17 @@ pub const WorkerBasedDocumentDiffProvider = struct {
             }
             const original = splitLines(allocator, self.original) catch return;
             const modified = splitLines(allocator, self.modified) catch return;
+            if (self.isCanceled()) return;
             var provider = document.LineDiffProvider.init(self.options.diff_algorithm);
             self.result = provider.computeDiffFromLines(allocator, original, modified, .{
                 .ignoreTrimWhitespace = self.options.ignore_trim_whitespace,
                 .io = self.io,
                 .maxComputationTimeMs = self.options.max_computation_time_ms,
                 .computeMoves = self.options.show_moves,
+                .canceled = &self.canceled,
+                .secondary_canceled = self.worker_stopping,
             }) catch null;
+            if (self.isCanceled()) return;
             if (self.cache) |cache| if (self.result) |result| cache.put(key.?, result) catch {};
         }
 
@@ -209,6 +224,7 @@ pub const WorkerBasedDocumentDiffProvider = struct {
             .options = options.normalize(),
             .io = service.io_state.io(),
             .listener = listener,
+            .worker_stopping = service.stopFlag(),
             .source = source,
             .cache = cache,
         };
@@ -239,6 +255,7 @@ pub const WorkerBasedDocumentDiffProvider = struct {
             .options = options.normalize(),
             .io = service.io_state.io(),
             .listener = listener,
+            .worker_stopping = service.stopFlag(),
             .cache = cache,
         };
         service.computeDiff(&request.message, now_ms);

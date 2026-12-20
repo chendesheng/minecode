@@ -135,12 +135,24 @@ pub fn readExtensions(
     io: Io,
     paths: []const ExtensionPath,
 ) ![]manager.ExtensionDescription {
+    return readExtensionsCancelable(allocator, io, paths, null);
+}
+
+pub fn readExtensionsCancelable(
+    allocator: Allocator,
+    io: Io,
+    paths: []const ExtensionPath,
+    canceled: ?*const std.atomic.Value(bool),
+) ![]manager.ExtensionDescription {
     var descriptions = std.array_list.Managed(manager.ExtensionDescription).init(allocator);
     errdefer {
         for (descriptions.items) |*description| description.deinit(allocator);
         descriptions.deinit();
     }
     for (paths) |entry| {
+        if (canceled) |flag| {
+            if (flag.load(.acquire)) return error.Canceled;
+        }
         const absolute_path = try std.Io.Dir.cwd().realPathFileAlloc(io, entry.path, allocator);
         defer allocator.free(absolute_path);
         var description = try manager.readExtensionDescription(allocator, io, absolute_path);

@@ -27,6 +27,7 @@ pub const Factory = struct {
     worker: ?*protocol.Worker = null,
     /// Includes commands being applied and the tokenization they scheduled.
     pending_commands: std.atomic.Value(usize) = .init(0),
+    stop_requested: std.atomic.Value(bool) = .init(false),
     delivery: dispatch.Task = .{},
     controllers: AutoHashMap(u64, *Controller),
     current_theme: ?textMateTokenizer.SharedThemeSnapshot = null,
@@ -111,10 +112,22 @@ pub const Factory = struct {
         return self.controllers.count();
     }
 
+    /// Signals the background worker to stop immediately without blocking the
+    /// calling thread. Pair with `shutdown()` / `deinit()` to join the thread.
+    pub fn beginShutdown(self: *Factory) void {
+        self.stop_requested.store(true, .release);
+        self.disabled = true;
+        self.delivery.schedule(null);
+        if (self.worker) |worker| {
+            worker.setWake(self.io, null);
+            worker.close(self.io);
+        }
+    }
+
     /// Stops the worker thread but keeps controller objects alive until their
     /// editor backends are disposed (the workbench does this before tabs).
     pub fn shutdown(self: *Factory) void {
-        if (self.disabled) return;
+        self.stop_requested.store(true, .release);
         self.disabled = true;
         if (self.worker) |worker| {
             worker.terminate(self.io);
@@ -153,9 +166,11 @@ pub const Factory = struct {
 
     fn startWorker(self: *Factory) !void {
         if (self.worker != null) return;
+        self.stop_requested.store(false, .release);
         const context: workerMain.Context = .{
             .allocator = self.allocator,
             .pending_commands = &self.pending_commands,
+            .stop_requested = &self.stop_requested,
         };
         const worker = try protocol.Worker.start(workerMain.Hooks, self.allocator, self.io, context);
         self.worker = worker;

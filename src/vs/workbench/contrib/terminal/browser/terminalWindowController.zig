@@ -165,6 +165,10 @@ pub const Controller = struct {
         }
     }
 
+    pub fn beginShutdownPtyHost(self: *Controller) void {
+        if (self.pty_host) |host| host.beginShutdown();
+    }
+
     pub fn deinit(self: *Controller) void {
         self.detachReadiness();
         self.tabbed_view.deinit(self.host.allocator);

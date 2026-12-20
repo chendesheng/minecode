@@ -889,7 +889,8 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     terminal_host.scheduleFrames();
 
     try tui.hideCursor(out);
-    defer tui.showCursor(out) catch {};
+    var cursor_hidden = true;
+    defer if (cursor_hidden) tui.showCursor(out) catch {};
 
     var restore_timer = @import("../../base/common/async.zig").WindowTimer{
         .clock = .{ .context = workbench, .now = struct {
@@ -921,5 +922,22 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     if (page) |*value| try value.start(.stdin(), &workbench.window_events, &terminal_host.failure);
     defer if (page) |*value| value.stop();
     try terminal_host.run(&terminal_session, &restore_timer, &native.shutdown.requested);
-    return finishWindow(workbench.lifecycle.shutdown_reason, workbench.workspace, workbench.working_copy_backups, workbench.layout, workbench.part, &session_boot.registry.?, next_reload_state, allocator);
+    const status = try finishWindow(workbench.lifecycle.shutdown_reason, workbench.workspace, workbench.working_copy_backups, workbench.layout, workbench.part, &session_boot.registry.?, next_reload_state, allocator);
+    // Restore the terminal screen before joining background workers and child
+    // processes on a normal exit so the user returns to their shell without
+    // waiting for teardown. Reload keeps the session until the outer loop
+    // re-enters it.
+    if (status != reload_status) {
+        if (cursor_hidden) {
+            tui.showCursor(out) catch {};
+            cursor_hidden = false;
+        }
+        terminal_session.deinit();
+        process_log.screen_owns_terminal = false;
+    }
+    // Kick off non-blocking shutdown across all workbench workers and helper
+    // processes before extension-host and workbench defers run, so their exits
+    // overlap instead of serializing.
+    workbench.beginShutdown();
+    return status;
 }

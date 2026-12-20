@@ -951,6 +951,15 @@ pub const OnigScanner = struct {
     }
 
     pub fn initPooled(allocator: Allocator, pool: *OnigRegexPool, sources: []const []const u8) !*OnigScanner {
+        return initPooledCancelable(allocator, pool, sources, null);
+    }
+
+    pub fn initPooledCancelable(
+        allocator: Allocator,
+        pool: *OnigRegexPool,
+        sources: []const []const u8,
+        cancel_flag: ?*const std.atomic.Value(bool),
+    ) !*OnigScanner {
         const self = try allocator.create(OnigScanner);
         errdefer allocator.destroy(self);
 
@@ -958,6 +967,9 @@ pub const OnigScanner = struct {
         errdefer allocator.free(ids);
 
         for (sources, 0..) |source, i| {
+            if (cancel_flag) |flag| {
+                if (flag.load(.acquire)) return error.Canceled;
+            }
             ids[i] = try pool.intern(source);
         }
 

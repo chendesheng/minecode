@@ -225,3 +225,31 @@ test "default UTF-8 mode and tokenizeLineWithEol borrow target data with native 
     try std.testing.expectEqual(@as(usize, 11), result.tokens[1].end_index);
     try std.testing.expectEqualStrings("foo", line_with_eol[result.tokens[1].start_index..result.tokens[1].end_index]);
 }
+
+test "Grammar.setCancelFlag aborts tokenization cleanly with error.Canceled" {
+    const allocator = std.testing.allocator;
+    var raw = try parseRawGrammar.parseRawGrammar(
+        allocator,
+        "{\"scopeName\":\"source.test\",\"repository\":{},\"patterns\":[{\"match\":\"foo\",\"name\":\"keyword.test\"}]}",
+        "test.json",
+    );
+    defer raw.deinit();
+
+    var onig_lib = onigLib.OnigLib.init(allocator);
+    const registry = try main.Registry.init(allocator, .{
+        .onig_lib = onig_lib.interface(),
+        .emit_fonts = false,
+        .load_grammar = noLoad,
+    });
+    defer registry.dispose();
+    const grammar = try registry.addGrammar(&raw, null, 1, &.{});
+
+    var cancel_flag = std.atomic.Value(bool).init(true);
+    grammar.setCancelFlag(&cancel_flag);
+    defer grammar.setCancelFlag(null);
+    try std.testing.expectError(error.Canceled, grammar.tokenizeLine2(std.testing.io, "foo", null, 0));
+
+    cancel_flag.store(false, .release);
+    const result = try grammar.tokenizeLine2(std.testing.io, "foo", null, 0);
+    try std.testing.expect(result.tokens.len > 0);
+}

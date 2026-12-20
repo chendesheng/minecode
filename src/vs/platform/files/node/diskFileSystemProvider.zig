@@ -41,6 +41,7 @@ pub const DiskFileSystemProvider = struct {
     next_fd: u32 = 0,
     listeners: std.ArrayList(IFileChangeListener),
     client: ?*client_mod.UniversalWatcherClient = null,
+    watcher_stopping: bool = false,
     refresh_task: dispatch.Task = .{},
     watches: std.ArrayList(*WatchEntry) = .empty,
     on_did_watch_error: Emitter([]const u8),
@@ -78,6 +79,14 @@ pub const DiskFileSystemProvider = struct {
             .on_did_watch_error = .init(allocator),
             .names_arena = std.heap.ArenaAllocator.init(allocator),
         };
+    }
+
+    /// Signals the native watcher thread to stop without blocking. Pair with
+    /// `deinit()` to join it.
+    pub fn beginStopWatcher(self: *DiskFileSystemProvider) void {
+        self.watcher_stopping = true;
+        self.refresh_task.cancel();
+        if (self.client) |client| client.requestStop();
     }
 
     pub fn deinit(self: *DiskFileSystemProvider) void {
@@ -325,6 +334,7 @@ pub const DiskFileSystemProvider = struct {
     }
 
     fn refreshWatchers(self: *DiskFileSystemProvider) !void {
+        if (self.watcher_stopping) return;
         if (self.window) |window| {
             // AbstractDiskFileSystemProvider batches each turn, with a longer
             // delay while a large set of requests is still changing.

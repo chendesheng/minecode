@@ -150,3 +150,31 @@ test "registered file service: changes reach the main-thread poll" {
     }
     try std.testing.expect(counter.count > 0);
 }
+
+test "watcherClient: requestStop and DiskFileSystemProvider.beginStopWatcher are idempotent" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+    defer allocator.free(root);
+
+    var disk = DiskFileSystemProvider.init(allocator, io);
+    defer disk.deinit();
+    var registry = ProviderFileService.init(allocator);
+    defer registry.deinit();
+    const service = registry.interface();
+    const registration = try service.registerProvider("file", disk.interface());
+    defer registration.dispose();
+    const uri: std.Uri = .{ .scheme = "file", .path = .{ .raw = root } };
+    const handle = try service.watch(uri, .{ .recursive = true });
+
+    disk.beginStopWatcher();
+    disk.beginStopWatcher();
+    // Disposing a watch after beginStopWatcher must not error or leak.
+    handle.dispose();
+    if (disk.client) |client| {
+        client.requestStop();
+        client.stop();
+    }
+}

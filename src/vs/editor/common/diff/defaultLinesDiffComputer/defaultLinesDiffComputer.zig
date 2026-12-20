@@ -148,14 +148,29 @@ pub const DefaultLinesDiffComputer = struct {
             );
         }
 
+        if (options.isCanceled()) {
+            return LinesDiff.init(
+                allocator,
+                try allocator.alloc(DetailedLineRangeMapping, 0),
+                try allocator.alloc(MovedText, 0),
+                true,
+            );
+        }
+
+        const has_cancel = options.canceled != null or options.secondary_canceled != null;
         var date_timeout: DateTimeout = undefined;
-        const timeout: ITimeout = if (options.maxComputationTimeMs == 0)
+        const timeout: ITimeout = if (options.maxComputationTimeMs == 0 and !has_cancel)
             InfiniteTimeout.getInstance()
-        else blk: {
+        else if (options.maxComputationTimeMs == 0) blk: {
+            date_timeout = DateTimeout.initCancelOnly(options.io, options.canceled, options.secondary_canceled);
+            break :blk date_timeout.interface();
+        } else blk: {
             date_timeout = try DateTimeout.init(options.io, options.maxComputationTimeMs);
+            date_timeout.canceled = options.canceled;
+            date_timeout.secondary_canceled = options.secondary_canceled;
             break :blk date_timeout.interface();
         };
-        const opt_timeout: ?ITimeout = if (options.maxComputationTimeMs == 0) null else timeout;
+        const opt_timeout: ?ITimeout = if (options.maxComputationTimeMs == 0 and !has_cancel) null else timeout;
         const consider_whitespace_changes = !options.ignoreTrimWhitespace;
 
         var perfect_hashes: std.StringHashMapUnmanaged(usize) = .empty;
@@ -214,6 +229,15 @@ pub const DefaultLinesDiffComputer = struct {
             );
         }
 
+        if (options.isCanceled()) {
+            return LinesDiff.init(
+                allocator,
+                try allocator.alloc(DetailedLineRangeMapping, 0),
+                try allocator.alloc(MovedText, 0),
+                true,
+            );
+        }
+
         heuristics.optimizeSequenceDiffsInPlace(
             sequence1.sequence(),
             sequence2.sequence(),
@@ -231,6 +255,14 @@ pub const DefaultLinesDiffComputer = struct {
         var seq2_last_start: usize = 0;
 
         for (line_alignments.items) |diff_value| {
+            if (options.isCanceled()) {
+                return LinesDiff.init(
+                    allocator,
+                    try allocator.alloc(DetailedLineRangeMapping, 0),
+                    try allocator.alloc(MovedText, 0),
+                    true,
+                );
+            }
             std.debug.assert(diff_value.seq1Range.start - seq1_last_start == diff_value.seq2Range.start - seq2_last_start);
 
             const equal_lines_count = diff_value.seq1Range.start - seq1_last_start;
@@ -480,6 +512,8 @@ pub const DefaultLinesDiffComputer = struct {
                 ));
             }
         }
+
+        if (options.isCanceled()) return true;
 
         heuristics.optimizeSequenceDiffsInPlace(scratch.slice1.sequence(), scratch.slice2.sequence(), &scratch.diffs);
         try heuristics.extendDiffsToEntireWordIfAppropriateInPlace(

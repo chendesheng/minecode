@@ -75,7 +75,7 @@ pub const Server = struct {
             if (canceled.load(.acquire)) return error.Canceled;
             const now_ms = std.Io.Timestamp.now(io, .awake).toMilliseconds();
             if (now_ms >= deadline_ms) return error.Timeout;
-            const remaining: u32 = @intCast(@min(deadline_ms - now_ms, 25));
+            const remaining: u32 = @intCast(@min(deadline_ms - now_ms, 5));
             return self.accept(io, remaining) catch |err| switch (err) {
                 error.Timeout => continue,
                 else => return err,
