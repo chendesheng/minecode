@@ -74,8 +74,8 @@ pub const Parser = struct {
     const Builder = struct {
         allocator: Allocator,
         path: []u8,
-        matches: std.array_list.Managed(TextSearchMatch),
-        contexts: std.array_list.Managed(TextSearchContext),
+        matches: std.ArrayList(TextSearchMatch),
+        contexts: std.ArrayList(TextSearchContext),
     };
 
     pub fn init(
@@ -161,8 +161,8 @@ pub const Parser = struct {
         try self.ensureCurrent(path);
         const builder = if (self.current) |*current| current else return;
 
-        var ranges = std.array_list.Managed(SearchRange).init(self.allocator);
-        defer ranges.deinit();
+        var ranges: std.ArrayList(SearchRange) = .empty;
+        defer ranges.deinit(self.allocator);
         const empty_submatches = std.json.Array.init(self.json_arena.allocator());
         var submatches_value: std.json.Value = object.get("submatches") orelse .{ .array = empty_submatches };
         if (submatches_value != .array) submatches_value = .{ .array = empty_submatches };
@@ -178,7 +178,7 @@ pub const Parser = struct {
                 return;
             }
             self.result_count += 1;
-            try ranges.append(.{
+            try ranges.append(self.allocator, .{
                 .start_line_number = prev_match_end_line,
                 .start_column = 0,
                 .end_line_number = prev_match_end_line,
@@ -212,7 +212,7 @@ pub const Parser = struct {
                 else
                     stats.last_line_length + start_col;
 
-                try ranges.append(.{
+                try ranges.append(self.allocator, .{
                     .start_line_number = start_line_number,
                     .start_column = start_col,
                     .end_line_number = end_line_number,
@@ -227,7 +227,7 @@ pub const Parser = struct {
         if (ranges.items.len > 0) {
             const match = try TextSearchMatch.init(self.allocator, full_text, ranges.items, self.preview);
             errdefer @constCast(&match).deinit();
-            try builder.matches.append(match);
+            try builder.matches.append(builder.allocator, match);
         }
     }
 
@@ -244,7 +244,7 @@ pub const Parser = struct {
         var iterator = std.mem.splitScalar(u8, trimmed, '\n');
         var offset: usize = 0;
         while (iterator.next()) |line| : (offset += 1) {
-            try builder.contexts.append(.{
+            try builder.contexts.append(builder.allocator, .{
                 .text = try self.allocator.dupe(u8, line),
                 .line_number = @intCast(line_number + offset),
             });
@@ -265,8 +265,8 @@ pub const Parser = struct {
         self.current = .{
             .allocator = self.allocator,
             .path = copy,
-            .matches = std.array_list.Managed(TextSearchMatch).init(self.allocator),
-            .contexts = std.array_list.Managed(TextSearchContext).init(self.allocator),
+            .matches = .empty,
+            .contexts = .empty,
         };
     }
 
@@ -276,11 +276,11 @@ pub const Parser = struct {
         var file = ParsedFile{
             .allocator = current.allocator,
             .path = current.path,
-            .matches = current.matches.toOwnedSlice() catch &.{},
-            .contexts = current.contexts.toOwnedSlice() catch &.{},
+            .matches = current.matches.toOwnedSlice(current.allocator) catch &.{},
+            .contexts = current.contexts.toOwnedSlice(current.allocator) catch &.{},
         };
-        current.matches.deinit();
-        current.contexts.deinit();
+        current.matches.deinit(current.allocator);
+        current.contexts.deinit(current.allocator);
         if (file.matches.len == 0 and file.contexts.len == 0) {
             file.deinit();
             return;
@@ -289,13 +289,13 @@ pub const Parser = struct {
     }
 
     fn discardCurrent(self: *Parser) void {
-        const current = self.current orelse return;
+        var current = self.current orelse return;
         self.current = null;
         self.allocator.free(current.path);
         for (current.matches.items) |*match| match.deinit();
-        current.matches.deinit();
+        current.matches.deinit(current.allocator);
         for (current.contexts.items) |*context| context.deinit(self.allocator);
-        current.contexts.deinit();
+        current.contexts.deinit(current.allocator);
     }
 };
 

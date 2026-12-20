@@ -3,7 +3,7 @@ const std = @import("std");
 const support_sort = @import("../../../../../support/sort.zig");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const strings = @import("../../../../base/common/strings.zig");
 const Position = @import("../position.zig").Position;
 const Range = @import("../range.zig").Range;
@@ -272,9 +272,9 @@ pub const TextEdit = struct {
     }
 
     pub fn fromStringEdit(allocator: Allocator, string_edit: *const StringEdit, initial_state: *AbstractText) !Self {
-        var edits = ArrayList(TextReplacement).init(allocator);
-        defer edits.deinit();
-        try edits.ensureTotalCapacity(string_edit.replacements.len);
+        var edits: ArrayList(TextReplacement) = .empty;
+        defer edits.deinit(allocator);
+        try edits.ensureTotalCapacity(allocator, string_edit.replacements.len);
         for (string_edit.replacements) |replacement| {
             edits.appendAssumeCapacity(try TextReplacement.fromStringReplacement(initial_state, replacement));
         }
@@ -310,7 +310,7 @@ pub const TextEdit = struct {
         defer temp.deinit();
         const temp_allocator = temp.allocator();
 
-        var replacements = ArrayList(TextReplacement).init(temp_allocator);
+        var replacements: ArrayList(TextReplacement) = .empty;
         for (self.replacements) |replacement| {
             if (replacements.items.len > 0) {
                 const last = replacements.items[replacements.items.len - 1];
@@ -326,7 +326,7 @@ pub const TextEdit = struct {
                 }
             }
             if (!replacement.isEmpty()) {
-                try replacements.append(replacement);
+                try replacements.append(temp_allocator, replacement);
             }
         }
         return Self.create(self.allocator, replacements.items);
@@ -454,9 +454,9 @@ pub const TextEdit = struct {
         const new_ranges = try self.getNewRanges(allocator);
         defer allocator.free(new_ranges);
 
-        var replacements = ArrayList(TextReplacement).init(allocator);
-        defer replacements.deinit();
-        try replacements.ensureTotalCapacity(self.replacements.len);
+        var replacements: ArrayList(TextReplacement) = .empty;
+        defer replacements.deinit(allocator);
+        try replacements.ensureTotalCapacity(allocator, self.replacements.len);
         for (self.replacements, 0..) |replacement, idx| {
             replacements.appendAssumeCapacity(TextReplacement.init(
                 new_ranges[idx],
@@ -552,8 +552,9 @@ pub const TextEdit = struct {
         const temp_allocator = temp.allocator();
 
         var composer = Composer{
+            .allocator = temp_allocator,
             .edits1 = &edits1,
-            .result = ArrayList(TextReplacement).init(temp_allocator),
+            .result = .empty,
         };
         for (edits2.replacements) |r2| {
             try composer.composeReplacement(r2);
@@ -667,6 +668,7 @@ fn writeTruncatedText(writer: *Io.Writer, text: []const u8, max_length: usize) !
 }
 
 const Composer = struct {
+    allocator: Allocator,
     edits1: *const TextEdit,
     result: ArrayList(TextReplacement),
     edit1_idx: usize = 0,
@@ -820,7 +822,7 @@ const Composer = struct {
 
                 if (self.head_text) |head_text| {
                     const parts = try splitText(head_text, split);
-                    try self.result.append(TextReplacement.init(self.headSourceRange(), parts[0]));
+                    try self.result.append(self.allocator, TextReplacement.init(self.headSourceRange(), parts[0]));
 
                     self.head_text = parts[1];
                     self.head_length_line = remaining.lineCount;
@@ -842,7 +844,7 @@ const Composer = struct {
             }
 
             if (self.head_text) |head_text| {
-                try self.result.append(TextReplacement.init(self.headSourceRange(), head_text));
+                try self.result.append(self.allocator, TextReplacement.init(self.headSourceRange(), head_text));
             }
             self.current_pos_line = head_end_in_s1.lineNumber;
             self.current_pos_col = head_end_in_s1.column;
@@ -929,14 +931,14 @@ const Composer = struct {
 
         if (consumed_start) |start| {
             const end = consumed_end.?;
-            try self.result.append(TextReplacement.init(
+            try self.result.append(self.allocator, TextReplacement.init(
                 Range.init(start.lineNumber, start.column, end.lineNumber, end.column),
                 r2.text,
             ));
         } else {
             try self.ensureHead();
             const insert_pos = Position.init(self.head_src_start_line, self.head_src_start_col);
-            try self.result.append(TextReplacement.init(
+            try self.result.append(self.allocator, TextReplacement.init(
                 Range.init(insert_pos.lineNumber, insert_pos.column, insert_pos.lineNumber, insert_pos.column),
                 r2.text,
             ));
@@ -950,7 +952,7 @@ const Composer = struct {
                 break;
             }
             if (self.head_text) |head_text| {
-                try self.result.append(TextReplacement.init(self.headSourceRange(), head_text));
+                try self.result.append(self.allocator, TextReplacement.init(self.headSourceRange(), head_text));
             }
             self.head_has_value = false;
         }

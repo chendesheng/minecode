@@ -42,24 +42,26 @@ pub const DeliveryQueue = struct {
 
 /// Type-erased listener storage shared by every `Emitter(T)`.
 ///
-/// `Emitter(T)` stores its listeners here instead of in a `Managed(?Listener)`
+/// `Emitter(T)` stores its listeners here instead of in an `ArrayList(?Listener)`
 /// parameterized by `T`, so the allocation growth, delivery loop and listener
 /// bookkeeping compile once for the whole program rather than once per event
 /// payload type. `Emitter(T)` only adds the small typed trampoline.
 const RawEmitter = struct {
-    listeners: std.array_list.Managed(?RawListener),
+    allocator: std.mem.Allocator,
+    listeners: std.ArrayList(?RawListener),
     queue: ?*DeliveryQueue = null,
 
     fn init(allocator: Allocator) RawEmitter {
-        return .{ .listeners = std.array_list.Managed(?RawListener).init(allocator) };
+        return .{ .allocator = allocator, .listeners = .empty };
     }
 
     fn deinit(self: *RawEmitter) void {
-        self.listeners.deinit();
+        // As in Emitter.dispose, subscriptions may unregister after disposal.
+        self.listeners.clearAndFree(self.allocator);
     }
 
     fn add(self: *RawEmitter, listener: RawListener) !usize {
-        try self.listeners.append(listener);
+        try self.listeners.append(self.allocator, listener);
         return self.listeners.items.len - 1;
     }
 
@@ -90,6 +92,7 @@ const RawEmitter = struct {
         // each current slot immediately before delivery.
         const total = self.listeners.items.len;
         for (0..total) |index| {
+            if (index >= self.listeners.items.len) break;
             if (self.listeners.items[index]) |listener| {
                 try listener.call(event, listener.context);
             }
@@ -625,6 +628,26 @@ test "two listeners" {
 
     try emitter.fire(1);
     try std.testing.expectEqual(3, count);
+}
+
+test "Emitter: dispose during emission and unregister remaining subscriptions" {
+    const State = struct {
+        emitter: *Emitter(void),
+        calls: usize = 0,
+
+        fn onEvent(_: void, self: *@This()) !void {
+            if (self.calls == 10) self.emitter.deinit();
+            self.calls += 1;
+        }
+    };
+    var emitter = Emitter(void).init(std.testing.allocator);
+    defer emitter.deinit();
+    var state: State = .{ .emitter = &emitter };
+    var subscriptions: [25]SignalSubscription = undefined;
+    for (&subscriptions) |*subscription| subscription.* = try emitter.listenDisposable(&state, State.onEvent);
+    try emitter.fire({});
+    for (subscriptions) |subscription| subscription.dispose();
+    try std.testing.expectEqual(11, state.calls);
 }
 
 test "Emitter: registering listeners during delivery does not invalidate the current event" {

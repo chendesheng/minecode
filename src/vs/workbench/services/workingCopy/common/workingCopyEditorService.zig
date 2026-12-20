@@ -21,24 +21,24 @@ pub const WorkingCopyEditorHandler = struct {
 
 pub const WorkingCopyEditorService = struct {
     allocator: Allocator,
-    handlers: std.array_list.Managed(*const WorkingCopyEditorHandler),
+    handlers: std.ArrayList(*const WorkingCopyEditorHandler),
     on_did_register_handler: Emitter(*const WorkingCopyEditorHandler),
 
     pub fn init(allocator: Allocator) WorkingCopyEditorService {
         return .{
             .allocator = allocator,
-            .handlers = std.array_list.Managed(*const WorkingCopyEditorHandler).init(allocator),
+            .handlers = .empty,
             .on_did_register_handler = Emitter(*const WorkingCopyEditorHandler).init(allocator),
         };
     }
 
     pub fn deinit(self: *WorkingCopyEditorService) void {
-        self.handlers.deinit();
+        self.handlers.deinit(self.allocator);
         self.on_did_register_handler.deinit();
     }
 
     pub fn registerHandler(self: *WorkingCopyEditorService, handler: *const WorkingCopyEditorHandler) !void {
-        try self.handlers.append(handler);
+        try self.handlers.append(self.allocator, handler);
         try self.on_did_register_handler.fire(handler);
     }
 

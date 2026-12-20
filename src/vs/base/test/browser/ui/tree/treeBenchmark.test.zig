@@ -522,16 +522,16 @@ test "benchmark: Tree IndexTreeModel" {
         reportMetric("IndexTreeModel.setCollapsed(filtered pair)", filt_col_ops, elapsed_fc, before_fc, after_fc, sink);
 
         try model.setFilter(null);
-        var rendered = std.array_list.Managed(*Model.Node).init(env.allocator());
-        defer rendered.deinit();
-        try model.collectRendered(&rendered); // warmup capacity
+        var rendered: std.ArrayList(*Model.Node) = .empty;
+        defer rendered.deinit(env.allocator());
+        try model.collectRendered(env.allocator(), &rendered); // warmup capacity
         const collect_ops: usize = 200;
         sink = 0;
         const before_c = env.counter.snapshot();
         const t_c = nowNs(std.testing.io);
         for (0..collect_ops) |_| {
             rendered.clearRetainingCapacity();
-            try model.collectRendered(&rendered);
+            try model.collectRendered(env.allocator(), &rendered);
             sink +%= rendered.items.len;
         }
         const elapsed_c = nowNs(std.testing.io) - t_c;

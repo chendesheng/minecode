@@ -815,7 +815,7 @@ pub const ViewLines = struct {
 
         _ = self.scratch.reset(.retain_capacity);
         const allocator = self.scratch.allocator();
-        var result = std.array_list.Managed(LineVisibleRanges).init(allocator);
+        var result: std.ArrayList(LineVisibleRanges) = .empty;
 
         var next_line_model_line_number: usize = 0;
         if (include_new_lines) {
@@ -857,7 +857,7 @@ pub const ViewLines = struct {
 
             const ranges = allocator.alloc(HorizontalRange, 1) catch return null;
             ranges[0] = HorizontalRange.init(visible.left, width);
-            result.append(.{
+            result.append(allocator, .{
                 .outsideRenderedLine = visible.outside_rendered_line,
                 .lineNumber = line_number,
                 .ranges = ranges,
@@ -866,7 +866,7 @@ pub const ViewLines = struct {
         }
 
         if (result.items.len == 0) return null;
-        return result.toOwnedSlice() catch null;
+        return result.toOwnedSlice(allocator) catch null;
     }
 
     fn visibleRangesForLineRange(

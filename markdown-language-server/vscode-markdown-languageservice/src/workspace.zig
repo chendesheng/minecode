@@ -143,7 +143,7 @@ pub fn collectMarkdownDocuments(
     defer arena_state.deinit();
     const scratch = arena_state.allocator();
 
-    var result: std.ArrayListUnmanaged([]u8) = .empty;
+    var result: std.ArrayList([]u8) = .empty;
     errdefer {
         for (result.items) |document| allocator.free(document);
         result.deinit(allocator);
@@ -168,7 +168,7 @@ fn collectDirectoryMarkdownDocuments(
     directory: URI,
     depth: usize,
     seen: *std.StringHashMapUnmanaged(void),
-    result: *std.ArrayListUnmanaged([]u8),
+    result: *std.ArrayList([]u8),
 ) !void {
     // Same recursion guard as the upstream recursive workspace scan.
     if (depth > 32) return;

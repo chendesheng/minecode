@@ -1,6 +1,6 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const Position = @import("../core/position.zig").Position;
 const range_mod = @import("../core/range.zig");
 const Range = range_mod.Range;

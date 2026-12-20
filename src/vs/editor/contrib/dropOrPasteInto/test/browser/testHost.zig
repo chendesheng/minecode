@@ -36,7 +36,7 @@ pub const TestHost = struct {
     apply_fails: bool = false,
     paste_preferences: []const []const u8 = &.{},
     drop_preferences: []const []const u8 = &.{},
-    watchers: std.array_list.Managed(post_edit.StateListener),
+    watchers: std.ArrayList(post_edit.StateListener),
     picker_items: []const post_edit.PickerItem = &.{},
     picker_active_index: usize = 0,
     actions: []post_edit.PickerItem = &.{},
@@ -56,13 +56,13 @@ pub const TestHost = struct {
         return .{
             .allocator = allocator,
             .test_model = try TestModel.init(allocator, text, "plaintext"),
-            .watchers = std.array_list.Managed(post_edit.StateListener).init(allocator),
+            .watchers = .empty,
         };
     }
 
     pub fn deinit(self: *TestHost) void {
         self.test_model.deinit();
-        self.watchers.deinit();
+        self.watchers.deinit(self.allocator);
         self.allocator.free(self.actions);
         if (self.last_error) |value| self.allocator.free(value);
         if (self.clipboard_metadata) |value| self.allocator.free(value);
@@ -111,7 +111,7 @@ pub const TestHost = struct {
 
     pub fn watch(context: *anyopaque, listener: post_edit.StateListener) anyerror!IDisposable {
         const self: *TestHost = @ptrCast(@alignCast(context));
-        try self.watchers.append(listener);
+        try self.watchers.append(self.allocator, listener);
         const registration = try self.allocator.create(WatchRegistration);
         registration.* = .{ .host = self, .listener = listener };
         return .{ .context = registration, .disposeFn = disposeWatch };

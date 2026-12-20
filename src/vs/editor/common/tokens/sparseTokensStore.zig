@@ -4,7 +4,7 @@
 // frees them in `flush`/`deinit`; `addSparseTokens` also takes ownership of
 // the syntactic line tokens it merges into.
 const std = @import("std");
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const Allocator = std.mem.Allocator;
 const Range = @import("../core/range.zig").Range;
 const LineTokens = @import("./lineTokens.zig").LineTokens;

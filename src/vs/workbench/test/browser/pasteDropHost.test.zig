@@ -138,19 +138,19 @@ fn registerCustomPaste(fixture: *Fixture, provider: *CustomPasteProvider) !IDisp
 /// bulk-edit owner (text first, then the contiguous file group).
 const ModelBulkEdit = struct {
     allocator: Allocator,
-    models: std.array_list.Managed(*TextModel),
+    models: std.ArrayList(*TextModel),
     files: ?*FileEdits = null,
 
     fn init(allocator: Allocator) ModelBulkEdit {
-        return .{ .allocator = allocator, .models = std.array_list.Managed(*TextModel).init(allocator) };
+        return .{ .allocator = allocator, .models = .empty };
     }
 
     fn deinit(self: *ModelBulkEdit) void {
-        self.models.deinit();
+        self.models.deinit(self.allocator);
     }
 
     fn add(self: *ModelBulkEdit, model: *TextModel) !void {
-        try self.models.append(model);
+        try self.models.append(self.allocator, model);
     }
 
     fn interface(self: *ModelBulkEdit) bulk_edit.IBulkEditService {
@@ -182,8 +182,8 @@ const ModelBulkEdit = struct {
     }
 
     fn applyEdit(self: *ModelBulkEdit, edit: languages.WorkspaceEdit) !void {
-        var file_edits = std.array_list.Managed(languages.WorkspaceResourceEdit).init(self.allocator);
-        defer file_edits.deinit();
+        var file_edits: std.ArrayList(languages.WorkspaceResourceEdit) = .empty;
+        defer file_edits.deinit(self.allocator);
         // Apply from the end of the document backwards so earlier ranges stay
         // valid. Edits produced by the providers are already document ordered.
         var index = edit.edits.len;
@@ -205,7 +205,7 @@ const ModelBulkEdit = struct {
                         model.getAllocator().free(cursor_state);
                     }
                 },
-                .file => |file_edit| try file_edits.append(.{ .file = file_edit }),
+                .file => |file_edit| try file_edits.append(self.allocator, .{ .file = file_edit }),
             }
         }
         if (file_edits.items.len > 0) {

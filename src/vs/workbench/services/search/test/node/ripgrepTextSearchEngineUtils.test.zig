@@ -109,16 +109,16 @@ test "unicodeEscapesToPCRE2 and fixNewline" {
 
 const SinkState = struct {
     allocator: Allocator,
-    files: std.array_list.Managed(engine.ParsedFile),
+    files: std.ArrayList(engine.ParsedFile),
 
     fn onFile(context: *anyopaque, file: engine.ParsedFile) anyerror!void {
         const self: *SinkState = @ptrCast(@alignCast(context));
-        try self.files.append(file);
+        try self.files.append(self.allocator, file);
     }
 };
 
 fn parseAll(allocator: Allocator, data: []const u8, max_results: usize) ![]engine.ParsedFile {
-    var state = SinkState{ .allocator = allocator, .files = std.array_list.Managed(engine.ParsedFile).init(allocator) };
+    var state = SinkState{ .allocator = allocator, .files = .empty };
     var parser = engine.Parser.init(allocator, "/repo", .{}, max_results, .{
         .context = &state,
         .on_file = SinkState.onFile,
@@ -126,7 +126,7 @@ fn parseAll(allocator: Allocator, data: []const u8, max_results: usize) ![]engin
     defer parser.deinit();
     try parser.handleData(data);
     try parser.flush();
-    return state.files.toOwnedSlice();
+    return state.files.toOwnedSlice(state.allocator);
 }
 
 fn freeParsedFiles(allocator: Allocator, files: []engine.ParsedFile) void {
@@ -155,7 +155,7 @@ test "Parser: match chunks and ranges" {
 test "Parser: chunk boundaries and flush" {
     const allocator = std.testing.allocator;
     const split = @divTrunc(match_json.len, 2);
-    var state = SinkState{ .allocator = allocator, .files = std.array_list.Managed(engine.ParsedFile).init(allocator) };
+    var state = SinkState{ .allocator = allocator, .files = .empty };
     var parser = engine.Parser.init(allocator, "/repo", .{}, 100, .{
         .context = &state,
         .on_file = SinkState.onFile,
@@ -164,7 +164,7 @@ test "Parser: chunk boundaries and flush" {
     try parser.handleData(match_json[0..split]);
     try parser.handleData(match_json[split..]);
     try parser.flush();
-    const files = try state.files.toOwnedSlice();
+    const files = try state.files.toOwnedSlice(allocator);
     defer freeParsedFiles(allocator, files);
     try std.testing.expectEqual(@as(usize, 1), files.len);
     try std.testing.expectEqual(@as(usize, 1), files[0].matches.len);

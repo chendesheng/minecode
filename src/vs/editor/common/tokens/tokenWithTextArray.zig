@@ -3,7 +3,7 @@
 // Zig adaptation: token texts are borrowed slices instead of owned strings,
 // and `toLineTokens` takes the allocator explicitly.
 const std = @import("std");
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const Allocator = std.mem.Allocator;
 const OffsetRange = @import("../core/ranges/offsetRange.zig").OffsetRange;
 const LineTokens = @import("./lineTokens.zig").LineTokens;
@@ -13,26 +13,27 @@ const TokenMetadata = @import("../encodedTokenAttributes.zig").TokenMetadata;
 /// This class represents a sequence of tokens, where each token carries its
 /// own text. The text slices are borrowed and must outlive this array.
 pub const TokenWithTextArray = struct {
+    allocator: std.mem.Allocator,
     _tokenInfo: ArrayList(TokenWithTextInfo),
 
     pub fn fromLineTokens(lineTokens: *const LineTokens) !TokenWithTextArray {
-        var tokenInfo = ArrayList(TokenWithTextInfo).init(lineTokens.allocator);
-        errdefer tokenInfo.deinit();
+        var tokenInfo: ArrayList(TokenWithTextInfo) = .empty;
+        errdefer tokenInfo.deinit(lineTokens.allocator);
         for (0..lineTokens.getCount()) |i| {
-            try tokenInfo.append(.{
+            try tokenInfo.append(lineTokens.allocator, .{
                 .text = lineTokens.getTokenText(i),
                 .metadata = lineTokens.getMetadata(i),
             });
         }
-        return TokenWithTextArray.init(tokenInfo);
+        return TokenWithTextArray.init(lineTokens.allocator, tokenInfo);
     }
 
-    pub fn init(tokenInfo: ArrayList(TokenWithTextInfo)) TokenWithTextArray {
-        return .{ ._tokenInfo = tokenInfo };
+    pub fn init(allocator: std.mem.Allocator, tokenInfo: ArrayList(TokenWithTextInfo)) TokenWithTextArray {
+        return .{ .allocator = allocator, ._tokenInfo = tokenInfo };
     }
 
     pub fn deinit(self: *TokenWithTextArray) void {
-        self._tokenInfo.deinit();
+        self._tokenInfo.deinit(self.allocator);
     }
 
     pub fn toLineTokens(self: *const TokenWithTextArray, allocator: Allocator, decoder: *LanguageIdCodec) !LineTokens {
@@ -49,20 +50,20 @@ pub const TokenWithTextArray = struct {
     }
 
     pub fn map(self: *const TokenWithTextArray, comptime T: type, context: anytype, cb: fn (range: OffsetRange, tokenInfo: TokenWithTextInfo, ctx: @TypeOf(context)) T) !ArrayList(T) {
-        var result = ArrayList(T).init(self._tokenInfo.allocator);
-        errdefer result.deinit();
+        var result: ArrayList(T) = .empty;
+        errdefer result.deinit(self.allocator);
         var lengthSum: usize = 0;
         for (self._tokenInfo.items) |tokenInfo| {
             const range = OffsetRange.init(lengthSum, lengthSum + tokenInfo.text.len);
-            try result.append(cb(range, tokenInfo, context));
+            try result.append(self.allocator, cb(range, tokenInfo, context));
             lengthSum += tokenInfo.text.len;
         }
         return result;
     }
 
     pub fn slice(self: *const TokenWithTextArray, range: OffsetRange) !TokenWithTextArray {
-        var result = ArrayList(TokenWithTextInfo).init(self._tokenInfo.allocator);
-        errdefer result.deinit();
+        var result: ArrayList(TokenWithTextInfo) = .empty;
+        errdefer result.deinit(self.allocator);
         var lengthSum: usize = 0;
         for (self._tokenInfo.items) |tokenInfo| {
             const tokenStart = lengthSum;
@@ -71,43 +72,46 @@ pub const TokenWithTextArray = struct {
                 if (tokenStart >= range.endExclusive) break;
                 const deltaBefore = range.start -| tokenStart;
                 const deltaAfter = tokenEndEx -| range.endExclusive;
-                try result.append(.{
+                try result.append(self.allocator, .{
                     .text = tokenInfo.text[deltaBefore .. tokenInfo.text.len - deltaAfter],
                     .metadata = tokenInfo.metadata,
                 });
             }
             lengthSum = tokenEndEx;
         }
-        return TokenWithTextArray.init(result);
+        return TokenWithTextArray.init(self.allocator, result);
     }
 
     pub fn append(self: *const TokenWithTextArray, other: *const TokenWithTextArray) !TokenWithTextArray {
-        var result = ArrayList(TokenWithTextInfo).init(self._tokenInfo.allocator);
-        errdefer result.deinit();
-        try result.appendSlice(self._tokenInfo.items);
-        try result.appendSlice(other._tokenInfo.items);
-        return TokenWithTextArray.init(result);
+        var result: ArrayList(TokenWithTextInfo) = .empty;
+        errdefer result.deinit(self.allocator);
+        try result.appendSlice(self.allocator, self._tokenInfo.items);
+        try result.appendSlice(self.allocator, other._tokenInfo.items);
+        return TokenWithTextArray.init(self.allocator, result);
     }
 };
 
 pub const TokenWithTextInfo = @import("./lineTokens.zig").TokenTextMetadata;
 
 pub const TokenWithTextArrayBuilder = struct {
+    allocator: std.mem.Allocator,
     _tokens: ArrayList(TokenWithTextInfo),
 
     pub fn init(allocator: Allocator) TokenWithTextArrayBuilder {
-        return .{ ._tokens = ArrayList(TokenWithTextInfo).init(allocator) };
+        return .{ .allocator = allocator, ._tokens = .empty };
     }
 
     pub fn deinit(self: *TokenWithTextArrayBuilder) void {
-        self._tokens.deinit();
+        self._tokens.deinit(self.allocator);
     }
 
     pub fn add(self: *TokenWithTextArrayBuilder, text: []const u8, metadata: TokenMetadata) !void {
-        try self._tokens.append(.{ .text = text, .metadata = metadata });
+        try self._tokens.append(self.allocator, .{ .text = text, .metadata = metadata });
     }
 
     pub fn build(self: *TokenWithTextArrayBuilder) TokenWithTextArray {
-        return TokenWithTextArray.init(self._tokens);
+        const tokens = self._tokens;
+        self._tokens = .empty;
+        return TokenWithTextArray.init(self.allocator, tokens);
     }
 };

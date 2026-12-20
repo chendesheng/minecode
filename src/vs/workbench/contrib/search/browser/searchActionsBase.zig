@@ -127,10 +127,10 @@ pub fn getElementsToOperateOn(
     current_element: ?Node,
     sort_order: SearchSortOrder,
 ) ![]Node {
-    var elements = std.array_list.Managed(Node).init(allocator);
-    errdefer elements.deinit();
+    var elements: std.ArrayList(Node) = .empty;
+    errdefer elements.deinit(allocator);
     if (viewer.selectedNode()) |selected| {
-        try elements.append(selected);
+        try elements.append(allocator, selected);
     }
     if (current_element) |current| {
         var contains = false;
@@ -142,11 +142,11 @@ pub fn getElementsToOperateOn(
         }
         if (!contains) {
             elements.clearRetainingCapacity();
-            try elements.append(current);
+            try elements.append(allocator, current);
         }
     }
     std.sort.heap(Node, elements.items, sort_order, nodeLessThan);
-    return try elements.toOwnedSlice();
+    return try elements.toOwnedSlice(allocator);
 }
 
 /// Port of `shouldRefocus`.

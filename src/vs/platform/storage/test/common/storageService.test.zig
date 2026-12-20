@@ -11,33 +11,35 @@ const IStorageValueChangeEvent = storage_mod.IStorageValueChangeEvent;
 const IStorageTargetChangeEvent = storage_mod.IStorageTargetChangeEvent;
 
 const Events = struct {
-    values: std.array_list.Managed(IStorageValueChangeEvent),
-    targets: std.array_list.Managed(IStorageTargetChangeEvent),
+    allocator: std.mem.Allocator,
+    values: std.ArrayList(IStorageValueChangeEvent),
+    targets: std.ArrayList(IStorageTargetChangeEvent),
     value_id: ?usize = null,
     target_id: ?usize = null,
 
     fn init(allocator: std.mem.Allocator) Events {
         return .{
-            .values = std.array_list.Managed(IStorageValueChangeEvent).init(allocator),
-            .targets = std.array_list.Managed(IStorageTargetChangeEvent).init(allocator),
+            .allocator = allocator,
+            .values = .empty,
+            .targets = .empty,
         };
     }
 
     fn deinit(self: *Events) void {
         self.reset();
-        self.values.deinit();
-        self.targets.deinit();
+        self.values.deinit(self.allocator);
+        self.targets.deinit(self.allocator);
     }
 
     fn onValue(event: IStorageValueChangeEvent, context: *Events) anyerror!void {
         var owned = event;
-        owned.key = try context.values.allocator.dupe(u8, event.key);
-        errdefer context.values.allocator.free(owned.key);
-        try context.values.append(owned);
+        owned.key = try context.allocator.dupe(u8, event.key);
+        errdefer context.allocator.free(owned.key);
+        try context.values.append(context.allocator, owned);
     }
 
     fn onTarget(event: IStorageTargetChangeEvent, context: *Events) anyerror!void {
-        try context.targets.append(event);
+        try context.targets.append(context.allocator, event);
     }
 
     fn listenValues(self: *Events, storage: *StorageService, scope: StorageScope, key: ?[]const u8) !void {
@@ -64,7 +66,7 @@ const Events = struct {
     }
 
     fn reset(self: *Events) void {
-        for (self.values.items) |event| self.values.allocator.free(event.key);
+        for (self.values.items) |event| self.allocator.free(event.key);
         self.values.clearRetainingCapacity();
         self.targets.clearRetainingCapacity();
     }

@@ -2421,10 +2421,10 @@ fn isGitShortStatLine(line: []const u8) bool {
 /// the module header: seven newline fields, the message up to a NUL, then an
 /// optional shortstat line.
 pub fn parseGitCommits(allocator: Allocator, bytes: []const u8) ![]GitCommit {
-    var commits = std.array_list.Managed(GitCommit).init(allocator);
+    var commits: std.ArrayList(GitCommit) = .empty;
     errdefer {
         for (commits.items) |*commit| commit.deinit(allocator);
-        commits.deinit();
+        commits.deinit(allocator);
     }
 
     var position: usize = 0;
@@ -2479,7 +2479,7 @@ pub fn parseGitCommits(allocator: Allocator, bytes: []const u8) ![]GitCommit {
             if (ref_names.len > 0) allocator.free(ref_names);
         }
 
-        try commits.append(.{
+        try commits.append(allocator, .{
             .hash = owned_hash,
             .message = owned_message,
             .parents = parents,
@@ -2492,7 +2492,7 @@ pub fn parseGitCommits(allocator: Allocator, bytes: []const u8) ![]GitCommit {
         });
     }
 
-    return commits.toOwnedSlice();
+    return commits.toOwnedSlice(allocator);
 }
 
 pub fn parseBranch(allocator: Allocator, bytes: []const u8) !?GitBranch {
@@ -2565,13 +2565,13 @@ fn nextNonEmptyNulSegment(bytes: []const u8, pos: *usize) ?[]const u8 {
 /// Port of `parseGitChangesRaw`: parses the interleaved `--raw`/`--numstat -z`
 /// records into changes with status letters and line counts.
 pub fn parseGitChangesRaw(allocator: Allocator, bytes: []const u8) ![]GitDiffChange {
-    var changes = std.array_list.Managed(GitDiffChange).init(allocator);
+    var changes: std.ArrayList(GitDiffChange) = .empty;
     errdefer {
         for (changes.items) |*change| {
             allocator.free(change.change.path);
             if (change.change.original_path) |path| allocator.free(path);
         }
-        changes.deinit();
+        changes.deinit(allocator);
     }
     var num_stats = std.StringHashMap(NumStat).init(allocator);
     defer num_stats.deinit();
@@ -2600,7 +2600,7 @@ pub fn parseGitChangesRaw(allocator: Allocator, bytes: []const u8) ![]GitDiffCha
             errdefer allocator.free(owned_path);
             const owned_original = if (original_path) |value| try allocator.dupe(u8, value) else null;
             errdefer if (owned_original) |value| allocator.free(value);
-            try changes.append(.{
+            try changes.append(allocator, .{
                 .change = .{ .path = owned_path, .original_path = owned_original, .status = status },
             });
         } else {
@@ -2628,7 +2628,7 @@ pub fn parseGitChangesRaw(allocator: Allocator, bytes: []const u8) ![]GitDiffCha
         }
     }
 
-    return changes.toOwnedSlice();
+    return changes.toOwnedSlice(allocator);
 }
 
 fn isValidTextBlob(bytes: []const u8, max_file_size: usize) bool {
@@ -2665,9 +2665,9 @@ fn freeChange(allocator: Allocator, change: GitChange) void {
     if (change.modified_path) |path| allocator.free(path);
 }
 
-fn freeChangeList(list: *std.array_list.Managed(GitChange), allocator: Allocator) void {
+fn freeChangeList(list: *std.ArrayList(GitChange), allocator: Allocator) void {
     for (list.items) |change| freeChange(allocator, change);
-    list.deinit();
+    list.deinit(allocator);
 }
 
 fn freeRef(allocator: Allocator, ref: GitRef) void {
@@ -2836,13 +2836,13 @@ const RenameRecord = struct {
 /// unknown records are skipped without failing the whole status. Paths are
 /// repository-relative and may contain spaces, UTF-8 or arbitrary bytes.
 pub fn parseStatus(allocator: Allocator, bytes: []const u8) !GitRepositoryState {
-    var index_changes = std.array_list.Managed(GitChange).init(allocator);
+    var index_changes: std.ArrayList(GitChange) = .empty;
     errdefer freeChangeList(&index_changes, allocator);
-    var working_tree_changes = std.array_list.Managed(GitChange).init(allocator);
+    var working_tree_changes: std.ArrayList(GitChange) = .empty;
     errdefer freeChangeList(&working_tree_changes, allocator);
-    var merge_changes = std.array_list.Managed(GitChange).init(allocator);
+    var merge_changes: std.ArrayList(GitChange) = .empty;
     errdefer freeChangeList(&merge_changes, allocator);
-    var untracked_changes = std.array_list.Managed(GitChange).init(allocator);
+    var untracked_changes: std.ArrayList(GitChange) = .empty;
     errdefer freeChangeList(&untracked_changes, allocator);
 
     var branch_info_present = false;
@@ -2935,10 +2935,10 @@ pub fn parseStatus(allocator: Allocator, bytes: []const u8) !GitRepositoryState 
     if (branch_info_present) {
         state.head = try buildHead(allocator, oid, branch_name, detached, upstream, ahead, behind);
     }
-    state.index_changes = try index_changes.toOwnedSlice();
-    state.working_tree_changes = try working_tree_changes.toOwnedSlice();
-    state.merge_changes = try merge_changes.toOwnedSlice();
-    state.untracked_changes = try untracked_changes.toOwnedSlice();
+    state.index_changes = try index_changes.toOwnedSlice(allocator);
+    state.working_tree_changes = try working_tree_changes.toOwnedSlice(allocator);
+    state.merge_changes = try merge_changes.toOwnedSlice(allocator);
+    state.untracked_changes = try untracked_changes.toOwnedSlice(allocator);
     return state;
 }
 
@@ -2988,7 +2988,7 @@ fn parseAheadBehind(value: []const u8, ahead: *?usize, behind: *?usize) void {
 }
 
 fn appendChange(
-    list: *std.array_list.Managed(GitChange),
+    list: *std.ArrayList(GitChange),
     allocator: Allocator,
     path: []const u8,
     original: ?[]const u8,
@@ -3000,7 +3000,7 @@ fn appendChange(
     errdefer allocator.free(owned_path);
     const owned_original = if (original) |value| try allocator.dupe(u8, value) else null;
     errdefer if (owned_original) |value| allocator.free(value);
-    try list.append(.{
+    try list.append(allocator, .{
         .path = owned_path,
         .original_path = owned_original,
         .status = status,
@@ -3010,8 +3010,8 @@ fn appendChange(
 }
 
 fn addXYChange(
-    index_changes: *std.array_list.Managed(GitChange),
-    working_tree_changes: *std.array_list.Managed(GitChange),
+    index_changes: *std.ArrayList(GitChange),
+    working_tree_changes: *std.ArrayList(GitChange),
     allocator: Allocator,
     record: TypeRecord,
     original: ?[]const u8,
@@ -3089,10 +3089,10 @@ fn makeRef(
 }
 
 fn parseRefs(allocator: Allocator, bytes: []const u8) ![]GitRef {
-    var refs = std.array_list.Managed(GitRef).init(allocator);
+    var refs: std.ArrayList(GitRef) = .empty;
     errdefer {
         freeRefs(allocator, refs.items);
-        refs.deinit();
+        refs.deinit(allocator);
     }
 
     var lines = std.mem.splitScalar(u8, bytes, '\n');
@@ -3130,12 +3130,12 @@ fn parseRefs(allocator: Allocator, bytes: []const u8) ![]GitRef {
         if (commit.len == 0) continue;
 
         const ref = try makeRef(allocator, ref_type, name, commit, remote);
-        refs.append(ref) catch |err| {
+        refs.append(allocator, ref) catch |err| {
             freeRef(allocator, ref);
             return err;
         };
     }
-    return refs.toOwnedSlice();
+    return refs.toOwnedSlice(allocator);
 }
 
 fn parseNumStatCount(value: []const u8) usize {
@@ -3144,10 +3144,10 @@ fn parseNumStatCount(value: []const u8) usize {
 }
 
 fn parseNumStat(allocator: Allocator, bytes: []const u8) ![]GitDiffChange {
-    var changes = std.array_list.Managed(GitDiffChange).init(allocator);
+    var changes: std.ArrayList(GitDiffChange) = .empty;
     errdefer {
         for (changes.items) |change| freeChange(allocator, change.change);
-        changes.deinit();
+        changes.deinit(allocator);
     }
 
     var position: usize = 0;
@@ -3176,13 +3176,13 @@ fn parseNumStat(allocator: Allocator, bytes: []const u8) ![]GitDiffChange {
         errdefer allocator.free(owned_path);
         const owned_original = if (original) |value| try allocator.dupe(u8, value) else null;
         errdefer if (owned_original) |value| allocator.free(value);
-        try changes.append(.{
+        try changes.append(allocator, .{
             .change = .{ .path = owned_path, .original_path = owned_original },
             .insertions = insertions,
             .deletions = deletions,
         });
     }
-    return changes.toOwnedSlice();
+    return changes.toOwnedSlice(allocator);
 }
 
 // ---------------------------------------------------------------------------

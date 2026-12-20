@@ -231,7 +231,7 @@ pub const IndentGuidesOverlay = struct {
 
     fn clearRenderResult(self: *IndentGuidesOverlay) void {
         const result = self.render_result orelse return;
-        for (result) |*line| line.deinit();
+        for (result) |*line| line.deinit(self.allocator);
         self.allocator.free(result);
         self.render_result = null;
     }
@@ -266,7 +266,7 @@ pub const IndentGuidesOverlay = struct {
             );
         }
         defer if (bracket_guides) |lines| {
-            for (lines) |*line| line.deinit();
+            for (lines) |*line| line.deinit(allocator);
             allocator.free(lines);
         };
 
@@ -320,11 +320,11 @@ pub fn assembleGuides(
     const result = try allocator.alloc(LineGuides, end_line_number - start_line_number + 1);
     var initialized: usize = 0;
     errdefer {
-        for (result[0..initialized]) |*guides| guides.deinit();
+        for (result[0..initialized]) |*guides| guides.deinit(allocator);
         allocator.free(result);
     }
     for (result) |*guides| {
-        guides.* = LineGuides.init(allocator);
+        guides.* = .empty;
         initialized += 1;
     }
 
@@ -350,7 +350,7 @@ pub fn assembleGuides(
             while (bracket_index < bracket_guides_in_line.len and
                 bracket_guides_in_line[bracket_index].visibleColumn < indent_guide)
             {
-                try line_guides.append(cloneGuide(bracket_guides_in_line[bracket_index]));
+                try line_guides.append(allocator, cloneGuide(bracket_guides_in_line[bracket_index]));
                 bracket_index += 1;
             }
 
@@ -359,7 +359,7 @@ pub fn assembleGuides(
             else
                 null;
             if (peeked == null or peeked.?.visibleColumn != indent_guide or peeked.?.horizontalLine != null) {
-                try line_guides.append(try IndentGuide.init(
+                try line_guides.append(allocator, try IndentGuide.init(
                     indent_guide,
                     -1,
                     indentGuideClassName(indent_level - 1, is_active),
@@ -371,7 +371,7 @@ pub fn assembleGuides(
         }
 
         while (bracket_index < bracket_guides_in_line.len) : (bracket_index += 1) {
-            try line_guides.append(cloneGuide(bracket_guides_in_line[bracket_index]));
+            try line_guides.append(allocator, cloneGuide(bracket_guides_in_line[bracket_index]));
         }
     }
 
@@ -438,7 +438,7 @@ test "indentGuides: merges active indent guides in upstream order" {
         },
     );
     defer {
-        for (bracket_guides) |*line| line.deinit();
+        for (bracket_guides) |*line| line.deinit(allocator);
         allocator.free(bracket_guides);
     }
     const active_info = try guides.getActiveIndentGuide(2, 1, test_model.model.getLineCount());
@@ -454,7 +454,7 @@ test "indentGuides: merges active indent guides in upstream order" {
         .enabled,
     );
     defer {
-        for (lines) |*line| line.deinit();
+        for (lines) |*line| line.deinit(allocator);
         allocator.free(lines);
     }
 

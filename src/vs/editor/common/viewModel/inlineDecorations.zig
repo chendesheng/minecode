@@ -1,6 +1,6 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const AutoHashMap = std.AutoHashMap;
 const Range = @import("../core/range.zig").Range;
 const Position = @import("../core/position.zig").Position;
@@ -129,8 +129,8 @@ pub const InlineModelDecorationsComputer = struct {
         const endLineNumber = viewRange.endLineNumber;
         const line_count = endLineNumber - startLineNumber + 1;
 
-        var decorations = ArrayList(ViewModelDecoration).init(self.allocator);
-        errdefer decorations.deinit();
+        var decorations: ArrayList(ViewModelDecoration) = .empty;
+        errdefer decorations.deinit(self.allocator);
 
         const inline_lists = try self.allocator.alloc(std.ArrayList(InlineDecoration), line_count);
         var initialized_lists: usize = 0;
@@ -151,7 +151,7 @@ pub const InlineModelDecorationsComputer = struct {
             if (!try isModelDecorationVisible(self.model, modelDecoration)) continue;
 
             const viewModelDecoration = try self.getOrCreateViewModelDecoration(modelDecoration);
-            try decorations.append(viewModelDecoration);
+            try decorations.append(self.allocator, viewModelDecoration);
 
             const options = modelDecoration.options;
             const decoration_view_range = viewModelDecoration.range;
@@ -218,7 +218,7 @@ pub const InlineModelDecorationsComputer = struct {
             inlineDecorations[i] = try list.toOwnedSlice(self.allocator);
             converted_lists += 1;
         }
-        const owned_decorations = try decorations.toOwnedSlice();
+        const owned_decorations = try decorations.toOwnedSlice(self.allocator);
         for (inline_lists) |*list| list.deinit(self.allocator);
         self.allocator.free(inline_lists);
 

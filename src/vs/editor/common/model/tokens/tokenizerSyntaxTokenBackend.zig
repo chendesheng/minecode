@@ -1,7 +1,7 @@
 // Port of `src/vs/editor/common/model/tokens/tokenizerSyntaxTokenBackend.ts`.
 const std = @import("std");
 const AutoHashMap = std.AutoHashMap;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const Allocator = std.mem.Allocator;
 const countEOL = @import("../../core/misc/eolCounter.zig").countEOL;
 const Position = @import("../../core/position.zig").Position;
@@ -249,9 +249,9 @@ pub const TokenizerSyntaxTokenBackend = struct {
                 fn f(ctx: *anyopaque, tokens: []ContiguousMultilineTokens) void {
                     const backend: *TokenizerSyntaxTokenBackend = @ptrCast(@alignCast(ctx));
                     if (backend._debugBackgroundTokens) |*store| {
-                        var changes = ArrayList(ModelTokensChangedRange).init(backend._allocator);
-                        defer changes.deinit();
-                        store.setMultilineTokens(tokens, backend.textModel().interface(), &changes) catch {};
+                        var changes: ArrayList(ModelTokensChangedRange) = .empty;
+                        defer changes.deinit(backend._allocator);
+                        store.setMultilineTokens(backend._allocator, tokens, backend.textModel().interface(), &changes) catch {};
                     }
                 }
             }.f,
@@ -328,9 +328,9 @@ pub const TokenizerSyntaxTokenBackend = struct {
     }
 
     fn setTokensAndFire(self: *TokenizerSyntaxTokenBackend, tokens: []ContiguousMultilineTokens) void {
-        var changes = ArrayList(ModelTokensChangedRange).init(self._allocator);
-        defer changes.deinit();
-        self._tokens.setMultilineTokens(tokens, self.textModel().interface(), &changes) catch return;
+        var changes: ArrayList(ModelTokensChangedRange) = .empty;
+        defer changes.deinit(self._allocator);
+        self._tokens.setMultilineTokens(self._allocator, tokens, self.textModel().interface(), &changes) catch return;
         if (changes.items.len > 0) {
             self.super._onDidChangeTokens.fire(.{ .semanticTokensApplied = false, .ranges = changes.items }) catch {};
         }
@@ -368,9 +368,9 @@ pub const TokenizerSyntaxTokenBackend = struct {
         defer builder.deinit();
         const res = tokenizer.tokenizeHeuristically(&builder, start, end) catch return;
 
-        var changes = ArrayList(ModelTokensChangedRange).init(self._allocator);
-        defer changes.deinit();
-        self._tokens.setMultilineTokens(builder.finalize(), self.textModel().interface(), &changes) catch return;
+        var changes: ArrayList(ModelTokensChangedRange) = .empty;
+        defer changes.deinit(self._allocator);
+        self._tokens.setMultilineTokens(self._allocator, builder.finalize(), self.textModel().interface(), &changes) catch return;
         if (changes.items.len > 0) {
             self.super._onDidChangeTokens.fire(.{ .semanticTokensApplied = false, .ranges = changes.items }) catch {};
         }

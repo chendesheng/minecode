@@ -8,7 +8,7 @@
 // the tree module, so no tokenizer source indirection is needed.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const tree = @import("./bracketPairsTree/bracketPairsTree.zig");
 const AstNode = tree.AstNode;
@@ -73,7 +73,7 @@ const Scanner = struct {
             .languageService = language_service,
             .ids = tree.StringIdProvider.init(allocator),
             .brackets = std.StringHashMap(LanguageBrackets).init(allocator),
-            .tokens = ArrayList(Token).init(allocator),
+            .tokens = .empty,
         };
     }
 
@@ -81,17 +81,17 @@ const Scanner = struct {
         self.ids.deinit();
         var it = self.brackets.valueIterator();
         while (it.next()) |language_brackets| {
-            language_brackets.defs.deinit();
+            language_brackets.defs.deinit(self.allocator);
             language_brackets.all.deinit(self.allocator);
         }
         self.brackets.deinit();
-        self.tokens.deinit();
+        self.tokens.deinit(self.allocator);
     }
 
     /// Hands the token list over to the caller, which becomes responsible for it.
     fn takeTokens(self: *Scanner) ArrayList(Token) {
         const tokens = self.tokens;
-        self.tokens = ArrayList(Token).init(self.allocator);
+        self.tokens = .empty;
         return tokens;
     }
 
@@ -147,7 +147,7 @@ const Scanner = struct {
 
     fn emitText(self: *Scanner, from: usize, to: usize) !void {
         if (to <= from) return;
-        try self.tokens.append(.{ .kind = .text, .length = toLength(0, to - from) });
+        try self.tokens.append(self.allocator, .{ .kind = .text, .length = toLength(0, to - from) });
     }
 
     fn emitBracket(self: *Scanner, bracket_text: []const u8, is_opening: bool, language: []const u8) !void {
@@ -175,7 +175,7 @@ const Scanner = struct {
                 bracket_ids = try bracket_ids.add(id);
             }
         }
-        try self.tokens.append(.{
+        try self.tokens.append(self.allocator, .{
             .kind = if (is_opening) .opening_bracket else .closing_bracket,
             .length = toLength(0, bracket_text.len),
             .bracket_id = bracket_id,

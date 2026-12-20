@@ -132,12 +132,12 @@ const GlobWrapper = struct {
 
 pub const FilePatternAssociation = struct {
     allocator: Allocator,
-    glob_wrappers: std.ArrayListUnmanaged(GlobWrapper) = .empty,
+    glob_wrappers: std.ArrayList(GlobWrapper) = .empty,
     folder_uri: ?[]u8 = null,
     uris: [][]u8,
 
     pub fn init(allocator: Allocator, patterns: []const []const u8, folder_uri_in: ?[]const u8, uris_in: []const []const u8) Allocator.Error!FilePatternAssociation {
-        var wrappers: std.ArrayListUnmanaged(GlobWrapper) = .empty;
+        var wrappers: std.ArrayList(GlobWrapper) = .empty;
         errdefer {
             for (wrappers.items) |*w| w.regexp.deinit();
             wrappers.deinit(allocator);
@@ -265,10 +265,10 @@ pub const JSONSchemaService = struct {
     external_arena: std.heap.ArenaAllocator,
 
     contribution_schemas: std.StringArrayHashMapUnmanaged(*SchemaHandle) = .empty,
-    contribution_associations: std.ArrayListUnmanaged(*FilePatternAssociation) = .empty,
+    contribution_associations: std.ArrayList(*FilePatternAssociation) = .empty,
 
     schemas_by_id: std.StringArrayHashMapUnmanaged(*SchemaHandle) = .empty,
-    file_pattern_associations: std.ArrayListUnmanaged(*FilePatternAssociation) = .empty,
+    file_pattern_associations: std.ArrayList(*FilePatternAssociation) = .empty,
     registered_schema_ids: std.StringArrayHashMapUnmanaged(void) = .empty,
 
     context_service: ?WorkspaceContextService = null,
@@ -399,7 +399,7 @@ pub const JSONSchemaService = struct {
     }
 
     pub fn getRegisteredSchemaIds(self: *const JSONSchemaService, allocator: Allocator, filter: ?*const fn ([]const u8) bool) ![][]u8 {
-        var out: std.ArrayListUnmanaged([]u8) = .empty;
+        var out: std.ArrayList([]u8) = .empty;
         errdefer {
             for (out.items) |s| allocator.free(s);
             out.deinit(allocator);
@@ -429,11 +429,11 @@ pub const JSONSchemaService = struct {
         const norm = uri_util.normalizeId(self.allocator, uri_in) catch return false;
         defer self.allocator.free(norm);
 
-        var to_walk: std.ArrayListUnmanaged([]const u8) = .empty;
+        var to_walk: std.ArrayList([]const u8) = .empty;
         defer to_walk.deinit(self.allocator);
         to_walk.append(self.allocator, norm) catch return false;
 
-        var all: std.ArrayListUnmanaged(?*SchemaHandle) = .empty;
+        var all: std.ArrayList(?*SchemaHandle) = .empty;
         defer all.deinit(self.allocator);
         for (self.schemas_by_id.values()) |h| {
             all.append(self.allocator, h) catch return false;
@@ -584,7 +584,7 @@ pub const JSONSchemaService = struct {
                     errs[0] = try toDiagnostic(ea, msg, @backingInt(ErrorCode.SchemaResolveError), url);
                     return .{ .schema = try SchemaObject.create(ea), .errors = errs };
                 }
-                var errors: std.ArrayListUnmanaged(SchemaDiagnostic) = .empty;
+                var errors: std.ArrayList(SchemaDiagnostic) = .empty;
                 var content: []const u8 = raw_content;
                 // UTF-8 BOM detection (0xEF 0xBB 0xBF)
                 if (content.len >= 3 and content[0] == 0xEF and content[1] == 0xBB and content[2] == 0xBF) {
@@ -593,7 +593,7 @@ pub const JSONSchemaService = struct {
                     content = std.mem.trimStart(u8, content[3..], " \t\r\n");
                 }
 
-                var json_errors: std.ArrayListUnmanaged(jsonc.ParseError) = .empty;
+                var json_errors: std.ArrayList(jsonc.ParseError) = .empty;
                 defer json_errors.deinit(self.allocator);
                 const parsed_opt = try SchemaValue.parseJson(ea, self.allocator, content, &json_errors, .{});
 
@@ -636,7 +636,7 @@ pub const JSONSchemaService = struct {
 
     pub fn resolveSchemaContent(self: *JSONSchemaService, schema_to_resolve: UnresolvedSchema, handle: *SchemaHandle) Allocator.Error!ResolvedSchema {
         const ea = self.external_arena.allocator();
-        var resolve_errors: std.ArrayListUnmanaged(SchemaDiagnostic) = .empty;
+        var resolve_errors: std.ArrayList(SchemaDiagnostic) = .empty;
         try resolve_errors.appendSlice(ea, schema_to_resolve.errors);
         const schema = schema_to_resolve.schema;
 
@@ -729,7 +729,7 @@ pub const JSONSchemaService = struct {
     fn getAssociatedSchemas(self: *const JSONSchemaService, allocator: Allocator, resource: []const u8) Allocator.Error![][]u8 {
         var seen: std.StringHashMapUnmanaged(void) = .empty;
         defer seen.deinit(allocator);
-        var out: std.ArrayListUnmanaged([]u8) = .empty;
+        var out: std.ArrayList([]u8) = .empty;
         errdefer {
             for (out.items) |s| allocator.free(s);
             out.deinit(allocator);
@@ -798,7 +798,7 @@ pub const JSONSchemaService = struct {
         const encoded = try uri_util.percentEncodeComponent(ea, resource);
         const combined_id = try std.mem.concat(ea, u8, &.{ "schemaservice://combinedSchema/", encoded });
         const combined = try SchemaObject.create(ea);
-        var all_of: std.ArrayListUnmanaged(SchemaValue) = .empty;
+        var all_of: std.ArrayList(SchemaValue) = .empty;
         for (schema_ids) |sid| {
             const ref_obj = try SchemaObject.create(ea);
             try ref_obj.props.put(ea, "$ref", .{ .string = try ea.dupe(u8, sid) });
@@ -823,7 +823,7 @@ pub const JSONSchemaService = struct {
         const raw = try json_doc.getMatchingSchemasWithCache(allocator, resolved.schema, null, null, if (resolved.active_vocabularies) |*v| v else null, &self.regex_cache);
         defer allocator.free(raw);
 
-        var out: std.ArrayListUnmanaged(MatchingSchema) = .empty;
+        var out: std.ArrayList(MatchingSchema) = .empty;
         errdefer out.deinit(allocator);
         for (raw) |item| {
             if (!item.inverted) {
@@ -839,7 +839,7 @@ const Resolver = struct {
     ea: Allocator,
     root_handle: *SchemaHandle,
     schema_draft: ?SchemaDraft,
-    resolve_errors: *std.ArrayListUnmanaged(SchemaDiagnostic),
+    resolve_errors: *std.ArrayList(SchemaDiagnostic),
     embedded_registered_for: std.StringHashMapUnmanaged(void) = .empty,
     embedded_schema_uris: std.StringHashMapUnmanaged(void) = .empty,
 
@@ -1322,7 +1322,7 @@ const Resolver = struct {
 
         const is_pre_2019_09 = self.schema_draft != null and @backingInt(self.schema_draft.?) < @backingInt(SchemaDraft.v2019_09);
         if (is_pre_2019_09) {
-            var keys_to_remove: std.ArrayListUnmanaged([]const u8) = .empty;
+            var keys_to_remove: std.ArrayList([]const u8) = .empty;
             for (target.props.keys()) |k| {
                 if (!isReservedKey(k)) try keys_to_remove.append(self.ea, k);
             }
@@ -1347,7 +1347,7 @@ const Resolver = struct {
                 ref_schema.original_id = try uri_util.normalizeId(self.ea, resource_uri);
             }
 
-            var keys_to_move: std.ArrayListUnmanaged([]const u8) = .empty;
+            var keys_to_move: std.ArrayList([]const u8) = .empty;
             for (target.props.keys()) |k| {
                 if (!isReservedKey(k) and !isKeepOnWrapperKey(k)) {
                     try keys_to_move.append(self.ea, k);
@@ -1359,7 +1359,7 @@ const Resolver = struct {
                 }
             }
 
-            var all_of: std.ArrayListUnmanaged(SchemaValue) = .empty;
+            var all_of: std.ArrayList(SchemaValue) = .empty;
             try all_of.append(self.ea, .{ .object = ref_schema });
             try all_of.append(self.ea, .{ .object = sibling_schema });
             try target.props.put(self.ea, "allOf", .{ .array = all_of });
@@ -1562,7 +1562,7 @@ fn splitHash(ref: []const u8) struct { doc: []const u8, frag: ?[]const u8 } {
 
 fn unescapeJsonPointerSegment(arena: Allocator, seg: []const u8) Allocator.Error![]const u8 {
     if (std.mem.indexOfScalar(u8, seg, '~') == null) return seg;
-    var out: std.ArrayListUnmanaged(u8) = .empty;
+    var out: std.ArrayList(u8) = .empty;
     try out.ensureTotalCapacity(arena, seg.len);
     var i: usize = 0;
     while (i < seg.len) {

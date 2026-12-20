@@ -60,7 +60,7 @@ fn rectsTouch(a: LocatorRect, b: LocatorRect) bool {
 }
 
 fn mergeLocatorRects(arena: Allocator, raw: []const LocatorRect) ![]LocatorRect {
-    var work: std.ArrayListUnmanaged(LocatorRect) = .empty;
+    var work: std.ArrayList(LocatorRect) = .empty;
     for (raw) |rect| {
         var duplicate = false;
         for (work.items) |existing| {
@@ -115,7 +115,7 @@ fn parseLocatorMetadata(allocator: Allocator, payload: Str) !LocatorTable {
     const a = arena.allocator();
     const root = std.json.parseFromSliceLeaky(std.json.Value, a, payload, .{}) catch return error.InvalidLocatorMetadata;
     if (root != .array) return error.InvalidLocatorMetadata;
-    var grouped: std.StringHashMapUnmanaged(std.ArrayListUnmanaged(LocatorRect)) = .empty;
+    var grouped: std.StringHashMapUnmanaged(std.ArrayList(LocatorRect)) = .empty;
     for (root.array.items) |item| {
         if (item != .array or item.array.items.len != 5) return error.InvalidLocatorMetadata;
         const id_value = item.array.items[0];
@@ -129,7 +129,7 @@ fn parseLocatorMetadata(allocator: Allocator, payload: Str) !LocatorTable {
         if (!gop.found_existing) gop.value_ptr.* = .empty;
         try gop.value_ptr.append(a, .{ .x = x, .y = y, .right = right, .bottom = bottom });
     }
-    var entries: std.ArrayListUnmanaged(LocatorEntry) = .empty;
+    var entries: std.ArrayList(LocatorEntry) = .empty;
     errdefer {
         for (entries.items) |entry| {
             allocator.free(entry.id);

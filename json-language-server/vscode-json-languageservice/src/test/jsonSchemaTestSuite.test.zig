@@ -145,7 +145,7 @@ fn runDraftSuite(spec: DraftSpec) !void {
     var dir = try std.Io.Dir.cwd().openDir(io, folder_path, .{ .iterate = true });
     defer dir.close(io);
 
-    var filenames: std.ArrayListUnmanaged([]u8) = .empty;
+    var filenames: std.ArrayList([]u8) = .empty;
     defer {
         for (filenames.items) |f| allocator.free(f);
         filenames.deinit(allocator);

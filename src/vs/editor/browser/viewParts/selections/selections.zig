@@ -360,12 +360,11 @@ pub const SelectionsOverlay = struct {
 
     fn actualRenderOneSelection(
         self: *SelectionsOverlay,
-        output: []std.array_list.Managed(StyledRange),
+        output: []std.ArrayList(StyledRange),
         visible_start_line_number: usize,
         has_multiple_selections: bool,
         visible_ranges: []const LineVisibleRangesWithStyle,
     ) void {
-        _ = self;
         if (visible_ranges.len == 0) return;
 
         const first_line_number = visible_ranges[0].line_number;
@@ -381,7 +380,7 @@ pub const SelectionsOverlay = struct {
             const bottom: i32 = if (has_multiple_selections and line_number != first_line_number and line_number == last_line_number) 1 else 0;
 
             for (line_visible_ranges.ranges) |range| {
-                output[line_index].append(.{
+                output[line_index].append(self.allocator, .{
                     .left = range.left,
                     .width = range.width,
                     .start_style = range.start_style,
@@ -409,14 +408,14 @@ pub const SelectionsOverlay = struct {
         if (visible_end_line_number < visible_start_line_number) return;
 
         const line_count = visible_end_line_number - visible_start_line_number + 1;
-        const line_ranges = try self.allocator.alloc(std.array_list.Managed(StyledRange), line_count);
+        const line_ranges = try self.allocator.alloc(std.ArrayList(StyledRange), line_count);
         var initialized: usize = 0;
         errdefer {
-            for (line_ranges[0..initialized]) |*ranges| ranges.deinit();
+            for (line_ranges[0..initialized]) |*ranges| ranges.deinit(self.allocator);
             self.allocator.free(line_ranges);
         }
         for (line_ranges) |*ranges| {
-            ranges.* = std.array_list.Managed(StyledRange).init(self.allocator);
+            ranges.* = .empty;
             initialized += 1;
         }
 
@@ -460,10 +459,9 @@ pub const SelectionsOverlay = struct {
         for (line_ranges, 0..) |*ranges, index| {
             result[index] = .{
                 .line_number = visible_start_line_number + index,
-                .ranges = try ranges.toOwnedSlice(),
+                .ranges = try ranges.toOwnedSlice(self.allocator),
             };
             filled += 1;
-            ranges.deinit();
         }
         self.allocator.free(line_ranges);
 
@@ -517,11 +515,11 @@ const RangeType = Range_mod.Range;
 
 const ViewLinesState = struct {
     lines: []const LineVisibleRanges = &.{},
-    requested_ranges: std.array_list.Managed(RangeType),
+    requested_ranges: std.ArrayList(RangeType),
 
     fn linesVisibleRangesForRange(context: *anyopaque, range: RangeType, _: bool) ?[]const LineVisibleRanges {
         const self: *ViewLinesState = @ptrCast(@alignCast(context));
-        self.requested_ranges.append(range) catch {};
+        self.requested_ranges.append(std.testing.allocator, range) catch {};
         return self.lines;
     }
 
@@ -579,7 +577,7 @@ const Harness = struct {
             .lineHeight = 1,
             ._model = self.context.view_model,
         };
-        self.view_lines_state = .{ .requested_ranges = std.array_list.Managed(RangeType).init(allocator) };
+        self.view_lines_state = .{ .requested_ranges = .empty };
         const view_lines = rendering_context.IViewLines{
             .context = &self.view_lines_state,
             .lines_visible_ranges_for_range = ViewLinesState.linesVisibleRangesForRange,
@@ -590,7 +588,7 @@ const Harness = struct {
 
     fn deinit(self: *Harness) void {
         self.overlay.deinit();
-        self.view_lines_state.requested_ranges.deinit();
+        self.view_lines_state.requested_ranges.deinit(self.allocator);
         self.allocator.free(self.viewport.relativeVerticalOffset);
         self.allocator.free(@constCast(self.view_model.line_lengths));
     }

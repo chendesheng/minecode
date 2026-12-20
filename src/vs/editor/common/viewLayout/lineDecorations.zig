@@ -1,6 +1,6 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const InlineDecoration = @import("../viewModel/inlineDecorations.zig").InlineDecoration;
 const InlineDecorationType = @import("../viewModel/inlineDecorations.zig").InlineDecorationType;
 const LinePartMetadata = @import("./linePart.zig").LinePartMetadata;
@@ -221,7 +221,7 @@ const Stack = struct {
             // the ones whose end offset is being consumed: a decoration that
             // continues past this boundary still applies to the segment.
             const className = try joinClassNames(self.allocator, self.classNames.items);
-            try result.append(DecorationSegment.init(
+            try result.append(self.allocator, DecorationSegment.init(
                 nextStartOffset,
                 self.stopOffsets.items[i],
                 className,
@@ -238,7 +238,7 @@ const Stack = struct {
 
         if (self.count > 0 and nextStartOffset < maxStopOffset) {
             const className = try joinClassNames(self.allocator, self.classNames.items);
-            try result.append(DecorationSegment.init(
+            try result.append(self.allocator, DecorationSegment.init(
                 nextStartOffset,
                 maxStopOffset - 1,
                 className,
@@ -274,10 +274,10 @@ const Stack = struct {
 pub const LineDecorationsNormalizer = struct {
     /// Normalize line decorations. Overlapping decorations will generate multiple segments.
     pub fn normalize(allocator: Allocator, lineContent: []const u8, lineDecorations: []const LineDecoration) !ArrayList(DecorationSegment) {
-        var result = ArrayList(DecorationSegment).init(allocator);
+        var result: ArrayList(DecorationSegment) = .empty;
         errdefer {
             for (result.items) |*segment| segment.deinit(allocator);
-            result.deinit();
+            result.deinit(allocator);
         }
         if (lineDecorations.len == 0) {
             return result;
@@ -352,7 +352,7 @@ fn segmentDeinit(allocator: Allocator, segments: *ArrayList(DecorationSegment)) 
     for (segments.items) |*segment| {
         segment.deinit(allocator);
     }
-    segments.deinit();
+    segments.deinit(allocator);
 }
 
 test "lineDecorations: extractWrapped and filter" {

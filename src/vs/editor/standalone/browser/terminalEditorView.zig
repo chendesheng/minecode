@@ -444,7 +444,7 @@ pub const View = struct {
     /// Content layer for ported block decorations. It sits before the line
     /// nodes in `content_root`, so block backgrounds/borders paint under text.
     block_root: ?*ui.Node = null,
-    block_nodes: std.array_list.Managed(*ui.Node),
+    block_nodes: std.ArrayList(*ui.Node),
     chrome_root: ?*ui.Node = null,
     /// Stable containers for the retained chrome parts, in paint order. Each
     /// part updates its own container; a refresh never clears the chrome root.
@@ -512,7 +512,7 @@ pub const View = struct {
             .editor = editor,
             .ghost_text = .{ .editor = editor },
             .surface = undefined,
-            .block_nodes = std.array_list.Managed(*ui.Node).init(allocator),
+            .block_nodes = .empty,
             .configuration_listeners = .empty,
             .terminal_view_host = undefined,
         };
@@ -562,7 +562,7 @@ pub const View = struct {
         }
         if (self.tab_focus) |mode| if (self.tab_focus_listener) |id| mode.on_did_change_tab_focus.unlisten(id);
         self.ghost_text.clear();
-        self.block_nodes.deinit();
+        self.block_nodes.deinit(self.allocator);
         self.clearPaintStyles();
         self.paint_styles.deinit(self.allocator);
         self.configuration_listeners.deinit(self.allocator);
@@ -2100,7 +2100,7 @@ pub const View = struct {
                 errdefer created.remove();
                 try created.addClass(editor_css.block_decorations.Class.block_decorations_block);
                 _ = try root.appendChild(created);
-                try self.block_nodes.append(created);
+                try self.block_nodes.append(self.allocator, created);
                 if (host) |retained| try retained.addSubtree(created);
                 created_new = true;
                 break :blk created;
@@ -2788,7 +2788,8 @@ pub const View = struct {
     /// scrollbar part.
     pub fn appendOverviewMarkers(
         self: *View,
-        markers: *std.array_list.Managed(decorationsOverviewRuler.Decoration),
+        allocator: std.mem.Allocator,
+        markers: *std.ArrayList(decorationsOverviewRuler.Decoration),
     ) !void {
         const model = self.terminal_view_host.context.view_model;
         const ranges = try model.get_all_overview_ruler_decorations.?(model.context, self.allocator);
@@ -2801,7 +2802,7 @@ pub const View = struct {
                     marker.color = .{ resolved.r, resolved.g, resolved.b };
                 }
             }
-            try markers.append(marker);
+            try markers.append(allocator, marker);
         }
     }
 };

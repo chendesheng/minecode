@@ -212,7 +212,7 @@ pub const DefaultSettings = struct {
     pub fn rebuild(self: *DefaultSettings) !void {
         _ = self.arena.reset(.free_all);
         const arena = self.arena.allocator();
-        var groups = std.array_list.Managed(GroupBuilder).init(arena);
+        var groups: std.ArrayList(GroupBuilder) = .empty;
         const ordered = try self.registry.getConfigurationPropertiesInOrder(arena);
         for (ordered) |entry| {
             const property = entry.property;
@@ -246,18 +246,18 @@ pub const DefaultSettings = struct {
                 }
             }
             if (group == null) {
-                try groups.append(.{
+                try groups.append(arena, .{
                     .id = try arena.dupe(u8, section_id),
                     .title = try arena.dupe(u8, section_title),
                     .order = property.section_order,
                     .extension_id = if (property.extension_id) |id| try arena.dupe(u8, id) else null,
                     .extension_display_name = if (property.extension_display_name) |name| try arena.dupe(u8, name) else null,
-                    .settings = std.array_list.Managed(ISetting).init(arena),
+                    .settings = .empty,
                 });
                 group = &groups.items[groups.items.len - 1];
             }
             const setting = try parseSetting(arena, entry.key, property);
-            try group.?.settings.append(setting);
+            try group.?.settings.append(arena, setting);
         }
 
         support_sort.stable(GroupBuilder, groups.items, {}, struct {
@@ -302,7 +302,7 @@ pub const DefaultSettings = struct {
         order: ?i64,
         extension_id: ?[]const u8,
         extension_display_name: ?[]const u8,
-        settings: std.array_list.Managed(ISetting),
+        settings: std.ArrayList(ISetting),
     };
 
     fn sameExtension(a: ?[]const u8, b: ?[]const u8) bool {

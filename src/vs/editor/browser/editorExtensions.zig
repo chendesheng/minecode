@@ -4,7 +4,7 @@
 // command metadata and a type-erased `run` callback.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const platform_actions = @import("../../platform/actions/common/actions.zig");
 /// Upstream contribution registration policy. The factory is invoked on
 /// demand or by the code editor's instantiation lifecycle, not at binding.
@@ -126,18 +126,19 @@ pub const EditorAction = struct {
 };
 
 pub const EditorActionRegistry = struct {
+    allocator: std.mem.Allocator,
     actions: ArrayList(EditorAction),
 
     pub fn init(allocator: Allocator) EditorActionRegistry {
-        return .{ .actions = ArrayList(EditorAction).init(allocator) };
+        return .{ .allocator = allocator, .actions = .empty };
     }
 
     pub fn deinit(self: *EditorActionRegistry) void {
-        self.actions.deinit();
+        self.actions.deinit(self.allocator);
     }
 
     pub fn register(self: *EditorActionRegistry, action: EditorAction) !void {
-        try self.actions.append(action);
+        try self.actions.append(self.allocator, action);
     }
 
     pub fn get(self: *const EditorActionRegistry, id: []const u8) ?EditorAction {

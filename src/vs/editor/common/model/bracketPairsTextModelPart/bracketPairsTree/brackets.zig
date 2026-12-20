@@ -5,7 +5,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const LanguageConfiguration = @import("../../../languages/languageConfiguration.zig").LanguageConfiguration;
 
 pub const BracketDef = struct {
@@ -21,8 +21,8 @@ pub const LanguageBrackets = struct {
 };
 
 pub fn buildLanguageBrackets(allocator: Allocator, config: LanguageConfiguration) !LanguageBrackets {
-    var defs = ArrayList(BracketDef).init(allocator);
-    errdefer defs.deinit();
+    var defs: ArrayList(BracketDef) = .empty;
+    errdefer defs.deinit(allocator);
     var all: std.ArrayList([]const u8) = .empty;
     errdefer all.deinit(allocator);
 
@@ -30,17 +30,17 @@ pub fn buildLanguageBrackets(allocator: Allocator, config: LanguageConfiguration
     // marks the (open, close) relation colorized. A closing bracket can be
     // colorized for some openings and not for others.
     if (config.brackets) |brackets| {
-        for (brackets) |pair| try addBracketDef(&defs, &all, pair[0], pair[1], false);
+        for (brackets) |pair| try addBracketDef(allocator, &defs, &all, pair[0], pair[1], false);
     }
     if (config.colorizedBracketPairs) |pairs| {
-        for (pairs) |pair| try addBracketDef(&defs, &all, pair[0], pair[1], true);
+        for (pairs) |pair| try addBracketDef(allocator, &defs, &all, pair[0], pair[1], true);
     } else if (config.brackets) |brackets| {
         for (brackets) |pair| {
             // Many languages use < and > as brackets even though they are
             // comparison operators; upstream excludes that exact pair from
             // colorization unless it is configured explicitly.
             if (std.mem.eql(u8, pair[0], "<") and std.mem.eql(u8, pair[1], ">")) continue;
-            try addBracketDef(&defs, &all, pair[0], pair[1], true);
+            try addBracketDef(allocator, &defs, &all, pair[0], pair[1], true);
         }
     }
     var start_bytes: std.StaticBitSet(256) = .empty;
@@ -48,7 +48,7 @@ pub fn buildLanguageBrackets(allocator: Allocator, config: LanguageConfiguration
     return .{ .defs = defs, .all = all, .start_bytes = start_bytes };
 }
 
-fn addBracketDef(defs: *ArrayList(BracketDef), all: *std.ArrayList([]const u8), open: []const u8, close: []const u8, colorized: bool) !void {
+fn addBracketDef(allocator: std.mem.Allocator, defs: *ArrayList(BracketDef), all: *std.ArrayList([]const u8), open: []const u8, close: []const u8, colorized: bool) !void {
     if (open.len == 0 or close.len == 0) return;
     for (defs.items) |*def| {
         if (std.mem.eql(u8, def.open, open) and std.mem.eql(u8, def.close, close)) {
@@ -56,9 +56,9 @@ fn addBracketDef(defs: *ArrayList(BracketDef), all: *std.ArrayList([]const u8), 
             return;
         }
     }
-    try defs.append(.{ .open = open, .close = close, .colorized = colorized });
-    try all.append(defs.allocator, open);
-    try all.append(defs.allocator, close);
+    try defs.append(allocator, .{ .open = open, .close = close, .colorized = colorized });
+    try all.append(allocator, open);
+    try all.append(allocator, close);
 }
 
 /// Upstream `BracketTokens.getToken` matching: case-insensitive and bounded by

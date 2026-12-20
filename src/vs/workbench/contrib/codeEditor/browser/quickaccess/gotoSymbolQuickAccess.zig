@@ -26,15 +26,15 @@ pub const Entry = struct {
 };
 
 pub fn collect(allocator: Allocator, model: *const OutlineModel) ![]Entry {
-    var result = std.array_list.Managed(Entry).init(allocator);
-    errdefer result.deinit();
-    for (model.roots) |root| try appendElement(&result, root, 0);
-    return result.toOwnedSlice();
+    var result: std.ArrayList(Entry) = .empty;
+    errdefer result.deinit(allocator);
+    for (model.roots) |root| try appendElement(allocator, &result, root, 0);
+    return result.toOwnedSlice(allocator);
 }
 
-fn appendElement(result: *std.array_list.Managed(Entry), element: *const OutlineElement, depth: usize) !void {
-    try result.append(.{ .symbol = element, .depth = depth });
-    for (element.children) |child| try appendElement(result, child, depth + 1);
+fn appendElement(allocator: std.mem.Allocator, result: *std.ArrayList(Entry), element: *const OutlineElement, depth: usize) !void {
+    try result.append(allocator, .{ .symbol = element, .depth = depth });
+    for (element.children) |child| try appendElement(allocator, result, child, depth + 1);
 }
 
 pub fn label(allocator: Allocator, entry: Entry) ![]u8 {

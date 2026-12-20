@@ -258,7 +258,7 @@ pub const KeybindingService = struct {
     noop_notification: notification_mod.NoOpNotification = .{},
     commands: abstract_mod.CommandExecutor,
     items: std.ArrayList(*ResolvedKeybindingItem),
-    resolved: std.array_list.Managed(*USLayoutResolvedKeybinding),
+    resolved: std.ArrayList(*USLayoutResolvedKeybinding),
     resolver: resolver_module.KeybindingResolver,
     service: AbstractKeybindingService,
     last_command: ?[]const u8 = null,
@@ -300,7 +300,7 @@ pub const KeybindingService = struct {
             .owns_context = options.context == null,
             .commands = options.executor,
             .items = .empty,
-            .resolved = std.array_list.Managed(*USLayoutResolvedKeybinding).init(allocator),
+            .resolved = .empty,
             .resolver = undefined,
             .service = undefined,
         };
@@ -310,7 +310,7 @@ pub const KeybindingService = struct {
             const resolved_value = (try USLayoutResolvedKeybinding.resolveKeybinding(allocator, keybinding, bindingOS())) orelse continue;
             const held = try allocator.create(USLayoutResolvedKeybinding);
             held.* = resolved_value;
-            try self.resolved.append(held);
+            try self.resolved.append(self.allocator, held);
             const entry = try allocator.create(ResolvedKeybindingItem);
             entry.* = try ResolvedKeybindingItem.init(
                 allocator,
@@ -356,7 +356,7 @@ pub const KeybindingService = struct {
             resolved.deinit();
             self.allocator.destroy(resolved);
         }
-        self.resolved.deinit();
+        self.resolved.deinit(self.allocator);
         if (self.owns_context) {
             self.context.deinit();
             self.allocator.destroy(self.context);

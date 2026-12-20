@@ -141,10 +141,10 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
         };
 
         fn checkLayout(workbench: *terminal_window_type, layout: oracle.Layout) !void {
-            var groups = std.array_list.Managed(GroupInfo).init(std.testing.allocator);
-            defer groups.deinit();
+            var groups: std.ArrayList(GroupInfo) = .empty;
+            defer groups.deinit(std.testing.allocator);
             for (workbench.part.group_views.items) |pane| {
-                try groups.append(.{
+                try groups.append(std.testing.allocator, .{
                     .pane = pane,
                     .x = @intCast(ui.cell.snap(pane.rect.x)),
                     .y = @intCast(ui.cell.snap(pane.rect.y)),

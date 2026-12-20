@@ -80,8 +80,8 @@ pub const MarkersView = struct {
     service: ?*MarkerService = null,
     model: MarkersModel,
     view_model: @import("./markersTreeViewer.zig").MarkersViewModel,
-    rows: std.array_list.Managed(Row),
-    marker_rows: std.array_list.Managed(MarkerRow),
+    rows: std.ArrayList(Row),
+    marker_rows: std.ArrayList(MarkerRow),
     selection: usize = 0,
     /// Independent focus row for listSelectionNavigation's updateFocus.
     focus_index: ?usize = null,
@@ -100,7 +100,7 @@ pub const MarkersView = struct {
     /// Shared row host; it owns the mounted rows, scroll view and row template
     /// reuse. The view only updates its geometry and row placements.
     row_host: ?ui.RowHost = null,
-    dom_placements: std.array_list.Managed(ui.RowPlacement),
+    dom_placements: std.ArrayList(ui.RowPlacement),
     dom_width: usize = 0,
     /// Header and empty-message runs above the row host. `RowHost` rebuilds
     /// its own root on a geometry change, so the overlay is re-raised after
@@ -447,9 +447,9 @@ pub const MarkersView = struct {
             .allocator = allocator,
             .model = MarkersModel.init(allocator),
             .view_model = @import("./markersTreeViewer.zig").MarkersViewModel.init(allocator, mode_key),
-            .rows = std.array_list.Managed(Row).init(allocator),
-            .marker_rows = std.array_list.Managed(MarkerRow).init(allocator),
-            .dom_placements = std.array_list.Managed(ui.RowPlacement).init(allocator),
+            .rows = .empty,
+            .marker_rows = .empty,
+            .dom_placements = .empty,
             .tree_visibility = tree_visibility,
             .filter_widget = .init(allocator, focus_key, window),
             .on_did_change = Emitter(void).init(allocator),
@@ -571,10 +571,10 @@ pub const MarkersView = struct {
             host.deinit();
             self.row_host = null;
         }
-        self.dom_placements.deinit();
+        self.dom_placements.deinit(self.allocator);
         self.body.deinit();
-        self.rows.deinit();
-        self.marker_rows.deinit();
+        self.rows.deinit(self.allocator);
+        self.marker_rows.deinit(self.allocator);
         self.view_model.deinit();
         self.model.deinit();
         self.* = undefined;
@@ -665,7 +665,7 @@ pub const MarkersView = struct {
             for (group.markers.items) |marker| {
                 if (!included.contains(marker)) continue;
                 if (!wrote_resource) {
-                    try self.rows.append(.{
+                    try self.rows.append(self.allocator, .{
                         .kind = .resource,
                         .resource = group,
                         .depth = 0,
@@ -673,12 +673,12 @@ pub const MarkersView = struct {
                     wrote_resource = true;
                 }
                 const row_index = self.rows.items.len;
-                try self.marker_rows.append(.{
+                try self.marker_rows.append(self.allocator, .{
                     .resource = group,
                     .marker = marker,
                     .row_index = row_index,
                 });
-                try self.rows.append(.{
+                try self.rows.append(self.allocator, .{
                     .kind = .marker,
                     .resource = group,
                     .marker = marker,
@@ -1428,7 +1428,7 @@ pub const MarkersView = struct {
         const end = @min(scroll + list_height, self.rowCount());
         var index = @min(scroll, self.rowCount());
         while (index < end) : (index += 1) {
-            try self.dom_placements.append(.{
+            try self.dom_placements.append(self.allocator, .{
                 .index = index,
                 .element = @ptrCast(&self.rows.items[index]),
                 .top = @floatFromInt(index),

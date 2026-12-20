@@ -1,6 +1,6 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const StringHashMap = std.StringHashMap;
 const CachedFunction = @import("../../../../base/common/cache.zig").CachedFunction;
 const RegExp = @import("regexp").RegExp;
@@ -14,19 +14,20 @@ const createBracketOrRegExp = @import("./richEditBrackets.zig").createBracketOrR
 fn BracketKindSet(comptime T: type) type {
     return struct {
         const Self = @This();
+        allocator: std.mem.Allocator,
         list: ArrayList(T),
 
         pub fn init(allocator: Allocator) Self {
-            return .{ .list = ArrayList(T).init(allocator) };
+            return .{ .allocator = allocator, .list = .empty };
         }
 
         pub fn deinit(self: *Self) void {
-            self.list.deinit();
+            self.list.deinit(self.allocator);
         }
 
         pub fn add(self: *Self, item: T) !void {
             if (self.has(&item)) return;
-            try self.list.append(item);
+            try self.list.append(self.allocator, item);
         }
 
         pub fn has(self: *const Self, item: *const T) bool {
@@ -58,11 +59,11 @@ pub const LanguageBracketsConfiguration = struct {
     config: LanguageConfiguration,
 
     pub fn init(allocator: Allocator, languageId: []const u8, config: LanguageConfiguration) !Self {
-        const bracketPairs: ArrayList(CharacterPair) = if (config.brackets) |brackets|
+        var bracketPairs: ArrayList(CharacterPair) = if (config.brackets) |brackets|
             try filterValidBrackets(allocator, brackets)
         else
-            ArrayList(CharacterPair).init(allocator);
-        defer bracketPairs.deinit();
+            .empty;
+        defer bracketPairs.deinit(allocator);
 
         ID += 1;
         var self = Self{
@@ -164,22 +165,22 @@ pub const LanguageBracketsConfiguration = struct {
 
     // No two brackets have the same bracket text.
     pub fn openingBrackets(self: *const Self, allocator: Allocator) !ArrayList(OpeningBracketKind) {
-        var result = ArrayList(OpeningBracketKind).init(allocator);
-        errdefer result.deinit();
+        var result: ArrayList(OpeningBracketKind) = .empty;
+        errdefer result.deinit(allocator);
         var iterator = self._openingBrackets.valueIterator();
         while (iterator.next()) |value| {
-            try result.append(value.*);
+            try result.append(allocator, value.*);
         }
         return result;
     }
 
     // No two brackets have the same bracket text.
     pub fn closingBrackets(self: *const Self, allocator: Allocator) !ArrayList(ClosingBracketKind) {
-        var result = ArrayList(ClosingBracketKind).init(allocator);
-        errdefer result.deinit();
+        var result: ArrayList(ClosingBracketKind) = .empty;
+        errdefer result.deinit(allocator);
         var iterator = self._closingBrackets.valueIterator();
         while (iterator.next()) |value| {
-            try result.append(value.*);
+            try result.append(allocator, value.*);
         }
         return result;
     }
@@ -221,20 +222,20 @@ pub const LanguageBracketsConfiguration = struct {
 };
 
 fn filterValidBrackets(allocator: Allocator, bracketPairs: []const CharacterPair) !ArrayList(CharacterPair) {
-    var result = ArrayList(CharacterPair).init(allocator);
+    var result: ArrayList(CharacterPair) = .empty;
     for (bracketPairs) |p| {
         if (p[0].len > 0 and p[1].len > 0) {
-            try result.append(p);
+            try result.append(allocator, p);
         }
     }
     return result;
 }
 
 fn filterOutAngleBrackets(allocator: Allocator, bracketPairs: []const CharacterPair) !ArrayList(CharacterPair) {
-    var result = ArrayList(CharacterPair).init(allocator);
+    var result: ArrayList(CharacterPair) = .empty;
     for (bracketPairs) |p| {
         if (p[0].len > 0 and p[1].len > 0 and p[0][0] != '<' and p[1][0] != '>') {
-            try result.append(p);
+            try result.append(allocator, p);
         }
     }
     return result;

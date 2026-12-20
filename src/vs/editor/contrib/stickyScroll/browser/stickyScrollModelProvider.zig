@@ -147,23 +147,23 @@ fn stickyModelFromOutlineElement(
     outline_element: *OutlineElement,
     previous_start_line: usize,
 ) !*StickyElement {
-    var children = std.array_list.Managed(*StickyElement).init(arena);
-    errdefer children.deinit();
+    var children: std.ArrayList(*StickyElement) = .empty;
+    errdefer children.deinit(arena);
 
     for (outline_element.children) |child| {
         const start_line = child.symbol.selection_range.startLineNumber;
         if (start_line == child.symbol.range.endLineNumber) continue;
 
         if (start_line != previous_start_line) {
-            try children.append(try stickyModelFromOutlineElement(arena, child, start_line));
+            try children.append(arena, try stickyModelFromOutlineElement(arena, child, start_line));
         } else {
             for (child.children) |subchild| {
-                try children.append(try stickyModelFromOutlineElement(arena, subchild, start_line));
+                try children.append(arena, try stickyModelFromOutlineElement(arena, subchild, start_line));
             }
         }
     }
 
-    const owned = try children.toOwnedSlice();
+    const owned = try children.toOwnedSlice(arena);
     sortStickyElements(owned);
 
     const element = try arena.create(StickyElement);
@@ -213,15 +213,15 @@ fn stickyModelFromFoldingRegions(
     const length = regions.length();
     const ordered = try arena.alloc(*StickyElement, length);
     const child_lists = try arena.alloc(
-        std.array_list.Managed(*StickyElement),
+        std.ArrayList(*StickyElement),
         length,
     );
     for (child_lists, 0..) |*list, index| {
-        list.* = std.array_list.Managed(*StickyElement).init(arena);
+        list.* = .empty;
         ordered[index] = try arena.create(StickyElement);
     }
 
-    var root_children = std.array_list.Managed(*StickyElement).init(arena);
+    var root_children: std.ArrayList(*StickyElement) = .empty;
 
     for (0..length) |index| {
         const parent_index = try regions.getParentIndex(index);
@@ -238,20 +238,20 @@ fn stickyModelFromFoldingRegions(
         if (parent_index) |parent_slot| {
             const parent = ordered[parent_slot];
             child.parent = parent;
-            try child_lists[parent_slot].append(child);
+            try child_lists[parent_slot].append(arena, child);
         } else {
-            try root_children.append(child);
+            try root_children.append(arena, child);
         }
     }
 
     for (0..length) |index| {
-        ordered[index].children = try child_lists[index].toOwnedSlice();
+        ordered[index].children = try child_lists[index].toOwnedSlice(arena);
     }
 
     const root = try arena.create(StickyElement);
     root.* = .{
         .range = null,
-        .children = try root_children.toOwnedSlice(),
+        .children = try root_children.toOwnedSlice(arena),
         .parent = null,
     };
     for (root.children) |child| child.parent = root;

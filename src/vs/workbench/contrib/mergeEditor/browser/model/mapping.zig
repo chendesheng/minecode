@@ -15,7 +15,7 @@
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const Position = @import("../../../../../editor/common/core/position.zig").Position;
 const Range = @import("../../../../../editor/common/core/range.zig").Range;
 const TextModel = @import("../../../../../editor/common/model/textModel.zig").TextModel;
@@ -221,9 +221,9 @@ pub fn MappingAlignment(comptime T: type) type {
             from_input_to_output1: []const T,
             from_input_to_output2: []const T,
         ) ![]Self {
-            var combined = ArrayList(Combined).init(allocator);
-            defer combined.deinit();
-            try combined.ensureTotalCapacity(from_input_to_output1.len + from_input_to_output2.len);
+            var combined: ArrayList(Combined) = .empty;
+            defer combined.deinit(allocator);
+            try combined.ensureTotalCapacity(allocator, from_input_to_output1.len + from_input_to_output2.len);
             for (from_input_to_output1) |*diff| {
                 combined.appendAssumeCapacity(.{ .source = 0, .diff = diff });
             }

@@ -6,7 +6,7 @@
 // files. Colors are UTF-8 byte lengths, not UTF-16 code units.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const TextModel = @import("../../textModel.zig").TextModel;
 const LanguageConfigurationService = @import("../../../languages/languageConfigurationRegistry.zig").LanguageConfigurationService;
 const CharacterPair = @import("../../../languages/languageConfiguration.zig").CharacterPair;
@@ -118,8 +118,8 @@ pub const BracketPairsTree = struct {
         errdefer deinitBracketsMap(&brackets);
         var cached_tokens: std.ArrayList(Tokenizer.CachedToken) = .empty;
         errdefer cached_tokens.deinit(allocator);
-        var tokens_buf = ArrayList(Token).init(allocator);
-        errdefer tokens_buf.deinit();
+        var tokens_buf: ArrayList(Token) = .empty;
+        errdefer tokens_buf.deinit(allocator);
 
         const has_tokens = model.tokenization().getHasTokens();
         const initial = try parseDocumentIntoRegion(
@@ -162,7 +162,7 @@ pub const BracketPairsTree = struct {
         self.astWithTokens.deinit();
         self.queuedTextEditsForInitialAstWithoutTokens.deinit(self.allocator);
         self.queuedTextEdits.deinit(self.allocator);
-        self.tokens_buf.deinit();
+        self.tokens_buf.deinit(self.allocator);
         self.cached_tokens.deinit(self.allocator);
         deinitBracketsMap(&self.brackets);
         self.ids.deinit();
@@ -337,7 +337,7 @@ pub const BracketPairsTree = struct {
 fn deinitBracketsMap(brackets: *std.StringHashMap(LanguageBrackets)) void {
     var it = brackets.valueIterator();
     while (it.next()) |b| {
-        b.defs.deinit();
+        b.defs.deinit(brackets.allocator);
         b.all.deinit(brackets.allocator);
     }
     brackets.deinit();
@@ -418,8 +418,8 @@ fn parseDocumentFromTextBuffer(allocator: Allocator, model: *TextModel, language
     defer deinitBracketsMap(&brackets);
     var cached_tokens: std.ArrayList(Tokenizer.CachedToken) = .empty;
     defer cached_tokens.deinit(allocator);
-    var tokens_buf = ArrayList(Token).init(allocator);
-    defer tokens_buf.deinit();
+    var tokens_buf: ArrayList(Token) = .empty;
+    defer tokens_buf.deinit(allocator);
 
     return try parseDocumentIntoRegion(
         allocator,

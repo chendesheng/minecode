@@ -213,7 +213,7 @@ pub const GuidesTextModelPart = struct {
         end_line_number: usize,
         active_position: ?Position,
         options: BracketGuideOptions,
-    ) ![]std.array_list.Managed(IndentGuide) {
+    ) ![]std.ArrayList(IndentGuide) {
         try self.assertNotDisposed();
         const line_count = self.model.getLineCount();
         if (start_line_number < 1 or start_line_number > line_count) {
@@ -226,14 +226,14 @@ pub const GuidesTextModelPart = struct {
             return error.IllegalValueForEndLineNumber;
         }
 
-        const result = try allocator.alloc(std.array_list.Managed(IndentGuide), end_line_number - start_line_number + 1);
+        const result = try allocator.alloc(std.ArrayList(IndentGuide), end_line_number - start_line_number + 1);
         var initialized: usize = 0;
         errdefer {
-            for (result[0..initialized]) |*line_guides| line_guides.deinit();
+            for (result[0..initialized]) |*line_guides| line_guides.deinit(allocator);
             allocator.free(result);
         }
         for (result) |*line_guides| {
-            line_guides.* = std.array_list.Managed(IndentGuide).init(allocator);
+            line_guides.* = .empty;
             initialized += 1;
         }
 
@@ -247,7 +247,7 @@ pub const GuidesTextModelPart = struct {
             self.model.getLineMaxColumn(end_line_number),
         );
         var bracket_pairs = try self.model.bracketPairs().getBracketPairsInRangeWithMinIndentation(query_range);
-        defer bracket_pairs.deinit();
+        defer bracket_pairs.deinit(self.model.getAllocator());
 
         var active_bracket_pair_range: ?Range = null;
         if (active_position) |position| {
@@ -333,7 +333,7 @@ pub const GuidesTextModelPart = struct {
             }
             for (result, 0..) |*line_guides, idx| {
                 if (line_counts[idx] > 0) {
-                    try line_guides.ensureTotalCapacity(line_counts[idx]);
+                    try line_guides.ensureTotalCapacity(allocator, line_counts[idx]);
                 }
             }
         }
@@ -366,7 +366,7 @@ pub const GuidesTextModelPart = struct {
 
             if (pair.range.startLineNumber == pair.range.endLineNumber) {
                 if (include_single_line_pairs and horizontal_guides) {
-                    try result[pair.range.startLineNumber - start_line_number].append(try IndentGuide.init(
+                    try result[pair.range.startLineNumber - start_line_number].append(allocator, try IndentGuide.init(
                         -1,
                         @intCast(pair.openingBracketRange.getEndPosition().column),
                         class_name,
@@ -402,7 +402,7 @@ pub const GuidesTextModelPart = struct {
 
             var l = visible_guide_start_line_number;
             while (l < visible_guide_end_line_number + offset) : (l += 1) {
-                try result[l - start_line_number].append(try IndentGuide.init(
+                try result[l - start_line_number].append(allocator, try IndentGuide.init(
                     @intCast(guide_visible_column),
                     -1,
                     class_name,
@@ -414,7 +414,7 @@ pub const GuidesTextModelPart = struct {
 
             if (horizontal_guides) {
                 if (start.lineNumber >= start_line_number and start_visible_column > guide_visible_column) {
-                    try result[start.lineNumber - start_line_number].append(try IndentGuide.init(
+                    try result[start.lineNumber - start_line_number].append(allocator, try IndentGuide.init(
                         @intCast(guide_visible_column),
                         -1,
                         class_name,
@@ -425,7 +425,7 @@ pub const GuidesTextModelPart = struct {
                 }
 
                 if (end.lineNumber <= end_line_number and end_visible_column > guide_visible_column) {
-                    try result[end.lineNumber - start_line_number].append(try IndentGuide.init(
+                    try result[end.lineNumber - start_line_number].append(allocator, try IndentGuide.init(
                         @intCast(guide_visible_column),
                         -1,
                         class_name,

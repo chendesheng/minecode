@@ -156,7 +156,7 @@ pub const LanguageModelCache = struct {
         if (self.cleanup_interval_ms <= 0) return;
         const cutoff = now_ms - self.cleanup_interval_ms;
 
-        var expired: std.ArrayListUnmanaged([]const u8) = .empty;
+        var expired: std.ArrayList([]const u8) = .empty;
         defer expired.deinit(self.allocator);
 
         var it = self.entries.iterator();

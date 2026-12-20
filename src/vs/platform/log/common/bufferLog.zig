@@ -15,7 +15,7 @@ pub const BufferLogger = struct {
     allocator: Allocator,
     base: AbstractMessageLogger,
     logger: ?ILogger = null,
-    buffer: std.array_list.Managed(Entry),
+    buffer: std.ArrayList(Entry),
     listener: LogLevelListener,
     listener_id: ?usize = null,
 
@@ -29,7 +29,7 @@ pub const BufferLogger = struct {
         self.* = .{
             .allocator = allocator,
             .base = undefined,
-            .buffer = std.array_list.Managed(Entry).init(allocator),
+            .buffer = .empty,
             .listener = .{ .context = self, .callback = forwardLevel },
         };
         self.base = AbstractMessageLogger.init(allocator, self, logMessage, false);
@@ -41,7 +41,7 @@ pub const BufferLogger = struct {
             if (self.logger) |logger| logger.unsubscribeLogLevel(id);
         }
         for (self.buffer.items) |entry| self.allocator.free(entry.message);
-        self.buffer.deinit();
+        self.buffer.deinit(self.allocator);
         self.base.deinit();
     }
 
@@ -78,7 +78,7 @@ pub const BufferLogger = struct {
         if (self.logger) |logger| {
             return log_module.log(logger, level, message);
         }
-        try self.buffer.append(.{
+        try self.buffer.append(self.allocator, .{
             .level = level,
             .message = try self.allocator.dupe(u8, message),
         });

@@ -5,7 +5,7 @@
 // disposable store; the workbench core only sees this generic contract.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const lifecycle = @import("../../../base/common/lifecycle.zig");
 const extension_api = @import("./extensionApi.zig");
 
@@ -31,14 +31,14 @@ pub const BuiltinExtensionRegistry = struct {
     pub fn init(allocator: Allocator) BuiltinExtensionRegistry {
         return .{
             .allocator = allocator,
-            .entries = ArrayList(Entry).init(allocator),
+            .entries = .empty,
         };
     }
 
     pub fn deinit(self: *BuiltinExtensionRegistry) void {
         self.deactivateAll();
         for (self.entries.items) |*entry| entry.store.deinit();
-        self.entries.deinit();
+        self.entries.deinit(self.allocator);
     }
 
     pub fn setErrorCallback(self: *BuiltinExtensionRegistry, callback: ?ActivationErrorCallback) void {
@@ -49,7 +49,7 @@ pub const BuiltinExtensionRegistry = struct {
         for (self.entries.items) |existing| {
             if (std.mem.eql(u8, existing.extension.id, extension.id)) return error.DuplicateBuiltinExtension;
         }
-        try self.entries.append(.{
+        try self.entries.append(self.allocator, .{
             .extension = extension,
             .store = lifecycle.DisposableStore.init(self.allocator),
         });

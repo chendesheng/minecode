@@ -200,12 +200,12 @@ pub const LineDiffProvider = struct {
         var original_lines = try original.getLinesContent();
         defer {
             for (original_lines.items) |*line| line.deinit();
-            original_lines.deinit();
+            original_lines.deinit(allocator);
         }
         var modified_lines = try modified.getLinesContent();
         defer {
             for (modified_lines.items) |*line| line.deinit();
-            modified_lines.deinit();
+            modified_lines.deinit(allocator);
         }
 
         const total_views = original_lines.items.len + modified_lines.items.len;

@@ -33,7 +33,7 @@ fn getSelectionRange(allocator: Allocator, document: *TextDocument, position: Po
     const offset = document.offsetAt(position);
     var node_opt = doc.getNodeFromOffset(offset, true);
 
-    var result: std.ArrayListUnmanaged(Range) = .empty;
+    var result: std.ArrayList(Range) = .empty;
     defer result.deinit(allocator);
 
     while (node_opt) |node| {

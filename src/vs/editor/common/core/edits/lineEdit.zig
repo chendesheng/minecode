@@ -3,7 +3,7 @@ const std = @import("std");
 const support_sort = @import("../../../../../support/sort.zig");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const strings = @import("../../../../base/common/strings.zig");
 const Position = @import("../position.zig").Position;
 const Range = @import("../range.zig").Range;
@@ -385,11 +385,11 @@ pub const LineEdit = struct {
         defer temp.deinit();
         const temp_allocator = temp.allocator();
 
-        var result = ArrayList(LineReplacement).init(temp_allocator);
-        var current_edits = ArrayList(TextReplacement).init(temp_allocator);
+        var result: ArrayList(LineReplacement) = .empty;
+        var current_edits: ArrayList(TextReplacement) = .empty;
 
         for (edit.replacements, 0..) |replacement, i| {
-            try current_edits.append(replacement);
+            try current_edits.append(temp_allocator, replacement);
 
             const next_edit_range: ?TextReplacement = if (i + 1 < edit.replacements.len) edit.replacements[i + 1] else null;
             if (next_edit_range != null and next_edit_range.?.range.startLineNumber == replacement.range.endLineNumber) {
@@ -400,7 +400,7 @@ pub const LineEdit = struct {
             current_edits.clearRetainingCapacity();
 
             const single_line_edit = try LineReplacement.fromSingleTextEdit(temp_allocator, single_edit, initial_value);
-            try result.append(single_line_edit);
+            try result.append(temp_allocator, single_line_edit);
         }
 
         return Self.create(allocator, result.items);
@@ -415,8 +415,8 @@ pub const LineEdit = struct {
         defer temp.deinit();
         const temp_allocator = temp.allocator();
 
-        var edits = ArrayList(StringReplacement).init(temp_allocator);
-        try edits.ensureTotalCapacity(self.replacements.len);
+        var edits: ArrayList(StringReplacement) = .empty;
+        try edits.ensureTotalCapacity(temp_allocator, self.replacements.len);
         for (self.replacements) |replacement| {
             edits.appendAssumeCapacity(try replacement.toSingleEdit(temp_allocator, initial_value));
         }
@@ -489,9 +489,9 @@ pub const LineEdit = struct {
     }
 
     pub fn rebase(self: *const Self, base: *const Self) !Self {
-        var result = ArrayList(LineReplacement).init(self.allocator);
-        defer result.deinit();
-        try result.ensureTotalCapacity(self.replacements.len);
+        var result: ArrayList(LineReplacement) = .empty;
+        defer result.deinit(self.allocator);
+        try result.ensureTotalCapacity(self.allocator, self.replacements.len);
         for (self.replacements) |replacement| {
             result.appendAssumeCapacity(LineReplacement.init(
                 base.mapLineRange(replacement.lineRange),
@@ -628,9 +628,9 @@ pub const LineEdit = struct {
         const new_ranges = try self.getNewLineRanges(allocator);
         defer allocator.free(new_ranges);
 
-        var replacements = ArrayList(LineReplacement).init(allocator);
-        defer replacements.deinit();
-        try replacements.ensureTotalCapacity(self.replacements.len);
+        var replacements: ArrayList(LineReplacement) = .empty;
+        defer replacements.deinit(allocator);
+        try replacements.ensureTotalCapacity(allocator, self.replacements.len);
         for (self.replacements, 0..) |replacement, idx| {
             const start = replacement.lineRange.startLineNumber - 1;
             const end = replacement.lineRange.endLineNumberExclusive - 1;

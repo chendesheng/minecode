@@ -752,11 +752,11 @@ pub const QuickAccessService = struct {
     fn startFileSession(self: *QuickAccessService) void {
         if (self.file_session_active) return;
 
-        var folders = std.array_list.Managed(search_common.FolderInfo).init(self.allocator);
-        defer folders.deinit();
+        var folders: std.ArrayList(search_common.FolderInfo) = .empty;
+        defer folders.deinit(self.allocator);
         const workspace_folders = self.workspace.getWorkspace().folders.items;
         for (workspace_folders) |folder| {
-            folders.append(.{ .resource = folder.resource, .name = folder.name }) catch {
+            folders.append(self.allocator, .{ .resource = folder.resource, .name = folder.name }) catch {
                 self.host.report_error(self.host.context, "OutOfMemory");
                 return;
             };
@@ -903,14 +903,14 @@ fn recentFilesForWorkspace(
     workspace: *WorkspaceContextService,
     paths: []const []u8,
 ) ![]RecentFile {
-    var result = std.array_list.Managed(RecentFile).init(allocator);
+    var result: std.ArrayList(RecentFile) = .empty;
     errdefer {
         for (result.items) |file| {
             allocator.free(file.path);
             allocator.free(file.label);
             allocator.free(file.description);
         }
-        result.deinit();
+        result.deinit(allocator);
     }
     for (paths) |path| {
         const described = try describeFilePath(allocator, workspace, path);
@@ -920,13 +920,13 @@ fn recentFilesForWorkspace(
         }
         const path_copy = try allocator.dupe(u8, path);
         errdefer allocator.free(path_copy);
-        try result.append(.{
+        try result.append(allocator, .{
             .path = path_copy,
             .label = described.label,
             .description = described.description,
         });
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 fn relativeDirectory(root: []const u8, directory: []const u8) []const u8 {

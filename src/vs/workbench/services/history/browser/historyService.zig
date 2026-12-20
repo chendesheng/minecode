@@ -774,10 +774,10 @@ pub const HistoryService = struct {
                 resource: []const u8,
             },
         };
-        var entries = std.array_list.Managed(Entry).init(self.allocator);
-        defer entries.deinit();
+        var entries: std.ArrayList(Entry) = .empty;
+        defer entries.deinit(self.allocator);
         for (self.paths.items) |path| {
-            entries.append(.{ .editor = .{ .resource = path } }) catch return;
+            entries.append(self.allocator, .{ .editor = .{ .resource = path } }) catch return;
         }
         const json = std.json.Stringify.valueAlloc(self.allocator, entries.items, .{}) catch return;
         defer self.allocator.free(json);

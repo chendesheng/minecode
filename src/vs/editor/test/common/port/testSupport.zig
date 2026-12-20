@@ -1,7 +1,7 @@
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
 const TextModelCreationOptions = @import("../../../common/model.zig").TextModelCreationOptions;
 const UndoRedoService = @import("../../../../platform/undoRedo/common/undoRedoService.zig").UndoRedoService;
@@ -94,10 +94,10 @@ pub const TestModel = struct {
     }
 
     pub fn applyEdits(self: *TestModel, edits: []const Edit) !void {
-        var ops = ArrayList(IdentifiedSingleEditOperation).init(self.allocator);
-        defer ops.deinit();
+        var ops: ArrayList(IdentifiedSingleEditOperation) = .empty;
+        defer ops.deinit(self.allocator);
         for (edits) |edit| {
-            try ops.append(IdentifiedSingleEditOperation.init(edit.range, if (edit.text.len == 0) null else String.initBorrowed(edit.text)));
+            try ops.append(self.allocator, IdentifiedSingleEditOperation.init(edit.range, if (edit.text.len == 0) null else String.initBorrowed(edit.text)));
         }
         _ = try self.model.applyEdits(ops.items, false);
     }
@@ -107,11 +107,11 @@ pub const Edit = struct { range: Range, text: []const u8 };
 
 pub fn createSparseTokens(allocator: Allocator, startLineNumber: usize, values: []const u32) !SparseMultilineTokens {
     std.debug.assert(values.len % 4 == 0);
-    var tokens = ArrayList(SparseToken).init(allocator);
-    errdefer tokens.deinit();
+    var tokens: ArrayList(SparseToken) = .empty;
+    errdefer tokens.deinit(allocator);
     var i: usize = 0;
     while (i < values.len) : (i += 4) {
-        try tokens.append(SparseToken.init(values[i], values[i + 1], values[i + 2], @bitCast(values[i + 3])));
+        try tokens.append(allocator, SparseToken.init(values[i], values[i + 1], values[i + 2], @bitCast(values[i + 3])));
     }
-    return SparseMultilineTokens.create(startLineNumber, tokens);
+    return SparseMultilineTokens.create(allocator, startLineNumber, tokens);
 }

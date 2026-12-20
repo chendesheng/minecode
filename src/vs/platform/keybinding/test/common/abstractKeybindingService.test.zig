@@ -22,8 +22,8 @@ const Harness = struct {
     allocator: Allocator,
     arena: std.heap.ArenaAllocator,
     context_service: contextkey.ContextKeyService,
-    resolved: std.array_list.Managed(*@import("../../common/usLayoutResolvedKeybinding.zig").USLayoutResolvedKeybinding),
-    items: std.array_list.Managed(*item_mod.ResolvedKeybindingItem),
+    resolved: std.ArrayList(*@import("../../common/usLayoutResolvedKeybinding.zig").USLayoutResolvedKeybinding),
+    items: std.ArrayList(*item_mod.ResolvedKeybindingItem),
     resolver: resolver_mod.KeybindingResolver,
     executed: std.ArrayList([]const u8),
     statuses: std.ArrayList([]const u8),
@@ -36,8 +36,8 @@ const Harness = struct {
             .allocator = allocator,
             .arena = std.heap.ArenaAllocator.init(allocator),
             .context_service = contextkey.ContextKeyService.init(allocator),
-            .resolved = std.array_list.Managed(*@import("../../common/usLayoutResolvedKeybinding.zig").USLayoutResolvedKeybinding).init(allocator),
-            .items = std.array_list.Managed(*item_mod.ResolvedKeybindingItem).init(allocator),
+            .resolved = .empty,
+            .items = .empty,
             .resolver = undefined,
             .executed = .empty,
             .statuses = .empty,
@@ -48,7 +48,7 @@ const Harness = struct {
             const resolved = (try test_util.createUSLayoutResolvedKeybinding(allocator, encoded, .Linux)) orelse continue;
             const held = try allocator.create(@TypeOf(resolved));
             held.* = resolved;
-            try self.resolved.append(held);
+            try self.resolved.append(self.allocator, held);
             const item = try allocator.create(item_mod.ResolvedKeybindingItem);
             item.* = try item_mod.ResolvedKeybindingItem.init(
                 allocator,
@@ -61,7 +61,7 @@ const Harness = struct {
                 false,
                 false,
             );
-            try self.items.append(item);
+            try self.items.append(self.allocator, item);
         }
         const item_ptrs = try allocator.alloc(*const item_mod.ResolvedKeybindingItem, self.items.items.len);
         for (self.items.items, 0..) |item, index| item_ptrs[index] = item;
@@ -91,12 +91,12 @@ const Harness = struct {
             item.deinit(self.allocator);
             self.allocator.destroy(item);
         }
-        self.items.deinit();
+        self.items.deinit(self.allocator);
         for (self.resolved.items) |resolved| {
             resolved.deinit();
             self.allocator.destroy(resolved);
         }
-        self.resolved.deinit();
+        self.resolved.deinit(self.allocator);
         self.executed.deinit(self.allocator);
         self.statuses.deinit(self.allocator);
         self.statuses_closed.deinit(self.allocator);

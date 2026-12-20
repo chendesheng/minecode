@@ -26,7 +26,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const ui = @import("ui");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const tm = @import("vscode_textmate");
 const tm_main = tm.main;
 const tm_raw = tm.rawGrammar;
@@ -229,7 +229,7 @@ const DynamicGrammar = struct {
     scope: []const u8,
     data: []const u8,
 };
-var dynamic_grammars: ?std.array_list.Managed(DynamicGrammar) = null;
+var dynamic_grammars: ?std.ArrayList(DynamicGrammar) = null;
 /// The async TextMate worker loads grammars on its own thread while the
 /// renderer may still register declarative grammars. Old grammar data is kept
 /// alive on replacement so a lookup racing with registration never observes
@@ -384,7 +384,7 @@ pub fn clearTheme() void {
 pub fn registerGrammar(io: std.Io, language: []const u8, scope: []const u8, data: []const u8) void {
     dynamic_grammars_mutex.lockUncancelable(@import("../../../../base/common/windowDispatch.zig").backingIo(io));
     defer dynamic_grammars_mutex.unlock(@import("../../../../base/common/windowDispatch.zig").backingIo(io));
-    if (dynamic_grammars == null) dynamic_grammars = std.array_list.Managed(DynamicGrammar).init(registry_allocator);
+    if (dynamic_grammars == null) dynamic_grammars = .empty;
     const list = &dynamic_grammars.?;
     for (list.items) |*entry| {
         if (!std.mem.eql(u8, entry.language, language)) continue;
@@ -397,7 +397,7 @@ pub fn registerGrammar(io: std.Io, language: []const u8, scope: []const u8, data
     const scope_copy = registry_allocator.dupe(u8, scope) catch return;
     const data_copy = registry_allocator.dupe(u8, data) catch return;
     const language_copy = registry_allocator.dupe(u8, language) catch return;
-    list.append(.{ .language = language_copy, .scope = scope_copy, .data = data_copy }) catch {};
+    list.append(registry_allocator, .{ .language = language_copy, .scope = scope_copy, .data = data_copy }) catch {};
 }
 
 fn dynamicGrammarForLanguage(io: std.Io, language: []const u8) ?DynamicGrammar {

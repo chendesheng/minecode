@@ -4,7 +4,7 @@ const std = @import("std");
 const strings = @import("../../../../base/common/strings.zig");
 const StringBuffer = @import("./pieceTreeBase.zig").StringBuffer;
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const createLineStarts = @import("./pieceTreeBase.zig").createLineStarts;
 const createLineStartsFast = @import("./pieceTreeBase.zig").createLineStartsFast;
 const EOL = @import("../../core/misc/eolCounter.zig").EOL;
@@ -77,11 +77,12 @@ pub const PieceTreeTextBufferFactory = struct {
             // No buffer took ownership yet: release the chunk buffers.
             for (self._chunks.items) |*chunk| chunk.deinit();
         }
-        self._chunks.deinit();
+        self._chunks.deinit(self._allocator);
     }
 };
 
 pub const PieceTreeBufferBuilder = struct {
+    allocator: std.mem.Allocator,
     chunks: ArrayList(StringBuffer),
     BOM: []const u8,
     // previousChar can be '\r' or a partial UTF-8 sequence
@@ -99,7 +100,8 @@ pub const PieceTreeBufferBuilder = struct {
 
     pub fn init(allocator: Allocator) PieceTreeBufferBuilder {
         return PieceTreeBufferBuilder{
-            .chunks = ArrayList(StringBuffer).init(allocator),
+            .allocator = allocator,
+            .chunks = .empty,
             .BOM = "",
 
             ._previousCharLen = 0,
@@ -164,19 +166,19 @@ pub const PieceTreeBufferBuilder = struct {
     fn _acceptChunk2(self: *PieceTreeBufferBuilder, chunk: []const u8) !void {
         var buffer: std.ArrayList(u8) = .empty;
         if (self._getPreviousChar()) |previousChar| {
-            try buffer.appendSlice(self.chunks.allocator, previousChar);
+            try buffer.appendSlice(self.allocator, previousChar);
         }
-        try buffer.appendSlice(self.chunks.allocator, chunk);
+        try buffer.appendSlice(self.allocator, chunk);
 
         var stringBuffer = StringBuffer{
-            .allocator = self.chunks.allocator,
+            .allocator = self.allocator,
             .buffer = buffer,
             .lineStarts = undefined,
         };
-        const lineStarts = try createLineStarts(self.chunks.allocator, buffer.items);
+        const lineStarts = try createLineStarts(self.allocator, buffer.items);
         stringBuffer.lineStarts = lineStarts.lineStarts;
 
-        try self.chunks.append(stringBuffer);
+        try self.chunks.append(self.allocator, stringBuffer);
         self.cr += lineStarts.cr;
         self.lf += lineStarts.lf;
         self.crlf += lineStarts.crlf;
@@ -198,7 +200,7 @@ pub const PieceTreeBufferBuilder = struct {
         try self._finish();
         return PieceTreeTextBufferFactory{
             ._chunks = self.chunks,
-            ._allocator = self.chunks.allocator,
+            ._allocator = self.allocator,
             ._BOM = self.BOM,
             ._cr = self.cr,
             ._lf = self.lf,
@@ -229,8 +231,8 @@ pub const PieceTreeBufferBuilder = struct {
             const lastChunk = &self.chunks.items[self.chunks.items.len - 1];
             try lastChunk.buffer.appendSlice(lastChunk.allocator, previousChar);
 
-            const newLineStarts = try createLineStartsFast(self.chunks.allocator, lastChunk.buffer.items);
-            lastChunk.lineStarts.deinit(self.chunks.allocator);
+            const newLineStarts = try createLineStartsFast(self.allocator, lastChunk.buffer.items);
+            lastChunk.lineStarts.deinit(self.allocator);
             lastChunk.lineStarts = newLineStarts;
             if (previousChar[0] == '\r') {
                 self.cr += 1;
@@ -287,10 +289,10 @@ test "PieceTreeBufferBuilder: a trailing CR held back is re-added to the last ch
     var buffer = try factory.create(.LF);
     defer buffer.deinit();
 
-    const lines = try buffer.getLinesContent();
+    var lines = try buffer.getLinesContent();
     defer {
         for (lines.items) |line| line.deinit();
-        lines.deinit();
+        lines.deinit(allocator);
     }
     try std.testing.expectEqual(@as(usize, 2), lines.items.len);
     try std.testing.expectEqualStrings("a", lines.items[0].items);

@@ -22,7 +22,7 @@ pub fn findLinks(allocator: Allocator, document: *TextDocument, doc: *const pars
         prop_index: PropIndex = .empty,
         document: *TextDocument,
         doc: *const parser.JSONDocument,
-        links: std.ArrayListUnmanaged(DocumentLink) = .empty,
+        links: std.ArrayList(DocumentLink) = .empty,
         oom: bool = false,
 
         fn lookupObjectProperty(self: *@This(), obj: *const ASTNode, key: []const u8) Allocator.Error!?*const ASTNode {
@@ -192,7 +192,7 @@ fn unescapeSegmentFast(arena: Allocator, stack_buf: []u8, seg: []const u8) Alloc
         }
         return stack_buf[0..out_len];
     }
-    var out: std.ArrayListUnmanaged(u8) = .empty;
+    var out: std.ArrayList(u8) = .empty;
     try out.ensureTotalCapacity(arena, seg.len);
     var i: usize = 0;
     while (i < seg.len) {

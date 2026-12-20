@@ -66,7 +66,7 @@ pub const TerminalScrollbar = struct {
     horizontal_track: ?*ui.Node = null,
     horizontal_thumb: ?*ui.Node = null,
     column: ?*ui.Node = null,
-    cells: std.array_list.Managed(Cell),
+    cells: std.ArrayList(Cell),
     column_left: usize = 0,
     column_width: usize = 0,
     column_height: usize = 0,
@@ -143,7 +143,7 @@ pub const TerminalScrollbar = struct {
         return .{
             .allocator = allocator,
             .width = 0,
-            .cells = std.array_list.Managed(Cell).init(allocator),
+            .cells = .empty,
         };
     }
 
@@ -151,7 +151,7 @@ pub const TerminalScrollbar = struct {
         if (self.attached) self.base.deinit();
         self.drag = null;
         self.overview.deinit(self.allocator);
-        self.cells.deinit();
+        self.cells.deinit(self.allocator);
     }
 
     /// Drops the retained node pointers when the document that owns them is
@@ -454,7 +454,7 @@ pub const TerminalScrollbar = struct {
             const glyph = try doc.createTextBorrowed("");
             _ = try cell.appendChild(glyph);
             _ = try column.appendChild(cell);
-            try self.cells.append(.{ .node = cell });
+            try self.cells.append(self.allocator, .{ .node = cell });
         }
         while (self.cells.items.len > text_height) {
             const dropped = self.cells.pop().?;

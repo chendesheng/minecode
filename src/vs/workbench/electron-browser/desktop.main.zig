@@ -332,12 +332,12 @@ pub fn workspaceStoragePath(
     folders: []const []const u8,
     session_path: ?[]const u8,
 ) !?[]u8 {
-    var workspace_folders = std.array_list.Managed(WorkspaceFolder).init(allocator);
+    var workspace_folders: std.ArrayList(WorkspaceFolder) = .empty;
     defer {
         for (workspace_folders.items) |*folder| folder.deinit(allocator);
-        workspace_folders.deinit();
+        workspace_folders.deinit(allocator);
     }
-    for (folders, 0..) |path, index| try workspace_folders.append(try WorkspaceFolder.create(allocator, path, "", index));
+    for (folders, 0..) |path, index| try workspace_folders.append(allocator, try WorkspaceFolder.create(allocator, path, "", index));
     return storage_mod.workspaceStatePath(allocator, io, profile, workspace_folders.items, session_path, "state.vscdb");
 }
 

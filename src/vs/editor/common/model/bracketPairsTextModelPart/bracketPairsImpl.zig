@@ -8,7 +8,7 @@
 // upstream fallback matcher is used only above the AST size limit.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const TextModel = @import("../textModel.zig").TextModel;
 const range_module = @import("../../core/range.zig");
 const Range = range_module.Range;
@@ -262,16 +262,28 @@ pub const BracketPairsTextModelPart = struct {
         );
     }
 
+    fn ListCollector(comptime T: type) type {
+        return struct {
+            out: *ArrayList(T),
+            allocator: std.mem.Allocator,
+
+            fn push(ctx: @This(), item: T) !bool {
+                try ctx.out.append(ctx.allocator, item);
+                return true;
+            }
+        };
+    }
+
     pub fn getBracketPairsInRange(self: *Self, range: Range) !ArrayList(BracketPairInfo) {
-        if (!self.canBuildAst()) return ArrayList(BracketPairInfo).init(self.allocator);
+        if (!self.canBuildAst()) return .empty;
         try self.ensureUpToDate();
-        const document = self.visibleDocument() orelse return ArrayList(BracketPairInfo).init(self.allocator);
+        const document = self.visibleDocument() orelse return .empty;
         const line_span = range.endLineNumber - range.startLineNumber + 1;
-        var result = if (line_span > 1)
+        var result: ArrayList(BracketPairInfo) = if (line_span > 1)
             try ArrayList(BracketPairInfo).initCapacity(self.allocator, @min(line_span * 2, 128))
         else
-            ArrayList(BracketPairInfo).init(self.allocator);
-        errdefer result.deinit();
+            .empty;
+        errdefer result.deinit(self.allocator);
         var counts = SmallBracketCounts.init(self.allocator);
         defer counts.deinit();
         _ = try self.collectBracketPairsVisitor(
@@ -282,28 +294,23 @@ pub const BracketPairsTextModelPart = struct {
             tree.positionToLength(range.getEndPosition()),
             0,
             &counts,
-            &result,
-            struct {
-                fn push(out: *ArrayList(BracketPairInfo), item: BracketPairInfo) !bool {
-                    try out.append(item);
-                    return true;
-                }
-            }.push,
+            ListCollector(BracketPairInfo){ .out = &result, .allocator = self.allocator },
+            ListCollector(BracketPairInfo).push,
         );
         return result;
     }
 
     pub fn getBracketPairsInRangeWithMinIndentation(self: *Self, range: Range) !ArrayList(BracketPairWithMinIndentationInfo) {
-        if (!self.canBuildAst()) return ArrayList(BracketPairWithMinIndentationInfo).init(self.allocator);
+        if (!self.canBuildAst()) return .empty;
         try self.ensureUpToDate();
 
-        const document = self.visibleDocument() orelse return ArrayList(BracketPairWithMinIndentationInfo).init(self.allocator);
+        const document = self.visibleDocument() orelse return .empty;
         const line_span = range.endLineNumber - range.startLineNumber + 1;
-        var result = if (line_span > 1)
+        var result: ArrayList(BracketPairWithMinIndentationInfo) = if (line_span > 1)
             try ArrayList(BracketPairWithMinIndentationInfo).initCapacity(self.allocator, @min(line_span * 2, 128))
         else
-            ArrayList(BracketPairWithMinIndentationInfo).init(self.allocator);
-        errdefer result.deinit();
+            .empty;
+        errdefer result.deinit(self.allocator);
         var counts = SmallBracketCounts.init(self.allocator);
         defer counts.deinit();
         _ = try self.collectBracketPairsVisitor(
@@ -314,13 +321,8 @@ pub const BracketPairsTextModelPart = struct {
             tree.positionToLength(range.getEndPosition()),
             0,
             &counts,
-            &result,
-            struct {
-                fn push(out: *ArrayList(BracketPairWithMinIndentationInfo), item: BracketPairWithMinIndentationInfo) !bool {
-                    try out.append(item);
-                    return true;
-                }
-            }.push,
+            ListCollector(BracketPairWithMinIndentationInfo){ .out = &result, .allocator = self.allocator },
+            ListCollector(BracketPairWithMinIndentationInfo).push,
         );
         return result;
     }
@@ -456,18 +458,18 @@ pub const BracketPairsTextModelPart = struct {
     }
 
     pub fn getBracketsInRange(self: *Self, range: Range, onlyColorized: bool) !ArrayList(BracketInfo) {
-        if (!self.canBuildAst()) return ArrayList(BracketInfo).init(self.allocator);
+        if (!self.canBuildAst()) return .empty;
         try self.ensureUpToDate();
-        const document = self.visibleDocument() orelse return ArrayList(BracketInfo).init(self.allocator);
+        const document = self.visibleDocument() orelse return .empty;
 
         const start_offset = tree.positionToLength(range.getStartPosition());
         const end_offset = tree.positionToLength(range.getEndPosition());
         const line_span = range.endLineNumber - range.startLineNumber + 1;
-        var result = if (line_span > 1)
+        var result: ArrayList(BracketInfo) = if (line_span > 1)
             try ArrayList(BracketInfo).initCapacity(self.allocator, @min(line_span * 4, 256))
         else
-            ArrayList(BracketInfo).init(self.allocator);
-        errdefer result.deinit();
+            .empty;
+        errdefer result.deinit(self.allocator);
         var level_per_bracket_type = SmallBracketCounts.init(self.allocator);
         defer level_per_bracket_type.deinit();
         _ = try self.collectBracketsVisitor(
@@ -481,13 +483,8 @@ pub const BracketPairsTextModelPart = struct {
             &level_per_bracket_type,
             onlyColorized,
             false,
-            &result,
-            struct {
-                fn push(out: *ArrayList(BracketInfo), item: BracketInfo) !bool {
-                    try out.append(item);
-                    return true;
-                }
-            }.push,
+            ListCollector(BracketInfo){ .out = &result, .allocator = self.allocator },
+            ListCollector(BracketInfo).push,
         );
         return result;
     }
@@ -1300,7 +1297,7 @@ pub const BracketPairsTextModelPart = struct {
         }
         const counts = try self.allocator.alloc(isize, count);
         @memset(counts, 0);
-        try saved.append(.{ .language_id = language_id, .counts = counts });
+        try saved.append(self.allocator, .{ .language_id = language_id, .counts = counts });
         return counts;
     }
 
@@ -1346,10 +1343,10 @@ pub const BracketPairsTextModelPart = struct {
     fn findEnclosingBracketsFallback(self: *Self, position: Position, max_duration: ?i64) ?[2]Range {
         var predicate = ContinueSearchPredicate.init(self.textModel.clockIo(), max_duration);
         const line_count = self.textModel.getLineCount();
-        var saved = ArrayList(CountsEntry).init(self.allocator);
+        var saved: ArrayList(CountsEntry) = .empty;
         defer {
             for (saved.items) |entry| self.allocator.free(entry.counts);
-            saved.deinit();
+            saved.deinit(self.allocator);
         }
 
         var language_id: ?[]const u8 = null;

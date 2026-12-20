@@ -422,7 +422,7 @@ fn moduloIdentityGetId(_: *anyopaque, element: i32) []const u8 {
 fn collectRenderedSelection(
     allocator: std.mem.Allocator,
     tree: *Tree,
-    out: *std.array_list.Managed(i32),
+    out: *std.ArrayList(i32),
 ) !void {
     out.clearRetainingCapacity();
     for (0..tree.count()) |index| {
@@ -430,7 +430,7 @@ fn collectRenderedSelection(
         if (!node.hasClass(@backingInt(list_css.Class.selected))) continue;
         const text = try node.textContentAlloc(allocator);
         defer allocator.free(text);
-        try out.append(try std.fmt.parseInt(i32, text, 10));
+        try out.append(allocator, try std.fmt.parseInt(i32, text, 10));
     }
 }
 
@@ -518,8 +518,8 @@ test "ObjectTree: rendered selection stays in sync with the tree selection when 
 
     tree.setSelection(&.{ 11, 21, 31 });
     try paintTree(&fixture, tree, rect);
-    var rendered: std.array_list.Managed(i32) = .init(allocator);
-    defer rendered.deinit();
+    var rendered: std.ArrayList(i32) = .empty;
+    defer rendered.deinit(allocator);
     try collectRenderedSelection(allocator, tree, &rendered);
     try testing.expectEqualSlices(i32, &.{ 11, 21, 31 }, tree.getSelection());
     try testing.expectEqualSlices(i32, &.{ 11, 21, 31 }, rendered.items);

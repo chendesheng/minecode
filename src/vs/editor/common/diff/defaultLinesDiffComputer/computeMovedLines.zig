@@ -6,7 +6,7 @@
 // scratch buffers across iterations, and filters/joins moves in place.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const utils = @import("../../../../base/common/utils.zig");
 const findLastIdxMonotonous = utils.findLastIdxMonotonous;
 const diff = @import("algorithms/diffAlgorithm.zig");

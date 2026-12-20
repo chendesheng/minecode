@@ -1,6 +1,6 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const StringHashMap = std.StringHashMap;
 const RegExp = @import("regexp").RegExp;
 const RegExpOptions = @import("regexp").Options;
@@ -182,8 +182,8 @@ fn groupFuzzyBrackets(allocator: Allocator, raw_brackets: []const CharacterPair)
         }
     }
 
-    var result = ArrayList(InternalBracket).init(allocator);
-    errdefer result.deinit();
+    var result: ArrayList(InternalBracket) = .empty;
+    errdefer result.deinit(allocator);
     for (0..count) |group_index| {
         var open: std.ArrayList([]const u8) = .empty;
         errdefer open.deinit(allocator);
@@ -197,13 +197,13 @@ fn groupFuzzyBrackets(allocator: Allocator, raw_brackets: []const CharacterPair)
         }
 
         if (open.items.len == 0) continue;
-        try result.append(.{
+        try result.append(allocator, .{
             .open = try open.toOwnedSlice(allocator),
             .close = try close.toOwnedSlice(allocator),
         });
     }
 
-    return try result.toOwnedSlice();
+    return try result.toOwnedSlice(allocator);
 }
 
 fn collectSuperstrings(allocator: std.mem.Allocator, pieces: *std.ArrayList([]const u8), brackets: []const InternalBracket, current_index: usize) !void {

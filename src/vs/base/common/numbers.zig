@@ -1,7 +1,7 @@
 // Port of `src/vs/base/common/numbers.ts`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 pub fn clamp(value: f64, min: f64, max: f64) f64 {
     return @min(@max(value, min), max);

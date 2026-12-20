@@ -265,7 +265,7 @@ test "SnippetParser, replace and clone marker" {
     const placeholder = (try snippet.placeholders())[0];
     const nested = try parseSnippet("${2:inner}");
     defer nested.deinit();
-    var copies = std.ArrayListUnmanaged(*parser.Marker).empty;
+    var copies = std.ArrayList(*parser.Marker).empty;
     defer copies.deinit(allocator);
     for (nested.children()) |child| try copies.append(allocator, try child.clone());
     try snippet.replace(placeholder, copies.items);

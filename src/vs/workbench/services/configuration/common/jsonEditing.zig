@@ -47,7 +47,7 @@ pub fn writeTextWithOptions(
     value: ?Value,
     write_options: WriteOptions,
 ) EditError![]u8 {
-    var errors: std.ArrayListUnmanaged(jsonc.ParseError) = .empty;
+    var errors: std.ArrayList(jsonc.ParseError) = .empty;
     defer errors.deinit(allocator);
     var parsed = parser.parse(allocator, text, &errors, .{}) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.InvalidConfiguration;
     defer if (parsed) |*json_value| json_value.deinit(allocator);

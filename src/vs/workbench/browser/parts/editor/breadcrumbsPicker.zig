@@ -52,10 +52,10 @@ pub fn list(allocator: Allocator, io: Io, directory: []const u8) ![]Entry {
     var dir = try Io.Dir.cwd().openDir(io, directory, .{ .iterate = true });
     defer dir.close(io);
 
-    var entries = std.array_list.Managed(Entry).init(allocator);
+    var entries: std.ArrayList(Entry) = .empty;
     errdefer {
         for (entries.items) |*entry| entry.deinit(allocator);
-        entries.deinit();
+        entries.deinit(allocator);
     }
 
     var iterator = dir.iterate();
@@ -66,7 +66,7 @@ pub fn list(allocator: Allocator, io: Io, directory: []const u8) ![]Entry {
         errdefer allocator.free(path);
         const name = try allocator.dupe(u8, entry.name);
         errdefer allocator.free(name);
-        try entries.append(.{
+        try entries.append(allocator, .{
             .path = path,
             .name = name,
             .is_dir = entry.kind == .directory,
@@ -80,7 +80,7 @@ pub fn list(allocator: Allocator, io: Io, directory: []const u8) ![]Entry {
         }
     }.lessThan);
 
-    return try entries.toOwnedSlice();
+    return try entries.toOwnedSlice(allocator);
 }
 
 /// Parent directory of a picker directory, or the same path at a filesystem
@@ -1694,24 +1694,24 @@ fn fileHasChildren(_: *anyopaque, node: *const FileNode) bool {
 
 fn fileGetChildren(context: *anyopaque, element: async_tree_mod.DataElement(FileInput, *const FileNode)) async_tree_mod.Children(*const FileNode) {
     const self: *FilePicker = @ptrCast(@alignCast(context));
-    var result = std.array_list.Managed(*const FileNode).init(self.host.arena);
+    var result: std.ArrayList(*const FileNode) = .empty;
     switch (element) {
         .input => |input| switch (input) {
             .workspace => {
                 for (self.folders) |folder| {
                     const node = self.host.arena.create(FileNode) catch continue;
                     node.* = .{ .path = folder.path, .name = folder.name, .is_dir = true };
-                    result.append(node) catch continue;
+                    result.append(self.host.arena, node) catch continue;
                 }
             },
             .directory => |directory| appendDirectory(self, &result, directory),
         },
         .item => |node| appendDirectory(self, &result, node.path),
     }
-    return .{ .items = result.toOwnedSlice() catch &.{} };
+    return .{ .items = result.toOwnedSlice(self.host.arena) catch &.{} };
 }
 
-fn appendDirectory(self: *FilePicker, result: *std.array_list.Managed(*const FileNode), directory: []const u8) void {
+fn appendDirectory(self: *FilePicker, result: *std.ArrayList(*const FileNode), directory: []const u8) void {
     const entries = list(self.allocator, self.host.io, directory) catch return;
     defer freeEntries(self.allocator, entries);
     const arena = self.host.arena;
@@ -1720,7 +1720,7 @@ fn appendDirectory(self: *FilePicker, result: *std.array_list.Managed(*const Fil
         const name = arena.dupe(u8, entry.name) catch continue;
         const node = arena.create(FileNode) catch continue;
         node.* = .{ .path = path, .name = name, .is_dir = entry.is_dir };
-        result.append(node) catch continue;
+        result.append(arena, node) catch continue;
     }
 }
 
@@ -1973,19 +1973,19 @@ fn findTreeElementById(roots: []const outline_mod.TreeElement, id: []const u8) ?
 }
 
 fn outlinePath(allocator: Allocator, roots: []const outline_mod.TreeElement, id: []const u8) ![]const *const outline_mod.TreeElement {
-    var path = std.array_list.Managed(*const outline_mod.TreeElement).init(allocator);
-    errdefer path.deinit();
+    var path: std.ArrayList(*const outline_mod.TreeElement) = .empty;
+    errdefer path.deinit(allocator);
     for (roots) |*root| {
-        if (try appendPath(&path, root, id)) return path.toOwnedSlice();
+        if (try appendPath(allocator, &path, root, id)) return path.toOwnedSlice(allocator);
     }
-    return path.toOwnedSlice();
+    return path.toOwnedSlice(allocator);
 }
 
-fn appendPath(path: *std.array_list.Managed(*const outline_mod.TreeElement), element: *const outline_mod.TreeElement, id: []const u8) !bool {
-    try path.append(element);
+fn appendPath(allocator: std.mem.Allocator, path: *std.ArrayList(*const outline_mod.TreeElement), element: *const outline_mod.TreeElement, id: []const u8) !bool {
+    try path.append(allocator, element);
     if (std.mem.eql(u8, element.id, id)) return true;
     for (element.children) |*child| {
-        if (try appendPath(path, child, id)) return true;
+        if (try appendPath(allocator, path, child, id)) return true;
     }
     _ = path.pop();
     return false;

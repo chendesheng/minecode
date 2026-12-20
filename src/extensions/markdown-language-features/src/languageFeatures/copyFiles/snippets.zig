@@ -152,13 +152,13 @@ const AstParser = struct {
     group_count: usize = 0,
 
     fn parseSequence(self: *AstParser, stop_at_paren: bool) TransformError![]const *const Node {
-        var nodes = std.array_list.Managed(*const Node).init(self.arena);
-        errdefer nodes.deinit();
+        var nodes: std.ArrayList(*const Node) = .empty;
+        errdefer nodes.deinit(self.arena);
         while (self.index < self.pattern.len) {
             if (stop_at_paren and self.pattern[self.index] == ')') break;
-            try nodes.append(try self.parseAtom());
+            try nodes.append(self.arena, try self.parseAtom());
         }
-        return nodes.toOwnedSlice();
+        return nodes.toOwnedSlice(self.arena);
     }
 
     fn parseAtom(self: *AstParser) TransformError!*const Node {
@@ -272,7 +272,8 @@ fn utf8Step(text: []const u8, pos: usize) usize {
 }
 
 const Compiler = struct {
-    insts: *std.array_list.Managed(Inst),
+    allocator: std.mem.Allocator,
+    insts: *std.ArrayList(Inst),
 
     fn compileNodes(self: *Compiler, nodes: []const *const Node) TransformError!void {
         for (nodes) |node| try self.compileNode(node);
@@ -280,15 +281,15 @@ const Compiler = struct {
 
     fn compileNode(self: *Compiler, node: *const Node) TransformError!void {
         switch (node.*) {
-            .literal => |ch| try self.insts.append(.{ .char = ch }),
-            .char_class => |class| try self.insts.append(.{ .char_class = class }),
-            .any => try self.insts.append(.any),
-            .anchor_start => try self.insts.append(.anchor_start),
-            .anchor_end => try self.insts.append(.anchor_end),
+            .literal => |ch| try self.insts.append(self.allocator, .{ .char = ch }),
+            .char_class => |class| try self.insts.append(self.allocator, .{ .char_class = class }),
+            .any => try self.insts.append(self.allocator, .any),
+            .anchor_start => try self.insts.append(self.allocator, .anchor_start),
+            .anchor_end => try self.insts.append(self.allocator, .anchor_end),
             .group => |group| {
-                try self.insts.append(.{ .group_start = group.index });
+                try self.insts.append(self.allocator, .{ .group_start = group.index });
                 try self.compileNodes(group.children);
-                try self.insts.append(.{ .group_end = group.index });
+                try self.insts.append(self.allocator, .{ .group_end = group.index });
             },
             .repeat => |repeat| try self.compileRepeat(repeat),
         }
@@ -300,23 +301,23 @@ const Compiler = struct {
             const start = self.insts.items.len;
             try self.compileNode(repeat.child);
             const split_index = self.insts.items.len;
-            try self.insts.append(.{ .split = .{ .first = start, .second = split_index + 1 } });
+            try self.insts.append(self.allocator, .{ .split = .{ .first = start, .second = split_index + 1 } });
             return;
         }
         if (repeat.min == 0 and repeat.max == null) {
             // Zero or more, greedy: split(body, exit); body; jump split.
             const split_index = self.insts.items.len;
-            try self.insts.append(.{ .split = .{ .first = split_index + 1, .second = 0 } });
+            try self.insts.append(self.allocator, .{ .split = .{ .first = split_index + 1, .second = 0 } });
             const body = self.insts.items.len;
             try self.compileNode(repeat.child);
-            try self.insts.append(.{ .jump = split_index });
+            try self.insts.append(self.allocator, .{ .jump = split_index });
             const exit = self.insts.items.len;
             self.insts.items[split_index] = .{ .split = .{ .first = body, .second = exit } };
             return;
         }
         if (repeat.min == 0 and repeat.max == 1) {
             const split_index = self.insts.items.len;
-            try self.insts.append(.{ .split = .{ .first = split_index + 1, .second = 0 } });
+            try self.insts.append(self.allocator, .{ .split = .{ .first = split_index + 1, .second = 0 } });
             const body = self.insts.items.len;
             try self.compileNode(repeat.child);
             const exit = self.insts.items.len;
@@ -345,10 +346,11 @@ const Match = struct {
 };
 
 fn runTransform(
+    allocator: std.mem.Allocator,
     insts: []const Inst,
     text: []const u8,
     start: usize,
-    stack: *std.array_list.Managed(Frame),
+    stack: *std.ArrayList(Frame),
 ) !?Match {
     stack.clearRetainingCapacity();
     var captures: [max_groups]Capture = @splat(.{});
@@ -443,7 +445,7 @@ fn runTransform(
                 pc += 1;
             },
             .split => |split| {
-                try stack.append(.{ .pc = split.second, .pos = pos, .captures = captures });
+                try stack.append(allocator, .{ .pc = split.second, .pos = pos, .captures = captures });
                 pc = split.first;
             },
             .jump => |target| pc = target,
@@ -482,16 +484,16 @@ pub fn applyTransform(
     const nodes = try parser.parseSequence(false);
     if (parser.index != pattern.len) return error.InvalidTransformPattern;
 
-    var insts = std.array_list.Managed(Inst).init(arena);
-    var compiler = Compiler{ .insts = &insts };
+    var insts: std.ArrayList(Inst) = .empty;
+    var compiler = Compiler{ .allocator = arena, .insts = &insts };
     try compiler.compileNodes(nodes);
-    try insts.append(.match);
+    try insts.append(arena, .match);
 
-    var stack = std.array_list.Managed(Frame).init(arena);
+    var stack: std.ArrayList(Frame) = .empty;
     var match: ?Match = null;
     var start: usize = 0;
     while (true) {
-        if (try runTransform(insts.items, input, start, &stack)) |found| {
+        if (try runTransform(arena, insts.items, input, start, &stack)) |found| {
             match = found;
             break;
         }

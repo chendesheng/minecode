@@ -127,7 +127,7 @@ test "integration: tokenizeLinesAt and inserting-character token type" {
     var result = (try ctx.model.tokenization().tokenizeLinesAt(1, &lines)) orelse return error.ExpectedTokens;
     defer {
         for (result.items) |*lineTokens| lineTokens.deinit();
-        result.deinit();
+        result.deinit(allocator);
     }
     try std.testing.expectEqual(2, result.items.len);
     try std.testing.expectEqualStrings("one", result.items[0].getLineContent());

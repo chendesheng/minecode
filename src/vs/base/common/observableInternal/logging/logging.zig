@@ -32,11 +32,11 @@ pub const IObservableLogger = struct {
 };
 
 pub const ComposedLogger = struct {
-    loggers: std.array_list.Managed(*const IObservableLogger),
+    loggers: std.ArrayList(*const IObservableLogger),
     iface: IObservableLogger = undefined,
 
     fn add(self: *ComposedLogger, logger_ptr: *const IObservableLogger) void {
-        self.loggers.append(logger_ptr) catch |err| {
+        self.loggers.append(std.heap.page_allocator, logger_ptr) catch |err| {
             std.log.err("observable logger list: {s}", .{@errorName(err)});
         };
     }
@@ -125,7 +125,7 @@ pub fn addLogger(logger_ptr: *const IObservableLogger) void {
         return;
     };
     composed.* = .{
-        .loggers = std.array_list.Managed(*const IObservableLogger).init(std.heap.page_allocator),
+        .loggers = .empty,
     };
     composed.iface = .{ .context = composed, .vtable = &ComposedLogger.vtable_impl };
     composed.add(logger_ptr);

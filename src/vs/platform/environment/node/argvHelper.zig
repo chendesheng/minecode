@@ -17,7 +17,7 @@ const WarningContext = struct {
     allocator: Allocator,
     writer: ?*std.Io.Writer,
     command: ?[]const u8 = null,
-    children: std.ArrayListUnmanaged(*WarningContext) = .empty,
+    children: std.ArrayList(*WarningContext) = .empty,
 
     fn deinit(self: *WarningContext) void {
         for (self.children.items) |child| {

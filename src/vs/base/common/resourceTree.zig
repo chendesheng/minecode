@@ -25,7 +25,7 @@ pub fn Node(comptime T: type, comptime C: type) type {
         relative_path: []u8,
         name: []u8,
         element: ?T = null,
-        children: std.array_list.Managed(*Self),
+        children: std.ArrayList(*Self),
         parent: ?*Self = null,
         context: C,
 
@@ -50,7 +50,7 @@ pub fn Node(comptime T: type, comptime C: type) type {
         }
 
         fn deinit(self: *Self) void {
-            self.children.deinit();
+            self.children.deinit(self.allocator);
             self.allocator.free(self.path);
             self.allocator.free(self.relative_path);
             self.allocator.free(self.name);
@@ -65,7 +65,7 @@ pub fn ResourceTree(comptime T: type, comptime C: type) type {
         root: *Node(T, C),
         /// Every node ever allocated, so `deinit` does not need to walk the
         /// current child links.
-        nodes: std.array_list.Managed(*Node(T, C)),
+        nodes: std.ArrayList(*Node(T, C)),
 
         const Self = @This();
         pub const NodeType = Node(T, C);
@@ -86,13 +86,13 @@ pub fn ResourceTree(comptime T: type, comptime C: type) type {
                 .path = try allocator.dupe(u8, root_path),
                 .relative_path = root_relative,
                 .name = root_name,
-                .children = std.array_list.Managed(*NodeType).init(allocator),
+                .children = .empty,
                 .context = context,
             };
 
-            var nodes = std.array_list.Managed(*NodeType).init(allocator);
-            errdefer nodes.deinit();
-            try nodes.append(node);
+            var nodes: std.ArrayList(*NodeType) = .empty;
+            errdefer nodes.deinit(allocator);
+            try nodes.append(allocator, node);
 
             return .{
                 .allocator = allocator,
@@ -107,7 +107,7 @@ pub fn ResourceTree(comptime T: type, comptime C: type) type {
                 node.deinit();
                 self.allocator.destroy(node);
             }
-            self.nodes.deinit();
+            self.nodes.deinit(self.allocator);
             self.allocator.free(self.root_path);
             self.* = undefined;
         }
@@ -128,7 +128,7 @@ pub fn ResourceTree(comptime T: type, comptime C: type) type {
                     node = existing;
                 } else {
                     const child = try self.createNode(node, name);
-                    try node.children.append(child);
+                    try node.children.append(node.allocator, child);
                     node = child;
                 }
                 if (last) {
@@ -213,15 +213,15 @@ pub fn ResourceTree(comptime T: type, comptime C: type) type {
 
         /// Pre-order element collection in child insertion order.
         pub fn collect(self: *Self, node: *NodeType) ![]T {
-            var result = std.array_list.Managed(T).init(self.allocator);
-            errdefer result.deinit();
-            try collectInto(node, &result);
-            return result.toOwnedSlice();
+            var result: std.ArrayList(T) = .empty;
+            errdefer result.deinit(self.allocator);
+            try collectInto(self.allocator, node, &result);
+            return result.toOwnedSlice(self.allocator);
         }
 
-        fn collectInto(node: *NodeType, result: *std.array_list.Managed(T)) !void {
-            if (node.element) |element| try result.append(element);
-            for (node.children.items) |child| try collectInto(child, result);
+        fn collectInto(allocator: std.mem.Allocator, node: *NodeType, result: *std.ArrayList(T)) !void {
+            if (node.element) |element| try result.append(allocator, element);
+            for (node.children.items) |child| try collectInto(allocator, child, result);
         }
 
         fn relativePath(self: *const Self, path: []const u8) ![]u8 {
@@ -261,13 +261,13 @@ pub fn ResourceTree(comptime T: type, comptime C: type) type {
                 .relative_path = relative,
                 .name = try self.allocator.dupe(u8, name),
                 .element = null,
-                .children = std.array_list.Managed(*NodeType).init(self.allocator),
+                .children = .empty,
                 .parent = parent,
                 .context = self.root.context,
             };
             errdefer self.allocator.free(node.name);
 
-            try self.nodes.append(node);
+            try self.nodes.append(self.allocator, node);
             return node;
         }
     };

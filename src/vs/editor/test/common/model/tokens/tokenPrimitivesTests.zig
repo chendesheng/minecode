@@ -1,5 +1,5 @@
 const std = @import("std");
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const TokenPacked = @import("../../../../common/tokens/lineTokens.zig").TokenPacked;
 const LineTokens = @import("../../../../common/tokens/lineTokens.zig").LineTokens;
 const TokenArray = @import("../../../../common/tokens/lineTokens.zig").TokenArray;
@@ -51,6 +51,7 @@ test "token primitives: TokenArrayBuilder and TokenWithTextArray" {
     defer codec.deinit();
 
     var builder = TokenArrayBuilder.init(allocator);
+    defer builder.deinit();
     try builder.add(1, metadata(3));
     try builder.add(2, metadata(4));
     var array = builder.build();
@@ -102,9 +103,9 @@ test "token primitives: contiguous store multiline update" {
     try builder.add(1, &line1);
     try builder.add(2, &line2);
 
-    var changes = ArrayList(ModelTokensChangedRange).init(allocator);
-    defer changes.deinit();
-    try store.setMultilineTokens(builder.finalize(), ctx.model.interface(), &changes);
+    var changes: ArrayList(ModelTokensChangedRange) = .empty;
+    defer changes.deinit(allocator);
+    try store.setMultilineTokens(allocator, builder.finalize(), ctx.model.interface(), &changes);
     try std.testing.expectEqual(1, changes.items.len);
     try std.testing.expectEqual(1, changes.items[0].fromLineNumber);
     try std.testing.expectEqual(2, changes.items[0].toLineNumber);

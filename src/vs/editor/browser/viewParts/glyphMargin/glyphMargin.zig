@@ -40,18 +40,19 @@ pub const LineDecorationToRender = struct {
 
 /// Decorations to render on a visible line.
 pub const VisibleLineDecorationsToRender = struct {
-    decorations: std.array_list.Managed(LineDecorationToRender),
+    allocator: std.mem.Allocator,
+    decorations: std.ArrayList(LineDecorationToRender),
 
     pub fn init(allocator: Allocator) VisibleLineDecorationsToRender {
-        return .{ .decorations = std.array_list.Managed(LineDecorationToRender).init(allocator) };
+        return .{ .allocator = allocator, .decorations = .empty };
     }
 
     pub fn deinit(self: *VisibleLineDecorationsToRender) void {
-        self.decorations.deinit();
+        self.decorations.deinit(self.allocator);
     }
 
     pub fn add(self: *VisibleLineDecorationsToRender, decoration: LineDecorationToRender) !void {
-        try self.decorations.append(decoration);
+        try self.decorations.append(self.allocator, decoration);
     }
 
     pub fn getDecorations(self: *const VisibleLineDecorationsToRender) []const LineDecorationToRender {

@@ -721,7 +721,7 @@ pub const Store = struct {
         var client: std.http.Client = .{ .allocator = allocator, .io = io };
         defer client.deinit();
         const uri = try std.Uri.parse(fetch_request.url);
-        var extra: std.ArrayListUnmanaged(std.http.Header) = .empty;
+        var extra: std.ArrayList(std.http.Header) = .empty;
         defer extra.deinit(allocator);
         for (fetch_request.headers) |header| {
             try extra.append(allocator, .{ .name = header.name, .value = header.value });

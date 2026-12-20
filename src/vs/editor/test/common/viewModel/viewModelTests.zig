@@ -32,28 +32,28 @@ const CommentAndStringSupport = struct {
     }
 
     fn tokenizeEncoded(_: *anyopaque, _: std.Io, allocator: std.mem.Allocator, line: []const u8, _: bool, state: languages.IState) anyerror!languages.EncodedTokenizationResult {
-        var tokens = std.array_list.Managed(line_tokens.TokenPacked).init(allocator);
-        errdefer tokens.deinit();
+        var tokens: std.ArrayList(line_tokens.TokenPacked) = .empty;
+        errdefer tokens.deinit(allocator);
         if (std.mem.indexOf(u8, line, "//")) |comment_start| {
-            if (comment_start > 0) try append(&tokens, 0, .Other);
-            try append(&tokens, comment_start, .Comment);
+            if (comment_start > 0) try append(allocator, &tokens, 0, .Other);
+            try append(allocator, &tokens, comment_start, .Comment);
         } else if (std.mem.indexOfScalar(u8, line, '"')) |quote_start| {
             const close = std.mem.indexOfScalarPos(u8, line, quote_start + 1, '"') orelse line.len - 1;
-            if (quote_start > 0) try append(&tokens, 0, .Other);
-            try append(&tokens, quote_start, .String);
-            if (close + 1 < line.len) try append(&tokens, close + 1, .Other);
+            if (quote_start > 0) try append(allocator, &tokens, 0, .Other);
+            try append(allocator, &tokens, quote_start, .String);
+            if (close + 1 < line.len) try append(allocator, &tokens, close + 1, .Other);
         } else {
-            try append(&tokens, 0, .Other);
+            try append(allocator, &tokens, 0, .Other);
         }
-        return .{ .tokens = try tokens.toOwnedSlice(), .endState = state };
+        return .{ .tokens = try tokens.toOwnedSlice(allocator), .endState = state };
     }
 
-    fn append(tokens: *std.array_list.Managed(line_tokens.TokenPacked), start_offset: usize, token_type: encoded.StandardTokenType) !void {
+    fn append(allocator: std.mem.Allocator, tokens: *std.ArrayList(line_tokens.TokenPacked), start_offset: usize, token_type: encoded.StandardTokenType) !void {
         var metadata = encoded.TokenMetadata.default;
         metadata.tokenType = token_type;
         metadata.balancedBrackets = true;
         // `EncodedTokenizationResult` stores the start offset of each token.
-        try tokens.append(.{ .endOffset = @intCast(start_offset), .metadata = metadata });
+        try tokens.append(allocator, .{ .endOffset = @intCast(start_offset), .metadata = metadata });
     }
 
     fn interface(self: *CommentAndStringSupport) languages.ITokenizationSupport {

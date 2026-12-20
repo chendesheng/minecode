@@ -60,9 +60,9 @@ pub const PositionOffsetTransformerBase = struct {
     }
 
     pub fn getStringEdit(self: PositionOffsetTransformerBase, allocator: Allocator, edit: *const TextEdit) !StringEdit {
-        var replacements = std.array_list.Managed(StringReplacement).init(allocator);
-        defer replacements.deinit();
-        try replacements.ensureTotalCapacity(edit.replacements.len);
+        var replacements: std.ArrayList(StringReplacement) = .empty;
+        defer replacements.deinit(allocator);
+        try replacements.ensureTotalCapacity(allocator, edit.replacements.len);
         for (edit.replacements) |replacement| {
             replacements.appendAssumeCapacity(self.getStringReplacement(replacement));
         }
@@ -78,9 +78,9 @@ pub const PositionOffsetTransformerBase = struct {
     }
 
     pub fn getTextEdit(self: PositionOffsetTransformerBase, allocator: Allocator, edit: *const StringEdit) !TextEdit {
-        var replacements = std.array_list.Managed(TextReplacement).init(allocator);
-        defer replacements.deinit();
-        try replacements.ensureTotalCapacity(edit.replacements.len);
+        var replacements: std.ArrayList(TextReplacement) = .empty;
+        defer replacements.deinit(allocator);
+        try replacements.ensureTotalCapacity(allocator, edit.replacements.len);
         for (edit.replacements) |replacement| {
             replacements.appendAssumeCapacity(self.getTextReplacement(replacement));
         }

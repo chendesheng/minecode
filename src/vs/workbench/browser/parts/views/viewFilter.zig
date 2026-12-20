@@ -44,7 +44,7 @@ pub const FilterWidget = struct {
     palette: ?*const ThemeColors = null,
     allocator: std.mem.Allocator,
     input: ui.InputBox,
-    history: std.array_list.Managed([]u8),
+    history: std.ArrayList([]u8),
     history_index: ?usize = null,
     focus_key: contextkey.IContextKey,
     on_did_change_filter_text: Emitter([]const u8),
@@ -68,7 +68,7 @@ pub const FilterWidget = struct {
             .input = .init(allocator),
             .focus_key = key,
             .delayed_filter_update = .{ .queue = window, .run = onDidInputChange },
-            .history = .init(allocator),
+            .history = .empty,
             .on_did_change_filter_text = .init(allocator),
             .on_did_accept_filter_text = .init(allocator),
         };
@@ -86,7 +86,7 @@ pub const FilterWidget = struct {
         self.badge_text.deinit(self.allocator);
         self.focus_key.dispose();
         for (self.history.items) |entry| self.allocator.free(entry);
-        self.history.deinit();
+        self.history.deinit(self.allocator);
         self.on_did_change_filter_text.deinit();
         self.on_did_accept_filter_text.deinit();
     }
@@ -445,7 +445,7 @@ pub const FilterWidget = struct {
                 index += 1;
             }
         }
-        try self.history.append(copy);
+        try self.history.append(self.allocator, copy);
         while (self.history.items.len > 100) {
             const removed = self.history.orderedRemove(0);
             self.allocator.free(removed);

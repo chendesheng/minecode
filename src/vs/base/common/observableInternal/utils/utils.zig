@@ -10,7 +10,7 @@
 //  * Promise helpers are host adapters; see `utils/promise.zig`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const base = @import("../base.zig");
 const baseObservable = @import("../observables/baseObservable.zig");
 const derived = @import("../observables/derived.zig");
@@ -782,14 +782,14 @@ pub fn mapObservableArrayCached(
             const source_items = run_state.items.read(reader);
             var seen = deps.KeySet(TKey){};
             defer seen.deinit(run_state.allocator);
-            var output = ArrayList(TOut).init(run_state.allocator);
-            errdefer output.deinit();
+            var output: ArrayList(TOut) = .empty;
+            errdefer output.deinit(run_state.allocator);
 
             for (source_items) |item| {
                 const key = key_fn(run_state.key_context, item);
                 try seen.put(run_state.allocator, key, {});
                 if (run_state.cache.get(key)) |entry| {
-                    try output.append(entry.out);
+                    try output.append(run_state.allocator, entry.out);
                 } else {
                     var store = DisposableStore.init(run_state.allocator);
                     const out = map_fn(run_state.map_context, item, &store) catch |err| {
@@ -800,7 +800,7 @@ pub fn mapObservableArrayCached(
                         store.deinit();
                         return err;
                     };
-                    output.append(out) catch |err| {
+                    output.append(run_state.allocator, out) catch |err| {
                         if (run_state.cache.fetchOrderedRemove(key)) |removed| {
                             var removed_store = removed.value.store;
                             removed_store.deinit();
@@ -811,10 +811,10 @@ pub fn mapObservableArrayCached(
             }
 
             if (seen.count() < run_state.cache.count()) {
-                var keys_to_remove = ArrayList(TKey).init(run_state.allocator);
-                defer keys_to_remove.deinit();
+                var keys_to_remove: ArrayList(TKey) = .empty;
+                defer keys_to_remove.deinit(run_state.allocator);
                 for (run_state.cache.keys()) |key| {
-                    if (!seen.contains(key)) try keys_to_remove.append(key);
+                    if (!seen.contains(key)) try keys_to_remove.append(run_state.allocator, key);
                 }
                 for (keys_to_remove.items) |key| {
                     if (run_state.cache.fetchOrderedRemove(key)) |removed| {
@@ -824,7 +824,7 @@ pub fn mapObservableArrayCached(
                 }
             }
 
-            const owned_slice = try output.toOwnedSlice();
+            const owned_slice = try output.toOwnedSlice(run_state.allocator);
             if (run_state.derived_ptr) |d| {
                 if (!d.base.hasObservers()) {
                     run_state.unobserved_result = owned_slice;

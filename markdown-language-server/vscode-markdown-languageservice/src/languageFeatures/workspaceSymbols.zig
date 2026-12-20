@@ -79,27 +79,27 @@ pub fn computeForDocumentWithScratch(
     const document_symbol_list = try document_symbols.provide(scratch, &toc, &.{}, .{});
     defer document_symbol_mod.deinitSymbols(scratch, document_symbol_list);
 
-    var result = std.array_list.Managed(Symbol).init(allocator);
+    var result: std.ArrayList(Symbol) = .empty;
     errdefer {
         for (result.items) |*symbol| symbol.deinit(allocator);
-        result.deinit();
+        result.deinit(allocator);
     }
     try appendDocumentSymbols(allocator, document.uri, document_symbol_list, &result);
-    return .{ .allocator = allocator, .items = try result.toOwnedSlice() };
+    return .{ .allocator = allocator, .items = try result.toOwnedSlice(allocator) };
 }
 
 fn appendDocumentSymbols(
     allocator: Allocator,
     uri: []const u8,
     symbols: []const DocumentSymbol,
-    result: *std.array_list.Managed(Symbol),
+    result: *std.ArrayList(Symbol),
 ) !void {
     for (symbols) |symbol| {
         const name = try allocator.dupe(u8, symbol.name);
         errdefer allocator.free(name);
         const resource = try allocator.dupe(u8, uri);
         errdefer allocator.free(resource);
-        try result.append(.{
+        try result.append(allocator, .{
             .name = name,
             .uri = resource,
             .range = symbol.selection_range,
@@ -115,10 +115,10 @@ pub fn collectMatching(
     values: []const *Symbols,
     query: []const u8,
 ) ![]Symbol {
-    var result = std.array_list.Managed(Symbol).init(allocator);
+    var result: std.ArrayList(Symbol) = .empty;
     errdefer {
         for (result.items) |*symbol| symbol.deinit(allocator);
-        result.deinit();
+        result.deinit(allocator);
     }
     var scratch_state = std.heap.ArenaAllocator.init(allocator);
     defer scratch_state.deinit();
@@ -138,10 +138,10 @@ pub fn collectMatching(
             errdefer allocator.free(name);
             const uri = try allocator.dupe(u8, symbol.uri);
             errdefer allocator.free(uri);
-            try result.append(.{ .name = name, .uri = uri, .range = symbol.range });
+            try result.append(allocator, .{ .name = name, .uri = uri, .range = symbol.range });
         }
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 fn isAscii(value: []const u8) bool {
@@ -218,10 +218,10 @@ pub fn compute(
     config: *const LsConfiguration,
     query: []const u8,
 ) ![]Symbol {
-    var result = std.array_list.Managed(Symbol).init(allocator);
+    var result: std.ArrayList(Symbol) = .empty;
     errdefer {
         for (result.items) |*symbol| symbol.deinit(allocator);
-        result.deinit();
+        result.deinit(allocator);
     }
     var scratch_state = std.heap.ArenaAllocator.init(allocator);
     defer scratch_state.deinit();
@@ -232,7 +232,7 @@ pub fn compute(
     for (workspace.workspace_folders) |folder| {
         try walk(allocator, scratch, workspace, config, &exclude_matcher, normalized_query, folder, 0, &result);
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 fn walk(
@@ -244,7 +244,7 @@ fn walk(
     normalized_query: []const u8,
     directory: URI,
     depth: usize,
-    result: *std.array_list.Managed(Symbol),
+    result: *std.ArrayList(Symbol),
 ) !void {
     if (depth > 32) return;
     const entries = try workspace.readDirectory(scratch, directory);
@@ -271,7 +271,7 @@ fn addDocumentSymbols(
     workspace: IWorkspace,
     normalized_query: []const u8,
     uri: URI,
-    result: *std.array_list.Managed(Symbol),
+    result: *std.ArrayList(Symbol),
 ) !void {
     var doc_arena_state = std.heap.ArenaAllocator.init(allocator);
     defer doc_arena_state.deinit();
@@ -300,7 +300,7 @@ fn appendSymbols(
     uri: []const u8,
     symbols: []const DocumentSymbol,
     query: []const u8,
-    result: *std.array_list.Managed(Symbol),
+    result: *std.ArrayList(Symbol),
 ) !void {
     for (symbols) |symbol| {
         const lower_name = try lowerAlloc(scratch, symbol.name);
@@ -309,7 +309,7 @@ fn appendSymbols(
             errdefer allocator.free(name);
             const uri_copy = try allocator.dupe(u8, uri);
             errdefer allocator.free(uri_copy);
-            try result.append(.{
+            try result.append(allocator, .{
                 .name = name,
                 .uri = uri_copy,
                 .range = symbol.selection_range,

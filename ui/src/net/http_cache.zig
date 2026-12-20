@@ -44,10 +44,10 @@ pub const OwnedHeader = struct {
 
 pub const HeaderList = struct {
     allocator: Allocator,
-    items: std.ArrayListUnmanaged(OwnedHeader) = .empty,
+    items: std.ArrayList(OwnedHeader) = .empty,
     /// Packed backing storage for all owned header names and values so cloning
     /// and freeing a list needs at most two allocations instead of two per header.
-    storage: std.ArrayListUnmanaged(u8) = .empty,
+    storage: std.ArrayList(u8) = .empty,
     dead_bytes: u32 = 0,
 
     pub fn init(allocator: Allocator) HeaderList {
@@ -84,7 +84,7 @@ pub const HeaderList = struct {
     fn maybeCompact(self: *HeaderList) void {
         if (self.dead_bytes < 256 or self.dead_bytes * 2 < self.storage.items.len) return;
         const needed = self.size();
-        var next_storage: std.ArrayListUnmanaged(u8) = .empty;
+        var next_storage: std.ArrayList(u8) = .empty;
         next_storage.ensureTotalCapacityPrecise(self.allocator, needed) catch return;
         for (self.items.items) |*header| {
             const name_start = next_storage.items.len;
@@ -660,7 +660,7 @@ fn cookieDigest(self: *const Cache, allocator: Allocator, value: []const u8) ![]
 }
 
 fn requestValue(allocator: Allocator, cache: ?*const Cache, request_headers: []const Header, name: []const u8) ![]u8 {
-    var joined: std.ArrayListUnmanaged(u8) = .empty;
+    var joined: std.ArrayList(u8) = .empty;
     defer joined.deinit(allocator);
     for (request_headers) |header| {
         if (!std.ascii.eqlIgnoreCase(header.name, name)) continue;
@@ -780,7 +780,7 @@ const Entry = struct {
 
 const Bucket = struct {
     url: []u8,
-    entries: std.ArrayListUnmanaged(*Entry) = .empty,
+    entries: std.ArrayList(*Entry) = .empty,
 };
 
 pub const Cache = struct {
@@ -851,7 +851,7 @@ pub const Cache = struct {
         var scratch: ?std.heap.ArenaAllocator = null;
         defer if (scratch) |*arena| arena.deinit();
 
-        var conditionals: std.ArrayListUnmanaged(Header) = .empty;
+        var conditionals: std.ArrayList(Header) = .empty;
         var decision: ReuseDecision = .miss;
         var cached_response: ?Response = null;
         {

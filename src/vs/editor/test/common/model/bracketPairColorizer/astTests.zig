@@ -125,7 +125,7 @@ test "ast: many pairs form a balanced 2-3 tree" {
     try std.testing.expect(doc.root.list_height >= 2);
 
     var pairs = try ctx.model.getBracketPairsInRange(ctx.model.getFullModelRange());
-    defer pairs.deinit();
+    defer pairs.deinit(allocator);
     try std.testing.expectEqual(10, pairs.items.len);
 }
 

@@ -140,7 +140,7 @@ test "Search View: result body is DOM and keeps focus, hover and status link out
     defer search_view.deinit();
 
     search_view.model.result.setQuery(&query);
-    try search_view.controller.messages.append(.{
+    try search_view.controller.messages.append(allocator, .{
         .text = try allocator.dupe(u8, "2 results in 1 file"),
     });
 

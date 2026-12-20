@@ -64,7 +64,7 @@ pub const EditorWorkerService = struct {
     pending_requests: usize = 0,
     /// Local fallback results when the worker thread cannot be started or the
     /// request port is closed. Preserves `EditorWorkerClient`'s behavior.
-    fallback_replies: std.ArrayListUnmanaged(*Request) = .empty,
+    fallback_replies: std.ArrayList(*Request) = .empty,
     last_used: i64 = 0,
     next_idle_check: i64 = 0,
     replies_ready: dispatch.Task = .{},

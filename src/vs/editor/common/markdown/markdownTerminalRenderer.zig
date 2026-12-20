@@ -1572,13 +1572,13 @@ fn renderTable(
 ) RenderError!void {
     const alignments = node.data.table.align_;
 
-    var rows = std.array_list.Managed([]const []const Span).init(allocator);
-    var row_nodes = std.array_list.Managed(*const Node).init(allocator);
+    var rows: std.ArrayList([]const []const Span) = .empty;
+    var row_nodes: std.ArrayList(*const Node) = .empty;
     var row_node = node.first_child;
     while (row_node) |row| : (row_node = row.next) {
         if (row.data != .table_row) continue;
-        try row_nodes.append(row);
-        var cells = std.array_list.Managed([]const Span).init(allocator);
+        try row_nodes.append(allocator, row);
+        var cells: std.ArrayList([]const Span) = .empty;
         var cell_node = row.first_child;
         while (cell_node) |cell| : (cell_node = cell.next) {
             if (cell.data != .table_cell) continue;
@@ -1586,9 +1586,9 @@ fn renderTable(
             var builder = InlineBuilder.init(allocator, ctx, &scratch);
             builder.replace_newline = true;
             try renderInlineChildren(allocator, &builder, cell, .{ .color = text_color }, definitions, depth);
-            try cells.append(try builder.takeSpans());
+            try cells.append(allocator, try builder.takeSpans());
         }
-        try rows.append(try cells.toOwnedSlice());
+        try rows.append(allocator, try cells.toOwnedSlice(allocator));
     }
 
     if (rows.items.len == 0) return;
@@ -1612,7 +1612,7 @@ fn renderTable(
         .header_rows = 1,
         .prototype = try makeLine(allocator, ctx.withBlock(table_block), &.{}, 0, false, true),
         .alignments = alignments,
-        .rows = try rows.toOwnedSlice(),
+        .rows = try rows.toOwnedSlice(allocator),
         .row_blocks = row_blocks,
         .table_block = table_block,
     };
@@ -2901,9 +2901,9 @@ const HtmlTableBuilder = struct {
     node: *const Node,
     raw: []const u8,
     depth: usize,
-    rows: std.array_list.Managed([]const []const Span),
-    row_blocks: std.array_list.Managed(BlockInfo),
-    alignments: std.array_list.Managed(Align),
+    rows: std.ArrayList([]const []const Span),
+    row_blocks: std.ArrayList(BlockInfo),
+    alignments: std.ArrayList(Align),
     header_rows: usize = 0,
     body_started: bool = false,
 
@@ -2921,14 +2921,14 @@ const HtmlTableBuilder = struct {
     }
 
     fn addRow(self: *HtmlTableBuilder, row: *const html.Element, in_header: bool) !void {
-        var cells = std.array_list.Managed([]const Span).init(self.allocator);
+        var cells: std.ArrayList([]const Span) = .empty;
         var column: usize = 0;
         for (row.children.items) |child| switch (child) {
             .element => |cell| switch (cell.tag) {
                 .td, .th => {
                     const parsed = parseStyleDeclarations(self.ctx, cell);
                     const alignment = attributeAlign(cell) orelse parsed.text_align orelse .left;
-                    while (self.alignments.items.len <= column) try self.alignments.append(.none);
+                    while (self.alignments.items.len <= column) try self.alignments.append(self.allocator, .none);
                     if (self.alignments.items[column] == .none) {
                         self.alignments.items[column] = switch (alignment) {
                             .center => .center,
@@ -2940,7 +2940,7 @@ const HtmlTableBuilder = struct {
                     var builder = InlineBuilder.init(self.allocator, self.ctx, &scratch);
                     builder.replace_newline = true;
                     try renderHtmlInlineChildren(self.allocator, &builder, cell, htmlTextStyle(self.ctx), self.depth + 1);
-                    try cells.append(try builder.takeSpans());
+                    try cells.append(self.allocator, try builder.takeSpans());
                     column += 1;
                 },
                 else => {},
@@ -2954,8 +2954,8 @@ const HtmlTableBuilder = struct {
         } else {
             self.body_started = true;
         }
-        try self.rows.append(try cells.toOwnedSlice());
-        try self.row_blocks.append(htmlBlockInfo(self.ctx, self.node, self.raw, row, .table_row, null, self.depth + 1));
+        try self.rows.append(self.allocator, try cells.toOwnedSlice(self.allocator));
+        try self.row_blocks.append(self.allocator, htmlBlockInfo(self.ctx, self.node, self.raw, row, .table_row, null, self.depth + 1));
     }
 
     fn addRows(self: *HtmlTableBuilder, parent: *const html.Element, in_header: bool) !void {
@@ -3007,9 +3007,9 @@ fn renderHtmlTable(
         .node = node,
         .raw = raw,
         .depth = depth,
-        .rows = std.array_list.Managed([]const []const Span).init(allocator),
-        .row_blocks = std.array_list.Managed(BlockInfo).init(allocator),
-        .alignments = std.array_list.Managed(Align).init(allocator),
+        .rows = .empty,
+        .row_blocks = .empty,
+        .alignments = .empty,
     };
     for (element.children.items) |child| switch (child) {
         .element => |inner| switch (inner.tag) {
@@ -3027,9 +3027,9 @@ fn renderHtmlTable(
     const table = Table{
         .header_rows = table_builder.header_rows,
         .prototype = try makeLine(allocator, ctx.withBlock(table_block), &.{}, 0, false, true),
-        .alignments = try table_builder.alignments.toOwnedSlice(),
-        .rows = try table_builder.rows.toOwnedSlice(),
-        .row_blocks = try table_builder.row_blocks.toOwnedSlice(),
+        .alignments = try table_builder.alignments.toOwnedSlice(table_builder.allocator),
+        .rows = try table_builder.rows.toOwnedSlice(table_builder.allocator),
+        .row_blocks = try table_builder.row_blocks.toOwnedSlice(table_builder.allocator),
         .table_block = table_block,
     };
     try appendTableLines(allocator, if (ctx.state) |state| state.scratch_allocator else allocator, out, table, 0);

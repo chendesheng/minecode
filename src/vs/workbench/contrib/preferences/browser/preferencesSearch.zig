@@ -151,29 +151,29 @@ pub const LocalSearchProvider = struct {
     pub fn filterGroups(self: LocalSearchProvider, arena: Allocator, groups: []const ISettingsGroup) ![]ISettingsGroup {
         var matches = try SettingMatches.init(arena, self.query);
         defer matches.deinit(arena);
-        var result = std.array_list.Managed(ISettingsGroup).init(arena);
+        var result: std.ArrayList(ISettingsGroup) = .empty;
         for (groups) |group| {
-            var sections = std.array_list.Managed(preferences.ISettingsSection).init(arena);
+            var sections: std.ArrayList(preferences.ISettingsSection) = .empty;
             for (group.sections) |section| {
-                var settings = std.array_list.Managed(ISetting).init(arena);
+                var settings: std.ArrayList(ISetting) = .empty;
                 for (section.settings) |setting| {
-                    if (matches.match(&setting) != null) try settings.append(setting);
+                    if (matches.match(&setting) != null) try settings.append(arena, setting);
                 }
                 if (settings.items.len > 0) {
-                    try sections.append(.{ .title = section.title, .settings = try settings.toOwnedSlice() });
+                    try sections.append(arena, .{ .title = section.title, .settings = try settings.toOwnedSlice(arena) });
                 }
             }
             if (sections.items.len > 0) {
-                try result.append(.{
+                try result.append(arena, .{
                     .id = group.id,
                     .title = group.title,
                     .order = group.order,
                     .extension_info = group.extension_info,
-                    .sections = try sections.toOwnedSlice(),
+                    .sections = try sections.toOwnedSlice(arena),
                 });
             }
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(arena);
     }
 };
 

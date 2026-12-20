@@ -376,9 +376,9 @@ by hand instead of copying the styling decisions into the widget:
 ## Zig conventions
 
 - Target Zig 0.17; `zig build` must succeed without warnings.
-- Pass allocators explicitly. Prefer `std.mem.Allocator` and the existing
-  `std.array_list.Managed` shim unless the surrounding code already uses an
-  unmanaged list.
+- Use `std.ArrayList(T)` for array lists. Initialize empty lists with `.empty`
+  and pass the same `std.mem.Allocator` explicitly for growth, ownership
+  transfer and cleanup.
 - Every returned owned slice/map must have a clear owner and a `deinit`/`free`
   path. Use `defer` and `errdefer` for cleanup.
 - Prefer `!T`, `try`, and typed errors over panics. `unreachable` is only for

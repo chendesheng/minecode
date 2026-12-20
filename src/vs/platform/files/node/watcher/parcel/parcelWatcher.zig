@@ -96,8 +96,8 @@ pub const Instance = struct {
         const coalesced = common.coalesceEventsWithCase(self.allocator, changes, self.watcher.ignore_case) catch return;
         defer self.allocator.free(coalesced);
 
-        var filtered = std.array_list.Managed(FileChange).init(self.allocator);
-        defer filtered.deinit();
+        var filtered: std.ArrayList(FileChange) = .empty;
+        defer filtered.deinit(self.allocator);
         const filter: ?u8 = if (self.request.correlationId != null) self.request.filter else null;
         var root_deleted = false;
         for (coalesced) |change| {
@@ -105,7 +105,7 @@ pub const Instance = struct {
             self.watcher.notify(self, change);
             if (common.isFiltered(change, filter)) continue;
             const path = self.allocator.dupe(u8, change.resource) catch break;
-            filtered.append(.{ .resource = path, .type = change.type, .cId = change.cId }) catch {
+            filtered.append(self.allocator, .{ .resource = path, .type = change.type, .cId = change.cId }) catch {
                 self.allocator.free(path);
                 break;
             };
@@ -154,7 +154,7 @@ pub const ParcelWatcher = struct {
     throttler: Throttler,
     owns_lib: bool = true,
     base: BaseWatcher,
-    instances: std.array_list.Managed(*Instance),
+    instances: std.ArrayList(*Instance),
     ignore_case: bool,
     verbose_logging: bool = false,
 
@@ -184,7 +184,7 @@ pub const ParcelWatcher = struct {
             .owns_lib = owns_lib,
             .throttler = .init(allocator, .{ .max_work_chunk_size = 500, .throttle_delay_ms = 200, .max_buffered_work = 30000 }, self, deliverChanges),
             .base = undefined,
-            .instances = std.array_list.Managed(*Instance).init(allocator),
+            .instances = .empty,
             .ignore_case = options.ignored_case,
             .on_change = Emitter([]const FileChange).init(allocator),
             .on_log = Emitter(common.ILogMessage).init(allocator),
@@ -207,7 +207,7 @@ pub const ParcelWatcher = struct {
         for (self.throttler.pending.items) |change| self.allocator.free(change.resource);
         self.throttler.deinit();
         for (self.instances.items) |instance| instance.deinit();
-        self.instances.deinit();
+        self.instances.deinit(self.allocator);
         self.subscriptions.deinit(self.allocator);
         self.on_change.deinit();
         self.on_log.deinit();
@@ -371,14 +371,14 @@ pub const ParcelWatcher = struct {
         const stat = try Io.Dir.cwd().statFile(self.io, request.path, .{ .follow_symlinks = true });
         if (stat.kind != .directory) return error.NotDir;
         instance.real_path = try Io.Dir.cwd().realPathFileAlloc(self.io, request.path, arena);
-        var native_excludes = std.array_list.Managed([]const u8).init(arena);
+        var native_excludes: std.ArrayList([]const u8) = .empty;
         for (request.excludes) |exclude| {
             if (files.isParent(exclude, request.path, self.ignore_case)) {
-                try native_excludes.append(try base_mod.eventPath(arena, exclude, request.path, instance.real_path));
-            } else try native_excludes.append(exclude);
+                try native_excludes.append(arena, try base_mod.eventPath(arena, exclude, request.path, instance.real_path));
+            } else try native_excludes.append(arena, exclude);
         }
         if (builtin.os.tag == .macos) {
-            if (std.c.getenv("HOME")) |home| try native_excludes.append(try std.fs.path.join(arena, &.{ std.mem.span(home), "Library", "Containers" }));
+            if (std.c.getenv("HOME")) |home| try native_excludes.append(arena, try std.fs.path.join(arena, &.{ std.mem.span(home), "Library", "Containers" }));
         }
         instance.native_excludes = native_excludes.items;
         errdefer if (instance.snapshot) |path| Io.Dir.cwd().deleteFile(self.io, path) catch {};
@@ -400,7 +400,7 @@ pub const ParcelWatcher = struct {
             };
         }
         errdefer if (instance.subscription) |sub| sub.unsubscribe();
-        try self.instances.append(instance);
+        try self.instances.append(self.allocator, instance);
     }
 
     fn stopRequest(self: *ParcelWatcher, request: *const WatchRequest) void {
@@ -475,7 +475,7 @@ fn deduplicate(allocator: Allocator, io: Io, requests: []const WatchRequest, ign
         }
     }.lessThan);
 
-    var selected = std.array_list.Managed(WatchRequest).init(arena);
+    var selected: std.ArrayList(WatchRequest) = .empty;
     for (sorted) |request| {
         if (hasGlobstarExclude(request)) continue;
 
@@ -490,17 +490,17 @@ fn deduplicate(allocator: Allocator, io: Io, requests: []const WatchRequest, ign
             }
 
             const broad = if (request.includes.len == 0) request else existing.*;
-            var includes = std.array_list.Managed(glob.Source).init(arena);
+            var includes: std.ArrayList(glob.Source) = .empty;
             if (existing.includes.len > 0 and request.includes.len > 0) {
-                for (existing.includes) |source| try includes.append(source);
-                for (request.includes) |source| try includes.append(source);
+                for (existing.includes) |source| try includes.append(arena, source);
+                for (request.includes) |source| try includes.append(arena, source);
             }
             var excludes: std.ArrayList([]const u8) = .empty;
             for (existing.excludes) |exclude| {
                 if (containsString(request.excludes, exclude)) try excludes.append(arena, exclude);
             }
             existing.* = broad;
-            existing.includes = if (includes.items.len > 0) try includes.toOwnedSlice() else &.{};
+            existing.includes = if (includes.items.len > 0) try includes.toOwnedSlice(arena) else &.{};
             existing.excludes = try excludes.toOwnedSlice(arena);
             merged = true;
             break;
@@ -518,10 +518,10 @@ fn deduplicate(allocator: Allocator, io: Io, requests: []const WatchRequest, ign
             }
         }
         if (child_of_parent) continue;
-        try selected.append(request);
+        try selected.append(arena, request);
     }
 
-    result.requests = try selected.toOwnedSlice();
+    result.requests = try selected.toOwnedSlice(arena);
     return result;
 }
 

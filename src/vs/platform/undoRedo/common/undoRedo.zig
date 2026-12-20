@@ -9,7 +9,7 @@
 // to the service.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const Uri = std.Uri;
 pub const IDisposable = @import("../../../base/common/lifecycle.zig").IDisposable;
 

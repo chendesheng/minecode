@@ -347,20 +347,21 @@ pub const StickyLineCandidateProvider = struct {
         const model = self.model orelse return try allocator.alloc(StickyLineCandidate, 0);
         const element = model.element orelse return try allocator.alloc(StickyLineCandidate, 0);
 
-        var candidates = std.array_list.Managed(StickyLineCandidate).init(allocator);
-        errdefer candidates.deinit();
-        try self.collectCandidates(range, element, &candidates, 0, 0, null);
+        var candidates: std.ArrayList(StickyLineCandidate) = .empty;
+        errdefer candidates.deinit(allocator);
+        try self.collectCandidates(allocator, range, element, &candidates, 0, 0, null);
         const filtered = try self.filterHiddenRanges(allocator, candidates.items);
-        candidates.deinit();
+        candidates.deinit(allocator);
         return filtered;
     }
 
     /// Port of `getCandidateStickyLinesIntersectingFromStickyModel`.
     fn collectCandidates(
         self: *StickyLineCandidateProvider,
+        allocator: Allocator,
         range: StickyRange,
         outline_element: *sticky_element.StickyElement,
-        result: *std.array_list.Managed(StickyLineCandidate),
+        result: *std.ArrayList(StickyLineCandidate),
         depth: usize,
         top: usize,
         last_start_line_number: ?usize,
@@ -399,7 +400,7 @@ pub const StickyLineCandidateProvider = struct {
                 self.editor.model.isValidRange(Range.init(start_line_number, 1, end_line_number, 1)))
             {
                 const height: usize = 1;
-                try result.append(.{
+                try result.append(allocator, .{
                     .start_line_number = start_line_number,
                     .end_line_number = end_line_number - 1,
                     .top = top,
@@ -409,6 +410,7 @@ pub const StickyLineCandidateProvider = struct {
                 // sharing a start line must not both become candidates.
                 last_line = start_line_number;
                 try self.collectCandidates(
+                    allocator,
                     range,
                     child,
                     result,
@@ -429,8 +431,8 @@ pub const StickyLineCandidateProvider = struct {
         const hidden_ranges = self.editor.view_lines.getHiddenAreas();
         if (hidden_ranges.len == 0) return allocator.dupe(StickyLineCandidate, candidates);
 
-        var result = std.array_list.Managed(StickyLineCandidate).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(StickyLineCandidate) = .empty;
+        errdefer result.deinit(allocator);
         for (candidates) |candidate| {
             var hidden = false;
             for (hidden_ranges) |hidden_range| {
@@ -441,9 +443,9 @@ pub const StickyLineCandidateProvider = struct {
                     break;
                 }
             }
-            if (!hidden) try result.append(candidate);
+            if (!hidden) try result.append(allocator, candidate);
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     /// Use an exact match or the preceding candidate, clamped to the first slot.

@@ -13,7 +13,7 @@ const std = @import("std");
 const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const Emitter = @import("../../../base/common/event.zig").Emitter;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const actions = @import("actions.zig");
 const action_module = @import("../../action/common/action.zig");
 const commands = @import("../../commands/common/commands.zig");
@@ -611,8 +611,8 @@ pub const MenuService = struct {
 
     fn buildGroups(self: *MenuService, allocator: Allocator, id: MenuId, context: contextkey.IContext, menu_ids: *std.StringHashMap(void), context_keys: *std.StringHashMap(void), options: MenuActionOptions) ![]const MenuGroup {
         try addMenuId(menu_ids.allocator, menu_ids, id);
-        var visible = ArrayList(*const MenuEntry).init(allocator);
-        defer visible.deinit();
+        var visible: ArrayList(*const MenuEntry) = .empty;
+        defer visible.deinit(allocator);
         for (self.registry.getMenuItems(id)) |*entry| {
             try collectEntryKeys(context_keys.allocator, context_keys, entry);
             const when = switch (entry.*) {
@@ -622,11 +622,11 @@ pub const MenuService = struct {
             if (when) |expression| {
                 if (!expression.evaluate(context)) continue;
             }
-            try visible.append(entry);
+            try visible.append(allocator, entry);
         }
         stableSortEntries(visible.items);
 
-        var groups = ArrayList(MenuGroup).init(allocator);
+        var groups: ArrayList(MenuGroup) = .empty;
         var index: usize = 0;
         while (index < visible.items.len) {
             const group_name = groupOf(visible.items[index]);
@@ -727,14 +727,14 @@ pub const MenuService = struct {
                 }
             }
             if (group_actions.items.len > 0) {
-                try groups.append(.{
+                try groups.append(allocator, .{
                     .id = group_name,
                     .title = group_title,
                     .actions = try group_actions.toOwnedSlice(allocator),
                 });
             }
         }
-        return groups.toOwnedSlice();
+        return groups.toOwnedSlice(allocator);
     }
 };
 
@@ -1777,13 +1777,13 @@ test "one-shot menus observe registered title, order and group changes" {
         fn run(alloc: Allocator, svc: *MenuService, id: MenuId) ![]const Group {
             var menu_actions = try svc.getMenuActions(alloc, id, context());
             defer menu_actions.deinit();
-            var result = std.array_list.Managed(Group).init(alloc);
+            var result: std.ArrayList(Group) = .empty;
             for (menu_actions.groups) |group| {
                 var labels: std.ArrayList([]const u8) = .empty;
                 for (group.actions) |action| try labels.append(alloc, try alloc.dupe(u8, action.label()));
-                try result.append(.{ .id = try alloc.dupe(u8, group.id), .labels = try labels.toOwnedSlice(alloc) });
+                try result.append(alloc, .{ .id = try alloc.dupe(u8, group.id), .labels = try labels.toOwnedSlice(alloc) });
             }
-            return result.toOwnedSlice();
+            return result.toOwnedSlice(alloc);
         }
         fn free(alloc: Allocator, groups: []const Group) void {
             for (groups) |group| {
@@ -2096,24 +2096,23 @@ test "one-shot menus preserve per-call options, hidden state and forwarded args"
         const Call = struct { id: []const u8, args: []const []const u8 };
 
         arena: std.heap.ArenaAllocator,
-        calls: std.array_list.Managed(Call),
+        calls: std.ArrayList(Call),
 
         fn init(alloc: Allocator) @This() {
             return .{
                 .arena = std.heap.ArenaAllocator.init(alloc),
-                .calls = std.array_list.Managed(Call).init(alloc),
+                .calls = .empty,
             };
         }
         fn deinit(self: *@This(), alloc: Allocator) void {
-            self.calls.deinit();
+            self.calls.deinit(alloc);
             self.arena.deinit();
-            _ = alloc;
         }
         fn run(context: *anyopaque, command_id: []const u8, args: []const []const u8) anyerror!void {
             const self: *@This() = @ptrCast(@alignCast(context));
             var copied: std.ArrayList([]const u8) = .empty;
             for (args) |arg| try copied.append(self.arena.allocator(), try self.arena.allocator().dupe(u8, arg));
-            try self.calls.append(.{ .id = try self.arena.allocator().dupe(u8, command_id), .args = try copied.toOwnedSlice(self.arena.allocator()) });
+            try self.calls.append(self.arena.child_allocator, .{ .id = try self.arena.allocator().dupe(u8, command_id), .args = try copied.toOwnedSlice(self.arena.allocator()) });
         }
     };
     var recorder = Recorder.init(allocator);

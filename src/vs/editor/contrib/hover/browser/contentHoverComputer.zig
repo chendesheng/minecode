@@ -5,7 +5,7 @@
 // arena through cancellation; the wrapper copies part values immediately.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const ModelDecoration = @import("../../../common/model.zig").ModelDecoration;
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;

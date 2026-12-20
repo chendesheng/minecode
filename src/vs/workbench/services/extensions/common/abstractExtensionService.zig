@@ -144,10 +144,10 @@ pub fn readExtensionsCancelable(
     paths: []const ExtensionPath,
     canceled: ?*const std.atomic.Value(bool),
 ) ![]manager.ExtensionDescription {
-    var descriptions = std.array_list.Managed(manager.ExtensionDescription).init(allocator);
+    var descriptions: std.ArrayList(manager.ExtensionDescription) = .empty;
     errdefer {
         for (descriptions.items) |*description| description.deinit(allocator);
-        descriptions.deinit();
+        descriptions.deinit(allocator);
     }
     for (paths) |entry| {
         if (canceled) |flag| {
@@ -161,10 +161,10 @@ pub fn readExtensionsCancelable(
         description.is_builtin = entry.is_builtin;
         description.is_under_development = entry.is_under_development;
         description.explicit_proposed_api = entry.explicit_proposed_api;
-        try descriptions.append(description);
+        try descriptions.append(allocator, description);
     }
     if (descriptions.items.len == 0) return error.NoExtensions;
-    return descriptions.toOwnedSlice();
+    return descriptions.toOwnedSlice(allocator);
 }
 
 /// Tracks the `onLanguage:<id>` events sent to the host so each language

@@ -550,7 +550,7 @@ pub fn PostEditWidgetManager(
         show_command: ShowCommand,
         current: ?*Widget = null,
         model_watch: ?IDisposable = null,
-        retired_requests: std.array_list.Managed(*Request),
+        retired_requests: std.ArrayList(*Request),
 
         pub fn init(allocator: Allocator, comptime id: []const u8, host: Host, show_command: ShowCommand) Self {
             return .{
@@ -558,7 +558,7 @@ pub fn PostEditWidgetManager(
                 .id = "editor.widget.postEditWidget." ++ id,
                 .host = host,
                 .show_command = show_command,
-                .retired_requests = std.array_list.Managed(*Request).init(allocator),
+                .retired_requests = .empty,
             };
         }
 
@@ -585,11 +585,11 @@ pub fn PostEditWidgetManager(
                 request.arena.deinit();
                 self.allocator.destroy(request);
             }
-            self.retired_requests.deinit();
+            self.retired_requests.deinit(self.allocator);
         }
 
         fn retireRequest(self: *Self, request: *Request) void {
-            self.retired_requests.append(request) catch {};
+            self.retired_requests.append(self.allocator, request) catch {};
         }
 
         pub fn applyEditAndShowIfNeeded(

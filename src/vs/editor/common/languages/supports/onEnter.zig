@@ -45,13 +45,13 @@ pub const OnEnterSupport = struct {
         };
         const brackets = options.brackets orelse &default_brackets;
 
-        var processed = std.array_list.Managed(ProcessedBracketPair).init(allocator);
+        var processed: std.ArrayList(ProcessedBracketPair) = .empty;
         errdefer {
             for (processed.items) |*bracket| {
                 bracket.open_regex.deinit();
                 bracket.close_regex.deinit();
             }
-            processed.deinit();
+            processed.deinit(allocator);
         }
 
         for (brackets) |bracket| {
@@ -60,7 +60,7 @@ pub const OnEnterSupport = struct {
             if (bracket[0].len == 0 or bracket[1].len == 0) continue;
             const open_regex = try createOpenBracketRegExp(allocator, bracket[0]);
             const close_regex = try createCloseBracketRegExp(allocator, bracket[1]);
-            try processed.append(.{
+            try processed.append(allocator, .{
                 .open = bracket[0],
                 .close = bracket[1],
                 .open_regex = open_regex,
@@ -70,7 +70,7 @@ pub const OnEnterSupport = struct {
 
         return .{
             .allocator = allocator,
-            .brackets = try processed.toOwnedSlice(),
+            .brackets = try processed.toOwnedSlice(allocator),
             .reg_exp_rules = options.onEnterRules orelse &.{},
         };
     }

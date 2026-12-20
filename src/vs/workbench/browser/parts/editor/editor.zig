@@ -132,8 +132,8 @@ pub fn TabStrip(comptime Tab: type) type {
         active: ?Tab,
         ordered_tabs: *const fn (*anyopaque, Allocator, *std.ArrayList(Tab)) anyerror!void,
         title_control: *@import("editorTitleControl.zig").EditorTitleControl,
-        toolbar_hits: *std.array_list.Managed(@import("editorTitleControl.zig").ToolbarHit),
-        hits: *std.array_list.Managed(TabHit),
+        toolbar_hits: *std.ArrayList(@import("editorTitleControl.zig").ToolbarHit),
+        hits: *std.ArrayList(TabHit),
         tab_dom_root: *?*ui.Node,
     };
 }

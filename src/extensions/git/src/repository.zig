@@ -513,8 +513,8 @@ pub const GitScmGroup = struct {
     id: []const u8,
     label: []const u8,
     hide_when_empty: bool,
-    resources: std.array_list.Managed(*GitScmResource),
-    interfaces: std.array_list.Managed(scm.ISCMResource),
+    resources: std.ArrayList(*GitScmResource),
+    interfaces: std.ArrayList(scm.ISCMResource),
     iface: scm.ISCMResourceGroup,
     resources_changed: Emitter(void),
     changed: Emitter(void),
@@ -522,9 +522,8 @@ pub const GitScmGroup = struct {
     pub fn destroy(self: *GitScmGroup) void {
         const allocator = self.provider.allocator;
         for (self.resources.items) |resource| resource.destroy();
-        self.resources.deinit();
-        self.interfaces.deinit();
-        _ = allocator;
+        self.resources.deinit(allocator);
+        self.interfaces.deinit(allocator);
     }
 };
 
@@ -546,7 +545,7 @@ pub const Repository = struct {
     status_bar_arenas: [2]std.heap.ArenaAllocator,
     status_bar_generation: usize = 0,
     operations: operation_mod.OperationManager,
-    operation_queue: std.array_list.Managed(*QueuedOperation),
+    operation_queue: std.ArrayList(*QueuedOperation),
     operation_job: ?*OperationJob = null,
     operation_completion_idle: std.Io.Event = .is_set,
     operation_observer: ?OperationObserver = null,
@@ -624,7 +623,7 @@ pub const Repository = struct {
             .branch_protection = branch_protection.Protection.init(allocator),
             .status_bar_arenas = .{ std.heap.ArenaAllocator.init(allocator), std.heap.ArenaAllocator.init(allocator) },
             .operations = operation_mod.OperationManager.init(allocator),
-            .operation_queue = std.array_list.Managed(*QueuedOperation).init(allocator),
+            .operation_queue = .empty,
             .host = host,
             .count_observable = undefined,
             .active_repository_name_observable = undefined,
@@ -656,7 +655,7 @@ pub const Repository = struct {
             self.on_groups.deinit();
             self.branch_protection.deinit();
             for (&self.status_bar_arenas) |*arena| arena.deinit();
-            self.operation_queue.deinit();
+            self.operation_queue.deinit(self.allocator);
             self.operations.deinit();
         }
 
@@ -706,8 +705,8 @@ pub const Repository = struct {
                 .id = group_ids[index],
                 .label = group_labels[index],
                 .hide_when_empty = hide_when_empty[index],
-                .resources = std.array_list.Managed(*GitScmResource).init(allocator),
-                .interfaces = std.array_list.Managed(scm.ISCMResource).init(allocator),
+                .resources = .empty,
+                .interfaces = .empty,
                 .iface = undefined,
                 .resources_changed = Emitter(void).init(allocator),
                 .changed = Emitter(void).init(allocator),
@@ -860,7 +859,7 @@ pub const Repository = struct {
         const queued = try QueuedOperation.create(self.allocator, if (continuing) operation_mod.rebase_continue else operation, request, handler);
         if (self.operation_job != null) {
             errdefer queued.destroy(self.allocator);
-            try self.operation_queue.append(queued);
+            try self.operation_queue.append(self.allocator, queued);
             self.updateOperationUi();
             return;
         }
@@ -1130,8 +1129,8 @@ pub const Repository = struct {
         allocator.free(@constCast(self.secondary_quick_diff.base.id));
         for (&self.groups) |*group| {
             for (group.resources.items) |resource| resource.destroy();
-            group.resources.deinit();
-            group.interfaces.deinit();
+            group.resources.deinit(self.allocator);
+            group.interfaces.deinit(self.allocator);
             group.resources_changed.deinit();
             group.changed.deinit();
         }
@@ -1180,7 +1179,7 @@ pub const Repository = struct {
             queued.handler.dispose(queued.handler.context);
             queued.destroy(self.allocator);
         }
-        self.operation_queue.deinit();
+        self.operation_queue.deinit(self.allocator);
         self.operations.deinit();
         if (self.branch) |branch| allocator.free(branch);
         allocator.free(self.root);
@@ -1454,7 +1453,7 @@ pub const Repository = struct {
 
         for (&self.groups) |*group| {
             for (group.resources.items) |resource| {
-                group.interfaces.append(resource.iface) catch {};
+                group.interfaces.append(self.allocator, resource.iface) catch {};
             }
         }
         const resource_count = self.count();
@@ -1628,7 +1627,7 @@ pub const Repository = struct {
                 .open_fn = openResource,
             },
         };
-        try group.resources.append(resource);
+        try group.resources.append(self.allocator, resource);
     }
 
     fn relativePath(self: *const Repository, path: []const u8) ?[]const u8 {

@@ -23,11 +23,11 @@ const StackEntry = struct {
 };
 
 pub fn getFoldingRanges(allocator: Allocator, document: *TextDocument, context: ?FoldingRangesContext) Allocator.Error![]FoldingRange {
-    var ranges: std.ArrayListUnmanaged(FoldingRange) = .empty;
+    var ranges: std.ArrayList(FoldingRange) = .empty;
     errdefer ranges.deinit(allocator);
-    var nesting_levels: std.ArrayListUnmanaged(usize) = .empty;
+    var nesting_levels: std.ArrayList(usize) = .empty;
     defer nesting_levels.deinit(allocator);
-    var stack: std.ArrayListUnmanaged(StackEntry) = .empty;
+    var stack: std.ArrayList(StackEntry) = .empty;
     defer stack.deinit(allocator);
 
     var prev_start: ?u32 = null;
@@ -151,7 +151,7 @@ pub fn getFoldingRanges(allocator: Allocator, document: *TextDocument, context: 
         }
     }
 
-    var result: std.ArrayListUnmanaged(FoldingRange) = .empty;
+    var result: std.ArrayList(FoldingRange) = .empty;
     errdefer result.deinit(allocator);
     for (ranges.items, 0..) |r, i| {
         const level = nesting_levels.items[i];

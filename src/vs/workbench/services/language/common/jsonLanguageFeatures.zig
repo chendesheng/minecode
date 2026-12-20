@@ -413,7 +413,7 @@ const Document = struct {
 
         var arena = std.heap.ArenaAllocator.init(self.owner.allocator);
         defer arena.deinit();
-        var data = std.array_list.Managed(markers.MarkerData).init(arena.allocator());
+        var data: std.ArrayList(markers.MarkerData) = .empty;
         for (diagnostics) |diagnostic| {
             const severity = switch (diagnostic.severity) {
                 .Error => markers.MarkerSeverity.Error,
@@ -421,7 +421,7 @@ const Document = struct {
                 .Information => markers.MarkerSeverity.Info,
                 .Hint => markers.MarkerSeverity.Hint,
             };
-            data.append(.{
+            data.append(arena.allocator(), .{
                 .severity = severity,
                 .message = diagnostic.message,
                 .source = "json",
@@ -527,7 +527,7 @@ pub const JsonLanguageFeatures = struct {
     features: ?*LanguageFeaturesService,
     markers: ?*MarkerService,
     client: ?*json_language.Client = null,
-    documents: std.array_list.Managed(*Document),
+    documents: std.ArrayList(*Document),
     model_added: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     /// Payload arena for synchronous hover results, matching the former
     /// editor-local provider's retained scratch space.
@@ -545,7 +545,7 @@ pub const JsonLanguageFeatures = struct {
             .allocator = allocator,
             .features = features,
             .markers = marker_service,
-            .documents = std.array_list.Managed(*Document).init(allocator),
+            .documents = .empty,
             .scratch = std.heap.ArenaAllocator.init(allocator),
         };
         self.registerProviders();
@@ -559,7 +559,7 @@ pub const JsonLanguageFeatures = struct {
         while (self.documents.items.len > 0) {
             self.detachDocumentState(self.documents.items[self.documents.items.len - 1]);
         }
-        self.documents.deinit();
+        self.documents.deinit(self.allocator);
         self.scratch.deinit();
         self.allocator.destroy(self);
     }
@@ -600,7 +600,7 @@ pub const JsonLanguageFeatures = struct {
         doc.content_listener = shared.model.onDidChangeContentWithContextId(doc, Document.contentChanged) catch null;
         doc.language_listener = shared.model.listenDidChangeLanguage(doc, Document.languageChanged) catch null;
         doc.dispose_listener = shared.on_will_dispose.listen(doc, Document.willDispose) catch null;
-        self.documents.append(doc) catch {
+        self.documents.append(self.allocator, doc) catch {
             doc.deinit();
             return;
         };

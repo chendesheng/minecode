@@ -149,17 +149,17 @@ pub fn getDefinitionsAtPosition(
 ) ![]languages.LocationLink {
     const providers = try registry.ordered(allocator, model, recursive);
     defer allocator.free(providers);
-    var result = std.array_list.Managed(languages.LocationLink).init(allocator);
+    var result: std.ArrayList(languages.LocationLink) = .empty;
     errdefer {
         for (result.items) |link| allocator.free(link.uri);
-        result.deinit();
+        result.deinit(allocator);
     }
     for (providers) |provider| {
         try token.throwIfCancellationRequested();
         const links = provider.provide_definition(provider.context, allocator, model.interface(), position, token) catch continue;
         try appendLocationLinks(allocator, model, &result, links);
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 pub fn getDeclarationsAtPosition(
@@ -172,17 +172,17 @@ pub fn getDeclarationsAtPosition(
 ) ![]languages.LocationLink {
     const providers = try registry.ordered(allocator, model, recursive);
     defer allocator.free(providers);
-    var result = std.array_list.Managed(languages.LocationLink).init(allocator);
+    var result: std.ArrayList(languages.LocationLink) = .empty;
     errdefer {
         for (result.items) |link| allocator.free(link.uri);
-        result.deinit();
+        result.deinit(allocator);
     }
     for (providers) |provider| {
         try token.throwIfCancellationRequested();
         const links = provider.provide_declaration(provider.context, allocator, model.interface(), position, token) catch continue;
         try appendLocationLinks(allocator, model, &result, links);
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 pub fn getImplementationsAtPosition(
@@ -195,17 +195,17 @@ pub fn getImplementationsAtPosition(
 ) ![]languages.LocationLink {
     const providers = try registry.ordered(allocator, model, recursive);
     defer allocator.free(providers);
-    var result = std.array_list.Managed(languages.LocationLink).init(allocator);
+    var result: std.ArrayList(languages.LocationLink) = .empty;
     errdefer {
         for (result.items) |link| allocator.free(link.uri);
-        result.deinit();
+        result.deinit(allocator);
     }
     for (providers) |provider| {
         try token.throwIfCancellationRequested();
         const links = provider.provide_implementation(provider.context, allocator, model.interface(), position, token) catch continue;
         try appendLocationLinks(allocator, model, &result, links);
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 pub fn getTypeDefinitionsAtPosition(
@@ -218,17 +218,17 @@ pub fn getTypeDefinitionsAtPosition(
 ) ![]languages.LocationLink {
     const providers = try registry.ordered(allocator, model, recursive);
     defer allocator.free(providers);
-    var result = std.array_list.Managed(languages.LocationLink).init(allocator);
+    var result: std.ArrayList(languages.LocationLink) = .empty;
     errdefer {
         for (result.items) |link| allocator.free(link.uri);
-        result.deinit();
+        result.deinit(allocator);
     }
     for (providers) |provider| {
         try token.throwIfCancellationRequested();
         const links = provider.provide_type_definition(provider.context, allocator, model.interface(), position, token) catch continue;
         try appendLocationLinks(allocator, model, &result, links);
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 pub fn getReferencesAtPosition(
@@ -242,16 +242,16 @@ pub fn getReferencesAtPosition(
 ) ![]languages.LocationLink {
     const providers = try registry.ordered(allocator, model, recursive);
     defer allocator.free(providers);
-    var result = std.array_list.Managed(languages.LocationLink).init(allocator);
+    var result: std.ArrayList(languages.LocationLink) = .empty;
     errdefer {
         for (result.items) |link| allocator.free(link.uri);
-        result.deinit();
+        result.deinit(allocator);
     }
     for (providers) |provider| {
         try token.throwIfCancellationRequested();
         try appendProviderReferences(allocator, model, &result, provider, position, compact, token);
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 /// Releases a result returned by the helpers above.
@@ -263,7 +263,7 @@ pub fn freeLocationLinks(allocator: Allocator, links: []languages.LocationLink) 
 fn appendLocationLinks(
     allocator: Allocator,
     model: *TextModel,
-    result: *std.array_list.Managed(languages.LocationLink),
+    result: *std.ArrayList(languages.LocationLink),
     links: []languages.LocationLink,
 ) !void {
     for (links, 0..) |link, index| {
@@ -271,7 +271,7 @@ fn appendLocationLinks(
             allocator.free(link.uri);
             continue;
         }
-        result.append(link) catch |err| {
+        result.append(allocator, link) catch |err| {
             allocator.free(link.uri);
             for (links[index + 1 ..]) |rest| allocator.free(rest.uri);
             allocator.free(links);
@@ -284,7 +284,7 @@ fn appendLocationLinks(
 fn appendProviderReferences(
     allocator: Allocator,
     model: *TextModel,
-    result: *std.array_list.Managed(languages.LocationLink),
+    result: *std.ArrayList(languages.LocationLink),
     provider: languages.ReferenceProvider,
     position: Position,
     compact: bool,
@@ -323,7 +323,7 @@ fn appendProviderReferences(
             allocator.free(location.uri);
             continue;
         }
-        result.append(.{
+        result.append(allocator, .{
             .origin_selection_range = null,
             .uri = location.uri,
             .range = location.range,

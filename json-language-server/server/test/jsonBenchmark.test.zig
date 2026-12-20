@@ -225,7 +225,7 @@ const BenchWorkspaceCtx = struct {
 };
 
 fn buildJsoncFixture(allocator: Allocator, entries: usize) ![]u8 {
-    var out: std.ArrayListUnmanaged(u8) = .empty;
+    var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     try out.appendSlice(allocator, "{\n  // Leading configuration comment\n");
     for (0..entries) |i| {
@@ -245,7 +245,7 @@ fn buildJsoncFixture(allocator: Allocator, entries: usize) ![]u8 {
 }
 
 fn buildMinifiedJsonFixture(allocator: Allocator, entries: usize) ![]u8 {
-    var out: std.ArrayListUnmanaged(u8) = .empty;
+    var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     try out.appendSlice(allocator, "{\"items\":[");
     for (0..entries) |i| {
@@ -263,7 +263,7 @@ fn buildMinifiedJsonFixture(allocator: Allocator, entries: usize) ![]u8 {
 }
 
 fn buildUnsortedJsoncFixture(allocator: Allocator, groups: usize, keys_per_group: usize) ![]u8 {
-    var out: std.ArrayListUnmanaged(u8) = .empty;
+    var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     try out.appendSlice(allocator, "{\n");
     var g = groups;
@@ -319,12 +319,12 @@ fn buildUserSettingsDoc() []const u8 {
 
 fn buildThemeColorsDoc(allocator: Allocator, workbench_colors_raw: []const u8, max_props: usize) ![]u8 {
     // Extract real color property names from workbench-colors.json schema.
-    var errs: std.ArrayListUnmanaged(jsonc.ParseError) = .empty;
+    var errs: std.ArrayList(jsonc.ParseError) = .empty;
     defer errs.deinit(allocator);
     var parsed = (try jsonc.parse(allocator, workbench_colors_raw, &errs, .{})) orelse return error.InvalidFixture;
     defer parsed.deinit(allocator);
 
-    var out: std.ArrayListUnmanaged(u8) = .empty;
+    var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     try out.appendSlice(allocator, "{\n");
     const props = parsed.object.get("properties").?.object;
@@ -402,7 +402,7 @@ const stress_validation_schema =
 ;
 
 fn buildStressValidationDoc(allocator: Allocator, count: usize) ![]u8 {
-    var out: std.ArrayListUnmanaged(u8) = .empty;
+    var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     try out.appendSlice(allocator, "{\n  \"records\": [\n");
     const statuses = [_][]const u8{ "pending", "active", "paused", "archived", "deleted" };
@@ -568,7 +568,7 @@ test "benchmark: JSON jsonc-parser parse, parseTree, visit, stripComments" {
         const before = env.counter.snapshot();
         const t0 = nowNs(io);
         for (0..ops) |_| {
-            var errs: std.ArrayListUnmanaged(jsonc.ParseError) = .empty;
+            var errs: std.ArrayList(jsonc.ParseError) = .empty;
             defer errs.deinit(alloc);
             var val = (try jsonc.parse(alloc, colors_raw, &errs, .{})) orelse unreachable;
             sink += val.object.count();
@@ -585,7 +585,7 @@ test "benchmark: JSON jsonc-parser parse, parseTree, visit, stripComments" {
         const before = env.counter.snapshot();
         const t0 = nowNs(io);
         for (0..ops) |_| {
-            var errs: std.ArrayListUnmanaged(jsonc.ParseError) = .empty;
+            var errs: std.ArrayList(jsonc.ParseError) = .empty;
             defer errs.deinit(alloc);
             const root = (try jsonc.parseTree(alloc, colors_raw, &errs, .{})) orelse unreachable;
             sink += root.children.?.len;

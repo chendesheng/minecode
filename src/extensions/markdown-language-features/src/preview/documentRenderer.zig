@@ -197,9 +197,9 @@ pub fn build(
     }
     const allocator = arena.allocator();
 
-    var rows = std.array_list.Managed(Row).init(allocator);
-    var links = std.array_list.Managed(LinkHit).init(allocator);
-    var images = std.array_list.Managed(ImagePlacement).init(allocator);
+    var rows: std.ArrayList(Row) = .empty;
+    var links: std.ArrayList(LinkHit) = .empty;
+    var images: std.ArrayList(ImagePlacement) = .empty;
     const layout_width = @max(width, 1);
     var line_index: usize = 0;
     var table_index: usize = 0;
@@ -227,8 +227,8 @@ pub fn build(
         line_index += 1;
     }
 
-    var elements = std.array_list.Managed(Element).init(allocator);
-    try elements.append(.{
+    var elements: std.ArrayList(Element) = .empty;
+    try elements.append(allocator, .{
         .line = -1,
         .top = 0,
         .height = 0,
@@ -250,7 +250,7 @@ pub fn build(
         const end = index;
         const source_line: f64 = @floatFromInt(block.source_line);
         const source_end: f64 = @floatFromInt(block.source_end_line orelse block.source_line);
-        try elements.append(.{
+        try elements.append(allocator, .{
             .line = source_line,
             .top = @floatFromInt(start),
             .height = @floatFromInt(end - start),
@@ -264,7 +264,7 @@ pub fn build(
         });
     }
 
-    const owned_elements = try elements.toOwnedSlice();
+    const owned_elements = try elements.toOwnedSlice(allocator);
     var anchors = std.StringHashMap(usize).init(allocator);
     for (owned_elements, 0..) |element, element_index| {
         if (element.anchor) |anchor| {
@@ -275,10 +275,10 @@ pub fn build(
 
     return .{
         .arena = arena,
-        .rows = try rows.toOwnedSlice(),
+        .rows = try rows.toOwnedSlice(allocator),
         .elements = owned_elements,
-        .links = try links.toOwnedSlice(),
-        .images = try images.toOwnedSlice(),
+        .links = try links.toOwnedSlice(allocator),
+        .images = try images.toOwnedSlice(allocator),
         .anchors = anchors,
         .source_map = SourceLineMap(Element).init(owned_elements),
         .width = @max(width, 1),
@@ -287,9 +287,9 @@ pub fn build(
 
 fn appendLineRows(
     allocator: Allocator,
-    rows: *std.array_list.Managed(Row),
-    links: *std.array_list.Managed(LinkHit),
-    images: *std.array_list.Managed(ImagePlacement),
+    rows: *std.ArrayList(Row),
+    links: *std.ArrayList(LinkHit),
+    images: *std.ArrayList(ImagePlacement),
     line: Line,
     total_width: usize,
     options: BuildOptions,
@@ -302,7 +302,7 @@ fn appendLineRows(
     }
     if (line.rule) {
         const row_index = rows.items.len;
-        try rows.append(.{
+        try rows.append(allocator, .{
             .spans = line.spans,
             .continuation = line.continuation,
             .indent = line.indent,
@@ -325,7 +325,7 @@ fn appendLineRows(
             .top, .middle, .bottom => true,
             else => false,
         };
-        try rows.append(.{
+        try rows.append(allocator, .{
             .spans = line.spans,
             .continuation = line.continuation,
             .indent = inset,
@@ -352,7 +352,7 @@ fn appendLineRows(
         else
             try continuationRow(allocator, line, spans);
         const row_index = rows.items.len;
-        try rows.append(.{
+        try rows.append(allocator, .{
             .spans = row_spans,
             .copy_info = .{ .join = joins.items[row_index_in_line], .synthetic_prefix = if (row_index_in_line == 0) 0 else continuationWidth(line) },
             .continuation = line.continuation,
@@ -388,9 +388,9 @@ fn findSpec(specs: []const ImageSpec, url: []const u8) ?*const ImageSpec {
 /// line and continuation forms occupy the same columns on the text baseline.
 fn appendInlineRows(
     allocator: Allocator,
-    rows: *std.array_list.Managed(Row),
-    links: *std.array_list.Managed(LinkHit),
-    images: *std.array_list.Managed(ImagePlacement),
+    rows: *std.ArrayList(Row),
+    links: *std.ArrayList(LinkHit),
+    images: *std.ArrayList(ImagePlacement),
     line: Line,
     width: usize,
     inset: usize,
@@ -449,13 +449,13 @@ fn appendInlineRows(
                         part.image = null;
                         try projected.append(allocator, part);
                         if (span.link) |href| {
-                            if (href.len != 0) try links.append(.{ .row = baseline, .start = inset + x, .end = inset + x + cells, .href = href });
+                            if (href.len != 0) try links.append(allocator, .{ .row = baseline, .start = inset + x, .end = inset + x + cells, .href = href });
                         }
                     }
                 },
                 .atomic => {
                     const image = span.image.?;
-                    try images.append(.{
+                    try images.append(allocator, .{
                         .row = start + segment.y.snap(),
                         .col = inset + x,
                         .cols = cells,
@@ -472,7 +472,7 @@ fn appendInlineRows(
         }
         for (0..box.height.snap()) |_| {
             const is_baseline = rows.items.len == baseline;
-            try rows.append(.{
+            try rows.append(allocator, .{
                 .spans = if (is_baseline) projected.items else &.{},
                 .block = line.block,
                 .list_item = line.list_item,
@@ -521,7 +521,7 @@ fn continuationRow(allocator: Allocator, line: Line, spans: []const Span) ![]con
 
 fn collectLinks(
     allocator: Allocator,
-    links: *std.array_list.Managed(LinkHit),
+    links: *std.ArrayList(LinkHit),
     row: usize,
     inset: usize,
     spans: []const Span,
@@ -531,7 +531,7 @@ fn collectLinks(
         const width = markdown.textWidth(span.text);
         if (span.link) |href| {
             if (href.len > 0) {
-                try links.append(.{
+                try links.append(allocator, .{
                     .row = row,
                     .start = column,
                     .end = column + width,

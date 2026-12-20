@@ -1,21 +1,23 @@
 // Port of `src/vs/editor/common/model/bracketPairsTextModelPart/bracketPairsTree/nodeReader.ts`.
 const std = @import("std");
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const tree = @import("./bracketPairsTree.zig");
 
 /// Finds the longest reusable child at monotonically increasing offsets.
 pub const NodeReader = struct {
+    allocator: std.mem.Allocator,
     nextNodes: ArrayList(*tree.AstNode),
     offsets: ArrayList(tree.Length),
     idxs: std.ArrayList(usize),
     lastOffset: tree.Length = 0,
 
     pub fn init(allocator: std.mem.Allocator, root: *tree.AstNode) NodeReader {
-        var nextNodes = ArrayList(*tree.AstNode).init(allocator);
-        nextNodes.append(root) catch unreachable;
-        var offsets = ArrayList(tree.Length).init(allocator);
-        offsets.append(0) catch unreachable;
+        var nextNodes: ArrayList(*tree.AstNode) = .empty;
+        nextNodes.append(allocator, root) catch unreachable;
+        var offsets: ArrayList(tree.Length) = .empty;
+        offsets.append(allocator, 0) catch unreachable;
         return .{
+            .allocator = allocator,
             .nextNodes = nextNodes,
             .offsets = offsets,
             .idxs = .empty,
@@ -23,9 +25,9 @@ pub const NodeReader = struct {
     }
 
     pub fn deinit(self: *NodeReader) void {
-        self.idxs.deinit(self.nextNodes.allocator);
-        self.offsets.deinit();
-        self.nextNodes.deinit();
+        self.idxs.deinit(self.allocator);
+        self.offsets.deinit(self.allocator);
+        self.nextNodes.deinit(self.allocator);
     }
 
     pub fn readLongestNodeAt(self: *NodeReader, offset: tree.Length, opened: tree.SmallImmutableSet, maxCacheableLength: ?tree.Length) ?*tree.AstNode {
@@ -38,9 +40,9 @@ pub const NodeReader = struct {
                 if (tree.lengthLessThanEqual(tree.lengthAdd(curNodeOffset, curNode.length), offset)) {
                     self.nextNodeAfterCurrent();
                 } else if (getNextChildIdx(curNode, null)) |childIdx| {
-                    self.nextNodes.append(curNode.child(childIdx).?) catch unreachable;
-                    self.offsets.append(curNodeOffset) catch unreachable;
-                    self.idxs.append(self.nextNodes.allocator, childIdx) catch unreachable;
+                    self.nextNodes.append(self.allocator, curNode.child(childIdx).?) catch unreachable;
+                    self.offsets.append(self.allocator, curNodeOffset) catch unreachable;
+                    self.idxs.append(self.allocator, childIdx) catch unreachable;
                 } else {
                     self.nextNodeAfterCurrent();
                 }
@@ -51,9 +53,9 @@ pub const NodeReader = struct {
                     return curNode;
                 }
                 if (getNextChildIdx(curNode, null)) |childIdx| {
-                    self.nextNodes.append(curNode.child(childIdx).?) catch unreachable;
-                    self.offsets.append(curNodeOffset) catch unreachable;
-                    self.idxs.append(self.nextNodes.allocator, childIdx) catch unreachable;
+                    self.nextNodes.append(self.allocator, curNode.child(childIdx).?) catch unreachable;
+                    self.offsets.append(self.allocator, curNodeOffset) catch unreachable;
+                    self.idxs.append(self.allocator, childIdx) catch unreachable;
                 } else {
                     self.nextNodeAfterCurrent();
                     return null;
@@ -72,8 +74,8 @@ pub const NodeReader = struct {
             const parent = last(self.nextNodes).?;
             const currentIdx = self.idxs.items[self.idxs.items.len - 1];
             if (getNextChildIdx(parent, currentIdx)) |nextIdx| {
-                self.nextNodes.append(parent.child(nextIdx).?) catch unreachable;
-                self.offsets.append(tree.lengthAdd(currentOffset.?, currentNode.?.length)) catch unreachable;
+                self.nextNodes.append(self.allocator, parent.child(nextIdx).?) catch unreachable;
+                self.offsets.append(self.allocator, tree.lengthAdd(currentOffset.?, currentNode.?.length)) catch unreachable;
                 self.idxs.items[self.idxs.items.len - 1] = nextIdx;
                 break;
             } else {

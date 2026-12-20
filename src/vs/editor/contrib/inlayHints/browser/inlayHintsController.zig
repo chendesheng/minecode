@@ -78,7 +78,7 @@ pub const InlayHintsController = struct {
     /// of hints before the cursor so it does not jump while they refresh.
     typing_line: ?usize = null,
     typing_until_ms: i64 = 0,
-    fixed_widths: std.ArrayListUnmanaged(usize) = .empty,
+    fixed_widths: std.ArrayList(usize) = .empty,
     const ProviderListener = struct { emitter: *Emitter(void), id: usize };
 
     pub fn create(editor: *Editor) !*InlayHintsController {

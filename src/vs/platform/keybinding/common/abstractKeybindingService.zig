@@ -78,7 +78,7 @@ pub const AbstractKeybindingService = struct {
     document_has_focus_fn: *const fn (context: *anyopaque) bool,
     listener_context: *anyopaque,
 
-    current_chords: std.array_list.Managed(CurrentChord),
+    current_chords: std.ArrayList(CurrentChord),
     current_chord_status: ?IStatusHandle = null,
     ignore_single_modifiers: ModifierSet = .{},
     current_single_modifier: ?SingleModifierChord = null,
@@ -110,14 +110,14 @@ pub const AbstractKeybindingService = struct {
             .resolve_user_binding_fn = resolve_user_binding_fn,
             .document_has_focus_fn = document_has_focus_fn,
             .listener_context = listener_context,
-            .current_chords = std.array_list.Managed(CurrentChord).init(allocator),
+            .current_chords = .empty,
             .onDidUpdateKeybindings = emitter.Emitter(void).init(allocator),
         };
     }
 
     pub fn deinit(self: *AbstractKeybindingService) void {
         self.leaveChordMode();
-        self.current_chords.deinit();
+        self.current_chords.deinit(self.allocator);
         self.onDidUpdateKeybindings.deinit();
         self.arena.deinit();
     }
@@ -158,12 +158,12 @@ pub const AbstractKeybindingService = struct {
     pub fn lookupKeybindings(self: *AbstractKeybindingService, allocator: Allocator, command_id: []const u8) ![]ResolvedKeybinding {
         const items = try self.resolver.lookupKeybindings(allocator, command_id);
         defer allocator.free(items);
-        var result = std.array_list.Managed(ResolvedKeybinding).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(ResolvedKeybinding) = .empty;
+        errdefer result.deinit(allocator);
         for (items) |item| {
-            if (item.resolvedKeybinding) |resolved| try result.append(resolved);
+            if (item.resolvedKeybinding) |resolved| try result.append(allocator, resolved);
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     pub fn lookupKeybinding(self: *AbstractKeybindingService, allocator: Allocator, command_id: []const u8, enforce_context_check: bool) !?ResolvedKeybinding {
@@ -336,7 +336,7 @@ pub const AbstractKeybindingService = struct {
     }
 
     fn expectAnotherChord(self: *AbstractKeybindingService, first_chord: []const u8, keypress_label: ?[]const u8) void {
-        self.current_chords.append(.{ .keypress = first_chord, .label = keypress_label }) catch return;
+        self.current_chords.append(self.allocator, .{ .keypress = first_chord, .label = keypress_label }) catch return;
         const label = keypress_label orelse "";
         const message = if (self.current_chords.items.len == 1)
             std.fmt.allocPrint(self.arena.allocator(), "({s}) was pressed. Waiting for second key of chord...", .{label}) catch return

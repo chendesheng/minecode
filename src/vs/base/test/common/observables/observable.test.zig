@@ -2453,7 +2453,7 @@ const DerivedChangesTracker = struct {
     const Self = @This();
     const Summary = struct {
         allocator: Allocator,
-        changes: std.array_list.Managed(DerivedChangeEntry),
+        changes: std.ArrayList(DerivedChangeEntry),
     };
 
     allocator: Allocator,
@@ -2465,7 +2465,7 @@ const DerivedChangesTracker = struct {
         const self: *Self = @ptrCast(@alignCast(context));
         return .{
             .allocator = self.allocator,
-            .changes = std.array_list.Managed(DerivedChangeEntry).init(self.allocator),
+            .changes = .empty,
         };
     }
 
@@ -2473,12 +2473,12 @@ const DerivedChangesTracker = struct {
         const self: *Self = @ptrCast(@alignCast(context));
         if (change_context.didChange(self.signal1.erased)) {
             if (change_context.changeAs(SignalMessage)) |change| {
-                try summary.changes.append(.{ .key = .signal1, .message = change.msg });
+                try summary.changes.append(summary.allocator, .{ .key = .signal1, .message = change.msg });
             }
         }
         if (change_context.didChange(self.signal2_derived.erased)) {
             if (change_context.changeAs([]const u8)) |change| {
-                try summary.changes.append(.{ .key = .signal2Derived, .message = change.* });
+                try summary.changes.append(summary.allocator, .{ .key = .signal2Derived, .message = change.* });
             }
         }
         return true;
@@ -2492,7 +2492,7 @@ const DerivedChangesTracker = struct {
     }
 
     fn destroySummary(_: *anyopaque, summary: *Summary) void {
-        summary.changes.deinit();
+        summary.changes.deinit(summary.allocator);
     }
 
     fn interface(self: *Self) ob.IChangeTracker(Summary) {
@@ -2512,7 +2512,7 @@ const SingleSignalTracker = struct {
     const Self = @This();
     const Summary = struct {
         allocator: Allocator,
-        changes: std.array_list.Managed(SignalMessage),
+        changes: std.ArrayList(SignalMessage),
     };
 
     allocator: Allocator,
@@ -2523,7 +2523,7 @@ const SingleSignalTracker = struct {
         const self: *Self = @ptrCast(@alignCast(context));
         return .{
             .allocator = self.allocator,
-            .changes = std.array_list.Managed(SignalMessage).init(self.allocator),
+            .changes = .empty,
         };
     }
 
@@ -2531,7 +2531,7 @@ const SingleSignalTracker = struct {
         const self: *Self = @ptrCast(@alignCast(context));
         if (change_context.didChange(self.signal2.erased)) {
             if (change_context.changeAs(SignalMessage)) |change| {
-                try summary.changes.append(change.*);
+                try summary.changes.append(summary.allocator, change.*);
             }
         }
         return true;
@@ -2544,7 +2544,7 @@ const SingleSignalTracker = struct {
     }
 
     fn destroySummary(_: *anyopaque, summary: *Summary) void {
-        summary.changes.deinit();
+        summary.changes.deinit(summary.allocator);
     }
 
     fn interface(self: *Self) ob.IChangeTracker(Summary) {
@@ -3645,17 +3645,17 @@ test "observables regression: derivedWithCancellationToken and waitForState alre
 
     const CancelCtx = struct {
         dep: ob.Observable(i32),
-        tokens: std.array_list.Managed(cancellation.CancellationToken),
+        tokens: std.ArrayList(cancellation.CancellationToken),
         fn compute(self: *@This(), reader: *ob.IReader, token: cancellation.CancellationToken) !i32 {
-            try self.tokens.append(token);
+            try self.tokens.append(std.testing.allocator, token);
             return self.dep.read(reader) * 10;
         }
     };
     var cctx = CancelCtx{
         .dep = dep.observable(),
-        .tokens = std.array_list.Managed(cancellation.CancellationToken).init(allocator),
+        .tokens = .empty,
     };
-    defer cctx.tokens.deinit();
+    defer cctx.tokens.deinit(std.testing.allocator);
     const d = try ob.derivedWithCancellationToken(i32, allocator, &cctx, CancelCtx.compute, null);
     defer d.destroy();
     const keep = try ob.keepObserved(i32, allocator, d.observable());

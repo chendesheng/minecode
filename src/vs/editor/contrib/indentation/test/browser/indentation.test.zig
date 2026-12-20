@@ -74,10 +74,10 @@ fn setupConfiguration(allocator: Allocator, rules: IndentationRule) !void {
 }
 
 fn applyEdits(model: *TestModel, operations: []const ISingleEditOperation) !void {
-    var edits = std.array_list.Managed(@import("../../../../test/common/port/testSupport.zig").Edit).init(model.allocator);
-    defer edits.deinit();
+    var edits: std.ArrayList(@import("../../../../test/common/port/testSupport.zig").Edit) = .empty;
+    defer edits.deinit(model.allocator);
     for (operations) |op| {
-        try edits.append(.{ .range = op.range, .text = op.text orelse "" });
+        try edits.append(model.allocator, .{ .range = op.range, .text = op.text orelse "" });
     }
     try model.applyEdits(edits.items);
 }

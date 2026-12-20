@@ -429,11 +429,11 @@ test "ListWidget: splice preserves traits after the spliced range" {
     widget.view.setDomRenderer(itemRenderer());
     try fixture.paint(&widget, ui.Rect.fromFloats(0, 0, 20, 20));
 
-    var rendered: std.array_list.Managed(usize) = .init(allocator);
-    defer rendered.deinit();
+    var rendered: std.ArrayList(usize) = .empty;
+    defer rendered.deinit(allocator);
     for (0..widget.count()) |index| {
         const node = widget.view.domElement(index) orelse continue;
-        if (node.hasClass(@backingInt(list_css.Class.selected))) try rendered.append(index);
+        if (node.hasClass(@backingInt(list_css.Class.selected))) try rendered.append(allocator, index);
     }
     try testing.expectEqualSlices(usize, &.{ 1, 6, 8 }, rendered.items);
 }

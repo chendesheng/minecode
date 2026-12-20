@@ -16,7 +16,7 @@
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const dispatch = @import("windowDispatch.zig");
 
 pub fn PromiseResult(comptime T: type) type {
@@ -175,7 +175,7 @@ pub fn Promise(comptime T: type) type {
                 .allocator = allocator,
                 .io = io,
                 .options = options,
-                .subscribers = ArrayList(*Continuation).init(allocator),
+                .subscribers = .empty,
             };
             return self;
         }
@@ -195,7 +195,7 @@ pub fn Promise(comptime T: type) type {
             }
             self.destroyed = true;
             self.mutex.unlock(self.io);
-            self.subscribers.deinit();
+            self.subscribers.deinit(self.allocator);
             self.allocator.destroy(self);
         }
 
@@ -328,7 +328,7 @@ pub fn Promise(comptime T: type) type {
                 // A non-matching settled promise never invokes the callback.
                 self.mutex.unlock(self.io);
             } else {
-                self.subscribers.append(continuation) catch |err| {
+                self.subscribers.append(self.allocator, continuation) catch |err| {
                     self.active_continuations -= 1;
                     self.mutex.unlock(self.io);
                     self.allocator.destroy(continuation);

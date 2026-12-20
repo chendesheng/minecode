@@ -246,7 +246,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         /// Browser-shaped row templates.
         dom_renderer: ?list.DomRenderer = null,
         options: Options = .{},
-        rendered: std.array_list.Managed(*Node),
+        rendered: std.ArrayList(*Node),
         selection_context: ?*anyopaque = null,
         on_activate: ?*const fn (context: ?*anyopaque, element: T) void = null,
         /// Single-row counterpart of the list view's focus indexes. Selection
@@ -267,7 +267,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         pre_splice_selected_index: ?usize = null,
         pre_splice_focus_index: ?usize = null,
         /// Scratch projection returned by `getSelection`.
-        selection_buffer: std.array_list.Managed(T),
+        selection_buffer: std.ArrayList(T),
         /// Model event subscriptions disposed in `deinit`.
         splice_rendered_sub: ?event_mod.SignalSubscription = null,
         splice_model_sub: ?event_mod.SignalSubscription = null,
@@ -289,8 +289,8 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         sticky_rect: ui.Rect = .{},
         /// Portable tree find state.
         find_open: bool = false,
-        find_pattern: std.array_list.Managed(u8),
-        find_previous_pattern: std.array_list.Managed(u8),
+        find_pattern: std.ArrayList(u8),
+        find_previous_pattern: std.ArrayList(u8),
         find_mode: TreeFindMode = .highlight,
         find_match_type: TreeFindMatchType = .fuzzy,
         find_match_count: usize = 0,
@@ -350,15 +350,15 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                     .get_template_id = getTemplateId,
                 }),
                 .options = validated_options,
-                .rendered = std.array_list.Managed(*Node).init(allocator),
+                .rendered = .empty,
                 .selection_nodes = .empty,
-                .selection_buffer = std.array_list.Managed(T).init(allocator),
+                .selection_buffer = .empty,
                 .sticky_nodes = .empty,
                 .on_did_change_sticky_scroll_focused = .init(allocator),
                 .sticky_constrained = .empty,
                 .sticky_row_buffer = .empty,
-                .find_pattern = std.array_list.Managed(u8).init(allocator),
-                .find_previous_pattern = std.array_list.Managed(u8).init(allocator),
+                .find_pattern = .empty,
+                .find_previous_pattern = .empty,
                 .find_match_rows = .empty,
                 .on_did_change_find_open_state = .init(allocator),
                 .on_did_change_find_pattern = .init(allocator),
@@ -392,18 +392,18 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             self.on_did_change_find_pattern.deinit();
             self.on_did_render_find.deinit();
             self.sticky_nodes.deinit(self.allocator);
-            self.rendered.deinit();
+            self.rendered.deinit(self.allocator);
             self.selection_nodes.deinit(self.allocator);
-            self.selection_buffer.deinit();
-            self.find_pattern.deinit();
-            self.find_previous_pattern.deinit();
+            self.selection_buffer.deinit(self.allocator);
+            self.find_pattern.deinit(self.allocator);
+            self.find_previous_pattern.deinit(self.allocator);
             self.find_match_rows.deinit(self.allocator);
             self.allocator.destroy(self);
         }
 
         fn syncInitialProjection(self: *Self) !void {
             self.rendered.clearRetainingCapacity();
-            try self.indexModel().collectRendered(&self.rendered);
+            try self.indexModel().collectRendered(self.allocator, &self.rendered);
             if (self.rendered.items.len == 0) {
                 self.find_total_count = 0;
                 self.find_match_count = 0;
@@ -433,7 +433,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             const after = start + delete_count;
             const tail_len = old_len - after;
 
-            try self.rendered.ensureTotalCapacity(new_len);
+            try self.rendered.ensureTotalCapacity(self.allocator, new_len);
             const buf = self.rendered.allocatedSlice();
             if (tail_len > 0 and data.elements.len != delete_count) {
                 if (data.elements.len > delete_count) {
@@ -1328,7 +1328,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             for (self.widget.getSelection()) |index| {
                 if (index >= self.rendered.items.len) continue;
                 const element = nodeElement(self.rendered.items[index]) orelse continue;
-                self.selection_buffer.append(element) catch break;
+                self.selection_buffer.append(self.allocator, element) catch break;
             }
             return self.selection_buffer.items;
         }
@@ -1895,7 +1895,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
 
         pub fn setFindPattern(self: *Self, pattern: []const u8) !void {
             self.find_pattern.clearRetainingCapacity();
-            try self.find_pattern.appendSlice(pattern);
+            try self.find_pattern.appendSlice(self.allocator, pattern);
             try self.on_did_change_find_pattern.fire(self.find_pattern.items);
             try self.syncFindModelFilter();
             self.focusFirstFindMatch();
@@ -1933,7 +1933,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         pub fn closeFind(self: *Self) void {
             if (!self.find_open) return;
             self.find_previous_pattern.clearRetainingCapacity();
-            self.find_previous_pattern.appendSlice(self.find_pattern.items) catch {};
+            self.find_previous_pattern.appendSlice(self.allocator, self.find_pattern.items) catch {};
             self.setFindPattern("") catch {};
             self.find_open = false;
             self.on_did_change_find_open_state.fire(self.find_open) catch {};
@@ -2047,7 +2047,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             const root_count = self.modelRoot().render_node_count;
             if (self.rendered.items.len != root_count or self.widget.count() != root_count) {
                 self.rendered.clearRetainingCapacity();
-                try self.indexModel().collectRendered(&self.rendered);
+                try self.indexModel().collectRendered(self.allocator, &self.rendered);
                 const elements: []const list.Element = if (self.rendered.items.len == 0)
                     &.{}
                 else

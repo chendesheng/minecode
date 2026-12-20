@@ -27,7 +27,7 @@ fn expectSegments(allocator: Allocator, content: []const u8, decorations: []cons
     var segments = try LineDecorationsNormalizer.normalize(allocator, content, decorations);
     defer {
         for (segments.items) |*segment| segment.deinit(allocator);
-        segments.deinit();
+        segments.deinit(allocator);
     }
 
     try std.testing.expectEqual(expected.len, segments.items.len);

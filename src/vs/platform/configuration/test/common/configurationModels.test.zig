@@ -240,9 +240,9 @@ fn modelWithOverrides(allocator: std.mem.Allocator, value_text: []const u8, keys
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const value = try std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), value_text, .{});
-    var overrides = std.array_list.Managed(configuration_models.OverrideIdentifier).init(arena.allocator());
+    var overrides: std.ArrayList(configuration_models.OverrideIdentifier) = .empty;
     for (specs) |spec| {
-        try overrides.append(.{
+        try overrides.append(arena.allocator(), .{
             .identifiers = spec.identifiers,
             .keys = spec.keys,
             .contents = try std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), spec.contents, .{}),

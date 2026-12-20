@@ -94,27 +94,27 @@ pub fn searchComparer(a: Node, b: Node, sort_order: SearchSortOrder) i32 {
 /// Port of `createParentList`: the element itself followed by its parents,
 /// stopping before the text heading.
 pub fn createParentList(allocator: Allocator, element: Node) ![]Node {
-    var parents = std.array_list.Managed(Node).init(allocator);
-    errdefer parents.deinit();
+    var parents: std.ArrayList(Node) = .empty;
+    errdefer parents.deinit(allocator);
     var current: ?Node = element;
     while (current) |node| {
         switch (node) {
             .heading => break,
             .folder => |folder| {
-                try parents.append(node);
+                try parents.append(allocator, node);
                 current = if (folder.parent_folder) |parent| Node{ .folder = parent } else Node{ .heading = folder.heading };
             },
             .file => |file| {
-                try parents.append(node);
+                try parents.append(allocator, node);
                 current = Node{ .folder = file.parent_folder };
             },
             .match => |match| {
-                try parents.append(node);
+                try parents.append(allocator, node);
                 current = Node{ .file = match.parent_file };
             },
         }
     }
-    return try parents.toOwnedSlice();
+    return try parents.toOwnedSlice(allocator);
 }
 
 /// Port of `compareLevels` from `searchActionsRemoveReplace.ts`.

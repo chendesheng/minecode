@@ -54,10 +54,10 @@ pub const View = struct {
     margin: TerminalMargin,
     scrollbar: TerminalScrollbar,
     view_zones: view_zones_mod.ViewZones,
-    view_parts: std.array_list.Managed(*ViewPart),
+    view_parts: std.ArrayList(*ViewPart),
     /// Parts collected after the text pass and prepared/rendered by the host
     /// in the upstream coordinated-rendering stages.
-    pending_parts: std.array_list.Managed(*ViewPart),
+    pending_parts: std.ArrayList(*ViewPart),
     content_overlays: ViewOverlays,
     margin_overlays: ViewOverlays,
     is_focused: bool = false,
@@ -74,8 +74,8 @@ pub const View = struct {
             .margin = TerminalMargin.init(allocator),
             .scrollbar = TerminalScrollbar.init(allocator),
             .view_zones = view_zones_mod.ViewZones.init(allocator),
-            .view_parts = std.array_list.Managed(*ViewPart).init(allocator),
-            .pending_parts = std.array_list.Managed(*ViewPart).init(allocator),
+            .view_parts = .empty,
+            .pending_parts = .empty,
             .content_overlays = undefined,
             .margin_overlays = undefined,
         };
@@ -97,20 +97,20 @@ pub const View = struct {
         self.overlay_widgets.deinit();
         self.margin.deinit();
         self.scrollbar.deinit();
-        self.view_parts.deinit();
-        self.pending_parts.deinit();
+        self.view_parts.deinit(self.allocator);
+        self.pending_parts.deinit(self.allocator);
         self.content_overlays.deinit();
         self.margin_overlays.deinit();
     }
 
     pub fn addViewPart(self: *View, part: *ViewPart) !void {
-        try self.view_parts.append(part);
+        try self.view_parts.append(self.allocator, part);
     }
 
     fn addOverlay(self: *View, group: *ViewOverlays, overlay: *DynamicViewOverlay) !void {
         // Register each container in construction order with its first child.
         const first = group.dynamic_overlays.items.len == 0;
-        if (first) try self.view_parts.ensureUnusedCapacity(1);
+        if (first) try self.view_parts.ensureUnusedCapacity(self.allocator, 1);
         try group.addDynamicOverlay(overlay);
         if (first) self.view_parts.appendAssumeCapacity(&group.base);
     }
@@ -194,7 +194,7 @@ pub const View = struct {
     fn getViewPartsToRender(self: *View) !void {
         self.pending_parts.clearRetainingCapacity();
         for (self.view_parts.items) |part| {
-            if (part.shouldRender()) try self.pending_parts.append(part);
+            if (part.shouldRender()) try self.pending_parts.append(self.allocator, part);
         }
     }
 

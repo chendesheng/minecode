@@ -4,7 +4,7 @@
 // after the new value was published and observers were notified.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const base = @import("../base.zig");
 const baseObservable = @import("../observables/baseObservable.zig");
 const deps = @import("../commonFacade/deps.zig");
@@ -50,7 +50,7 @@ pub fn LazyObservableValue(comptime T: type, comptime TChange: type) type {
                 .value = initial_value,
                 .equality = equality,
                 .dispose_value = null,
-                .deltas = ArrayList(TChange).init(allocator),
+                .deltas = .empty,
             };
             self.tx_observer = .{ .context = self, .vtable = &tx_observer_vtable };
             self.base.self_handle = self.erased();
@@ -63,7 +63,7 @@ pub fn LazyObservableValue(comptime T: type, comptime TChange: type) type {
             self.destroyed = true;
             std.debug.assert(self.base.observerCount() == 0);
             if (self.dispose_value) |dispose| dispose(self.dispose_value_context, self.allocator, self.value);
-            self.deltas.deinit();
+            self.deltas.deinit(self.allocator);
             self.base.deinit();
             self.allocator.destroy(self);
         }
@@ -155,7 +155,7 @@ pub fn LazyObservableValue(comptime T: type, comptime TChange: type) type {
             self.is_up_to_date = false;
             self.value = value;
             if (change) |delta| {
-                self.deltas.append(delta) catch |err| {
+                self.deltas.append(self.allocator, delta) catch |err| {
                     deps.onUnexpectedError(err, "lazy observable delta list");
                 };
             }

@@ -303,14 +303,14 @@ pub const ViewsRegistry = struct {
 /// Port of IViewContainersRegistry, with explicit native view factories.
 pub const ViewContainersRegistry = struct {
     allocator: Allocator,
-    containers: std.array_list.Managed(*ViewContainer),
+    containers: std.ArrayList(*ViewContainer),
     on_did_register: Emitter(ContainerRegistration),
     on_did_deregister: Emitter(ContainerRegistration),
 
     pub fn init(allocator: Allocator) ViewContainersRegistry {
         return .{
             .allocator = allocator,
-            .containers = std.array_list.Managed(*ViewContainer).init(allocator),
+            .containers = .empty,
             .on_did_register = Emitter(ContainerRegistration).init(allocator),
             .on_did_deregister = Emitter(ContainerRegistration).init(allocator),
         };
@@ -318,7 +318,7 @@ pub const ViewContainersRegistry = struct {
 
     pub fn deinit(self: *ViewContainersRegistry) void {
         for (self.containers.items) |container| self.allocator.destroy(container);
-        self.containers.deinit();
+        self.containers.deinit(self.allocator);
         self.on_did_register.deinit();
         self.on_did_deregister.deinit();
     }
@@ -349,7 +349,7 @@ pub const ViewContainersRegistry = struct {
             .is_default = options.is_default,
             .do_not_register_open_command = options.do_not_register_open_command,
         };
-        try self.containers.append(container);
+        try self.containers.append(self.allocator, container);
         try self.on_did_register.fire(.{ .container = container, .location = location });
         return container;
     }
@@ -383,12 +383,12 @@ pub const ViewContainersRegistry = struct {
 
     /// Containers registered at `location`, in registration order.
     pub fn getAll(self: *const ViewContainersRegistry, location: ViewContainerLocation, allocator: Allocator) ![]*const ViewContainer {
-        var result = std.array_list.Managed(*const ViewContainer).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(*const ViewContainer) = .empty;
+        errdefer result.deinit(allocator);
         for (self.containers.items) |container| {
-            if (container.location == location) try result.append(container);
+            if (container.location == location) try result.append(allocator, container);
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     pub fn getViewContainerLocation(self: *const ViewContainersRegistry, id: []const u8) ?ViewContainerLocation {

@@ -237,8 +237,8 @@ pub const PaneCompositePart = struct {
     last_active_id: ?[]const u8 = null,
     title_label: TitleLabel = .{},
     /// `CompositePart.collectCompositeActions` result.
-    primary_actions: std.array_list.Managed(TitleAction),
-    secondary_actions: std.array_list.Managed(TitleAction),
+    primary_actions: std.ArrayList(TitleAction),
+    secondary_actions: std.ArrayList(TitleAction),
     /// Upstream toggles the `has-actions` class on the title area.
     has_actions: bool = false,
     /// `AbstractPaneCompositePart.compositeBarPosition`: `null` while the part
@@ -263,8 +263,8 @@ pub const PaneCompositePart = struct {
             .location = location,
             .pane_composites = .empty,
             .bar = composite_bar.CompositeBarModel.init(allocator),
-            .primary_actions = std.array_list.Managed(TitleAction).init(allocator),
-            .secondary_actions = std.array_list.Managed(TitleAction).init(allocator),
+            .primary_actions = .empty,
+            .secondary_actions = .empty,
             .on_did_change_view_focus = .init(allocator),
             .on_did_change_view_visibility = .init(allocator),
             .on_did_pane_composite_open = Emitter(OpenEvent).init(allocator),
@@ -563,8 +563,8 @@ pub const PaneCompositePart = struct {
         self.on_did_change_view_visibility.deinit();
         self.on_did_pane_composite_open.deinit();
         self.on_did_pane_composite_close.deinit();
-        self.secondary_actions.deinit();
-        self.primary_actions.deinit();
+        self.secondary_actions.deinit(self.allocator);
+        self.primary_actions.deinit(self.allocator);
         self.bar.deinit();
         self.pane_composites.deinit(self.allocator);
     }
@@ -829,8 +829,8 @@ pub const PaneCompositePart = struct {
     ) !void {
         self.primary_actions.clearRetainingCapacity();
         self.secondary_actions.clearRetainingCapacity();
-        try self.primary_actions.appendSlice(primary);
-        try self.secondary_actions.appendSlice(secondary);
+        try self.primary_actions.appendSlice(self.allocator, primary);
+        try self.secondary_actions.appendSlice(self.allocator, secondary);
         self.has_actions = self.primary_actions.items.len > 0 or self.secondary_actions.items.len > 0;
     }
 

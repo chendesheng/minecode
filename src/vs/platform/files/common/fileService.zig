@@ -134,10 +134,10 @@ pub const DiskFileService = struct {
     pub fn readDirectory(self: *DiskFileService, path: []const u8, allocator: Allocator) ![]DirEntry {
         var dir = try Io.Dir.openDirAbsolute(self.io, path, .{ .iterate = true });
         defer dir.close(self.io);
-        var entries = std.array_list.Managed(DirEntry).init(allocator);
+        var entries: std.ArrayList(DirEntry) = .empty;
         errdefer {
             for (entries.items) |entry| allocator.free(entry.name);
-            entries.deinit();
+            entries.deinit(allocator);
         }
         var iterator = dir.iterate();
         while (try iterator.next(self.io)) |entry| {
@@ -147,9 +147,9 @@ pub const DiskFileService = struct {
                 .sym_link => files.FileType.SymbolicLink,
                 else => files.FileType.Unknown,
             };
-            try entries.append(.{ .name = try allocator.dupe(u8, entry.name), .type = type_flags });
+            try entries.append(allocator, .{ .name = try allocator.dupe(u8, entry.name), .type = type_flags });
         }
-        return entries.toOwnedSlice();
+        return entries.toOwnedSlice(allocator);
     }
 
     pub fn freeDirectory(allocator: Allocator, entries: []DirEntry) void {
@@ -210,12 +210,12 @@ test "DiskFileService reads, writes, stats and removes files" {
     var service = DiskFileService.init(allocator, io);
     defer service.deinit();
     const Listener = struct {
-        fn onChange(change: files.FileChange, changes: *std.array_list.Managed(files.FileChangeType)) anyerror!void {
-            try changes.append(change.type);
+        fn onChange(change: files.FileChange, changes: *std.ArrayList(files.FileChangeType)) anyerror!void {
+            try changes.append(allocator, change.type);
         }
     };
-    var changes = std.array_list.Managed(files.FileChangeType).init(allocator);
-    defer changes.deinit();
+    var changes: std.ArrayList(files.FileChangeType) = .empty;
+    defer changes.deinit(allocator);
     _ = try service.listen(&changes, Listener.onChange);
     try std.testing.expect(!service.exists(path));
     var data = try VSBuffer.fromString(allocator, "hello");
@@ -347,7 +347,7 @@ pub const FileOperationEvent = struct {
 pub const ProviderFileService = struct {
     allocator: Allocator,
     providers: std.StringHashMap(files.IFileSystemProvider),
-    registrations: std.array_list.Managed(*ProviderRegistration),
+    registrations: std.ArrayList(*ProviderRegistration),
     on_did_files_change: @import("../../../base/common/event.zig").Emitter(files.FileChangesEvent),
     on_did_run_operation: @import("../../../base/common/event.zig").Emitter(FileOperationEvent),
 
@@ -441,7 +441,7 @@ pub const ProviderFileService = struct {
         return .{
             .allocator = allocator,
             .providers = std.StringHashMap(files.IFileSystemProvider).init(allocator),
-            .registrations = std.array_list.Managed(*ProviderRegistration).init(allocator),
+            .registrations = .empty,
             .active_watchers = .init(allocator),
             .on_did_watch_error = .init(allocator),
             .internal_changes = .init(allocator),
@@ -455,7 +455,7 @@ pub const ProviderFileService = struct {
         self.active_watchers.deinit();
         self.internal_changes.deinit();
         self.on_did_watch_error.deinit();
-        self.registrations.deinit();
+        self.registrations.deinit(self.allocator);
         self.providers.deinit();
         self.on_did_files_change.deinit();
         self.on_did_run_operation.deinit();
@@ -475,7 +475,7 @@ pub const ProviderFileService = struct {
         errdefer _ = self.providers.remove(registration.scheme);
         if (provider.on_did_watch_error) |errors| registration.error_listener = try errors.listen(registration, ProviderRegistration.watchError);
         errdefer if (registration.error_listener) |id| provider.on_did_watch_error.?.unlisten(id);
-        try self.registrations.append(registration);
+        try self.registrations.append(self.allocator, registration);
         provider.addChangeListener(.{ .context = registration, .callback = providerChanged });
         return @import("../../../base/common/lifecycle.zig").IDisposable.from(ProviderRegistration, registration, ProviderRegistration.dispose);
     }
@@ -874,28 +874,28 @@ pub const ProviderFileService = struct {
         if (!files.FileType.isDirectory(stat_info.type)) return result;
 
         if (resolve_to) |targets| {
-            var children = std.array_list.Managed(files.FileStat).init(allocator);
+            var children: std.ArrayList(files.FileStat) = .empty;
             for (targets) |target| {
                 const name = resourceBasename(target);
                 const child_resource = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ resource, name });
                 const child_path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ path, name });
                 const child = try resolveResource(self, allocator, child_resource, provider, child_path, null);
-                try children.append(child);
+                try children.append(allocator, child);
             }
-            result.children = try children.toOwnedSlice();
+            result.children = try children.toOwnedSlice(allocator);
             return result;
         }
 
         const entries = try self.readOwnedDirectory(provider, path);
         defer self.freeOwnedDirectory(entries);
-        var children = std.array_list.Managed(files.FileStat).init(allocator);
+        var children: std.ArrayList(files.FileStat) = .empty;
         for (entries) |entry| {
             const child_resource = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ resource, entry.name });
             const child_path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ path, entry.name });
             const child = try resolveResource(self, allocator, child_resource, provider, child_path, null);
-            try children.append(child);
+            try children.append(allocator, child);
         }
-        result.children = try children.toOwnedSlice();
+        result.children = try children.toOwnedSlice(allocator);
         return result;
     }
 

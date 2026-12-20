@@ -43,7 +43,7 @@ const IWorkspace = workspace_mod.IWorkspace;
 pub const LinksInfo = struct {
     allocator: Allocator,
     links: []MdLink,
-    links_storage: std.ArrayListUnmanaged(MdLink) = .empty,
+    links_storage: std.ArrayList(MdLink) = .empty,
     definitions: LinkDefinitionSet,
 
     pub fn deinit(self: *LinksInfo) void {
@@ -64,8 +64,8 @@ const Context = struct {
     document_dir: URI,
     no_link: *const NoLinkRanges,
     workspace: IWorkspace,
-    links: std.array_list.Managed(MdLink),
-    inline_ranges: std.array_list.Managed(Range),
+    links: std.ArrayList(MdLink),
+    inline_ranges: std.ArrayList(Range),
     inline_ranges_sorted: bool = false,
     /// True while scanning reference links after the inline-link pass; starts
     /// inside an inline link are then suppressed, matching upstream
@@ -88,14 +88,14 @@ pub fn compute(
         .document_dir = doc_dir,
         .no_link = no_link,
         .workspace = workspace,
-        .links = std.array_list.Managed(MdLink).init(allocator),
-        .inline_ranges = std.array_list.Managed(Range).init(allocator),
+        .links = .empty,
+        .inline_ranges = .empty,
     };
-    errdefer context.links.deinit();
-    defer context.inline_ranges.deinit();
+    errdefer context.links.deinit(context.allocator);
+    defer context.inline_ranges.deinit(context.allocator);
     const est_links = @min(document.text.len / 64 + 8, 8192);
-    try context.links.ensureTotalCapacity(est_links);
-    try context.inline_ranges.ensureTotalCapacity(est_links / 2 + 8);
+    try context.links.ensureTotalCapacity(context.allocator, est_links);
+    try context.inline_ranges.ensureTotalCapacity(context.allocator, est_links / 2 + 8);
 
     try scanInlineRange(&context, 0, document.text.len);
     sortAndCompactRanges(&context);
@@ -106,9 +106,7 @@ pub fn compute(
     try scanAutoLinks(&context);
     try scanHtmlLinks(&context);
 
-    var links_storage = context.links.moveToUnmanaged();
-    errdefer links_storage.deinit(allocator);
-    const links = links_storage.items;
+    const links = context.links.items;
     var def_count: usize = 0;
     for (links) |*link| {
         if (link.* == .definition) def_count += 1;
@@ -125,7 +123,7 @@ pub fn compute(
     return .{
         .allocator = allocator,
         .links = links,
-        .links_storage = links_storage,
+        .links_storage = context.links,
         .definitions = definitions,
     };
 }
@@ -313,8 +311,8 @@ fn scanInlineRange(context: *Context, start: usize, end: usize) !void {
             is_angle,
             title_range,
         );
-        try context.links.append(.{ .link = .{ .source = source, .href = href } });
-        try context.inline_ranges.append(link_range);
+        try context.links.append(context.allocator, .{ .link = .{ .source = source, .href = href } });
+        try context.inline_ranges.append(context.allocator, link_range);
 
         if (is_image or std.mem.indexOf(u8, inner, "![") != null or std.mem.indexOf(u8, inner, "!(") != null) {
             try scanInlineRange(context, open + 1, close);
@@ -657,7 +655,7 @@ fn appendReferenceLink(
         .is_angle_bracket_link = false,
         .title_range = null,
     };
-    try context.links.append(.{ .link = .{
+    try context.links.append(context.allocator, .{ .link = .{
         .source = source,
         .href = .{ .reference = .{ .ref = reference } },
     } });
@@ -741,8 +739,8 @@ fn scanDefinitions(context: *Context) !void {
             ),
             .href = href,
         };
-        try context.links.append(.{ .definition = definition });
-        try context.inline_ranges.append(link_range);
+        try context.links.append(context.allocator, .{ .definition = definition });
+        try context.inline_ranges.append(context.allocator, link_range);
     }
 }
 
@@ -772,7 +770,7 @@ fn scanAutoLinks(context: *Context) !void {
                         if (href == .external) {
                             const range = rangeAt(context.document, index, close + 1);
                             const href_range = rangeAt(context.document, index + 1, close);
-                            try context.links.append(.{ .auto_link = .{
+                            try context.links.append(context.allocator, .{ .auto_link = .{
                                 .source = .{
                                     .range = range,
                                     .resource = context.document_uri,
@@ -903,7 +901,7 @@ fn scanHtmlLinks(context: *Context) !void {
                             null,
                         );
                         source.is_html_link = true;
-                        try context.links.append(.{ .link = .{
+                        try context.links.append(context.allocator, .{ .link = .{
                             .source = source,
                             .href = href,
                         } });

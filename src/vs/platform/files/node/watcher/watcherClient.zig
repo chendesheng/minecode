@@ -78,9 +78,9 @@ pub const UniversalWatcherClient = struct {
     delivery: @import("../../../../base/common/windowDispatch.zig").Task = .{},
     scan_cancel: std.atomic.Value(bool) = .init(false),
 
-    changes: std.array_list.Managed(ChangeBatch),
-    logs: std.array_list.Managed(LogItem),
-    errors: std.array_list.Managed(ErrorItem),
+    changes: std.ArrayList(ChangeBatch),
+    logs: std.ArrayList(LogItem),
+    errors: std.ArrayList(ErrorItem),
 
     on_change: Emitter([]const FileChange),
     on_log: Emitter(ILogMessage),
@@ -95,18 +95,18 @@ pub const UniversalWatcherClient = struct {
             .io_state = undefined,
             .control = if (is_windows) CreateEventW(null, .FALSE, .FALSE, null) orelse return error.WakeupFailed else try Io.Threaded.pipe2(.{ .NONBLOCK = true, .CLOEXEC = true }),
             .io = undefined,
-            .changes = std.array_list.Managed(ChangeBatch).init(queue_allocator),
-            .logs = std.array_list.Managed(LogItem).init(queue_allocator),
-            .errors = std.array_list.Managed(ErrorItem).init(queue_allocator),
+            .changes = .empty,
+            .logs = .empty,
+            .errors = .empty,
             .on_change = Emitter([]const FileChange).init(allocator),
             .on_log = Emitter(ILogMessage).init(allocator),
             .on_error = Emitter(WatcherError).init(allocator),
         };
         errdefer self.closeControl();
         errdefer {
-            self.changes.deinit();
-            self.logs.deinit();
-            self.errors.deinit();
+            self.changes.deinit(queue_allocator);
+            self.logs.deinit(queue_allocator);
+            self.errors.deinit(queue_allocator);
             self.on_change.deinit();
             self.on_log.deinit();
             self.on_error.deinit();
@@ -124,9 +124,9 @@ pub const UniversalWatcherClient = struct {
         self.stop();
         self.delivery.schedule(null);
         self.freeQueued();
-        self.changes.deinit();
-        self.logs.deinit();
-        self.errors.deinit();
+        self.changes.deinit(queue_allocator);
+        self.logs.deinit(queue_allocator);
+        self.errors.deinit(queue_allocator);
         self.on_change.deinit();
         self.on_log.deinit();
         self.on_error.deinit();
@@ -216,12 +216,12 @@ pub const UniversalWatcherClient = struct {
     /// Drains the worker queues on the main thread and fires the upstream
     /// callbacks. Returns true when anything was delivered.
     pub fn poll(self: *UniversalWatcherClient) bool {
-        var change_batches = std.array_list.Managed(ChangeBatch).init(queue_allocator);
-        defer change_batches.deinit();
-        var logs = std.array_list.Managed(LogItem).init(queue_allocator);
-        defer logs.deinit();
-        var errors = std.array_list.Managed(ErrorItem).init(queue_allocator);
-        defer errors.deinit();
+        var change_batches: std.ArrayList(ChangeBatch) = .empty;
+        defer change_batches.deinit(queue_allocator);
+        var logs: std.ArrayList(LogItem) = .empty;
+        defer logs.deinit(queue_allocator);
+        var errors: std.ArrayList(ErrorItem) = .empty;
+        defer errors.deinit(queue_allocator);
 
         self.mutex.lockUncancelable(self.io);
         std.mem.swap(@TypeOf(change_batches), &change_batches, &self.changes);
@@ -358,7 +358,7 @@ pub const UniversalWatcherClient = struct {
 
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
-        self.changes.append(.{ .items = items }) catch {
+        self.changes.append(queue_allocator, .{ .items = items }) catch {
             for (items) |item| queue_allocator.free(@constCast(item.resource));
             queue_allocator.free(items);
             return;
@@ -370,7 +370,7 @@ pub const UniversalWatcherClient = struct {
         const copy = queue_allocator.dupe(u8, message.message) catch return;
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
-        self.logs.append(.{ .type = message.type, .message = copy }) catch {
+        self.logs.append(queue_allocator, .{ .type = message.type, .message = copy }) catch {
             queue_allocator.free(copy);
             return;
         };
@@ -381,7 +381,7 @@ pub const UniversalWatcherClient = struct {
         const copy = std.fmt.allocPrint(queue_allocator, fmt, args) catch return;
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
-        self.errors.append(.{ .message = copy, .failed_request = failed_request }) catch {
+        self.errors.append(queue_allocator, .{ .message = copy, .failed_request = failed_request }) catch {
             queue_allocator.free(copy);
             return;
         };

@@ -63,9 +63,9 @@ pub const TextSearchWorker = struct {
     progress: ?search.SearchProgressListener = null,
 
     /// Main-thread-owned messages routed out of `.message` events.
-    messages: std.ArrayListUnmanaged(search.SearchMessage) = .empty,
+    messages: std.ArrayList(search.SearchMessage) = .empty,
     /// Files displaced while routing messages / waiting for work.
-    pending_files: std.ArrayListUnmanaged(Item) = .empty,
+    pending_files: std.ArrayList(Item) = .empty,
     pending_head: usize = 0,
     stash: ?WorkerEvent = null,
     cancelled: std.atomic.Value(bool) = .init(false),
@@ -138,18 +138,18 @@ pub const TextSearchWorker = struct {
 
     /// Transfers up to `max_files` queued files to the caller.
     pub fn takeBatch(self: *TextSearchWorker, allocator: Allocator, max_files: usize) ![]Item {
-        var result = std.array_list.Managed(Item).init(allocator);
-        errdefer result.deinit();
-        if (max_files == 0) return result.toOwnedSlice();
+        var result: std.ArrayList(Item) = .empty;
+        errdefer result.deinit(allocator);
+        if (max_files == 0) return result.toOwnedSlice(allocator);
 
         if (self.stash) |event| {
             self.stash = null;
-            self.routeEvent(event, &result, max_files);
+            self.routeEvent(allocator, event, &result, max_files);
         }
         while (self.pending_head < self.pending_files.items.len and result.items.len < max_files) {
             const item = self.pending_files.items[self.pending_head];
             self.pending_head += 1;
-            try result.append(item);
+            try result.append(allocator, item);
         }
         if (self.pending_head == self.pending_files.items.len) {
             self.pending_files.clearRetainingCapacity();
@@ -158,20 +158,20 @@ pub const TextSearchWorker = struct {
         while (result.items.len < max_files) {
             const maybe_event = self.worker.tryReceive(self.io) catch break;
             const event = maybe_event orelse break;
-            self.routeEvent(event, &result, max_files);
+            self.routeEvent(allocator, event, &result, max_files);
             if (self.stash != null) break;
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
-    fn routeEvent(self: *TextSearchWorker, event: WorkerEvent, result: *std.array_list.Managed(Item), max_files: usize) void {
+    fn routeEvent(self: *TextSearchWorker, allocator: Allocator, event: WorkerEvent, result: *std.ArrayList(Item), max_files: usize) void {
         const owned = event;
         switch (owned) {
             .file => |transfer| {
                 var mutable = transfer;
                 const item = mutable.take();
                 if (result.items.len < max_files) {
-                    result.append(item) catch {
+                    result.append(allocator, item) catch {
                         self.stash = .{ .file = ui.Transfer(Item).init(item) };
                     };
                 } else {

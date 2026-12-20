@@ -101,8 +101,8 @@ pub const PanelPart = struct {
     /// Composite-bar hover, including nested label and badge elements.
     hovered_id: ?[]const u8 = null,
     /// Title elements used for hit testing in the window document.
-    title_nodes: std.array_list.Managed(TitleNode),
-    title_action_nodes: std.array_list.Managed(TitleNode),
+    title_nodes: std.ArrayList(TitleNode),
+    title_action_nodes: std.ArrayList(TitleNode),
     menu_service: ?*menus.MenuService = null,
     context_keys: ?*const @import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService = null,
     title_menu: ?*menus.Menu = null,
@@ -145,8 +145,8 @@ pub const PanelPart = struct {
                 "workbench.parts.panel",
                 .panel,
             ),
-            .title_nodes = std.array_list.Managed(TitleNode).init(allocator),
-            .title_action_nodes = std.array_list.Managed(TitleNode).init(allocator),
+            .title_nodes = .empty,
+            .title_action_nodes = .empty,
         };
         // PanelPart always shows its composite bar in the title.
         part.pane.composite_bar_position = .title;
@@ -299,8 +299,8 @@ pub const PanelPart = struct {
             node.release();
         }
         self.base.title_area = null;
-        self.title_nodes.deinit();
-        self.title_action_nodes.deinit();
+        self.title_nodes.deinit(self.allocator);
+        self.title_action_nodes.deinit(self.allocator);
         if (self.title_menu) |menu| {
             menu.deinit();
             self.allocator.destroy(menu);
@@ -1263,7 +1263,7 @@ pub fn renderTitle(
         }
 
         _ = try composite_row.appendChild(tab);
-        try part.title_nodes.append(.{ .id = item.id, .node = tab });
+        try part.title_nodes.append(part.allocator, .{ .id = item.id, .node = tab });
     }
 
     const spacer = try doc.createElement(.div);
@@ -1297,7 +1297,7 @@ pub fn renderTitle(
             action.label();
         _ = try button.appendText(label);
         _ = try root.appendChild(button);
-        try part.title_action_nodes.append(.{ .id = action.id(), .node = button });
+        try part.title_action_nodes.append(part.allocator, .{ .id = action.id(), .node = button });
     };
 
     if (focused_id) |id| {

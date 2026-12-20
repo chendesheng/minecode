@@ -26,7 +26,7 @@ pub fn SlabPool(comptime T: type, comptime initial_cap: usize, comptime max_slab
             used: usize = 0,
         };
 
-        slabs: std.ArrayListUnmanaged(Slab) = .empty,
+        slabs: std.ArrayList(Slab) = .empty,
         slab_index: usize = 0,
         free_head: ?*Slot = null,
 
@@ -113,7 +113,7 @@ pub fn IntrusiveSlabPool(
             used: usize = 0,
         };
 
-        slabs: std.ArrayListUnmanaged(Slab) = .empty,
+        slabs: std.ArrayList(Slab) = .empty,
         slab_index: usize = 0,
         free_head: ?*T = null,
 
@@ -244,7 +244,7 @@ pub fn PageSlabPool(
             }
         };
 
-        chunks: std.ArrayListUnmanaged(Chunk) = .empty,
+        chunks: std.ArrayList(Chunk) = .empty,
         chunk_index: usize = 0,
         free_head: ?*T = null,
 

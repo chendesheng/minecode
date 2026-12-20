@@ -3,7 +3,7 @@
 // Decoration ids use stable range+level hashes (upstream uses strings).
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const TextModel = @import("../textModel.zig").TextModel;
 const Model = @import("../../model.zig");
 const ModelDecoration = Model.ModelDecoration;
@@ -118,8 +118,8 @@ pub const ColorizedBracketPairsDecorationProvider = struct {
     }
 
     pub fn getDecorationsInRange(self: *ColorizedBracketPairsDecorationProvider, range: Range, ownerId: usize, filterOutValidation: bool, onlyMinimapDecorations: bool) !std.ArrayList(ModelDecoration) {
-        var result = std.ArrayList(ModelDecoration).init(self.allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(ModelDecoration) = .empty;
+        errdefer result.deinit(self.allocator);
         try self.appendDecorationsInRange(range, ownerId, filterOutValidation, onlyMinimapDecorations, &result);
         return result;
     }

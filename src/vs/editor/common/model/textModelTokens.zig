@@ -4,7 +4,7 @@
 // arena. The TUI drives background tokenization with `poll` instead of the
 // upstream scheduler; the state/accuracy rules stay upstream-shaped.
 const std = @import("std");
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const Allocator = std.mem.Allocator;
 const Pair = @import("../../../base/common/utils.zig").Pair;
 const pair = @import("../../../base/common/utils.zig").pair;
@@ -219,10 +219,10 @@ pub const TokenizerWithStateStoreAndTextModel = struct {
 
         const allocator = self.textModel().getAllocator();
         const languageId = self.textModel().getLanguageId();
-        var result = ArrayList(LineTokens).init(allocator);
+        var result: ArrayList(LineTokens) = .empty;
         errdefer {
             for (result.items) |*lineTokens| lineTokens.deinit();
-            result.deinit();
+            result.deinit(allocator);
         }
 
         var state = lineStartState;
@@ -235,7 +235,7 @@ pub const TokenizerWithStateStoreAndTextModel = struct {
             var text: std.ArrayList(u8) = .empty;
             errdefer text.deinit(allocator);
             try text.appendSlice(allocator, line);
-            try result.append(LineTokens.init(allocator, tokens, text, self._languageIdCodec));
+            try result.append(allocator, LineTokens.init(allocator, tokens, text, self._languageIdCodec));
             state = r.endState;
         }
 
@@ -284,7 +284,7 @@ pub const TokenizerWithStateStoreAndTextModel = struct {
         var likelyRelevantLines = res.likelyRelevantLines;
         defer {
             for (likelyRelevantLines.items) |line| line.deinit();
-            likelyRelevantLines.deinit();
+            likelyRelevantLines.deinit(self.textModel().getAllocator());
         }
         const initialState = res.initialState;
 
@@ -303,10 +303,10 @@ const String = @import("../../../base/common/strings.zig").String;
 
 pub fn findLikelyRelevantLines(model: *TextModel, lineNumber: usize, _store: ?*TokenizerWithStateStore) !struct { likelyRelevantLines: ArrayList(String), initialState: ?IState } {
     var nonWhitespaceColumn = try model.getLineFirstNonWhitespaceColumn(lineNumber);
-    var likelyRelevantLines = ArrayList(String).init(model.getAllocator());
+    var likelyRelevantLines: ArrayList(String) = .empty;
     errdefer {
         for (likelyRelevantLines.items) |line| line.deinit();
-        likelyRelevantLines.deinit();
+        likelyRelevantLines.deinit(model.getAllocator());
     }
     var initialState: ?IState = null;
     var i = lineNumber - 1;
@@ -314,7 +314,7 @@ pub fn findLikelyRelevantLines(model: *TextModel, lineNumber: usize, _store: ?*T
         const newNonWhitespaceIndex = try model.getLineFirstNonWhitespaceColumn(i);
         if (newNonWhitespaceIndex == 0) continue;
         if (newNonWhitespaceIndex < nonWhitespaceColumn) {
-            try likelyRelevantLines.append(try model.getLineContent(i));
+            try likelyRelevantLines.append(model.getAllocator(), try model.getLineContent(i));
             nonWhitespaceColumn = newNonWhitespaceIndex;
             initialState = if (_store) |store| store.getStartState(i) else null;
             if (initialState != null) break;

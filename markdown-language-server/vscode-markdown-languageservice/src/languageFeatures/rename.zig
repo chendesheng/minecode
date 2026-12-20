@@ -367,7 +367,7 @@ pub const MdRenameProvider = struct {
                     old_pos: Position,
                     new_slug: []const u8,
                 };
-                var changed_headers = std.array_list.Managed(ChangedHeader).init(scratch);
+                var changed_headers: std.ArrayList(ChangedHeader) = .empty;
 
                 var index: usize = 0;
                 while (index < old_toc.entries.len) : (index += 1) {
@@ -379,7 +379,7 @@ pub const MdRenameProvider = struct {
                         continue;
                     }
                     if (!slugify_mod.eqlIgnoreCase(old_entry.slug, new_entry.slug)) {
-                        try changed_headers.append(.{
+                        try changed_headers.append(scratch, .{
                             .old_pos = old_entry.declaration_range.start,
                             .new_slug = new_entry.slug,
                         });

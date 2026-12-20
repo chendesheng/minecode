@@ -119,8 +119,8 @@ pub fn prepareQuery(allocator: Allocator, original_input: []const u8) !PreparedQ
     }
 
     var values: ?[]PreparedQueryPiece = null;
-    var pieces = std.array_list.Managed(PreparedQueryPiece).init(allocator);
-    defer pieces.deinit();
+    var pieces: std.ArrayList(PreparedQueryPiece) = .empty;
+    defer pieces.deinit(allocator);
     var split = std.mem.splitScalar(u8, original, ' ');
     var split_count: usize = 0;
     while (split.next()) |_| split_count += 1;
@@ -135,7 +135,7 @@ pub fn prepareQuery(allocator: Allocator, original_input: []const u8) !PreparedQ
                 allocator.free(piece_normalized.normalized_lowercase);
                 continue;
             }
-            try pieces.append(.{
+            try pieces.append(allocator, .{
                 .original = try allocator.dupe(u8, original_piece),
                 .originalLowercase = try lower(allocator, original_piece),
                 .pathNormalized = piece_normalized.path_normalized,
@@ -144,7 +144,7 @@ pub fn prepareQuery(allocator: Allocator, original_input: []const u8) !PreparedQ
                 .expectContiguousMatch = queryExpectsExactMatch(original_piece),
             });
         }
-        if (pieces.items.len > 0) values = try pieces.toOwnedSlice();
+        if (pieces.items.len > 0) values = try pieces.toOwnedSlice(allocator);
     }
 
     return .{

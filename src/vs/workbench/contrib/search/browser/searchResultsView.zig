@@ -154,12 +154,12 @@ pub const SearchViewDataSource = struct {
         allocator: Allocator,
         collapse: CollapseState,
     ) ![]VisibleRow {
-        var rows = std.array_list.Managed(VisibleRow).init(allocator);
-        errdefer rows.deinit();
+        var rows: std.ArrayList(VisibleRow) = .empty;
+        errdefer rows.deinit(allocator);
         const roots = try self.getRootChildren(allocator);
         defer allocator.free(roots);
         try self.appendVisible(allocator, roots, 0, collapse, &rows);
-        return try rows.toOwnedSlice();
+        return try rows.toOwnedSlice(allocator);
     }
 
     fn appendVisible(
@@ -168,11 +168,11 @@ pub const SearchViewDataSource = struct {
         nodes: []const Node,
         depth: usize,
         collapse: CollapseState,
-        rows: *std.array_list.Managed(VisibleRow),
+        rows: *std.ArrayList(VisibleRow),
     ) !void {
         for (nodes) |node| {
             if (collapse.on_visit) |visit| visit(collapse.context, node);
-            try rows.append(.{ .node = node, .depth = depth });
+            try rows.append(allocator, .{ .node = node, .depth = depth });
             if (node == .match) continue;
             if (collapse.is_collapsed(collapse.context, node)) continue;
             {

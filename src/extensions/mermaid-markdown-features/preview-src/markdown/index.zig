@@ -212,7 +212,7 @@ pub const Renderer = struct {
             .unicode => "unicode",
             .ascii => "ascii",
         };
-        var argv: std.ArrayListUnmanaged([]const u8) = .empty;
+        var argv: std.ArrayList([]const u8) = .empty;
         defer argv.deinit(job.allocator);
         try argv.appendSlice(job.allocator, &.{ job.command, "render", "-", "--format", format, "--output", "-" });
         if (kind == .png) {

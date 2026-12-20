@@ -61,10 +61,10 @@ pub const ParsedDefinition = struct {
 /// Port of `MdLinkComputer.#getLinkDefinitions` restricted to the fields the
 /// document symbol provider needs.
 pub fn collect(allocator: Allocator, document: *const TextDocument, ranges: *const NoLinkRanges) !Definitions {
-    var items = std.array_list.Managed(LinkDefinition).init(allocator);
+    var items: std.ArrayList(LinkDefinition) = .empty;
     errdefer {
         for (items.items) |item| allocator.free(item.label);
-        items.deinit();
+        items.deinit(allocator);
     }
 
     for (0..document.lineCount()) |line_number| {
@@ -73,7 +73,7 @@ pub fn collect(allocator: Allocator, document: *const TextDocument, ranges: *con
         const parsed = parseDefinitionLine(line) orelse continue;
         const label = try allocator.dupe(u8, parsed.label);
         errdefer allocator.free(label);
-        try items.append(.{
+        try items.append(allocator, .{
             .label = label,
             .source_range = Range.create(line_number, 0, line_number, line.len),
             .label_range = Range.create(
@@ -85,7 +85,7 @@ pub fn collect(allocator: Allocator, document: *const TextDocument, ranges: *con
         });
     }
 
-    return .{ .allocator = allocator, .items = try items.toOwnedSlice() };
+    return .{ .allocator = allocator, .items = try items.toOwnedSlice(allocator) };
 }
 
 /// Matches `^([\t ]*\[(?!\^)((?:\\\]|\\\[|[^\]\[\n])+)\]:[\t ]*)([^<]\S*|<...>)`

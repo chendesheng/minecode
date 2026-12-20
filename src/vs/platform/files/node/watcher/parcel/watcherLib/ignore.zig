@@ -35,15 +35,15 @@ pub const Ignore = struct {
 
         const arena = self.arena.allocator();
         var paths: std.ArrayList([]const u8) = .empty;
-        var sources = std.array_list.Managed(glob.Source).init(arena);
+        var sources: std.ArrayList(glob.Source) = .empty;
 
-        var directories = std.array_list.Managed(glob.Source).init(arena);
+        var directories: std.ArrayList(glob.Source) = .empty;
         const common = @import("../../../../common/watcher.zig");
         for (patterns) |pattern| {
             if (isGlob(pattern)) {
-                try sources.append(common.normalizeWatcherPattern(root, .{ .string = pattern }));
+                try sources.append(arena, common.normalizeWatcherPattern(root, .{ .string = pattern }));
                 if (std.mem.endsWith(u8, pattern, "/**")) {
-                    try directories.append(common.normalizeWatcherPattern(root, .{ .string = pattern[0 .. pattern.len - 3] }));
+                    try directories.append(arena, common.normalizeWatcherPattern(root, .{ .string = pattern[0 .. pattern.len - 3] }));
                 }
             } else {
                 const resolved = if (std.fs.path.isAbsolute(pattern))

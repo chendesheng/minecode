@@ -18,20 +18,20 @@ pub const DirEntry = struct {
 
 pub const DirTree = struct {
     allocator: Allocator,
-    entries: std.array_list.Managed(DirEntry),
+    entries: std.ArrayList(DirEntry),
     index: std.StringHashMap(usize),
 
     pub fn init(allocator: Allocator) DirTree {
         return .{
             .allocator = allocator,
-            .entries = std.array_list.Managed(DirEntry).init(allocator),
+            .entries = .empty,
             .index = std.StringHashMap(usize).init(allocator),
         };
     }
 
     pub fn deinit(self: *DirTree) void {
         for (self.entries.items) |entry| self.allocator.free(entry.path);
-        self.entries.deinit();
+        self.entries.deinit(self.allocator);
         self.index.deinit();
     }
 
@@ -43,7 +43,7 @@ pub const DirTree = struct {
         }
         const owned = try self.allocator.dupe(u8, path);
         errdefer self.allocator.free(owned);
-        try self.entries.append(.{ .path = owned, .mtime_ns = mtime_ns, .is_dir = is_dir });
+        try self.entries.append(self.allocator, .{ .path = owned, .mtime_ns = mtime_ns, .is_dir = is_dir });
         errdefer _ = self.entries.pop();
         try self.index.put(owned, self.entries.items.len - 1);
     }

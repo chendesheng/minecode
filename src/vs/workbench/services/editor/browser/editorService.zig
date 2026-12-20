@@ -868,7 +868,7 @@ pub const EditorOpening = struct {
         group: GroupIdentifier,
     } = null,
     diff_progress: WindowTask = .{},
-    reload_jobs: std.array_list.Managed(*TextFileRead),
+    reload_jobs: std.ArrayList(*TextFileRead),
     file_changes_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     working_copy_file_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     file_operation_service: ?@import("../../../../platform/files/common/files.zig").IFileService = null,
@@ -1129,7 +1129,7 @@ pub const EditorOpening = struct {
         }
         self.diff_cache.deinit();
         self.pending_opens.deinit(self.allocator);
-        self.reload_jobs.deinit();
+        self.reload_jobs.deinit(self.allocator);
     }
 
     pub fn ensureDiffWorker(self: *EditorOpening) !*DiffWorker {
@@ -2082,7 +2082,7 @@ pub const EditorOpening = struct {
             if (self.samePath(job.path, path)) return;
         }
         const read = TextFileRead.startWithListener(self.text_file_service, path, false, .{ .context = self, .queue = self.window_events, .run = reloadCompleted }) catch return;
-        self.reload_jobs.append(read) catch read.cancel();
+        self.reload_jobs.append(self.allocator, read) catch read.cancel();
     }
 
     fn reloadCompleted(context: *anyopaque, job: *TextFileRead) bool {

@@ -172,7 +172,7 @@ pub const JsonLanguageRuntime = struct {
         defer arena.deinit();
         const alloc = arena.allocator();
 
-        var folder_uris: std.ArrayListUnmanaged([]const u8) = .empty;
+        var folder_uris: std.ArrayList([]const u8) = .empty;
         for (self.workspace.getWorkspace().folders.items) |folder| {
             const uri = std_uri.encodedResource(alloc, .{
                 .scheme = "file",

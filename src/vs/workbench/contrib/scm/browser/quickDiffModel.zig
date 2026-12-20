@@ -318,8 +318,8 @@ pub const QuickDiffModel = struct {
     ignore_trim_whitespace: bool = true,
 
     quick_diffs: []QuickDiff = &.{},
-    all_changes: std.array_list.Managed(QuickDiffChange),
-    changes: std.array_list.Managed(QuickDiffChange),
+    all_changes: std.ArrayList(QuickDiffChange),
+    changes: std.ArrayList(QuickDiffChange),
     /// Visible-change indices per provider id.
     quick_diff_changes: std.StringHashMap(std.ArrayList(usize)),
     changes_version_id: u32,
@@ -434,11 +434,11 @@ pub const QuickDiffModel = struct {
 
         fn collectResolved(self: *PendingOriginals) ![]QuickDiff {
             const a = self.owner.allocator;
-            var result: std.array_list.Managed(QuickDiff) = .init(a);
-            try result.ensureTotalCapacity(self.originals.len);
+            var result: std.ArrayList(QuickDiff) = .empty;
+            try result.ensureTotalCapacity(a, self.originals.len);
             errdefer {
                 for (result.items) |*quick| quick.deinit(a);
-                result.deinit();
+                result.deinit(a);
             }
             for (self.originals) |*quick| {
                 const entry = self.owner.original_models.get(quick.original.resource_uri) orelse {
@@ -453,7 +453,7 @@ pub const QuickDiffModel = struct {
             }
             a.free(self.originals);
             self.originals = &.{};
-            return result.toOwnedSlice();
+            return result.toOwnedSlice(a);
         }
 
         fn destroy(self: *PendingOriginals) void {
@@ -487,14 +487,14 @@ pub const QuickDiffModel = struct {
     }
 
     fn pruneOriginalModels(self: *QuickDiffModel) void {
-        var stale = std.array_list.Managed(*OriginalModel).init(self.allocator);
-        defer stale.deinit();
+        var stale: std.ArrayList(*OriginalModel) = .empty;
+        defer stale.deinit(self.allocator);
         var it = self.original_models.valueIterator();
         while (it.next()) |value| {
             const entry = value.*;
             for (self.quick_diffs) |quick| {
                 if (std.mem.eql(u8, quick.original.resource_uri, entry.uri)) break;
-            } else stale.append(entry) catch return;
+            } else stale.append(self.allocator, entry) catch return;
         }
         for (stale.items) |entry| {
             _ = self.original_models.remove(entry.uri);
@@ -515,8 +515,8 @@ pub const QuickDiffModel = struct {
             .service = service,
             .resolver = resolver,
             .options = options,
-            .all_changes = std.array_list.Managed(QuickDiffChange).init(allocator),
-            .changes = std.array_list.Managed(QuickDiffChange).init(allocator),
+            .all_changes = .empty,
+            .changes = .empty,
             .quick_diff_changes = std.StringHashMap(std.ArrayList(usize)).init(allocator),
             .changes_version_id = model.getVersionId(),
             .on_did_change = Emitter(void).init(allocator),
@@ -562,8 +562,8 @@ pub const QuickDiffModel = struct {
         while (original_iterator.next()) |value| value.*.dispose(self.allocator);
         self.original_models.deinit(self.allocator);
         self.clearChanges();
-        self.all_changes.deinit();
-        self.changes.deinit();
+        self.all_changes.deinit(self.allocator);
+        self.changes.deinit(self.allocator);
         var iterator = self.quick_diff_changes.iterator();
         while (iterator.next()) |entry| entry.value_ptr.deinit(self.allocator);
         self.quick_diff_changes.deinit();
@@ -637,31 +637,31 @@ pub const QuickDiffModel = struct {
     }
 
     pub fn getQuickDiffResults(self: *QuickDiffModel, allocator: Allocator) ![]QuickDiffResult {
-        var results = std.array_list.Managed(QuickDiffResult).init(allocator);
+        var results: std.ArrayList(QuickDiffResult) = .empty;
         errdefer {
             for (results.items) |*result| freeResult(allocator, result);
-            results.deinit();
+            results.deinit(allocator);
         }
         for (self.quick_diffs) |quick| {
-            var changes = std.array_list.Managed(IChange).init(allocator);
-            defer changes.deinit();
+            var changes: std.ArrayList(IChange) = .empty;
+            defer changes.deinit(allocator);
             var changes2: std.ArrayList(LineRangeMapping) = .empty;
             defer changes2.deinit(allocator);
             for (self.all_changes.items) |change| {
                 if (!std.mem.eql(u8, change.provider_id, quick.id)) continue;
-                try changes.append(change.change);
+                try changes.append(allocator, change.change);
                 try changes2.append(allocator, change.change2.toLineRangeMapping());
             }
-            try results.append(.{
+            try results.append(allocator, .{
                 .provider_id = quick.id,
                 .provider_kind = quick.kind,
                 .original = try std.Uri.parse(quick.original.resource_uri),
                 .modified = self.model.uri(),
-                .changes = try changes.toOwnedSlice(),
+                .changes = try changes.toOwnedSlice(allocator),
                 .changes2 = try changes2.toOwnedSlice(allocator),
             });
         }
-        return results.toOwnedSlice();
+        return results.toOwnedSlice(allocator);
     }
 
     pub fn freeQuickDiffResults(allocator: Allocator, results: []QuickDiffResult) void {
@@ -792,15 +792,15 @@ pub const QuickDiffModel = struct {
 
     fn applyDiff(self: *QuickDiffModel, request: *DiffRequest) !void {
         const new_quick_diffs = request.originals;
-        var all_changes = std.array_list.Managed(QuickDiffChange).init(self.allocator);
+        var all_changes: std.ArrayList(QuickDiffChange) = .empty;
         errdefer {
             for (all_changes.items) |*change| change.deinit(self.allocator);
-            all_changes.deinit();
+            all_changes.deinit(self.allocator);
         }
-        var visible_changes = std.array_list.Managed(QuickDiffChange).init(self.allocator);
+        var visible_changes: std.ArrayList(QuickDiffChange) = .empty;
         errdefer {
             for (visible_changes.items) |*change| change.deinit(self.allocator);
-            visible_changes.deinit();
+            visible_changes.deinit(self.allocator);
         }
 
         const has_secondary = for (new_quick_diffs) |quick| {
@@ -817,11 +817,11 @@ pub const QuickDiffModel = struct {
             const original = try std.Uri.parse(quick.original.resource_uri);
 
             for (diff.changes) |mapping| {
-                try all_changes.ensureUnusedCapacity(1);
+                try all_changes.ensureUnusedCapacity(self.allocator, 1);
                 all_changes.appendAssumeCapacity(try self.convertMapping(quick, original, mapping));
                 if (quick.kind == .secondary and
                     overlapsPrimaryIndexed(&overlap_heads, overlap_entries.items, request.original_lines, quick_index, mapping)) continue;
-                try visible_changes.ensureUnusedCapacity(1);
+                try visible_changes.ensureUnusedCapacity(self.allocator, 1);
                 visible_changes.appendAssumeCapacity(try self.convertMapping(quick, original, mapping));
                 if (has_secondary) {
                     const key = OverlapKey{
@@ -861,8 +861,8 @@ pub const QuickDiffModel = struct {
         // Publish the complete result atomically after all allocations succeed.
         self.clearChanges();
         self.freeQuickDiffs();
-        self.all_changes.deinit();
-        self.changes.deinit();
+        self.all_changes.deinit(self.allocator);
+        self.changes.deinit(self.allocator);
         self.quick_diff_changes.deinit();
         self.quick_diffs = new_quick_diffs;
         request.originals = &.{};

@@ -1164,11 +1164,11 @@ fn prepareElementsImpl(self: *OutlinePane, elements: []const TreeElement) ![]con
         }
     }
     if (self.filter_text.items.len == 0) return pointers;
-    var result = std.array_list.Managed(*const TreeElement).init(arena);
+    var result: std.ArrayList(*const TreeElement) = .empty;
     for (pointers) |element| {
-        if (self.includeElement(element)) result.append(element) catch continue;
+        if (self.includeElement(element)) result.append(arena, element) catch continue;
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(arena);
 }
 
 fn includeElementImpl(self: *OutlinePane, element: *const TreeElement) bool {
@@ -1307,19 +1307,19 @@ fn findTreeElementById(roots: []const TreeElement, id: []const u8) ?*const TreeE
 }
 
 fn outlinePath(allocator: Allocator, roots: []const TreeElement, id: []const u8) ![]const *const TreeElement {
-    var path = std.array_list.Managed(*const TreeElement).init(allocator);
-    errdefer path.deinit();
+    var path: std.ArrayList(*const TreeElement) = .empty;
+    errdefer path.deinit(allocator);
     for (roots) |*root| {
-        if (try appendPath(&path, root, id)) return path.toOwnedSlice();
+        if (try appendPath(allocator, &path, root, id)) return path.toOwnedSlice(allocator);
     }
-    return path.toOwnedSlice();
+    return path.toOwnedSlice(allocator);
 }
 
-fn appendPath(path: *std.array_list.Managed(*const TreeElement), element: *const TreeElement, id: []const u8) !bool {
-    try path.append(element);
+fn appendPath(allocator: std.mem.Allocator, path: *std.ArrayList(*const TreeElement), element: *const TreeElement, id: []const u8) !bool {
+    try path.append(allocator, element);
     if (std.mem.eql(u8, element.id, id)) return true;
     for (element.children) |*child| {
-        if (try appendPath(path, child, id)) return true;
+        if (try appendPath(allocator, path, child, id)) return true;
     }
     _ = path.pop();
     return false;

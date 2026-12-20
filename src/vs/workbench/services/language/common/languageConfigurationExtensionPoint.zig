@@ -117,19 +117,19 @@ fn parseComments(arena: Allocator, object: std.json.ObjectMap) !CommentRule {
 }
 
 fn parsePairs(arena: Allocator, items: []const std.json.Value) ![]CharacterPair {
-    var result = std.array_list.Managed(CharacterPair).init(arena);
+    var result: std.ArrayList(CharacterPair) = .empty;
     for (items) |item| {
         if (item != .array or item.array.items.len < 2) continue;
         const open = item.array.items[0];
         const close = item.array.items[1];
         if (open != .string or close != .string) continue;
-        try result.append(.{ try arena.dupe(u8, open.string), try arena.dupe(u8, close.string) });
+        try result.append(arena, .{ try arena.dupe(u8, open.string), try arena.dupe(u8, close.string) });
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(arena);
 }
 
 fn parseAutoClosingPairs(arena: Allocator, items: []const std.json.Value) ![]IAutoClosingPairConditional {
-    var result = std.array_list.Managed(IAutoClosingPairConditional).init(arena);
+    var result: std.ArrayList(IAutoClosingPairConditional) = .empty;
     for (items) |item| {
         if (item != .object) continue;
         const open = stringField(item.object, "open") orelse continue;
@@ -144,9 +144,9 @@ fn parseAutoClosingPairs(arena: Allocator, items: []const std.json.Value) ![]IAu
                 not_in = try list.toOwnedSlice(arena);
             }
         }
-        try result.append(.{ .open = try arena.dupe(u8, open), .close = try arena.dupe(u8, close), .notIn = not_in });
+        try result.append(arena, .{ .open = try arena.dupe(u8, open), .close = try arena.dupe(u8, close), .notIn = not_in });
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(arena);
 }
 
 fn stringField(object: std.json.ObjectMap, name: []const u8) ?[]const u8 {

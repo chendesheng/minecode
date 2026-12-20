@@ -180,8 +180,8 @@ pub const CommandRegistry = struct {
 
     fn getPicks(context: *anyopaque, allocator: Allocator) anyerror![]CommandPick {
         const self: *CommandRegistry = @ptrCast(@alignCast(context));
-        var picks = std.array_list.Managed(CommandPick).init(allocator);
-        errdefer picks.deinit();
+        var picks: std.ArrayList(CommandPick) = .empty;
+        errdefer picks.deinit(allocator);
         for (self.menus.getMenuItems(palette)) |entry| {
             if (entry != .command) continue;
             const item = entry.command;
@@ -196,14 +196,14 @@ pub const CommandRegistry = struct {
             if (self.getRegistration(item.command.id)) |registration| {
                 if (registration.requires_editor and !self.editorAvailable()) continue;
             }
-            try picks.append(.{
+            try picks.append(allocator, .{
                 .command_id = item.command.id,
                 .label = item.command.title,
                 .category = item.command.category orelse "",
                 .description = item.command.tooltip orelse "",
             });
         }
-        return try picks.toOwnedSlice();
+        return try picks.toOwnedSlice(allocator);
     }
 };
 
@@ -229,12 +229,12 @@ test "CommandRegistry: registers once, filters editor commands and lists picks" 
     try registry.registerCommand(.{ .id = "workbench.action.files.save", .context = &state, .run = State.run }, .{ .id = "workbench.action.files.save", .title = "Save", .category = "File" }, .{});
     try registry.registerCommand(.{ .id = "actions.find", .context = &state, .run = State.run }, .{ .id = "actions.find", .title = "Find" }, .{ .requires_editor = true });
 
-    var picks = std.array_list.Managed(CommandPick).init(std.testing.allocator);
-    defer picks.deinit();
+    var picks: std.ArrayList(CommandPick) = .empty;
+    defer picks.deinit(std.testing.allocator);
     var source = registry.source();
     const all = try source.get_picks(source.context, std.testing.allocator);
     defer std.testing.allocator.free(all);
-    try picks.appendSlice(all);
+    try picks.appendSlice(std.testing.allocator, all);
     try std.testing.expectEqual(@as(usize, 1), picks.items.len);
 
     state.editor = true;

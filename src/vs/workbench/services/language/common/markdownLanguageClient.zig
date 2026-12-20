@@ -79,7 +79,7 @@ pub const Error = error{
 /// produced from `TextModel.getValue`'s `String.toArrayList`.
 pub const OwnedTextBuffer = struct {
     allocator: Allocator,
-    list: std.ArrayListUnmanaged(u8),
+    list: std.ArrayList(u8),
 
     pub fn fromString(fallback_allocator: Allocator, s: *strings.String) Allocator.Error!OwnedTextBuffer {
         const allocator = s.allocator orelse fallback_allocator;
@@ -90,7 +90,7 @@ pub const OwnedTextBuffer = struct {
     }
 
     pub fn fromText(allocator: Allocator, text: []const u8) Allocator.Error!OwnedTextBuffer {
-        var list: std.ArrayListUnmanaged(u8) = .empty;
+        var list: std.ArrayList(u8) = .empty;
         errdefer list.deinit(allocator);
         try list.appendSlice(allocator, text);
         return .{ .allocator = allocator, .list = list };
@@ -582,7 +582,7 @@ pub const Client = struct {
 
     /// Responses received out of order while `nextResponse` waits for a
     /// specific id. Main-thread-only.
-    deferred_responses: std.ArrayListUnmanaged(Response) = .empty,
+    deferred_responses: std.ArrayList(Response) = .empty,
     /// Main-thread-only: the worker channel reached EOF.
     worker_closed: bool = false,
 

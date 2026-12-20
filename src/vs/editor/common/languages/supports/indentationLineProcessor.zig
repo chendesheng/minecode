@@ -6,7 +6,7 @@
 // `autoIndent.zig` re-exports it.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const strings = @import("../../../../base/common/strings.zig");
 const regexp = @import("regexp");
@@ -199,9 +199,9 @@ pub const IndentationLineProcessor = struct {
         var temp = std.heap.ArenaAllocator.init(self.allocator);
         defer temp.deinit();
 
-        var text_and_metadata = ArrayList(TokenTextMetadata).init(temp.allocator());
+        var text_and_metadata: ArrayList(TokenTextMetadata) = .empty;
         const token_count = tokens.getCount();
-        try text_and_metadata.ensureTotalCapacity(token_count);
+        try text_and_metadata.ensureTotalCapacity(temp.allocator(), token_count);
         for (0..token_count) |token_index| {
             const token_type = tokens.getStandardTokenType(token_index);
             const text = tokens.getTokenText(token_index);

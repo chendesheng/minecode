@@ -198,7 +198,7 @@ fn adjustMultilineSelection(
     const common = strings.commonPrefixLength(variable_leading_whitespace, line_leading_whitespace);
     const prefix = variable_leading_whitespace[common..];
 
-    var out = std.ArrayListUnmanaged(u8).empty;
+    var out = std.ArrayList(u8).empty;
     errdefer out.deinit(allocator);
     var index: usize = 0;
     while (index < value.len) {
@@ -273,7 +273,7 @@ pub const ClipboardBasedVariableResolver = struct {
         if (clipboard_text.len == 0) return null;
 
         if (self.spread) {
-            var lines = std.ArrayListUnmanaged([]const u8).empty;
+            var lines = std.ArrayList([]const u8).empty;
             defer lines.deinit(allocator);
             var start: usize = 0;
             var index: usize = 0;

@@ -50,16 +50,16 @@ const Registration = struct {
 pub const MutableToken = struct {
     allocator: Allocator,
     isCancelled: bool = false,
-    listeners: std.array_list.Managed(?CancellationListener),
+    listeners: std.ArrayList(?CancellationListener),
     /// Registrations that have not been disposed yet. They are freed either
     /// when the caller disposes the listener handle or when the token dies.
-    registrations: std.array_list.Managed(*Registration),
+    registrations: std.ArrayList(*Registration),
 
     pub fn init(allocator: Allocator) MutableToken {
         return .{
             .allocator = allocator,
-            .listeners = std.array_list.Managed(?CancellationListener).init(allocator),
-            .registrations = std.array_list.Managed(*Registration).init(allocator),
+            .listeners = .empty,
+            .registrations = .empty,
         };
     }
 
@@ -67,8 +67,8 @@ pub const MutableToken = struct {
         for (self.registrations.items) |registration| {
             self.allocator.destroy(registration);
         }
-        self.registrations.deinit();
-        self.listeners.deinit();
+        self.registrations.deinit(self.allocator);
+        self.listeners.deinit(self.allocator);
     }
 
     pub fn cancel(self: *MutableToken) void {
@@ -120,10 +120,10 @@ pub const MutableToken = struct {
 
         const registration = try self.allocator.create(Registration);
         errdefer self.allocator.destroy(registration);
-        try self.registrations.append(registration);
+        try self.registrations.append(self.allocator, registration);
         errdefer _ = self.registrations.pop();
 
-        try self.listeners.append(listener);
+        try self.listeners.append(self.allocator, listener);
         registration.* = .{
             .token = self,
             .id = self.registrations.items.len - 1,

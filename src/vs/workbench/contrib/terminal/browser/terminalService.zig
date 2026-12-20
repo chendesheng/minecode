@@ -606,11 +606,11 @@ pub const TerminalService = struct {
     }
 
     fn buildEnvironment(self: *TerminalService, scratch: Allocator) ![]pty.EnvVar {
-        var env: std.array_list.Managed(pty.EnvVar) = .init(scratch);
-        try env.append(.{ .key = "TERM", .value = "xterm-256color" });
-        try env.append(.{ .key = "COLORTERM", .value = "truecolor" });
-        try env.append(.{ .key = "TERM_PROGRAM", .value = "vscode" });
-        try env.append(.{ .key = "TERM_PROGRAM_VERSION", .value = "1.147.0" });
+        var env: std.ArrayList(pty.EnvVar) = .empty;
+        try env.append(scratch, .{ .key = "TERM", .value = "xterm-256color" });
+        try env.append(scratch, .{ .key = "COLORTERM", .value = "truecolor" });
+        try env.append(scratch, .{ .key = "TERM_PROGRAM", .value = "vscode" });
+        try env.append(scratch, .{ .key = "TERM_PROGRAM_VERSION", .value = "1.147.0" });
         if (self.options.configuration) |configuration| {
             const section = terminal.envSettingId(terminal.currentOperatingSystem());
             if (configuration.getValue(section, .{})) |value| {
@@ -618,11 +618,11 @@ pub const TerminalService = struct {
                     var it = value.object.iterator();
                     while (it.next()) |entry| {
                         switch (entry.value_ptr.*) {
-                            .string => |text| try env.append(.{
+                            .string => |text| try env.append(scratch, .{
                                 .key = entry.key_ptr.*,
                                 .value = text,
                             }),
-                            .null => try env.append(.{
+                            .null => try env.append(scratch, .{
                                 .key = entry.key_ptr.*,
                                 .value = null,
                             }),
@@ -632,7 +632,7 @@ pub const TerminalService = struct {
                 }
             }
         }
-        return env.toOwnedSlice();
+        return env.toOwnedSlice(scratch);
     }
 };
 

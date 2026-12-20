@@ -52,8 +52,8 @@ pub fn createCombinedWorkspaceEdit(
         return .{ .edits = &.{} };
     }
 
-    var edits = std.array_list.Managed(languages.WorkspaceResourceEdit).init(allocator);
-    errdefer edits.deinit();
+    var edits: std.ArrayList(languages.WorkspaceResourceEdit) = .empty;
+    errdefer edits.deinit(allocator);
 
     const snippet = switch (insert_text) {
         .plain => |value| blk: {
@@ -65,7 +65,7 @@ pub fn createCombinedWorkspaceEdit(
     };
 
     for (ranges) |range| {
-        try edits.append(.{ .text = .{
+        try edits.append(allocator, .{ .text = .{
             .resource = uri,
             .range = range,
             .text = snippet,
@@ -73,9 +73,9 @@ pub fn createCombinedWorkspaceEdit(
         } });
     }
     if (additional_edit) |additional| {
-        for (additional.edits) |additional_resource_edit| try edits.append(additional_resource_edit);
+        for (additional.edits) |additional_resource_edit| try edits.append(allocator, additional_resource_edit);
     }
-    return .{ .edits = try edits.toOwnedSlice() };
+    return .{ .edits = try edits.toOwnedSlice(allocator) };
 }
 
 /// Port of `sortEditsByYieldTo`. `T` exposes `yieldMetadata()`; the returned
@@ -116,7 +116,7 @@ pub fn sortEditsByYieldTo(comptime T: type, allocator: Allocator, edits: []const
         adjacency: []const std.ArrayList(usize),
         visited: []bool,
         temp: []bool,
-        result: std.array_list.Managed(T),
+        result: std.ArrayList(T),
 
         fn visit(self: *@This(), node: usize) !void {
             if (self.temp[node]) {
@@ -128,7 +128,7 @@ pub fn sortEditsByYieldTo(comptime T: type, allocator: Allocator, edits: []const
             for (self.adjacency[node].items) |dependency| try self.visit(dependency);
             self.temp[node] = false;
             self.visited[node] = true;
-            try self.result.append(self.edits[node]);
+            try self.result.append(self.allocator, self.edits[node]);
         }
     };
 
@@ -145,12 +145,12 @@ pub fn sortEditsByYieldTo(comptime T: type, allocator: Allocator, edits: []const
         .adjacency = adjacency,
         .visited = visited,
         .temp = temp,
-        .result = std.array_list.Managed(T).init(allocator),
+        .result = .empty,
     };
-    errdefer sorter.result.deinit();
+    errdefer sorter.result.deinit(sorter.allocator);
 
     for (edits, 0..) |_, index| try sorter.visit(index);
-    return try sorter.result.toOwnedSlice();
+    return try sorter.result.toOwnedSlice(sorter.allocator);
 }
 
 fn yieldsTo(yield_to: languages.DropYieldTo, other: languages.DropOrPasteEditMetadata) bool {

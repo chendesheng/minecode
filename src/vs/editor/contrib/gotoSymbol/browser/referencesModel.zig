@@ -93,7 +93,7 @@ pub const FileReferences = struct {
     preview: ?FilePreview = null,
     resolve_state: ResolveState = .unresolved,
     resolve_request: ?resolver.ModelReferenceRequest = null,
-    waiters: std.ArrayListUnmanaged(*Waiter) = .empty,
+    waiters: std.ArrayList(*Waiter) = .empty,
 
     pub const Waiter = ResolveWaiter;
 

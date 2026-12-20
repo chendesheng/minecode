@@ -295,13 +295,13 @@ pub fn toISCMHistoryItemViewModelArray(
         var input_transferred = false;
         errdefer if (!input_transferred) freeGraphNodes(allocator, input_swimlanes);
 
-        var output_swimlanes = std.array_list.Managed(history.ISCMHistoryItemGraphNode).init(allocator);
+        var output_swimlanes: std.ArrayList(history.ISCMHistoryItemGraphNode) = .empty;
         errdefer {
             for (output_swimlanes.items) |node| {
                 allocator.free(node.id);
                 allocator.free(node.color);
             }
-            output_swimlanes.deinit();
+            output_swimlanes.deinit(allocator);
         }
 
         var first_parent_added = false;
@@ -312,12 +312,12 @@ pub fn toISCMHistoryItemViewModelArray(
                 if (eql(node.id, history_item.id)) {
                     if (!first_parent_added) {
                         const color = getLabelColorIdentifier(history_item, map) orelse node.color;
-                        try output_swimlanes.append(try makeGraphNode(allocator, history_item.parent_ids[0], color));
+                        try output_swimlanes.append(allocator, try makeGraphNode(allocator, history_item.parent_ids[0], color));
                         first_parent_added = true;
                     }
                     continue;
                 }
-                try output_swimlanes.append(try cloneGraphNode(allocator, node));
+                try output_swimlanes.append(allocator, try cloneGraphNode(allocator, node));
             }
         }
 
@@ -336,7 +336,7 @@ pub fn toISCMHistoryItemViewModelArray(
                 next_color_index = (next_color_index + 1) % color_registry.len;
             }
 
-            try output_swimlanes.append(try makeGraphNode(
+            try output_swimlanes.append(allocator, try makeGraphNode(
                 allocator,
                 history_item.parent_ids[parent_index],
                 color_identifier.?,
@@ -387,7 +387,7 @@ pub fn toISCMHistoryItemViewModelArray(
         cloned_item.references = references;
         references_transferred = true;
 
-        const output_slice = try output_swimlanes.toOwnedSlice();
+        const output_slice = try output_swimlanes.toOwnedSlice(allocator);
         var output_transferred = false;
         errdefer if (!output_transferred) freeGraphNodes(allocator, output_slice);
 

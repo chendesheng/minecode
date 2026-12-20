@@ -13,20 +13,20 @@ pub const MockObjectTree = struct {
     allocator: std.mem.Allocator,
     elements: []Node,
     selected_node: ?Node = null,
-    collapsed: std.array_list.Managed(Node),
+    collapsed: std.ArrayList(Node),
 
     pub fn init(allocator: std.mem.Allocator, elements: []Node) !*MockObjectTree {
         const self = try allocator.create(MockObjectTree);
         self.* = .{
             .allocator = allocator,
             .elements = elements,
-            .collapsed = std.array_list.Managed(Node).init(allocator),
+            .collapsed = .empty,
         };
         return self;
     }
 
     pub fn deinit(self: *MockObjectTree) void {
-        self.collapsed.deinit();
+        self.collapsed.deinit(self.allocator);
         self.allocator.destroy(self);
     }
 
@@ -97,14 +97,14 @@ pub const MockObjectTree = struct {
         _ = recursive;
         if (isCollapsed(context, node)) return false;
         const self: *MockObjectTree = @ptrCast(@alignCast(context));
-        self.collapsed.append(node) catch {};
+        self.collapsed.append(self.allocator, node) catch {};
         return true;
     }
 
     fn collapseAll(context: *anyopaque) void {
         const self: *MockObjectTree = @ptrCast(@alignCast(context));
         self.collapsed.clearRetainingCapacity();
-        for (self.elements) |element| self.collapsed.append(element) catch {};
+        for (self.elements) |element| self.collapsed.append(self.allocator, element) catch {};
     }
 
     fn expandAll(context: *anyopaque) void {

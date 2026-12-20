@@ -14,7 +14,7 @@ const sash = @import("../sash/sash.zig");
 const event = @import("../../../common/event.zig");
 
 const Allocator = std.mem.Allocator;
-const IntList = std.array_list.Managed(usize);
+const IntList = std.ArrayList(usize);
 
 pub const SashState = sash.SashState;
 pub const ChangeEmitter = event.Emitter(?usize);
@@ -199,7 +199,7 @@ pub const SplitViewState = struct {
 
     allocator: Allocator,
     view_items: IntListView,
-    proportions: ?std.array_list.Managed(?f64) = null,
+    proportions: ?std.ArrayList(?f64) = null,
     size: usize = 0,
     content_size: usize = 0,
     proportional_layout: bool = true,
@@ -209,10 +209,10 @@ pub const SplitViewState = struct {
     layout_observer: ?LayoutObserver = null,
     visibility_observer: ?VisibilityObserver = null,
 
-    const IntListView = std.array_list.Managed(ViewItem);
+    const IntListView = std.ArrayList(ViewItem);
 
     pub fn init(allocator: Allocator) SplitViewState {
-        return .{ .allocator = allocator, .view_items = IntListView.init(allocator) };
+        return .{ .allocator = allocator, .view_items = .empty };
     }
 
     /// Port of the `descriptor` constructor branch. Views are inserted without
@@ -235,8 +235,8 @@ pub const SplitViewState = struct {
     }
 
     pub fn deinit(self: *SplitViewState) void {
-        if (self.proportions) |*proportions| proportions.deinit();
-        self.view_items.deinit();
+        if (self.proportions) |*proportions| proportions.deinit(self.allocator);
+        self.view_items.deinit(self.allocator);
     }
 
     pub fn length(self: *const SplitViewState) usize {
@@ -327,10 +327,10 @@ pub const SplitViewState = struct {
         self.size = size;
 
         if (self.proportions == null) {
-            var low = IntList.init(self.allocator);
-            defer low.deinit();
-            var high = IntList.init(self.allocator);
-            defer high.deinit();
+            var low: IntList = .empty;
+            defer low.deinit(self.allocator);
+            var high: IntList = .empty;
+            defer high.deinit(self.allocator);
             try self.appendPriorityIndexes(&low, .low, null);
             try self.appendPriorityIndexes(&high, .high, null);
 
@@ -382,10 +382,10 @@ pub const SplitViewState = struct {
             try self.layoutViews();
         } else {
             item.size = size;
-            var low = IntList.init(self.allocator);
-            defer low.deinit();
-            var high = IntList.init(self.allocator);
-            defer high.deinit();
+            var low: IntList = .empty;
+            defer low.deinit(self.allocator);
+            var high: IntList = .empty;
+            defer high.deinit(self.allocator);
             try self.appendChangePriorities(index, &low, &high);
             try self.relayout(low.items, high.items, false);
         }
@@ -396,10 +396,10 @@ pub const SplitViewState = struct {
     pub fn resizeView(self: *SplitViewState, index: usize, size: usize) !void {
         if (index >= self.view_items.items.len) return;
 
-        var low = IntList.init(self.allocator);
-        defer low.deinit();
-        var high = IntList.init(self.allocator);
-        defer high.deinit();
+        var low: IntList = .empty;
+        defer low.deinit(self.allocator);
+        var high: IntList = .empty;
+        defer high.deinit(self.allocator);
         try self.appendChangePriorities(index, &low, &high);
 
         const item = &self.view_items.items[index];
@@ -410,13 +410,13 @@ pub const SplitViewState = struct {
 
     /// Port of `SplitView.distributeViewSizes`.
     pub fn distributeViewSizes(self: *SplitViewState) !void {
-        var flexible = IntList.init(self.allocator);
-        defer flexible.deinit();
+        var flexible: IntList = .empty;
+        defer flexible.deinit(self.allocator);
         var flexible_size: usize = 0;
 
         for (self.view_items.items, 0..) |item, index| {
             if (item.effectiveMaximum() > item.effectiveMinimum()) {
-                try flexible.append(index);
+                try flexible.append(self.allocator, index);
                 flexible_size +|= item.size;
             }
         }
@@ -429,10 +429,10 @@ pub const SplitViewState = struct {
             }
         }
 
-        var low = IntList.init(self.allocator);
-        defer low.deinit();
-        var high = IntList.init(self.allocator);
-        defer high.deinit();
+        var low: IntList = .empty;
+        defer low.deinit(self.allocator);
+        var high: IntList = .empty;
+        defer high.deinit(self.allocator);
         try self.appendPriorityIndexes(&low, .low, null);
         try self.appendPriorityIndexes(&high, .high, null);
 
@@ -482,7 +482,7 @@ pub const SplitViewState = struct {
         }
 
         const insertion_index = @min(index orelse self.view_items.items.len, self.view_items.items.len);
-        try self.view_items.insert(insertion_index, item);
+        try self.view_items.insert(self.allocator, insertion_index, item);
 
         if (skip_layout) return;
 
@@ -590,29 +590,29 @@ pub const SplitViewState = struct {
         const content_size = self.sumSizes();
         var empty_delta: i128 = @as(i128, @intCast(self.size)) - @as(i128, @intCast(content_size));
 
-        var indexes = IntList.init(self.allocator);
-        defer indexes.deinit();
+        var indexes: IntList = .empty;
+        defer indexes.deinit(self.allocator);
         var index = self.view_items.items.len;
         while (index > 0) {
             index -= 1;
-            try indexes.append(index);
+            try indexes.append(self.allocator, index);
         }
 
-        var low = IntList.init(self.allocator);
-        defer low.deinit();
-        var high = IntList.init(self.allocator);
-        defer high.deinit();
+        var low: IntList = .empty;
+        defer low.deinit(self.allocator);
+        var high: IntList = .empty;
+        defer high.deinit(self.allocator);
         for (indexes.items) |view_index| {
             switch (self.view_items.items[view_index].priority) {
-                .low => try low.append(view_index),
-                .high => try high.append(view_index),
+                .low => try low.append(self.allocator, view_index),
+                .high => try high.append(self.allocator, view_index),
                 .normal => {},
             }
         }
 
-        for (high.items) |high_index| try pushToStart(&indexes, high_index);
-        for (low.items) |low_index| try pushToEnd(&indexes, low_index);
-        if (low_priority_index) |low_index| try pushToEnd(&indexes, low_index);
+        for (high.items) |high_index| try pushToStart(self.allocator, &indexes, high_index);
+        for (low.items) |low_index| try pushToEnd(self.allocator, &indexes, low_index);
+        if (low_priority_index) |low_index| try pushToEnd(self.allocator, &indexes, low_index);
 
         var cursor: usize = 0;
         while (empty_delta != 0 and cursor < indexes.items.len) : (cursor += 1) {
@@ -705,11 +705,11 @@ pub const SplitViewState = struct {
         if (!self.proportional_layout or self.content_size == 0) return;
 
         if (self.proportions == null) {
-            self.proportions = std.array_list.Managed(?f64).init(self.allocator);
+            self.proportions = .empty;
         }
         const proportions = &self.proportions.?;
         proportions.clearRetainingCapacity();
-        try proportions.ensureTotalCapacity(self.view_items.items.len);
+        try proportions.ensureTotalCapacity(self.allocator, self.view_items.items.len);
 
         const total: f64 = @floatFromInt(self.content_size);
         for (self.view_items.items) |item| {
@@ -717,7 +717,7 @@ pub const SplitViewState = struct {
                 @as(f64, @floatFromInt(item.size)) / total
             else
                 null;
-            try proportions.append(proportion);
+            try proportions.append(self.allocator, proportion);
         }
     }
 
@@ -759,30 +759,30 @@ pub const SplitViewState = struct {
             break :blk buffer;
         };
 
-        var up_indexes = IntList.init(self.allocator);
-        defer up_indexes.deinit();
+        var up_indexes: IntList = .empty;
+        defer up_indexes.deinit(self.allocator);
         var cursor: usize = index + 1;
         while (cursor > 0) {
             cursor -= 1;
-            try up_indexes.append(cursor);
+            try up_indexes.append(self.allocator, cursor);
         }
-        var down_indexes = IntList.init(self.allocator);
-        defer down_indexes.deinit();
+        var down_indexes: IntList = .empty;
+        defer down_indexes.deinit(self.allocator);
         cursor = index + 1;
         while (cursor < self.view_items.items.len) : (cursor += 1) {
-            try down_indexes.append(cursor);
+            try down_indexes.append(self.allocator, cursor);
         }
 
         if (high_priority_indexes) |priority_indexes| {
             for (priority_indexes) |priority_index| {
-                try pushToStart(&up_indexes, priority_index);
-                try pushToStart(&down_indexes, priority_index);
+                try pushToStart(self.allocator, &up_indexes, priority_index);
+                try pushToStart(self.allocator, &down_indexes, priority_index);
             }
         }
         if (low_priority_indexes) |priority_indexes| {
             for (priority_indexes) |priority_index| {
-                try pushToEnd(&up_indexes, priority_index);
-                try pushToEnd(&down_indexes, priority_index);
+                try pushToEnd(self.allocator, &up_indexes, priority_index);
+                try pushToEnd(self.allocator, &down_indexes, priority_index);
             }
         }
 
@@ -867,14 +867,14 @@ pub const SplitViewState = struct {
     fn appendPriorityIndexes(self: *const SplitViewState, out: *IntList, priority: LayoutPriority, exclude: ?usize) !void {
         for (self.view_items.items, 0..) |item, index| {
             if (exclude != null and exclude.? == index) continue;
-            if (item.priority == priority) try out.append(index);
+            if (item.priority == priority) try out.append(self.allocator, index);
         }
     }
 
     fn appendChangePriorities(self: *const SplitViewState, index: usize, low: *IntList, high: *IntList) !void {
         try self.appendPriorityIndexes(low, .low, index);
         try self.appendPriorityIndexes(high, .high, index);
-        try low.append(index);
+        try low.append(self.allocator, index);
     }
 
     fn sumSizes(self: *const SplitViewState) usize {
@@ -955,16 +955,16 @@ pub const SplitViewState = struct {
     }
 };
 
-fn pushToStart(list: *IntList, value: usize) !void {
+fn pushToStart(allocator: std.mem.Allocator, list: *IntList, value: usize) !void {
     const index = std.mem.indexOfScalar(usize, list.items, value) orelse return;
     _ = list.orderedRemove(index);
-    try list.insert(0, value);
+    try list.insert(allocator, 0, value);
 }
 
-fn pushToEnd(list: *IntList, value: usize) !void {
+fn pushToEnd(allocator: std.mem.Allocator, list: *IntList, value: usize) !void {
     const index = std.mem.indexOfScalar(usize, list.items, value) orelse return;
     _ = list.orderedRemove(index);
-    try list.append(value);
+    try list.append(allocator, value);
 }
 
 fn jsClamp(value: anytype, minimum: @TypeOf(value), maximum: @TypeOf(value)) @TypeOf(value) {
@@ -1085,14 +1085,14 @@ pub fn SplitView(comptime LayoutContext: type) type {
 
         allocator: Allocator,
         state: SplitViewState,
-        views: std.array_list.Managed(Entry),
+        views: std.ArrayList(Entry),
         layout_context: ?LayoutContext = null,
 
         pub fn init(allocator: Allocator) Self {
             return .{
                 .allocator = allocator,
                 .state = SplitViewState.init(allocator),
-                .views = std.array_list.Managed(Entry).init(allocator),
+                .views = .empty,
             };
         }
 
@@ -1101,7 +1101,7 @@ pub fn SplitView(comptime LayoutContext: type) type {
                 entry.change_source.unlisten(entry.listener_id);
                 self.allocator.destroy(entry.binding);
             }
-            self.views.deinit();
+            self.views.deinit(self.allocator);
             self.state.layout_observer = null;
             self.state.visibility_observer = null;
             self.state.deinit();
@@ -1173,7 +1173,7 @@ pub fn SplitView(comptime LayoutContext: type) type {
             const listener_id = try change_source.listen(binding, Binding.onDidChange);
             errdefer change_source.unlisten(listener_id);
 
-            try self.views.insert(insertion_index, .{
+            try self.views.insert(self.allocator, insertion_index, .{
                 .view = view,
                 .binding = binding,
                 .change_source = change_source,
@@ -1195,7 +1195,7 @@ pub fn SplitView(comptime LayoutContext: type) type {
             const previous_hooks = self.installHooks();
             defer self.restoreHooks(previous_hooks);
             _ = self.state.removeView(index, sizing) catch |err| {
-                self.views.insert(index, entry) catch {};
+                self.views.insert(self.allocator, index, entry) catch {};
                 return err;
             };
             self.releaseEntry(entry);

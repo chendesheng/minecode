@@ -1,5 +1,5 @@
 const std = @import("std");
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const Allocator = std.mem.Allocator;
 const TestModel = @import("../port/testSupport.zig").TestModel;
 const Range = @import("../../../common/core/range.zig").Range;
@@ -15,24 +15,24 @@ const CallLog = struct {
     lines: ArrayList(std.ArrayList(u8)),
 
     fn init(allocator: Allocator) CallLog {
-        return .{ .allocator = allocator, .lines = ArrayList(std.ArrayList(u8)).init(allocator) };
+        return .{ .allocator = allocator, .lines = .empty };
     }
 
     fn deinit(self: *CallLog) void {
-        for (self.lines.items) |*line| line.deinit(self.lines.allocator);
-        self.lines.deinit();
+        for (self.lines.items) |*line| line.deinit(self.allocator);
+        self.lines.deinit(self.allocator);
     }
 
     fn add(self: *CallLog, line: []const u8) !void {
         var copy: std.ArrayList(u8) = .empty;
         errdefer copy.deinit(self.allocator);
         try copy.appendSlice(self.allocator, line);
-        try self.lines.append(copy);
+        try self.lines.append(self.allocator, copy);
     }
 
     fn take(self: *CallLog) ArrayList(std.ArrayList(u8)) {
         const result = self.lines;
-        self.lines = ArrayList(std.ArrayList(u8)).init(self.allocator);
+        self.lines = .empty;
         return result;
     }
 };
@@ -40,8 +40,8 @@ const CallLog = struct {
 fn expectCalls(log: *CallLog, expected: []const []const u8) !void {
     var actual = log.take();
     defer {
-        for (actual.items) |*line| line.deinit(actual.allocator);
-        actual.deinit();
+        for (actual.items) |*line| line.deinit(log.allocator);
+        actual.deinit(log.allocator);
     }
     try std.testing.expectEqual(expected.len, actual.items.len);
     for (expected, actual.items) |want, got| {

@@ -9,7 +9,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const TextModel = @import("../../textModel.zig").TextModel;
 const CursorColumns = @import("../../../core/cursorColumns.zig").CursorColumns;
 const length_mod = @import("./length.zig");

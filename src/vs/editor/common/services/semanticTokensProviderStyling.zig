@@ -89,8 +89,8 @@ pub fn toMultilineTokens2(a: std.mem.Allocator, data: []const u32, styling: *Sem
         for (pieces.items) |*piece| piece.deinit();
         pieces.deinit(a);
     }
-    var tokens = std.array_list.Managed(sparse.SparseToken).init(a);
-    errdefer tokens.deinit();
+    var tokens: std.ArrayList(sparse.SparseToken) = .empty;
+    errdefer tokens.deinit(a);
     var line: usize = 1;
     var start: usize = 0;
     var area_line: usize = 1;
@@ -131,18 +131,18 @@ pub fn toMultilineTokens2(a: std.mem.Allocator, data: []const u32, styling: *Sem
         const byte_end = line_index.?.column(end) - 1;
         if (byte_end <= byte_start) continue;
         if (tokens.items.len >= tokens_per_area and line != previous_line) {
-            try pieces.append(a, sparse.SparseMultilineTokens.create(area_line, tokens));
-            tokens = std.array_list.Managed(sparse.SparseToken).init(a);
+            try pieces.append(a, sparse.SparseMultilineTokens.create(a, area_line, tokens));
+            tokens = .empty;
         }
         if (tokens.items.len == 0) area_line = line;
-        try tokens.append(sparse.SparseToken.init(@intCast(line - area_line), @intCast(byte_start), @intCast(byte_end), metadata));
+        try tokens.append(a, sparse.SparseToken.init(@intCast(line - area_line), @intCast(byte_start), @intCast(byte_end), metadata));
         previous_line = line;
         previous_end = end;
     }
     if (tokens.items.len > 0) {
-        try pieces.append(a, sparse.SparseMultilineTokens.create(area_line, tokens));
-        tokens = std.array_list.Managed(sparse.SparseToken).init(a);
+        try pieces.append(a, sparse.SparseMultilineTokens.create(a, area_line, tokens));
+        tokens = .empty;
     }
-    tokens.deinit();
+    tokens.deinit(a);
     return pieces.toOwnedSlice(a);
 }

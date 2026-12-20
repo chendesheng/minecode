@@ -12,7 +12,7 @@
 const std = @import("std");
 const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const time_compat = @import("../../../../base/common/timeCompat.zig");
 const color_module = @import("../../../../base/common/color.zig");
@@ -60,8 +60,8 @@ pub const ParsedTokenThemeRule = struct {
 
 /// Parse a raw theme into rules.
 pub fn parseTokenTheme(allocator: Allocator, source: []const ITokenThemeRule) !ArrayList(ParsedTokenThemeRule) {
-    var result = ArrayList(ParsedTokenThemeRule).init(allocator);
-    errdefer result.deinit();
+    var result: ArrayList(ParsedTokenThemeRule) = .empty;
+    errdefer result.deinit(allocator);
 
     for (source, 0..) |entry, i| {
         var font_style: ?FontStyle = null;
@@ -82,7 +82,7 @@ pub fn parseTokenTheme(allocator: Allocator, source: []const ITokenThemeRule) !A
             font_style = style;
         }
 
-        try result.append(ParsedTokenThemeRule.init(
+        try result.append(allocator, ParsedTokenThemeRule.init(
             entry.token,
             i,
             font_style,
@@ -181,9 +181,9 @@ pub const ColorMap = struct {
     _color2id: std.StringHashMap(u9),
 
     pub fn init(allocator: Allocator) ColorMap {
-        var id2color = ArrayList(Color).init(allocator);
+        var id2color: ArrayList(Color) = .empty;
         // `ColorId.None` occupies index 0; upstream leaves it undefined.
-        id2color.append(Color.black) catch unreachable;
+        id2color.append(allocator, Color.black) catch unreachable;
         return .{
             .allocator = allocator,
             ._lastColorId = 0,
@@ -198,7 +198,7 @@ pub const ColorMap = struct {
             self.allocator.free(key.*);
         }
         self._color2id.deinit();
-        self._id2color.deinit();
+        self._id2color.deinit(self.allocator);
     }
 
     /// `null` maps to `ColorId.None` (0). Any other value must be a
@@ -238,7 +238,7 @@ pub const ColorMap = struct {
         try self._color2id.put(stored, self._lastColorId);
         errdefer _ = self._color2id.remove(&uppercase);
 
-        try self._id2color.append(try Color.fromHex(&uppercase));
+        try self._id2color.append(self.allocator, try Color.fromHex(&uppercase));
         return self._lastColorId;
     }
 
@@ -269,7 +269,7 @@ pub const TokenTheme = struct {
         custom_token_colors: []const []const u8,
     ) !TokenTheme {
         var parsed = try parseTokenTheme(allocator, source);
-        defer parsed.deinit();
+        defer parsed.deinit(allocator);
         return createFromParsedTokenTheme(allocator, parsed.items, custom_token_colors);
     }
 
@@ -701,7 +701,7 @@ test "parseTokenTheme: parses font styles and colors" {
         .{ .token = "keyword", .fontStyle = "italic bold", .foreground = "0000FF" },
         .{ .token = "string", .fontStyle = "underline" },
     });
-    defer parsed.deinit();
+    defer parsed.deinit(allocator);
 
     try std.testing.expectEqual(@as(usize, 3), parsed.items.len);
     try std.testing.expectEqual(@as(?FontStyle, null), parsed.items[0].fontStyle);

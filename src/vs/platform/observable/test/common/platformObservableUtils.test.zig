@@ -47,13 +47,13 @@ test "observableConfigValue: bool initial value, change and unrelated-key suppre
     const config = try platform.observableConfigValue(bool, testing.allocator, service.interface(), "test.enabled", true, null);
     defer config.destroy();
 
-    var seen = std.array_list.Managed(bool).init(testing.allocator);
-    defer seen.deinit();
+    var seen: std.ArrayList(bool) = .empty;
+    defer seen.deinit(std.testing.allocator);
     const Context = struct {
         config: *platform.ConfigurationObservable(bool),
-        seen: *std.array_list.Managed(bool),
+        seen: *std.ArrayList(bool),
         fn run(context: *@This(), reader: *autorunModule.AutorunReader) !void {
-            try context.seen.append(reader.read(bool, context.config.observable()));
+            try context.seen.append(std.testing.allocator, reader.read(bool, context.config.observable()));
         }
     };
     var context = Context{ .config = config, .seen = &seen };

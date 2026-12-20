@@ -56,12 +56,12 @@ pub const MdRemoveLinkDefinitionCodeActionProvider = struct {
         context: CodeActionContext,
     ) ![]CodeAction {
         const allocator = self.allocator;
-        var actions = std.array_list.Managed(CodeAction).init(allocator);
+        var actions: std.ArrayList(CodeAction) = .empty;
         errdefer {
             for (actions.items) |*action| action.deinit();
-            actions.deinit();
+            actions.deinit(allocator);
         }
-        if (!isEnabled(context)) return actions.toOwnedSlice();
+        if (!isEnabled(context)) return actions.toOwnedSlice(allocator);
 
         var unused_definition_lines: std.ArrayList(usize) = .empty;
         defer unused_definition_lines.deinit(allocator);
@@ -72,7 +72,7 @@ pub const MdRemoveLinkDefinitionCodeActionProvider = struct {
             const definition = findDefinition(links, .link_unused_definition, diagnostic.range) orelse continue;
             var action = try self.buildAction(doc, definition, remove_unused_definition_title);
             errdefer action.deinit();
-            try actions.append(action);
+            try actions.append(allocator, action);
             if (!containsLine(unused_definition_lines.items, definition.source.range.start.line)) {
                 try unused_definition_lines.append(allocator, definition.source.range.start.line);
             }
@@ -85,10 +85,10 @@ pub const MdRemoveLinkDefinitionCodeActionProvider = struct {
             if (containsLine(unused_definition_lines.items, definition.source.range.start.line)) continue;
             var action = try self.buildAction(doc, definition, remove_duplicate_definition_title);
             errdefer action.deinit();
-            try actions.append(action);
+            try actions.append(allocator, action);
         }
 
-        return actions.toOwnedSlice();
+        return actions.toOwnedSlice(allocator);
     }
 
     /// Port of `#isEnabled`.

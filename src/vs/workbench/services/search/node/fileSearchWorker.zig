@@ -591,10 +591,10 @@ const WorkerState = struct {
         const client = self.client;
         if (session.folders.len == 0) return self.emptyListing(null);
 
-        var folder_infos = std.array_list.Managed(search.FolderInfo).init(client.allocator);
-        defer folder_infos.deinit();
+        var folder_infos: std.ArrayList(search.FolderInfo) = .empty;
+        defer folder_infos.deinit(client.allocator);
         for (session.folders) |folder| {
-            folder_infos.append(.{ .resource = folder.resource, .name = folder.name }) catch {
+            folder_infos.append(client.allocator, .{ .resource = folder.resource, .name = folder.name }) catch {
                 return self.emptyListing(null);
             };
         }
@@ -786,15 +786,15 @@ const WorkerState = struct {
             }
         }.lessThan);
 
-        var built = std.array_list.Managed(search.FileMatch).init(client.allocator);
+        var built: std.ArrayList(search.FileMatch) = .empty;
         var matches_owned = false;
         defer {
             if (!matches_owned) {
                 for (built.items) |*match| match.deinit();
             }
-            built.deinit();
+            built.deinit(client.allocator);
         }
-        built.ensureTotalCapacity(heap_len) catch {};
+        built.ensureTotalCapacity(client.allocator, heap_len) catch {};
 
         for (heap[0..heap_len]) |top| {
             const path = std.fs.path.join(client.allocator, &.{ top.entry.base, top.entry.relative_path }) catch break;
@@ -835,7 +835,7 @@ const WorkerState = struct {
                 client.allocator.free(label_matches);
                 break;
             };
-            built.append(.{
+            built.append(client.allocator, .{
                 .allocator = client.allocator,
                 .path = path,
                 .label = label,
@@ -852,7 +852,7 @@ const WorkerState = struct {
             };
         }
 
-        const matches = built.toOwnedSlice() catch return null;
+        const matches = built.toOwnedSlice(client.allocator) catch return null;
         matches_owned = true;
 
         const result = client.allocator.create(Result) catch {

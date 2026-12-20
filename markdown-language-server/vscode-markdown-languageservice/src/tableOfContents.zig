@@ -238,11 +238,11 @@ pub fn createWithOptions(
     errdefer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    var entries = std.array_list.Managed(TocHeaderEntry).init(arena);
+    var entries: std.ArrayList(TocHeaderEntry) = .empty;
     var slug_builder = slugify_mod.SlugBuilder.init(arena);
     defer slug_builder.deinit();
 
-    var body = std.array_list.Managed(Token).init(arena);
+    var body: std.ArrayList(Token) = .empty;
     var open_token: ?*const Token = null;
     for (tokens) |*token| {
         switch (token.type) {
@@ -270,7 +270,7 @@ pub fn createWithOptions(
                     line_number,
                     @max(text_start, text_end),
                 );
-                try entries.append(.{
+                try entries.append(arena, .{
                     .slug = slug,
                     .text = try arena.dupe(u8, trimmed),
                     .level = headingLevel(opening.markup),
@@ -280,7 +280,7 @@ pub fn createWithOptions(
                 });
             },
             else => {
-                if (open_token != null) try body.append(token.*);
+                if (open_token != null) try body.append(arena, token.*);
             },
         }
     }
@@ -311,7 +311,7 @@ pub fn createWithOptions(
         next_line_at_or_above[clamped_level] = entry.declaration_range.start.line;
     }
 
-    const header_entries = try entries.toOwnedSlice();
+    const header_entries = try entries.toOwnedSlice(arena);
     var header_index: std.StringHashMapUnmanaged(usize) = .empty;
     if (header_entries.len > 0) {
         try header_index.ensureTotalCapacity(arena, @intCast(header_entries.len));
@@ -408,7 +408,7 @@ fn collectHtmlIdEntries(
     const text = document.text;
     if (!hasHtmlTagStart(text)) return &.{};
 
-    var entries = std.array_list.Managed(TocHtmlIdEntry).init(arena);
+    var entries: std.ArrayList(TocHtmlIdEntry) = .empty;
 
     var index: usize = 0;
     while (index < text.len) {
@@ -454,14 +454,14 @@ fn collectHtmlIdEntries(
         try html_id_index.put(arena, slug, entries.items.len);
 
         const end_position = document.positionAt(id.offset + id.value.len);
-        try entries.append(.{
+        try entries.append(arena, .{
             .slug = slug,
             .text = try arena.dupe(u8, id.value),
             .declaration_range = Range.fromPositions(position, end_position),
         });
     }
 
-    return entries.toOwnedSlice();
+    return entries.toOwnedSlice(arena);
 }
 
 fn hasHtmlTagStart(text: []const u8) bool {

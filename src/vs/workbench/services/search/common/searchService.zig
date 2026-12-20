@@ -192,24 +192,24 @@ const TextSearchJob = struct {
     }
 
     fn step(self: *TextSearchJob, allocator: Allocator, max_files: usize) !SearchStep {
-        var results = std.array_list.Managed(SearchFileResult).init(allocator);
+        var results: std.ArrayList(SearchFileResult) = .empty;
         errdefer {
             for (results.items) |*result| result.deinit();
-            results.deinit();
+            results.deinit(allocator);
         }
-        var messages = std.array_list.Managed(SearchMessage).init(allocator);
+        var messages: std.ArrayList(SearchMessage) = .empty;
         errdefer {
             for (messages.items) |message| allocator.free(message.text);
-            messages.deinit();
+            messages.deinit(allocator);
         }
 
         if (self.cancelled) {
             self.done = true;
             return .{
-                .results = try results.toOwnedSlice(),
+                .results = try results.toOwnedSlice(allocator),
                 .done = true,
                 .limit_hit = self.limit_hit,
-                .messages = try messages.toOwnedSlice(),
+                .messages = try messages.toOwnedSlice(allocator),
             };
         }
 
@@ -221,7 +221,7 @@ const TextSearchJob = struct {
                 var item = item_value;
                 defer item.deinit();
                 if (self.cancelled or self.limit_hit) continue;
-                _ = try self.acceptItem(&item, &results);
+                _ = try self.acceptItem(allocator, &item, &results);
                 if (self.limit_hit) worker.cancel();
             }
             if (self.limit_hit) self.done = true;
@@ -231,7 +231,7 @@ const TextSearchJob = struct {
             if (self.done) {
                 const worker_messages = try worker.takeMessages(allocator);
                 defer self.allocator.free(worker_messages);
-                for (worker_messages) |message| try messages.append(message);
+                for (worker_messages) |message| try messages.append(allocator, message);
             }
         } else {
             self.done = true;
@@ -241,17 +241,18 @@ const TextSearchJob = struct {
             if (self.progress) |listener| listener.notify(listener.context);
         }
         return .{
-            .results = try results.toOwnedSlice(),
+            .results = try results.toOwnedSlice(allocator),
             .done = self.done,
             .limit_hit = self.limit_hit,
-            .messages = try messages.toOwnedSlice(),
+            .messages = try messages.toOwnedSlice(allocator),
         };
     }
 
     fn acceptItem(
         self: *TextSearchJob,
+        allocator: Allocator,
         item: *text_worker.Item,
-        results: *std.array_list.Managed(SearchFileResult),
+        results: *std.ArrayList(SearchFileResult),
     ) !bool {
         const folder_index = item.folder_index;
         if (!item.open_buffer and folder_index >= self.query.folder_paths.len) return false;
@@ -341,7 +342,7 @@ const TextSearchJob = struct {
             for (contexts) |*context| context.deinit(self.allocator);
             self.allocator.free(contexts);
         }
-        try results.append(.{
+        try results.append(allocator, .{
             .allocator = self.allocator,
             .resource = resource,
             .results = matches,
@@ -352,10 +353,10 @@ const TextSearchJob = struct {
     }
 
     fn trimMatches(self: *TextSearchJob, matches: []TextSearchMatch, allowed: usize) ![]TextSearchMatch {
-        var kept = std.array_list.Managed(TextSearchMatch).init(self.allocator);
+        var kept: std.ArrayList(TextSearchMatch) = .empty;
         errdefer {
             for (kept.items) |*match| match.deinit();
-            kept.deinit();
+            kept.deinit(self.allocator);
         }
         var remaining = allowed;
         for (matches, 0..) |match, index| {
@@ -365,7 +366,7 @@ const TextSearchJob = struct {
                 continue;
             }
             if (match.range_locations.len <= remaining) {
-                try kept.append(match);
+                try kept.append(self.allocator, match);
                 remaining -= match.range_locations.len;
                 continue;
             }
@@ -375,7 +376,7 @@ const TextSearchJob = struct {
             errdefer self.allocator.free(ranges);
             var original = match;
             original.deinit();
-            try kept.append(.{
+            try kept.append(self.allocator, .{
                 .allocator = self.allocator,
                 .preview_text = preview,
                 .range_locations = ranges,
@@ -383,7 +384,7 @@ const TextSearchJob = struct {
             remaining = 0;
             _ = index;
         }
-        return kept.toOwnedSlice();
+        return kept.toOwnedSlice(self.allocator);
     }
 
     fn countRanges(matches: []const TextSearchMatch) usize {

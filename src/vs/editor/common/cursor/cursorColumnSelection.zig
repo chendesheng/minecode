@@ -1,6 +1,6 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const Position = @import("../core/position.zig").Position;
 const Range = @import("../core/range.zig").Range;
 const cursorCommon = @import("../cursorCommon.zig");
@@ -38,8 +38,8 @@ pub const ColumnSelection = struct {
         const isRTL = fromVisibleColumn > toVisibleColumn;
         const isLTR = fromVisibleColumn < toVisibleColumn;
 
-        var result = ArrayList(SingleCursorState).init(allocator);
-        errdefer result.deinit();
+        var result: ArrayList(SingleCursorState) = .empty;
+        errdefer result.deinit(allocator);
 
         for (0..lineCount) |i| {
             const lineNumber = if (reversed) fromLineNumber - i else fromLineNumber + i;
@@ -57,7 +57,7 @@ pub const ColumnSelection = struct {
                 if (visibleStartColumn < toVisibleColumn) continue;
             }
 
-            try result.append(SingleCursorState.init(
+            try result.append(allocator, SingleCursorState.init(
                 Range.init(lineNumber, startColumn, lineNumber, startColumn),
                 .Simple,
                 0,
@@ -70,7 +70,7 @@ pub const ColumnSelection = struct {
             for (0..lineCount) |i| {
                 const lineNumber = if (reversed) fromLineNumber - i else fromLineNumber + i;
                 const maxColumn = model.getLineMaxColumn(model.context, lineNumber);
-                try result.append(SingleCursorState.init(
+                try result.append(allocator, SingleCursorState.init(
                     Range.init(lineNumber, maxColumn, lineNumber, maxColumn),
                     .Simple,
                     0,
@@ -81,7 +81,7 @@ pub const ColumnSelection = struct {
         }
 
         return .{
-            .viewStates = try result.toOwnedSlice(),
+            .viewStates = try result.toOwnedSlice(allocator),
             .reversed = reversed,
             .fromLineNumber = fromLineNumber,
             .fromVisualColumn = fromVisibleColumn,

@@ -8,7 +8,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const arrays = @import("../../../base/common/arrays.zig");
 
@@ -161,7 +161,7 @@ pub const LineHeightsManager = struct {
             .allocator = allocator,
             ._decorationIDToCustomLine = ArrayMap.init(allocator),
             ._orderedCustomLines = .empty,
-            ._pendingChanges = ArrayList(PendingChange).init(allocator),
+            ._pendingChanges = .empty,
             ._invalidIndex = null,
             ._defaultLineHeight = default_line_height,
             ._hasPending = false,
@@ -184,7 +184,7 @@ pub const LineHeightsManager = struct {
         for (self._allocatedCustomLines.items) |custom_line| self.allocator.destroy(custom_line);
         self._allocatedCustomLines.deinit(self.allocator);
         self._orderedCustomLines.deinit(self.allocator);
-        self._pendingChanges.deinit();
+        self._pendingChanges.deinit(self.allocator);
         self._decorationIDToCustomLine.deinit();
         var it = self._internedDecorations.keyIterator();
         while (it.next()) |key| self.allocator.free(key.*);
@@ -225,7 +225,7 @@ pub const LineHeightsManager = struct {
 
     pub fn removeCustomLineHeight(self: *LineHeightsManager, decorationID: []const u8) !void {
         const owned = try self.intern(decorationID);
-        try self._pendingChanges.append(.{ .Remove = .{ .decorationId = owned } });
+        try self._pendingChanges.append(self.allocator, .{ .Remove = .{ .decorationId = owned } });
         self._hasPending = true;
     }
 
@@ -237,7 +237,7 @@ pub const LineHeightsManager = struct {
         lineHeight: f64,
     ) !void {
         const owned = try self.intern(decorationId);
-        try self._pendingChanges.append(.{ .InsertOrChange = .{
+        try self._pendingChanges.append(self.allocator, .{ .InsertOrChange = .{
             .decorationId = owned,
             .startLineNumber = startLineNumber,
             .endLineNumber = endLineNumber,
@@ -272,7 +272,7 @@ pub const LineHeightsManager = struct {
     }
 
     pub fn onLinesDeleted(self: *LineHeightsManager, fromLineNumber: usize, toLineNumber: usize) !void {
-        try self._pendingChanges.append(.{ .LinesDeleted = .{
+        try self._pendingChanges.append(self.allocator, .{ .LinesDeleted = .{
             .fromLineNumber = fromLineNumber,
             .toLineNumber = toLineNumber,
         } });
@@ -280,7 +280,7 @@ pub const LineHeightsManager = struct {
     }
 
     pub fn onLinesInserted(self: *LineHeightsManager, fromLineNumber: usize, toLineNumber: usize) !void {
-        try self._pendingChanges.append(.{ .LinesInserted = .{
+        try self._pendingChanges.append(self.allocator, .{ .LinesInserted = .{
             .fromLineNumber = fromLineNumber,
             .toLineNumber = toLineNumber,
         } });
@@ -293,9 +293,9 @@ pub const LineHeightsManager = struct {
 
     pub fn commit(self: *LineHeightsManager) !void {
         if (!self._hasPending) return;
-        const changes = self._pendingChanges;
-        self._pendingChanges = ArrayList(PendingChange).init(self.allocator);
-        defer changes.deinit();
+        var changes = self._pendingChanges;
+        self._pendingChanges = .empty;
+        defer changes.deinit(self.allocator);
         self._hasPending = false;
 
         var staged_inserts: std.ArrayList(*CustomLine) = .empty;
@@ -607,8 +607,8 @@ pub const LineHeightsManager = struct {
         }
 
         if (decorations_with_gaps.items.len > 0) {
-            var to_re_add = ArrayList(CustomLineHeightData).init(self.allocator);
-            defer to_re_add.deinit();
+            var to_re_add: ArrayList(CustomLineHeightData) = .empty;
+            defer to_re_add.deinit(self.allocator);
 
             for (decorations_with_gaps.items) |decoration_id| {
                 const decoration = self._decorationIDToCustomLine.get(decoration_id) orelse continue;
@@ -620,7 +620,7 @@ pub const LineHeightsManager = struct {
                     end_line_number = @max(end_line_number, custom_line.lineNumber);
                     line_height = @max(line_height, custom_line.specialHeight);
                 }
-                try to_re_add.append(.{
+                try to_re_add.append(self.allocator, .{
                     .decorationId = decoration_id,
                     .startLineNumber = start_line_number,
                     .endLineNumber = end_line_number,

@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const PB = @import("../../../../common/model/pieceTreeTextBuffer/pieceTreeBase.zig");
 const PieceTreeBase = PB.PieceTreeBase;
 const StringBuffer = PB.StringBuffer;
@@ -14,19 +14,19 @@ fn createTree(allocator: Allocator, text: []const u8) !PieceTreeBase {
 }
 
 fn splitLines(allocator: Allocator, text: []const u8) !ArrayList(std.ArrayList(u8)) {
-    var result = ArrayList(std.ArrayList(u8)).init(allocator);
-    errdefer result.deinit();
+    var result: ArrayList(std.ArrayList(u8)) = .empty;
+    errdefer result.deinit(allocator);
     var line: std.ArrayList(u8) = .empty;
     errdefer line.deinit(allocator);
     var i: usize = 0;
     while (i < text.len) {
         if (text[i] == '\r') {
-            try result.append(line);
+            try result.append(allocator, line);
             line = .empty;
             i += 1;
             if (i < text.len and text[i] == '\n') i += 1;
         } else if (text[i] == '\n') {
-            try result.append(line);
+            try result.append(allocator, line);
             line = .empty;
             i += 1;
         } else {
@@ -34,7 +34,7 @@ fn splitLines(allocator: Allocator, text: []const u8) !ArrayList(std.ArrayList(u
             i += 1;
         }
     }
-    try result.append(line);
+    try result.append(allocator, line);
     return result;
 }
 
@@ -42,14 +42,14 @@ fn verify(allocator: Allocator, tree: *PieceTreeBase, ref: []const u8) !void {
     var expected = try splitLines(allocator, ref);
     defer {
         for (expected.items) |*line| line.deinit(allocator);
-        expected.deinit();
+        expected.deinit(allocator);
     }
     try std.testing.expectEqual(expected.items.len, tree.getLineCount());
 
     var lines = try tree.getLinesContent();
     defer {
         for (lines.items) |line| line.deinit();
-        lines.deinit();
+        lines.deinit(allocator);
     }
     try std.testing.expectEqual(expected.items.len, lines.items.len);
     for (expected.items, lines.items) |want, got| {

@@ -202,17 +202,17 @@ test "throttledObservable records correct timing sequence" {
     defer throttled.destroy();
 
     const start_time = time.now_ms;
-    var timings = std.array_list.Managed(TestTiming).init(allocator);
-    defer timings.deinit();
+    var timings: std.ArrayList(TestTiming) = .empty;
+    defer timings.deinit(allocator);
     const TimingRecorder = struct {
         throttled: *Throttled,
-        timings: *std.array_list.Managed(TestTiming),
+        timings: *std.ArrayList(TestTiming),
         time: *TestClock,
         start_time: i64,
 
         fn run(self: *@This(), reader: *observable.AutorunReader) anyerror!void {
             const value = reader.read(i32, self.throttled.observable());
-            try self.timings.append(.{
+            try self.timings.append(std.testing.allocator, .{
                 .time_ms = self.time.now_ms - self.start_time,
                 .value = value,
             });

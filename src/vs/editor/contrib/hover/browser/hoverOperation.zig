@@ -7,7 +7,7 @@
 // three-delay loading state and cancellation follow the upstream operation.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const cancellation = @import("../../../../base/common/cancellation.zig");
 const CancellationToken = cancellation.CancellationToken;
@@ -102,13 +102,13 @@ pub fn HoverOperation(comptime Args: type, comptime Result: type) type {
                 .timer = timer,
                 .on_result = on_result,
                 .on_result_context = on_result_context,
-                .results = ArrayList(Result).init(allocator),
+                .results = .empty,
             };
         }
 
         pub fn deinit(self: *Self) void {
             self.cancel();
-            self.results.deinit();
+            self.results.deinit(self.allocator);
         }
 
         pub fn setLoadingTimer(self: *Self, timer: Timer) void {
@@ -156,7 +156,7 @@ pub fn HoverOperation(comptime Args: type, comptime Result: type) type {
         fn onAsyncResults(context: *anyopaque, values: []const Result) void {
             const self: *Self = @ptrCast(@alignCast(context));
             if (self.async_done or self.options == null or values.len == 0) return;
-            self.results.appendSlice(values) catch return;
+            self.results.appendSlice(self.allocator, values) catch return;
             self.fireResult();
         }
 
@@ -196,7 +196,7 @@ pub fn HoverOperation(comptime Args: type, comptime Result: type) type {
             } else {
                 if (self.computer.compute_async) |compute| {
                     const values = compute(self.computer.context, options, .None) catch &.{};
-                    self.results.appendSlice(values) catch {};
+                    self.results.appendSlice(self.allocator, values) catch {};
                 }
                 self.async_done = true;
             }
@@ -213,7 +213,7 @@ pub fn HoverOperation(comptime Args: type, comptime Result: type) type {
             if (self.computer.compute_sync) |compute| {
                 const options = self.options orelse return;
                 const values = compute(self.computer.context, &options) catch &.{};
-                self.results.appendSlice(values) catch {};
+                self.results.appendSlice(self.allocator, values) catch {};
             }
             self.state = if (self.async_done) .idle else .waiting_for_async;
             if (self.async_done) self.cancelLoadingTimer();

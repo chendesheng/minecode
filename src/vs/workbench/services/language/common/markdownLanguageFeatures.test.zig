@@ -528,10 +528,10 @@ test "markdown features: rename prepares and edits a heading" {
     // One edit for the heading declaration and one for the link fragment.
     try testing.expectEqual(@as(usize, 2), rename_edit.edit.edits.len);
 
-    var text_edits = std.array_list.Managed(@import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").TextEdit).init(allocator);
-    defer text_edits.deinit();
+    var text_edits: std.ArrayList(@import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").TextEdit) = .empty;
+    defer text_edits.deinit(allocator);
     for (rename_edit.edit.edits) |resource_edit| switch (resource_edit) {
-        .text => |text_edit| try text_edits.append(.{ .range = text_edit.range.?, .text = text_edit.text }),
+        .text => |text_edit| try text_edits.append(allocator, .{ .range = text_edit.range.?, .text = text_edit.text }),
         .file => {},
     };
     try editor.applyTextEdits(text_edits.items, &.{});
@@ -713,10 +713,10 @@ test "markdown features: organize link definitions action applies its workspace 
     try testing.expectEqualStrings("Organize link definitions", list.actions[0].title);
     try testing.expectEqualStrings("source.organizeLinkDefinitions", list.actions[0].kind.?);
 
-    var text_edits = std.array_list.Managed(@import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").TextEdit).init(allocator);
-    defer text_edits.deinit();
+    var text_edits: std.ArrayList(@import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").TextEdit) = .empty;
+    defer text_edits.deinit(allocator);
     for (list.actions[0].edit.?.edits) |resource_edit| switch (resource_edit) {
-        .text => |text_edit| try text_edits.append(.{ .range = text_edit.range.?, .text = text_edit.text }),
+        .text => |text_edit| try text_edits.append(allocator, .{ .range = text_edit.range.?, .text = text_edit.text }),
         .file => {},
     };
     try testing.expect(text_edits.items.len >= 1);
@@ -862,10 +862,10 @@ test "markdown features: unused link definition quick fix applies its workspace 
         if (std.mem.eql(u8, action.title, "Remove unused link definition")) {
             found = true;
             try testing.expect(action.edit != null);
-            var text_edits = std.array_list.Managed(@import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").TextEdit).init(allocator);
-            defer text_edits.deinit();
+            var text_edits: std.ArrayList(@import("../../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").TextEdit) = .empty;
+            defer text_edits.deinit(allocator);
             for (action.edit.?.edits) |resource_edit| switch (resource_edit) {
-                .text => |text_edit| try text_edits.append(.{ .range = text_edit.range.?, .text = text_edit.text }),
+                .text => |text_edit| try text_edits.append(allocator, .{ .range = text_edit.range.?, .text = text_edit.text }),
                 .file => {},
             };
             try editor.applyTextEdits(text_edits.items, &.{});

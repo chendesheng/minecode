@@ -150,9 +150,9 @@ pub fn createEditForMediaFiles(
     const fs = options.stat orelse copy_files.FileSystem{ .context = undefined, .stat_fn = statMissing };
     const exists = new_file_path_generator.Exists{ .context = &fs, .exists_fn = existsFromStat };
 
-    var entries = std.array_list.Managed(FileEntry).init(arena);
-    var new_files = std.array_list.Managed(NewFile).init(arena);
-    var snippet_uris = std.array_list.Managed(shared.SnippetUri).init(arena);
+    var entries: std.ArrayList(FileEntry) = .empty;
+    var new_files: std.ArrayList(NewFile) = .empty;
+    var snippet_uris: std.ArrayList(shared.SnippetUri) = .empty;
 
     var iterator = transfer.entries();
     while (iterator.next()) |entry| {
@@ -164,8 +164,8 @@ pub fn createEditForMediaFiles(
             // If the file is already in a workspace, we don't want to create a
             // copy of it.
             if (options.get_workspace_folder.get(arena, file_uri) != null) {
-                try entries.append(.{ .uri = file_uri, .kind = kind });
-                try snippet_uris.append(.{ .uri = file_uri, .kind = kind });
+                try entries.append(arena, .{ .uri = file_uri, .kind = kind });
+                try snippet_uris.append(arena, .{ .uri = file_uri, .kind = kind });
                 continue;
             }
         }
@@ -185,13 +185,13 @@ pub fn createEditForMediaFiles(
         // Native adaptations: eager bytes and a typed URI for the file edit.
         const contents = file.data(arena) catch continue;
         const std_uri = toStdUri(arena, new_path.uri) catch continue;
-        try entries.append(.{
+        try entries.append(arena, .{
             .uri = new_path.uri,
             .kind = kind,
             .new_file = .{ .uri = std_uri, .contents = contents, .overwrite = new_path.overwrite },
         });
-        try snippet_uris.append(.{ .uri = new_path.uri, .kind = kind });
-        try new_files.append(.{ .uri = std_uri, .contents = contents, .overwrite = new_path.overwrite });
+        try snippet_uris.append(arena, .{ .uri = new_path.uri, .kind = kind });
+        try new_files.append(arena, .{ .uri = std_uri, .contents = contents, .overwrite = new_path.overwrite });
     }
 
     if (entries.items.len == 0) return null;
@@ -211,7 +211,7 @@ pub fn createEditForMediaFiles(
         .snippet = snippet.snippet.value,
         .label = label_and_kind.label,
         .kind = label_and_kind.kind,
-        .files = try new_files.toOwnedSlice(),
+        .files = try new_files.toOwnedSlice(arena),
     };
 }
 

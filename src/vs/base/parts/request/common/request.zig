@@ -29,10 +29,10 @@ pub const Header = struct {
 
 pub const Headers = struct {
     allocator: Allocator,
-    items: std.array_list.Managed(Header),
+    items: std.ArrayList(Header),
 
     pub fn init(allocator: Allocator) Headers {
-        return .{ .allocator = allocator, .items = std.array_list.Managed(Header).init(allocator) };
+        return .{ .allocator = allocator, .items = .empty };
     }
 
     pub fn deinit(self: *Headers) void {
@@ -40,7 +40,7 @@ pub const Headers = struct {
             self.allocator.free(header.name);
             self.allocator.free(header.value);
         }
-        self.items.deinit();
+        self.items.deinit(self.allocator);
     }
 
     pub fn append(self: *Headers, name: []const u8, value: []const u8) !void {
@@ -48,7 +48,7 @@ pub const Headers = struct {
         errdefer self.allocator.free(name_copy);
         const value_copy = try self.allocator.dupe(u8, value);
         errdefer self.allocator.free(value_copy);
-        try self.items.append(.{ .name = name_copy, .value = value_copy });
+        try self.items.append(self.allocator, .{ .name = name_copy, .value = value_copy });
     }
 
     pub fn get(self: *const Headers, name: []const u8) ?[]const u8 {

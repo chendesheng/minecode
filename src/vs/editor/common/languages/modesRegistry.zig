@@ -12,7 +12,7 @@
 //    registered by `registerPlaintextLanguage` rather than at load time.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const event = @import("../../../base/common/event.zig");
 const Emitter = event.Emitter;
@@ -63,9 +63,9 @@ pub const EditorModesRegistry = struct {
     pub fn init(allocator: Allocator) EditorModesRegistry {
         return .{
             .allocator = allocator,
-            ._languages = ArrayList(ILanguageExtensionPoint).init(allocator),
+            ._languages = .empty,
             ._ids = .empty,
-            ._registrations = ArrayList(*Registration).init(allocator),
+            ._registrations = .empty,
             ._onDidChangeLanguages = Emitter(void).init(allocator),
             ._next_id = 0,
         };
@@ -75,9 +75,9 @@ pub const EditorModesRegistry = struct {
         for (self._registrations.items) |registration| {
             self.allocator.destroy(registration);
         }
-        self._registrations.deinit();
+        self._registrations.deinit(self.allocator);
         self._ids.deinit(self.allocator);
-        self._languages.deinit();
+        self._languages.deinit(self.allocator);
         self._onDidChangeLanguages.deinit();
     }
 
@@ -94,11 +94,11 @@ pub const EditorModesRegistry = struct {
         errdefer self.allocator.destroy(registration);
 
         self._next_id += 1;
-        try self._languages.append(def);
+        try self._languages.append(self.allocator, def);
         errdefer _ = self._languages.pop();
         try self._ids.append(self.allocator, self._next_id);
         errdefer _ = self._ids.pop();
-        try self._registrations.append(registration);
+        try self._registrations.append(self.allocator, registration);
         errdefer _ = self._registrations.pop();
 
         registration.* = .{ .registry = self, .id = self._next_id };

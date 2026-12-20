@@ -8,7 +8,7 @@
 const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const Position = @import("../../../common/core/position.zig").Position;
 const Range = @import("../../../common/core/range.zig").Range;
@@ -349,28 +349,28 @@ pub fn provideSelectionRanges(
     options: SelectionRangesOptions,
     token: CancellationToken,
 ) ![][]Range {
-    var provider_list = ArrayList(SelectionRangeProvider).init(allocator);
-    defer provider_list.deinit();
-    try provider_list.appendSlice(providers);
+    var provider_list: ArrayList(SelectionRangeProvider) = .empty;
+    defer provider_list.deinit(allocator);
+    try provider_list.appendSlice(allocator, providers);
 
     var word_provider = WordSelectionRangeProvider.init(options.select_subwords);
     const word_interface = word_provider.interface();
-    try provider_list.append(word_interface);
+    try provider_list.append(allocator, word_interface);
 
     var bracket_provider = BracketSelectionRangeProvider{};
     const bracket_interface = bracket_provider.interface();
     if (provider_list.items.len == 1) {
-        try provider_list.insert(0, bracket_interface);
+        try provider_list.insert(allocator, 0, bracket_interface);
     }
 
-    var raw = ArrayList(std.ArrayList(Range)).init(allocator);
+    var raw: ArrayList(std.ArrayList(Range)) = .empty;
     defer {
         for (raw.items) |*bucket| bucket.deinit(allocator);
-        raw.deinit();
+        raw.deinit(allocator);
     }
-    try raw.ensureTotalCapacity(positions.len);
+    try raw.ensureTotalCapacity(allocator, positions.len);
     for (0..positions.len) |_| {
-        try raw.append(std.ArrayList(Range).empty);
+        try raw.append(allocator, std.ArrayList(Range).empty);
     }
 
     for (provider_list.items) |provider| {

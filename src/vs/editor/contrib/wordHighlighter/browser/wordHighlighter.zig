@@ -11,7 +11,7 @@ const ViewBinding = @import("../../../browser/widget/codeEditor/terminalEditorVi
 const std = @import("std");
 const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const Position = @import("../../../common/core/position.zig").Position;
 const range_mod = @import("../../../common/core/range.zig");
@@ -527,12 +527,12 @@ pub const WordHighlighter = struct {
             .host = host,
             .settings = settings,
             .ranges = .empty,
-            .decorations = ArrayList(editorBrowser.Decoration).init(allocator),
+            .decorations = .empty,
             .text_focused = host.has_text_focus(host.context),
             .session = sharedSession(editor),
         };
         errdefer self.ranges.deinit(allocator);
-        errdefer self.decorations.deinit();
+        errdefer self.decorations.deinit(self.allocator);
         self.content_listener = try editor.model.onDidChangeContentWithContextId(self, onModelContentChanged);
         errdefer editor.model.removeDidChangeContentListener(self.content_listener);
         self.cursor_listener = try editor.on_did_change_cursor_position.listen(self, onCursorPositionChanged);
@@ -565,7 +565,7 @@ pub const WordHighlighter = struct {
         if (self.session) |session| session.detach(self) else _ = self.stopAll();
         self.pending_documents.deinit(self.allocator);
         self.ranges.deinit(self.allocator);
-        self.decorations.deinit();
+        self.decorations.deinit(self.allocator);
         self.allocator.destroy(self);
     }
 
@@ -787,7 +787,7 @@ pub const WordHighlighter = struct {
                 failed = true;
                 break;
             };
-            self.decorations.append(.{
+            self.decorations.append(self.allocator, .{
                 .range = highlight.range,
                 .kind = highlightDecorations.getHighlightDecorationKind(highlight.kind),
             }) catch {

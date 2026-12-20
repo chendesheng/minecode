@@ -11,7 +11,7 @@ pub const GlobOptions = struct {
 };
 
 pub fn createRegexPattern(allocator: Allocator, glob: []const u8, opts: GlobOptions) Allocator.Error![]u8 {
-    var out: std.ArrayListUnmanaged(u8) = .empty;
+    var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
 
     var in_group = false;

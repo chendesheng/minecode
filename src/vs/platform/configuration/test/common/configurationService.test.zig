@@ -203,14 +203,14 @@ test "configuration changes emit the changed source and keys" {
         }
     };
 
-    var events = std.array_list.Managed(RecordedChange).init(allocator);
+    var events: std.ArrayList(RecordedChange) = .empty;
     defer {
         for (events.items) |*event| event.deinit(allocator);
-        events.deinit();
+        events.deinit(allocator);
     }
     const Listener = struct {
-        fn onChange(change: configuration.Change, list: *std.array_list.Managed(RecordedChange)) anyerror!void {
-            try list.append(try RecordedChange.record(list.allocator, change));
+        fn onChange(change: configuration.Change, list: *std.ArrayList(RecordedChange)) anyerror!void {
+            try list.append(allocator, try RecordedChange.record(allocator, change));
         }
     };
     _ = try fixture.service.onDidChange.listen(&events, Listener.onChange);
@@ -445,11 +445,11 @@ test "registry default changes emit DEFAULT change events" {
     defer service.deinit();
     try service.initialize();
 
-    var events = std.array_list.Managed(configuration.Change).init(allocator);
-    defer events.deinit();
+    var events: std.ArrayList(configuration.Change) = .empty;
+    defer events.deinit(allocator);
     const Listener = struct {
-        fn onChange(change: configuration.Change, list: *std.array_list.Managed(configuration.Change)) anyerror!void {
-            try list.append(change);
+        fn onChange(change: configuration.Change, list: *std.ArrayList(configuration.Change)) anyerror!void {
+            try list.append(allocator, change);
         }
     };
     _ = try service.onDidChange.listen(&events, Listener.onChange);

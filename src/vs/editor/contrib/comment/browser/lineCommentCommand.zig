@@ -1,7 +1,7 @@
 // Port of `src/vs/editor/contrib/comment/browser/lineCommentCommand.ts`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const strings = @import("../../../../base/common/strings.zig");
 const CharCode = @import("../../../../base/common/charCode.zig").CharCode;
@@ -46,12 +46,13 @@ pub const ILinePreflightData = struct {
 const PreflightData = struct {
     supported: bool,
     should_remove_comments: bool = false,
+    arena: Allocator,
     lines: ArrayList(ILinePreflightData),
     line_contents: std.ArrayList([]const u8),
 
     fn deinit(self: *PreflightData) void {
-        self.line_contents.deinit(self.lines.allocator);
-        self.lines.deinit();
+        self.line_contents.deinit(self.arena);
+        self.lines.deinit(self.arena);
     }
 };
 
@@ -115,7 +116,8 @@ pub const LineCommentCommand = struct {
 
         var data = PreflightData{
             .supported = true,
-            .lines = ArrayList(ILinePreflightData).init(arena),
+            .arena = arena,
+            .lines = .empty,
             .line_contents = .empty,
         };
         errdefer data.deinit();
@@ -126,7 +128,7 @@ pub const LineCommentCommand = struct {
             defer line.deinit();
             const content = try arena.dupe(u8, line.items);
             try data.line_contents.append(arena, content);
-            try data.lines.append(.{
+            try data.lines.append(data.arena, .{
                 .ignore = false,
                 .comment_str = comment_str,
                 .comment_str_offset = 0,
@@ -206,7 +208,8 @@ pub const LineCommentCommand = struct {
     ) !PreflightData {
         var data = (try gatherPreflightCommentStrings(arena, self, model, start_line_number, end_line_number)) orelse PreflightData{
             .supported = false,
-            .lines = ArrayList(ILinePreflightData).init(arena),
+            .arena = arena,
+            .lines = .empty,
             .line_contents = .empty,
         };
         if (!data.supported) return data;

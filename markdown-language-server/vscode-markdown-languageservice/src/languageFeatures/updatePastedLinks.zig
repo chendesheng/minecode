@@ -390,7 +390,7 @@ pub const MdUpdatePastedLinksProvider = struct {
         const all_links = try computeLinks(scratch, &edited_document, self.workspace);
         const pasted_ranges = try computedPastedRanges(scratch, sorted_pastes, target_document, &edited_document);
 
-        var links_to_rewrite = std.array_list.Managed(*const MdLink).init(scratch);
+        var links_to_rewrite: std.ArrayList(*const MdLink) = .empty;
         for (all_links.links) |*link| {
             if (!shouldRewriteLink(link, metadata.source)) continue;
             var in_pasted_range = false;
@@ -401,13 +401,13 @@ pub const MdUpdatePastedLinksProvider = struct {
                 }
             }
             if (!in_pasted_range) continue;
-            try links_to_rewrite.append(link);
+            try links_to_rewrite.append(scratch, link);
         }
         support_sort.stable(*const MdLink, links_to_rewrite.items, {}, linkStartLessThan);
 
         // Generate edits.
         var new_definitions: std.ArrayList(*const MdLinkDefinition) = .empty;
-        var rewrite_edits = std.array_list.Managed(TextEdit).init(scratch);
+        var rewrite_edits: std.ArrayList(TextEdit) = .empty;
         for (links_to_rewrite.items) |link| {
             const href = linkHref(link);
             const source = link.source();
@@ -451,12 +451,12 @@ pub const MdUpdatePastedLinksProvider = struct {
                     if (!std.mem.eql(u8, source.href_text, new_href_text)) {
                         if (!source.is_html_link and !source.is_angle_bracket_link and md_links.needsAngleBracketLink(new_href_text)) {
                             const escaped = try md_links.escapeForAngleBracketLink(scratch, new_href_text);
-                            try rewrite_edits.append(.{
+                            try rewrite_edits.append(scratch, .{
                                 .range = source.href_range,
                                 .new_text = try std.fmt.allocPrint(scratch, "<{s}>", .{escaped}),
                             });
                         } else {
-                            try rewrite_edits.append(.{ .range = source.href_range, .new_text = new_href_text });
+                            try rewrite_edits.append(scratch, .{ .range = source.href_range, .new_text = new_href_text });
                         }
                     }
                 },
@@ -472,7 +472,7 @@ pub const MdUpdatePastedLinksProvider = struct {
         support_sort.stable(TextEdit, rewrite_edits.items, {}, editStartLessThan);
 
         // Generate a minimal set of edits for the pastes.
-        var out_edits = std.array_list.Managed(TextEdit).init(scratch);
+        var out_edits: std.ArrayList(TextEdit) = .empty;
         const final_text = try previewEdits(scratch, &edited_document, rewrite_edits.items);
         const final_document = try TextDocument.init(
             scratch,
@@ -515,7 +515,7 @@ pub const MdUpdatePastedLinksProvider = struct {
                 final_document.positionAt(start_offset),
                 final_document.positionAt(end_offset),
             );
-            try out_edits.append(.{
+            try out_edits.append(scratch, .{
                 .range = sorted_pastes[index].range,
                 .new_text = final_document.getText(range),
             });
@@ -532,7 +532,7 @@ pub const MdUpdatePastedLinksProvider = struct {
                     .definition_text = definition.source.href_text,
                 };
             }
-            try out_edits.append(try createAddDefinitionEdit(
+            try out_edits.append(scratch, try createAddDefinitionEdit(
                 scratch,
                 target_document,
                 existing_definitions,
@@ -775,10 +775,10 @@ test "update pasted links: metadata JSON round trips source and definitions" {
     defer parsed.deinit();
     var info = try document_links.compute(arena, &document, &parsed.no_link_ranges, workspace_mod.empty_workspace);
     defer info.deinit();
-    var links = std.array_list.Managed(*const MdLinkDefinition).init(arena);
+    var links: std.ArrayList(*const MdLinkDefinition) = .empty;
     for (info.links) |*link| {
         switch (link.*) {
-            .definition => |*definition| try links.append(definition),
+            .definition => |*definition| try links.append(arena, definition),
             else => {},
         }
     }

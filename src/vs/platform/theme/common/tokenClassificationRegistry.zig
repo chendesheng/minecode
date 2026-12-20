@@ -160,7 +160,7 @@ pub const Registry = struct {
     type_order: std.ArrayList([]const u8),
     modifiers: std.StringHashMap(Contribution),
     modifier_order: std.ArrayList([]const u8),
-    default_rules: std.array_list.Managed(DefaultRule),
+    default_rules: std.ArrayList(DefaultRule),
     current_type_number: usize = 0,
     current_modifier_bit: usize = 1,
 
@@ -172,7 +172,7 @@ pub const Registry = struct {
             .type_order = .empty,
             .modifiers = std.StringHashMap(Contribution).init(allocator),
             .modifier_order = .empty,
-            .default_rules = std.array_list.Managed(DefaultRule).init(allocator),
+            .default_rules = .empty,
         };
     }
 
@@ -181,7 +181,7 @@ pub const Registry = struct {
         self.type_order.deinit(self.allocator);
         self.modifiers.deinit();
         self.modifier_order.deinit(self.allocator);
-        self.default_rules.deinit();
+        self.default_rules.deinit(self.allocator);
         self.arena.deinit();
     }
 
@@ -248,7 +248,7 @@ pub const Registry = struct {
     }
 
     pub fn registerTokenStyleDefault(self: *Registry, selector: Selector, defaults: Defaults) !void {
-        try self.default_rules.append(.{ .selector = selector, .defaults = defaults });
+        try self.default_rules.append(self.allocator, .{ .selector = selector, .defaults = defaults });
     }
 
     pub fn deregisterTokenStyleDefault(self: *Registry, selector: Selector) void {
@@ -263,21 +263,21 @@ pub const Registry = struct {
     }
 
     pub fn getTokenTypes(self: *Registry) []const Contribution {
-        var result = std.array_list.Managed(Contribution).init(self.allocator);
-        defer result.deinit();
+        var result: std.ArrayList(Contribution) = .empty;
+        defer result.deinit(self.allocator);
         for (self.type_order.items) |id| {
-            if (self.types.get(id)) |contribution| result.append(contribution) catch break;
+            if (self.types.get(id)) |contribution| result.append(self.allocator, contribution) catch break;
         }
-        return result.toOwnedSlice() catch &.{};
+        return result.toOwnedSlice(self.allocator) catch &.{};
     }
 
     pub fn getTokenModifiers(self: *Registry) []const Contribution {
-        var result = std.array_list.Managed(Contribution).init(self.allocator);
-        defer result.deinit();
+        var result: std.ArrayList(Contribution) = .empty;
+        defer result.deinit(self.allocator);
         for (self.modifier_order.items) |id| {
-            if (self.modifiers.get(id)) |contribution| result.append(contribution) catch break;
+            if (self.modifiers.get(id)) |contribution| result.append(self.allocator, contribution) catch break;
         }
-        return result.toOwnedSlice() catch &.{};
+        return result.toOwnedSlice(self.allocator) catch &.{};
     }
 
     pub fn getTokenStylingDefaultRules(self: *Registry) []const DefaultRule {

@@ -165,7 +165,7 @@ pub const MarkerDecorationsService = struct {
     removed: ?Subscription = null,
     allocator: Allocator,
     marker_service: *MarkerService,
-    models: std.array_list.Managed(*ModelEntry),
+    models: std.ArrayList(*ModelEntry),
     suppressed: std.StringHashMap(*std.ArrayList(Range)),
     on_did_change_marker: Emitter(*TextModel),
     on_did_change_marker_limit: Emitter(*TextModel),
@@ -180,7 +180,7 @@ pub const MarkerDecorationsService = struct {
         self.* = .{
             .allocator = allocator,
             .marker_service = marker_service,
-            .models = std.array_list.Managed(*ModelEntry).init(allocator),
+            .models = .empty,
             .suppressed = std.StringHashMap(*std.ArrayList(Range)).init(allocator),
             .on_did_change_marker = Emitter(*TextModel).init(allocator),
             .on_did_change_marker_limit = Emitter(*TextModel).init(allocator),
@@ -232,7 +232,7 @@ pub const MarkerDecorationsService = struct {
             self.allocator.free(entry.key);
             self.allocator.destroy(entry);
         }
-        self.models.deinit();
+        self.models.deinit(self.allocator);
         var suppressed = self.suppressed.valueIterator();
         while (suppressed.next()) |list| {
             list.*.deinit(self.allocator);
@@ -263,7 +263,7 @@ pub const MarkerDecorationsService = struct {
         decorations.* = MarkerDecorations.init(self.allocator, model, key, resource);
         errdefer decorations.deinit();
         entry.* = .{ .model = model, .key = key, .decorations = decorations, .refs = 1 };
-        try self.models.append(entry);
+        try self.models.append(self.allocator, entry);
         errdefer _ = self.models.pop();
         try self.updateEntry(entry);
     }
@@ -496,14 +496,14 @@ const MarkerDecorations = struct {
     }
 
     pub fn getLiveMarkers(self: *MarkerDecorations, allocator: Allocator) ![]LiveMarker {
-        var result = std.array_list.Managed(LiveMarker).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(LiveMarker) = .empty;
+        errdefer result.deinit(allocator);
         var iterator = self.by_decoration.iterator();
         while (iterator.next()) |entry| {
             const range = self.model.getDecorationRange(entry.key_ptr.*) orelse continue;
-            try result.append(.{ .range = range, .marker = entry.value_ptr.* });
+            try result.append(allocator, .{ .range = range, .marker = entry.value_ptr.* });
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     fn createDecorationRange(self: *MarkerDecorations, marker: *Marker) !Range {

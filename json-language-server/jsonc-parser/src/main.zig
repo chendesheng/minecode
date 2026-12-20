@@ -348,13 +348,13 @@ pub fn applyEdits(allocator: Allocator, text: []const u8, edits: []const Edit) E
 }
 
 pub fn stringifyJsonValue(allocator: Allocator, value: JsonValue) Allocator.Error![]u8 {
-    var out: std.ArrayListUnmanaged(u8) = .empty;
+    var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     try writeJsonValue(allocator, &out, value);
     return out.toOwnedSlice(allocator);
 }
 
-pub fn writeJsonString(allocator: Allocator, out: *std.ArrayListUnmanaged(u8), s: []const u8) Allocator.Error!void {
+pub fn writeJsonString(allocator: Allocator, out: *std.ArrayList(u8), s: []const u8) Allocator.Error!void {
     try out.append(allocator, '"');
     for (s) |ch| {
         switch (ch) {
@@ -376,7 +376,7 @@ pub fn writeJsonString(allocator: Allocator, out: *std.ArrayListUnmanaged(u8), s
     try out.append(allocator, '"');
 }
 
-pub fn writeJsonValue(allocator: Allocator, out: *std.ArrayListUnmanaged(u8), value: JsonValue) Allocator.Error!void {
+pub fn writeJsonValue(allocator: Allocator, out: *std.ArrayList(u8), value: JsonValue) Allocator.Error!void {
     switch (value) {
         .null => try out.appendSlice(allocator, "null"),
         .bool => |b| try out.appendSlice(allocator, if (b) "true" else "false"),

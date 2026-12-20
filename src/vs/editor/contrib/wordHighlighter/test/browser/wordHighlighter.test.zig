@@ -7,7 +7,7 @@
 const ITextModel = @import("../../../../common/model.zig").ITextModel;
 const editor_all = @import("../../../../editor.all.zig");
 const std = @import("std");
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const Position = @import("../../../../common/core/position.zig").Position;
 const Range = @import("../../../../common/core/range.zig").Range;
@@ -321,12 +321,12 @@ const Capture = struct {
     fn init(allocator: std.mem.Allocator) Capture {
         return .{
             .allocator = allocator,
-            .decorations = ArrayList(editorBrowser.Decoration).init(allocator),
+            .decorations = .empty,
         };
     }
 
     fn deinit(self: *Capture) void {
-        self.decorations.deinit();
+        self.decorations.deinit(self.allocator);
     }
 
     fn host(self: *Capture) WordHighlighterHost {
@@ -346,7 +346,7 @@ const Capture = struct {
     fn setDecorations(context: *anyopaque, decorations: []const editorBrowser.Decoration) void {
         const self: *Capture = @ptrCast(@alignCast(context));
         self.decorations.clearRetainingCapacity();
-        self.decorations.appendSlice(decorations) catch {};
+        self.decorations.appendSlice(self.allocator, decorations) catch {};
     }
 
     fn requestFrame(context: *anyopaque) void {

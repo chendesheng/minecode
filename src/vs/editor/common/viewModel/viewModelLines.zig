@@ -16,7 +16,7 @@
 const std = @import("std");
 const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const strings = @import("../../../base/common/strings.zig");
 const Position = @import("../core/position.zig").Position;
@@ -265,7 +265,7 @@ pub const ProjectedViewModelLines = struct {
         const decorations = try self.model.getInjectedTextDecorations(0);
         defer self.model.getAllocator().free(decorations);
         var injected = try LineInjectedText.fromDecorations(self.allocator, decorations);
-        defer injected.deinit();
+        defer injected.deinit(self.allocator);
         var injection_index: usize = 0;
         var line_number: usize = 1;
         while (line_number <= line_count) : (line_number += 1) {
@@ -661,14 +661,14 @@ pub const ProjectedViewModelLines = struct {
         const start_view_line = self.getViewLineInfo(view_start_line_number);
         const end_view_line = self.getViewLineInfo(view_end_line_number);
 
-        var result = ArrayList(ViewLineInfoGroupedByModelRange).init(allocator);
+        var result: ArrayList(ViewLineInfoGroupedByModelRange) = .empty;
         errdefer {
             for (result.items) |group| allocator.free(group.view_lines);
-            result.deinit();
+            result.deinit(allocator);
         }
-        var view_lines = ArrayList(ViewLineInfo).init(allocator);
+        var view_lines: ArrayList(ViewLineInfo) = .empty;
         var view_lines_owned = true;
-        defer if (view_lines_owned) view_lines.deinit();
+        defer if (view_lines_owned) view_lines.deinit(allocator);
 
         var last_visible_model_pos: ?Position = self.getModelStartPositionOfViewLine(start_view_line);
 
@@ -687,7 +687,7 @@ pub const ProjectedViewModelLines = struct {
                     line.getViewLineCount();
                 var i = start_offset;
                 while (i < end_offset) : (i += 1) {
-                    try view_lines.append(.{ .model_line = cur_model_line, .output_index = i });
+                    try view_lines.append(allocator, .{ .model_line = cur_model_line, .output_index = i });
                 }
             }
 
@@ -697,14 +697,14 @@ pub const ProjectedViewModelLines = struct {
                     self.model.getLineMaxColumn(cur_model_line - 1) + 1,
                 );
                 {
-                    const group_view_lines = try view_lines.toOwnedSlice();
+                    const group_view_lines = try view_lines.toOwnedSlice(allocator);
                     errdefer allocator.free(group_view_lines);
-                    try result.append(.{
+                    try result.append(allocator, .{
                         .model_range = Range.fromPositions(last_visible_model_pos.?, last_visible_model_pos_2),
                         .view_lines = group_view_lines,
                     });
                 }
-                view_lines = ArrayList(ViewLineInfo).init(allocator);
+                view_lines = .empty;
                 last_visible_model_pos = null;
             } else if (line.isVisible() and last_visible_model_pos == null) {
                 last_visible_model_pos = Position.init(cur_model_line, 1);
@@ -713,9 +713,9 @@ pub const ProjectedViewModelLines = struct {
 
         if (last_visible_model_pos != null) {
             {
-                const group_view_lines = try view_lines.toOwnedSlice();
+                const group_view_lines = try view_lines.toOwnedSlice(allocator);
                 errdefer allocator.free(group_view_lines);
-                try result.append(.{
+                try result.append(allocator, .{
                     .model_range = Range.fromPositions(
                         last_visible_model_pos.?,
                         self.getModelEndPositionOfViewLine(end_view_line),
@@ -724,12 +724,12 @@ pub const ProjectedViewModelLines = struct {
                 });
             }
         } else {
-            view_lines.deinit();
+            view_lines.deinit(allocator);
             view_lines_owned = false;
         }
 
         view_lines_owned = false;
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     /// Upstream `ViewModelLines.getViewLinesBracketGuides`. Guides are queried
@@ -750,11 +750,11 @@ pub const ProjectedViewModelLines = struct {
         const result = try allocator.alloc(LineGuides, end_line_number - start_line_number + 1);
         var initialized: usize = 0;
         errdefer {
-            for (result[0..initialized]) |*guides| guides.deinit();
+            for (result[0..initialized]) |*guides| guides.deinit(allocator);
             allocator.free(result);
         }
         for (result) |*guides| {
-            guides.* = LineGuides.init(allocator);
+            guides.* = .empty;
             initialized += 1;
         }
 
@@ -783,7 +783,7 @@ pub const ProjectedViewModelLines = struct {
                 options,
             );
             defer {
-                for (bracket_guides_per_model_line) |*line| line.deinit();
+                for (bracket_guides_per_model_line) |*line| line.deinit(allocator);
                 allocator.free(bracket_guides_per_model_line);
             }
 
@@ -818,7 +818,7 @@ pub const ProjectedViewModelLines = struct {
                     }
 
                     if (guide.horizontalLine == null) {
-                        try output.append(cloneGuide(guide));
+                        try output.append(allocator, cloneGuide(guide));
                         continue;
                     }
 
@@ -853,7 +853,7 @@ pub const ProjectedViewModelLines = struct {
                         .None,
                     );
                     if (end_position.lineNumber == view_line_info.output_index) {
-                        try output.append(.{
+                        try output.append(allocator, .{
                             .visibleColumn = guide.visibleColumn,
                             .column = column,
                             .className = guide.className,
@@ -868,7 +868,7 @@ pub const ProjectedViewModelLines = struct {
                         continue;
                     } else {
                         if (guide.visibleColumn != -1) continue;
-                        try output.append(.{
+                        try output.append(allocator, .{
                             .visibleColumn = guide.visibleColumn,
                             .column = column,
                             .className = guide.className,
@@ -913,8 +913,8 @@ pub const ProjectedViewModelLines = struct {
         defer result.deinit(allocator);
         var result_repeat_count: std.ArrayList(usize) = .empty;
         defer result_repeat_count.deinit(allocator);
-        var result_repeat_option = ArrayList(IndentGuideRepeatOption).init(allocator);
-        defer result_repeat_option.deinit();
+        var result_repeat_option: ArrayList(IndentGuideRepeatOption) = .empty;
+        defer result_repeat_option.deinit(allocator);
 
         const model_start_line_index = model_start.lineNumber - 1;
         const model_end_line_index = model_end.lineNumber - 1;
@@ -943,7 +943,7 @@ pub const ProjectedViewModelLines = struct {
                     option = if (view_line_start_index == 0) .block_subsequent else .block_all;
                 }
                 try result_repeat_count.append(allocator, count);
-                try result_repeat_option.append(option);
+                try result_repeat_option.append(allocator, option);
                 if (request_start == null) request_start = model_line_index + 1;
             } else if (request_start != null) {
                 const counts = try self.model.guides().getLinesIndentGuides(

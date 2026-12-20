@@ -148,10 +148,10 @@ pub const DecorationsOverlay = struct {
         const collected = context.restricted.viewportData.getDecorationsInViewport(self.allocator) catch return;
         defer self.allocator.free(collected);
 
-        var decorations = std.array_list.Managed(ViewModelDecoration).init(self.allocator);
-        defer decorations.deinit();
+        var decorations: std.ArrayList(ViewModelDecoration) = .empty;
+        defer decorations.deinit(self.allocator);
         for (collected) |decoration| {
-            if (decoration.options.className != null) decorations.append(decoration) catch return;
+            if (decoration.options.className != null) decorations.append(self.allocator, decoration) catch return;
         }
         support_sort.stable(ViewModelDecoration, decorations.items, {}, lessThan);
 

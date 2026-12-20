@@ -148,7 +148,7 @@ pub const ExtensionEditor = struct {
     action_entries: [action_slot_count]ActionEntry = @splat(.{}),
     action_order: [6]Action = undefined,
     action_order_len: usize = 0,
-    feature_rows: std.array_list.Managed(FeatureRow),
+    feature_rows: std.ArrayList(FeatureRow),
     window: ?*dispatch.Queue = null,
     body: ?*ui.Node = null,
     current_identifier: []const u8 = "",
@@ -161,7 +161,7 @@ pub const ExtensionEditor = struct {
     images: *ui.ImageStore,
     image_runtime: ?*ui.image.Runtime = null,
     /// Decoded pixel sizes for inline layout. Unresolved sources keep their alt text.
-    image_specs: std.array_list.Managed(document.ImageSpec),
+    image_specs: std.ArrayList(document.ImageSpec),
     request_service: ?RequestService = null,
     image_changed: bool = false,
     image_completion: dispatch.Task = .{},
@@ -179,12 +179,12 @@ pub const ExtensionEditor = struct {
             .feature_tab = features.ExtensionFeaturesTab.init(allocator, &service.feature_registry),
             .mermaid = .{ .allocator = allocator },
             .images = undefined,
-            .image_specs = std.array_list.Managed(document.ImageSpec).init(allocator),
-            .feature_rows = std.array_list.Managed(FeatureRow).init(allocator),
+            .image_specs = .empty,
+            .feature_rows = .empty,
         };
         self.images = ui.ImageStore.init(allocator, runtime, "") catch |err| {
-            self.feature_rows.deinit();
-            self.image_specs.deinit();
+            self.feature_rows.deinit(self.allocator);
+            self.image_specs.deinit(self.allocator);
             allocator.destroy(self);
             return err;
         };
@@ -228,8 +228,8 @@ pub const ExtensionEditor = struct {
         self.images.deinit();
         if (self.request_service) |*service| service.deinit();
         self.request_service = null;
-        self.feature_rows.deinit();
-        self.image_specs.deinit();
+        self.feature_rows.deinit(self.allocator);
+        self.image_specs.deinit(self.allocator);
         if (self.template) |*template| {
             template.navbar.deinit();
             self.template = null;
@@ -399,7 +399,7 @@ pub const ExtensionEditor = struct {
                 if (seen.contains(url)) continue;
                 try seen.put(url, {});
                 if (store.entryForSrc(url)) |entry| {
-                    try self.image_specs.append(.{ .url = url, .width = entry.width_px, .height = entry.height_px });
+                    try self.image_specs.append(self.allocator, .{ .url = url, .width = entry.width_px, .height = entry.height_px });
                     continue;
                 }
                 if (store.statusForSrc(url) != .unknown) continue;
@@ -1776,7 +1776,7 @@ pub const ExtensionEditor = struct {
             if (template.feature_divider) |divider| {
                 if (divider.parent == layer) _ = layer.insertBefore(button, divider) catch try layer.appendChild(button);
             } else _ = try layer.appendChild(button);
-            self.feature_rows.append(.{ .button = button, .span = span, .text = text }) catch |err| {
+            self.feature_rows.append(self.allocator, .{ .button = button, .span = span, .text = text }) catch |err| {
                 button.remove();
                 return err;
             };
@@ -1968,7 +1968,7 @@ const NavBar = struct {
     allocator: std.mem.Allocator,
     editor: *ExtensionEditor,
     element: *ui.Node,
-    actions: std.ArrayListUnmanaged(*NavAction) = .empty,
+    actions: std.ArrayList(*NavAction) = .empty,
     current_id: ?Tab = null,
     listener: ?TabChangeListener = null,
 

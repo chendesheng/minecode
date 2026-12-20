@@ -191,20 +191,21 @@ pub const Harness = struct {
 /// highlight sink. Helix pushes none; the recorder keeps the search tests
 /// asserting that no find-match decorations appear.
 pub const HighlightRecorder = struct {
-    decorations: std.array_list.Managed(editorBrowser.Decoration),
+    allocator: std.mem.Allocator,
+    decorations: std.ArrayList(editorBrowser.Decoration),
 
     pub fn init(allocator: std.mem.Allocator) HighlightRecorder {
-        return .{ .decorations = std.array_list.Managed(editorBrowser.Decoration).init(allocator) };
+        return .{ .allocator = allocator, .decorations = .empty };
     }
 
     pub fn deinit(self: *HighlightRecorder) void {
-        self.decorations.deinit();
+        self.decorations.deinit(self.allocator);
     }
 
     pub fn set(context: ?*anyopaque, decorations: []const editorBrowser.Decoration) void {
         const self: *HighlightRecorder = @ptrCast(@alignCast(context orelse return));
         self.decorations.clearRetainingCapacity();
-        self.decorations.appendSlice(decorations) catch {};
+        self.decorations.appendSlice(self.allocator, decorations) catch {};
     }
 };
 

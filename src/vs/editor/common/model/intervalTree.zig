@@ -10,7 +10,7 @@ const ModelDecorationOptions = @import("../model.zig").ModelDecorationOptions;
 const Range = @import("../core/range.zig").Range;
 const TrackedRangeStickiness = @import("../model.zig").TrackedRangeStickiness;
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const usizeSub = @import("../../../base/common/utils.zig").usizeSub;
 
 pub const ClassName = enum {
@@ -248,8 +248,8 @@ pub const IntervalTree = struct {
     }
 
     pub fn deinit(self: *IntervalTree) void {
-        const nodes = self.getAllInOrder() catch return;
-        defer nodes.deinit();
+        var nodes = self.getAllInOrder() catch return;
+        defer nodes.deinit(self.allocator);
         for (nodes.items) |node| {
             if (node != SENTINEL) {
                 node.deinit(self.allocator);
@@ -258,53 +258,53 @@ pub const IntervalTree = struct {
     }
 
     pub fn intervalSearch(self: *IntervalTree, start: usize, end: usize, filterOwnerId: usize, filterOutValidation: bool, cachedVersionId: u32, onlyMarginDecorations: bool) !ArrayList(*IntervalNode) {
-        var result = ArrayList(*IntervalNode).init(self.allocator);
-        errdefer result.deinit();
-        try self.intervalSearchInto(start, end, filterOwnerId, filterOutValidation, cachedVersionId, onlyMarginDecorations, &result);
+        var result: ArrayList(*IntervalNode) = .empty;
+        errdefer result.deinit(self.allocator);
+        try self.intervalSearchInto(self.allocator, start, end, filterOwnerId, filterOutValidation, cachedVersionId, onlyMarginDecorations, &result);
         return result;
     }
 
-    pub fn intervalSearchInto(self: *IntervalTree, start: usize, end: usize, filterOwnerId: usize, filterOutValidation: bool, cachedVersionId: u32, onlyMarginDecorations: bool, result: *ArrayList(*IntervalNode)) !void {
+    pub fn intervalSearchInto(self: *IntervalTree, allocator: Allocator, start: usize, end: usize, filterOwnerId: usize, filterOutValidation: bool, cachedVersionId: u32, onlyMarginDecorations: bool, result: *ArrayList(*IntervalNode)) !void {
         if (self.root == SENTINEL) return;
-        try _intervalSearchInto(self, start, end, filterOwnerId, filterOutValidation, cachedVersionId, onlyMarginDecorations, result);
+        try _intervalSearchInto(self, allocator, start, end, filterOwnerId, filterOutValidation, cachedVersionId, onlyMarginDecorations, result);
     }
 
     pub fn search(self: *IntervalTree, filterOwnerId: usize, filterOutValidation: bool, cachedVersionId: u32, onlyMarginDecorations: bool) !ArrayList(*IntervalNode) {
-        var result = ArrayList(*IntervalNode).init(self.allocator);
-        errdefer result.deinit();
-        try self.searchInto(filterOwnerId, filterOutValidation, cachedVersionId, onlyMarginDecorations, &result);
+        var result: ArrayList(*IntervalNode) = .empty;
+        errdefer result.deinit(self.allocator);
+        try self.searchInto(self.allocator, filterOwnerId, filterOutValidation, cachedVersionId, onlyMarginDecorations, &result);
         return result;
     }
 
-    pub fn searchInto(self: *IntervalTree, filterOwnerId: usize, filterOutValidation: bool, cachedVersionId: u32, onlyMarginDecorations: bool, result: *ArrayList(*IntervalNode)) !void {
+    pub fn searchInto(self: *IntervalTree, allocator: Allocator, filterOwnerId: usize, filterOutValidation: bool, cachedVersionId: u32, onlyMarginDecorations: bool, result: *ArrayList(*IntervalNode)) !void {
         if (self.root == SENTINEL) return;
-        try _searchInto(self, filterOwnerId, filterOutValidation, cachedVersionId, onlyMarginDecorations, result);
+        try _searchInto(self, allocator, filterOwnerId, filterOutValidation, cachedVersionId, onlyMarginDecorations, result);
     }
 
     // Will not set `cachedAbsoluteStart` nor `cachedAbsoluteEnd` on the returned nodes!
     pub fn collectNodesFromOwner(self: *IntervalTree, ownerId: usize) !ArrayList(*IntervalNode) {
-        var result = ArrayList(*IntervalNode).init(self.allocator);
-        errdefer result.deinit();
-        try self.collectNodesFromOwnerInto(ownerId, &result);
+        var result: ArrayList(*IntervalNode) = .empty;
+        errdefer result.deinit(self.allocator);
+        try self.collectNodesFromOwnerInto(self.allocator, ownerId, &result);
         return result;
     }
 
-    pub fn collectNodesFromOwnerInto(self: *IntervalTree, ownerId: usize, result: *ArrayList(*IntervalNode)) !void {
+    pub fn collectNodesFromOwnerInto(self: *IntervalTree, allocator: Allocator, ownerId: usize, result: *ArrayList(*IntervalNode)) !void {
         if (self.root == SENTINEL) return;
-        try _collectNodesFromOwnerInto(self, ownerId, result);
+        try _collectNodesFromOwnerInto(self, allocator, ownerId, result);
     }
 
     // Will not set `cachedAbsoluteStart` nor `cachedAbsoluteEnd` on the returned nodes!
     pub fn collectNodesPostOrder(self: *IntervalTree) !ArrayList(*IntervalNode) {
-        var result = ArrayList(*IntervalNode).init(self.allocator);
-        errdefer result.deinit();
-        try self.collectNodesPostOrderInto(&result);
+        var result: ArrayList(*IntervalNode) = .empty;
+        errdefer result.deinit(self.allocator);
+        try self.collectNodesPostOrderInto(self.allocator, &result);
         return result;
     }
 
-    pub fn collectNodesPostOrderInto(self: *IntervalTree, result: *ArrayList(*IntervalNode)) !void {
+    pub fn collectNodesPostOrderInto(self: *IntervalTree, allocator: Allocator, result: *ArrayList(*IntervalNode)) !void {
         if (self.root == SENTINEL) return;
-        try _collectNodesPostOrderInto(self, result);
+        try _collectNodesPostOrderInto(self, allocator, result);
     }
 
     pub fn insert(self: *IntervalTree, node: *IntervalNode) void {
@@ -341,7 +341,7 @@ pub const IntervalTree = struct {
         var inline_nodes: [64]*IntervalNode = undefined;
         var inline_len: usize = 0;
         var overflow: ?ArrayList(*IntervalNode) = null;
-        defer if (overflow) |*list| list.deinit();
+        defer if (overflow) |*list| list.deinit(self.allocator);
         try searchForEditingInto(self, offset, offset + length, &inline_nodes, &inline_len, &overflow);
         const nodes_of_interest: []const *IntervalNode = if (overflow) |list| list.items else inline_nodes[0..inline_len];
 
@@ -418,8 +418,8 @@ test "acceptReplace multiple" {
     tree.insert(node1);
     tree.insert(node2);
     try tree.acceptReplace(80, 50, 10, false);
-    const nodes = tree.getAllInOrder() catch return;
-    defer nodes.deinit();
+    var nodes = tree.getAllInOrder() catch return;
+    defer nodes.deinit(allocator);
     try std.testing.expectEqual(nodes.items.len, 2);
     try std.testing.expectEqual(nodes.items[0].start, 0);
     try std.testing.expectEqual(nodes.items[0].end, 90);
@@ -649,7 +649,7 @@ fn searchForEditingInto(
         if (nodeEnd >= start) {
             node.setCachedOffsets(nodeStart, nodeEnd, 0);
             if (overflow.*) |*list| {
-                try list.append(node);
+                try list.append(T.allocator, node);
             } else if (inline_len.* < inline_nodes.len) {
                 inline_nodes[inline_len.*] = node;
                 inline_len.* += 1;
@@ -747,7 +747,7 @@ fn noOverlapReplace(T: *IntervalTree, start: usize, end: usize, textLength: usiz
 
 //#region Searching
 
-fn _collectNodesFromOwnerInto(T: *IntervalTree, ownerId: usize, result: *ArrayList(*IntervalNode)) !void {
+fn _collectNodesFromOwnerInto(T: *IntervalTree, allocator: Allocator, ownerId: usize, result: *ArrayList(*IntervalNode)) !void {
     var node = T.root;
     while (node != SENTINEL) {
         if (getNodeIsVisited(node)) {
@@ -766,7 +766,7 @@ fn _collectNodesFromOwnerInto(T: *IntervalTree, ownerId: usize, result: *ArrayLi
 
         // handle current node
         if (node.ownerId == ownerId) {
-            try result.append(node);
+            try result.append(allocator, node);
         }
 
         setNodeIsVisited(node, true);
@@ -781,7 +781,7 @@ fn _collectNodesFromOwnerInto(T: *IntervalTree, ownerId: usize, result: *ArrayLi
     setNodeIsVisited(T.root, false);
 }
 
-fn _collectNodesPostOrderInto(T: *IntervalTree, result: *ArrayList(*IntervalNode)) !void {
+fn _collectNodesPostOrderInto(T: *IntervalTree, allocator: Allocator, result: *ArrayList(*IntervalNode)) !void {
     var node = T.root;
     while (node != SENTINEL) {
         if (getNodeIsVisited(node)) {
@@ -805,14 +805,14 @@ fn _collectNodesPostOrderInto(T: *IntervalTree, result: *ArrayList(*IntervalNode
         }
 
         // handle current node
-        try result.append(node);
+        try result.append(allocator, node);
         setNodeIsVisited(node, true);
     }
 
     setNodeIsVisited(T.root, false);
 }
 
-fn _searchInto(T: *IntervalTree, filterOwnerId: usize, filterOutValidation: bool, cachedVersionId: u32, onlyMarginDecorations: bool, result: *ArrayList(*IntervalNode)) !void {
+fn _searchInto(T: *IntervalTree, allocator: Allocator, filterOwnerId: usize, filterOutValidation: bool, cachedVersionId: u32, onlyMarginDecorations: bool, result: *ArrayList(*IntervalNode)) !void {
     var node = T.root;
     var delta: isize = 0;
     var nodeStart: usize = 0;
@@ -853,7 +853,7 @@ fn _searchInto(T: *IntervalTree, filterOwnerId: usize, filterOutValidation: bool
         }
 
         if (include) {
-            try result.append(node);
+            try result.append(allocator, node);
         }
 
         setNodeIsVisited(node, true);
@@ -869,7 +869,7 @@ fn _searchInto(T: *IntervalTree, filterOwnerId: usize, filterOutValidation: bool
     setNodeIsVisited(T.root, false);
 }
 
-fn _intervalSearchInto(T: *IntervalTree, intervalStart: usize, intervalEnd: usize, filterOwnerId: usize, filterOutValidation: bool, cachedVersionId: u32, onlyMarginDecorations: bool, result: *ArrayList(*IntervalNode)) !void {
+fn _intervalSearchInto(T: *IntervalTree, allocator: Allocator, intervalStart: usize, intervalEnd: usize, filterOwnerId: usize, filterOutValidation: bool, cachedVersionId: u32, onlyMarginDecorations: bool, result: *ArrayList(*IntervalNode)) !void {
     // https://en.wikipedia.org/wiki/Interval_tree#Augmented_tree
     // Now, it is known that two intervals A and B overlap only when both
     // A.low <= B.high and A.high >= B.low. When searching the trees for
@@ -938,7 +938,7 @@ fn _intervalSearchInto(T: *IntervalTree, intervalStart: usize, intervalEnd: usiz
             }
 
             if (include) {
-                try result.append(node);
+                try result.append(allocator, node);
             }
         }
 

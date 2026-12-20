@@ -11,7 +11,7 @@ const std = @import("std");
 const build_options = @import("build_options");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
 const Model = @import("../../../common/model.zig");
@@ -383,12 +383,12 @@ test "benchmark: TextModel line reading methods" {
         const before = env.counter.snapshot();
         const t0 = nowNs(std.testing.io);
         for (0..ops) |_| {
-            const lines = try model.getLinesContent();
+            var lines = try model.getLinesContent();
             for (lines.items) |line| {
                 sink +%= line.items.len;
                 line.deinit();
             }
-            lines.deinit();
+            lines.deinit(model.getAllocator());
         }
         const elapsed = nowNs(std.testing.io) - t0;
         const after = env.counter.snapshot();
@@ -448,12 +448,12 @@ test "benchmark: TextModel line reading methods" {
         const before = env.counter.snapshot();
         const t0 = nowNs(std.testing.io);
         for (0..ops) |_| {
-            const lines = try model.getLinesContent();
+            var lines = try model.getLinesContent();
             for (lines.items) |line| {
                 sink +%= line.items.len;
                 line.deinit();
             }
-            lines.deinit();
+            lines.deinit(model.getAllocator());
         }
         const elapsed = nowNs(std.testing.io) - t0;
         const after = env.counter.snapshot();
@@ -1042,7 +1042,7 @@ test "benchmark: TextModel BracketPairsTree, BracketPairs, and Guides" {
             const start = (i * 3 % 1900) + 1;
             var pairs = try model.getBracketPairsInRange(Range.init(start, 1, start + 40, 1));
             sink +%= pairs.items.len;
-            pairs.deinit();
+            pairs.deinit(model.getAllocator());
         }
         const elapsed = nowNs(std.testing.io) - t0;
         const after = env.counter.snapshot();
@@ -1059,7 +1059,7 @@ test "benchmark: TextModel BracketPairsTree, BracketPairs, and Guides" {
             const start = (i * 3 % 1900) + 1;
             var pairs = try model.getBracketPairsInRangeWithMinIndentation(Range.init(start, 1, start + 40, 1));
             sink +%= pairs.items.len;
-            pairs.deinit();
+            pairs.deinit(model.getAllocator());
         }
         const elapsed = nowNs(std.testing.io) - t0;
         const after = env.counter.snapshot();
@@ -1076,7 +1076,7 @@ test "benchmark: TextModel BracketPairsTree, BracketPairs, and Guides" {
             const start = (i * 3 % 1900) + 1;
             var brackets = try model.getBracketsInRange(Range.init(start, 1, start + 40, 1), true);
             sink +%= brackets.items.len;
-            brackets.deinit();
+            brackets.deinit(model.getAllocator());
         }
         const elapsed = nowNs(std.testing.io) - t0;
         const after = env.counter.snapshot();
@@ -1206,7 +1206,7 @@ test "benchmark: TextModel BracketPairsTree, BracketPairs, and Guides" {
             );
             for (guides) |*line_guides| {
                 sink +%= line_guides.items.len;
-                line_guides.deinit();
+                line_guides.deinit(env.allocator());
             }
             env.allocator().free(guides);
         }

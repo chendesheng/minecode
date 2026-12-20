@@ -3,7 +3,7 @@
 const std = @import("std");
 const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const MINIMUM_HEIGHT: f64 = 4;
 
@@ -114,7 +114,7 @@ pub const OverviewZoneManager = struct {
         return .{
             .allocator = allocator,
             ._getVerticalOffsetForLine = getVerticalOffsetForLine,
-            ._zones = ArrayList(OverviewRulerZone).init(allocator),
+            ._zones = .empty,
             ._colorZonesInvalid = false,
             ._lineHeight = 0,
             ._domWidth = 0,
@@ -128,7 +128,7 @@ pub const OverviewZoneManager = struct {
     }
 
     pub fn deinit(self: *OverviewZoneManager) void {
-        self._zones.deinit();
+        self._zones.deinit(self.allocator);
         self._color2Id.deinit();
         self._id2Color.deinit(self.allocator);
     }
@@ -139,7 +139,7 @@ pub const OverviewZoneManager = struct {
 
     pub fn setZones(self: *OverviewZoneManager, newZones: []const OverviewRulerZone) !void {
         self._zones.clearRetainingCapacity();
-        try self._zones.appendSlice(newZones);
+        try self._zones.appendSlice(self.allocator, newZones);
         support_sort.stable(OverviewRulerZone, self._zones.items, {}, zoneLessThan);
     }
 
@@ -211,13 +211,13 @@ pub const OverviewZoneManager = struct {
         const height_ratio: f64 = if (outer_height == 0) 0 else total_height / outer_height;
         const half_minimum_height = @floor(MINIMUM_HEIGHT * self._pixelRatio / 2);
 
-        var all_color_zones = ArrayList(ColorZone).init(allocator);
-        errdefer all_color_zones.deinit();
+        var all_color_zones: ArrayList(ColorZone) = .empty;
+        errdefer all_color_zones.deinit(allocator);
 
         for (self._zones.items) |*zone| {
             if (!color_zones_invalid) {
                 if (zone.getColorZones()) |color_zone| {
-                    try all_color_zones.append(color_zone);
+                    try all_color_zones.append(allocator, color_zone);
                     continue;
                 }
             }
@@ -256,13 +256,13 @@ pub const OverviewZoneManager = struct {
             const color_zone = ColorZone.init(ycenter - half_height, ycenter + half_height, color_id);
 
             zone.setColorZone(color_zone);
-            try all_color_zones.append(color_zone);
+            try all_color_zones.append(allocator, color_zone);
         }
 
         self._colorZonesInvalid = false;
 
         support_sort.unstable(ColorZone, all_color_zones.items, {}, colorZoneLessThan);
-        return all_color_zones.toOwnedSlice();
+        return all_color_zones.toOwnedSlice(allocator);
     }
 
     fn colorZoneLessThan(_: void, a: ColorZone, b: ColorZone) bool {

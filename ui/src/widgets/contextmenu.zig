@@ -287,7 +287,7 @@ pub const ContextMenu = struct {
     items: []const Item = &.{},
     options: Options,
     on_hide: ?OnHide = null,
-    levels: std.ArrayListUnmanaged(Level) = .empty,
+    levels: std.ArrayList(Level) = .empty,
     open: bool = false,
     viewport_cols: usize = 0,
     viewport_rows: usize = 0,
@@ -948,7 +948,7 @@ pub fn popup(
 }
 
 fn copyItems(arena: Allocator, source: []const Item) ![]const Item {
-    var out: std.ArrayListUnmanaged(Item) = .empty;
+    var out: std.ArrayList(Item) = .empty;
     errdefer out.deinit(arena);
 
     for (source) |source_item| {

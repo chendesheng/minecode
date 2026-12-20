@@ -103,12 +103,12 @@ fn parseEditorUri(arena: Allocator, text: []const u8) !std.Uri {
 /// columns are the same zero-based UTF-8 byte columns the service uses, so the
 /// only translation is line/column + 1.
 fn convertWorkspaceEdit(arena: Allocator, source: service_workspace_edit.WorkspaceEdit) !languages.WorkspaceEdit {
-    var edits = std.array_list.Managed(languages.WorkspaceResourceEdit).init(arena);
-    errdefer edits.deinit();
+    var edits: std.ArrayList(languages.WorkspaceResourceEdit) = .empty;
+    errdefer edits.deinit(arena);
     for (source.document_edits) |document| {
         const resource = try parseEditorUri(arena, document.uri);
         for (document.edits) |text_edit| {
-            try edits.append(.{ .text = .{
+            try edits.append(arena, .{ .text = .{
                 .resource = resource,
                 .range = serviceRangeToEditor(text_edit.range),
                 .text = try arena.dupe(u8, text_edit.new_text),
@@ -117,12 +117,12 @@ fn convertWorkspaceEdit(arena: Allocator, source: service_workspace_edit.Workspa
         }
     }
     for (source.file_renames) |rename| {
-        try edits.append(.{ .file = .{
+        try edits.append(arena, .{ .file = .{
             .old_resource = try parseEditorUri(arena, rename.old_uri),
             .new_resource = try parseEditorUri(arena, rename.new_uri),
         } });
     }
-    return .{ .edits = try edits.toOwnedSlice() };
+    return .{ .edits = try edits.toOwnedSlice(arena) };
 }
 
 fn convertCommand(arena: Allocator, source: code_action_types.Command) !languages.Command {
@@ -196,7 +196,7 @@ fn parseCodeActionDiagnostics(
     value: std.json.Value,
 ) ![]const markdown_language.CodeActionDiagnostic {
     if (value != .array) return &.{};
-    var result = std.array_list.Managed(markdown_language.CodeActionDiagnostic).init(arena);
+    var result: std.ArrayList(markdown_language.CodeActionDiagnostic) = .empty;
     for (value.array.items) |item| {
         if (item != .object) continue;
         const code_value = item.object.get("code") orelse continue;
@@ -207,9 +207,9 @@ fn parseCodeActionDiagnostics(
         const code = diagnosticCodeFromString(code_text) orelse continue;
         const range_value = item.object.get("range") orelse continue;
         const range = parseCodeActionDiagnosticRange(range_value) orelse continue;
-        try result.append(.{ .code = code, .range = range });
+        try result.append(arena, .{ .code = code, .range = range });
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(arena);
 }
 
 fn parseCodeActionDiagnosticRange(value: std.json.Value) ?ServiceRange {
@@ -1299,7 +1299,7 @@ pub const MarkdownLanguageFeatures = struct {
     diagnostics_publisher_context: *anyopaque = undefined,
     code_action_diagnostics: ?*const fn (*anyopaque, Allocator, ITextModel, Range) anyerror![]const markdown_language.CodeActionDiagnostic = null,
     code_action_diagnostics_context: *anyopaque = undefined,
-    documents: std.array_list.Managed(*Document),
+    documents: std.ArrayList(*Document),
     model_added: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     symbol_registration: ?IDisposable = null,
     folding_registration: ?IDisposable = null,
@@ -1336,7 +1336,7 @@ pub const MarkdownLanguageFeatures = struct {
             .features = features,
             .worker_io = worker_io,
             .window = window,
-            .documents = std.array_list.Managed(*Document).init(allocator),
+            .documents = .empty,
         };
         return self;
     }
@@ -1358,7 +1358,7 @@ pub const MarkdownLanguageFeatures = struct {
 
     pub fn deinit(self: *MarkdownLanguageFeatures) void {
         self.detach();
-        self.documents.deinit();
+        self.documents.deinit(self.allocator);
         self.freeWorkspaceFolders();
         if (self.client) |client| client.deinit();
         self.client = null;
@@ -1704,7 +1704,7 @@ pub const MarkdownLanguageFeatures = struct {
         document.content_listener = shared.model.onDidChangeContentWithContextId(document, Document.contentChanged) catch null;
         document.language_listener = shared.model.listenDidChangeLanguage(document, Document.languageChanged) catch null;
         document.dispose_listener = shared.on_will_dispose.listen(document, Document.willDispose) catch null;
-        self.documents.append(document) catch {
+        self.documents.append(self.allocator, document) catch {
             document.deinit();
             return;
         };

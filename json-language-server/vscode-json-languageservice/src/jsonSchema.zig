@@ -24,7 +24,7 @@ pub const SchemaValue = union(enum) {
     bool: bool,
     number: f64,
     string: []const u8,
-    array: std.ArrayListUnmanaged(SchemaValue),
+    array: std.ArrayList(SchemaValue),
     object: *SchemaObject,
 
     /// Parses JSON/JSONC text directly into `SchemaValue` / `SchemaObject` inside
@@ -34,7 +34,7 @@ pub const SchemaValue = union(enum) {
         arena: Allocator,
         scratch: Allocator,
         text: []const u8,
-        errors: ?*std.ArrayListUnmanaged(jsonc.ParseError),
+        errors: ?*std.ArrayList(jsonc.ParseError),
         options: jsonc.ParseOptions,
     ) Allocator.Error!?SchemaValue {
         const Frame = union(enum) {
@@ -44,11 +44,11 @@ pub const SchemaValue = union(enum) {
         const State = struct {
             arena: Allocator,
             scratch: Allocator,
-            errors: ?*std.ArrayListUnmanaged(jsonc.ParseError),
+            errors: ?*std.ArrayList(jsonc.ParseError),
             current_property: ?[]const u8 = null,
-            frames: std.ArrayListUnmanaged(Frame) = .empty,
-            pending_keys: std.ArrayListUnmanaged(?[]const u8) = .empty,
-            array_stack: std.ArrayListUnmanaged(SchemaValue) = .empty,
+            frames: std.ArrayList(Frame) = .empty,
+            pending_keys: std.ArrayList(?[]const u8) = .empty,
+            array_stack: std.ArrayList(SchemaValue) = .empty,
 
             fn deinit(self: *@This()) void {
                 self.pending_keys.deinit(self.scratch);
@@ -102,8 +102,8 @@ pub const SchemaValue = union(enum) {
                 const key = self.pending_keys.pop().?;
                 const start = frame.array;
                 const slice = self.array_stack.items[start..];
-                const list: std.ArrayListUnmanaged(SchemaValue) = if (slice.len > 0)
-                    std.ArrayListUnmanaged(SchemaValue).fromOwnedSlice(try self.arena.dupe(SchemaValue, slice))
+                const list: std.ArrayList(SchemaValue) = if (slice.len > 0)
+                    std.ArrayList(SchemaValue).fromOwnedSlice(try self.arena.dupe(SchemaValue, slice))
                 else
                     .empty;
                 self.array_stack.shrinkRetainingCapacity(start);
@@ -160,7 +160,7 @@ pub const SchemaValue = union(enum) {
             .number => |n| .{ .number = n },
             .string => |s| .{ .string = try arena.dupe(u8, s) },
             .array => |arr| blk: {
-                var list: std.ArrayListUnmanaged(SchemaValue) = .empty;
+                var list: std.ArrayList(SchemaValue) = .empty;
                 try list.ensureTotalCapacity(arena, arr.len);
                 for (arr) |item| {
                     list.appendAssumeCapacity(try fromJsonValue(arena, item));
@@ -238,7 +238,7 @@ pub const SchemaValue = union(enum) {
             .number => |n| .{ .number = n },
             .string => |s| .{ .string = try arena.dupe(u8, s) },
             .array => |arr| blk: {
-                var list: std.ArrayListUnmanaged(SchemaValue) = .empty;
+                var list: std.ArrayList(SchemaValue) = .empty;
                 try list.ensureTotalCapacity(arena, arr.items.len);
                 for (arr.items) |item| {
                     list.appendAssumeCapacity(try deepCloneInner(item, arena, visited));
@@ -406,13 +406,13 @@ pub fn asSchema(arena: Allocator, value: ?SchemaValue) Allocator.Error!?*SchemaO
 }
 
 pub fn stringifySchemaValue(allocator: Allocator, value: SchemaValue) Allocator.Error![]u8 {
-    var out: std.ArrayListUnmanaged(u8) = .empty;
+    var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     try writeSchemaValue(allocator, &out, value);
     return out.toOwnedSlice(allocator);
 }
 
-pub fn writeSchemaValue(allocator: Allocator, out: *std.ArrayListUnmanaged(u8), value: SchemaValue) Allocator.Error!void {
+pub fn writeSchemaValue(allocator: Allocator, out: *std.ArrayList(u8), value: SchemaValue) Allocator.Error!void {
     switch (value) {
         .null => try out.appendSlice(allocator, "null"),
         .bool => |b| try out.appendSlice(allocator, if (b) "true" else "false"),

@@ -169,7 +169,7 @@ pub fn RunOnceWorker(comptime T: type, comptime Context: type) type {
         const Self = @This();
 
         allocator: Allocator,
-        units: std.array_list.Managed(T),
+        units: std.ArrayList(T),
         runner_context: Context,
         runner: *const fn (Context, []T) void,
         delay_ms: i64,
@@ -183,7 +183,7 @@ pub fn RunOnceWorker(comptime T: type, comptime Context: type) type {
         ) Self {
             return .{
                 .allocator = allocator,
-                .units = std.array_list.Managed(T).init(allocator),
+                .units = .empty,
                 .runner_context = runner_context,
                 .runner = runner,
                 .delay_ms = delay_ms,
@@ -191,11 +191,11 @@ pub fn RunOnceWorker(comptime T: type, comptime Context: type) type {
         }
 
         pub fn deinit(self: *Self) void {
-            self.units.deinit();
+            self.units.deinit(self.allocator);
         }
 
         pub fn work(self: *Self, now_ms: i64, unit: T) !void {
-            try self.units.append(unit);
+            try self.units.append(self.allocator, unit);
             if (self.deadline_ms == null) {
                 self.deadline_ms = now_ms + self.delay_ms;
             }
@@ -206,7 +206,7 @@ pub fn RunOnceWorker(comptime T: type, comptime Context: type) type {
             if (self.deadline_ms == null) return false;
             self.deadline_ms = null;
             if (self.units.items.len == 0) return false;
-            const batch = self.units.toOwnedSlice() catch return false;
+            const batch = self.units.toOwnedSlice(self.allocator) catch return false;
             defer self.allocator.free(batch);
             self.runner(self.runner_context, batch);
             return true;
@@ -240,7 +240,7 @@ pub fn ThrottledWorker(comptime T: type, comptime Context: type) type {
 
         allocator: Allocator,
         options: ThrottledWorkerOptions,
-        pending: std.array_list.Managed(T),
+        pending: std.ArrayList(T),
         handler_context: Context,
         handler: *const fn (Context, []T) void,
         deadline_ms: ?i64 = null,
@@ -256,14 +256,14 @@ pub fn ThrottledWorker(comptime T: type, comptime Context: type) type {
             return .{
                 .allocator = allocator,
                 .options = options,
-                .pending = std.array_list.Managed(T).init(allocator),
+                .pending = .empty,
                 .handler_context = handler_context,
                 .handler = handler,
             };
         }
 
         pub fn deinit(self: *Self) void {
-            self.pending.deinit();
+            self.pending.deinit(self.allocator);
         }
 
         pub fn pendingCount(self: *const Self) usize {
@@ -281,7 +281,7 @@ pub fn ThrottledWorker(comptime T: type, comptime Context: type) type {
                 }
             }
 
-            self.pending.appendSlice(units) catch return false;
+            self.pending.appendSlice(self.allocator, units) catch return false;
 
             const time_since_last = now_ms - self.last_execution_ms;
             if (self.deadline_ms == null and

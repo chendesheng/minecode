@@ -5,7 +5,7 @@
 // values are opaque to this module; the caller supplies the codec.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const arrays = @import("../../../../base/common/arrays.zig");
 const OffsetRange = @import("../../core/ranges/offsetRange.zig").OffsetRange;
 const StringEdit = @import("../../core/edits/stringEdit.zig").StringEdit;
@@ -69,18 +69,18 @@ pub fn AnnotatedString(comptime T: type) type {
         pub fn init(allocator: Allocator) Self {
             return .{
                 .allocator = allocator,
-                .annotations = ArrayList(IAnnotation).init(allocator),
+                .annotations = .empty,
             };
         }
 
         pub fn deinit(self: *Self) void {
-            self.annotations.deinit();
+            self.annotations.deinit(self.allocator);
         }
 
         pub fn clone(self: *const Self) !Self {
             var result = Self.init(self.allocator);
             errdefer result.deinit();
-            try result.annotations.appendSlice(self.annotations.items);
+            try result.annotations.appendSlice(result.allocator, self.annotations.items);
             return result;
         }
 
@@ -107,7 +107,7 @@ pub fn AnnotatedString(comptime T: type) type {
         fn replaceRange(self: *Self, start: usize, count: usize, values: []const IAnnotation) !void {
             const safe_start = @min(start, self.annotations.items.len);
             const safe_count = @min(count, self.annotations.items.len - safe_start);
-            try self.annotations.replaceRange(safe_start, safe_count, values);
+            try self.annotations.replaceRange(self.allocator, safe_start, safe_count, values);
         }
 
         /// Returns all annotations that intersect with the given offset range.
@@ -203,9 +203,9 @@ pub fn AnnotatedString(comptime T: type) type {
                 annotation: T,
             };
 
-            var remaining = ArrayList(SignedAnnotation).init(self.allocator);
-            defer remaining.deinit();
-            try remaining.ensureTotalCapacity(self.annotations.items.len);
+            var remaining: ArrayList(SignedAnnotation) = .empty;
+            defer remaining.deinit(self.allocator);
+            try remaining.ensureTotalCapacity(self.allocator, self.annotations.items.len);
             for (self.annotations.items) |annotation| {
                 remaining.appendAssumeCapacity(.{
                     .range = SignedRange.fromOffsetRange(annotation.range),
@@ -213,10 +213,10 @@ pub fn AnnotatedString(comptime T: type) type {
                 });
             }
 
-            var final_annotations = ArrayList(IAnnotation).init(self.allocator);
-            errdefer final_annotations.deinit();
-            var deleted_annotations = ArrayList(IAnnotation).init(self.allocator);
-            errdefer deleted_annotations.deinit();
+            var final_annotations: ArrayList(IAnnotation) = .empty;
+            errdefer final_annotations.deinit(self.allocator);
+            var deleted_annotations: ArrayList(IAnnotation) = .empty;
+            errdefer deleted_annotations.deinit(self.allocator);
 
             var offset: isize = 0;
 
@@ -228,16 +228,16 @@ pub fn AnnotatedString(comptime T: type) type {
                     const annotation = remaining.orderedRemove(0);
                     const moved = annotation.range.delta(offset);
                     if (!moved.isEmpty()) {
-                        try final_annotations.append(.{ .range = moved.toOffsetRange() orelse OffsetRange.emptyAt(0), .annotation = annotation.annotation });
+                        try final_annotations.append(self.allocator, .{ .range = moved.toOffsetRange() orelse OffsetRange.emptyAt(0), .annotation = annotation.annotation });
                     } else {
-                        try deleted_annotations.append(.{ .range = moved.toOffsetRange() orelse OffsetRange.emptyAt(0), .annotation = annotation.annotation });
+                        try deleted_annotations.append(self.allocator, .{ .range = moved.toOffsetRange() orelse OffsetRange.emptyAt(0), .annotation = annotation.annotation });
                     }
                 }
 
-                var intersecting = ArrayList(SignedAnnotation).init(self.allocator);
-                defer intersecting.deinit();
+                var intersecting: ArrayList(SignedAnnotation) = .empty;
+                defer intersecting.deinit(self.allocator);
                 while (remaining.items.len > 0 and remaining.items[0].range.intersectsOrTouches(replace_range)) {
-                    try intersecting.append(remaining.orderedRemove(0));
+                    try intersecting.append(self.allocator, remaining.orderedRemove(0));
                 }
 
                 var i = intersecting.items.len;
@@ -279,7 +279,7 @@ pub fn AnnotatedString(comptime T: type) type {
                     annotation_range.start -= length_delta;
                     annotation_range.endExclusive -= length_delta;
 
-                    try remaining.insert(0, .{ .range = annotation_range, .annotation = annotation.annotation });
+                    try remaining.insert(self.allocator, 0, .{ .range = annotation_range, .annotation = annotation.annotation });
                 }
 
                 offset += replacement.getLengthDelta();
@@ -289,15 +289,15 @@ pub fn AnnotatedString(comptime T: type) type {
                 const annotation = remaining.orderedRemove(0);
                 const moved = annotation.range.delta(offset);
                 if (!moved.isEmpty()) {
-                    try final_annotations.append(.{ .range = moved.toOffsetRange() orelse OffsetRange.emptyAt(0), .annotation = annotation.annotation });
+                    try final_annotations.append(self.allocator, .{ .range = moved.toOffsetRange() orelse OffsetRange.emptyAt(0), .annotation = annotation.annotation });
                 } else {
-                    try deleted_annotations.append(.{ .range = moved.toOffsetRange() orelse OffsetRange.emptyAt(0), .annotation = annotation.annotation });
+                    try deleted_annotations.append(self.allocator, .{ .range = moved.toOffsetRange() orelse OffsetRange.emptyAt(0), .annotation = annotation.annotation });
                 }
             }
 
-            self.annotations.deinit();
+            self.annotations.deinit(self.allocator);
             self.annotations = final_annotations;
-            return deleted_annotations.toOwnedSlice();
+            return deleted_annotations.toOwnedSlice(self.allocator);
         }
     };
 }
@@ -314,19 +314,19 @@ pub fn AnnotationsUpdate(comptime T: type) type {
         pub fn init(allocator: Allocator) Self {
             return .{
                 .allocator = allocator,
-                .updates = ArrayList(Annotated.IAnnotationUpdate).init(allocator),
+                .updates = .empty,
             };
         }
 
         pub fn create(allocator: Allocator, initial_updates: []const Annotated.IAnnotationUpdate) !Self {
             var result = Self.init(allocator);
             errdefer result.deinit();
-            try result.updates.appendSlice(initial_updates);
+            try result.updates.appendSlice(result.allocator, initial_updates);
             return result;
         }
 
         pub fn deinit(self: *Self) void {
-            self.updates.deinit();
+            self.updates.deinit(self.allocator);
         }
 
         pub fn annotations(self: *const Self) []const Annotated.IAnnotationUpdate {
@@ -338,7 +338,7 @@ pub fn AnnotationsUpdate(comptime T: type) type {
             defer annotated.deinit();
 
             for (self.updates.items) |update| {
-                try annotated.annotations.append(.{ .range = update.range, .annotation = update.annotation });
+                try annotated.annotations.append(annotated.allocator, .{ .range = update.range, .annotation = update.annotation });
             }
 
             const deleted = try annotated.applyEdit(edit);
@@ -348,7 +348,7 @@ pub fn AnnotationsUpdate(comptime T: type) type {
             defer self.allocator.free(all);
 
             self.updates.clearRetainingCapacity();
-            try self.updates.ensureTotalCapacity(all.len);
+            try self.updates.ensureTotalCapacity(self.allocator, all.len);
             for (all) |annotation| {
                 self.updates.appendAssumeCapacity(.{
                     .range = annotation.range,
@@ -392,7 +392,7 @@ pub fn AnnotationsUpdate(comptime T: type) type {
         ) !Self {
             var result = Self.init(allocator);
             errdefer result.deinit();
-            try result.updates.ensureTotalCapacity(serialized.len);
+            try result.updates.ensureTotalCapacity(result.allocator, serialized.len);
             for (serialized) |item| {
                 result.updates.appendAssumeCapacity(.{
                     .range = item.range,

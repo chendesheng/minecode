@@ -175,9 +175,9 @@ pub const StorageService = struct {
     onDidChangeValue: Emitter(IStorageValueChangeEvent),
     onDidChangeTarget: Emitter(IStorageTargetChangeEvent),
     onWillSaveState: Emitter(IWillSaveStateEvent),
-    filters: std.array_list.Managed(*ValueFilter),
+    filters: std.ArrayList(*ValueFilter),
     filter_ids: std.AutoHashMap(usize, FilterHandle),
-    pending_events: std.array_list.Managed(PendingEvent),
+    pending_events: std.ArrayList(PendingEvent),
     paused: usize = 0,
     initialized: bool = false,
     attached: [4]bool = .{ false, false, false, false },
@@ -245,9 +245,9 @@ pub const StorageService = struct {
             .onDidChangeValue = Emitter(IStorageValueChangeEvent).init(allocator),
             .onDidChangeTarget = Emitter(IStorageTargetChangeEvent).init(allocator),
             .onWillSaveState = Emitter(IWillSaveStateEvent).init(allocator),
-            .filters = std.array_list.Managed(*ValueFilter).init(allocator),
+            .filters = .empty,
             .filter_ids = std.AutoHashMap(usize, FilterHandle).init(allocator),
-            .pending_events = std.array_list.Managed(PendingEvent).init(allocator),
+            .pending_events = .empty,
         };
         self.api = self.interface();
         var created: usize = 0;
@@ -256,9 +256,9 @@ pub const StorageService = struct {
             self.onDidChangeValue.deinit();
             self.onDidChangeTarget.deinit();
             self.onWillSaveState.deinit();
-            self.filters.deinit();
+            self.filters.deinit(self.allocator);
             self.filter_ids.deinit();
-            self.pending_events.deinit();
+            self.pending_events.deinit(self.allocator);
         }
         for (0..4) |index| {
             const scope = scopeFromIndex(index);
@@ -279,9 +279,9 @@ pub const StorageService = struct {
             _ = self.filters.orderedRemove(0);
             filters = self.filters.items;
         }
-        self.filters.deinit();
+        self.filters.deinit(self.allocator);
         self.filter_ids.deinit();
-        self.pending_events.deinit();
+        self.pending_events.deinit(self.allocator);
         self.onDidChangeValue.deinit();
         self.onDidChangeTarget.deinit();
         self.onWillSaveState.deinit();
@@ -557,7 +557,7 @@ pub const StorageService = struct {
 
     fn fireValue(self: *Self, event: IStorageValueChangeEvent) !void {
         if (self.paused > 0) {
-            try self.pending_events.append(.{ .value = event });
+            try self.pending_events.append(self.allocator, .{ .value = event });
             return;
         }
         try self.onDidChangeValue.fire(event);
@@ -565,7 +565,7 @@ pub const StorageService = struct {
 
     fn fireTarget(self: *Self, event: IStorageTargetChangeEvent) !void {
         if (self.paused > 0) {
-            try self.pending_events.append(.{ .target = event });
+            try self.pending_events.append(self.allocator, .{ .target = event });
             return;
         }
         try self.onDidChangeTarget.fire(event);
@@ -676,7 +676,7 @@ pub const StorageService = struct {
             .listener = listener,
         };
         errdefer if (filter.key) |value| self.allocator.free(value);
-        try self.filters.append(filter);
+        try self.filters.append(self.allocator, filter);
         const id = try self.onDidChangeValue.listen(filter, filterEvent);
         try self.filter_ids.put(id, .{ .filter = filter });
         return id;
@@ -800,14 +800,14 @@ fn toBaseStorageValue(value: StorageValue) base_storage.StorageValue {
 }
 
 const TestListener = struct {
-    events: std.array_list.Managed(IStorageValueChangeEvent),
-    target_events: std.array_list.Managed(IStorageTargetChangeEvent),
+    events: std.ArrayList(IStorageValueChangeEvent),
+    target_events: std.ArrayList(IStorageTargetChangeEvent),
 
     fn valueEvent(event: IStorageValueChangeEvent, context: *TestListener) anyerror!void {
-        try context.events.append(event);
+        try context.events.append(std.testing.allocator, event);
     }
     fn targetEvent(event: IStorageTargetChangeEvent, context: *TestListener) anyerror!void {
-        try context.target_events.append(event);
+        try context.target_events.append(std.testing.allocator, event);
     }
 };
 
@@ -849,11 +849,11 @@ test "storage emits scoped value and target events" {
     defer storage.deinit();
 
     var listener = TestListener{
-        .events = std.array_list.Managed(IStorageValueChangeEvent).init(allocator),
-        .target_events = std.array_list.Managed(IStorageTargetChangeEvent).init(allocator),
+        .events = .empty,
+        .target_events = .empty,
     };
-    defer listener.events.deinit();
-    defer listener.target_events.deinit();
+    defer listener.events.deinit(allocator);
+    defer listener.target_events.deinit(allocator);
     _ = try storage.onDidChangeValue.listen(&listener, TestListener.valueEvent);
     _ = try storage.onDidChangeTarget.listen(&listener, TestListener.targetEvent);
 

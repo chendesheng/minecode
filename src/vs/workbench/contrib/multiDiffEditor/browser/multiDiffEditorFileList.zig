@@ -97,7 +97,7 @@ const FileListDomTemplate = struct {
     icon: *ui.Node,
     line: *ui.Node,
     status: *ui.Node,
-    runs: std.array_list.Managed(*ui.Node),
+    runs: std.ArrayList(*ui.Node),
 };
 
 pub const MultiDiffEditorFileList = struct {
@@ -532,7 +532,7 @@ pub const MultiDiffEditorFileList = struct {
         const self: *Self = @ptrCast(@alignCast(context));
         const template: *FileListDomTemplate = @ptrCast(@alignCast(template_ptr));
         const doc = template.surface.ownerDocument();
-        template.runs.deinit();
+        template.runs.deinit(doc.allocator);
         doc.allocator.destroy(template);
         self.dom_templates_disposed += 1;
     }
@@ -542,8 +542,8 @@ pub const MultiDiffEditorFileList = struct {
         const doc = container.ownerDocument();
         const template = try doc.allocator.create(FileListDomTemplate);
         errdefer doc.allocator.destroy(template);
-        var runs = std.array_list.Managed(*ui.Node).init(doc.allocator);
-        errdefer runs.deinit();
+        var runs: std.ArrayList(*ui.Node) = .empty;
+        errdefer runs.deinit(doc.allocator);
         const surface = try container.appendChild(try doc.createElement(.div));
         try surface.setStyle(.{
             .position = .absolute,
@@ -831,7 +831,7 @@ fn ensureDomLineRun(template: *FileListDomTemplate, index: usize) !*ui.Node {
     while (template.runs.items.len <= index) {
         const run = try doc.createText("");
         _ = try template.line.appendChild(run);
-        try template.runs.append(run);
+        try template.runs.append(doc.allocator, run);
     }
     return template.runs.items[index];
 }

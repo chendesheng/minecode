@@ -170,9 +170,9 @@ pub fn EditorGroupView(comptime View: type) type {
         group: *editor_groups.EditorGroup,
         group_index: usize = 0,
         tabs: std.ArrayList(View),
-        hits: std.array_list.Managed(TabHit),
+        hits: std.ArrayList(TabHit),
         title_control: title_mod.EditorTitleControl,
-        toolbar_hits: std.array_list.Managed(title_mod.ToolbarHit),
+        toolbar_hits: std.ArrayList(title_mod.ToolbarHit),
         rect: ui.Rect = .{},
         /// The workbench reserves a breadcrumb row when `breadcrumbs.enabled`.
         breadcrumbs_visible: bool = false,
@@ -256,9 +256,9 @@ pub fn EditorGroupView(comptime View: type) type {
                 .allocator = allocator,
                 .group = group,
                 .tabs = .empty,
-                .hits = std.array_list.Managed(TabHit).init(allocator),
+                .hits = .empty,
                 .title_control = .{ .allocator = allocator },
-                .toolbar_hits = .init(allocator),
+                .toolbar_hits = .empty,
                 .on_did_focus = Emitter(*Self).init(allocator),
                 .on_will_move_editor = .init(allocator),
                 .on_did_change_active_editor_pane = .init(allocator),
@@ -389,7 +389,7 @@ pub fn EditorGroupView(comptime View: type) type {
             self.disposeModelListeners();
             if (self.watermark) |*watermark| watermark.hideShortcuts();
             self.title_control.deinit();
-            self.toolbar_hits.deinit();
+            self.toolbar_hits.deinit(self.allocator);
             if (self.dom) |dom| {
                 // A tab can already belong to another group before its editor
                 // instance is moved to the new group's container.
@@ -401,7 +401,7 @@ pub fn EditorGroupView(comptime View: type) type {
             self.on_did_focus.deinit();
             self.on_will_move_editor.deinit();
             self.on_did_change_active_editor_pane.deinit();
-            self.hits.deinit();
+            self.hits.deinit(self.allocator);
             self.tabs.deinit(self.allocator);
         }
 

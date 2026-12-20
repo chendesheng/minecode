@@ -337,7 +337,7 @@ pub const MarkdownWorkbenchAdapter = struct {
         const arena = arena_state.allocator();
         const parsed = std.Uri.parse(resource) catch return;
         const marker_resource = markers_mod.Resource.fromUri(arena, parsed) catch return;
-        var data = std.array_list.Managed(markers_mod.MarkerData).init(arena);
+        var data: std.ArrayList(markers_mod.MarkerData) = .empty;
         for (values) |value| {
             const severity = switch (value.severity) {
                 .@"error" => markers_mod.MarkerSeverity.Error,
@@ -350,7 +350,7 @@ pub const MarkdownWorkbenchAdapter = struct {
                 list[0] = markers_mod.MarkerTag.unnecessary;
                 break :blk list;
             } else &.{};
-            data.append(.{
+            data.append(arena, .{
                 .code = value.codeString(),
                 .severity = severity,
                 .message = value.message,
@@ -382,8 +382,8 @@ pub const MarkdownWorkbenchAdapter = struct {
         const scratch = arena_state.allocator();
         const resource = try markers_mod.Resource.fromUri(scratch, model.uri());
         const found = try service.read(scratch, .{ .resource = resource, .owner = "markdown" });
-        var result = std.array_list.Managed(markdown_client.CodeActionDiagnostic).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(markdown_client.CodeActionDiagnostic) = .empty;
+        errdefer result.deinit(allocator);
         for (found) |marker| {
             const marker_range = Range.init(
                 marker.start_line_number,
@@ -394,7 +394,7 @@ pub const MarkdownWorkbenchAdapter = struct {
             if (Range.intersectRanges(&range, &marker_range) == null) continue;
             const code_text = marker.code orelse continue;
             const code = markdown_features_mod.diagnosticCodeFromString(code_text) orelse continue;
-            try result.append(.{
+            try result.append(allocator, .{
                 .code = code,
                 .range = .{
                     .start = .{
@@ -408,7 +408,7 @@ pub const MarkdownWorkbenchAdapter = struct {
                 },
             });
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     fn updateLinksOnPaste(context: *anyopaque) bool {
@@ -509,13 +509,13 @@ pub const MarkdownWorkbenchAdapter = struct {
         const resource = markdown_uri.nativeFsPath(arena, uri) catch try uri.toString(arena);
         const overrides: configuration.Overrides = .{ .resource = resource };
 
-        var destinations = std.array_list.Managed(markdown_copy_files.DestinationEntry).init(arena);
+        var destinations: std.ArrayList(markdown_copy_files.DestinationEntry) = .empty;
         if (self.configuration_api.getValueWithOverrides("markdown.copyFiles.destination", overrides)) |value| {
             switch (value.*) {
                 .object => |object| {
                     for (object.keys(), object.values()) |pattern, item| {
                         switch (item) {
-                            .string => |dest| try destinations.append(.{ .glob = pattern, .dest = dest }),
+                            .string => |dest| try destinations.append(arena, .{ .glob = pattern, .dest = dest }),
                             else => {},
                         }
                     }
@@ -531,7 +531,7 @@ pub const MarkdownWorkbenchAdapter = struct {
                 else => {},
             }
         }
-        return .{ .destination = try destinations.toOwnedSlice(), .overwrite_behavior = overwrite };
+        return .{ .destination = try destinations.toOwnedSlice(arena), .overwrite_behavior = overwrite };
     }
 
     fn pasteDropConfigFor(context: *anyopaque, arena: Allocator, uri: markdown_uri.URI) markdown_service_config.LsConfiguration {

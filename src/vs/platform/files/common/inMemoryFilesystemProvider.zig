@@ -643,22 +643,22 @@ test "in-memory provider: notifies listeners synchronously" {
     defer provider.deinit();
 
     const Listener = struct {
-        types: std.array_list.Managed(files.FileChangeType) = undefined,
+        types: std.ArrayList(files.FileChangeType) = undefined,
         resources: std.ArrayList([]const u8) = undefined,
 
         fn callback(context: *anyopaque, changes: []const IFileChange) void {
             const self: *@This() = @ptrCast(@alignCast(context));
             for (changes) |change| {
-                self.types.append(change.type) catch {};
+                self.types.append(std.testing.allocator, change.type) catch {};
                 self.resources.append(std.testing.allocator, change.resource) catch {};
             }
         }
     };
     var listener = Listener{
-        .types = std.array_list.Managed(files.FileChangeType).init(allocator),
+        .types = .empty,
         .resources = .empty,
     };
-    defer listener.types.deinit();
+    defer listener.types.deinit(allocator);
     defer listener.resources.deinit(std.testing.allocator);
     provider.addChangeListener(.{ .context = &listener, .callback = Listener.callback });
 

@@ -362,12 +362,12 @@ pub const Registry = struct {
 };
 
 const Contributions = struct {
-    extensions: *std.array_list.Managed(Extension),
-    languages: *std.array_list.Managed(Language),
-    grammars: *std.array_list.Managed(Grammar),
-    themes: *std.array_list.Managed(Theme),
-    icon_themes: *std.array_list.Managed(IconTheme),
-    snippets: *std.array_list.Managed(Snippet),
+    extensions: *std.ArrayList(Extension),
+    languages: *std.ArrayList(Language),
+    grammars: *std.ArrayList(Grammar),
+    themes: *std.ArrayList(Theme),
+    icon_themes: *std.ArrayList(IconTheme),
+    snippets: *std.ArrayList(Snippet),
 };
 
 /// Scans `roots` and extracts their declarative contributions.
@@ -430,12 +430,12 @@ pub fn scanWorkspaceDescriptions(
     errdefer arena.deinit();
     const scratch = arena.allocator();
 
-    var registry_extensions = std.array_list.Managed(Extension).init(scratch);
-    var languages = std.array_list.Managed(Language).init(scratch);
-    var grammars = std.array_list.Managed(Grammar).init(scratch);
-    var themes = std.array_list.Managed(Theme).init(scratch);
-    var icon_themes = std.array_list.Managed(IconTheme).init(scratch);
-    var snippets = std.array_list.Managed(Snippet).init(scratch);
+    var registry_extensions: std.ArrayList(Extension) = .empty;
+    var languages: std.ArrayList(Language) = .empty;
+    var grammars: std.ArrayList(Grammar) = .empty;
+    var themes: std.ArrayList(Theme) = .empty;
+    var icon_themes: std.ArrayList(IconTheme) = .empty;
+    var snippets: std.ArrayList(Snippet) = .empty;
     const contributions: Contributions = .{
         .extensions = &registry_extensions,
         .languages = &languages,
@@ -500,12 +500,12 @@ pub fn scanWorkspaceDescriptions(
     return .{
         .allocator = allocator,
         .arena = arena,
-        .extensions = try registry_extensions.toOwnedSlice(),
-        .languages = try languages.toOwnedSlice(),
-        .grammars = try grammars.toOwnedSlice(),
-        .themes = try themes.toOwnedSlice(),
-        .icon_themes = try icon_themes.toOwnedSlice(),
-        .snippets = try snippets.toOwnedSlice(),
+        .extensions = try registry_extensions.toOwnedSlice(scratch),
+        .languages = try languages.toOwnedSlice(scratch),
+        .grammars = try grammars.toOwnedSlice(scratch),
+        .themes = try themes.toOwnedSlice(scratch),
+        .icon_themes = try icon_themes.toOwnedSlice(scratch),
+        .snippets = try snippets.toOwnedSlice(scratch),
     };
 }
 
@@ -524,7 +524,7 @@ fn collectContributions(
     };
     const identifier = try std.fmt.allocPrint(scratch, "{s}@{s}", .{ extension_description.identifier, extension_description.version });
     const root_copy = try scratch.dupe(u8, absolute);
-    const extension = try contributions.extensions.addOne();
+    const extension = try contributions.extensions.addOne(scratch);
     extension.* = .{
         .root = root_copy,
         .identifier = identifier,
@@ -542,11 +542,11 @@ fn collectContributions(
         }
     }
 
-    if (points.get("languages")) |items| try contributions.languages.appendSlice(try collectLanguages(scratch, root_copy, items));
-    if (points.get("grammars")) |items| try contributions.grammars.appendSlice(try collectGrammars(scratch, root_copy, items));
-    if (points.get("themes")) |items| try contributions.themes.appendSlice(try collectThemes(scratch, io, root_copy, extension_description.identifier, items));
-    if (points.get("iconThemes")) |items| try contributions.icon_themes.appendSlice(try collectIconThemes(scratch, io, root_copy, extension_description.identifier, items));
-    if (points.get("snippets")) |items| try contributions.snippets.appendSlice(try collectSnippets(scratch, root_copy, items));
+    if (points.get("languages")) |items| try contributions.languages.appendSlice(scratch, try collectLanguages(scratch, root_copy, items));
+    if (points.get("grammars")) |items| try contributions.grammars.appendSlice(scratch, try collectGrammars(scratch, root_copy, items));
+    if (points.get("themes")) |items| try contributions.themes.appendSlice(scratch, try collectThemes(scratch, io, root_copy, extension_description.identifier, items));
+    if (points.get("iconThemes")) |items| try contributions.icon_themes.appendSlice(scratch, try collectIconThemes(scratch, io, root_copy, extension_description.identifier, items));
+    if (points.get("snippets")) |items| try contributions.snippets.appendSlice(scratch, try collectSnippets(scratch, root_copy, items));
 }
 
 pub fn collectLanguages(a: Allocator, root: []const u8, items: std.json.Value) ![]const Language {

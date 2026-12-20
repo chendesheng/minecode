@@ -4918,9 +4918,9 @@ test "Workbench: semantic token foreground and font style reach terminal cells" 
     metadata.languageId = @bitCast(control);
     metadata.foreground = 2;
     metadata.fontStyle.bold = true;
-    var tokens = std.array_list.Managed(sparse.SparseToken).init(a);
-    try tokens.append(.init(0, 8, 9, metadata));
-    var pieces = [_]sparse.SparseMultilineTokens{.create(1, tokens)};
+    var tokens: std.ArrayList(sparse.SparseToken) = .empty;
+    try tokens.append(a, .init(0, 8, 9, metadata));
+    var pieces = [_]sparse.SparseMultilineTokens{.create(a, 1, tokens)};
     try model.setSemanticTokens(&pieces, true);
     var output: std.Io.Writer.Allocating = .init(a);
     defer output.deinit();

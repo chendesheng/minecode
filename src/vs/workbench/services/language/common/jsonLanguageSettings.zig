@@ -55,8 +55,8 @@ pub fn mapFromConfiguration(
     options.json_color_decorator_limit = json_colors +| 1;
     options.jsonc_color_decorator_limit = jsonc_colors +| 1;
 
-    var schemas: std.ArrayListUnmanaged(json_language.JsonSchemaSetting) = .empty;
-    var configured_urls: std.ArrayListUnmanaged([]const u8) = .empty;
+    var schemas: std.ArrayList(json_language.JsonSchemaSetting) = .empty;
+    var configured_urls: std.ArrayList([]const u8) = .empty;
 
     // The JSON language service gets a settings schema generated from the
     // registry, matching upstream's `vscode://schemas/settings/*` content
@@ -106,7 +106,7 @@ pub fn mapFromConfiguration(
                 var file_match: ?[]const []const u8 = null;
                 if (obj.get("fileMatch")) |fmv| {
                     if (fmv == .array) {
-                        var patterns: std.ArrayListUnmanaged([]const u8) = .empty;
+                        var patterns: std.ArrayList([]const u8) = .empty;
                         for (fmv.array.items) |item| {
                             if (item != .string) continue;
                             const expanded = try expandWorkspaceFolder(arena, item.string, ws_folder);
@@ -142,7 +142,7 @@ pub fn mapFromConfiguration(
 
     if (config.getValue("json.schemaDownload.trustedDomains")) |td_val| {
         if (td_val.* == .object) {
-            var rules: std.ArrayListUnmanaged(schema_req.TrustedDomainRule) = .empty;
+            var rules: std.ArrayList(schema_req.TrustedDomainRule) = .empty;
             // User entries first so explicit `false` overrides take precedence
             // over `default_trusted_domains`.
             var it = td_val.object.iterator();
@@ -293,7 +293,7 @@ fn expandWorkspaceFolder(arena: Allocator, pattern_in: []const u8, workspace_fol
     else
         raw_path;
 
-    var escaped: std.ArrayListUnmanaged(u8) = .empty;
+    var escaped: std.ArrayList(u8) = .empty;
     try escaped.appendSlice(arena, exclusion);
     for (trimmed_path, 0..) |ch, idx| {
         // Lowercase leading Windows drive letter `/[A-Z]:`

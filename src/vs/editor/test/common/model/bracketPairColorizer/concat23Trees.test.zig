@@ -2,7 +2,7 @@
 // `src/vs/editor/test/common/model/bracketPairColorizer/concat23Trees.test.ts`.
 
 const std = @import("std");
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const Allocator = std.mem.Allocator;
 const ast = @import("../../../../common/model/bracketPairsTextModelPart/bracketPairsTree/ast.zig");
 const AstNode = ast.AstNode;

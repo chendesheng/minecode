@@ -73,7 +73,7 @@ pub const DrawOptions = struct {
     has_secondary: bool = false,
     dropdown_action: ?[]const u8 = null,
 
-    toolbar_hits: ?*std.array_list.Managed(title_control.ToolbarHit) = null,
+    toolbar_hits: ?*std.ArrayList(title_control.ToolbarHit) = null,
     toolbar_hovered: ?[]const u8 = null,
     /// Ordered insertion index of a live tab drag over this strip, or null.
     /// Upstream paints this as `drop-target-left`/`drop-target-right`.
@@ -823,7 +823,8 @@ pub const TabDom = struct {
         self: *TabDom,
         tabs: []const TabInfo,
         active: usize,
-        hits: *std.array_list.Managed(Hit),
+        allocator: std.mem.Allocator,
+        hits: *std.ArrayList(Hit),
         options: DrawOptions,
         palette: ?*const theme_colors_mod.ThemeColors,
     ) !void {
@@ -1054,7 +1055,7 @@ pub const TabDom = struct {
                     try close.root.setAttribute("data-close", "");
                     try close.root.setAttribute("aria-label", "Close");
                     _ = try close.label(close_col, close_text, 1, close_paint);
-                    try hits.append(.{
+                    try hits.append(allocator, .{
                         .start = self.x + col,
                         .end = self.x + col + tab_width,
                         .index = index,
@@ -1066,7 +1067,7 @@ pub const TabDom = struct {
                 }
             }
 
-            try hits.append(.{ .start = self.x + col, .end = self.x + col + tab_width, .index = index });
+            try hits.append(allocator, .{ .start = self.x + col, .end = self.x + col + tab_width, .index = index });
             col += tab_width;
         }
 
@@ -1107,7 +1108,7 @@ pub const TabDom = struct {
                     const chevron = resolvedIconText(palette, icon_presentation.codicon(codicons.Codicon.chevronDown, "⌄"));
                     _ = try arrow.label(start + 4, chevron, 1, paint);
                 }
-                if (options.toolbar_hits) |toolbar_hits| try toolbar_hits.append(.{
+                if (options.toolbar_hits) |toolbar_hits| try toolbar_hits.append(allocator, .{
                     .start = self.x + start,
                     .end = self.x + start + width,
                     .id = action.id(),
@@ -1125,7 +1126,7 @@ pub const TabDom = struct {
                 try control.root.setAttribute("data-toolbar", try std.fmt.bufPrint(&slot_buf, "{d}", .{slot}));
                 try control.fill(start, 3, paint);
                 try control.glyph(start + 1, 0x2026, paint);
-                if (options.toolbar_hits) |toolbar_hits| try toolbar_hits.append(.{ .start = self.x + start, .end = self.x + start + 3, .id = title_control.overflow_id, .enabled = true, .include_navigation = visible_primary < primary_count });
+                if (options.toolbar_hits) |toolbar_hits| try toolbar_hits.append(allocator, .{ .start = self.x + start, .end = self.x + start + 3, .id = title_control.overflow_id, .enabled = true, .include_navigation = visible_primary < primary_count });
             }
         }
     }
@@ -1386,6 +1387,7 @@ pub fn redraw(pane: TabStrip, doc: *ui.Document, options: RedrawOptions) !void {
     try tab_dom.drawDom(
         infos,
         active_index,
+        pane.allocator,
         pane.hits,
         .{
             .group_active = options.group_active,

@@ -310,8 +310,8 @@ pub const LineNumbersOverlay = struct {
         const visible_end_line_number = context.restricted.visibleRange.endLineNumber;
         if (visible_end_line_number < visible_start_line_number) return;
 
-        var line_no_decorations = std.array_list.Managed(ViewModelDecoration).init(self.allocator);
-        defer line_no_decorations.deinit();
+        var line_no_decorations: std.ArrayList(ViewModelDecoration) = .empty;
+        defer line_no_decorations.deinit(self.allocator);
         const all_decorations = try self.context.view_model.getDecorationsInViewport(
             self.context.view_model.context,
             context.restricted.visibleRange,
@@ -320,7 +320,7 @@ pub const LineNumbersOverlay = struct {
         defer self.allocator.free(all_decorations);
         for (all_decorations) |decoration| {
             if (decoration.options.lineNumberClassName != null) {
-                try line_no_decorations.append(decoration);
+                try line_no_decorations.append(self.allocator, decoration);
             }
         }
         support_sort.stable(ViewModelDecoration, line_no_decorations.items, {}, struct {

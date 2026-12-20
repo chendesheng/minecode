@@ -2,7 +2,7 @@
 // `src/vs/editor/common/model/textModelTokens.ts` (upstream keeps it there).
 const std = @import("std");
 const Io = std.Io;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const Allocator = std.mem.Allocator;
 const OffsetRange = @import("./offsetRange.zig").OffsetRange;
 const OffsetRangeSet = @import("./offsetRange.zig").OffsetRangeSet;

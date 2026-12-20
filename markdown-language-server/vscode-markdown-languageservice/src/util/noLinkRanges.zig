@@ -106,7 +106,7 @@ fn rangeLessThan(_: void, a: Range, b: Range) bool {
 }
 
 pub fn compute(arena: Allocator, tokens: []const Token, inline_code: []const Range) !NoLinkRanges {
-    var blocks = std.array_list.Managed(BlockRange).init(arena);
+    var blocks: std.ArrayList(BlockRange) = .empty;
     for (tokens) |token| {
         switch (token.type) {
             .code_block, .fence, .html_block => {
@@ -117,12 +117,12 @@ pub fn compute(arena: Allocator, tokens: []const Token, inline_code: []const Ran
                     .html_block => .html_block,
                     else => unreachable,
                 };
-                try blocks.append(.{ .start_line = map[0], .end_line = map[1], .kind = kind });
+                try blocks.append(arena, .{ .start_line = map[0], .end_line = map[1], .kind = kind });
             },
             else => {},
         }
     }
-    const block_slice = try blocks.toOwnedSlice();
+    const block_slice = try blocks.toOwnedSlice(arena);
     if (block_slice.len > 1) {
         support_sort.stable(BlockRange, block_slice, {}, blockLessThan);
     }

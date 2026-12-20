@@ -18,7 +18,7 @@ const SnippetSuggestions = @import("../../../common/config/editorOptions.zig").S
 pub const CompletionModel = struct {
     allocator: Allocator,
     items: []const completion.CompletionItem = &.{},
-    filtered: std.array_list.Managed(*const completion.CompletionItem),
+    filtered: std.ArrayList(*const completion.CompletionItem),
     selection: usize = 0,
     /// `editor.suggestSelection: never` keeps the list open without a
     /// selected item, so accept/move are no-ops until the user explicitly
@@ -32,11 +32,11 @@ pub const CompletionModel = struct {
         var self = CompletionModel{
             .allocator = allocator,
             .items = items,
-            .filtered = std.array_list.Managed(*const completion.CompletionItem).init(allocator),
+            .filtered = .empty,
         };
-        errdefer self.filtered.deinit();
+        errdefer self.filtered.deinit(self.allocator);
         for (items) |*item| {
-            try self.filtered.append(item);
+            try self.filtered.append(self.allocator, item);
         }
         self.sortFiltered("");
         return self;
@@ -44,7 +44,7 @@ pub const CompletionModel = struct {
 
     pub fn deinit(self: *CompletionModel) void {
         self.allocator.free(self.prefix);
-        self.filtered.deinit();
+        self.filtered.deinit(self.allocator);
     }
 
     pub fn count(self: *const CompletionModel) usize {
@@ -69,7 +69,7 @@ pub const CompletionModel = struct {
             if (self.snippet_policy == .none and item.insert_text_rules & @backingInt(completion.CompletionItemInsertTextRule.InsertAsSnippet) != 0) continue;
             const text = item.filter_text orelse item.label;
             if (fuzzyScore(owned_prefix, text) == null) continue;
-            try self.filtered.append(item);
+            try self.filtered.append(self.allocator, item);
         }
         self.sortFiltered(owned_prefix);
         self.selection = 0;

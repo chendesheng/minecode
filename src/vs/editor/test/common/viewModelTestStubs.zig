@@ -209,7 +209,7 @@ pub const TestViewModel = struct {
         allocator: std.mem.Allocator,
     ) anyerror![]text_model_guides.LineGuides {
         const result = try allocator.alloc(text_model_guides.LineGuides, end_line_number - start_line_number + 1);
-        for (result) |*line| line.* = text_model_guides.LineGuides.init(allocator);
+        for (result) |*line| line.* = .empty;
         return result;
     }
 

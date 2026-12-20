@@ -2,7 +2,7 @@
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const strings = @import("../../../../base/common/strings.zig");
 const OffsetRange = @import("../ranges/offsetRange.zig").OffsetRange;
 const StringText = @import("../text/abstractText.zig").StringText;
@@ -276,7 +276,7 @@ pub fn parse(allocator: Allocator, value: []const u8) !StringEdit {
     defer arena.deinit();
     const arena_allocator = arena.allocator();
 
-    var replacements = ArrayList(StringReplacement).init(arena_allocator);
+    var replacements: ArrayList(StringReplacement) = .empty;
 
     var i: usize = 0;
     while (i < value.len) {
@@ -327,7 +327,7 @@ pub fn parse(allocator: Allocator, value: []const u8) !StringEdit {
         pos += 1;
 
         // The parsed replacements are applied simultaneously; do not compose them.
-        try replacements.append(StringReplacement.init(OffsetRange.init(start, end_ex), text.items));
+        try replacements.append(arena_allocator, StringReplacement.init(OffsetRange.init(start, end_ex), text.items));
         i = pos;
     }
     return StringEdit.create(allocator, replacements.items);
@@ -371,12 +371,12 @@ pub fn composeSequentialReplacements(allocator: Allocator, replacements: []const
     var result = StringEdit.empty(allocator);
     errdefer result.deinit();
 
-    var current_replacements = ArrayList(StringReplacement).init(allocator);
-    defer current_replacements.deinit();
+    var current_replacements: ArrayList(StringReplacement) = .empty;
+    defer current_replacements.deinit(allocator);
 
     for (replacements) |replacement| {
         if (current_replacements.items.len == 0 or replacement.replaceRange.isBefore(current_replacements.items[current_replacements.items.len - 1].replaceRange)) {
-            try current_replacements.append(replacement);
+            try current_replacements.append(allocator, replacement);
         } else {
             std.mem.reverse(StringReplacement, current_replacements.items);
             var current = try StringEdit.create(allocator, current_replacements.items);
@@ -386,7 +386,7 @@ pub fn composeSequentialReplacements(allocator: Allocator, replacements: []const
             result = composed;
 
             current_replacements.clearRetainingCapacity();
-            try current_replacements.append(replacement);
+            try current_replacements.append(allocator, replacement);
         }
     }
 
@@ -430,9 +430,9 @@ pub fn inverseOnSlice(
     context: anytype,
     comptime get_original_slice: fn (@TypeOf(context), usize, usize) []const u8,
 ) !StringEdit {
-    var replacements = std.array_list.Managed(StringReplacement).init(allocator);
-    defer replacements.deinit();
-    try replacements.ensureTotalCapacity(string_edit.replacements.len);
+    var replacements: std.ArrayList(StringReplacement) = .empty;
+    defer replacements.deinit(allocator);
+    try replacements.ensureTotalCapacity(allocator, string_edit.replacements.len);
 
     var offset: isize = 0;
     for (string_edit.replacements) |replacement| {
@@ -469,8 +469,8 @@ pub fn tryRebase(string_edit: *const StringEdit, allocator: Allocator, base: *co
 }
 
 fn tryRebaseInner(string_edit: *const StringEdit, allocator: Allocator, base: *const StringEdit, no_overlap: bool) !?StringEdit {
-    var new_edits = ArrayList(StringReplacement).init(allocator);
-    defer new_edits.deinit();
+    var new_edits: ArrayList(StringReplacement) = .empty;
+    defer new_edits.deinit(allocator);
 
     var base_idx: usize = 0;
     var our_idx: usize = 0;
@@ -485,7 +485,7 @@ fn tryRebaseInner(string_edit: *const StringEdit, allocator: Allocator, base: *c
             break;
         } else if (base_edit == null) {
             // No more edits from base.
-            try new_edits.append(StringReplacement.replace(
+            try new_edits.append(allocator, StringReplacement.replace(
                 our_edit.?.replaceRange.delta(offset),
                 our_edit.?.newText,
             ));
@@ -503,7 +503,7 @@ fn tryRebaseInner(string_edit: *const StringEdit, allocator: Allocator, base: *c
             (our_edit.?.replaceRange.isEmpty() and our_edit.?.replaceRange.start == base_edit.?.replaceRange.start))
         {
             // Our edit starts first, or is an insert at the start of base's range.
-            try new_edits.append(StringReplacement.replace(
+            try new_edits.append(allocator, StringReplacement.replace(
                 our_edit.?.replaceRange.delta(offset),
                 our_edit.?.newText,
             ));
@@ -549,11 +549,11 @@ pub fn removeCommonSuffixPrefix(string_edit: *const StringEdit, allocator: Alloc
     defer temp.deinit();
     const temp_allocator = temp.allocator();
 
-    var edits = ArrayList(StringReplacement).init(temp_allocator);
+    var edits: ArrayList(StringReplacement) = .empty;
     for (string_edit.replacements) |replacement| {
         const reduced = try replacement.removeCommonSuffixPrefix(temp_allocator, original_text);
         if (!reduced.isEmpty()) {
-            try edits.append(reduced);
+            try edits.append(temp_allocator, reduced);
         }
     }
     return StringEdit.create(allocator, edits.items);
@@ -564,8 +564,8 @@ pub fn normalizeEOL(string_edit: *const StringEdit, allocator: Allocator, eol: E
     defer temp.deinit();
     const temp_allocator = temp.allocator();
 
-    var edits = ArrayList(StringReplacement).init(temp_allocator);
-    try edits.ensureTotalCapacity(string_edit.replacements.len);
+    var edits: ArrayList(StringReplacement) = .empty;
+    try edits.ensureTotalCapacity(temp_allocator, string_edit.replacements.len);
     for (string_edit.replacements) |replacement| {
         edits.appendAssumeCapacity(try replacement.normalizeEOL(temp_allocator, eol));
     }
@@ -593,8 +593,8 @@ pub fn removeCommonSuffixAndPrefix(string_edit: *const StringEdit, allocator: Al
     defer temp.deinit();
     const temp_allocator = temp.allocator();
 
-    var edits = ArrayList(StringReplacement).init(temp_allocator);
-    try edits.ensureTotalCapacity(string_edit.replacements.len);
+    var edits: ArrayList(StringReplacement) = .empty;
+    try edits.ensureTotalCapacity(temp_allocator, string_edit.replacements.len);
     for (string_edit.replacements) |replacement| {
         edits.appendAssumeCapacity(try replacement.removeCommonSuffixAndPrefix(temp_allocator, source));
     }
@@ -740,9 +740,9 @@ pub fn AnnotatedStringEdit(comptime T: type) type {
 
 /// Converts an annotated edit to a plain string edit.
 pub fn toPlainStringEdit(comptime T: type, allocator: Allocator, annotated: *const AnnotatedStringEdit(T)) !StringEdit {
-    var replacements = std.array_list.Managed(StringReplacement).init(allocator);
-    defer replacements.deinit();
-    try replacements.ensureTotalCapacity(annotated.replacements.len);
+    var replacements: std.ArrayList(StringReplacement) = .empty;
+    defer replacements.deinit(allocator);
+    try replacements.ensureTotalCapacity(allocator, annotated.replacements.len);
     for (annotated.replacements) |replacement| {
         replacements.appendAssumeCapacity(StringReplacement.init(replacement.replaceRange, replacement.newText));
     }

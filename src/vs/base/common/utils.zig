@@ -1,6 +1,6 @@
 const std = @import("std");
 const StringHashMap = std.StringHashMap;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const Allocator = std.mem.Allocator;
 
 pub fn usizeSub(a: usize, b: usize) isize {
@@ -29,26 +29,44 @@ pub fn pair(first: anytype, second: anytype) Pair(@TypeOf(first), @TypeOf(second
 }
 
 pub fn toIndexedPair(T: type, allocator: Allocator, items: []T) !ArrayList(Pair(*T, usize)) {
-    var result = ArrayList(Pair(*T, usize)).init(allocator);
+    var result: ArrayList(Pair(*T, usize)) = .empty;
+    errdefer result.deinit(allocator);
     for (0..items.len) |index| {
-        try result.append(pair(&items[index], index));
+        try result.append(allocator, pair(&items[index], index));
     }
     return result;
 }
 
 pub fn fromIndexedPair(T: type, allocator: Allocator, items: []Pair(*T, usize)) !ArrayList(T) {
-    var result = ArrayList(T).init(allocator);
+    var result: ArrayList(T) = .empty;
+    errdefer result.deinit(allocator);
     for (items) |item| {
-        try result.append(item.first.*);
+        try result.append(allocator, item.first.*);
     }
     return result;
+}
+
+fn checkIndexedPairOwnership(allocator: Allocator) !void {
+    var items: [64]usize = @splat(42);
+    var pairs = try toIndexedPair(usize, allocator, &items);
+    defer pairs.deinit(allocator);
+    var result = try fromIndexedPair(usize, allocator, pairs.items);
+    defer result.deinit(allocator);
+    const owned = try result.toOwnedSlice(allocator);
+    defer allocator.free(owned);
+    try std.testing.expectEqualSlices(usize, &items, owned);
+    try std.testing.expectEqual(0, result.capacity);
+}
+
+test "indexed pairs release partial lists and transfer the result to the caller" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, checkIndexedPairOwnership, .{});
 }
 
 test "toIndexedPair" {
     const allocator = std.testing.allocator;
     var items = [_]i32{ 1, 2, 3 };
     var result = try toIndexedPair(i32, allocator, &items);
-    defer result.deinit();
+    defer result.deinit(allocator);
     try std.testing.expectEqual(3, result.items.len);
     try std.testing.expectEqual(1, result.items[0].first.*);
     try std.testing.expectEqual(0, result.items[0].second);
@@ -62,10 +80,10 @@ test "fromIndexedPair" {
     const allocator = std.testing.allocator;
     var xs = [_]i32{ 1, 2, 3 };
     var pairs = try toIndexedPair(i32, allocator, &xs);
-    defer pairs.deinit();
+    defer pairs.deinit(allocator);
 
-    const result = try fromIndexedPair(i32, allocator, pairs.items);
-    defer result.deinit();
+    var result = try fromIndexedPair(i32, allocator, pairs.items);
+    defer result.deinit(allocator);
 
     try std.testing.expectEqual(3, result.items.len);
     try std.testing.expectEqual(1, result.items[0]);

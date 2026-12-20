@@ -129,12 +129,12 @@ fn provideSelectionRange(context: *const Context, position: Position) !?*Selecti
 // ─── Header selection ───────────────────────────────────────────────────────
 
 fn getHeaderSelectionRange(context: *const Context, position: Position) !?*SelectionRange {
-    var headers = std.array_list.Managed(*const TocHeaderEntry).init(context.arena);
+    var headers: std.ArrayList(*const TocHeaderEntry) = .empty;
     for (context.toc.entries) |*entry| {
         if (entry.section_range.start.line <= position.line and
             entry.section_range.end.line >= position.line)
         {
-            try headers.append(entry);
+            try headers.append(context.arena, entry);
         }
     }
     if (headers.items.len == 0) return null;
@@ -244,7 +244,7 @@ fn getBlockSelectionRange(
     position: Position,
     parent: ?*SelectionRange,
 ) !?*SelectionRange {
-    var enclosing = std.array_list.Managed(*const SmartSelectToken).init(context.arena);
+    var enclosing: std.ArrayList(*const SmartSelectToken) = .empty;
     for (context.tokens) |*token| {
         const map = token.map;
         if (!(map[0] <= position.line and map[1] > position.line)) continue;
@@ -255,7 +255,7 @@ fn getBlockSelectionRange(
                 continue;
             }
         }
-        try enclosing.append(token);
+        try enclosing.append(context.arena, token);
     }
     if (enclosing.items.len == 0) return null;
 

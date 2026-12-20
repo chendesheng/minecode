@@ -238,7 +238,8 @@ fn combineLanguageConfigurations(configs: []const LanguageConfiguration) Languag
 /// Upstream `ComposedLanguageConfiguration`.
 const ComposedLanguageConfiguration = struct {
     languageId: []const u8,
-    entries: std.array_list.Managed(LanguageConfigurationContribution),
+    allocator: std.mem.Allocator,
+    entries: std.ArrayList(LanguageConfigurationContribution),
     order: i64 = 0,
     resolved: ?*ResolvedLanguageConfiguration = null,
     catalog_order: ?i64 = null,
@@ -246,13 +247,14 @@ const ComposedLanguageConfiguration = struct {
     fn init(allocator: Allocator, language_id: []const u8) ComposedLanguageConfiguration {
         return .{
             .languageId = language_id,
-            .entries = std.array_list.Managed(LanguageConfigurationContribution).init(allocator),
+            .allocator = allocator,
+            .entries = .empty,
         };
     }
 
     fn deinit(self: *ComposedLanguageConfiguration) void {
         self.clearResolved();
-        self.entries.deinit();
+        self.entries.deinit(self.allocator);
     }
 
     fn clearResolved(self: *ComposedLanguageConfiguration) void {
@@ -266,10 +268,10 @@ const ComposedLanguageConfiguration = struct {
 
         support_sort.unstable(LanguageConfigurationContribution, self.entries.items, {}, contributionLessThan);
 
-        var configs = std.array_list.Managed(LanguageConfiguration).init(registry.allocator);
-        defer configs.deinit();
+        var configs: std.ArrayList(LanguageConfiguration) = .empty;
+        defer configs.deinit(registry.allocator);
         for (self.entries.items) |contribution| {
-            configs.append(contribution.configuration) catch return null;
+            configs.append(registry.allocator, contribution.configuration) catch return null;
         }
         const combined = combineLanguageConfigurations(configs.items);
 
@@ -359,7 +361,7 @@ pub const LanguageConfigurationRegistry = struct {
     ) !LanguageConfigurationRegistration {
         const composed = try self.getOrCreate(language_id);
         self.order += 1;
-        try composed.entries.append(.{
+        try composed.entries.append(composed.allocator, .{
             .configuration = configuration,
             .priority = priority orelse 0,
             .order = self.order,

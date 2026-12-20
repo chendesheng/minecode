@@ -129,7 +129,7 @@ pub const SearchView = struct {
     last_focus_input: bool = true,
     panel_focused: bool = false,
     view_mode: ViewMode = .list,
-    messages: std.array_list.Managed(Message),
+    messages: std.ArrayList(Message),
     debounce_at: ?i64 = null,
     refresh_at: ?i64 = null,
     search_started_at: ?i64 = null,
@@ -173,7 +173,7 @@ pub const SearchView = struct {
             .model = model,
             .replace_service = host.replace_service,
             .view_mode = view_mode,
-            .messages = std.array_list.Managed(Message).init(allocator),
+            .messages = .empty,
         };
         try model.result.listen(self, onResultChanged);
         return self;
@@ -183,7 +183,7 @@ pub const SearchView = struct {
         if (self.pending_replace) |pending| pending.dispose();
         self.clearReplaceTarget();
         self.clearMessages();
-        self.messages.deinit();
+        self.messages.deinit(self.allocator);
         self.model.deinit();
         self.allocator.destroy(self);
     }
@@ -545,12 +545,12 @@ pub const SearchView = struct {
 
     fn setOwnedMessage(self: *SearchView, text: []u8, kind: MessageKind) void {
         self.clearMessages();
-        self.messages.append(.{ .text = text, .kind = kind }) catch self.allocator.free(text);
+        self.messages.append(self.allocator, .{ .text = text, .kind = kind }) catch self.allocator.free(text);
     }
 
     fn appendMessage(self: *SearchView, text: []const u8, kind: MessageKind) void {
         const owned = self.allocator.dupe(u8, text) catch return;
-        self.messages.append(.{ .text = owned, .kind = kind }) catch self.allocator.free(owned);
+        self.messages.append(self.allocator, .{ .text = owned, .kind = kind }) catch self.allocator.free(owned);
     }
 
     pub fn messageText(self: *const SearchView, buffer: []u8) []const u8 {

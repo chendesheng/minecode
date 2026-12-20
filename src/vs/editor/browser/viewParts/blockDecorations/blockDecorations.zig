@@ -44,20 +44,20 @@ pub const Block = struct {
 pub const BlockDecorations = struct {
     base: ViewPart,
     allocator: Allocator,
-    blocks: std.array_list.Managed(Block),
+    blocks: std.ArrayList(Block),
 
     pub fn init(self: *BlockDecorations, allocator: Allocator, context: *ViewContext) void {
         self.* = .{
             .base = undefined,
             .allocator = allocator,
-            .blocks = std.array_list.Managed(Block).init(allocator),
+            .blocks = .empty,
         };
         self.base.initWithHandlerContext(context, self, callbacks(), prepareRenderCallback, renderCallback);
     }
 
     pub fn deinit(self: *BlockDecorations) void {
         self.base.deinit();
-        self.blocks.deinit();
+        self.blocks.deinit(self.allocator);
     }
 
     /// The blocks computed by the last `render` pass. Valid until the next
@@ -109,7 +109,7 @@ pub const BlockDecorations = struct {
         self.blocks.clearRetainingCapacity();
         const decorations = restricted.getDecorationsInViewport(self.allocator) catch return;
         defer self.allocator.free(decorations);
-        collectBlocks(restricted, decorations, &self.blocks) catch return;
+        collectBlocks(self.allocator, restricted, decorations, &self.blocks) catch return;
     }
 };
 
@@ -120,9 +120,10 @@ pub const BlockDecorations = struct {
 /// are kept. The only change is that offsets are already scrolled rows instead
 /// of being converted to pixels.
 pub fn collectBlocks(
+    allocator: std.mem.Allocator,
     restricted: *const RestrictedRenderingContext,
     decorations: []const ViewModelDecoration,
-    out: *std.array_list.Managed(Block),
+    out: *std.ArrayList(Block),
 ) !void {
     for (decorations) |decoration| {
         const class_name = decoration.options.blockClassName orelse continue;
@@ -141,7 +142,7 @@ pub fn collectBlocks(
                 restricted.getVerticalOffsetAfterLineNumber(decoration.range.endLineNumber, true);
         }
 
-        try out.append(.{
+        try out.append(allocator, .{
             .class_name = class_name,
             .top = top - restricted.scrollTop,
             .bottom = bottom - restricted.scrollTop,
@@ -227,9 +228,9 @@ test "block decorations: computes a non-empty block range in scrolled rows" {
 
     var layout = TestLayout{ .scroll_top = 1 };
     const restricted = testRestricted(&layout);
-    var blocks = std.array_list.Managed(Block).init(testing.allocator);
-    defer blocks.deinit();
-    try collectBlocks(&restricted, &decorations, &blocks);
+    var blocks: std.ArrayList(Block) = .empty;
+    defer blocks.deinit(std.testing.allocator);
+    try collectBlocks(std.testing.allocator, &restricted, &decorations, &blocks);
 
     try testing.expectEqual(@as(usize, 1), blocks.items.len);
     try testing.expectEqualStrings("movedModified", blocks.items[0].class_name);
@@ -252,9 +253,9 @@ test "block decorations: empty ranges collapse unless blockDoesNotCollapse is se
 
     var layout = TestLayout{};
     const restricted = testRestricted(&layout);
-    var blocks = std.array_list.Managed(Block).init(testing.allocator);
-    defer blocks.deinit();
-    try collectBlocks(&restricted, &decorations, &blocks);
+    var blocks: std.ArrayList(Block) = .empty;
+    defer blocks.deinit(std.testing.allocator);
+    try collectBlocks(std.testing.allocator, &restricted, &decorations, &blocks);
 
     try testing.expectEqual(@as(usize, 2), blocks.items.len);
     // The collapsed block has zero height; the preserved one covers one row.
@@ -274,9 +275,9 @@ test "block decorations: blockIsAfterEnd uses the after-end offsets" {
 
     var layout = TestLayout{};
     const restricted = testRestricted(&layout);
-    var blocks = std.array_list.Managed(Block).init(testing.allocator);
-    defer blocks.deinit();
-    try collectBlocks(&restricted, &decorations, &blocks);
+    var blocks: std.ArrayList(Block) = .empty;
+    defer blocks.deinit(std.testing.allocator);
+    try collectBlocks(std.testing.allocator, &restricted, &decorations, &blocks);
 
     try testing.expectEqual(@as(usize, 1), blocks.items.len);
     try testing.expectEqual(@as(f64, 4), blocks.items[0].top);
@@ -295,9 +296,9 @@ test "block decorations: ignores decorations without a block class" {
 
     var layout = TestLayout{};
     const restricted = testRestricted(&layout);
-    var blocks = std.array_list.Managed(Block).init(testing.allocator);
-    defer blocks.deinit();
-    try collectBlocks(&restricted, &decorations, &blocks);
+    var blocks: std.ArrayList(Block) = .empty;
+    defer blocks.deinit(std.testing.allocator);
+    try collectBlocks(std.testing.allocator, &restricted, &decorations, &blocks);
 
     try testing.expectEqual(@as(usize, 1), blocks.items.len);
     try testing.expectEqualStrings("movedModified", blocks.items[0].class_name);

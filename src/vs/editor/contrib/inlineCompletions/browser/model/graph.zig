@@ -9,7 +9,7 @@ pub fn DirectedGraph(comptime T: type) type {
     return struct {
         const Self = @This();
         const NodeMap = std.AutoHashMapUnmanaged(T, void);
-        const EdgeList = std.ArrayListUnmanaged(T);
+        const EdgeList = std.ArrayList(T);
         const Edge = struct { from: T, to: T };
 
         allocator: std.mem.Allocator,
@@ -53,13 +53,13 @@ pub fn DirectedGraph(comptime T: type) type {
         /// Removes one edge per detected cycle and returns the nodes that
         /// closed a cycle.
         pub fn removeCycles(self: *Self) ![]const T {
-            var found: std.ArrayListUnmanaged(T) = .empty;
+            var found: std.ArrayList(T) = .empty;
             errdefer found.deinit(self.allocator);
             var visited: NodeMap = .empty;
             defer visited.deinit(self.allocator);
             var recursion: NodeMap = .empty;
             defer recursion.deinit(self.allocator);
-            var to_remove: std.ArrayListUnmanaged(Edge) = .empty;
+            var to_remove: std.ArrayList(Edge) = .empty;
             defer to_remove.deinit(self.allocator);
 
             var iterator = self.nodes.keyIterator();
@@ -79,7 +79,7 @@ pub fn DirectedGraph(comptime T: type) type {
             return allocator.dupe(T, edges.items);
         }
 
-        fn dfs(self: *Self, node: T, visited: *NodeMap, recursion: *NodeMap, to_remove: *std.ArrayListUnmanaged(Edge), found: *std.ArrayListUnmanaged(T)) !void {
+        fn dfs(self: *Self, node: T, visited: *NodeMap, recursion: *NodeMap, to_remove: *std.ArrayList(Edge), found: *std.ArrayList(T)) !void {
             try visited.put(self.allocator, node, {});
             try recursion.put(self.allocator, node, {});
             const edges = self.edges.getPtr(node);

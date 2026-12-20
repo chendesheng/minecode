@@ -1004,8 +1004,8 @@ pub fn CompressedObjectTreeModel(comptime T: type) type {
             }
         }
 
-        pub fn collectRendered(self: *const Self, out: *std.array_list.Managed(*Model.Node)) !void {
-            try self.model.collectRendered(out);
+        pub fn collectRendered(self: *const Self, allocator: std.mem.Allocator, out: *std.ArrayList(*Model.Node)) !void {
+            try self.model.collectRendered(allocator, out);
         }
 
         pub fn isCompressionEnabled(self: *const Self) bool {

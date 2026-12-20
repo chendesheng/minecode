@@ -1,7 +1,7 @@
 // Port of `src/vs/editor/common/core/ranges/offsetRange.ts`.
 const std = @import("std");
 const Io = std.Io;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const Allocator = std.mem.Allocator;
 const usizeAdd = @import("../../../../base/common/utils.zig").usizeAdd;
 const clamp = @import("../../../../base/common/utils.zig").clamp;
@@ -175,9 +175,9 @@ pub const OffsetRange = struct {
     }
 
     pub fn map(comptime T: type, allocator: Allocator, self: *const OffsetRange, context: anytype, f: fn (offset: usize, ctx: @TypeOf(context)) T) !ArrayList(T) {
-        var result = ArrayList(T).init(allocator);
+        var result: ArrayList(T) = .empty;
         for (self.start..self.endExclusive) |i| {
-            try result.append(try f(i, context));
+            try result.append(allocator, try f(i, context));
         }
         return result;
     }

@@ -84,13 +84,13 @@ pub const MdExtractLinkDefinitionCodeActionProvider = struct {
     ) ![]CodeAction {
         if (!isEnabled(context)) return self.allocator.alloc(CodeAction, 0);
 
-        var links_in_range = std.array_list.Managed(*const MdLink).init(self.allocator);
-        defer links_in_range.deinit();
+        var links_in_range: std.ArrayList(*const MdLink) = .empty;
+        defer links_in_range.deinit(self.allocator);
         for (links) |*link| {
             if (link.kind() == .definition) continue;
             if (link.source().is_html_link) continue;
             if (!helpers.rangeIntersects(range, link.source().range)) continue;
-            try links_in_range.append(link);
+            try links_in_range.append(self.allocator, link);
         }
 
         if (links_in_range.items.len == 0) {

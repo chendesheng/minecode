@@ -13,7 +13,7 @@
 const std = @import("std");
 const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const String = @import("../../../base/common/strings.zig").String;
 const Position = @import("../core/position.zig").Position;
@@ -91,7 +91,7 @@ fn addEditOperation(
         if (owned_text) |*value| value.deinit();
     }
 
-    try self.operations.append(.{
+    try self.operations.append(self.allocator, .{
         .range = range,
         .text = owned_text,
         .forceMoveMarkers = force_move_markers,
@@ -141,7 +141,7 @@ fn trackSelection(context: *anyopaque, selection: Selection) u64 {
     }
 
     const index = self.tracked.items.len;
-    self.tracked.append(.{
+    self.tracked.append(self.allocator, .{
         .original = selection,
         .direction = selection.getDirection(),
         .start_stick_before = start_stick_before,
@@ -313,17 +313,17 @@ const CursorComputer = struct {
 
         var groups = self.allocator.alloc(ArrayList(ValidEditOperation), self.runs.len) catch return null;
         defer {
-            for (groups) |*group| group.deinit();
+            for (groups) |*group| group.deinit(self.allocator);
             self.allocator.free(groups);
         }
-        for (groups) |*group| group.* = ArrayList(ValidEditOperation).init(self.allocator);
+        for (groups) |*group| group.* = .empty;
 
         for (inverse_operations) |op| {
             const identifier = op.identifier orelse continue;
             if (identifier.major < 0) continue;
             const major: usize = @intCast(identifier.major);
             if (major >= groups.len) continue;
-            groups[major].append(op) catch return null;
+            groups[major].append(self.allocator, op) catch return null;
         }
 
         for (groups) |*group| {
@@ -374,26 +374,26 @@ pub fn executeCommands(
         return error.InvalidArgument;
     }
 
-    var runs = ArrayList(CommandRun).init(allocator);
+    var runs: ArrayList(CommandRun) = .empty;
     defer {
-        for (runs.items) |*run| run.tracked.deinit();
-        runs.deinit();
+        for (runs.items) |*run| run.tracked.deinit(allocator);
+        runs.deinit(allocator);
     }
 
-    var operations = ArrayList(IdentifiedSingleEditOperation).init(allocator);
+    var operations: ArrayList(IdentifiedSingleEditOperation) = .empty;
     defer {
         for (operations.items) |*op| {
             if (op.text) |*text| text.deinit();
         }
-        operations.deinit();
+        operations.deinit(allocator);
     }
 
     for (commands, 0..) |maybe_command, index| {
         const command = maybe_command orelse continue;
 
-        try runs.append(.{
+        try runs.append(allocator, .{
             .command = command,
-            .tracked = ArrayList(TrackedSelection).init(allocator),
+            .tracked = .empty,
         });
         const run = &runs.items[runs.items.len - 1];
 
@@ -442,8 +442,8 @@ pub fn executeCommands(
 
     var edit_index: ?MappedEditIndex = null;
     if (has_tracked) {
-        var replacements = ArrayList(TextReplacement).init(arena);
-        try replacements.ensureTotalCapacity(operations.items.len);
+        var replacements: ArrayList(TextReplacement) = .empty;
+        try replacements.ensureTotalCapacity(arena, operations.items.len);
         for (operations.items) |op| {
             const text = if (op.text) |value| value.items else "";
             replacements.appendAssumeCapacity(TextReplacement.init(op.range, text));

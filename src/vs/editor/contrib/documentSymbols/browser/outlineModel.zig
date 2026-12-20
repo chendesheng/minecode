@@ -70,7 +70,7 @@ pub const OutlineModel = struct {
         const self = try empty(allocator);
         errdefer self.deinit();
         const arena = self.arena.allocator();
-        var groups = std.array_list.Managed(*OutlineGroup).init(arena);
+        var groups: std.ArrayList(*OutlineGroup) = .empty;
 
         for (providers, 0..) |provider, index| {
             const group = try arena.create(OutlineGroup);
@@ -86,10 +86,10 @@ pub const OutlineModel = struct {
                 CancellationToken.None,
             ) catch &.{};
             group.children = try buildChildren(arena, group.id, symbols, null);
-            if (group.children.len > 0) try groups.append(group);
+            if (group.children.len > 0) try groups.append(arena, group);
         }
 
-        self.groups = try groups.toOwnedSlice();
+        self.groups = try groups.toOwnedSlice(arena);
         try self.compact();
         return self;
     }
@@ -223,33 +223,33 @@ pub const OutlineModel = struct {
             }
         }.lessThan);
 
-        var work = std.array_list.Managed(?OutlineMarker).init(allocator);
-        defer work.deinit();
+        var work: std.ArrayList(?OutlineMarker) = .empty;
+        defer work.deinit(allocator);
         for (self.groups) |group| {
             work.clearRetainingCapacity();
-            for (sorted) |marker| work.append(marker) catch continue;
-            updateGroupMarkers(group, &work);
+            for (sorted) |marker| work.append(allocator, marker) catch continue;
+            updateGroupMarkers(allocator, group, &work);
         }
     }
 
     /// Upstream `getTopLevelSymbols`.
     pub fn getTopLevelSymbols(self: *const OutlineModel, allocator: Allocator) ![]languages.DocumentSymbol {
-        var roots = std.array_list.Managed(languages.DocumentSymbol).init(allocator);
-        errdefer roots.deinit();
-        for (self.roots) |element| try roots.append(element.symbol);
+        var roots: std.ArrayList(languages.DocumentSymbol) = .empty;
+        errdefer roots.deinit(allocator);
+        for (self.roots) |element| try roots.append(allocator, element.symbol);
         support_sort.stable(languages.DocumentSymbol, roots.items, {}, struct {
             fn lessThan(_: void, a: languages.DocumentSymbol, b: languages.DocumentSymbol) bool {
                 return range_mod.compareRangesUsingStarts(&a.range, &b.range) < 0;
             }
         }.lessThan);
-        return roots.toOwnedSlice();
+        return roots.toOwnedSlice(allocator);
     }
 
     /// Upstream `asListOfDocumentSymbols`: a flattened, position sorted list.
     pub fn asListOfDocumentSymbols(self: *const OutlineModel, allocator: Allocator) ![]languages.DocumentSymbol {
-        var bucket = std.array_list.Managed(languages.DocumentSymbol).init(allocator);
-        errdefer bucket.deinit();
-        for (self.roots) |root| try flattenDocumentSymbols(&bucket, root, "");
+        var bucket: std.ArrayList(languages.DocumentSymbol) = .empty;
+        errdefer bucket.deinit(allocator);
+        for (self.roots) |root| try flattenDocumentSymbols(allocator, &bucket, root, "");
         support_sort.stable(languages.DocumentSymbol, bucket.items, {}, struct {
             fn lessThan(_: void, a: languages.DocumentSymbol, b: languages.DocumentSymbol) bool {
                 const by_start = Position.compare(
@@ -263,7 +263,7 @@ pub const OutlineModel = struct {
                 ) > 0;
             }
         }.lessThan);
-        return bucket.toOwnedSlice();
+        return bucket.toOwnedSlice(allocator);
     }
 
     pub fn getItemById(self: *const OutlineModel, id: []const u8) ?*OutlineElement {
@@ -276,12 +276,13 @@ pub const OutlineModel = struct {
 };
 
 fn flattenDocumentSymbols(
-    bucket: *std.array_list.Managed(languages.DocumentSymbol),
+    allocator: std.mem.Allocator,
+    bucket: *std.ArrayList(languages.DocumentSymbol),
     element: *const OutlineElement,
     container_label: []const u8,
 ) !void {
     const symbol = element.symbol;
-    try bucket.append(.{
+    try bucket.append(allocator, .{
         .name = symbol.name,
         .detail = symbol.detail,
         .kind = symbol.kind,
@@ -291,38 +292,39 @@ fn flattenDocumentSymbols(
         .selection_range = symbol.selection_range,
         .children = &.{},
     });
-    for (element.children) |child| try flattenDocumentSymbols(bucket, child, symbol.name);
+    for (element.children) |child| try flattenDocumentSymbols(allocator, bucket, child, symbol.name);
 }
 
-fn updateGroupMarkers(group: *OutlineGroup, markers: *std.array_list.Managed(?OutlineMarker)) void {
-    for (group.children) |child| updateElementMarkers(child, markers);
+fn updateGroupMarkers(allocator: std.mem.Allocator, group: *OutlineGroup, markers: *std.ArrayList(?OutlineMarker)) void {
+    for (group.children) |child| updateElementMarkers(allocator, child, markers);
     compactMarkers(markers);
 }
 
 fn updateElementMarkers(
+    allocator: std.mem.Allocator,
     element: *OutlineElement,
-    markers: *std.array_list.Managed(?OutlineMarker),
+    markers: *std.ArrayList(?OutlineMarker),
 ) void {
     element.marker = null;
-    var my_markers = std.array_list.Managed(?OutlineMarker).init(markers.allocator);
-    defer my_markers.deinit();
+    var my_markers: std.ArrayList(?OutlineMarker) = .empty;
+    defer my_markers.deinit(allocator);
     var top_severity: ?u32 = null;
     for (markers.items, 0..) |slot, index| {
         const marker = slot orelse continue;
         var element_range = element.symbol.range;
         if (!range_mod.areIntersecting(&element_range, &marker.range)) continue;
-        my_markers.append(marker) catch continue;
+        my_markers.append(allocator, marker) catch continue;
         markers.items[index] = null;
         if (top_severity == null or marker.severity > top_severity.?) top_severity = marker.severity;
     }
-    for (element.children) |child| updateElementMarkers(child, &my_markers);
+    for (element.children) |child| updateElementMarkers(allocator, child, &my_markers);
     compactMarkers(&my_markers);
     if (top_severity) |severity| {
         element.marker = .{ .count = my_markers.items.len, .top_severity = severity };
     }
 }
 
-fn compactMarkers(markers: *std.array_list.Managed(?OutlineMarker)) void {
+fn compactMarkers(markers: *std.ArrayList(?OutlineMarker)) void {
     var write: usize = 0;
     for (markers.items) |marker| {
         if (marker) |value| {

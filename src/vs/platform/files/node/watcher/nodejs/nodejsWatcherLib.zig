@@ -117,15 +117,15 @@ pub const Instance = struct {
         const coalesced = common.coalesceEventsWithCase(self.allocator, changes, self.watcher.ignore_case) catch return;
         defer self.allocator.free(coalesced);
 
-        var filtered = std.array_list.Managed(FileChange).init(self.allocator);
-        defer filtered.deinit();
+        var filtered: std.ArrayList(FileChange) = .empty;
+        defer filtered.deinit(self.allocator);
         const filter: ?u8 = if (self.request.correlationId != null) self.request.filter else null;
         var root_deleted = false;
         for (coalesced) |change| {
             if (change.type == .DELETED and common.pathEqual(change.resource, self.request.path, self.watcher.ignore_case)) root_deleted = true;
             if (common.isFiltered(change, filter)) continue;
             const path = self.allocator.dupe(u8, change.resource) catch break;
-            filtered.append(.{ .resource = path, .type = change.type, .cId = change.cId }) catch {
+            filtered.append(self.allocator, .{ .resource = path, .type = change.type, .cId = change.cId }) catch {
                 self.allocator.free(path);
                 break;
             };
@@ -162,7 +162,7 @@ pub const NodeJSWatcher = struct {
     throttler: Throttler,
     owns_lib: bool = true,
     base: BaseWatcher,
-    instances: std.array_list.Managed(*Instance),
+    instances: std.ArrayList(*Instance),
     ignore_case: bool,
     verbose_logging: bool = false,
 
@@ -191,7 +191,7 @@ pub const NodeJSWatcher = struct {
             .owns_lib = owns_lib,
             .throttler = .init(allocator, .{ .max_work_chunk_size = 100, .throttle_delay_ms = 200, .max_buffered_work = 10000 }, self, deliverChanges),
             .base = undefined,
-            .instances = std.array_list.Managed(*Instance).init(allocator),
+            .instances = .empty,
             .ignore_case = options.ignore_case,
             .on_change = Emitter([]const FileChange).init(allocator),
             .on_log = Emitter(common.ILogMessage).init(allocator),
@@ -213,7 +213,7 @@ pub const NodeJSWatcher = struct {
         for (self.throttler.pending.items) |change| self.allocator.free(change.resource);
         self.throttler.deinit();
         for (self.instances.items) |instance| instance.deinit();
-        self.instances.deinit();
+        self.instances.deinit(self.allocator);
         self.on_change.deinit();
         self.on_log.deinit();
         if (self.owns_lib) self.lib.deinit();
@@ -221,15 +221,15 @@ pub const NodeJSWatcher = struct {
     }
 
     pub fn watch(self: *NodeJSWatcher, requests: []const WatchRequest) !void {
-        var unique = std.array_list.Managed(WatchRequest).init(self.allocator);
-        defer unique.deinit();
+        var unique: std.ArrayList(WatchRequest) = .empty;
+        defer unique.deinit(self.allocator);
         for (requests) |req| {
             for (unique.items) |*other| {
                 if (req.correlationId == other.correlationId and common.pathEqual(req.path, other.path, self.ignore_case)) {
                     other.* = req;
                     break;
                 }
-            } else try unique.append(req);
+            } else try unique.append(self.allocator, req);
         }
         try self.base.watch(unique.items, nowMs(self.io));
     }
@@ -340,7 +340,7 @@ pub const NodeJSWatcher = struct {
         };
         if (instance.reused == null) try instance.watchNative();
         errdefer if (instance.subscription) |sub| sub.unsubscribe();
-        try self.instances.append(instance);
+        try self.instances.append(self.allocator, instance);
         if (instance.watched_file) {
             if (request.initial_version) |version| {
                 const current = Io.Dir.cwd().statFile(self.io, request.path, .{ .follow_symlinks = true }) catch |err| {

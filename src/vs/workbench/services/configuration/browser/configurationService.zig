@@ -577,8 +577,8 @@ pub const ConfigurationService = struct {
                 ConfigurationModel.initEmpty(self.allocator);
         }
 
-        var models = std.array_list.Managed(*ConfigurationModel).init(self.allocator);
-        defer models.deinit();
+        var models: std.ArrayList(*ConfigurationModel) = .empty;
+        defer models.deinit(self.allocator);
         defer {
             for (models.items) |model| {
                 model.deinit();
@@ -590,7 +590,7 @@ pub const ConfigurationService = struct {
             const model = try self.allocator.create(ConfigurationModel);
             errdefer self.allocator.destroy(model);
             model.* = try ConfigurationModel.fromJson(self.allocator, text);
-            try models.append(model);
+            try models.append(self.allocator, model);
         }
         if (models.items.len == 0) return ConfigurationModel.initEmpty(self.allocator);
         const pointers = try self.allocator.alloc(*const ConfigurationModel, models.items.len);
@@ -759,15 +759,15 @@ pub const ConfigurationService = struct {
         scratch: Allocator,
     ) configuration.InspectValue {
         const override_value = if (identifier) |id| model.getOverrideValue(section, id) catch null else null;
-        var overrides = std.array_list.Managed(configuration.OverrideValue).init(scratch);
+        var overrides: std.ArrayList(configuration.OverrideValue) = .empty;
         for (model.overrides) |entry| {
             const entry_value = configuration.getConfigurationValue(&entry.contents, section) orelse continue;
-            overrides.append(.{ .identifiers = entry.identifiers, .value = entry_value }) catch break;
+            overrides.append(scratch, .{ .identifiers = entry.identifiers, .value = entry_value }) catch break;
         }
         return .{
             .value = model.getValue(section),
             .override_value = override_value,
-            .overrides = overrides.toOwnedSlice() catch &.{},
+            .overrides = overrides.toOwnedSlice(scratch) catch &.{},
         };
     }
 
@@ -1058,8 +1058,8 @@ pub const ConfigurationService = struct {
             return self.readModel(self.user_settings_paths[0]);
         }
 
-        var models = std.array_list.Managed(*ConfigurationModel).init(self.allocator);
-        defer models.deinit();
+        var models: std.ArrayList(*ConfigurationModel) = .empty;
+        defer models.deinit(self.allocator);
         defer {
             for (models.items) |model| {
                 model.deinit();
@@ -1070,7 +1070,7 @@ pub const ConfigurationService = struct {
             const model = try self.allocator.create(ConfigurationModel);
             errdefer self.allocator.destroy(model);
             model.* = try self.readModel(path);
-            try models.append(model);
+            try models.append(self.allocator, model);
         }
 
         const pointers = try self.allocator.alloc(*const ConfigurationModel, models.items.len);

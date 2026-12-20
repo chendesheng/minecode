@@ -85,7 +85,7 @@ pub const UpdateLinksOnFileRenameHandler = struct {
     allocator: Allocator,
     services: Services,
     listener: ?usize = null,
-    pending: std.ArrayListUnmanaged(markdown_language.FileRename) = .empty,
+    pending: std.ArrayList(markdown_language.FileRename) = .empty,
     request: ?*MoveRequest = null,
     prompt: ?*PromptState = null,
     disposed: bool = false,
@@ -474,8 +474,8 @@ fn convertWorkspaceEdit(
     source: *const markdown_language.FileMoveEdits,
     models: model_service.IModelService,
 ) !languages.WorkspaceEdit {
-    var edits = std.array_list.Managed(languages.WorkspaceResourceEdit).init(arena);
-    errdefer edits.deinit();
+    var edits: std.ArrayList(languages.WorkspaceResourceEdit) = .empty;
+    errdefer edits.deinit(arena);
     for (source.edit.document_edits) |document| {
         const resource = try parseEditorUri(arena, document.uri);
         const version: ?u32 = if (models.getModel(resource)) |model|
@@ -483,7 +483,7 @@ fn convertWorkspaceEdit(
         else
             null;
         for (document.edits) |text_edit| {
-            try edits.append(.{ .text = .{
+            try edits.append(arena, .{ .text = .{
                 .resource = resource,
                 .range = rangeToEditor(text_edit.range),
                 .text = try arena.dupe(u8, text_edit.new_text),
@@ -493,12 +493,12 @@ fn convertWorkspaceEdit(
         }
     }
     for (source.edit.file_renames) |rename| {
-        try edits.append(.{ .file = .{
+        try edits.append(arena, .{ .file = .{
             .old_resource = try parseEditorUri(arena, rename.old_uri),
             .new_resource = try parseEditorUri(arena, rename.new_uri),
         } });
     }
-    return .{ .edits = try edits.toOwnedSlice() };
+    return .{ .edits = try edits.toOwnedSlice(arena) };
 }
 
 fn parseEditorUri(arena: Allocator, text: []const u8) !std.Uri {

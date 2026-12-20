@@ -79,7 +79,7 @@ pub const FilesFilter = struct {
     io: Io,
     configuration: IConfigurationService,
     /// Owns every ignore file loaded while resolving directories.
-    files: std.array_list.Managed(*IgnoreFile),
+    files: std.ArrayList(*IgnoreFile),
     /// Directory item -> ignore chain that applies to its children.
     chains: std.AutoHashMap(*ExplorerItem, ?*const IgnoreFile),
     /// Workspace root -> parsed `files.exclude` and ignore setting.
@@ -110,7 +110,7 @@ pub const FilesFilter = struct {
             .allocator = allocator,
             .io = io,
             .configuration = configuration,
-            .files = std.array_list.Managed(*IgnoreFile).init(allocator),
+            .files = .empty,
             .chains = std.AutoHashMap(*ExplorerItem, ?*const IgnoreFile).init(allocator),
             .roots = std.AutoHashMap(*ExplorerItem, *RootFilter).init(allocator),
             .folders_leading_to_exceptions = std.AutoHashMap(*ExplorerItem, void).init(allocator),
@@ -144,7 +144,7 @@ pub const FilesFilter = struct {
         }
         self.roots.deinit();
         for (self.files.items) |ignore_file| ignore_file.deinit();
-        self.files.deinit();
+        self.files.deinit(self.allocator);
         self.chains.deinit();
         self.folders_leading_to_exceptions.deinit();
     }
@@ -208,10 +208,10 @@ pub const FilesFilter = struct {
         const root_filter = try self.rootFilter(directory.root());
         if (!root_filter.exclude_git_ignore or self.chains.contains(directory)) return;
 
-        var contents_list: std.array_list.Managed(IgnoreFileContents) = .init(self.allocator);
+        var contents_list: std.ArrayList(IgnoreFileContents) = .empty;
         defer {
             for (contents_list.items) |entry| self.allocator.free(entry.contents);
-            contents_list.deinit();
+            contents_list.deinit(self.allocator);
         }
         for (ignore_file_module.ignore_file_names) |name| {
             const path = try std.fs.path.join(self.allocator, &.{ directory.resource, name });
@@ -222,7 +222,7 @@ pub const FilesFilter = struct {
                 self.allocator,
                 .limited(max_ignore_file_size),
             ) catch continue;
-            try contents_list.append(.{ .name = name, .contents = contents });
+            try contents_list.append(self.allocator, .{ .name = name, .contents = contents });
         }
         try self.prepareWithContents(directory, contents_list.items);
     }
@@ -253,7 +253,7 @@ pub const FilesFilter = struct {
                 false,
             );
             errdefer ignore_file.deinit();
-            try self.files.append(ignore_file);
+            try self.files.append(self.allocator, ignore_file);
             current = ignore_file;
             changed = true;
         }
@@ -600,7 +600,7 @@ pub const ExplorerDataSource = struct {
         var dir = Io.Dir.cwd().openDir(io, directory_path, .{ .iterate = true }) catch |err| return .{ .err = err };
         defer dir.close(io);
 
-        var entries: std.array_list.Managed(Entry) = .init(allocator);
+        var entries: std.ArrayList(Entry) = .empty;
         var iterator = dir.iterate();
         while (true) {
             const next = iterator.next(io) catch |err| {
@@ -613,7 +613,7 @@ pub const ExplorerDataSource = struct {
                 freeEntryList(allocator, &entries);
                 return .{ .err = err };
             };
-            entries.append(.{
+            entries.append(allocator, .{
                 .name = name,
                 .file_type = explorer.entryFileType(io, allocator, directory_path, entry),
             }) catch |err| {
@@ -622,16 +622,16 @@ pub const ExplorerDataSource = struct {
                 return .{ .err = err };
             };
         }
-        const owned_entries = entries.toOwnedSlice() catch |err| {
+        const owned_entries = entries.toOwnedSlice(allocator) catch |err| {
             freeEntryList(allocator, &entries);
             return .{ .err = err };
         };
         errdefer freeEntries(owned_entries);
 
-        var ignore_files: std.array_list.Managed(IgnoreFileContents) = .init(allocator);
+        var ignore_files: std.ArrayList(IgnoreFileContents) = .empty;
         errdefer {
             for (ignore_files.items) |entry| allocator.free(entry.contents);
-            ignore_files.deinit();
+            ignore_files.deinit(allocator);
         }
         for (ignore_file_module.ignore_file_names) |name| {
             const path = std.fs.path.join(allocator, &.{ directory_path, name }) catch continue;
@@ -642,7 +642,7 @@ pub const ExplorerDataSource = struct {
                 allocator,
                 .limited(max_ignore_file_size),
             ) catch continue;
-            ignore_files.append(.{ .name = name, .contents = contents }) catch |err| {
+            ignore_files.append(allocator, .{ .name = name, .contents = contents }) catch |err| {
                 allocator.free(contents);
                 freeEntries(owned_entries);
                 return .{ .err = err };
@@ -650,18 +650,18 @@ pub const ExplorerDataSource = struct {
         }
         return .{ .entries = .{
             .entries = owned_entries,
-            .ignore_files = ignore_files.toOwnedSlice() catch |err| {
+            .ignore_files = ignore_files.toOwnedSlice(allocator) catch |err| {
                 for (ignore_files.items) |entry| allocator.free(entry.contents);
-                ignore_files.deinit();
+                ignore_files.deinit(allocator);
                 freeEntries(owned_entries);
                 return .{ .err = err };
             },
         } };
     }
 
-    fn freeEntryList(allocator: Allocator, entries: *std.array_list.Managed(Entry)) void {
+    fn freeEntryList(allocator: Allocator, entries: *std.ArrayList(Entry)) void {
         for (entries.items) |entry| allocator.free(entry.name);
-        entries.deinit();
+        entries.deinit(allocator);
     }
 
     fn pollJob(context: *anyopaque) ?async_tree.Result(*ExplorerItem) {
@@ -685,7 +685,7 @@ pub const ExplorerDataSource = struct {
                         item,
                         entry.file_type,
                     ) catch continue;
-                    item.children.append(child) catch {
+                    item.children.append(self.allocator, child) catch {
                         child.destroy();
                         continue;
                     };

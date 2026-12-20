@@ -26,7 +26,7 @@ pub const ResourceMarkers = struct {
     /// Display path and basename, borrowed from `resource.path`.
     path: []const u8,
     name: []const u8,
-    markers: std.array_list.Managed(*markers.Marker),
+    markers: std.ArrayList(*markers.Marker),
 
     pub fn init(
         allocator: Allocator,
@@ -42,12 +42,12 @@ pub const ResourceMarkers = struct {
             .resource = stripped,
             .path = path,
             .name = basename(path),
-            .markers = std.array_list.Managed(*markers.Marker).init(allocator),
+            .markers = .empty,
         };
     }
 
     pub fn deinit(self: *ResourceMarkers) void {
-        self.markers.deinit();
+        self.markers.deinit(self.allocator);
         self.allocator.free(self.key);
         self.* = undefined;
     }
@@ -80,19 +80,19 @@ pub const MarkerTableItem = struct {
 
 pub const MarkersModel = struct {
     allocator: Allocator,
-    resources: std.array_list.Managed(*ResourceMarkers),
+    resources: std.ArrayList(*ResourceMarkers),
     _total: usize = 0,
 
     pub fn init(allocator: Allocator) MarkersModel {
         return .{
             .allocator = allocator,
-            .resources = std.array_list.Managed(*ResourceMarkers).init(allocator),
+            .resources = .empty,
         };
     }
 
     pub fn deinit(self: *MarkersModel) void {
         self.reset();
-        self.resources.deinit();
+        self.resources.deinit(self.allocator);
         self.* = undefined;
     }
 
@@ -136,13 +136,13 @@ pub const MarkersModel = struct {
                 };
                 group.* = ResourceMarkers.init(self.allocator, key, marker.resource, marker.resource.path);
                 result.value_ptr.* = group;
-                self.resources.append(group) catch |err| {
+                self.resources.append(self.allocator, group) catch |err| {
                     group.deinit();
                     self.allocator.destroy(group);
                     return err;
                 };
             }
-            try result.value_ptr.*.markers.append(marker);
+            try result.value_ptr.*.markers.append(result.value_ptr.*.allocator, marker);
         }
 
         for (self.resources.items) |group| {

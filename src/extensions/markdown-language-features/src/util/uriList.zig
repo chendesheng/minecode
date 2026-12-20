@@ -18,16 +18,16 @@ pub const UriList = struct {
     entries: []const Entry,
 
     pub fn from(arena: Allocator, str: []const u8) !UriList {
-        var entries = std.array_list.Managed(Entry).init(arena);
-        errdefer entries.deinit();
+        var entries: std.ArrayList(Entry) = .empty;
+        errdefer entries.deinit(arena);
         var lines = std.mem.splitSequence(u8, str, "\r\n");
         while (lines.next()) |raw_line| {
             if (std.mem.startsWith(u8, raw_line, "#")) continue;
             const line = std.mem.trim(u8, raw_line, " \t\r\n");
             const uri = uri_mod.parse(arena, line) catch continue;
-            try entries.append(.{ .uri = uri, .str = try arena.dupe(u8, line) });
+            try entries.append(arena, .{ .uri = uri, .str = try arena.dupe(u8, line) });
         }
-        return .{ .entries = try entries.toOwnedSlice() };
+        return .{ .entries = try entries.toOwnedSlice(arena) };
     }
 };
 

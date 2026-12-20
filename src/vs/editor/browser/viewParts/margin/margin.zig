@@ -129,8 +129,8 @@ pub const TerminalMargin = struct {
     glyphs: *const GlyphMarginWidgets = undefined,
     target: ?RenderTarget = null,
     allocator: std.mem.Allocator,
-    rows: std.array_list.Managed(*Row),
-    next_rows: std.array_list.Managed(*Row),
+    rows: std.ArrayList(*Row),
+    next_rows: std.ArrayList(*Row),
     /// Last gutter layout; a change invalidates every retained row's geometry.
     geometry_ready: bool = false,
     theme: Theme = Theme.dark(),
@@ -267,8 +267,8 @@ pub const TerminalMargin = struct {
     pub fn init(allocator: std.mem.Allocator) TerminalMargin {
         return .{
             .allocator = allocator,
-            .rows = std.array_list.Managed(*Row).init(allocator),
-            .next_rows = std.array_list.Managed(*Row).init(allocator),
+            .rows = .empty,
+            .next_rows = .empty,
         };
     }
 
@@ -284,8 +284,8 @@ pub const TerminalMargin = struct {
         if (self.overlays != null) self.base.deinit();
         self.overlays = null;
         self.resetNodes();
-        self.rows.deinit();
-        self.next_rows.deinit();
+        self.rows.deinit(self.allocator);
+        self.next_rows.deinit(self.allocator);
     }
 
     /// Drops the retained row pointers when the document that owns their nodes
@@ -398,7 +398,7 @@ pub const TerminalMargin = struct {
                 if (changed) {
                     if (host) |retained| try retained.rebuildSubtree(row.node);
                 }
-                try self.next_rows.append(row);
+                try self.next_rows.append(self.allocator, row);
             } else {
                 const row = try self.createRow(
                     doc,
@@ -413,14 +413,14 @@ pub const TerminalMargin = struct {
                     gutter -| marker_width,
                 );
                 if (host) |retained| try retained.addSubtree(row.node);
-                try self.next_rows.append(row);
+                try self.next_rows.append(self.allocator, row);
             }
         }
 
         while (old_index < self.rows.items.len) : (old_index += 1) {
             self.destroyRow(host, self.rows.items[old_index]);
         }
-        std.mem.swap(std.array_list.Managed(*Row), &self.rows, &self.next_rows);
+        std.mem.swap(std.ArrayList(*Row), &self.rows, &self.next_rows);
     }
 
     fn computePaint(

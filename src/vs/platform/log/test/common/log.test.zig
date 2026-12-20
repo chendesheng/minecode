@@ -32,15 +32,15 @@ const RecordedError = union(enum) {
 
 const TestLogger = struct {
     allocator: Allocator,
-    messages: std.array_list.Managed(TestEntry),
-    errors: std.array_list.Managed(RecordedError),
+    messages: std.ArrayList(TestEntry),
+    errors: std.ArrayList(RecordedError),
     logger: log.AbstractMessageLogger,
 
     fn init(self: *TestLogger, allocator: Allocator) void {
         self.* = .{
             .allocator = allocator,
-            .messages = std.array_list.Managed(TestEntry).init(allocator),
-            .errors = std.array_list.Managed(RecordedError).init(allocator),
+            .messages = .empty,
+            .errors = .empty,
             .logger = undefined,
         };
         self.logger = log.AbstractMessageLogger.init(allocator, self, logMessage, false);
@@ -54,8 +54,8 @@ const TestLogger = struct {
             .string => |text| self.allocator.free(text),
             .error_value => {},
         };
-        self.messages.deinit();
-        self.errors.deinit();
+        self.messages.deinit(self.allocator);
+        self.errors.deinit(self.allocator);
         self.logger.deinit();
     }
 
@@ -65,7 +65,7 @@ const TestLogger = struct {
 
     fn logMessage(context: *anyopaque, level: log.LogLevel, message: []const u8) anyerror!void {
         const self: *TestLogger = @ptrCast(@alignCast(context));
-        try self.messages.append(.{
+        try self.messages.append(self.allocator, .{
             .level = level,
             .message = try self.allocator.dupe(u8, message),
         });
@@ -77,7 +77,7 @@ const TestLogger = struct {
             .string => |text| .{ .string = self.allocator.dupe(u8, text) catch return },
             .error_value => |value| .{ .error_value = value },
         };
-        self.errors.append(recorded) catch {};
+        self.errors.append(self.allocator, recorded) catch {};
     }
 };
 
@@ -88,24 +88,24 @@ const AdapterEntry = struct {
 
 const AdapterLog = struct {
     allocator: Allocator,
-    entries: std.array_list.Managed(AdapterEntry),
+    entries: std.ArrayList(AdapterEntry),
 
     fn init(self: *AdapterLog, allocator: Allocator) void {
         self.* = .{
             .allocator = allocator,
-            .entries = std.array_list.Managed(AdapterEntry).init(allocator),
+            .entries = .empty,
         };
     }
 
     fn deinit(self: *AdapterLog) void {
         for (self.entries.items) |entry| self.allocator.free(entry.text);
-        self.entries.deinit();
+        self.entries.deinit(self.allocator);
     }
 
     fn record(context: *anyopaque, level: log.LogLevel, args: []const log.LogArg) anyerror!void {
         const self: *AdapterLog = @ptrCast(@alignCast(context));
         const text = try log.format(self.allocator, args, true);
-        try self.entries.append(.{ .level = level, .text = text });
+        try self.entries.append(self.allocator, .{ .level = level, .text = text });
     }
 
     fn adapter(self: *AdapterLog) log.Adapter {

@@ -83,7 +83,7 @@ const InMemoryWorkspace = struct {
 
     fn readDirectory(context: *anyopaque, allocator: Allocator, uri: URI) anyerror![]workspace_mod.DirectoryEntry {
         const self: *InMemoryWorkspace = @ptrCast(@alignCast(context));
-        var entries = std.array_list.Managed(workspace_mod.DirectoryEntry).init(allocator);
+        var entries: std.ArrayList(workspace_mod.DirectoryEntry) = .empty;
         var directory_path = uri.path;
         while (directory_path.len > 1 and directory_path[directory_path.len - 1] == '/') {
             directory_path = directory_path[0 .. directory_path.len - 1];
@@ -110,13 +110,13 @@ const InMemoryWorkspace = struct {
                 break;
             }
             if (!found) {
-                try entries.append(.{
+                try entries.append(allocator, .{
                     .name = name,
                     .stat = .{ .is_directory = is_directory },
                 });
             }
         }
-        return entries.toOwnedSlice();
+        return entries.toOwnedSlice(allocator);
     }
 
     fn resolveToc(context: *anyopaque, allocator: Allocator, uri: URI) anyerror!?toc_mod.Resolved {

@@ -15,13 +15,13 @@ pub fn defaultLiteralStringifier(_: ?*anyopaque, allocator: Allocator, value: sc
 }
 
 pub fn stringifyObject(allocator: Allocator, value: schema.SchemaValue, indent: []const u8, literal_fn: LiteralStringifier) Allocator.Error![]u8 {
-    var out: std.ArrayListUnmanaged(u8) = .empty;
+    var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     try writeStringifiedObject(allocator, &out, value, indent, literal_fn);
     return out.toOwnedSlice(allocator);
 }
 
-fn writeStringifiedObject(allocator: Allocator, out: *std.ArrayListUnmanaged(u8), value: schema.SchemaValue, indent: []const u8, literal_fn: LiteralStringifier) Allocator.Error!void {
+fn writeStringifiedObject(allocator: Allocator, out: *std.ArrayList(u8), value: schema.SchemaValue, indent: []const u8, literal_fn: LiteralStringifier) Allocator.Error!void {
     switch (value) {
         .array => |arr| {
             if (arr.items.len == 0) {

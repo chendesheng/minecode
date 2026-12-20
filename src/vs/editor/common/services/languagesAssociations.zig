@@ -61,18 +61,18 @@ pub const LanguageAssociations = struct {
     allocator: Allocator,
     arena: std.heap.ArenaAllocator,
     compiled: std.ArrayList(RegExp) = .empty,
-    registered: std.array_list.Managed(AssociationItem),
-    non_user: std.array_list.Managed(AssociationItem),
-    user: std.array_list.Managed(AssociationItem),
+    registered: std.ArrayList(AssociationItem),
+    non_user: std.ArrayList(AssociationItem),
+    user: std.ArrayList(AssociationItem),
 
     pub fn init(allocator: Allocator) !*LanguageAssociations {
         const self = try allocator.create(LanguageAssociations);
         self.* = .{
             .allocator = allocator,
             .arena = std.heap.ArenaAllocator.init(allocator),
-            .registered = std.array_list.Managed(AssociationItem).init(allocator),
-            .non_user = std.array_list.Managed(AssociationItem).init(allocator),
-            .user = std.array_list.Managed(AssociationItem).init(allocator),
+            .registered = .empty,
+            .non_user = .empty,
+            .user = .empty,
         };
         return self;
     }
@@ -80,9 +80,9 @@ pub const LanguageAssociations = struct {
     pub fn deinit(self: *LanguageAssociations) void {
         for (self.compiled.items) |regex| regex.deinit();
         self.compiled.deinit(self.allocator);
-        self.registered.deinit();
-        self.non_user.deinit();
-        self.user.deinit();
+        self.registered.deinit(self.allocator);
+        self.non_user.deinit(self.allocator);
+        self.user.deinit(self.allocator);
         self.arena.deinit();
         self.allocator.destroy(self);
     }
@@ -128,25 +128,25 @@ pub const LanguageAssociations = struct {
             else
                 false,
         };
-        try self.registered.append(item);
+        try self.registered.append(self.allocator, item);
         if (user_configured) {
-            try self.user.append(item);
+            try self.user.append(self.allocator, item);
         } else {
-            try self.non_user.append(item);
+            try self.non_user.append(self.allocator, item);
         }
     }
 
     /// Removes the platform associations, keeping configured ones.
     pub fn clearPlatform(self: *LanguageAssociations) void {
         self.registered.clearRetainingCapacity();
-        for (self.user.items) |item| self.registered.append(item) catch {};
+        for (self.user.items) |item| self.registered.append(self.allocator, item) catch {};
         self.non_user.clearRetainingCapacity();
     }
 
     /// Removes the configured associations, keeping platform ones.
     pub fn clearConfigured(self: *LanguageAssociations) void {
         self.registered.clearRetainingCapacity();
-        for (self.non_user.items) |item| self.registered.append(item) catch {};
+        for (self.non_user.items) |item| self.registered.append(self.allocator, item) catch {};
         self.user.clearRetainingCapacity();
     }
 

@@ -143,7 +143,7 @@ pub const EditorDocument = struct {
     /// True when the file changed on disk while it had unsaved edits.
     conflict: bool = false,
     refs: usize,
-    views: std.array_list.Managed(DocumentViewObserver),
+    views: std.ArrayList(DocumentViewObserver),
 
     pub fn init(
         allocator: Allocator,
@@ -233,7 +233,7 @@ pub const EditorDocument = struct {
             .saved_version = model.getAlternativeVersionId(),
             .disk_version = if (loaded) |value| value.disk_version else null,
             .refs = 1,
-            .views = std.array_list.Managed(DocumentViewObserver).init(allocator),
+            .views = .empty,
         };
         try model.onDidChangeLanguage(self, languageChanged);
         try model.onDidChangeContentWithContext(self, contentChanged);
@@ -292,7 +292,7 @@ pub const EditorDocument = struct {
         self.on_will_dispose.fire({}) catch {};
         self.unlistenCatalog();
         self.on_will_dispose.deinit();
-        self.views.deinit();
+        self.views.deinit(self.allocator);
         self.on_did_change_encoding.deinit();
         self.on_did_change_dirty.deinit();
         self.dirty_listeners.deinit(self.allocator);
@@ -565,7 +565,7 @@ pub const EditorDocument = struct {
     }
 
     pub fn addView(self: *EditorDocument, view: DocumentViewObserver) !void {
-        try self.views.append(view);
+        try self.views.append(self.allocator, view);
         if (self.views.items.len >= 2) self.notifyViews(.start_tracking);
     }
 

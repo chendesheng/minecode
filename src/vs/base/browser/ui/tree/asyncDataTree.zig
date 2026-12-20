@@ -200,7 +200,7 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
         nodes: std.AutoHashMap(T, *NodeType),
         root: *NodeType,
         input: ?TInput = null,
-        pending: std.array_list.Managed(*NodeType),
+        pending: std.ArrayList(*NodeType),
         on_change: ?struct { context: *anyopaque, callback: *const fn (*anyopaque) void } = null,
         on_did_change_collapse_state: event_mod.Emitter(*NodeType),
         node_pool: std.heap.MemoryPool(NodeType) = .empty,
@@ -337,7 +337,7 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                 .options = options,
                 .nodes = std.AutoHashMap(T, *NodeType).init(allocator),
                 .root = root,
-                .pending = std.array_list.Managed(*NodeType).init(allocator),
+                .pending = .empty,
                 .on_did_change_collapse_state = event_mod.Emitter(*NodeType).init(allocator),
                 .node_pool = node_pool,
             };
@@ -354,7 +354,7 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                 bucket.deinit(self.allocator);
             }
             self.nodes.deinit();
-            self.pending.deinit();
+            self.pending.deinit(self.allocator);
             self.tree.deinit();
             self.node_pool.deinit(self.allocator);
             self.allocator.destroy(self);
@@ -574,7 +574,7 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
 
         fn addPending(self: *Self, node: *NodeType) !void {
             if (node.pending_index != null) return;
-            try self.pending.append(node);
+            try self.pending.append(self.allocator, node);
             node.pending_index = self.pending.items.len - 1;
             node.pending = true;
         }

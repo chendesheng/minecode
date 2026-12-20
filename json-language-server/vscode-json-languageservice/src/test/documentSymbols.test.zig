@@ -80,7 +80,7 @@ test "documentSymbols: hierarchical outline and resultLimit callback" {
     }
 
     // Result limit
-    var content: std.ArrayListUnmanaged(u8) = .empty;
+    var content: std.ArrayList(u8) = .empty;
     defer content.deinit(allocator);
     try content.append(allocator, '{');
     for (0..100) |i| {

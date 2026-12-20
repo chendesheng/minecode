@@ -18,7 +18,7 @@
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const LineRange = @import("../../../../../editor/common/core/ranges/lineRange.zig").LineRange;
 const TextModel = @import("../../../../../editor/common/model/textModel.zig").TextModel;
 const editor_range_mapping = @import("../../../../../editor/common/diff/rangeMapping.zig");
@@ -149,12 +149,12 @@ pub const MergeDiffComputer = struct {
         var original_lines = try text_model1.getLinesContent();
         defer {
             for (original_lines.items) |*line| line.deinit();
-            original_lines.deinit();
+            original_lines.deinit(allocator);
         }
         var modified_lines = try text_model2.getLinesContent();
         defer {
             for (modified_lines.items) |*line| line.deinit();
-            modified_lines.deinit();
+            modified_lines.deinit(allocator);
         }
 
         const total_lines = original_lines.items.len + modified_lines.items.len;

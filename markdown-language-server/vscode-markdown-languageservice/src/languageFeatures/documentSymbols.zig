@@ -37,9 +37,9 @@ const Node = struct {
     selection_range: Range,
     level: isize,
     parent: ?*Node,
-    children: std.array_list.Managed(*Node),
+    children: std.ArrayList(*Node),
 
-    fn init(allocator: Allocator, name: []u8, kind: SymbolKind, range: Range, selection_range: Range, level: isize, parent: ?*Node) Node {
+    fn init(name: []u8, kind: SymbolKind, range: Range, selection_range: Range, level: isize, parent: ?*Node) Node {
         return .{
             .name = name,
             .kind = kind,
@@ -47,7 +47,7 @@ const Node = struct {
             .selection_range = selection_range,
             .level = level,
             .parent = parent,
-            .children = std.array_list.Managed(*Node).init(allocator),
+            .children = .empty,
         };
     }
 };
@@ -62,8 +62,8 @@ pub fn provide(
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    var roots = std.array_list.Managed(*Node).init(arena);
-    var root = Node.init(arena, try arena.dupe(u8, ""), .null_, Range.create(0, 0, 0, 0), Range.create(0, 0, 0, 0), -1, null);
+    var roots: std.ArrayList(*Node) = .empty;
+    var root = Node.init(try arena.dupe(u8, ""), .null_, Range.create(0, 0, 0, 0), Range.create(0, 0, 0, 0), -1, null);
     var parent: *Node = &root;
     var definition_index: usize = 0;
 
@@ -87,7 +87,6 @@ pub fn provide(
         });
         const node = try arena.create(Node);
         node.* = Node.init(
-            arena,
             name,
             .string,
             entry.section_range,
@@ -95,7 +94,7 @@ pub fn provide(
             @intCast(entry.level),
             parent,
         );
-        try parent.children.append(node);
+        try parent.children.append(arena, node);
         parent = node;
     }
 
@@ -105,7 +104,7 @@ pub fn provide(
         }
     }
 
-    try roots.appendSlice(root.children.items);
+    try roots.appendSlice(arena, root.children.items);
     return materializeNodes(allocator, roots.items);
 }
 
@@ -113,7 +112,6 @@ fn appendDefinition(arena: Allocator, parent: *Node, definition: *const LinkDefi
     const name = try std.fmt.allocPrint(arena, "[{s}]", .{definition.label});
     const node = try arena.create(Node);
     node.* = Node.init(
-        arena,
         name,
         .constant,
         definition.source_range,
@@ -121,7 +119,7 @@ fn appendDefinition(arena: Allocator, parent: *Node, definition: *const LinkDefi
         0,
         parent,
     );
-    try parent.children.append(node);
+    try parent.children.append(arena, node);
 }
 
 fn hashPrefix(arena: Allocator, level: usize) ![]const u8 {

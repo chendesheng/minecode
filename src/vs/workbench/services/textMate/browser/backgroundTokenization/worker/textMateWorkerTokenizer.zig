@@ -8,7 +8,7 @@
 // worker's own `vscode_textmate` `Registry` for `tokenizeLine2`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const LineRange = @import("../../../../../../editor/common/core/ranges/lineRange.zig").LineRange;
 const ModelContentChange = @import("../../../../../../editor/common/textModelEvents.zig").ModelContentChange;
 const ModelContentChangedEvent = @import("../../../../../../editor/common/textModelEvents.zig").ModelContentChangedEvent;
@@ -329,7 +329,7 @@ const StateDeltaBuilder = struct {
     };
 
     fn init(allocator: Allocator) StateDeltaBuilder {
-        return .{ .allocator = allocator, .groups = ArrayList(Group).init(allocator) };
+        return .{ .allocator = allocator, .groups = .empty };
     }
 
     fn deinit(self: *StateDeltaBuilder) void {
@@ -340,22 +340,22 @@ const StateDeltaBuilder = struct {
                     self.allocator.destroy(delta);
                 }
             }
-            group.deltas.deinit();
+            group.deltas.deinit(self.allocator);
         }
-        self.groups.deinit();
+        self.groups.deinit(self.allocator);
     }
 
     fn setState(self: *StateDeltaBuilder, line_number: usize, delta: ?*tm_main.StackDiff) void {
         if (self.has_last and line_number == self.last_start_line_number + self.groups.items[self.groups.items.len - 1].deltas.items.len) {
-            self.groups.items[self.groups.items.len - 1].deltas.append(delta) catch {};
+            self.groups.items[self.groups.items.len - 1].deltas.append(self.allocator, delta) catch {};
         } else {
             var group = Group{
                 .start_line_number = line_number,
-                .deltas = ArrayList(?*tm_main.StackDiff).init(self.allocator),
+                .deltas = .empty,
             };
-            group.deltas.append(delta) catch return;
-            self.groups.append(group) catch {
-                group.deltas.deinit();
+            group.deltas.append(self.allocator, delta) catch return;
+            self.groups.append(self.allocator, group) catch {
+                group.deltas.deinit(self.allocator);
                 return;
             };
         }
@@ -368,7 +368,7 @@ const StateDeltaBuilder = struct {
         for (self.groups.items, 0..) |*group, i| {
             result[i] = .{
                 .start_line_number = group.start_line_number,
-                .state_deltas = group.deltas.toOwnedSlice() catch &.{},
+                .state_deltas = group.deltas.toOwnedSlice(self.allocator) catch &.{},
             };
         }
         self.groups.clearRetainingCapacity();

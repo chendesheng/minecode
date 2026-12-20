@@ -565,8 +565,8 @@ pub const SuggestModel = struct {
         defer self.allocator.free(selections);
         if (selections.len == 0) return null;
 
-        var edits = std.array_list.Managed(TextEdit).init(self.allocator);
-        defer edits.deinit();
+        var edits: std.ArrayList(TextEdit) = .empty;
+        defer edits.deinit(self.allocator);
         var main_indices: std.ArrayList(usize) = .empty;
         defer main_indices.deinit(self.allocator);
         var targets: std.ArrayList(usize) = .empty;
@@ -578,7 +578,7 @@ pub const SuggestModel = struct {
             defer line.deinit();
             const range = if (selections.len == 1) self.overwriteRange(replace, item, position, line.items) else Range.init(position.lineNumber, wordStartColumn(line.items, position.column), position.lineNumber, position.column);
             try main_indices.append(self.allocator, edits.items.len);
-            try edits.append(.{ .range = range, .text = insert_text });
+            try edits.append(self.allocator, .{ .range = range, .text = insert_text });
         }
 
         // Additional edits are global to the model, so include them once and
@@ -591,7 +591,7 @@ pub const SuggestModel = struct {
                     break;
                 }
             }
-            if (!overlaps) try edits.append(.{ .range = extra.range, .text = extra.new_text });
+            if (!overlaps) try edits.append(self.allocator, .{ .range = extra.range, .text = extra.new_text });
         }
 
         // Compute final cursor offsets before applying, accounting for every

@@ -243,21 +243,21 @@ pub const ColorThemeData = struct {
     pub fn setCustomSemanticTokenColors(self: *ColorThemeData, rules: []const SemanticRuleInput) !void {
         const allocator = self.arena.allocator();
         const registry = try self.getTokenRegistry();
-        var result = std.array_list.Managed(SemanticRule).init(allocator);
+        var result: std.ArrayList(SemanticRule) = .empty;
         for (rules) |rule| {
             const selector = try registry.parseTokenSelector(rule.selector, rule.language);
-            try result.append(.{
+            try result.append(allocator, .{
                 .selector = selector,
                 .style = TokenStyle.fromSettings(rule.foreground, rule.font_style, rule.bold, rule.underline, rule.strikethrough, rule.italic),
             });
         }
-        self.semantic_token_rules = try result.toOwnedSlice();
+        self.semantic_token_rules = try result.toOwnedSlice(allocator);
         self.token_color_map = null;
     }
 
     pub fn setCustomTokenColors(self: *ColorThemeData, rules: []const TokenColor) !void {
         const allocator = self.arena.allocator();
-        var result = std.array_list.Managed(TokenColor).init(allocator);
+        var result: std.ArrayList(TokenColor) = .empty;
         for (rules) |rule| {
             var copy = TokenColor{ .settings = .{} };
             if (rule.settings.foreground) |value| copy.settings.foreground = try allocator.dupe(u8, value);
@@ -268,9 +268,9 @@ pub const ColorThemeData = struct {
                 for (scopes) |scope| try scopes_copy.append(allocator, try allocator.dupe(u8, scope));
                 copy.scope = try scopes_copy.toOwnedSlice(allocator);
             }
-            try result.append(copy);
+            try result.append(allocator, copy);
         }
-        self.custom_token_colors = try result.toOwnedSlice();
+        self.custom_token_colors = try result.toOwnedSlice(allocator);
         self.token_color_map = null;
     }
 
@@ -293,8 +293,8 @@ pub const ColorThemeData = struct {
             .object => |object| object,
             else => return,
         };
-        var inputs = std.array_list.Managed(SemanticRuleInput).init(self.allocator);
-        defer inputs.deinit();
+        var inputs: std.ArrayList(SemanticRuleInput) = .empty;
+        defer inputs.deinit(self.allocator);
         var iterator = rules_object.iterator();
         while (iterator.next()) |entry| {
             const selector = entry.key_ptr.*;
@@ -325,7 +325,7 @@ pub const ColorThemeData = struct {
                 },
                 else => continue,
             }
-            try inputs.append(input);
+            try inputs.append(self.allocator, input);
         }
         try self.setCustomSemanticTokenColors(inputs.items);
     }
@@ -341,15 +341,15 @@ pub const ColorThemeData = struct {
         };
         const rules_value = root.get("textMateRules") orelse return;
         if (rules_value != .array) return;
-        var rules = std.array_list.Managed(TokenColor).init(allocator);
+        var rules: std.ArrayList(TokenColor) = .empty;
         for (rules_value.array.items) |entry| {
             const rule_object = switch (entry) {
                 .object => |rule| rule,
                 else => continue,
             };
-            if (try parseTokenColor(allocator, rule_object)) |rule| try rules.append(rule);
+            if (try parseTokenColor(allocator, rule_object)) |rule| try rules.append(allocator, rule);
         }
-        self.custom_token_colors = try rules.toOwnedSlice();
+        self.custom_token_colors = try rules.toOwnedSlice(allocator);
         self.token_color_map = null;
     }
 
@@ -357,10 +357,10 @@ pub const ColorThemeData = struct {
     /// (the upstream token-color index uses 0 for "no foreground").
     pub fn getTokenColorMap(self: *ColorThemeData) ![]const Color {
         if (self.token_color_map) |map| return map;
-        var colors = std.array_list.Managed(Color).init(self.arena.allocator());
-        try colors.append(.{ .r = 0, .g = 0, .b = 0, .a = 255 });
-        var seen = std.array_list.Managed(Color).init(self.arena.allocator());
-        defer seen.deinit();
+        var colors: std.ArrayList(Color) = .empty;
+        try colors.append(self.arena.allocator(), .{ .r = 0, .g = 0, .b = 0, .a = 255 });
+        var seen: std.ArrayList(Color) = .empty;
+        defer seen.deinit(self.arena.allocator());
         for (self.semantic_token_rules) |rule| {
             const color = rule.style.foreground orelse continue;
             var present = false;
@@ -371,8 +371,8 @@ pub const ColorThemeData = struct {
                 }
             }
             if (!present) {
-                try seen.append(color);
-                try colors.append(color);
+                try seen.append(self.arena.allocator(), color);
+                try colors.append(self.arena.allocator(), color);
             }
         }
         for (self.custom_token_colors) |rule| {
@@ -386,8 +386,8 @@ pub const ColorThemeData = struct {
                 }
             }
             if (!present) {
-                try seen.append(color);
-                try colors.append(color);
+                try seen.append(self.arena.allocator(), color);
+                try colors.append(self.arena.allocator(), color);
             }
         }
         for (self.token_colors) |rule| {
@@ -401,11 +401,11 @@ pub const ColorThemeData = struct {
                 }
             }
             if (!present) {
-                try seen.append(color);
-                try colors.append(color);
+                try seen.append(self.arena.allocator(), color);
+                try colors.append(self.arena.allocator(), color);
             }
         }
-        self.token_color_map = try colors.toOwnedSlice();
+        self.token_color_map = try colors.toOwnedSlice(self.arena.allocator());
         return self.token_color_map.?;
     }
 
@@ -578,7 +578,7 @@ pub const ColorThemeData = struct {
                 self.load_error_message = try std.fmt.allocPrint(allocator, "Problem parsing tmTheme file: {s}. 'settings' is not array.", .{location});
                 return error.InvalidTheme;
             }
-            var rules = std.array_list.Managed(TokenColor).init(allocator);
+            var rules: std.ArrayList(TokenColor) = .empty;
             for (settings.array.items) |entry| {
                 const entry_object = switch (entry) {
                     .object => |object| object,
@@ -602,18 +602,18 @@ pub const ColorThemeData = struct {
                 if (entry_object.get("scope")) |scope| {
                     rule.scope = try parseScopeValue(allocator, scope);
                 }
-                try rules.append(rule);
+                try rules.append(allocator, rule);
             }
-            self.theme_token_colors = try rules.toOwnedSlice();
+            self.theme_token_colors = try rules.toOwnedSlice(allocator);
             self.is_loaded = true;
             try self.refreshTokenColors();
             return;
         }
 
-        var token_colors = std.array_list.Managed(TokenColor).init(allocator);
-        defer token_colors.deinit();
-        var semantic_inputs = std.array_list.Managed(SemanticRuleInput).init(allocator);
-        defer semantic_inputs.deinit();
+        var token_colors: std.ArrayList(TokenColor) = .empty;
+        defer token_colors.deinit(allocator);
+        var semantic_inputs: std.ArrayList(SemanticRuleInput) = .empty;
+        defer semantic_inputs.deinit(allocator);
 
         self.theme_token_colors = &.{};
         try self.loadJsonTheme(reader, location, &token_colors, &semantic_inputs, 0);
@@ -621,7 +621,7 @@ pub const ColorThemeData = struct {
         if (semantic_inputs.items.len > 0) {
             try self.setCustomSemanticTokenColors(semantic_inputs.items);
         }
-        self.theme_token_colors = try token_colors.toOwnedSlice();
+        self.theme_token_colors = try token_colors.toOwnedSlice(allocator);
         self.is_loaded = true;
         try self.refreshTokenColors();
     }
@@ -633,8 +633,8 @@ pub const ColorThemeData = struct {
         self: *ColorThemeData,
         reader: ResourceReader,
         location: []const u8,
-        token_colors: *std.array_list.Managed(TokenColor),
-        semantic_inputs: *std.array_list.Managed(SemanticRuleInput),
+        token_colors: *std.ArrayList(TokenColor),
+        semantic_inputs: *std.ArrayList(SemanticRuleInput),
         depth: usize,
     ) !void {
         if (depth > 16) return error.InvalidTheme;
@@ -709,7 +709,7 @@ pub const ColorThemeData = struct {
                         },
                         else => continue,
                     }
-                    try semantic_inputs.append(input);
+                    try semantic_inputs.append(allocator, input);
                 }
             }
         }
@@ -720,7 +720,7 @@ pub const ColorThemeData = struct {
                         .object => |rule| rule,
                         else => continue,
                     };
-                    if (try parseTokenColor(allocator, rule_object)) |rule| try token_colors.append(rule);
+                    if (try parseTokenColor(allocator, rule_object)) |rule| try token_colors.append(allocator, rule);
                 }
             }
         }

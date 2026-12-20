@@ -69,7 +69,7 @@ const border_cells = 1;
 pub const Select = struct {
     allocator: Allocator,
     /// Owned copies of the options. `build` mirrors them into DOM elements.
-    items: std.ArrayListUnmanaged(Option) = .empty,
+    items: std.ArrayList(Option) = .empty,
     /// The selected option index, or null for no selection (`selectedIndex`
     /// -1). Kept in the model so it survives a document rebuild.
     selected: ?usize = null,
@@ -127,12 +127,12 @@ pub const Select = struct {
     /// The control and label built by the last `build`.
     element: ?*Node = null,
     label_node: ?*Node = null,
-    option_nodes: std.ArrayListUnmanaged(*Node) = .empty,
+    option_nodes: std.ArrayList(*Node) = .empty,
 
     /// The open list, appended to the document root while it is shown.
     popup: ?*Node = null,
     popup_root: ?*Node = null,
-    popup_rows: std.ArrayListUnmanaged(*Node) = .empty,
+    popup_rows: std.ArrayList(*Node) = .empty,
 
     pub fn init(allocator: Allocator) Select {
         return .{ .allocator = allocator };

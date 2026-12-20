@@ -1556,24 +1556,25 @@ pub fn IndexTreeModel(comptime T: type) type {
         }
 
         /// Flattens the currently rendered nodes in list order.
-        pub fn collectRendered(self: *const Self, out: *std.array_list.Managed(*Node)) !void {
+        pub fn collectRendered(self: *const Self, allocator: std.mem.Allocator, out: *std.ArrayList(*Node)) !void {
             // The root render count is the rendered row count; reserve it once
             // so the walk does not regrow the output list.
-            try out.ensureTotalCapacity(out.items.len + self.root.render_node_count);
-            try self.collectNode(self.root, out, false);
+            try out.ensureTotalCapacity(allocator, out.items.len + self.root.render_node_count);
+            try self.collectNode(self.root, allocator, out, false);
         }
 
         fn collectNode(
             self: *const Self,
             node: *Node,
-            out: *std.array_list.Managed(*Node),
+            allocator: std.mem.Allocator,
+            out: *std.ArrayList(*Node),
             include_self: bool,
         ) !void {
             if (include_self and !node.visible) return;
-            if (include_self and node.visible) try out.append(node);
+            if (include_self and node.visible) try out.append(allocator, node);
             if (node.collapsed) return;
             for (node.children.items) |child| {
-                try self.collectNode(child, out, true);
+                try self.collectNode(child, allocator, out, true);
             }
         }
 

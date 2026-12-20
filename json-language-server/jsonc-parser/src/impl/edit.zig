@@ -28,7 +28,7 @@ pub fn removeProperty(allocator: Allocator, text: []const u8, path: []const Segm
 
 pub fn setProperty(allocator: Allocator, text: []const u8, original_path: []const Segment, value_in: ?JsonValue, options: ModificationOptions) EditError![]Edit {
     var path_len = original_path.len;
-    var errors: std.ArrayListUnmanaged(ParseError) = .empty;
+    var errors: std.ArrayList(ParseError) = .empty;
     defer errors.deinit(allocator);
     const root = parser_mod.parseTree(allocator, text, &errors, .{}) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,

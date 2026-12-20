@@ -176,8 +176,8 @@ pub const PolicyConfiguration = struct {
     }
 
     fn updateDefinitions(self: *PolicyConfiguration, keys: []const []const u8) !void {
-        var changed = std.array_list.Managed(PolicyDefinition).init(self.allocator);
-        defer changed.deinit();
+        var changed: std.ArrayList(PolicyDefinition) = .empty;
+        defer changed.deinit(self.allocator);
         for (keys) |key| {
             const property = self.propertyFor(key) orelse continue;
             const policy_name = property.policy orelse property.policy_reference orelse continue;
@@ -190,7 +190,7 @@ pub const PolicyConfiguration = struct {
                 const owned_key = try self.name_by_key_arena.allocator().dupe(u8, key);
                 try self.name_by_key.put(owned_key, policy_name);
             }
-            try changed.append(definition);
+            try changed.append(self.allocator, definition);
         }
         if (changed.items.len > 0) try self.policy_service.updatePolicyDefinitions(changed.items);
     }
@@ -225,22 +225,22 @@ pub const PolicyConfiguration = struct {
     fn update(self: *PolicyConfiguration, keys: []const []const u8, trigger: bool) !void {
         var scratch = std.heap.ArenaAllocator.init(self.allocator);
         defer scratch.deinit();
-        var changes = std.array_list.Managed(struct { key: []const u8, value: ?std.json.Value }).init(self.allocator);
-        defer changes.deinit();
+        var changes: std.ArrayList(struct { key: []const u8, value: ?std.json.Value }) = .empty;
+        defer changes.deinit(self.allocator);
         for (keys) |key| {
             const property = self.propertyFor(key) orelse {
-                if (self.model.getValue(key) != null) try changes.append(.{ .key = key, .value = null });
+                if (self.model.getValue(key) != null) try changes.append(self.allocator, .{ .key = key, .value = null });
                 continue;
             };
             const policy_name = property.policy orelse property.policy_reference orelse continue;
             const policy_value = self.policy_service.getPolicyValue(policy_name) orelse {
-                if (self.model.getValue(key) != null) try changes.append(.{ .key = key, .value = null });
+                if (self.model.getValue(key) != null) try changes.append(self.allocator, .{ .key = key, .value = null });
                 continue;
             };
             const value = policyValueAsJson(scratch.allocator(), property, policy_value) catch continue;
             const existing = self.model.getValue(key);
             const differs = if (existing) |current| !configuration.jsonValuesEqual(current.*, value) else true;
-            if (differs) try changes.append(.{ .key = key, .value = value });
+            if (differs) try changes.append(self.allocator, .{ .key = key, .value = value });
         }
         var has_stale = false;
         for (self.model.getKeys()) |key| {

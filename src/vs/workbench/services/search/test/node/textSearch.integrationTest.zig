@@ -62,15 +62,15 @@ fn runQuery(
     var job = try service.startTextSearch(query);
     defer job.deinit(job.context);
 
-    var files = std.array_list.Managed(FileCopy).init(allocator);
+    var files: std.ArrayList(FileCopy) = .empty;
     errdefer {
         for (files.items) |*file| file.deinit();
-        files.deinit();
+        files.deinit(allocator);
     }
-    var messages = std.array_list.Managed(search.SearchMessage).init(allocator);
+    var messages: std.ArrayList(search.SearchMessage) = .empty;
     errdefer {
         for (messages.items) |message| allocator.free(message.text);
-        messages.deinit();
+        messages.deinit(allocator);
     }
     var total: usize = 0;
     var limit_hit = false;
@@ -78,19 +78,19 @@ fn runQuery(
         const step = try job.step(job.context, allocator, 64);
         defer allocator.free(step.results);
         for (step.messages) |message| {
-            try messages.append(.{ .text = message.text, .kind = message.kind });
+            try messages.append(allocator, .{ .text = message.text, .kind = message.kind });
         }
         if (step.messages.len > 0) allocator.free(step.messages);
         limit_hit = step.limit_hit;
         for (step.results) |*file| {
             defer file.deinit();
-            var contexts = std.array_list.Managed(ContextCopy).init(allocator);
+            var contexts: std.ArrayList(ContextCopy) = .empty;
             errdefer {
                 for (contexts.items) |context| allocator.free(context.text);
-                contexts.deinit();
+                contexts.deinit(allocator);
             }
             for (file.contexts) |context| {
-                try contexts.append(.{
+                try contexts.append(allocator, .{
                     .line_number = context.line_number,
                     .text = try allocator.dupe(u8, context.text),
                 });
@@ -103,24 +103,24 @@ fn runQuery(
             else
                 null;
             total += match_count;
-            try files.append(.{
+            try files.append(allocator, .{
                 .allocator = allocator,
                 .path = try allocator.dupe(u8, file.resource),
                 .match_count = match_count,
                 .first_ranges = first_ranges,
                 .first_source = first_source,
-                .contexts = try contexts.toOwnedSlice(),
+                .contexts = try contexts.toOwnedSlice(allocator),
             });
-            contexts.deinit();
+            contexts.deinit(allocator);
         }
         if (step.done) break;
     }
     return .{
         .allocator = allocator,
-        .files = try files.toOwnedSlice(),
+        .files = try files.toOwnedSlice(allocator),
         .match_count = total,
         .limit_hit = limit_hit,
-        .messages = try messages.toOwnedSlice(),
+        .messages = try messages.toOwnedSlice(allocator),
     };
 }
 

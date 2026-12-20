@@ -580,9 +580,9 @@ pub const ListWidget = struct {
                     self.anchor = anchor;
                     const lo = @min(anchor, index);
                     const hi = @max(anchor, index);
-                    var next: std.array_list.Managed(usize) = .init(self.view.allocator);
-                    defer next.deinit();
-                    next.ensureTotalCapacity(hi - lo + 1) catch return true;
+                    var next: std.ArrayList(usize) = .empty;
+                    defer next.deinit(self.view.allocator);
+                    next.ensureTotalCapacity(self.view.allocator, hi - lo + 1) catch return true;
                     var candidate = lo;
                     while (candidate <= hi) : (candidate += 1) {
                         next.appendAssumeCapacity(candidate);
@@ -592,10 +592,10 @@ pub const ListWidget = struct {
                     return true;
                 }
                 if (self.multiple_selection_support and self.isSelectionSingleChangeEvent(event)) {
-                    var next: std.array_list.Managed(usize) = .init(self.view.allocator);
-                    defer next.deinit();
+                    var next: std.ArrayList(usize) = .empty;
+                    defer next.deinit(self.view.allocator);
                     const current = self.view.getSelection();
-                    next.ensureTotalCapacity(current.len + 1) catch return true;
+                    next.ensureTotalCapacity(self.view.allocator, current.len + 1) catch return true;
                     var found = false;
                     for (current) |value| {
                         if (value == index) {

@@ -164,8 +164,8 @@ const DocumentWorkspace = struct {
 /// Mirrors upstream `NoLinkRanges`/`MdLinkProvider.#toValidDocumentLink`: a
 /// reference link is only surfaced when its definition exists.
 fn providerRanges(info: *const LinksInfo, allocator: Allocator) ![]Range {
-    var ranges = std.array_list.Managed(Range).init(allocator);
-    errdefer ranges.deinit();
+    var ranges: std.ArrayList(Range) = .empty;
+    errdefer ranges.deinit(allocator);
     for (info.links) |*link| {
         const href: document_link.LinkHref = switch (link.*) {
             .link => |value| value.href,
@@ -176,9 +176,9 @@ fn providerRanges(info: *const LinksInfo, allocator: Allocator) ![]Range {
             .reference => |reference| if (info.definitions.lookup(reference.ref) == null) continue,
             else => {},
         }
-        try ranges.append(link.source().href_range);
+        try ranges.append(allocator, link.source().href_range);
     }
-    return ranges.toOwnedSlice();
+    return ranges.toOwnedSlice(allocator);
 }
 
 fn expectProviderLinks(source: []const u8, expected: []const Range) !void {

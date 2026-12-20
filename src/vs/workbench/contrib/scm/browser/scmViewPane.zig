@@ -271,7 +271,7 @@ pub const SCMViewPane = struct {
     view_mode_overridden: bool = false,
     sort_key_overridden: bool = false,
 
-    rows: std.array_list.Managed(Row),
+    rows: std.ArrayList(Row),
     /// Selected row index into `rows`; null until the user interacts, like an
     /// unfocused browser tree.
     selection: ?usize = null,
@@ -330,7 +330,7 @@ pub const SCMViewPane = struct {
             .list_focus = .init(allocator),
             .service = service,
             .host = host,
-            .rows = std.array_list.Managed(Row).init(allocator),
+            .rows = .empty,
             .arena = std.heap.ArenaAllocator.init(allocator),
             .input_box = ui.InputBox.init(allocator),
             .collapsed_repositories = std.StringHashMap(void).init(allocator),
@@ -352,7 +352,7 @@ pub const SCMViewPane = struct {
         self.detachConfiguration();
         self.list_focus.deinit();
         self.multi_selection.deinit(self.allocator);
-        self.rows.deinit();
+        self.rows.deinit(self.allocator);
         self.input_box.deinit();
         if (self.row_host) |*host| {
             host.destroy();
@@ -876,7 +876,7 @@ pub const SCMViewPane = struct {
     fn buildRows(self: *SCMViewPane) !void {
         const repositories = self.visibleRepositories();
         if (repositories.len == 0) {
-            try self.rows.append(.{
+            try self.rows.append(self.allocator, .{
                 .kind = .welcome,
                 .label = "No source control providers",
                 .key = "",
@@ -907,8 +907,8 @@ pub const SCMViewPane = struct {
         while (end < self.rows.items.len and self.rows.items[end].kind != .repository) end += 1;
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
-        var children = std.array_list.Managed(Row).init(self.allocator);
-        defer children.deinit();
+        var children: std.ArrayList(Row) = .empty;
+        defer children.deinit(self.allocator);
         {
             std.mem.swap(std.heap.ArenaAllocator, &self.arena, &arena);
             defer std.mem.swap(std.heap.ArenaAllocator, &self.arena, &arena);
@@ -916,7 +916,7 @@ pub const SCMViewPane = struct {
             defer std.mem.swap(@TypeOf(self.rows), &self.rows, &children);
             try self.appendRepository(repository, true);
         }
-        try self.rows.replaceRange(start, end - start, children.items);
+        try self.rows.replaceRange(self.allocator, start, end - start, children.items);
         std.mem.swap(std.heap.ArenaAllocator, &item.arena, &arena);
         return true;
     }
@@ -924,7 +924,7 @@ pub const SCMViewPane = struct {
     fn appendRepository(self: *SCMViewPane, repository: *ISCMRepository, show_repositories: bool) !void {
         if (!show_repositories) return self.appendGroups(repository, 0);
         const collapsed = self.collapsed_repositories.contains(repository.id);
-        try self.rows.append(.{
+        try self.rows.append(self.allocator, .{
             .kind = .repository,
             .repository = repository,
             .key = try self.arena.allocator().dupe(u8, repository.id),
@@ -947,7 +947,7 @@ pub const SCMViewPane = struct {
             if (resources.len == 0 and group.hide_when_empty) continue;
             const group_key = try std.fmt.allocPrint(arena, "{s}\x00{s}", .{ repository.id, group.id });
             const collapsed = self.collapsed_groups.contains(group_key);
-            try self.rows.append(.{
+            try self.rows.append(self.allocator, .{
                 .kind = .group,
                 .repository = repository,
                 .group = group,
@@ -1007,7 +1007,7 @@ pub const SCMViewPane = struct {
             if (item.listeners.get(@constCast(group))) |entry| entry.actions else null
         else
             null;
-        try self.rows.append(.{
+        try self.rows.append(self.allocator, .{
             .kind = .resource,
             .resource_menu = if (actions) |group_actions| try group_actions.getResourceMenu(resource) else null,
             .group = group,
@@ -1084,7 +1084,7 @@ pub const SCMViewPane = struct {
             }
             const key = try std.fmt.allocPrint(arena, "{s}\x00{s}\x00{s}", .{ repository.id, group.id, current.relative_path });
             const collapsed = self.collapsed_folders.contains(key);
-            try self.rows.append(.{
+            try self.rows.append(self.allocator, .{
                 .kind = .folder,
                 .group = group,
                 .key = key,
@@ -3100,7 +3100,7 @@ const TestGroup = struct {
     allocator: Allocator,
     base: scm.ISCMResourceGroup = undefined,
     provider: *TestProvider = undefined,
-    resources: std.array_list.Managed(scm.ISCMResource),
+    resources: std.ArrayList(scm.ISCMResource),
     letters: [16]u8 = @splat(0),
     resources_changed: Emitter(void) = undefined,
     changed: Emitter(void) = undefined,
@@ -3108,19 +3108,19 @@ const TestGroup = struct {
     fn init(self: *TestGroup, allocator: Allocator, provider: *TestProvider, spec: GroupSpec) !void {
         self.allocator = allocator;
         self.provider = provider;
-        self.resources = std.array_list.Managed(scm.ISCMResource).init(allocator);
+        self.resources = .empty;
         self.resources_changed = Emitter(void).init(allocator);
         self.changed = Emitter(void).init(allocator);
         errdefer {
             for (self.resources.items) |resource| allocator.free(resource.source_path);
-            self.resources.deinit();
+            self.resources.deinit(self.allocator);
         }
         for (spec.resources, 0..) |resource_spec, index| {
             const absolute = try std.fs.path.join(allocator, &.{ test_root, resource_spec.relative });
             errdefer allocator.free(absolute);
             const has_letter = resource_spec.letter != 0 and index < self.letters.len;
             if (has_letter) self.letters[index] = resource_spec.letter;
-            try self.resources.append(.{
+            try self.resources.append(self.allocator, .{
                 .context = self,
                 .resource_group = &self.base,
                 .source_path = absolute,
@@ -3151,7 +3151,7 @@ const TestGroup = struct {
 
     fn deinit(self: *TestGroup) void {
         for (self.resources.items) |resource| self.allocator.free(resource.source_path);
-        self.resources.deinit();
+        self.resources.deinit(self.allocator);
         self.resources_changed.deinit();
         self.changed.deinit();
     }

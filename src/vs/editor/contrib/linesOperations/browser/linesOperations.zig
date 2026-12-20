@@ -6,7 +6,7 @@
 const std = @import("std");
 const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const range_mod = @import("../../../common/core/range.zig");
 const Range = range_mod.Range;
@@ -231,16 +231,16 @@ pub fn duplicateSelection(
 ) !?[]Selection {
     if (selections.len == 0) return null;
 
-    var copies = ArrayList(CopyLinesCommand).init(allocator);
-    defer copies.deinit();
-    try copies.ensureTotalCapacity(selections.len);
-    var replacements = ArrayList(ReplaceCommandThatSelectsText).init(allocator);
-    defer replacements.deinit();
-    try replacements.ensureTotalCapacity(selections.len);
-    var texts = ArrayList(String).init(allocator);
+    var copies: ArrayList(CopyLinesCommand) = .empty;
+    defer copies.deinit(allocator);
+    try copies.ensureTotalCapacity(allocator, selections.len);
+    var replacements: ArrayList(ReplaceCommandThatSelectsText) = .empty;
+    defer replacements.deinit(allocator);
+    try replacements.ensureTotalCapacity(allocator, selections.len);
+    var texts: ArrayList(String) = .empty;
     defer {
         for (texts.items) |text| text.deinit();
-        texts.deinit();
+        texts.deinit(allocator);
     }
 
     const interfaces = try allocator.alloc(?ICommand, selections.len);
@@ -248,13 +248,13 @@ pub fn duplicateSelection(
 
     for (selections, 0..) |selection, index| {
         if (selection.isEmpty()) {
-            try copies.append(CopyLinesCommand.init(allocator, selection, true, false));
+            try copies.append(allocator, CopyLinesCommand.init(allocator, selection, true, false));
             interfaces[index] = copies.items[copies.items.len - 1].interface();
         } else {
             const value = try model.getValueInRange(Range.init(selection.startLineNumber, selection.startColumn, selection.endLineNumber, selection.endColumn), null);
             errdefer value.deinit();
-            try texts.append(value);
-            try replacements.append(ReplaceCommandThatSelectsText.init(
+            try texts.append(allocator, value);
+            try replacements.append(allocator, ReplaceCommandThatSelectsText.init(
                 Range.init(selection.endLineNumber, selection.endColumn, selection.endLineNumber, selection.endColumn),
                 value.items,
             ));

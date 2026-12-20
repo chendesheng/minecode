@@ -62,8 +62,8 @@ pub const ViewCursors = struct {
     editor_has_focus: bool,
 
     primary_cursor: ViewCursor,
-    secondary_cursors: std.array_list.Managed(ViewCursor),
-    render_data: std.array_list.Managed(ViewCursorRenderData),
+    secondary_cursors: std.ArrayList(ViewCursor),
+    render_data: std.ArrayList(ViewCursorRenderData),
 
     pub fn init(self: *ViewCursors, allocator: Allocator, context: *ViewContext) void {
         self.* = .{
@@ -82,8 +82,8 @@ pub const ViewCursors = struct {
             .should_blink = false,
             .editor_has_focus = false,
             .primary_cursor = undefined,
-            .secondary_cursors = std.array_list.Managed(ViewCursor).init(allocator),
-            .render_data = std.array_list.Managed(ViewCursorRenderData).init(allocator),
+            .secondary_cursors = .empty,
+            .render_data = .empty,
         };
         self.readConfig();
         self.primary_cursor = ViewCursor.init(context, .single);
@@ -93,8 +93,8 @@ pub const ViewCursors = struct {
 
     pub fn deinit(self: *ViewCursors) void {
         self.base.deinit();
-        self.secondary_cursors.deinit();
-        self.render_data.deinit();
+        self.secondary_cursors.deinit(self.allocator);
+        self.render_data.deinit(self.allocator);
     }
 
     fn readConfig(self: *ViewCursors) void {
@@ -137,7 +137,7 @@ pub const ViewCursors = struct {
 
         const secondary_count = event.selections.len - 1;
         while (self.secondary_cursors.items.len < secondary_count) {
-            self.secondary_cursors.append(ViewCursor.init(self.context, .multi_secondary)) catch return false;
+            self.secondary_cursors.append(self.allocator, ViewCursor.init(self.context, .multi_secondary)) catch return false;
         }
         while (self.secondary_cursors.items.len > secondary_count) {
             _ = self.secondary_cursors.pop();
@@ -288,11 +288,11 @@ pub const ViewCursors = struct {
     pub fn render(self: *ViewCursors, context: *const RestrictedRenderingContext) void {
         self.render_data.clearRetainingCapacity();
         if (self.primary_cursor.render(context)) |data| {
-            self.render_data.append(data) catch {};
+            self.render_data.append(self.allocator, data) catch {};
         }
         for (self.secondary_cursors.items) |*cursor| {
             if (cursor.render(context)) |data| {
-                self.render_data.append(data) catch {};
+                self.render_data.append(self.allocator, data) catch {};
             }
         }
     }

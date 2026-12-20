@@ -14,7 +14,7 @@
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const Position = @import("../../../../../editor/common/core/position.zig").Position;
 const Range = @import("../../../../../editor/common/core/range.zig").Range;
 const range_module = @import("../../../../../editor/common/core/range.zig");
@@ -337,17 +337,17 @@ pub const ModifiedBaseRange = struct {
             diff: DetailedLineRangeMapping,
             input_number: InputNumber,
         };
-        var diffs = ArrayList(DiffEntry).init(self.input1_text_model.getAllocator());
-        defer diffs.deinit();
+        var diffs: ArrayList(DiffEntry) = .empty;
+        defer diffs.deinit(self.input1_text_model.getAllocator());
 
         if (state.includesInput1()) {
             if (self.input1_combined_diff) |diff| {
-                try diffs.append(.{ .diff = diff, .input_number = .input1 });
+                try diffs.append(self.input1_text_model.getAllocator(), .{ .diff = diff, .input_number = .input1 });
             }
         }
         if (state.includesInput2()) {
             if (self.input2_combined_diff) |diff| {
-                try diffs.append(.{ .diff = diff, .input_number = .input2 });
+                try diffs.append(self.input1_text_model.getAllocator(), .{ .diff = diff, .input_number = .input2 });
             }
         }
 
@@ -408,8 +408,8 @@ pub const ModifiedBaseRange = struct {
     };
 
     fn smartCombineInputsUncached(self: *Self, allocator: Allocator, first_input: InputNumber) !?LineRangeEdit {
-        var combined = ArrayList(CombinedMapping).init(allocator);
-        defer combined.deinit();
+        var combined: ArrayList(CombinedMapping) = .empty;
+        defer combined.deinit(allocator);
 
         for ([_]InputNumber{ .input1, .input2 }) |input_number| {
             const diffs = self.getInputDiffs(input_number);
@@ -417,7 +417,7 @@ pub const ModifiedBaseRange = struct {
             for (diffs) |diff| {
                 const mappings = diff.getRangeMappings(&buffer);
                 for (mappings) |range_mapping| {
-                    try combined.append(.{ .mapping = range_mapping, .input = input_number });
+                    try combined.append(allocator, .{ .mapping = range_mapping, .input = input_number });
                 }
             }
         }
@@ -434,12 +434,12 @@ pub const ModifiedBaseRange = struct {
             combined.items[j] = item;
         }
 
-        var sorted_edits = ArrayList(RangeEdit).init(allocator);
+        var sorted_edits: ArrayList(RangeEdit) = .empty;
         defer {
             for (sorted_edits.items) |*edit| edit.deinit(allocator);
-            sorted_edits.deinit();
+            sorted_edits.deinit(allocator);
         }
-        try sorted_edits.ensureTotalCapacity(combined.items.len);
+        try sorted_edits.ensureTotalCapacity(allocator, combined.items.len);
         for (combined.items) |entry| {
             const source_text_model = if (entry.input == .input1)
                 self.input1_text_model

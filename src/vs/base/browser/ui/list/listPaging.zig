@@ -144,8 +144,8 @@ pub fn PagedList(comptime T: type) type {
         list: list_widget.ListWidget,
         model: ?Model = null,
         renderers: []RendererState,
-        index_elements: std.array_list.Managed(*IndexElement),
-        templates: std.array_list.Managed(*Template),
+        index_elements: std.ArrayList(*IndexElement),
+        templates: std.ArrayList(*Template),
         model_listener: ?event.SignalSubscription = null,
 
         pub fn init(
@@ -187,8 +187,8 @@ pub fn PagedList(comptime T: type) type {
                     .fast_scroll_sensitivity = options.fast_scroll_sensitivity,
                 }),
                 .renderers = states,
-                .index_elements = std.array_list.Managed(*IndexElement).init(allocator),
-                .templates = std.array_list.Managed(*Template).init(allocator),
+                .index_elements = .empty,
+                .templates = .empty,
             };
             self.list.multiple_selection_support = options.multiple_selection_support;
             state_owned = true;
@@ -225,7 +225,7 @@ pub fn PagedList(comptime T: type) type {
             // their pending resolutions through our renderer callbacks.
             self.list.deinit();
             for (self.index_elements.items) |item| self.allocator.destroy(item);
-            self.index_elements.deinit();
+            self.index_elements.deinit(self.allocator);
             // The list owns and disposes every template it created. Clean up
             // defensively if an error path left a wrapper unreferenced.
             for (self.templates.items) |template| {
@@ -235,7 +235,7 @@ pub fn PagedList(comptime T: type) type {
                 }
                 self.allocator.destroy(template);
             }
-            self.templates.deinit();
+            self.templates.deinit(self.allocator);
             self.allocator.free(self.renderers);
             self.allocator.destroy(self);
         }
@@ -269,7 +269,7 @@ pub fn PagedList(comptime T: type) type {
             while (self.index_elements.items.len < count) {
                 const element = try self.allocator.create(IndexElement);
                 element.* = .{ .index = self.index_elements.items.len };
-                self.index_elements.append(element) catch |err| {
+                self.index_elements.append(self.allocator, element) catch |err| {
                     self.allocator.destroy(element);
                     return err;
                 };
@@ -314,7 +314,7 @@ pub fn PagedList(comptime T: type) type {
                 return err;
             };
             template.* = .{ .state = state, .data = data };
-            state.owner.templates.append(template) catch |err| {
+            state.owner.templates.append(state.owner.allocator, template) catch |err| {
                 state.owner.allocator.destroy(template);
                 if (state.renderer.dispose_template) |dispose| {
                     dispose(state.renderer.context, data);

@@ -158,19 +158,19 @@ pub const MdReferencesProvider = struct {
         defer scratch_state.deinit();
         const scratch = scratch_state.allocator();
         const references = try self.getReferencesAtPosition(scratch, document, position);
-        var result = std.array_list.Managed(Location).init(allocator);
+        var result: std.ArrayList(Location) = .empty;
         errdefer {
             for (result.items) |loc| allocator.free(loc.uri);
-            result.deinit();
+            result.deinit(allocator);
         }
         for (references) |reference| {
             if (!include_declaration and reference.isDefinition()) continue;
             const loc = reference.location();
             const uri_copy = try allocator.dupe(u8, loc.uri);
             errdefer allocator.free(uri_copy);
-            try result.append(.{ .uri = uri_copy, .range = loc.range });
+            try result.append(allocator, .{ .uri = uri_copy, .range = loc.range });
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     pub fn getReferencesAtPosition(
@@ -242,8 +242,8 @@ pub const MdReferencesProvider = struct {
         const document_uri = try uri_mod.parse(allocator, document.uri);
         const all_links = try self.getAllLinksInWorkspace(allocator);
 
-        var references = std.array_list.Managed(MdReference).init(allocator);
-        errdefer references.deinit();
+        var references: std.ArrayList(MdReference) = .empty;
+        errdefer references.deinit(allocator);
 
         const slug = switch (definition) {
             .header => |header| header.slug,
@@ -258,7 +258,7 @@ pub const MdReferencesProvider = struct {
             .is_definition = true,
             .location = .{ .uri = try allocator.dupe(u8, document.uri), .range = declaration_range },
         };
-        try references.append(switch (definition) {
+        try references.append(allocator, switch (definition) {
             .header => |header| .{ .header = .{ .base = base, .header = header } },
             .html_id => |html_id| .{ .html_id = .{ .base = base, .html_id = html_id } },
         });
@@ -270,7 +270,7 @@ pub const MdReferencesProvider = struct {
             };
             if (!path_util.looksLikePathToResource(allocator, self.config, href.path, document_uri)) continue;
             if (!try fragmentMatchesSlug(allocator, href.fragment, slug, link.source().is_angle_bracket_link)) continue;
-            try references.append(.{ .link = .{
+            try references.append(allocator, .{ .link = .{
                 .base = .{
                     .location = .{
                         .uri = try link.source().resource.toString(allocator),
@@ -280,7 +280,7 @@ pub const MdReferencesProvider = struct {
                 .link = link,
             } });
         }
-        return references.toOwnedSlice();
+        return references.toOwnedSlice(allocator);
     }
 
     fn getReferencesToLinkAtPosition(
@@ -336,8 +336,8 @@ pub const MdReferencesProvider = struct {
         }
 
         const all_links = try self.getAllLinksInWorkspace(allocator);
-        var references = std.array_list.Managed(MdReference).init(allocator);
-        errdefer references.deinit();
+        var references: std.ArrayList(MdReference) = .empty;
+        errdefer references.deinit(allocator);
 
         if (source_href == .external) {
             for (all_links) |link| {
@@ -349,7 +349,7 @@ pub const MdReferencesProvider = struct {
                 const is_trigger_location =
                     sameFsPath(source_link.source().resource, link.source().resource) and
                     rangesEqual(source_link.source().href_range, link.source().href_range);
-                try references.append(.{ .link = .{
+                try references.append(allocator, .{ .link = .{
                     .base = .{
                         .is_trigger_location = is_trigger_location,
                         .location = .{
@@ -360,7 +360,7 @@ pub const MdReferencesProvider = struct {
                     .link = link,
                 } });
             }
-            return references.toOwnedSlice();
+            return references.toOwnedSlice(allocator);
         }
 
         const internal = source_href.internal;
@@ -397,7 +397,7 @@ pub const MdReferencesProvider = struct {
         fragment: []const u8,
         all_links: []const *const MdLink,
         source_link: *const MdLink,
-        references: *std.array_list.Managed(MdReference),
+        references: *std.ArrayList(MdReference),
     ) ![]MdReference {
         const resolved_uri = try resolved_resource.toString(allocator);
         var resolved_is_html_id = false;
@@ -415,7 +415,7 @@ pub const MdReferencesProvider = struct {
                     .is_definition = true,
                     .location = .{ .uri = resolved_uri, .range = entry.declarationRange() },
                 };
-                try references.append(switch (entry) {
+                try references.append(allocator, switch (entry) {
                     .header => |header| .{ .header = .{ .base = base, .header = header } },
                     .html_id => |html_id| .{ .html_id = .{ .base = base, .html_id = html_id } },
                 });
@@ -433,7 +433,7 @@ pub const MdReferencesProvider = struct {
                     .is_definition = true,
                     .location = .{ .uri = resolved_uri, .range = entry.declarationRange() },
                 };
-                try references.append(switch (entry) {
+                try references.append(allocator, switch (entry) {
                     .header => |header| .{ .header = .{ .base = base, .header = header } },
                     .html_id => |html_id| .{ .html_id = .{ .base = base, .html_id = html_id } },
                 });
@@ -460,7 +460,7 @@ pub const MdReferencesProvider = struct {
             const is_trigger_location =
                 sameFsPath(source_link.source().resource, link.source().resource) and
                 rangesEqual(source_link.source().href_range, link.source().href_range);
-            try references.append(.{ .link = .{
+            try references.append(allocator, .{ .link = .{
                 .base = .{
                     .is_trigger_location = is_trigger_location,
                     .location = .{
@@ -471,7 +471,7 @@ pub const MdReferencesProvider = struct {
                 .link = link,
             } });
         }
-        return references.toOwnedSlice();
+        return references.toOwnedSlice(allocator);
     }
 
     fn findLinksToFile(
@@ -481,8 +481,8 @@ pub const MdReferencesProvider = struct {
         links: []const *const MdLink,
         source_link: ?*const MdLink,
     ) ![]MdReference {
-        var references = std.array_list.Managed(MdReference).init(allocator);
-        errdefer references.deinit();
+        var references: std.ArrayList(MdReference) = .empty;
+        errdefer references.deinit(allocator);
         for (links) |link| {
             const href = switch (linkHref(link)) {
                 .internal => |internal| internal,
@@ -502,7 +502,7 @@ pub const MdReferencesProvider = struct {
                     rangesEqual(source.source().href_range, link.source().href_range)
             else
                 false;
-            try references.append(.{ .link = .{
+            try references.append(allocator, .{ .link = .{
                 .base = .{
                     .is_trigger_location = is_trigger_location,
                     .location = .{
@@ -513,7 +513,7 @@ pub const MdReferencesProvider = struct {
                 .link = link,
             } });
         }
-        return references.toOwnedSlice();
+        return references.toOwnedSlice(allocator);
     }
 
     fn getReferencesToLinkReference(
@@ -525,8 +525,8 @@ pub const MdReferencesProvider = struct {
         from_range: Range,
     ) ![]MdReference {
         _ = self;
-        var references = std.array_list.Managed(MdReference).init(allocator);
-        errdefer references.deinit();
+        var references: std.ArrayList(MdReference) = .empty;
+        errdefer references.deinit(allocator);
         for (all_links) |*link| {
             var ref: []const u8 = undefined;
             switch (link.*) {
@@ -552,7 +552,7 @@ pub const MdReferencesProvider = struct {
                 .definition => |definition| definition.ref_range,
                 else => getPathRange(link),
             };
-            try references.append(.{ .link = .{
+            try references.append(allocator, .{ .link = .{
                 .base = .{
                     .is_trigger_location = is_trigger_location,
                     .is_definition = link.kind() == .definition,
@@ -564,7 +564,7 @@ pub const MdReferencesProvider = struct {
                 .link = link,
             } });
         }
-        return references.toOwnedSlice();
+        return references.toOwnedSlice(allocator);
     }
 
     fn getAllLinksInWorkspace(

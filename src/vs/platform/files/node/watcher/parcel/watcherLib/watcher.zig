@@ -29,7 +29,7 @@ pub const Watcher = struct {
     ignore: Ignore,
     recursive: bool,
     target_basename: ?[]u8 = null,
-    subscribers: std.array_list.Managed(Callback),
+    subscribers: std.ArrayList(Callback),
     events: EventList,
     tree: DirTree,
     /// Cooperative cancellation for a recursive scan. The watcher process
@@ -61,7 +61,7 @@ pub const Watcher = struct {
             .dir = owned_dir,
             .ignore = ignore,
             .recursive = recursive,
-            .subscribers = std.array_list.Managed(Callback).init(allocator),
+            .subscribers = .empty,
             .events = EventList.init(allocator),
             .tree = DirTree.init(allocator),
         };
@@ -69,7 +69,7 @@ pub const Watcher = struct {
     }
 
     pub fn deinit(self: *Watcher) void {
-        self.subscribers.deinit();
+        self.subscribers.deinit(self.allocator);
         self.events.deinit();
         self.tree.deinit();
         self.ignore.deinit();
@@ -80,7 +80,7 @@ pub const Watcher = struct {
     }
 
     pub fn addSubscriber(self: *Watcher, callback: Callback) !usize {
-        try self.subscribers.append(callback);
+        try self.subscribers.append(self.allocator, callback);
         return self.subscribers.items.len - 1;
     }
 

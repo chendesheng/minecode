@@ -157,10 +157,10 @@ pub const SCMRepository = struct {
 /// Port of `SCMService` (provider/repository subset).
 pub const SCMService = struct {
     allocator: Allocator,
-    repositories: std.array_list.Managed(*SCMRepository),
+    repositories: std.ArrayList(*SCMRepository),
     /// Cached interfaces returned by `ISCMService.repositories`. Rebuilt on
     /// every repository mutation; returned slices are borrowed.
-    interfaces: std.array_list.Managed(ISCMRepository),
+    interfaces: std.ArrayList(ISCMRepository),
     on_did_add_repository: Emitter(*ISCMRepository),
     on_did_remove_repository: Emitter(*ISCMRepository),
     context_keys: ?contextkey.IContextKeyService = null,
@@ -170,8 +170,8 @@ pub const SCMService = struct {
     pub fn init(allocator: Allocator) SCMService {
         return .{
             .allocator = allocator,
-            .repositories = std.array_list.Managed(*SCMRepository).init(allocator),
-            .interfaces = std.array_list.Managed(ISCMRepository).init(allocator),
+            .repositories = .empty,
+            .interfaces = .empty,
             .on_did_add_repository = Emitter(*ISCMRepository).init(allocator),
             .on_did_remove_repository = Emitter(*ISCMRepository).init(allocator),
         };
@@ -183,8 +183,8 @@ pub const SCMService = struct {
         }
         if (self.provider_count_key) |*key| key.dispose();
         if (self.history_provider_count_key) |*key| key.dispose();
-        self.repositories.deinit();
-        self.interfaces.deinit();
+        self.repositories.deinit(self.allocator);
+        self.interfaces.deinit(self.allocator);
         self.on_did_add_repository.deinit();
         self.on_did_remove_repository.deinit();
         self.* = undefined;
@@ -254,7 +254,7 @@ pub const SCMService = struct {
             repository.history_reaction = try autorunModule.autorun(self.allocator, repository, SCMRepository.historyRun, null);
             errdefer if (repository.history_reaction) |reaction| reaction.destroy();
         }
-        try self.repositories.append(repository);
+        try self.repositories.append(self.allocator, repository);
         try self.rebuildInterfaces();
         self.updateContextKeys();
 
@@ -314,7 +314,7 @@ pub const SCMService = struct {
     }
 
     fn rebuildInterfaces(self: *SCMService) !void {
-        try self.interfaces.resize(self.repositories.items.len);
+        try self.interfaces.resize(self.allocator, self.repositories.items.len);
         for (self.repositories.items, 0..) |repository, index| {
             self.interfaces.items[index] = repository.iface;
         }

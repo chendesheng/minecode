@@ -5,7 +5,7 @@
 const ITextModel = @import("../../../common/model.zig").ITextModel;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const Position = @import("../../../common/core/position.zig").Position;
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
@@ -180,14 +180,14 @@ pub fn getHoverProviderResults(
     token: CancellationToken,
     hover_context: ?*const languages.HoverContext,
 ) ![]HoverProviderResult {
-    var result = ArrayList(HoverProviderResult).init(allocator);
-    errdefer result.deinit();
+    var result: ArrayList(HoverProviderResult) = .empty;
+    errdefer result.deinit(allocator);
     for (providers, 0..) |provider, index| {
         if (executeProvider(provider, index, model, position, token, hover_context)) |item| {
-            try result.append(item);
+            try result.append(allocator, item);
         }
     }
-    return try result.toOwnedSlice();
+    return try result.toOwnedSlice(allocator);
 }
 
 pub fn getHovers(
@@ -201,10 +201,10 @@ pub fn getHovers(
     const results = try getHoverProviderResults(allocator, providers, model, position, token, hover_context);
     defer allocator.free(results);
 
-    var hovers = ArrayList(Hover).init(allocator);
-    errdefer hovers.deinit();
-    for (results) |result| try hovers.append(result.hover);
-    return try hovers.toOwnedSlice();
+    var hovers: ArrayList(Hover) = .empty;
+    errdefer hovers.deinit(allocator);
+    for (results) |result| try hovers.append(allocator, result.hover);
+    return try hovers.toOwnedSlice(allocator);
 }
 
 pub fn isValid(hover: Hover) bool {

@@ -182,16 +182,16 @@ pub const WorkingCopyService = struct {
     }
 
     pub fn getAll(self: *const WorkingCopyService, resource: []const u8, allocator: Allocator) ?[]const *const IWorkingCopy {
-        var result = std.array_list.Managed(*const IWorkingCopy).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(*const IWorkingCopy) = .empty;
+        errdefer result.deinit(allocator);
         for (self.registrations.items) |registration| {
-            if (std.mem.eql(u8, registration.copy.getResource(), resource)) result.append(&registration.copy) catch return null;
+            if (std.mem.eql(u8, registration.copy.getResource(), resource)) result.append(allocator, &registration.copy) catch return null;
         }
         if (result.items.len == 0) {
-            result.deinit();
+            result.deinit(allocator);
             return null;
         }
-        return result.toOwnedSlice() catch null;
+        return result.toOwnedSlice(allocator) catch null;
     }
 
     pub fn workingCopies(self: *const WorkingCopyService, allocator: Allocator) ![]const *const IWorkingCopy {
@@ -201,21 +201,21 @@ pub const WorkingCopyService = struct {
     }
 
     pub fn dirtyWorkingCopies(self: *const WorkingCopyService, allocator: Allocator) ![]const *const IWorkingCopy {
-        var result = std.array_list.Managed(*const IWorkingCopy).init(allocator);
-        defer result.deinit();
+        var result: std.ArrayList(*const IWorkingCopy) = .empty;
+        defer result.deinit(allocator);
         for (self.registrations.items) |registration| {
-            if (registration.copy.getDirty()) try result.append(&registration.copy);
+            if (registration.copy.getDirty()) try result.append(allocator, &registration.copy);
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     pub fn modifiedWorkingCopies(self: *const WorkingCopyService, allocator: Allocator) ![]const *const IWorkingCopy {
-        var result = std.array_list.Managed(*const IWorkingCopy).init(allocator);
-        defer result.deinit();
+        var result: std.ArrayList(*const IWorkingCopy) = .empty;
+        defer result.deinit(allocator);
         for (self.registrations.items) |registration| {
-            if (registration.copy.getModified()) try result.append(&registration.copy);
+            if (registration.copy.getModified()) try result.append(allocator, &registration.copy);
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     pub fn dirtyCount(self: *const WorkingCopyService) usize {

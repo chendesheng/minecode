@@ -111,8 +111,8 @@ pub const ConfigurationModel = struct {
 
         const arena = model.arena.allocator();
         var normalized: Value = .{ .object = .empty };
-        var overrides = std.array_list.Managed(OverrideIdentifier).init(arena);
-        defer overrides.deinit();
+        var overrides: std.ArrayList(OverrideIdentifier) = .empty;
+        defer overrides.deinit(arena);
         var iterator = raw.object.iterator();
         while (iterator.next()) |entry| {
             if (std.mem.eql(u8, entry.key_ptr.*, "__proto__")) continue;
@@ -131,7 +131,7 @@ pub const ConfigurationModel = struct {
                     },
                     else => continue,
                 }
-                try overrides.append(.{ .identifiers = identifiers, .keys = try override_keys.toOwnedSlice(arena), .contents = override_contents });
+                try overrides.append(arena, .{ .identifiers = identifiers, .keys = try override_keys.toOwnedSlice(arena), .contents = override_contents });
                 continue;
             }
             const filtered = try filterValue(arena, entry.key_ptr.*, entry.value_ptr.*, options) orelse continue;
@@ -139,7 +139,7 @@ pub const ConfigurationModel = struct {
             try model.keys.append(model.allocator, try arena.dupe(u8, entry.key_ptr.*));
         }
         model.contents = normalized;
-        model.overrides = try overrides.toOwnedSlice();
+        model.overrides = try overrides.toOwnedSlice(arena);
         return model;
     }
 
@@ -158,19 +158,19 @@ pub const ConfigurationModel = struct {
         var model = try init(allocator, value, keys);
         errdefer model.deinit();
         const arena = model.arena.allocator();
-        var cloned = std.array_list.Managed(OverrideIdentifier).init(arena);
+        var cloned: std.ArrayList(OverrideIdentifier) = .empty;
         for (overrides) |override_value| {
             var identifiers: std.ArrayList([]const u8) = .empty;
             for (override_value.identifiers) |identifier| try identifiers.append(arena, try arena.dupe(u8, identifier));
             var override_keys: std.ArrayList([]const u8) = .empty;
             for (override_value.keys) |key| try override_keys.append(arena, try arena.dupe(u8, key));
-            try cloned.append(.{
+            try cloned.append(arena, .{
                 .identifiers = try identifiers.toOwnedSlice(arena),
                 .keys = try override_keys.toOwnedSlice(arena),
                 .contents = try configuration.cloneValue(arena, override_value.contents),
             });
         }
-        model.overrides = try cloned.toOwnedSlice();
+        model.overrides = try cloned.toOwnedSlice(arena);
         return model;
     }
 
@@ -207,28 +207,28 @@ pub const ConfigurationModel = struct {
             var iterator = value.object.iterator();
             while (iterator.next()) |entry| try override_keys.append(arena, try arena.dupe(u8, entry.key_ptr.*));
         }
-        var overrides = std.array_list.Managed(OverrideIdentifier).init(arena);
+        var overrides: std.ArrayList(OverrideIdentifier) = .empty;
         var replaced = false;
         for (self.overrides) |existing| {
             if (!replaced and sameIdentifiers(existing.identifiers, identifiers)) {
-                try overrides.append(.{
+                try overrides.append(arena, .{
                     .identifiers = identifiers,
                     .keys = try override_keys.toOwnedSlice(arena),
                     .contents = try configuration.cloneValue(arena, value),
                 });
                 replaced = true;
             } else {
-                try overrides.append(existing);
+                try overrides.append(arena, existing);
             }
         }
         if (!replaced) {
-            try overrides.append(.{
+            try overrides.append(arena, .{
                 .identifiers = identifiers,
                 .keys = try override_keys.toOwnedSlice(arena),
                 .contents = try configuration.cloneValue(arena, value),
             });
         }
-        self.overrides = try overrides.toOwnedSlice();
+        self.overrides = try overrides.toOwnedSlice(arena);
     }
 
     pub fn removeValue(self: *ConfigurationModel, key: []const u8) void {
@@ -243,11 +243,11 @@ pub const ConfigurationModel = struct {
         if (isOverrideIdentifierKey(key)) {
             const arena = self.arena.allocator();
             const identifiers = parseOverrideIdentifiers(arena, key) catch return;
-            var overrides = std.array_list.Managed(OverrideIdentifier).init(arena);
+            var overrides: std.ArrayList(OverrideIdentifier) = .empty;
             for (self.overrides) |existing| {
-                if (!sameIdentifiers(existing.identifiers, identifiers)) overrides.append(existing) catch return;
+                if (!sameIdentifiers(existing.identifiers, identifiers)) overrides.append(arena, existing) catch return;
             }
-            self.overrides = overrides.toOwnedSlice() catch return;
+            self.overrides = overrides.toOwnedSlice(arena) catch return;
         }
     }
 
@@ -393,7 +393,7 @@ pub const ConfigurationModel = struct {
         errdefer result.deinit();
         const arena = result.arena.allocator();
 
-        var overrides = std.array_list.Managed(OverrideIdentifier).init(arena);
+        var overrides: std.ArrayList(OverrideIdentifier) = .empty;
         for (models) |model| {
             try configuration.mergeInto(arena, &result.contents, model.contents);
             for (model.keys.items) |key| {
@@ -420,11 +420,11 @@ pub const ConfigurationModel = struct {
                         if (!found) target.keys = try appendKey(arena, target.keys, key);
                     }
                 } else {
-                    try overrides.append(try cloneOverride(arena, override_value));
+                    try overrides.append(arena, try cloneOverride(arena, override_value));
                 }
             }
         }
-        result.overrides = try overrides.toOwnedSlice();
+        result.overrides = try overrides.toOwnedSlice(arena);
         return result;
     }
 
@@ -446,13 +446,13 @@ pub const ConfigurationModel = struct {
 pub const ConfigurationChange = struct {
     allocator: Allocator,
     keys: std.ArrayList([]const u8),
-    overrides: std.array_list.Managed(configuration.OverrideChange),
+    overrides: std.ArrayList(configuration.OverrideChange),
 
     pub fn init(arena: Allocator) ConfigurationChange {
         return .{
             .allocator = arena,
             .keys = .empty,
-            .overrides = .init(arena),
+            .overrides = .empty,
         };
     }
 
@@ -520,7 +520,7 @@ pub const ConfigurationChange = struct {
             entry.keys = keys.items;
             return;
         }
-        try self.overrides.append(.{ .identifier = identifier, .keys = keys.items });
+        try self.overrides.append(self.allocator, .{ .identifier = identifier, .keys = keys.items });
     }
 
     pub fn event(self: *const ConfigurationChange, source: configuration.ConfigurationTarget) configuration.Change {

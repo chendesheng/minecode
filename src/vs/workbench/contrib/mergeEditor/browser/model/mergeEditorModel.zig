@@ -24,7 +24,7 @@
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const Emitter = @import("../../../../../base/common/event.zig").Emitter;
 const Position = @import("../../../../../editor/common/core/position.zig").Position;
 const Range = @import("../../../../../editor/common/core/range.zig").Range;
@@ -368,8 +368,8 @@ pub const MergeEditorModel = struct {
             .keep_input1_mapping = undefined,
             .keep_input2_mapping = undefined,
             .merge_state_autorun = undefined,
-            .pending_ranges = ArrayList([]ModifiedBaseRange).init(allocator),
-            .pending_state_maps = ArrayList(*StateMap).init(allocator),
+            .pending_ranges = .empty,
+            .pending_state_maps = .empty,
             .initial_result_value = String.Empty,
         };
         var init_stage: u8 = 0;
@@ -413,8 +413,8 @@ pub const MergeEditorModel = struct {
         if (init_stage >= 2) self.input2_text_model_diffs.deinit();
         if (init_stage >= 1) self.input1_text_model_diffs.deinit();
         if (init_stage >= 5) self.initial_result_value.deinit();
-        self.pending_ranges.deinit();
-        self.pending_state_maps.deinit();
+        self.pending_ranges.deinit(self.allocator);
+        self.pending_state_maps.deinit(self.allocator);
         self.editor_model.deinit();
         self.allocator.destroy(self);
     }
@@ -432,8 +432,8 @@ pub const MergeEditorModel = struct {
         self.input1_text_model_diffs.deinit();
         self.input2_text_model_diffs.deinit();
         self.result_text_model_diffs.deinit();
-        self.pending_ranges.deinit();
-        self.pending_state_maps.deinit();
+        self.pending_ranges.deinit(self.allocator);
+        self.pending_state_maps.deinit(self.allocator);
         self.initial_result_value.deinit();
         self.editor_model.deinit();
         self.allocator.destroy(self);
@@ -611,7 +611,7 @@ pub const MergeEditorModel = struct {
 
     fn disposeModifiedBaseRanges(context: ?*anyopaque, allocator: Allocator, ranges: []ModifiedBaseRange) void {
         const self: *Self = @ptrCast(@alignCast(context.?));
-        self.pending_ranges.append(ranges) catch {
+        self.pending_ranges.append(self.allocator, ranges) catch {
             ModifiedBaseRange.freeRanges(allocator, ranges);
         };
     }
@@ -639,7 +639,7 @@ pub const MergeEditorModel = struct {
 
     fn disposeStateMap(context: ?*anyopaque, _: Allocator, state_map: *StateMap) void {
         const self: *Self = @ptrCast(@alignCast(context.?));
-        self.pending_state_maps.append(state_map) catch {
+        self.pending_state_maps.append(self.allocator, state_map) catch {
             var iterator = state_map.valueIterator();
             while (iterator.next()) |data| data.*.deinit();
             state_map.deinit();
@@ -993,17 +993,17 @@ pub const MergeEditorModel = struct {
         var base_lines = try self.base.getLinesContent();
         defer {
             for (base_lines.items) |*line| line.deinit();
-            base_lines.deinit();
+            base_lines.deinit(self.allocator);
         }
         var input1_lines = try self.input1.text_model.getLinesContent();
         defer {
             for (input1_lines.items) |*line| line.deinit();
-            input1_lines.deinit();
+            input1_lines.deinit(self.allocator);
         }
         var input2_lines = try self.input2.text_model.getLinesContent();
         defer {
             for (input2_lines.items) |*line| line.deinit();
-            input2_lines.deinit();
+            input2_lines.deinit(self.allocator);
         }
 
         var result_lines: std.ArrayList([]const u8) = .empty;
@@ -1360,17 +1360,17 @@ pub const MergeEditorModel = struct {
         var result_lines = try self.result_text_model.getLinesContent();
         defer {
             for (result_lines.items) |*line| line.deinit();
-            result_lines.deinit();
+            result_lines.deinit(self.allocator);
         }
         var input1_lines = try self.input1.text_model.getLinesContent();
         defer {
             for (input1_lines.items) |*line| line.deinit();
-            input1_lines.deinit();
+            input1_lines.deinit(self.allocator);
         }
         var input2_lines = try self.input2.text_model.getLinesContent();
         defer {
             for (input2_lines.items) |*line| line.deinit();
-            input2_lines.deinit();
+            input2_lines.deinit(self.allocator);
         }
 
         var output_lines: std.ArrayList([]const u8) = .empty;
@@ -1418,14 +1418,14 @@ pub const MergeEditorModel = struct {
         allocator: Allocator,
         range_in_base: MergeEditorLineRange,
     ) ![]*ModifiedBaseRange {
-        var result = ArrayList(*ModifiedBaseRange).init(allocator);
-        errdefer result.deinit();
+        var result: ArrayList(*ModifiedBaseRange) = .empty;
+        errdefer result.deinit(allocator);
         for (self.modifiedBaseRangesMutable()) |*range| {
             if (range.base_range.intersectsOrTouches(range_in_base)) {
-                try result.append(range);
+                try result.append(allocator, range);
             }
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     pub fn translateInputRangeToBase(self: *Self, input: InputNumber, range_value: Range) !Range {

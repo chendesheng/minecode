@@ -197,7 +197,7 @@ pub const MdPathCompletionProvider = struct {
         self.allocator = out_alloc;
         defer self.allocator = backing;
 
-        var items = std.array_list.Managed(CompletionItem).init(out_alloc);
+        var items: std.ArrayList(CompletionItem) = .empty;
         try self.provideItems(scratch, document, position, &context, options, &items);
         return .{ .arena = out_arena_state, .items = items.items };
     }
@@ -209,7 +209,7 @@ pub const MdPathCompletionProvider = struct {
         position: Position,
         context: *const PathCompletionContext,
         options: PathCompletionOptions,
-        items: *std.array_list.Managed(CompletionItem),
+        items: *std.ArrayList(CompletionItem),
     ) !void {
         switch (context.kind) {
             .reference_link => {
@@ -360,7 +360,7 @@ pub const MdPathCompletionProvider = struct {
         document: *const TextDocument,
         position: Position,
         context: *const PathCompletionContext,
-        items: *std.array_list.Managed(CompletionItem),
+        items: *std.ArrayList(CompletionItem),
     ) !void {
         const insertion_range = Range.fromPositions(context.link_text_start_position, position);
         const replacement_range = Range.fromPositions(
@@ -408,7 +408,7 @@ pub const MdPathCompletionProvider = struct {
         position: Position,
         context: *const PathCompletionContext,
         insertion_range: Range,
-        items: *std.array_list.Managed(CompletionItem),
+        items: *std.ArrayList(CompletionItem),
     ) !void {
         try self.provideHeaderSuggestionsForDocument(
             arena,
@@ -429,7 +429,7 @@ pub const MdPathCompletionProvider = struct {
         context: *const PathCompletionContext,
         insertion_range: Range,
         include_html_ids: bool,
-        items: *std.array_list.Managed(CompletionItem),
+        items: *std.ArrayList(CompletionItem),
     ) !void {
         var toc = try self.computeLocalToc(arena, document, include_html_ids);
         defer toc.deinit();
@@ -452,9 +452,9 @@ pub const MdPathCompletionProvider = struct {
         position: Position,
         context: *const PathCompletionContext,
         insertion_range: Range,
-        items: *std.array_list.Managed(CompletionItem),
+        items: *std.ArrayList(CompletionItem),
     ) !void {
-        var tocs = std.array_list.Managed(WorkspaceToc).init(arena);
+        var tocs: std.ArrayList(WorkspaceToc) = .empty;
         defer for (tocs.items) |*entry| entry.toc.deinit();
         const document_uri = try uri_mod.parse(arena, document.uri);
         try self.collectWorkspaceTocs(arena, document, document_uri, &tocs);
@@ -507,7 +507,7 @@ pub const MdPathCompletionProvider = struct {
                     item.label_description = description;
                 }
 
-                try items.append(item);
+                try items.append(self.allocator, item);
             }
         }
     }
@@ -574,7 +574,7 @@ pub const MdPathCompletionProvider = struct {
         document: *const TextDocument,
         position: Position,
         context: *const PathCompletionContext,
-        items: *std.array_list.Managed(CompletionItem),
+        items: *std.ArrayList(CompletionItem),
     ) !void {
         const last_slash = std.mem.lastIndexOfAny(u8, context.link_prefix, "/\\");
         const value_before_last_slash = if (last_slash) |index| context.link_prefix[0 .. index + 1] else "";
@@ -823,7 +823,7 @@ pub const MdPathCompletionProvider = struct {
         arena: Allocator,
         current_document: *const TextDocument,
         current_uri: URI,
-        tocs: *std.array_list.Managed(WorkspaceToc),
+        tocs: *std.ArrayList(WorkspaceToc),
     ) !void {
         var seen = std.StringHashMap(void).init(arena);
         const current_key = try current_uri.resourceKey(arena);
@@ -843,17 +843,17 @@ pub const MdPathCompletionProvider = struct {
 
             if (std.mem.eql(u8, key, current_key)) {
                 included_current = true;
-                try tocs.append(.{ .uri = current_uri, .toc = try self.computeLocalToc(arena, current_document, true) });
+                try tocs.append(arena, .{ .uri = current_uri, .toc = try self.computeLocalToc(arena, current_document, true) });
                 continue;
             }
             if (exclude_matcher.isExcluded(resource)) continue;
             const resolved = self.toc_resolver.resolve(arena, resource) catch null;
             if (resolved) |value| {
-                try tocs.append(.{ .uri = resource, .toc = value.toc });
+                try tocs.append(arena, .{ .uri = resource, .toc = value.toc });
             }
         }
         if (!included_current) {
-            try tocs.append(.{ .uri = current_uri, .toc = try self.computeLocalToc(arena, current_document, true) });
+            try tocs.append(arena, .{ .uri = current_uri, .toc = try self.computeLocalToc(arena, current_document, true) });
         }
     }
 
@@ -868,13 +868,13 @@ pub const MdPathCompletionProvider = struct {
 
 /// Appends an owned item, releasing it if growth of the item list fails.
 fn appendItem(
-    items: *std.array_list.Managed(CompletionItem),
+    items: *std.ArrayList(CompletionItem),
     allocator: Allocator,
     item: CompletionItem,
 ) !void {
     var owned = item;
     errdefer owned.deinit(allocator);
-    try items.append(owned);
+    try items.append(allocator, owned);
 }
 
 fn makeItem(

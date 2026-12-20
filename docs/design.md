@@ -594,9 +594,9 @@ Notes for the Zig 0.17 port:
   Dark+ theme are vendored under `src/support/`.
 - `std.io` was replaced by the `std.Io` reader/writer interfaces; the app
   receives its `Io` instance through `std.process.Init`.
-- `std.ArrayList` is unmanaged in Zig 0.17. This port currently uses the
-  deprecated-but-supported `std.array_list.Managed` shim as an intermediate
-  step; moving to unmanaged lists is the main remaining modernization.
+- `std.ArrayList` is unmanaged in Zig 0.17. The owner supplies the allocator
+  for growth and cleanup. Helpers that fill caller-owned lists use the
+  caller’s allocator, including when the caller uses a scratch arena.
 
 ## Logging
 

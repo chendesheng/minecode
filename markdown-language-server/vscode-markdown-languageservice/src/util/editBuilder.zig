@@ -56,7 +56,7 @@ pub const WorkspaceEdit = struct {
 
 const Group = struct {
     uri: []const u8,
-    edits: std.ArrayListUnmanaged(TextEdit) = .empty,
+    edits: std.ArrayList(TextEdit) = .empty,
 };
 
 const PendingRename = struct {
@@ -68,9 +68,9 @@ const PendingRename = struct {
 pub const Builder = struct {
     allocator: Allocator,
     arena: std.heap.ArenaAllocator,
-    groups: std.ArrayListUnmanaged(Group) = .empty,
+    groups: std.ArrayList(Group) = .empty,
     group_index: std.StringHashMapUnmanaged(usize) = .empty,
-    renames: std.ArrayListUnmanaged(PendingRename) = .empty,
+    renames: std.ArrayList(PendingRename) = .empty,
 
     pub fn init(allocator: Allocator) Builder {
         return .{ .allocator = allocator, .arena = std.heap.ArenaAllocator.init(allocator) };

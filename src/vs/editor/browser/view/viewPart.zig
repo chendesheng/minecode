@@ -218,7 +218,7 @@ test "view part registers renders and unregisters" {
         .getBracketGuidesInRangeByLine = struct {
             fn f(_: *anyopaque, start_line_number: usize, end_line_number: usize, _: ?@import("../../common/core/position.zig").Position, _: @import("../../common/textModelGuides.zig").BracketGuideOptions, allocator: std.mem.Allocator) anyerror![]@import("../../common/textModelGuides.zig").LineGuides {
                 const result = try allocator.alloc(@import("../../common/textModelGuides.zig").LineGuides, end_line_number - start_line_number + 1);
-                for (result) |*line| line.* = @import("../../common/textModelGuides.zig").LineGuides.init(allocator);
+                for (result) |*line| line.* = .empty;
                 return result;
             }
         }.f,

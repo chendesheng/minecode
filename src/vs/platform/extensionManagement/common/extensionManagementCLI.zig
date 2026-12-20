@@ -184,10 +184,10 @@ pub const ExtensionManagementCLI = struct {
 
         var package_inputs: std.ArrayList([]const u8) = .empty;
         defer package_inputs.deinit(self.allocator);
-        var gallery_installs: std.array_list.Managed(GalleryInstall) = .init(self.allocator);
+        var gallery_installs: std.ArrayList(GalleryInstall) = .empty;
         defer {
             for (gallery_installs.items) |install| install.deinit(self.allocator);
-            gallery_installs.deinit();
+            gallery_installs.deinit(self.allocator);
         }
 
         for (gallery_input) |input| try self.parseInstall(input, false, options, &package_inputs, &gallery_installs);
@@ -268,10 +268,10 @@ pub const ExtensionManagementCLI = struct {
             extension: *const scanner.ScannedExtension,
             package: GalleryPackage,
         };
-        var updates: std.array_list.Managed(Update) = .init(self.allocator);
+        var updates: std.ArrayList(Update) = .empty;
         defer {
             for (updates.items) |update| update.package.deinit(self.allocator);
-            updates.deinit();
+            updates.deinit(self.allocator);
         }
 
         for (inventory.all) |extension| {
@@ -284,7 +284,7 @@ pub const ExtensionManagementCLI = struct {
             } orelse continue;
             if (util.compareExtensionVersions(package.version, extension.version) == .gt) {
                 errdefer package.deinit(self.allocator);
-                try updates.append(.{ .extension = extension, .package = package });
+                try updates.append(self.allocator, .{ .extension = extension, .package = package });
             } else {
                 package.deinit(self.allocator);
             }
@@ -348,7 +348,7 @@ pub const ExtensionManagementCLI = struct {
         is_builtin: bool,
         options: InstallOptions,
         package_inputs: *std.ArrayList([]const u8),
-        gallery_installs: *std.array_list.Managed(GalleryInstall),
+        gallery_installs: *std.ArrayList(GalleryInstall),
     ) !void {
         if (isVSIXPath(input) or (!is_builtin and git_package.isRepository(input))) {
             try package_inputs.append(self.allocator, input);
@@ -364,7 +364,7 @@ pub const ExtensionManagementCLI = struct {
             version = null;
             parsed.version = null;
         }
-        try gallery_installs.append(.{
+        try gallery_installs.append(self.allocator, .{
             .id = parsed.id,
             .version = version,
             .prerelease = prerelease,
@@ -442,10 +442,10 @@ pub const ExtensionManagementCLI = struct {
         force: bool,
         failed: *std.ArrayList([]const u8),
     ) !void {
-        var pending: std.array_list.Managed(PendingInstall) = .init(self.allocator);
+        var pending: std.ArrayList(PendingInstall) = .empty;
         defer {
             for (pending.items) |install| install.package.deinit(self.allocator);
-            pending.deinit();
+            pending.deinit(self.allocator);
         }
 
         // Upstream filters the whole batch (printing already-installed and
@@ -516,7 +516,7 @@ pub const ExtensionManagementCLI = struct {
                 try self.infoFmt("Installing extension '{s}'...", .{install.id});
             }
 
-            try pending.append(.{ .id = install.id, .prefer_prerelease = install.prefer_prerelease, .package = selected });
+            try pending.append(self.allocator, .{ .id = install.id, .prefer_prerelease = install.prefer_prerelease, .package = selected });
         }
 
         for (pending.items) |install| {

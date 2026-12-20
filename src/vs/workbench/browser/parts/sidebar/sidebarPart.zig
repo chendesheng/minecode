@@ -85,9 +85,9 @@ pub const SidebarPart = struct {
     } = null,
     /// One-row title chrome. `title` holds the title label and the actions,
     /// `bar` holds the top/bottom activity bar composite bar.
-    title_nodes: std.array_list.Managed(TitleNode),
+    title_nodes: std.ArrayList(TitleNode),
     bar_element: ?*ui.Node = null,
-    bar_nodes: std.array_list.Managed(TitleNode),
+    bar_nodes: std.ArrayList(TitleNode),
     view_menus: ?*SidebarViewMenus = null,
     layout_service_api: ?layout_service.IWorkbenchLayoutService = null,
     list_search: ?*ListSearchController = null,
@@ -133,8 +133,8 @@ pub const SidebarPart = struct {
                 "workbench.parts.sidebar",
                 .sidebar,
             ),
-            .title_nodes = std.array_list.Managed(TitleNode).init(allocator),
-            .bar_nodes = std.array_list.Managed(TitleNode).init(allocator),
+            .title_nodes = .empty,
+            .bar_nodes = .empty,
         };
     }
 
@@ -329,13 +329,13 @@ pub const SidebarPart = struct {
             node.release();
         }
         self.base.title_area = null;
-        self.title_nodes.deinit();
+        self.title_nodes.deinit(self.allocator);
         if (self.bar_element) |node| {
             node.remove();
             node.release();
         }
         self.bar_element = null;
-        self.bar_nodes.deinit();
+        self.bar_nodes.deinit(self.allocator);
         self.pane.deinit();
     }
 
@@ -944,7 +944,7 @@ pub fn renderTitle(
                 try button.addEventListener(.{ .context = part, .click = SidebarPart.onActionClick });
             }
             _ = try root.appendChild(button);
-            try part.title_nodes.append(.{ .id = action.id, .node = button });
+            try part.title_nodes.append(part.allocator, .{ .id = action.id, .node = button });
         }
     }
 
@@ -1057,7 +1057,7 @@ pub fn renderCompositeBar(
             _ = try button.appendChild(badge_node);
         }
         _ = try root.appendChild(button);
-        try part.bar_nodes.append(.{ .id = item.id, .node = button });
+        try part.bar_nodes.append(part.allocator, .{ .id = item.id, .node = button });
     }
 
     try window.ensureLayout();

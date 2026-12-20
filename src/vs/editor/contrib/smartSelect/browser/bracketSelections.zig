@@ -11,7 +11,7 @@
 const ITextModel = @import("../../../common/model.zig").ITextModel;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const Position = @import("../../../common/core/position.zig").Position;
 const Range = @import("../../../common/core/range.zig").Range;
@@ -59,8 +59,8 @@ pub const BracketSelectionRangeProvider = struct {
         errdefer for (result[0..initialized]) |bucket| allocator.free(bucket);
 
         for (positions, 0..) |position, index| {
-            var bucket = ArrayList(SelectionRange).init(allocator);
-            errdefer bucket.deinit();
+            var bucket: ArrayList(SelectionRange) = .empty;
+            errdefer bucket.deinit(allocator);
 
             var ranges = std.StringHashMap(std.ArrayList(Range)).init(allocator);
             defer {
@@ -72,7 +72,7 @@ pub const BracketSelectionRangeProvider = struct {
             try bracketsRight(allocator, model, service, position, &ranges, token);
             try bracketsLeft(allocator, model, service, position, &ranges, &bucket, token);
 
-            result[index] = try bucket.toOwnedSlice();
+            result[index] = try bucket.toOwnedSlice(allocator);
             initialized += 1;
         }
 
@@ -162,9 +162,9 @@ fn bracketsLeft(
                     const closing = entry.value_ptr.orderedRemove(0);
                     const inner = Range.fromPositions(bracket.range.getEndPosition(), closing.getStartPosition());
                     const outer = Range.fromPositions(bracket.range.getStartPosition(), closing.getEndPosition());
-                    try bucket.append(.{ .range = inner });
-                    try bucket.append(.{ .range = outer });
-                    try addBracketLeading(bucket, model, outer);
+                    try bucket.append(allocator, .{ .range = inner });
+                    try bucket.append(allocator, .{ .range = outer });
+                    try addBracketLeading(allocator, bucket, model, outer);
                 }
             }
         }
@@ -173,7 +173,7 @@ fn bracketsLeft(
     }
 }
 
-fn addBracketLeading(bucket: *ArrayList(SelectionRange), model: ITextModel, bracket: Range) !void {
+fn addBracketLeading(allocator: std.mem.Allocator, bucket: *ArrayList(SelectionRange), model: ITextModel, bracket: Range) !void {
     if (bracket.startLineNumber == bracket.endLineNumber) return;
 
     // xxxxxxxx {
@@ -182,11 +182,11 @@ fn addBracketLeading(bucket: *ArrayList(SelectionRange), model: ITextModel, brac
     const start_line = bracket.startLineNumber;
     const column = try model.getLineFirstNonWhitespaceColumn(start_line);
     if (column != 0 and column != bracket.startColumn) {
-        try bucket.append(.{ .range = Range.fromPositions(
+        try bucket.append(allocator, .{ .range = Range.fromPositions(
             Position.init(start_line, column),
             bracket.getEndPosition(),
         ) });
-        try bucket.append(.{ .range = Range.fromPositions(
+        try bucket.append(allocator, .{ .range = Range.fromPositions(
             Position.init(start_line, 1),
             bracket.getEndPosition(),
         ) });
@@ -202,11 +202,11 @@ fn addBracketLeading(bucket: *ArrayList(SelectionRange), model: ITextModel, brac
         if (above_column == bracket.startColumn and
             above_column != try model.getLineLastNonWhitespaceColumn(above_line))
         {
-            try bucket.append(.{ .range = Range.fromPositions(
+            try bucket.append(allocator, .{ .range = Range.fromPositions(
                 Position.init(above_line, above_column),
                 bracket.getEndPosition(),
             ) });
-            try bucket.append(.{ .range = Range.fromPositions(
+            try bucket.append(allocator, .{ .range = Range.fromPositions(
                 Position.init(above_line, 1),
                 bracket.getEndPosition(),
             ) });

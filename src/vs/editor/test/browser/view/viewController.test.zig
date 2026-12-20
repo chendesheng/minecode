@@ -37,8 +37,8 @@ const BalancedBracketSupport = struct {
     }
 
     fn tokenizeEncoded(_: *anyopaque, _: std.Io, allocator: Allocator, line: []const u8, _: bool, state: languages.IState) anyerror!languages.EncodedTokenizationResult {
-        var tokens = std.array_list.Managed(line_tokens.TokenPacked).init(allocator);
-        errdefer tokens.deinit();
+        var tokens: std.ArrayList(line_tokens.TokenPacked) = .empty;
+        errdefer tokens.deinit(allocator);
 
         var offset: usize = 0;
         var start: usize = 0;
@@ -48,26 +48,26 @@ const BalancedBracketSupport = struct {
                 offset += 1;
                 continue;
             }
-            if (offset > start) try appendToken(&tokens, start, line[start..offset], .Other, true);
+            if (offset > start) try appendToken(allocator, &tokens, start, line[start..offset], .Other, true);
             var end = offset + 1;
             while (end < line.len and line[end] != character) end += 1;
             if (end < line.len) end += 1;
-            try appendToken(&tokens, offset, line[offset..end], .String, false);
+            try appendToken(allocator, &tokens, offset, line[offset..end], .String, false);
             offset = end;
             start = end;
         }
-        if (start < line.len) try appendToken(&tokens, start, line[start..], .Other, true);
-        return .{ .tokens = try tokens.toOwnedSlice(), .endState = state };
+        if (start < line.len) try appendToken(allocator, &tokens, start, line[start..], .Other, true);
+        return .{ .tokens = try tokens.toOwnedSlice(allocator), .endState = state };
     }
 
-    fn appendToken(tokens: *std.array_list.Managed(line_tokens.TokenPacked), start_offset: usize, text: []const u8, token_type: encoded.StandardTokenType, balanced: bool) !void {
+    fn appendToken(allocator: std.mem.Allocator, tokens: *std.ArrayList(line_tokens.TokenPacked), start_offset: usize, text: []const u8, token_type: encoded.StandardTokenType, balanced: bool) !void {
         _ = text;
         var metadata = encoded.TokenMetadata.default;
         metadata.tokenType = token_type;
         metadata.balancedBrackets = balanced;
         // `EncodedTokenizationResult` stores the start offset of each token;
         // `LineTokens.convertToEndOffset` shifts them into end offsets.
-        try tokens.append(.{ .endOffset = @intCast(start_offset), .metadata = metadata });
+        try tokens.append(allocator, .{ .endOffset = @intCast(start_offset), .metadata = metadata });
     }
 
     fn interface(self: *BalancedBracketSupport) languages.ITokenizationSupport {
@@ -97,16 +97,16 @@ const SpanSupport = struct {
 
     fn tokenizeEncoded(context: *anyopaque, _: std.Io, allocator: Allocator, line: []const u8, _: bool, state: languages.IState) anyerror!languages.EncodedTokenizationResult {
         const self: *SpanSupport = @ptrCast(@alignCast(context));
-        var tokens = std.array_list.Managed(line_tokens.TokenPacked).init(allocator);
-        errdefer tokens.deinit();
+        var tokens: std.ArrayList(line_tokens.TokenPacked) = .empty;
+        errdefer tokens.deinit(allocator);
         for (self.spans) |span| {
             if (span.start_index >= line.len and tokens.items.len > 0) continue;
             var metadata = encoded.TokenMetadata.default;
             metadata.tokenType = span.token_type;
             metadata.balancedBrackets = span.token_type != .String;
-            try tokens.append(.{ .endOffset = @intCast(span.start_index), .metadata = metadata });
+            try tokens.append(allocator, .{ .endOffset = @intCast(span.start_index), .metadata = metadata });
         }
-        return .{ .tokens = try tokens.toOwnedSlice(), .endState = state };
+        return .{ .tokens = try tokens.toOwnedSlice(allocator), .endState = state };
     }
 
     fn interface(self: *SpanSupport) languages.ITokenizationSupport {

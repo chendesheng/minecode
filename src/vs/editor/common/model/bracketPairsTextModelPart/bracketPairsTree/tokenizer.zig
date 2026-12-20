@@ -5,7 +5,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const Position = @import("../../../core/position.zig").Position;
 const TextModel = @import("../../textModel.zig").TextModel;
 const LanguageConfigurationService = @import("../../../languages/languageConfigurationRegistry.zig").LanguageConfigurationService;
@@ -103,7 +103,7 @@ pub const Tokenizer = struct {
             .languageConfigurationService = languageConfigurationService,
             .ids = ids,
             .brackets = brackets,
-            .tokens = ArrayList(Token).init(allocator),
+            .tokens = .empty,
             .cursor = Position.init(1, 1),
         };
     }
@@ -124,7 +124,7 @@ pub const Tokenizer = struct {
             .languageConfigurationService = languageConfigurationService,
             .ids = ids,
             .brackets = brackets,
-            .tokens = ArrayList(Token).init(allocator),
+            .tokens = .empty,
             .external_tokens = tokens_buf,
             .cursor = Position.init(1, 1),
             .external_cached_tokens = cached_tokens,
@@ -140,7 +140,7 @@ pub const Tokenizer = struct {
     }
 
     pub fn deinit(self: *Tokenizer) void {
-        if (self.external_tokens == null) self.tokens.deinit();
+        if (self.external_tokens == null) self.tokens.deinit(self.allocator);
         if (self.external_cached_tokens == null) self.cached_tokens.deinit(self.allocator);
     }
 
@@ -246,7 +246,7 @@ pub const Tokenizer = struct {
     pub fn emitText(self: *Tokenizer, position: Position) !void {
         const len = self.textLengthUntil(position);
         if (!lengthIsZero(len)) {
-            try self.tokensList().append(.{ .kind = .text, .length = len });
+            try self.tokensList().append(self.allocator, .{ .kind = .text, .length = len });
             self.cursor = position;
         }
     }
@@ -354,7 +354,7 @@ pub const Tokenizer = struct {
         try self.emitText(start);
         const defs = try self.getBrackets(language);
         const token = try self.cachedToken(language, defs, bracketText, isOpening);
-        try self.tokensList().append(token);
+        try self.tokensList().append(self.allocator, token);
         self.cursor = Position.init(lineNumber, pos + 1 + bracketText.len);
     }
 };

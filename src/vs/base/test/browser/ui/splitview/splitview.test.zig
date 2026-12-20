@@ -60,8 +60,8 @@ const TestView = struct {
     snap: bool = false,
     size: usize = 0,
     orthogonal_size: ?usize = null,
-    layouts: std.array_list.Managed(LayoutCall),
-    visible_events: std.array_list.Managed(bool),
+    layouts: std.ArrayList(LayoutCall),
+    visible_events: std.ArrayList(bool),
     change: splitview.ChangeEmitter,
     visible_callback: ?*const fn (context: *anyopaque, visible: bool) anyerror!void = null,
     visible_context: ?*anyopaque = null,
@@ -71,15 +71,15 @@ const TestView = struct {
             .allocator = allocator,
             .minimum_size = minimum_size,
             .maximum_size = maximum_size,
-            .layouts = std.array_list.Managed(LayoutCall).init(allocator),
-            .visible_events = std.array_list.Managed(bool).init(allocator),
+            .layouts = .empty,
+            .visible_events = .empty,
             .change = splitview.ChangeEmitter.init(allocator),
         };
     }
 
     fn deinit(self: *TestView) void {
-        self.layouts.deinit();
-        self.visible_events.deinit();
+        self.layouts.deinit(self.allocator);
+        self.visible_events.deinit(self.allocator);
         self.change.deinit();
     }
 
@@ -100,13 +100,13 @@ const TestView = struct {
     }
 
     fn layout(self: *TestView, size: usize, offset: usize, context: ?usize) void {
-        self.layouts.append(.{ .size = size, .offset = offset, .context = context }) catch @panic("test view layout log");
+        self.layouts.append(self.allocator, .{ .size = size, .offset = offset, .context = context }) catch @panic("test view layout log");
         self.size = size;
         self.orthogonal_size = context;
     }
 
     fn setVisible(self: *TestView, visible: bool) void {
-        self.visible_events.append(visible) catch @panic("test view visibility log");
+        self.visible_events.append(self.allocator, visible) catch @panic("test view visibility log");
         if (self.visible_callback) |callback| {
             callback(self.visible_context.?, visible) catch @panic("test view visibility callback");
         }

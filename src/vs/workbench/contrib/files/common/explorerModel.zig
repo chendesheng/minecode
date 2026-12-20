@@ -92,7 +92,7 @@ pub const ExplorerItem = struct {
     /// pattern or ignore file. Explorer views use it to keep a hidden parent
     /// chain hidden without re-evaluating every ancestor.
     is_excluded: bool = false,
-    children: std.array_list.Managed(*ExplorerItem),
+    children: std.ArrayList(*ExplorerItem),
 
     pub fn create(
         allocator: Allocator,
@@ -114,7 +114,7 @@ pub const ExplorerItem = struct {
             .parent = parent,
             .is_directory = is_directory,
             .is_symbolic_link = false,
-            .children = std.array_list.Managed(*ExplorerItem).init(allocator),
+            .children = .empty,
         };
         return item;
     }
@@ -139,7 +139,7 @@ pub const ExplorerItem = struct {
 
     pub fn destroy(self: *ExplorerItem) void {
         for (self.children.items) |child| child.destroy();
-        self.children.deinit();
+        self.children.deinit(self.allocator);
         const allocator = self.allocator;
         allocator.free(self.resource);
         allocator.free(self.name);
@@ -163,7 +163,7 @@ pub const ExplorerItem = struct {
         if (child.parent) |old_parent| old_parent.removeChild(child);
         child.parent = self;
         try child.updateResourceRecursive();
-        try self.children.append(child);
+        try self.children.append(self.allocator, child);
     }
 
     pub fn removeChild(self: *ExplorerItem, child: *ExplorerItem) void {
@@ -234,7 +234,7 @@ pub const ExplorerItem = struct {
                 self,
                 entryFileType(io, self.allocator, self.resource, entry),
             );
-            try self.children.append(child);
+            try self.children.append(self.allocator, child);
         }
 
         self.sortChildren(sort_order);
@@ -297,7 +297,7 @@ pub const ExplorerModel = struct {
     allocator: Allocator,
     io: Io,
     context: *WorkspaceContextService,
-    roots: std.array_list.Managed(*ExplorerItem),
+    roots: std.ArrayList(*ExplorerItem),
 
     pub fn init(allocator: Allocator, io: Io, context: *WorkspaceContextService) !*ExplorerModel {
         const self = try allocator.create(ExplorerModel);
@@ -306,11 +306,11 @@ pub const ExplorerModel = struct {
             .allocator = allocator,
             .io = io,
             .context = context,
-            .roots = std.array_list.Managed(*ExplorerItem).init(allocator),
+            .roots = .empty,
         };
 
         for (context.getWorkspace().folders.items) |folder| {
-            try self.roots.append(try ExplorerItem.create(
+            try self.roots.append(self.allocator, try ExplorerItem.create(
                 allocator,
                 folder.resource,
                 folder.name,
@@ -323,17 +323,17 @@ pub const ExplorerModel = struct {
 
     pub fn deinit(self: *ExplorerModel) void {
         for (self.roots.items) |root| root.destroy();
-        self.roots.deinit();
+        self.roots.deinit(self.allocator);
         self.allocator.destroy(self);
     }
 
     pub fn findAll(self: *ExplorerModel, allocator: Allocator, resource: []const u8) ![]*ExplorerItem {
-        var result = std.array_list.Managed(*ExplorerItem).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(*ExplorerItem) = .empty;
+        errdefer result.deinit(allocator);
         for (self.roots.items) |root| {
-            if (root.find(resource)) |item| try result.append(item);
+            if (root.find(resource)) |item| try result.append(allocator, item);
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     pub fn findClosest(self: *ExplorerModel, resource: []const u8) ?*ExplorerItem {

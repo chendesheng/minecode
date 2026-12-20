@@ -18,7 +18,7 @@ const std = @import("std");
 const support_sort = @import("../../../../../support/sort.zig");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
 
 const Position = @import("../../../common/core/position.zig").Position;
@@ -502,7 +502,7 @@ pub const Editor = struct {
     /// Every content change from the latest model event. The extension-host
     /// bridge mirrors the whole batch so multi-range commands (indent, comment,
     /// format) cannot leave the host document stale.
-    last_content_changes: std.array_list.Managed(LastContentChange),
+    last_content_changes: std.ArrayList(LastContentChange),
     tokens_need_refresh: bool,
     /// Model-line interval whose tokens were forced for the current content
     /// version (0 = none). Scrolling forward tokenizes only the new lines; a
@@ -790,7 +790,7 @@ pub const Editor = struct {
             .pending_selection = undefined,
             .pending_selection_count = 0,
             .undo_group_depth = 0,
-            .last_content_changes = .init(allocator),
+            .last_content_changes = .empty,
             .tokens_need_refresh = false,
             .tokenized_viewport_start = 0,
             .tokenized_viewport_end = 0,
@@ -1399,9 +1399,9 @@ pub const Editor = struct {
         const sink = self.search_highlight_sink orelse return;
         const set = sink.set orelse return;
 
-        var decorations = ArrayList(editorBrowser.Decoration).init(self.allocator);
-        defer decorations.deinit();
-        decorations.ensureTotalCapacity(matches.len + 1) catch {
+        var decorations: ArrayList(editorBrowser.Decoration) = .empty;
+        defer decorations.deinit(self.allocator);
+        decorations.ensureTotalCapacity(self.allocator, matches.len + 1) catch {
             set(sink.context, &.{});
             return;
         };
@@ -1924,7 +1924,7 @@ pub const Editor = struct {
         self.on_did_mouse_event.deinit();
         self.on_did_key_down.deinit();
         self.on_did_change_quick_diff_context.deinit();
-        self.last_content_changes.deinit();
+        self.last_content_changes.deinit(self.allocator);
     }
 
     fn detachModel(self: *Editor) void {
@@ -2108,7 +2108,7 @@ pub const Editor = struct {
                 self.last_content_changes.clearRetainingCapacity();
                 for (event.contentChangedEvent.changes.items) |change| {
                     const text = self.allocator.dupe(u8, change.text.items) catch continue;
-                    self.last_content_changes.append(.{ .range = change.range, .text = text }) catch {
+                    self.last_content_changes.append(self.allocator, .{ .range = change.range, .text = text }) catch {
                         self.allocator.free(text);
                     };
                 }
@@ -4158,20 +4158,20 @@ pub const Editor = struct {
         _ = self.view_event_dispatcher.beginEmitViewEvents();
         defer self.view_event_dispatcher.endEmitViewEvents();
 
-        var operations = ArrayList(IdentifiedSingleEditOperation).init(self.allocator);
-        defer operations.deinit();
-        var targets = ArrayList(ReplaceCursorTarget).init(self.allocator);
-        defer targets.deinit();
+        var operations: ArrayList(IdentifiedSingleEditOperation) = .empty;
+        defer operations.deinit(self.allocator);
+        var targets: ArrayList(ReplaceCursorTarget) = .empty;
+        defer targets.deinit(self.allocator);
         for (commands, 0..) |command, index| {
             const cmd = command orelse {
-                try targets.append(.{});
+                try targets.append(self.allocator, .{});
                 continue;
             };
             const text = if (cmd.text.len == 0) null else String.initBorrowed(cmd.text);
             var operation = IdentifiedSingleEditOperation.init(cmd.range, text);
             operation.identifier = .{ .major = @intCast(index), .minor = 0 };
-            try operations.append(operation);
-            try targets.append(.{
+            try operations.append(self.allocator, operation);
+            try targets.append(self.allocator, .{
                 .present = true,
                 .line_offset = cmd.cursor_line_offset,
                 .column_offset = cmd.cursor_column_offset,
@@ -4355,8 +4355,8 @@ pub const Editor = struct {
         }
 
         const new_line: []const u8 = if (self.model.getEOL() == .CRLF) "\r\n" else "\n";
-        var ranges = std.array_list.Managed(Range).init(allocator);
-        errdefer ranges.deinit();
+        var ranges: std.ArrayList(Range) = .empty;
+        errdefer ranges.deinit(allocator);
         var text: std.ArrayList(u8) = .empty;
         errdefer text.deinit(allocator);
 
@@ -4372,7 +4372,7 @@ pub const Editor = struct {
                             selection.startLineNumber,
                             self.model.getLineMaxColumn(selection.startLineNumber),
                         );
-                        try ranges.append(range);
+                        try ranges.append(allocator, range);
                         try appendRangeText(allocator, &text, self.model, range);
                         try text.appendSlice(allocator, new_line);
                     }
@@ -4383,7 +4383,7 @@ pub const Editor = struct {
                         selection.endLineNumber,
                         selection.endColumn,
                     );
-                    try ranges.append(range);
+                    try ranges.append(allocator, range);
                     try appendRangeText(allocator, &text, self.model, range);
                 }
                 previous_line_number = selection.startLineNumber;
@@ -4397,14 +4397,14 @@ pub const Editor = struct {
                     selection.endLineNumber,
                     selection.endColumn,
                 );
-                try ranges.append(range);
+                try ranges.append(allocator, range);
                 try appendRangeText(allocator, &text, self.model, range);
             }
         }
 
         return .{
             .allocator = allocator,
-            .source_ranges = try ranges.toOwnedSlice(),
+            .source_ranges = try ranges.toOwnedSlice(allocator),
             .text = try text.toOwnedSlice(allocator),
             .is_from_empty_selection = is_from_empty_selection,
         };
@@ -4628,10 +4628,10 @@ pub const Editor = struct {
         const before = try self.getSelectionsCopy();
         defer self.allocator.free(before);
 
-        var identified = ArrayList(IdentifiedSingleEditOperation).init(self.allocator);
-        defer identified.deinit();
+        var identified: ArrayList(IdentifiedSingleEditOperation) = .empty;
+        defer identified.deinit(self.allocator);
         for (operations) |operation| {
-            try identified.append(IdentifiedSingleEditOperation.init(
+            try identified.append(self.allocator, IdentifiedSingleEditOperation.init(
                 operation.range,
                 if (operation.text) |text| String.initBorrowed(text) else null,
             ));
@@ -5182,9 +5182,9 @@ pub const Editor = struct {
         const before = try self.getSelectionsCopy();
         defer self.allocator.free(before);
 
-        var operations = ArrayList(IdentifiedSingleEditOperation).init(self.allocator);
-        defer operations.deinit();
-        try operations.ensureTotalCapacity(edits.len);
+        var operations: ArrayList(IdentifiedSingleEditOperation) = .empty;
+        defer operations.deinit(self.allocator);
+        try operations.ensureTotalCapacity(self.allocator, edits.len);
         for (edits) |edit| {
             operations.appendAssumeCapacity(IdentifiedSingleEditOperation.init(
                 edit.range,

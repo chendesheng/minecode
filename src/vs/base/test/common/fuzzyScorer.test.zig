@@ -181,10 +181,10 @@ test "fuzzyScore2 (multiple queries)" {
     defer first.deinit(allocator);
     const second = try doScore2(allocator, target, "World", 0);
     defer second.deinit(allocator);
-    var single_matches = std.array_list.Managed(fuzzy.Match).init(allocator);
-    defer single_matches.deinit();
-    try single_matches.appendSlice(first.matches);
-    try single_matches.appendSlice(second.matches);
+    var single_matches: std.ArrayList(fuzzy.Match) = .empty;
+    defer single_matches.deinit(allocator);
+    try single_matches.appendSlice(allocator, first.matches);
+    try single_matches.appendSlice(allocator, second.matches);
 
     const Check = struct {
         fn score(alloc: std.mem.Allocator, target_value: []const u8, query: []const u8, singles: []const fuzzy.Match, minimum: i64) !void {

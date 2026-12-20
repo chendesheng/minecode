@@ -163,10 +163,10 @@ test "CompressedObjectTreeModel: incompressible tree" {
 const Model = compressed.CompressedObjectTreeModel(i32);
 
 fn collect(model: *Model, allocator: std.mem.Allocator) ![]*Model.ModelNode {
-    var list = std.array_list.Managed(*Model.ModelNode).init(allocator);
-    errdefer list.deinit();
-    try model.collectRendered(&list);
-    return list.toOwnedSlice();
+    var list: std.ArrayList(*Model.ModelNode) = .empty;
+    errdefer list.deinit(allocator);
+    try model.collectRendered(allocator, &list);
+    return list.toOwnedSlice(allocator);
 }
 
 fn expectRows(expected: []const []const i32, rows: []*Model.ModelNode) !void {

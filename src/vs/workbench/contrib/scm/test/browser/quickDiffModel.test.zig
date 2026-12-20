@@ -22,8 +22,8 @@ const ChangeType = quick_diff.ChangeType;
 const Harness = struct {
     allocator: Allocator,
     service: quick_diff_service.QuickDiffService,
-    providers: std.array_list.Managed(*ModelProvider),
-    disposables: std.array_list.Managed(@import("../../../../../base/common/lifecycle.zig").IDisposable),
+    providers: std.ArrayList(*ModelProvider),
+    disposables: std.ArrayList(@import("../../../../../base/common/lifecycle.zig").IDisposable),
     model: TestModel,
     quick_model: QuickDiffModel,
     queue: Queue,
@@ -36,8 +36,8 @@ const Harness = struct {
         self.resolver = Resolver.init(self.allocator, std.testing.io, &self.queue);
         self.worker = EditorWorkerService.init();
         self.service = quick_diff_service.QuickDiffService.init(self.allocator, null);
-        self.providers = std.array_list.Managed(*ModelProvider).init(self.allocator);
-        self.disposables = std.array_list.Managed(@import("../../../../../base/common/lifecycle.zig").IDisposable).init(self.allocator);
+        self.providers = .empty;
+        self.disposables = .empty;
         self.model = try TestModel.init(self.allocator, text, language);
         self.quick_model = QuickDiffModel.init(
             self.allocator,
@@ -53,12 +53,12 @@ const Harness = struct {
         self.worker.deinit();
         self.model.deinit();
         for (self.disposables.items) |disposable| disposable.dispose();
-        self.disposables.deinit();
+        self.disposables.deinit(self.allocator);
         for (self.providers.items) |provider| {
             provider.deinit();
             self.allocator.destroy(provider);
         }
-        self.providers.deinit();
+        self.providers.deinit(self.allocator);
         self.service.deinit();
         self.resolver.deinit();
     }
@@ -68,8 +68,8 @@ const Harness = struct {
         errdefer self.allocator.destroy(provider);
         try provider.init(self.allocator, &self.resolver, id, kind, content);
         errdefer provider.deinit();
-        try self.providers.append(provider);
-        try self.disposables.append(try self.service.addQuickDiffProvider(&provider.base));
+        try self.providers.append(self.allocator, provider);
+        try self.disposables.append(self.allocator, try self.service.addQuickDiffProvider(&provider.base));
         return provider;
     }
 

@@ -144,20 +144,20 @@ const AnchorTemplate = struct {
 
 const AnchorRenderContext = struct {
     allocator: std.mem.Allocator,
-    rendered: std.array_list.Managed(usize),
-    disposed: std.array_list.Managed(usize),
+    rendered: std.ArrayList(usize),
+    disposed: std.ArrayList(usize),
 
     fn init(allocator: std.mem.Allocator) AnchorRenderContext {
         return .{
             .allocator = allocator,
-            .rendered = std.array_list.Managed(usize).init(allocator),
-            .disposed = std.array_list.Managed(usize).init(allocator),
+            .rendered = .empty,
+            .disposed = .empty,
         };
     }
 
     fn deinit(self: *AnchorRenderContext) void {
-        self.rendered.deinit();
-        self.disposed.deinit();
+        self.rendered.deinit(self.allocator);
+        self.disposed.deinit(self.allocator);
     }
 
     fn renderer(self: *AnchorRenderContext) list.DomRenderer {
@@ -199,7 +199,7 @@ fn anchorRenderElement(
     // newly materialized rows like upstream's renderer calls.
     if (anchor.element == null or anchor.element.? != @as(list.Element, @ptrCast(item))) {
         anchor.element = @ptrCast(item);
-        try self.rendered.append(item.id);
+        try self.rendered.append(self.allocator, item.id);
     }
 }
 
@@ -211,7 +211,7 @@ fn anchorDisposeElement(
 ) void {
     const self: *AnchorRenderContext = @ptrCast(@alignCast(context));
     const item: *const AnchorItem = @ptrCast(@alignCast(element));
-    self.disposed.append(item.id) catch {};
+    self.disposed.append(self.allocator, item.id) catch {};
 }
 
 fn anchorDisposeTemplate(context: *anyopaque, template: *anyopaque) void {
@@ -446,8 +446,8 @@ const BehaviorTemplate = struct {
 
 const BehaviorRenderContext = struct {
     allocator: std.mem.Allocator,
-    rendered: std.array_list.Managed(usize),
-    disposed: std.array_list.Managed(usize),
+    rendered: std.ArrayList(usize),
+    disposed: std.ArrayList(usize),
     templates: usize = 0,
     view: ?*ListView = null,
     fixture: ?*WindowFixture = null,
@@ -456,14 +456,14 @@ const BehaviorRenderContext = struct {
     fn init(allocator: std.mem.Allocator) BehaviorRenderContext {
         return .{
             .allocator = allocator,
-            .rendered = std.array_list.Managed(usize).init(allocator),
-            .disposed = std.array_list.Managed(usize).init(allocator),
+            .rendered = .empty,
+            .disposed = .empty,
         };
     }
 
     fn deinit(self: *BehaviorRenderContext) void {
-        self.rendered.deinit();
-        self.disposed.deinit();
+        self.rendered.deinit(self.allocator);
+        self.disposed.deinit(self.allocator);
     }
 
     fn renderer(self: *BehaviorRenderContext) list.DomRenderer {
@@ -501,7 +501,7 @@ fn behaviorRenderElement(
     var buffer: [32]u8 = undefined;
     const text = try std.fmt.bufPrint(&buffer, "{d}", .{item.id});
     try behavior.text.setTextContent(text);
-    try self.rendered.append(item.id);
+    try self.rendered.append(self.allocator, item.id);
     if (self.collapse_on_render) {
         self.collapse_on_render = false;
         try self.fixture.?.paint(self.view.?, ui.Rect.fromFloats(0, 0, 20, 0));
@@ -511,7 +511,7 @@ fn behaviorRenderElement(
 fn behaviorDisposeElement(context: *anyopaque, element: list.Element, _: usize, _: *anyopaque) void {
     const self: *BehaviorRenderContext = @ptrCast(@alignCast(context));
     const item: *const AnchorItem = @ptrCast(@alignCast(element));
-    self.disposed.append(item.id) catch {};
+    self.disposed.append(self.allocator, item.id) catch {};
 }
 
 fn behaviorDisposeTemplate(context: *anyopaque, template: *anyopaque) void {
@@ -533,8 +533,8 @@ const BatchingTemplate = struct {
 
 const BatchingRenderContext = struct {
     allocator: std.mem.Allocator,
-    rows: std.array_list.Managed(*ui.Node),
-    height_reads: std.array_list.Managed(BatchingHeightRead),
+    rows: std.ArrayList(*ui.Node),
+    height_reads: std.ArrayList(BatchingHeightRead),
     published: [10]?f64 = @splat(null),
     render_counts: [10]usize = @splat(0),
     disposed_elements: usize = 0,
@@ -542,14 +542,14 @@ const BatchingRenderContext = struct {
     fn init(allocator: std.mem.Allocator) BatchingRenderContext {
         return .{
             .allocator = allocator,
-            .rows = std.array_list.Managed(*ui.Node).init(allocator),
-            .height_reads = std.array_list.Managed(BatchingHeightRead).init(allocator),
+            .rows = .empty,
+            .height_reads = .empty,
         };
     }
 
     fn deinit(self: *BatchingRenderContext) void {
-        self.rows.deinit();
-        self.height_reads.deinit();
+        self.rows.deinit(self.allocator);
+        self.height_reads.deinit(self.allocator);
     }
 
     fn renderer(self: *BatchingRenderContext) list.DomRenderer {
@@ -580,7 +580,7 @@ fn batchingTemplate(context: *anyopaque, container: *ui.Node) anyerror!*anyopaqu
     const content = try container.ownerDocument().createElement(.div);
     _ = try container.appendChild(content);
     template.* = .{ .content = content, .row = container };
-    try self.rows.append(container);
+    try self.rows.append(self.allocator, container);
     return @ptrCast(template);
 }
 
@@ -620,7 +620,7 @@ fn batchingHeightReadObserver(context: *anyopaque) void {
         if (row.getAttribute("data-test-height") != null) rendered_rows += 1;
         if (row.style().height == null) unconstrained_rows += 1;
     }
-    self.height_reads.append(.{
+    self.height_reads.append(self.allocator, .{
         .rendered_rows = rendered_rows,
         .unconstrained_rows = unconstrained_rows,
     }) catch {};
@@ -640,11 +640,11 @@ fn expectAnchorSnapshot(
     try testing.expectEqualSlices(usize, expected_disposed, context.disposed.items);
     try testing.expectEqual(expected_scroll_top, view.scroll_top);
 
-    var rows: std.array_list.Managed(usize) = .init(testing.allocator);
-    defer rows.deinit();
+    var rows: std.ArrayList(usize) = .empty;
+    defer rows.deinit(testing.allocator);
     for (view.dom_host.?.rows.items) |row| {
         const item: *const AnchorItem = @ptrCast(@alignCast(row.element));
-        try rows.append(item.id);
+        try rows.append(testing.allocator, item.id);
     }
     std.mem.sort(usize, rows.items, {}, std.sort.asc(usize));
     try testing.expectEqualSlices(usize, expected_rows, rows.items);
@@ -1762,14 +1762,15 @@ const HorizontalWidthRead = struct {
 
 const HorizontalWidthContext = struct {
     view: ?*ListView = null,
-    reads: std.array_list.Managed(HorizontalWidthRead),
+    allocator: std.mem.Allocator,
+    reads: std.ArrayList(HorizontalWidthRead),
 
     fn init(allocator: std.mem.Allocator) HorizontalWidthContext {
-        return .{ .reads = std.array_list.Managed(HorizontalWidthRead).init(allocator) };
+        return .{ .allocator = allocator, .reads = .empty };
     }
 
     fn deinit(self: *HorizontalWidthContext) void {
-        self.reads.deinit();
+        self.reads.deinit(self.allocator);
     }
 };
 
@@ -1783,7 +1784,7 @@ fn horizontalWidth(context: *anyopaque, element: list.Element) ?usize {
         if (width == .auto) fit_content_rows += 1;
     }
     const item: *const Item = @ptrCast(@alignCast(element));
-    self.reads.append(.{
+    self.reads.append(self.allocator, .{
         .rendered_rows = host.rowCount(),
         .fit_content_rows = fit_content_rows,
     }) catch {};

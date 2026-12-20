@@ -81,20 +81,20 @@ pub const Scanner = struct {
     input: []const u8 = "",
     start: usize = 0,
     current: usize = 0,
-    tokens: std.array_list.Managed(Token),
-    errors: std.array_list.Managed(LexingError),
+    tokens: std.ArrayList(Token),
+    errors: std.ArrayList(LexingError),
 
     pub fn init(allocator: Allocator) Scanner {
         return .{
             .allocator = allocator,
-            .tokens = std.array_list.Managed(Token).init(allocator),
-            .errors = std.array_list.Managed(LexingError).init(allocator),
+            .tokens = .empty,
+            .errors = .empty,
         };
     }
 
     pub fn deinit(self: *Scanner) void {
-        self.tokens.deinit();
-        self.errors.deinit();
+        self.tokens.deinit(self.allocator);
+        self.errors.deinit(self.allocator);
     }
 
     pub fn reset(self: *Scanner, value: []const u8) *Scanner {
@@ -125,7 +125,7 @@ pub const Scanner = struct {
                 CharCode.ExclamationMark => {
                     if (self.match(CharCode.Equals)) {
                         const is_triple_eq = self.match(CharCode.Equals);
-                        try self.tokens.append(.{ .type = .NotEq, .offset = self.start, .is_triple_eq = is_triple_eq });
+                        try self.tokens.append(self.allocator, .{ .type = .NotEq, .offset = self.start, .is_triple_eq = is_triple_eq });
                     } else {
                         try self.addToken(.Neg);
                     }
@@ -135,7 +135,7 @@ pub const Scanner = struct {
                 CharCode.Equals => {
                     if (self.match(CharCode.Equals)) {
                         const is_triple_eq = self.match(CharCode.Equals);
-                        try self.tokens.append(.{ .type = .Eq, .offset = self.start, .is_triple_eq = is_triple_eq });
+                        try self.tokens.append(self.allocator, .{ .type = .Eq, .offset = self.start, .is_triple_eq = is_triple_eq });
                     } else if (self.match(CharCode.Tilde)) {
                         try self.addToken(.RegexOp);
                     } else {
@@ -187,13 +187,13 @@ pub const Scanner = struct {
     }
 
     fn addToken(self: *Scanner, token_type: TokenType) !void {
-        try self.tokens.append(.{ .type = token_type, .offset = self.start });
+        try self.tokens.append(self.allocator, .{ .type = token_type, .offset = self.start });
     }
 
     fn addError(self: *Scanner, additional_info: ?[]const u8) !void {
         const lexeme = self.input[self.start..self.current];
-        try self.errors.append(.{ .offset = self.start, .lexeme = lexeme, .additional_info = additional_info });
-        try self.tokens.append(.{ .type = .Error, .offset = self.start, .lexeme = lexeme });
+        try self.errors.append(self.allocator, .{ .offset = self.start, .lexeme = lexeme, .additional_info = additional_info });
+        try self.tokens.append(self.allocator, .{ .type = .Error, .offset = self.start, .lexeme = lexeme });
     }
 
     fn isStringChar(ch: u8) bool {
@@ -228,7 +228,7 @@ pub const Scanner = struct {
         if (keyword) |token_type| {
             try self.addToken(token_type);
         } else {
-            try self.tokens.append(.{ .type = .Str, .offset = self.start, .lexeme = lexeme });
+            try self.tokens.append(self.allocator, .{ .type = .Str, .offset = self.start, .lexeme = lexeme });
         }
     }
 
@@ -244,7 +244,7 @@ pub const Scanner = struct {
         }
 
         _ = self.advance(); // closing '
-        try self.tokens.append(.{
+        try self.tokens.append(self.allocator, .{
             .type = .QuotedStr,
             .offset = self.start + 1,
             .lexeme = self.input[self.start + 1 .. self.current - 1],
@@ -282,7 +282,7 @@ pub const Scanner = struct {
         while (p < self.input.len and isRegexFlag(self.input[p])) : (p += 1) {}
 
         self.current = p;
-        try self.tokens.append(.{
+        try self.tokens.append(self.allocator, .{
             .type = .RegexStr,
             .offset = self.start,
             .lexeme = self.input[self.start..self.current],

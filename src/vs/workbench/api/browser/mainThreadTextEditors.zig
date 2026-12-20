@@ -150,10 +150,10 @@ pub const MainThreadTextEditors = struct {
             const version: u32 = if (args.len > 1 and args[1] == .json and args[1].json == .integer) @intCast(args[1].json.integer) else 0;
             const list = valueArg(args, 2) orelse return .{ .json = .{ .bool = true } };
             if (list != .array) return .{ .json = .{ .bool = true } };
-            var edits = std.array_list.Managed(EditSpec).init(arena);
+            var edits: std.ArrayList(EditSpec) = .empty;
             for (list.array.items) |value| {
                 const edit = editSpecFromJson(value) orelse continue;
-                try edits.append(edit);
+                try edits.append(arena, edit);
             }
             try self.host.apply_edits(self.host.context, version, edits.items);
             return .{ .json = .{ .bool = true } };

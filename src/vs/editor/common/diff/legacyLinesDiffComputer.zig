@@ -1,7 +1,7 @@
 // Port of `src/vs/editor/common/diff/legacyLinesDiffComputer.ts`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const diff = @import("../../../base/common/diff/diff.zig");
 const strings = @import("../../../base/common/strings.zig");
@@ -146,13 +146,14 @@ pub const LineChange = struct {
 
 pub const IDiffComputerResult = struct {
     quitEarly: bool,
+    allocator: Allocator,
     changes: ArrayList(LineChange),
 
     pub fn deinit(self: *IDiffComputerResult) void {
         for (self.changes.items) |*change| {
-            change.deinit(self.changes.allocator);
+            change.deinit(self.allocator);
         }
-        self.changes.deinit();
+        self.changes.deinit(self.allocator);
     }
 };
 
@@ -557,33 +558,33 @@ pub const DiffComputer = struct {
         if (self.original.lines.len == 1 and self.original.lines[0].len == 0) {
             // empty original => fast path
             if (self.modified.lines.len == 1 and self.modified.lines[0].len == 0) {
-                return .{ .quitEarly = false, .changes = ArrayList(LineChange).init(self.allocator) };
+                return .{ .allocator = self.allocator, .quitEarly = false, .changes = .empty };
             }
 
-            var changes = ArrayList(LineChange).init(self.allocator);
-            errdefer changes.deinit();
-            try changes.append(.{
+            var changes: ArrayList(LineChange) = .empty;
+            errdefer changes.deinit(self.allocator);
+            try changes.append(self.allocator, .{
                 .originalStartLineNumber = 1,
                 .originalEndLineNumber = 1,
                 .modifiedStartLineNumber = 1,
                 .modifiedEndLineNumber = self.modified.lines.len,
                 .charChanges = null,
             });
-            return .{ .quitEarly = false, .changes = changes };
+            return .{ .allocator = self.allocator, .quitEarly = false, .changes = changes };
         }
 
         if (self.modified.lines.len == 1 and self.modified.lines[0].len == 0) {
             // empty modified => fast path
-            var changes = ArrayList(LineChange).init(self.allocator);
-            errdefer changes.deinit();
-            try changes.append(.{
+            var changes: ArrayList(LineChange) = .empty;
+            errdefer changes.deinit(self.allocator);
+            try changes.append(self.allocator, .{
                 .originalStartLineNumber = 1,
                 .originalEndLineNumber = self.original.lines.len,
                 .modifiedStartLineNumber = 1,
                 .modifiedEndLineNumber = 1,
                 .charChanges = null,
             });
-            return .{ .quitEarly = false, .changes = changes };
+            return .{ .allocator = self.allocator, .quitEarly = false, .changes = changes };
         }
 
         const diff_result = try computeDiffWithSequences(
@@ -603,12 +604,12 @@ pub const DiffComputer = struct {
             var line_changes = try ArrayList(LineChange).initCapacity(self.allocator, raw_changes.len);
             errdefer {
                 for (line_changes.items) |*change| change.deinit(self.allocator);
-                line_changes.deinit();
+                line_changes.deinit(self.allocator);
             }
             for (raw_changes) |raw_change| {
                 line_changes.appendAssumeCapacity(try self.createLineChange(raw_change));
             }
-            return .{ .quitEarly = quit_early, .changes = line_changes };
+            return .{ .allocator = self.allocator, .quitEarly = quit_early, .changes = line_changes };
         }
 
         // Need to post-process and introduce changes where the trim whitespace
@@ -617,7 +618,7 @@ pub const DiffComputer = struct {
         var result = try ArrayList(LineChange).initCapacity(self.allocator, raw_changes.len);
         errdefer {
             for (result.items) |*change| change.deinit(self.allocator);
-            result.deinit();
+            result.deinit(self.allocator);
         }
         self.pending_ws_change_idx = null;
         self.pending_ws_chars.clearRetainingCapacity();
@@ -702,7 +703,7 @@ pub const DiffComputer = struct {
             if (next_change) |change| {
                 try self.flushPendingWsChars(&result);
                 // Emit the actual change
-                try result.append(try self.createLineChange(change));
+                try result.append(self.allocator, try self.createLineChange(change));
 
                 original_line_index += @intCast(change.originalLength);
                 modified_line_index += @intCast(change.modifiedLength);
@@ -710,7 +711,7 @@ pub const DiffComputer = struct {
         }
 
         try self.flushPendingWsChars(&result);
-        return .{ .quitEarly = quit_early, .changes = result };
+        return .{ .allocator = self.allocator, .quitEarly = quit_early, .changes = result };
     }
 
     fn createLineChange(self: *DiffComputer, diff_change: DiffChange) !LineChange {
@@ -816,7 +817,7 @@ pub const DiffComputer = struct {
 
         try self.flushPendingWsChars(result);
 
-        try result.append(.{
+        try result.append(self.allocator, .{
             .originalStartLineNumber = original_line_number,
             .originalEndLineNumber = original_line_number,
             .modifiedStartLineNumber = modified_line_number,

@@ -1095,15 +1095,15 @@ pub const ThemeService = struct {
     /// Applies `workbench.colorCustomizations`: flat entries plus the
     /// `["<theme settings id>"]` scoped block, later entries winning.
     pub fn applyColorCustomizations(self: *ThemeService, allocator: Allocator, value: ?*const Value) !void {
-        var pairs = std.array_list.Managed([2][]const u8).init(allocator);
-        defer pairs.deinit();
+        var pairs: std.ArrayList([2][]const u8) = .empty;
+        defer pairs.deinit(allocator);
         if (value) |colors| {
             if (colors.* == .object) {
-                try appendColorEntries(&pairs, colors.object);
+                try appendColorEntries(allocator, &pairs, colors.object);
                 const scoped_key = try std.fmt.allocPrint(allocator, "[{s}]", .{self.active_id});
                 defer allocator.free(scoped_key);
                 if (colors.object.get(scoped_key)) |scoped| {
-                    if (scoped == .object) try appendColorEntries(&pairs, scoped.object);
+                    if (scoped == .object) try appendColorEntries(allocator, &pairs, scoped.object);
                 }
             }
         }
@@ -1111,7 +1111,8 @@ pub const ThemeService = struct {
     }
 
     fn appendColorEntries(
-        pairs: *std.array_list.Managed([2][]const u8),
+        allocator: std.mem.Allocator,
+        pairs: *std.ArrayList([2][]const u8),
         object: std.json.ObjectMap,
     ) !void {
         var iterator = object.iterator();
@@ -1122,7 +1123,7 @@ pub const ThemeService = struct {
                 .string => |inner| inner,
                 else => continue,
             };
-            try pairs.append(.{ key, text });
+            try pairs.append(allocator, .{ key, text });
         }
     }
 

@@ -18,7 +18,7 @@ pub const PropertyTree = struct {
     line_where_to_add_comma: ?u32 = null,
     index_where_to_add_comma: ?u32 = null,
     type: ?Container = null,
-    children_properties: std.ArrayListUnmanaged(*PropertyTree) = .empty,
+    children_properties: std.ArrayList(*PropertyTree) = .empty,
     last_property: bool = false,
     no_key_name: bool = false,
 

@@ -262,7 +262,7 @@ const PasteEditsRequest = struct {
     slots: []Slot,
     remaining: usize,
     context: languages.DocumentPasteContext,
-    handles: std.array_list.Managed(IDisposable),
+    handles: std.ArrayList(IDisposable),
     store: *DisposableStore,
     store_transferred: bool = false,
     finished: bool = false,
@@ -309,11 +309,11 @@ const PasteEditsRequest = struct {
             .slots = &.{},
             .remaining = providers.len,
             .context = context,
-            .handles = std.array_list.Managed(IDisposable).init(allocator),
+            .handles = .empty,
             .store = try createSessionStore(allocator),
         };
         errdefer {
-            request.handles.deinit();
+            request.handles.deinit(request.allocator);
             destroySessionStore(request.store);
             request.arena.deinit();
         }
@@ -358,7 +358,7 @@ const PasteEditsRequest = struct {
                         if (handle) |pending| pending.dispose();
                     } else {
                         if (handle) |pending| {
-                            self.handles.append(pending) catch pending.dispose();
+                            self.handles.append(self.allocator, pending) catch pending.dispose();
                         }
                     }
                 }
@@ -387,23 +387,23 @@ const PasteEditsRequest = struct {
         for (self.handles.items) |handle| handle.dispose();
         self.handles.clearRetainingCapacity();
 
-        var edits = std.array_list.Managed(PasteEditWithProvider).init(arena_allocator);
+        var edits: std.ArrayList(PasteEditWithProvider) = .empty;
         for (self.slots) |*slot| {
             if (slot.session) |*session| {
                 self.store.add(session.disposable);
                 for (session.edits) |edit| {
-                    edits.append(.{ .edit = edit, .provider = slot.provider }) catch {};
+                    edits.append(arena_allocator, .{ .edit = edit, .provider = slot.provider }) catch {};
                 }
                 slot.session = null;
             }
         }
         // Filter by the requested kind after every provider has completed.
-        var filtered = std.array_list.Managed(PasteEditWithProvider).init(arena_allocator);
+        var filtered: std.ArrayList(PasteEditWithProvider) = .empty;
         for (edits.items) |edit| {
             if (self.context.only) |only| {
                 if (!only.contains(edit.edit.kind)) continue;
             }
-            filtered.append(edit) catch {};
+            filtered.append(arena_allocator, edit) catch {};
         }
         const sorted = compat_edit.sortEditsByYieldTo(PasteEditWithProvider, arena_allocator, filtered.items) catch filtered.items;
         const owned_edits = allocator.alloc(PasteEditWithProvider, sorted.len) catch {
@@ -446,12 +446,12 @@ const PasteEditsRequest = struct {
     fn retire(self: *PasteEditsRequest) void {
         if (self.retired) return;
         self.retired = true;
-        self.operation.controller.retired_requests.append(self) catch {};
+        self.operation.controller.retired_requests.append(self.operation.controller.allocator, self) catch {};
     }
 
     fn finalize(self: *PasteEditsRequest) void {
         self.disposeSessions();
-        self.handles.deinit();
+        self.handles.deinit(self.allocator);
         self.arena.deinit();
         self.allocator.destroy(self);
     }
@@ -576,7 +576,7 @@ const PasteOperation = struct {
         self.edit_session = null;
         self.data_transfer.deinit();
         self.cts.deinit();
-        self.controller.retired_operations.append(self) catch {};
+        self.controller.retired_operations.append(self.controller.allocator, self) catch {};
     }
 
     /// Releases the arena and struct once the controller shuts down. Deferred
@@ -683,18 +683,18 @@ const PasteOperation = struct {
             if (metadata.id) |handle| {
                 if (self.controller.shared.current_copy_operation) |current| {
                     if (std.mem.eql(u8, current.handle, handle)) {
-                        var selected = std.array_list.Managed(*CopyOperation).init(self.arena.allocator());
+                        var selected: std.ArrayList(*CopyOperation) = .empty;
                         for (current.operations) |copy_operation| {
-                            if (self.shouldMerge(copy_operation)) selected.append(copy_operation) catch {};
+                            if (self.shouldMerge(copy_operation)) selected.append(self.arena.allocator(), copy_operation) catch {};
                         }
                         self.merge_ops = selected.items;
-                        var waiters = std.array_list.Managed(*MergeWaiter).init(self.arena.allocator());
+                        var waiters: std.ArrayList(*MergeWaiter) = .empty;
                         for (self.merge_ops) |copy_operation| {
                             if (copy_operation.done) continue;
                             const waiter = self.arena.allocator().create(MergeWaiter) catch continue;
                             waiter.* = .{ .operation = self, .copy_operation = copy_operation };
                             copy_operation.addWaiter(.{ .context = waiter, .notify = MergeWaiter.notify }) catch continue;
-                            waiters.append(waiter) catch {};
+                            waiters.append(self.arena.allocator(), waiter) catch {};
                             self.pending_merges += 1;
                         }
                         self.merge_waiters = waiters.items;
@@ -756,12 +756,12 @@ const PasteOperation = struct {
     }
 
     fn supportedProviders(self: *PasteOperation, preference: ?PastePreference) ![]languages.DocumentPasteEditProvider {
-        var result = std.array_list.Managed(languages.DocumentPasteEditProvider).init(self.arena.allocator());
+        var result: std.ArrayList(languages.DocumentPasteEditProvider) = .empty;
         for (self.all_providers) |provider| {
             if (!self.isSupportedPasteProvider(provider, preference)) continue;
-            try result.append(provider);
+            try result.append(self.arena.allocator(), provider);
         }
-        return try result.toOwnedSlice();
+        return try result.toOwnedSlice(self.arena.allocator());
     }
 
     fn isSupportedPasteProvider(self: *PasteOperation, provider: languages.DocumentPasteEditProvider, preference: ?PastePreference) bool {
@@ -922,7 +922,7 @@ const PasteOperation = struct {
 
     fn filterByPreference(self: *PasteOperation, edits: []const PasteEditWithProvider) []const PasteEditWithProvider {
         const preference = self.preferred orelse return edits;
-        var result = std.array_list.Managed(PasteEditWithProvider).init(self.arena.allocator());
+        var result: std.ArrayList(PasteEditWithProvider) = .empty;
         for (edits) |edit| {
             const matches = switch (preference) {
                 .only => |kind| kind.contains(edit.edit.kind),
@@ -938,7 +938,7 @@ const PasteOperation = struct {
                 },
                 .provider_id => |id| edit.provider.id != null and std.mem.eql(u8, edit.provider.id.?, id),
             };
-            if (matches) result.append(edit) catch {};
+            if (matches) result.append(self.arena.allocator(), edit) catch {};
         }
         return result.items;
     }
@@ -1040,8 +1040,8 @@ const ControllerSession = struct {
     last_finished: ?bool = null,
     paste_as_action_context: ?PastePreference = null,
     resolve_adapters: std.AutoHashMap(*PasteResolveAdapter, void),
-    retired_operations: std.array_list.Managed(*PasteOperation),
-    retired_requests: std.array_list.Managed(*PasteEditsRequest),
+    retired_operations: std.ArrayList(*PasteOperation),
+    retired_requests: std.ArrayList(*PasteEditsRequest),
 
     const PasteResolveAdapter = struct {
         controller: *ControllerSession,
@@ -1084,8 +1084,8 @@ const ControllerSession = struct {
             .language_features = language_features,
             .post_manager = post_manager,
             .resolve_adapters = std.AutoHashMap(*PasteResolveAdapter, void).init(allocator),
-            .retired_operations = std.array_list.Managed(*PasteOperation).init(allocator),
-            .retired_requests = std.array_list.Managed(*PasteEditsRequest).init(allocator),
+            .retired_operations = .empty,
+            .retired_requests = .empty,
         };
     }
 
@@ -1100,9 +1100,9 @@ const ControllerSession = struct {
         while (iterator.next()) |adapter| self.allocator.destroy(adapter.*);
         self.resolve_adapters.deinit();
         for (self.retired_requests.items) |request| request.finalize();
-        self.retired_requests.deinit();
+        self.retired_requests.deinit(self.allocator);
         for (self.retired_operations.items) |operation| operation.finalize();
-        self.retired_operations.deinit();
+        self.retired_operations.deinit(self.allocator);
     }
 
     pub fn finishedPaste(self: *ControllerSession) ?bool {
@@ -1144,12 +1144,12 @@ const ControllerSession = struct {
             .mode = null,
         };
 
-        var providers = std.array_list.Managed(languages.DocumentPasteEditProvider).init(self.allocator);
-        defer providers.deinit();
+        var providers: std.ArrayList(languages.DocumentPasteEditProvider) = .empty;
+        defer providers.deinit(self.allocator);
         const ordered = self.language_features.document_paste_edit_provider.ordered(self.allocator, model, false) catch return;
         defer self.allocator.free(ordered);
         for (ordered) |provider| {
-            if (provider.prepare_document_paste != null) providers.append(provider) catch return;
+            if (provider.prepare_document_paste != null) providers.append(self.allocator, provider) catch return;
         }
         if (providers.items.len == 0) {
             self.setCopyMetadata(default_payload, null, &.{});
@@ -1315,7 +1315,7 @@ const ControllerSession = struct {
         }
         potential.append(arena.allocator(), mime.Mimes.uriList) catch {};
 
-        var all_providers = std.array_list.Managed(languages.DocumentPasteEditProvider).init(arena.allocator());
+        var all_providers: std.ArrayList(languages.DocumentPasteEditProvider) = .empty;
         const ordered = self.language_features.document_paste_edit_provider.ordered(self.allocator, model, false) catch return;
         defer self.allocator.free(ordered);
         for (ordered) |provider| {
@@ -1329,7 +1329,7 @@ const ControllerSession = struct {
                     break;
                 }
             }
-            if (matches) all_providers.append(provider) catch {};
+            if (matches) all_providers.append(arena.allocator(), provider) catch {};
         }
         if (all_providers.items.len == 0) {
             if (preferred) |preference| {

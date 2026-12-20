@@ -145,14 +145,14 @@ pub fn load(allocator: std.mem.Allocator, io: std.Io, dir_path: []const u8) ![]L
         }
     }.lessThan);
 
-    var result = std.array_list.Managed(Loaded).init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(Loaded) = .empty;
+    errdefer result.deinit(allocator);
     for (names.items) |name| {
         const bytes = try dir.readFileAlloc(io, name, allocator, .limited(1 << 22));
         defer allocator.free(bytes);
-        try result.append(try parseCase(allocator, name, bytes));
+        try result.append(allocator, try parseCase(allocator, name, bytes));
     }
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }
 
 /// Parses one cassette by name. The returned memory is owned by `allocator`.

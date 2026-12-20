@@ -1,5 +1,5 @@
 const std = @import("std");
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const TestModel = @import("../../port/testSupport.zig").TestModel;
 const TokenizationRegistry = @import("../../../../common/tokenizationRegistry.zig").TokenizationRegistry;
 const ITokenizationSupport = @import("../../../../common/languages.zig").ITokenizationSupport;
@@ -22,26 +22,26 @@ const BracketSupport = struct {
 
     fn tokenizeEncoded(_: *anyopaque, _: std.Io, allocator: std.mem.Allocator, line: []const u8, hasEOL: bool, state: IState) anyerror!EncodedTokenizationResult {
         _ = hasEOL;
-        var tokens = ArrayList(TokenPacked).init(allocator);
-        errdefer tokens.deinit();
+        var tokens: ArrayList(TokenPacked) = .empty;
+        errdefer tokens.deinit(allocator);
         var start: usize = 0;
         var i: usize = 0;
         while (i < line.len) {
             if (line[i] == '"' or line[i] == '\'') {
                 const quote = line[i];
-                if (i > start) try appendToken(&tokens, line[start..i], .Other);
+                if (i > start) try appendToken(allocator, &tokens, line[start..i], .Other);
                 var end = i + 1;
                 while (end < line.len and line[end] != quote) end += 1;
                 if (end < line.len) end += 1;
-                try appendToken(&tokens, line[i..end], .String);
+                try appendToken(allocator, &tokens, line[i..end], .String);
                 i = end;
                 start = end;
             } else {
                 i += 1;
             }
         }
-        if (start < line.len) try appendToken(&tokens, line[start..], .Other);
-        return .{ .tokens = try tokens.toOwnedSlice(), .endState = state };
+        if (start < line.len) try appendToken(allocator, &tokens, line[start..], .Other);
+        return .{ .tokens = try tokens.toOwnedSlice(allocator), .endState = state };
     }
 
     fn interface(self: *BracketSupport) ITokenizationSupport {
@@ -55,11 +55,11 @@ const BracketSupport = struct {
     }
 };
 
-fn appendToken(tokens: *ArrayList(TokenPacked), text: []const u8, tokenType: StandardTokenType) !void {
+fn appendToken(allocator: std.mem.Allocator, tokens: *ArrayList(TokenPacked), text: []const u8, tokenType: StandardTokenType) !void {
     var metadata = TokenMetadata.default;
     metadata.tokenType = tokenType;
     metadata.balancedBrackets = true;
-    try tokens.append(.{ .endOffset = @intCast((if (tokens.items.len > 0) tokens.items[tokens.items.len - 1].endOffset else 0) + text.len), .metadata = metadata });
+    try tokens.append(allocator, .{ .endOffset = @intCast((if (tokens.items.len > 0) tokens.items[tokens.items.len - 1].endOffset else 0) + text.len), .metadata = metadata });
 }
 
 const languageId = "bracketTestLanguage";
@@ -125,7 +125,7 @@ test "bracket pairs: basic pairs and nesting levels" {
     fixture.ctx.model.forceTokenization(1);
 
     var pairs = try fixture.ctx.model.getBracketPairsInRange(fixture.ctx.model.getFullModelRange());
-    defer pairs.deinit();
+    defer pairs.deinit(allocator);
     try std.testing.expectEqual(7, pairs.items.len);
 
     const expectedStarts = [_]usize{ 1, 3, 5, 10, 12, 18, 23 };
@@ -252,11 +252,11 @@ test "bracket pairs: angle brackets are parsed but not colorized by default" {
     fixture.ctx.model.forceTokenization(1);
 
     var all = try fixture.ctx.model.getBracketsInRange(fixture.ctx.model.getFullModelRange(), false);
-    defer all.deinit();
+    defer all.deinit(allocator);
     try std.testing.expectEqual(2, all.items.len);
 
     var colorized = try fixture.ctx.model.getBracketsInRange(fixture.ctx.model.getFullModelRange(), true);
-    defer colorized.deinit();
+    defer colorized.deinit(allocator);
     try std.testing.expectEqual(0, colorized.items.len);
 
     var classes = try bracketClasses(allocator, fixture.ctx.model);
@@ -272,7 +272,7 @@ test "bracket pairs: strings are ignored and unmatched closings are invalid" {
     fixture.ctx.model.forceTokenization(2);
 
     var bracketsInRange = try fixture.ctx.model.getBracketsInRange(fixture.ctx.model.getFullModelRange(), true);
-    defer bracketsInRange.deinit();
+    defer bracketsInRange.deinit(allocator);
     try std.testing.expectEqual(1, bracketsInRange.items.len);
     try std.testing.expect(bracketsInRange.items[0].isInvalid);
     try std.testing.expectEqual(2, bracketsInRange.items[0].range.startLineNumber);
@@ -294,7 +294,7 @@ test "bracket pairs: multi-character brackets" {
     fixture.ctx.model.forceTokenization(1);
 
     var pairs = try fixture.ctx.model.getBracketPairsInRange(fixture.ctx.model.getFullModelRange());
-    defer pairs.deinit();
+    defer pairs.deinit(allocator);
     try std.testing.expectEqual(1, pairs.items.len);
     try std.testing.expectEqualStrings("begin", pairs.items[0].openingBracket);
     try std.testing.expectEqualStrings("end", pairs.items[0].closingBracket.?);
@@ -406,7 +406,7 @@ test "bracket pairs: range query returns enclosing pairs" {
     fixture.ctx.model.forceTokenization(1);
 
     var pairs = try fixture.ctx.model.getBracketPairsInRange(Range.init(1, 3, 1, 4));
-    defer pairs.deinit();
+    defer pairs.deinit(allocator);
     try std.testing.expectEqual(2, pairs.items.len);
     try std.testing.expectEqual(1, pairs.items[0].openingBracketRange.startColumn);
     try std.testing.expectEqual(3, pairs.items[1].openingBracketRange.startColumn);
@@ -420,24 +420,24 @@ test "bracket pairs: model edits reuse incremental AST" {
     fixture.ctx.model.forceTokenization(1);
 
     var first = try fixture.ctx.model.getBracketPairsInRange(fixture.ctx.model.getFullModelRange());
-    defer first.deinit();
+    defer first.deinit(allocator);
     try std.testing.expectEqual(2, first.items.len);
 
     try fixture.ctx.applyEdit(Range.init(1, 5, 1, 5), "x");
 
     var second = try fixture.ctx.model.getBracketPairsInRange(fixture.ctx.model.getFullModelRange());
-    defer second.deinit();
+    defer second.deinit(allocator);
     try std.testing.expectEqual(2, second.items.len);
     try std.testing.expectEqual(5, second.items[0].closingBracketRange.?.endColumn);
 
     try fixture.ctx.applyEdit(Range.init(1, 5, 1, 5), "y");
     var combined = try fixture.ctx.model.getBracketPairsInRange(fixture.ctx.model.getFullModelRange());
-    defer combined.deinit();
+    defer combined.deinit(allocator);
     try std.testing.expectEqual(2, combined.items.len);
 
     try fixture.ctx.applyEdit(Range.init(1, 2, 1, 4), "");
     var third = try fixture.ctx.model.getBracketPairsInRange(fixture.ctx.model.getFullModelRange());
-    defer third.deinit();
+    defer third.deinit(allocator);
     try std.testing.expectEqual(1, third.items.len);
 }
 
@@ -450,7 +450,7 @@ test "bracket pairs: cached ranges follow edits before them" {
     try fixture.ctx.model.bracketPairs().updateNow();
 
     var first = try fixture.ctx.model.getBracketPairsInRange(fixture.ctx.model.getFullModelRange());
-    defer first.deinit();
+    defer first.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 2), first.items.len);
     try std.testing.expectEqual(@as(usize, 1), first.items[1].openingBracketRange.startColumn);
 
@@ -460,7 +460,7 @@ test "bracket pairs: cached ranges follow edits before them" {
     try fixture.ctx.model.bracketPairs().updateNow();
 
     var second = try fixture.ctx.model.getBracketPairsInRange(fixture.ctx.model.getFullModelRange());
-    defer second.deinit();
+    defer second.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 2), second.items.len);
     try std.testing.expectEqual(@as(usize, 5), second.items[1].openingBracketRange.startLineNumber);
     try std.testing.expectEqual(@as(usize, 1), second.items[1].openingBracketRange.startColumn);
@@ -476,7 +476,7 @@ test "bracket pairs: min indentation query" {
     try fixture.ctx.model.bracketPairs().updateNow();
 
     var pairs = try fixture.ctx.model.getBracketPairsInRangeWithMinIndentation(fixture.ctx.model.getFullModelRange());
-    defer pairs.deinit();
+    defer pairs.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 1), pairs.items.len);
     // Upstream's text-node calculation includes the closing-bracket line, so
     // the unindented `}` contributes visible column 0.
@@ -504,7 +504,7 @@ test "bracket pairs: guides carry class names and wrapping columns" {
         .{ .includeInactive = true, .horizontalGuides = .Disabled, .highlightActive = false },
     );
     defer {
-        for (lines) |*line| line.deinit();
+        for (lines) |*line| line.deinit(allocator);
         allocator.free(lines);
     }
 
@@ -536,7 +536,7 @@ test "bracket pairs: text before the closing bracket keeps the closing guide lin
     try fixture.ctx.model.bracketPairs().updateNow();
 
     var pairs = try fixture.ctx.model.getBracketPairsInRangeWithMinIndentation(fixture.ctx.model.getFullModelRange());
-    defer pairs.deinit();
+    defer pairs.deinit(allocator);
     try std.testing.expectEqual(@as(i64, 4), pairs.items[0].minVisibleColumnIndentation);
 
     var guides = GuidesTextModelPart.init(fixture.ctx.model, fixture.ctx.languageService);
@@ -549,7 +549,7 @@ test "bracket pairs: text before the closing bracket keeps the closing guide lin
         .{ .includeInactive = true, .horizontalGuides = .Disabled, .highlightActive = false },
     );
     defer {
-        for (lines) |*line| line.deinit();
+        for (lines) |*line| line.deinit(allocator);
         allocator.free(lines);
     }
     // Text before the closing bracket makes upstream render the horizontal
@@ -588,7 +588,7 @@ test "bracket pairs: guide view merges indentation and bracket guides" {
         },
     );
     defer {
-        for (bracket_guides) |*line| line.deinit();
+        for (bracket_guides) |*line| line.deinit(allocator);
         allocator.free(bracket_guides);
     }
     const active_indent_info = try guides_part.getActiveIndentGuide(
@@ -608,7 +608,7 @@ test "bracket pairs: guide view merges indentation and bracket guides" {
         .enabled,
     );
     defer {
-        for (lines) |*line| line.deinit();
+        for (lines) |*line| line.deinit(allocator);
         allocator.free(lines);
     }
 
@@ -634,7 +634,7 @@ test "bracket pairs: stable ids keep pairings after an incremental edit" {
     try fixture.ctx.model.bracketPairs().updateNow();
 
     var pairs = try fixture.ctx.model.getBracketPairsInRange(fixture.ctx.model.getFullModelRange());
-    defer pairs.deinit();
+    defer pairs.deinit(allocator);
 
     var found_parentheses = false;
     for (pairs.items) |pair| {
@@ -653,14 +653,14 @@ test "bracket pairs: a configuration change invalidates the tree" {
     try fixture.ctx.model.bracketPairs().updateNow();
 
     var before = try fixture.ctx.model.getBracketPairsInRange(fixture.ctx.model.getFullModelRange());
-    defer before.deinit();
+    defer before.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 0), before.items.len);
 
     var brackets = [_]CharacterPair{.{ "{", "}" }};
     try fixture.ctx.languageService.registerLanguageConfiguration(languageId, makeConfig(&brackets, &brackets));
 
     var after = try fixture.ctx.model.getBracketPairsInRange(fixture.ctx.model.getFullModelRange());
-    defer after.deinit();
+    defer after.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 1), after.items.len);
 }
 
@@ -693,7 +693,7 @@ test "bracket pairs: colorized levels use colorizedBracketPairs relations" {
     const full = fixture.ctx.model.getFullModelRange();
 
     var only_colorized = try fixture.ctx.model.getBracketsInRange(full, true);
-    defer only_colorized.deinit();
+    defer only_colorized.deinit(allocator);
     const expected_colorized = [_]struct { start: usize, end: usize, level: isize }{
         .{ .start = 2, .end = 3, .level = 0 },
         .{ .start = 3, .end = 4, .level = 0 },
@@ -712,7 +712,7 @@ test "bracket pairs: colorized levels use colorizedBracketPairs relations" {
     }
 
     var all = try fixture.ctx.model.getBracketsInRange(full, false);
-    defer all.deinit();
+    defer all.deinit(allocator);
     const expected_all = [_]struct { start: usize, end: usize, level: isize }{
         .{ .start = 2, .end = 3, .level = 0 },
         .{ .start = 3, .end = 4, .level = 0 },
@@ -768,7 +768,7 @@ test "bracket pairs: word delimiters are case-insensitive and honor boundaries" 
     lower.ctx.model.forceTokenization(1);
     try lower.ctx.model.bracketPairs().updateNow();
     var lower_pairs = try lower.ctx.model.getBracketPairsInRange(lower.ctx.model.getFullModelRange());
-    defer lower_pairs.deinit();
+    defer lower_pairs.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 1), lower_pairs.items.len);
     try std.testing.expect(lower_pairs.items[0].closingBracketRange != null);
 
@@ -777,7 +777,7 @@ test "bracket pairs: word delimiters are case-insensitive and honor boundaries" 
     upper.ctx.model.forceTokenization(1);
     try upper.ctx.model.bracketPairs().updateNow();
     var upper_pairs = try upper.ctx.model.getBracketPairsInRange(upper.ctx.model.getFullModelRange());
-    defer upper_pairs.deinit();
+    defer upper_pairs.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 1), upper_pairs.items.len);
     try std.testing.expect(upper_pairs.items[0].closingBracketRange != null);
 
@@ -787,7 +787,7 @@ test "bracket pairs: word delimiters are case-insensitive and honor boundaries" 
     prefixed.ctx.model.forceTokenization(1);
     try prefixed.ctx.model.bracketPairs().updateNow();
     var prefixed_pairs = try prefixed.ctx.model.getBracketPairsInRange(prefixed.ctx.model.getFullModelRange());
-    defer prefixed_pairs.deinit();
+    defer prefixed_pairs.deinit(allocator);
     for (prefixed_pairs.items) |pair| {
         try std.testing.expect(pair.closingBracketRange == null);
     }
@@ -798,7 +798,7 @@ test "bracket pairs: word delimiters are case-insensitive and honor boundaries" 
     suffixed.ctx.model.forceTokenization(1);
     try suffixed.ctx.model.bracketPairs().updateNow();
     var suffixed_pairs = try suffixed.ctx.model.getBracketPairsInRange(suffixed.ctx.model.getFullModelRange());
-    defer suffixed_pairs.deinit();
+    defer suffixed_pairs.deinit(allocator);
     for (suffixed_pairs.items) |pair| {
         try std.testing.expect(pair.closingBracketRange == null);
     }

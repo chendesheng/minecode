@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const Emitter = @import("../../../base/common/event.zig").Emitter;
 const Color = @import("../../../base/common/color.zig").Color;
@@ -31,7 +31,7 @@ pub const MinimapTokensColorTracker = struct {
         errdefer allocator.destroy(self);
         self.* = .{
             .allocator = allocator,
-            ._colors = ArrayList(RGBA8).init(allocator),
+            ._colors = .empty,
             ._backgroundIsLight = true,
             ._onDidChange = Emitter(void).init(allocator),
             ._registryListener = null,
@@ -44,7 +44,7 @@ pub const MinimapTokensColorTracker = struct {
     pub fn destroy(self: *MinimapTokensColorTracker) void {
         if (self._registryListener) |id| TokenizationRegistry.instance.unsubscribe(id);
         self._onDidChange.deinit();
-        self._colors.deinit();
+        self._colors.deinit(self.allocator);
         self.allocator.destroy(self);
     }
 
@@ -62,18 +62,18 @@ pub const MinimapTokensColorTracker = struct {
         const map = color_map orelse {
             var i: usize = 0;
             while (i <= ColorId.DefaultBackground) : (i += 1) {
-                try self._colors.append(RGBA8.empty);
+                try self._colors.append(self.allocator, RGBA8.empty);
             }
             self._backgroundIsLight = true;
             return;
         };
 
-        try self._colors.append(RGBA8.empty);
+        try self._colors.append(self.allocator, RGBA8.empty);
         var color_id: usize = 1;
         while (color_id < map.len) : (color_id += 1) {
             const source = map[color_id];
             // Use a VM friendly data-type.
-            try self._colors.append(RGBA8.init(
+            try self._colors.append(self.allocator, RGBA8.init(
                 @intCast(source.r),
                 @intCast(source.g),
                 @intCast(source.b),

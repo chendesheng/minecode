@@ -114,7 +114,7 @@ pub fn RecordChangesSummary(comptime Entries: type, comptime TChange: type) type
         };
         allocator: Allocator,
         values: Values = .{},
-        changes: std.array_list.Managed(Change),
+        changes: std.ArrayList(Change),
 
         pub fn value(self: *const @This(), comptime T: type, key: []const u8) ?T {
             const info = @typeInfo(Entries).@"struct";
@@ -161,7 +161,7 @@ pub fn RecordChangesTracker(comptime Entries: type, comptime TChange: type) type
             if (self.destroyed) return;
             self.destroyed = true;
             if (self.recycled) |summary| {
-                summary.changes.deinit();
+                summary.changes.deinit(summary.allocator);
                 summary.allocator.destroy(summary);
                 self.recycled = null;
             }
@@ -188,7 +188,7 @@ pub fn RecordChangesTracker(comptime Entries: type, comptime TChange: type) type
             };
             summary.* = .{
                 .allocator = self.allocator,
-                .changes = std.array_list.Managed(Summary.Change).init(self.allocator),
+                .changes = .empty,
             };
             return summary;
         }
@@ -201,10 +201,10 @@ pub fn RecordChangesTracker(comptime Entries: type, comptime TChange: type) type
                 const entry = @field(self.entries, name);
                 if (change_context.didChange(entry.erased)) {
                     if (comptime TChange == void) {
-                        try summary.changes.append(.{ .key = name, .change = {} });
+                        try summary.changes.append(summary.allocator, .{ .key = name, .change = {} });
                     } else {
                         const change_val: ?TChange = if (change_context.changeAs(TChange)) |change| change.* else null;
-                        try summary.changes.append(.{ .key = name, .change = change_val });
+                        try summary.changes.append(summary.allocator, .{ .key = name, .change = change_val });
                     }
                 }
             }
@@ -232,7 +232,7 @@ pub fn RecordChangesTracker(comptime Entries: type, comptime TChange: type) type
                 self.recycled = summary;
                 return;
             }
-            summary.changes.deinit();
+            summary.changes.deinit(summary.allocator);
             summary.allocator.destroy(summary);
         }
     };
@@ -351,7 +351,7 @@ pub fn RecordChangesLazyTracker(comptime Entries: type, comptime TChange: type) 
             if (self.destroyed) return;
             self.destroyed = true;
             if (self.recycled) |summary| {
-                summary.changes.deinit();
+                summary.changes.deinit(summary.allocator);
                 summary.allocator.destroy(summary);
                 self.recycled = null;
             }
@@ -383,7 +383,7 @@ pub fn RecordChangesLazyTracker(comptime Entries: type, comptime TChange: type) 
             };
             summary.* = .{
                 .allocator = self.allocator,
-                .changes = std.array_list.Managed(Summary.Change).init(self.allocator),
+                .changes = .empty,
             };
             return summary;
         }
@@ -397,10 +397,10 @@ pub fn RecordChangesLazyTracker(comptime Entries: type, comptime TChange: type) 
                 const entry = @field(entries.*, name);
                 if (change_context.didChange(entry.erased)) {
                     if (comptime TChange == void) {
-                        try summary.changes.append(.{ .key = name, .change = {} });
+                        try summary.changes.append(summary.allocator, .{ .key = name, .change = {} });
                     } else {
                         const change_val: ?TChange = if (change_context.changeAs(TChange)) |change| change.* else null;
-                        try summary.changes.append(.{ .key = name, .change = change_val });
+                        try summary.changes.append(summary.allocator, .{ .key = name, .change = change_val });
                     }
                 }
             }
@@ -429,7 +429,7 @@ pub fn RecordChangesLazyTracker(comptime Entries: type, comptime TChange: type) 
                 self.recycled = summary;
                 return;
             }
-            summary.changes.deinit();
+            summary.changes.deinit(summary.allocator);
             summary.allocator.destroy(summary);
         }
     };

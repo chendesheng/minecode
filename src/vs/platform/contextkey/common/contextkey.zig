@@ -16,7 +16,7 @@
 const std = @import("std");
 const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const Emitter = @import("../../../base/common/event.zig").Emitter;
 const scanner_module = @import("scanner.zig");
 const Scanner = scanner_module.Scanner;
@@ -944,13 +944,13 @@ pub const Parser = struct {
             .allocator = allocator,
             .config = config,
             .scanner = Scanner.init(allocator),
-            .parsing_errors = ArrayList(ParsingError).init(allocator),
+            .parsing_errors = .empty,
         };
     }
 
     pub fn deinit(self: *Parser) void {
         self.scanner.deinit();
-        self.parsing_errors.deinit();
+        self.parsing_errors.deinit(self.allocator);
     }
 
     pub fn lexingErrors(self: *const Parser) []const scanner_module.LexingError {
@@ -963,7 +963,7 @@ pub const Parser = struct {
 
     pub fn parse(self: *Parser, input: []const u8) ParseFailure!?*const Expr {
         if (input.len == 0) {
-            try self.parsing_errors.append(.{
+            try self.parsing_errors.append(self.allocator, .{
                 .message = error_empty_string,
                 .offset = 0,
                 .lexeme = "",
@@ -1129,7 +1129,7 @@ pub const Parser = struct {
                 }
             },
             .EOF => {
-                try self.parsing_errors.append(.{
+                try self.parsing_errors.append(self.allocator, .{
                     .message = error_unexpected_eof,
                     .offset = token.offset,
                     .lexeme = "",
@@ -1280,7 +1280,7 @@ pub const Parser = struct {
     }
 
     fn failUnexpectedToken(self: *Parser, token: Token, additional_info: ?[]const u8) ParseFailure {
-        self.parsing_errors.append(.{
+        self.parsing_errors.append(self.allocator, .{
             .message = error_unexpected_token,
             .offset = token.offset,
             .lexeme = scanner_module.getLexeme(token),
@@ -1294,7 +1294,7 @@ pub const Parser = struct {
     /// offset and hint fields (what the UI/tests consume) are exact.
     fn expectedButGot(self: *Parser, expected: []const u8, got: Token) ParseFailure {
         _ = expected;
-        self.parsing_errors.append(.{
+        self.parsing_errors.append(self.allocator, .{
             .message = "Expected: context key expression",
             .offset = got.offset,
             .lexeme = scanner_module.getLexeme(got),

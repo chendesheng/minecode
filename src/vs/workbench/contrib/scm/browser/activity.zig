@@ -54,7 +54,7 @@ pub const SCMActiveRepositoryController = struct {
     scm_view_service: scm.ISCMViewService,
     activity_service: *ActivityService,
     statusbar_service: *statusbar.StatusbarService,
-    status_entries: std.array_list.Managed(StatusEntry),
+    status_entries: std.ArrayList(StatusEntry),
     provider_entry: ?statusbar.EntryAccessor = null,
     status_arenas: [2]std.heap.ArenaAllocator,
     status_generation: usize = 0,
@@ -95,7 +95,7 @@ pub const SCMActiveRepositoryController = struct {
             .scm_view_service = views,
             .activity_service = activity_service,
             .statusbar_service = statusbar_service,
-            .status_entries = std.array_list.Managed(StatusEntry).init(allocator),
+            .status_entries = .empty,
             .status_arenas = .{ std.heap.ArenaAllocator.init(allocator), std.heap.ArenaAllocator.init(allocator) },
             .context_keys = context_keys,
             .added_observable = undefined,
@@ -110,7 +110,7 @@ pub const SCMActiveRepositoryController = struct {
         errdefer {
             for (&self.status_arenas) |*arena| arena.deinit();
             self.visible_entries.deinit(allocator);
-            self.status_entries.deinit();
+            self.status_entries.deinit(self.allocator);
             allocator.destroy(self);
         }
 
@@ -351,7 +351,7 @@ pub const SCMActiveRepositoryController = struct {
                     } };
                 const accessor = try self.statusbar_service.addEntry(entry, id, .left, priority);
                 errdefer accessor.dispose();
-                try self.status_entries.append(.{ .accessor = accessor, .id = id });
+                try self.status_entries.append(self.allocator, .{ .accessor = accessor, .id = id });
             }
         }
         while (self.status_entries.items.len > state.commands.len) {
@@ -426,7 +426,7 @@ pub const SCMActiveRepositoryController = struct {
         self.clearStatusEntries();
         self.clearProviderEntry();
         if (self.count != 0) self.activity_service.removeActivity("scm", "scm.changes");
-        self.status_entries.deinit();
+        self.status_entries.deinit(self.allocator);
         for (&self.status_arenas) |*arena| arena.deinit();
         self.allocator.destroy(self);
     }

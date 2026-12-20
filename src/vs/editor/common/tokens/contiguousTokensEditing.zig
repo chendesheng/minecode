@@ -5,7 +5,7 @@
 // returning a replacement buffer.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const LineTokens = @import("./lineTokens.zig").LineTokens;
 const usizeSub = @import("../../../base/common/utils.zig").usizeSub;
 const TokenPacked = @import("./lineTokens.zig").TokenPacked;

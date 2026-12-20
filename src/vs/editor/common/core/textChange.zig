@@ -7,7 +7,7 @@
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const strings = @import("../../../base/common/strings.zig");
 const Pair = @import("../../../base/common/utils.zig").Pair;
 const pair = @import("../../../base/common/utils.zig").pair;
@@ -103,18 +103,18 @@ pub const TextChange = struct {
         const newPosition = try reader.takeInt(u32, .big);
         const oldText = String.initOwned(allocator, try _readString(reader, allocator));
         const newText = String.initOwned(allocator, try _readString(reader, allocator));
-        try dest.append(TextChange.init(oldPosition, oldText, newPosition, newText));
+        try dest.append(allocator, TextChange.init(oldPosition, oldText, newPosition, newText));
     }
 };
 
 pub fn compressConsecutiveTextChanges(allocator: Allocator, prevEdits: ArrayList(TextChange), currEdits: []const TextChange) !ArrayList(TextChange) {
     if (prevEdits.items.len == 0) {
-        var result = ArrayList(TextChange).init(allocator);
+        var result: ArrayList(TextChange) = .empty;
         errdefer {
             for (result.items) |*change| change.deinit();
-            result.deinit();
+            result.deinit(allocator);
         }
-        try result.ensureTotalCapacity(currEdits.len);
+        try result.ensureTotalCapacity(allocator, currEdits.len);
         for (currEdits) |change| {
             result.appendAssumeCapacity(try change.clone(allocator));
         }
@@ -133,6 +133,7 @@ pub const TextChangeCompressor = struct {
 
     _currDeltaOffset: isize,
 
+    allocator: std.mem.Allocator,
     _result: ArrayList(TextChange),
 
     const PairTextChange = Pair(TextChange, TextChange);
@@ -145,7 +146,8 @@ pub const TextChangeCompressor = struct {
             ._prevDeltaOffset = 0,
             ._currDeltaOffset = 0,
 
-            ._result = ArrayList(TextChange).init(allocator),
+            .allocator = allocator,
+            ._result = .empty,
         };
     }
 
@@ -228,7 +230,7 @@ pub const TextChangeCompressor = struct {
                 currEdit = split.second;
             }
 
-            try self._result.append(TextChange{
+            try self._result.append(self.allocator, TextChange{
                 .oldPosition = mergePrev.oldPosition,
                 .oldText = mergePrev.oldText,
                 .newPosition = mergeCurr.newPosition,
@@ -244,7 +246,7 @@ pub const TextChangeCompressor = struct {
     }
 
     pub fn _acceptCurr(self: *TextChangeCompressor, currEdit: TextChange) !void {
-        try self._result.append(_rebaseCurr(self._prevDeltaOffset, currEdit));
+        try self._result.append(self.allocator, _rebaseCurr(self._prevDeltaOffset, currEdit));
         self._currDeltaOffset = self._currDeltaOffset + usizeSub(currEdit.newLength(), currEdit.oldLength());
     }
 
@@ -253,7 +255,7 @@ pub const TextChangeCompressor = struct {
     }
 
     pub fn _acceptPrev(self: *TextChangeCompressor, prevEdit: TextChange) !void {
-        try self._result.append(_rebasePrev(self._currDeltaOffset, prevEdit));
+        try self._result.append(self.allocator, _rebasePrev(self._currDeltaOffset, prevEdit));
         self._prevDeltaOffset = self._prevDeltaOffset + usizeSub(prevEdit.newLength(), prevEdit.oldLength());
     }
 
@@ -324,10 +326,10 @@ pub const TextChangeCompressor = struct {
             return;
         }
 
-        const allocator = self._result.allocator;
-        var merged = ArrayList(TextChange).init(allocator);
-        errdefer merged.deinit();
-        try merged.ensureTotalCapacity(self._result.items.len);
+        const allocator = self.allocator;
+        var merged: ArrayList(TextChange) = .empty;
+        errdefer merged.deinit(allocator);
+        try merged.ensureTotalCapacity(allocator, self._result.items.len);
 
         var prev = self._result.items[0];
         for (self._result.items[1..]) |curr| {
@@ -358,7 +360,7 @@ pub const TextChangeCompressor = struct {
         }
         merged.appendAssumeCapacity(prev);
 
-        self._result.deinit();
+        self._result.deinit(self.allocator);
         self._result = merged;
     }
 
@@ -367,10 +369,10 @@ pub const TextChangeCompressor = struct {
             return;
         }
 
-        const allocator = self._result.allocator;
-        var cleaned = ArrayList(TextChange).init(allocator);
-        errdefer cleaned.deinit();
-        try cleaned.ensureTotalCapacity(self._result.items.len);
+        const allocator = self.allocator;
+        var cleaned: ArrayList(TextChange) = .empty;
+        errdefer cleaned.deinit(allocator);
+        try cleaned.ensureTotalCapacity(allocator, self._result.items.len);
 
         for (self._result.items) |item| {
             var edit = item;
@@ -381,7 +383,7 @@ pub const TextChangeCompressor = struct {
             cleaned.appendAssumeCapacity(edit);
         }
 
-        self._result.deinit();
+        self._result.deinit(self.allocator);
         self._result = cleaned;
     }
 };
@@ -407,18 +409,18 @@ fn _readString(reader: *Io.Reader, allocator: Allocator) !std.ArrayList(u8) {
 test "compress consecutive insertions with owned strings" {
     const allocator = std.testing.allocator;
 
-    var prev = ArrayList(TextChange).init(allocator);
-    defer prev.deinit();
-    try prev.append(TextChange.init(
+    var prev: ArrayList(TextChange) = .empty;
+    defer prev.deinit(allocator);
+    try prev.append(allocator, TextChange.init(
         0,
         try String.allocPrint(allocator, "{s}", .{""}),
         0,
         try String.allocPrint(allocator, "{s}", .{"a"}),
     ));
 
-    var curr = ArrayList(TextChange).init(allocator);
-    defer curr.deinit();
-    try curr.append(TextChange.init(
+    var curr: ArrayList(TextChange) = .empty;
+    defer curr.deinit(allocator);
+    try curr.append(allocator, TextChange.init(
         1,
         try String.allocPrint(allocator, "{s}", .{""}),
         1,
@@ -428,7 +430,7 @@ test "compress consecutive insertions with owned strings" {
     var result = try compressConsecutiveTextChanges(allocator, prev, curr.items);
     defer {
         for (result.items) |*change| change.deinit();
-        result.deinit();
+        result.deinit(allocator);
     }
 
     try std.testing.expectEqual(@as(usize, 1), result.items.len);
@@ -448,8 +450,8 @@ test "textChange wire format uses UTF-8 byte lengths" {
     try change.write(&writer);
 
     var reader = Io.Reader.fixed(writer.buffered());
-    var readChanges = ArrayList(TextChange).init(allocator);
-    defer readChanges.deinit();
+    var readChanges: ArrayList(TextChange) = .empty;
+    defer readChanges.deinit(allocator);
     defer {
         for (readChanges.items) |*item| item.deinit();
     }
@@ -462,14 +464,14 @@ test "textChange wire format uses UTF-8 byte lengths" {
 
 test "compress consecutive insertions" {
     const allocator = std.testing.allocator;
-    var prev = ArrayList(TextChange).init(allocator);
-    defer prev.deinit();
-    try prev.append(TextChange.init(3, String.initBorrowed(""), 3, String.initBorrowed("a")));
+    var prev: ArrayList(TextChange) = .empty;
+    defer prev.deinit(allocator);
+    try prev.append(allocator, TextChange.init(3, String.initBorrowed(""), 3, String.initBorrowed("a")));
     var curr = [_]TextChange{TextChange.init(4, String.initBorrowed(""), 4, String.initBorrowed("b"))};
     var result = try compressConsecutiveTextChanges(allocator, prev, &curr);
     defer {
         for (result.items) |*change| change.deinit();
-        result.deinit();
+        result.deinit(allocator);
     }
     try std.testing.expectEqual(@as(usize, 1), result.items.len);
     try std.testing.expectEqualStrings("ab", result.items[0].newText.items);

@@ -1,7 +1,7 @@
 // Port of `src/vs/editor/common/model/bracketPairsTextModelPart/bracketPairsTree/beforeEditPositionMapper.ts`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const length_mod = @import("./length.zig");
 const Length = length_mod.Length;
 
@@ -34,6 +34,7 @@ const EditCache = struct {
 pub const BeforeEditPositionMapper = struct {
     inline_edit: [1]EditCache = undefined,
     inline_len: usize = 0,
+    allocator: Allocator,
     edits: ?ArrayList(EditCache) = null,
     nextEditIdx: usize = 0,
     deltaOldToNewLineCount: isize = 0,
@@ -42,10 +43,11 @@ pub const BeforeEditPositionMapper = struct {
 
     /// Edits must be sorted by offset in ascending order.
     pub fn init(allocator: Allocator, edits: []const TextEditInfo) !BeforeEditPositionMapper {
-        if (edits.len == 0) return .{};
+        if (edits.len == 0) return .{ .allocator = allocator };
         if (edits.len == 1) {
             const edit = edits[0];
             return .{
+                .allocator = allocator,
                 .inline_edit = .{.{
                     .offset = toTL(edit.startOffset),
                     .endOffsetBefore = toTL(edit.endOffset),
@@ -55,7 +57,7 @@ pub const BeforeEditPositionMapper = struct {
             };
         }
         var cache = try ArrayList(EditCache).initCapacity(allocator, edits.len);
-        errdefer cache.deinit();
+        errdefer cache.deinit(allocator);
         for (edits) |edit| {
             cache.appendAssumeCapacity(.{
                 .offset = toTL(edit.startOffset),
@@ -63,11 +65,11 @@ pub const BeforeEditPositionMapper = struct {
                 .endOffsetAfter = toTL(length_mod.lengthAdd(edit.startOffset, edit.newLength)),
             });
         }
-        return .{ .edits = cache };
+        return .{ .allocator = allocator, .edits = cache };
     }
 
     pub fn deinit(self: *BeforeEditPositionMapper) void {
-        if (self.edits) |*cache| cache.deinit();
+        if (self.edits) |*cache| cache.deinit(self.allocator);
     }
 
     fn editSlice(self: *const BeforeEditPositionMapper) []const EditCache {

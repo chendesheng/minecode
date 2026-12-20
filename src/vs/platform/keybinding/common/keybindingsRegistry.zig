@@ -10,7 +10,7 @@
 const std = @import("std");
 const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const key_codes = @import("../../../base/common/keyCodes.zig");
 const key_bindings = @import("../../../base/common/keybindings.zig");
 const LinkedList = @import("../../../base/common/linkedList.zig").LinkedList;
@@ -249,7 +249,7 @@ pub const KeybindingsRegistry = struct {
     }
 
     pub fn registerKeybindingAlias(self: *KeybindingsRegistry, alias: KeybindingAlias) !void {
-        try self.aliases.append(alias);
+        try self.aliases.append(self.allocator, alias);
     }
 
     pub fn getKeybindingAliases(self: *const KeybindingsRegistry) []const KeybindingAlias {
@@ -271,13 +271,13 @@ pub const KeybindingsRegistry = struct {
     /// Returns the merged default keybindings sorted by weight/command.
     /// Items are borrowed; the caller frees only the outer slice.
     pub fn getDefaultKeybindings(self: *KeybindingsRegistry, allocator: Allocator) ![]const *const IKeybindingItem {
-        var result = ArrayList(*const IKeybindingItem).init(allocator);
-        errdefer result.deinit();
+        var result: ArrayList(*const IKeybindingItem) = .empty;
+        errdefer result.deinit(allocator);
         var item_iter = self.items.iterator();
-        while (item_iter.next()) |entry| try result.append(entry.item);
-        for (self.extension_items.items) |item| try result.append(item);
+        while (item_iter.next()) |entry| try result.append(allocator, entry.item);
+        for (self.extension_items.items) |item| try result.append(allocator, item);
         support_sort.stable(*const IKeybindingItem, result.items, {}, itemLessThan);
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     /// Resolves the rules for a specific OS (used by tests and other hosts).
@@ -287,10 +287,10 @@ pub const KeybindingsRegistry = struct {
         allocator: Allocator,
         os: platform.OperatingSystem,
     ) ![]const IKeybindingItem {
-        var result = ArrayList(IKeybindingItem).init(allocator);
+        var result: ArrayList(IKeybindingItem) = .empty;
         errdefer {
             for (result.items) |*item| item.deinit(allocator);
-            result.deinit();
+            result.deinit(allocator);
         }
 
         var rule_iter = self.rules.iterator();
@@ -299,7 +299,7 @@ pub const KeybindingsRegistry = struct {
             const actual = bindToPlatform(rule, os);
             if (actual.primary) |primary| {
                 if (try key_bindings.decodeKeybinding(allocator, .{ .single = primary }, os)) |keybinding| {
-                    try result.append(.{
+                    try result.append(allocator, .{
                         .keybinding = keybinding,
                         .command = rule.id,
                         .commandArgs = rule.args,
@@ -312,7 +312,7 @@ pub const KeybindingsRegistry = struct {
             if (actual.secondary) |secondary| {
                 for (secondary, 0..) |encoded, index| {
                     if (try key_bindings.decodeKeybinding(allocator, .{ .single = encoded }, os)) |keybinding| {
-                        try result.append(.{
+                        try result.append(allocator, .{
                             .keybinding = keybinding,
                             .command = rule.id,
                             .commandArgs = rule.args,
@@ -326,7 +326,7 @@ pub const KeybindingsRegistry = struct {
         }
 
         support_sort.stable(IKeybindingItem, result.items, {}, itemValueLessThan);
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 };
 

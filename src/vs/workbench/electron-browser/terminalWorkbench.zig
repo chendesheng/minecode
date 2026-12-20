@@ -904,7 +904,7 @@ pub const TerminalWorkbench = struct {
             },
             .language_features = &self.language_extensions.features,
             .statusbar = &self.statusbar_api,
-            .reload_jobs = .init(allocator),
+            .reload_jobs = .empty,
             .ui_window = self.ui_window,
         };
         self.multi_diff_opening = .{

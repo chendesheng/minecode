@@ -2,7 +2,7 @@
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const OffsetRange = @import("../ranges/offsetRange.zig").OffsetRange;
 const edit = @import("edit.zig");
 
@@ -142,9 +142,9 @@ pub fn apply(comptime T: type, allocator: Allocator, array_edit: *const ArrayEdi
 
 /// Creates an edit that reverts this edit.
 pub fn inverse(comptime T: type, allocator: Allocator, array_edit: *const ArrayEdit(T), base_val: []const T) !ArrayEdit(T) {
-    var replacements = ArrayList(ArrayReplacement(T)).init(allocator);
-    defer replacements.deinit();
-    try replacements.ensureTotalCapacity(array_edit.replacements.len);
+    var replacements: ArrayList(ArrayReplacement(T)) = .empty;
+    defer replacements.deinit(allocator);
+    try replacements.ensureTotalCapacity(allocator, array_edit.replacements.len);
 
     var offset: isize = 0;
     for (array_edit.replacements) |replacement| {

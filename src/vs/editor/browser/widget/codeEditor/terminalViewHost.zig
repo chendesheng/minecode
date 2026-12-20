@@ -215,7 +215,7 @@ pub const TerminalViewHost = struct {
     current_line_margin: CurrentLineHighlightOverlay,
     view_cursors: ViewCursors,
     lines_adapter: LinesAdapter,
-    offsets: std.ArrayListUnmanaged(f64) = .empty,
+    offsets: std.ArrayList(f64) = .empty,
     selections: []Selection = &.{},
     max_line_width: f64 = 0,
     /// Resets the view-model decoration resolver when the line mapping or the

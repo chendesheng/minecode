@@ -43,7 +43,7 @@ test "brackets: Basic" {
 
     var brackets = try buildLanguageBrackets(allocator, config);
     defer {
-        brackets.defs.deinit();
+        brackets.defs.deinit(allocator);
         brackets.all.deinit(allocator);
     }
 

@@ -45,7 +45,7 @@ pub const LanguageService = struct {
     mime_types: std.StringHashMap([]const u8),
     language_names: std.StringHashMap([]const u8),
     languages_changed: ?*observableSignalModule.ObservableSignal(void) = null,
-    selections: std.array_list.Managed(*Selection),
+    selections: std.ArrayList(*Selection),
     /// Path/first-line language associations, created on the first language
     /// registration (upstream keeps a module-level registry).
     associations: ?*languages_associations.LanguageAssociations,
@@ -82,7 +82,7 @@ pub const LanguageService = struct {
             .languages = std.StringHashMap(LanguageRegistryEntry).init(allocator),
             .mime_types = std.StringHashMap([]const u8).init(allocator),
             .language_names = std.StringHashMap([]const u8).init(allocator),
-            .selections = std.array_list.Managed(*Selection).init(allocator),
+            .selections = .empty,
             .associations = null,
             .onDidRequestBasicLanguageFeatures = Emitter([]const u8).init(allocator),
             .onDidRequestRichLanguageFeatures = Emitter([]const u8).init(allocator),
@@ -290,11 +290,11 @@ pub const LanguageService = struct {
     }
 
     pub fn getSortedRegisteredLanguageNames(self: *LanguageService, allocator: Allocator) ![]LanguageNameIdPair {
-        var result = std.array_list.Managed(LanguageNameIdPair).init(allocator);
+        var result: std.ArrayList(LanguageNameIdPair) = .empty;
         var iterator = self.languages.valueIterator();
         while (iterator.next()) |entry| {
             if (entry.aliases) |aliases| {
-                if (aliases.len > 0) try result.append(.{ .languageName = aliases[0], .languageId = entry.id });
+                if (aliases.len > 0) try result.append(allocator, .{ .languageName = aliases[0], .languageId = entry.id });
             }
         }
         support_sort.stable(LanguageNameIdPair, result.items, {}, struct {
@@ -309,7 +309,7 @@ pub const LanguageService = struct {
                 return a.languageName.len < b.languageName.len;
             }
         }.lessThan);
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     pub fn getIcon(self: *LanguageService, language_id: []const u8) ?LanguageIcon {
@@ -356,7 +356,7 @@ pub const LanguageService = struct {
         };
         errdefer selection.reaction.destroy();
         errdefer selection.emitter.deinit();
-        try self.selections.append(selection);
+        try self.selections.append(self.allocator, selection);
         return selection;
     }
 
@@ -430,7 +430,7 @@ pub const LanguageService = struct {
             selection.emitter.deinit();
             self.allocator.destroy(selection);
         }
-        self.selections.deinit();
+        self.selections.deinit(self.allocator);
         if (self.languages_changed) |signal| signal.destroy();
         if (self.associations) |associations| associations.deinit();
         self.languages.deinit();

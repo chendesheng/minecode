@@ -3,7 +3,7 @@
 const std = @import("std");
 const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const strings = @import("../../../base/common/strings.zig");
 const viewModel = @import("../viewModel.zig");
@@ -41,15 +41,15 @@ const PendingChanges = struct {
             .allocator = allocator,
             .has_pending = false,
             .inserts = .empty,
-            .changes = ArrayList(PendingChange).init(allocator),
-            .removes = ArrayList(PendingRemove).init(allocator),
+            .changes = .empty,
+            .removes = .empty,
         };
     }
 
     fn deinit(self: *PendingChanges) void {
         self.inserts.deinit(self.allocator);
-        self.changes.deinit();
-        self.removes.deinit();
+        self.changes.deinit(self.allocator);
+        self.removes.deinit(self.allocator);
     }
 
     fn insert(self: *PendingChanges, whitespace: *EditorWhitespace) !void {
@@ -59,12 +59,12 @@ const PendingChanges = struct {
 
     fn change(self: *PendingChanges, pending_change: PendingChange) !void {
         self.has_pending = true;
-        try self.changes.append(pending_change);
+        try self.changes.append(self.allocator, pending_change);
     }
 
     fn remove(self: *PendingChanges, pending_remove: PendingRemove) !void {
         self.has_pending = true;
-        try self.removes.append(pending_remove);
+        try self.removes.append(self.allocator, pending_remove);
     }
 
     fn commit(self: *PendingChanges, lines_layout: *LinesLayout) !void {
@@ -663,8 +663,8 @@ pub const LinesLayout = struct {
             current_line_relative_offset -= big_numbers_delta;
         }
 
-        var lines_offsets = ArrayList(f64).init(allocator);
-        errdefer lines_offsets.deinit();
+        var lines_offsets: ArrayList(f64) = .empty;
+        errdefer lines_offsets.deinit(allocator);
 
         const vertical_center = vertical_offset1 + (vertical_offset2 - vertical_offset1) / 2;
         var centered_line_number: ?usize = null;
@@ -683,7 +683,7 @@ pub const LinesLayout = struct {
 
             // Count current line height in the vertical offsets
             current_vertical_offset += line_height;
-            try lines_offsets.append(current_line_relative_offset);
+            try lines_offsets.append(allocator, current_line_relative_offset);
 
             // Next line starts immediately after this one
             current_line_relative_offset += line_height;
@@ -736,7 +736,7 @@ pub const LinesLayout = struct {
                 .bigNumbersDelta = big_numbers_delta,
                 .startLineNumber = start_line_number,
                 .endLineNumber = end_line_number,
-                .relativeVerticalOffset = try lines_offsets.toOwnedSlice(),
+                .relativeVerticalOffset = try lines_offsets.toOwnedSlice(allocator),
                 .centeredLineNumber = centered_line_number.?,
                 .completelyVisibleStartLineNumber = completely_visible_start_line_number,
                 .completelyVisibleEndLineNumber = completely_visible_end_line_number,
@@ -826,22 +826,22 @@ pub const LinesLayout = struct {
         const start_index = try self.getWhitespaceIndexAtOrAfterVerticallOffset(vertical_offset1) orelse return &.{};
         const end_index = self.getWhitespacesCount() - 1;
 
-        var result = ArrayList(IViewWhitespaceViewportData).init(allocator);
-        errdefer result.deinit();
+        var result: ArrayList(IViewWhitespaceViewportData) = .empty;
+        errdefer result.deinit(allocator);
 
         var i = start_index;
         while (i <= end_index) : (i += 1) {
             const top = try self.getVerticalOffsetForWhitespaceIndex(i);
             if (top >= vertical_offset2) break;
             const whitespace = self._arr.items[i];
-            try result.append(.{
+            try result.append(allocator, .{
                 .id = whitespace.id,
                 .afterLineNumber = whitespace.afterLineNumber,
                 .verticalOffset = top,
                 .height = whitespace.height,
             });
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     /// Get all whitespaces. The returned slice is owned by the caller, while the

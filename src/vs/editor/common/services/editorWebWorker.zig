@@ -132,5 +132,5 @@ pub fn computeDefaultDocumentColors(a: Allocator, model: ITextModel) ![]const @i
     };
     var target = model;
     var values = try colors.computeDefaultDocumentColors(a, .{ .context = &target, .getValue = Target.getValue, .positionAt = Target.positionAt });
-    return values.toOwnedSlice();
+    return values.toOwnedSlice(a);
 }

@@ -41,7 +41,7 @@ pub const MainThreadDiagnostics = struct {
     marker_service: *MarkerService,
     proxy: HostProxy,
     active_owners: std.StringHashMap(void),
-    pending: std.array_list.Managed(Pending),
+    pending: std.ArrayList(Pending),
     document_provider: ?DocumentProvider = null,
     listener: ?@import("../../../base/common/event.zig").Emitter(MarkerChangeEvent).ListenerId = null,
     ext_host_id: []const u8 = "extHost1",
@@ -53,7 +53,7 @@ pub const MainThreadDiagnostics = struct {
             .marker_service = marker_service,
             .proxy = proxy,
             .active_owners = std.StringHashMap(void).init(allocator),
-            .pending = std.array_list.Managed(Pending).init(allocator),
+            .pending = .empty,
             .document_provider = document_provider,
         };
         self.listener = try marker_service.on_marker_changed.listen(self, onMarkerChanged);
@@ -64,7 +64,7 @@ pub const MainThreadDiagnostics = struct {
         if (self.listener) |listener| self.marker_service.on_marker_changed.unlisten(listener);
         self.clearOwnMarkers();
         for (self.pending.items) |item| self.allocator.free(item.key);
-        self.pending.deinit();
+        self.pending.deinit(self.allocator);
         self.active_owners.deinit();
         self.allocator.destroy(self);
     }
@@ -109,10 +109,10 @@ pub const MainThreadDiagnostics = struct {
                 try self.marker_service.changeOne(owner, resource, &.{}, .{ .is_truncated = is_truncated });
             } else {
                 const model = if (self.document_provider) |provider| provider.model_for(provider.context, resource) else null;
-                var data = std.array_list.Managed(markers.MarkerData).init(arena);
+                var data: std.ArrayList(markers.MarkerData) = .empty;
                 for (marker_values.array.items) |value| {
                     if (value != .object) continue;
-                    try data.append(try markerDataFromJson(value.object, arena, self.ext_host_id, model));
+                    try data.append(arena, try markerDataFromJson(value.object, arena, self.ext_host_id, model));
                 }
                 try self.marker_service.changeOne(owner, resource, data.items, .{ .is_truncated = is_truncated });
             }
@@ -133,7 +133,7 @@ pub const MainThreadDiagnostics = struct {
                 }
             }
             if (already) continue;
-            try self.pending.append(.{ .key = try self.allocator.dupe(u8, key) });
+            try self.pending.append(self.allocator, .{ .key = try self.allocator.dupe(u8, key) });
         }
     }
 
@@ -197,14 +197,14 @@ pub const MainThreadDiagnostics = struct {
                 // data, so the data must not borrow strings from `all`.
                 var data_arena = std.heap.ArenaAllocator.init(self.allocator);
                 defer data_arena.deinit();
-                var data = std.array_list.Managed(markers.MarkerData).init(self.allocator);
-                defer data.deinit();
+                var data: std.ArrayList(markers.MarkerData) = .empty;
+                defer data.deinit(self.allocator);
                 for (all) |marker| {
                     if (!std.mem.eql(u8, marker.key, key_ptr.*)) continue;
                     if (marker.origin) |origin| {
                         if (std.mem.eql(u8, origin, self.ext_host_id)) continue;
                     }
-                    data.append(markerDataFromMarkerCopy(data_arena.allocator(), marker) catch continue) catch {};
+                    data.append(self.allocator, markerDataFromMarkerCopy(data_arena.allocator(), marker) catch continue) catch {};
                 }
                 self.marker_service.changeOne(owner, resource, data.items, null) catch {};
             }
@@ -297,12 +297,12 @@ fn markerDataFromJson(object: std.json.ObjectMap, arena: Allocator, ext_host_id:
     }
     if (object.get("relatedInformation")) |related| {
         if (related == .array) {
-            var values = std.array_list.Managed(markers.RelatedInformation).init(arena);
+            var values: std.ArrayList(markers.RelatedInformation) = .empty;
             for (related.array.items) |entry| {
                 if (entry != .object) continue;
                 const resource = entry.object.get("resource") orelse continue;
                 const components = try std_uri.componentsFromJson(resource, arena);
-                try values.append(.{
+                try values.append(arena, .{
                     .resource = .{ .scheme = components.scheme, .authority = components.authority, .path = components.path, .query = components.query, .fragment = components.fragment },
                     .message = try stringField(arena, entry.object, "message"),
                     .start_line_number = markerCoordinate(entry.object, "startLineNumber"),
@@ -311,7 +311,7 @@ fn markerDataFromJson(object: std.json.ObjectMap, arena: Allocator, ext_host_id:
                     .end_column = markerCoordinate(entry.object, "endColumn"),
                 });
             }
-            result.related_information = try values.toOwnedSlice();
+            result.related_information = try values.toOwnedSlice(arena);
         }
     }
     return result;

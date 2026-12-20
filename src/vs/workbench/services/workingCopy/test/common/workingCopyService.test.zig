@@ -17,9 +17,9 @@ const TestWorkingCopy = struct {
     label: []const u8,
     dirty: bool = false,
     modified: bool = false,
-    dirty_listeners: std.array_list.Managed(WorkingCopyListener),
-    content_listeners: std.array_list.Managed(WorkingCopyListener),
-    save_listeners: std.array_list.Managed(WorkingCopyListener),
+    dirty_listeners: std.ArrayList(WorkingCopyListener),
+    content_listeners: std.ArrayList(WorkingCopyListener),
+    save_listeners: std.ArrayList(WorkingCopyListener),
 
     fn create(allocator: Allocator, resource_path: []const u8, type_identifier: []const u8, dirty: bool) !*TestWorkingCopy {
         const self = try allocator.create(TestWorkingCopy);
@@ -30,9 +30,9 @@ const TestWorkingCopy = struct {
             .label = try allocator.dupe(u8, std.fs.path.basename(resource_path)),
             .dirty = dirty,
             .modified = dirty,
-            .dirty_listeners = std.array_list.Managed(WorkingCopyListener).init(allocator),
-            .content_listeners = std.array_list.Managed(WorkingCopyListener).init(allocator),
-            .save_listeners = std.array_list.Managed(WorkingCopyListener).init(allocator),
+            .dirty_listeners = .empty,
+            .content_listeners = .empty,
+            .save_listeners = .empty,
         };
         return self;
     }
@@ -42,9 +42,9 @@ const TestWorkingCopy = struct {
         allocator.free(self.resource_path);
         allocator.free(self.type_identifier);
         allocator.free(self.label);
-        self.dirty_listeners.deinit();
-        self.content_listeners.deinit();
-        self.save_listeners.deinit();
+        self.dirty_listeners.deinit(self.allocator);
+        self.content_listeners.deinit(self.allocator);
+        self.save_listeners.deinit(self.allocator);
         allocator.destroy(self);
     }
 
@@ -92,10 +92,10 @@ const TestWorkingCopy = struct {
         return self.modified;
     }
 
-    fn addListener(list: *std.array_list.Managed(WorkingCopyListener), listener: WorkingCopyListener) void {
-        list.append(listener) catch {};
+    fn addListener(allocator: std.mem.Allocator, list: *std.ArrayList(WorkingCopyListener), listener: WorkingCopyListener) void {
+        list.append(allocator, listener) catch {};
     }
-    fn removeListener(list: *std.array_list.Managed(WorkingCopyListener), listener: WorkingCopyListener) void {
+    fn removeListener(list: *std.ArrayList(WorkingCopyListener), listener: WorkingCopyListener) void {
         var index: usize = 0;
         while (index < list.items.len) : (index += 1) {
             const current = list.items[index];
@@ -108,7 +108,7 @@ const TestWorkingCopy = struct {
 
     fn addDirty(context: *anyopaque, listener: WorkingCopyListener) void {
         const self: *TestWorkingCopy = @ptrCast(@alignCast(context));
-        addListener(&self.dirty_listeners, listener);
+        addListener(self.allocator, &self.dirty_listeners, listener);
     }
     fn removeDirty(context: *anyopaque, listener: WorkingCopyListener) void {
         const self: *TestWorkingCopy = @ptrCast(@alignCast(context));
@@ -116,7 +116,7 @@ const TestWorkingCopy = struct {
     }
     fn addContent(context: *anyopaque, listener: WorkingCopyListener) void {
         const self: *TestWorkingCopy = @ptrCast(@alignCast(context));
-        addListener(&self.content_listeners, listener);
+        addListener(self.allocator, &self.content_listeners, listener);
     }
     fn removeContent(context: *anyopaque, listener: WorkingCopyListener) void {
         const self: *TestWorkingCopy = @ptrCast(@alignCast(context));
@@ -124,7 +124,7 @@ const TestWorkingCopy = struct {
     }
     fn addSave(context: *anyopaque, listener: WorkingCopyListener) void {
         const self: *TestWorkingCopy = @ptrCast(@alignCast(context));
-        addListener(&self.save_listeners, listener);
+        addListener(self.allocator, &self.save_listeners, listener);
     }
     fn removeSave(context: *anyopaque, listener: WorkingCopyListener) void {
         const self: *TestWorkingCopy = @ptrCast(@alignCast(context));

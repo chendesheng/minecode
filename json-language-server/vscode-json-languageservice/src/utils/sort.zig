@@ -73,7 +73,7 @@ fn findJsoncPropertyTree(arena: Allocator, formatted_doc: *TextDocument) !*Prope
     var end_index_of_last_non_trivia: u32 = 0;
 
     var beginning_line_number: u32 = 0;
-    var container_stack: std.ArrayListUnmanaged(Container) = .empty;
+    var container_stack: std.ArrayList(Container) = .empty;
 
     var update_last_property_end = false;
     var update_beginning_line = false;
@@ -262,10 +262,10 @@ fn sortJsoncDocument(allocator: Allocator, arena: Allocator, json_doc: *TextDocu
         return sorted_doc;
     }
 
-    var queue: std.ArrayListUnmanaged(SortingRange) = .empty;
+    var queue: std.ArrayList(SortingRange) = .empty;
     try updateSortingQueue(arena, &queue, property_tree, property_tree.beginning_line_number orelse 0);
 
-    var scratch: std.ArrayListUnmanaged(u8) = .empty;
+    var scratch: std.ArrayList(u8) = .empty;
     defer scratch.deinit(allocator);
 
     var head: usize = 0;
@@ -350,7 +350,7 @@ fn sortProperties(properties: []*PropertyTree) void {
     }.lessThan);
 }
 
-fn updateSortingQueue(arena: Allocator, queue: *std.ArrayListUnmanaged(SortingRange), property_tree: *PropertyTree, beginning_line: u32) Allocator.Error!void {
+fn updateSortingQueue(arena: Allocator, queue: *std.ArrayList(SortingRange), property_tree: *PropertyTree, beginning_line: u32) Allocator.Error!void {
     if (property_tree.children_properties.items.len == 0) return;
     if (property_tree.type == .object) {
         var min_begin: u32 = std.math.maxInt(u32);
@@ -371,7 +371,7 @@ fn updateSortingQueue(arena: Allocator, queue: *std.ArrayListUnmanaged(SortingRa
     }
 }
 
-fn updateSortingQueueForArrayProperties(arena: Allocator, queue: *std.ArrayListUnmanaged(SortingRange), property_tree: *PropertyTree, beginning_line: u32) Allocator.Error!void {
+fn updateSortingQueueForArrayProperties(arena: Allocator, queue: *std.ArrayList(SortingRange), property_tree: *PropertyTree, beginning_line: u32) Allocator.Error!void {
     const parent_begin = property_tree.beginning_line_number orelse 0;
     for (property_tree.children_properties.items) |sub| {
         const sub_begin = sub.beginning_line_number orelse continue;

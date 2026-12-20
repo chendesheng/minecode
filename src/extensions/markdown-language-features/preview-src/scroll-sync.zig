@@ -23,7 +23,7 @@ pub fn getElementsForSourceLine(document: *Document, target_line: f64) Found {
 pub fn getElementsForSourceLineRange(document: *Document, start_line: f64, end_line: f64) []const *const Element {
     const range_start = @floor(start_line);
     const range_end = @max(range_start + 1, @ceil(end_line));
-    var result = std.array_list.Managed(*const Element).init(document.arena.allocator());
+    var result: std.ArrayList(*const Element) = .empty;
     const lines = document.elements[0..];
     for (lines, 0..) |*element, index| {
         if (element.line < 0) continue;
@@ -36,10 +36,10 @@ pub fn getElementsForSourceLineRange(document: *Document, start_line: f64, end_l
         else
             element.line + 1;
         if (rangesIntersect(range_start, range_end, element_start, element_end)) {
-            result.append(element) catch return &.{};
+            result.append(document.arena.allocator(), element) catch return &.{};
         }
     }
-    return result.toOwnedSlice() catch &.{};
+    return result.toOwnedSlice(document.arena.allocator()) catch &.{};
 }
 
 fn rangesIntersect(start_a: f64, end_a: f64, start_b: f64, end_b: f64) bool {

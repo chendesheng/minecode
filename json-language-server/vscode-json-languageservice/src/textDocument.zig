@@ -22,15 +22,15 @@ pub const TextDocument = struct {
     uri: []u8,
     language_id: []u8,
     version: i64,
-    content: std.ArrayListUnmanaged(u8),
-    line_offsets: ?std.ArrayListUnmanaged(usize) = null,
+    content: std.ArrayList(u8),
+    line_offsets: ?std.ArrayList(usize) = null,
 
     pub fn create(allocator: Allocator, uri: []const u8, language_id: []const u8, version: i64, text: []const u8) !TextDocument {
         const uri_copy = try allocator.dupe(u8, uri);
         errdefer allocator.free(uri_copy);
         const lang_copy = try allocator.dupe(u8, language_id);
         errdefer allocator.free(lang_copy);
-        var buf: std.ArrayListUnmanaged(u8) = .empty;
+        var buf: std.ArrayList(u8) = .empty;
         errdefer buf.deinit(allocator);
         try buf.appendSlice(allocator, text);
         return .{
@@ -44,7 +44,7 @@ pub const TextDocument = struct {
         };
     }
 
-    /// Adopts an existing owned `ArrayListUnmanaged(u8)` (for example converted
+    /// Adopts an existing owned `std.ArrayList(u8)` (for example converted
     /// from `TextModel.getValue`'s `String.toArrayList`) without copying bytes.
     pub fn fromOwnedBuffer(
         allocator: Allocator,
@@ -52,7 +52,7 @@ pub const TextDocument = struct {
         language_id: []const u8,
         version: i64,
         content_allocator: Allocator,
-        owned_buffer: std.ArrayListUnmanaged(u8),
+        owned_buffer: std.ArrayList(u8),
     ) !TextDocument {
         const uri_copy = try allocator.dupe(u8, uri);
         errdefer allocator.free(uri_copy);
@@ -81,7 +81,7 @@ pub const TextDocument = struct {
         return create(allocator, self.uri, self.language_id, self.version, self.content.items);
     }
 
-    pub fn replaceOwnedBuffer(self: *TextDocument, version: i64, content_allocator: Allocator, owned_buffer: std.ArrayListUnmanaged(u8)) void {
+    pub fn replaceOwnedBuffer(self: *TextDocument, version: i64, content_allocator: Allocator, owned_buffer: std.ArrayList(u8)) void {
         self.content.deinit(self.content_allocator);
         self.content_allocator = content_allocator;
         self.content = owned_buffer;
@@ -164,7 +164,7 @@ pub const TextDocument = struct {
             }
 
             // General incremental update: compute line starts inside `new_text`, splice into `lo`, shift tail.
-            var added: std.ArrayListUnmanaged(usize) = .empty;
+            var added: std.ArrayList(usize) = .empty;
             defer added.deinit(self.allocator);
             if (has_new_nl) {
                 var i: usize = 0;
@@ -241,7 +241,7 @@ pub const TextDocument = struct {
         }.lessThan);
 
         const text = doc.getText();
-        var out: std.ArrayListUnmanaged(u8) = .empty;
+        var out: std.ArrayList(u8) = .empty;
         errdefer out.deinit(allocator);
         try out.ensureTotalCapacity(allocator, text.len);
         var last_offset: usize = 0;
@@ -284,8 +284,8 @@ fn findLineForOffset(line_offsets: []const usize, offset: usize) usize {
     return low - 1;
 }
 
-fn computeLineOffsets(allocator: Allocator, text: []const u8) !std.ArrayListUnmanaged(usize) {
-    var result: std.ArrayListUnmanaged(usize) = .empty;
+fn computeLineOffsets(allocator: Allocator, text: []const u8) !std.ArrayList(usize) {
+    var result: std.ArrayList(usize) = .empty;
     errdefer result.deinit(allocator);
     try result.ensureTotalCapacity(allocator, @max(@as(usize, 16), text.len / 32 + 1));
     result.appendAssumeCapacity(0);

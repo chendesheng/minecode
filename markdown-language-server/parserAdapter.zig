@@ -121,8 +121,8 @@ const max_recursion_depth: usize = 512;
 const Context = struct {
     arena: Allocator,
     document: *const TextDocument,
-    tokens: std.array_list.Managed(Token),
-    inline_code: std.array_list.Managed(Range),
+    tokens: std.ArrayList(Token),
+    inline_code: std.ArrayList(Range),
     depth: usize = 0,
 };
 
@@ -143,12 +143,12 @@ pub fn parse(allocator: Allocator, document: *const TextDocument) ParseError!Par
     var context = Context{
         .arena = arena,
         .document = document,
-        .tokens = std.array_list.Managed(Token).init(arena),
-        .inline_code = std.array_list.Managed(Range).init(arena),
+        .tokens = .empty,
+        .inline_code = .empty,
     };
     try collectTokens(&context, root);
 
-    const tokens = try context.tokens.toOwnedSlice();
+    const tokens = try context.tokens.toOwnedSlice(context.arena);
     // Compute the no-link ranges before moving `arena_state` into the result.
     // `arena` points at the local `arena_state`; allocating through it after
     // the arena has been copied into the returned struct would push new nodes
@@ -186,8 +186,8 @@ pub fn parseCompact(
     var context = Context{
         .arena = ast_arena,
         .document = document,
-        .tokens = std.array_list.Managed(Token).init(ast_arena),
-        .inline_code = std.array_list.Managed(Range).init(ast_arena),
+        .tokens = .empty,
+        .inline_code = .empty,
     };
     try collectTokens(&context, root);
 
@@ -225,24 +225,24 @@ pub fn collectSmartSelect(
     var context = SmartSelectContext{
         .arena = arena,
         .document = document,
-        .blocks = std.array_list.Managed(SmartSelectToken).init(arena),
-        .inline_spans = std.array_list.Managed(InlineSpan).init(arena),
-        .table_cells = std.array_list.Managed(TableCellSpan).init(arena),
+        .blocks = .empty,
+        .inline_spans = .empty,
+        .table_cells = .empty,
     };
     try collectSmartSelectBlock(&context, root);
     return .{
-        .blocks = try context.blocks.toOwnedSlice(),
-        .inline_spans = try context.inline_spans.toOwnedSlice(),
-        .table_cells = try context.table_cells.toOwnedSlice(),
+        .blocks = try context.blocks.toOwnedSlice(context.arena),
+        .inline_spans = try context.inline_spans.toOwnedSlice(context.arena),
+        .table_cells = try context.table_cells.toOwnedSlice(context.arena),
     };
 }
 
 const SmartSelectContext = struct {
     arena: Allocator,
     document: *const TextDocument,
-    blocks: std.array_list.Managed(SmartSelectToken),
-    inline_spans: std.array_list.Managed(InlineSpan),
-    table_cells: std.array_list.Managed(TableCellSpan),
+    blocks: std.ArrayList(SmartSelectToken),
+    inline_spans: std.ArrayList(InlineSpan),
+    table_cells: std.ArrayList(TableCellSpan),
     depth: usize = 0,
 };
 
@@ -257,7 +257,7 @@ const RawInlineSpan = struct {
 const InlineCollectContext = struct {
     arena: Allocator,
     source: []const u8,
-    spans: *std.array_list.Managed(RawInlineSpan),
+    spans: *std.ArrayList(RawInlineSpan),
     claims: *std.AutoHashMap(usize, usize),
     depth: usize = 0,
 };
@@ -275,13 +275,13 @@ fn collectSmartSelectBlock(context: *SmartSelectContext, node: *markdown.Node) P
         },
         .paragraph => {
             if (blockMap(node)) |map| {
-                try context.blocks.append(.{ .kind = .paragraph, .map = map });
+                try context.blocks.append(context.arena, .{ .kind = .paragraph, .map = map });
             }
             try collectSmartSelectInlineChildren(context, node);
         },
         .list => |list| {
             if (blockMap(node)) |map| {
-                try context.blocks.append(.{
+                try context.blocks.append(context.arena, .{
                     .kind = if (list.ordered) .ordered_list else .bullet_list,
                     .map = map,
                 });
@@ -290,32 +290,32 @@ fn collectSmartSelectBlock(context: *SmartSelectContext, node: *markdown.Node) P
         },
         .list_item => {
             if (blockMap(node)) |map| {
-                try context.blocks.append(.{ .kind = .list_item, .map = map });
+                try context.blocks.append(context.arena, .{ .kind = .list_item, .map = map });
             }
             try collectSmartSelectChildren(context, node);
         },
         .blockquote => {
             if (blockMap(node)) |map| {
-                try context.blocks.append(.{ .kind = .blockquote, .map = map });
+                try context.blocks.append(context.arena, .{ .kind = .blockquote, .map = map });
             }
             try collectSmartSelectChildren(context, node);
         },
         .table => try collectSmartSelectTable(context, node),
         .code => {
             if (codeToken(context.document, node)) |token| {
-                try context.blocks.append(.{ .kind = token.kind, .map = token.map });
+                try context.blocks.append(context.arena, .{ .kind = token.kind, .map = token.map });
             }
         },
         .html => |html| {
             if (!isBlockHtmlNode(node)) return;
             if (isAutolinkHtml(html)) return;
             if (blockMap(node)) |map| {
-                try context.blocks.append(.{ .kind = .html_block, .map = map });
+                try context.blocks.append(context.arena, .{ .kind = .html_block, .map = map });
             }
         },
         .thematic_break => {
             if (blockMap(node)) |map| {
-                try context.blocks.append(.{ .kind = .hr, .map = map });
+                try context.blocks.append(context.arena, .{ .kind = .hr, .map = map });
             }
         },
         else => try collectSmartSelectChildren(context, node),
@@ -328,7 +328,7 @@ fn collectSmartSelectChildren(context: *SmartSelectContext, node: *markdown.Node
 }
 
 fn collectSmartSelectInlineChildren(context: *SmartSelectContext, node: *markdown.Node) ParseError!void {
-    var raw = std.array_list.Managed(RawInlineSpan).init(context.arena);
+    var raw: std.ArrayList(RawInlineSpan) = .empty;
     var claims = std.AutoHashMap(usize, usize).init(context.arena);
     var inline_context = InlineCollectContext{
         .arena = context.arena,
@@ -343,7 +343,7 @@ fn collectSmartSelectInlineChildren(context: *SmartSelectContext, node: *markdow
 
 fn appendDocumentInlineSpans(context: *SmartSelectContext, raw_spans: []const RawInlineSpan) ParseError!void {
     for (raw_spans) |span| {
-        try context.inline_spans.append(.{
+        try context.inline_spans.append(context.arena, .{
             .kind = span.kind,
             .start = context.document.positionAt(span.start),
             .end = context.document.positionAt(span.end),
@@ -415,7 +415,7 @@ fn appendEmphasisInlineSpan(
 
     try context.claims.put(content_start, claimed_open + required);
     try context.claims.put(content_end, claimed_close + required);
-    try context.spans.append(.{
+    try context.spans.append(context.arena, .{
         .kind = if (is_strong) .strong else .emphasis,
         .start = full_start,
         .end = full_end,
@@ -435,7 +435,7 @@ fn appendCodeInlineSpan(context: *InlineCollectContext, start: usize, end: usize
     const content_start = start + open_len;
     const content_end = end - close_len;
     if (content_start > content_end) return;
-    try context.spans.append(.{
+    try context.spans.append(context.arena, .{
         .kind = .code,
         .start = start,
         .end = end,
@@ -474,12 +474,12 @@ fn countMarkerRunAfter(source: []const u8, offset: usize, marker: u8) usize {
 
 fn collectSmartSelectTable(context: *SmartSelectContext, node: *markdown.Node) ParseError!void {
     const map = blockMap(node) orelse return;
-    try context.blocks.append(.{ .kind = .table, .map = map });
+    try context.blocks.append(context.arena, .{ .kind = .table, .map = map });
 
     const header_line = map[0];
     if (header_line >= context.document.lineCount()) return;
-    try context.blocks.append(.{ .kind = .thead, .map = .{ header_line, header_line + 1 } });
-    try context.blocks.append(.{ .kind = .tr, .map = .{ header_line, header_line + 1 } });
+    try context.blocks.append(context.arena, .{ .kind = .thead, .map = .{ header_line, header_line + 1 } });
+    try context.blocks.append(context.arena, .{ .kind = .tr, .map = .{ header_line, header_line + 1 } });
     try collectSmartSelectRow(context, header_line);
 
     // The AST table starts at the header row; the delimiter row is next and is
@@ -487,10 +487,10 @@ fn collectSmartSelectTable(context: *SmartSelectContext, node: *markdown.Node) P
     const body_start = header_line + 2;
     const table_end = map[1];
     if (body_start >= table_end) return;
-    try context.blocks.append(.{ .kind = .tbody, .map = .{ body_start, table_end } });
+    try context.blocks.append(context.arena, .{ .kind = .tbody, .map = .{ body_start, table_end } });
     var line = body_start;
     while (line < table_end and line < context.document.lineCount()) : (line += 1) {
-        try context.blocks.append(.{ .kind = .tr, .map = .{ line, line + 1 } });
+        try context.blocks.append(context.arena, .{ .kind = .tr, .map = .{ line, line + 1 } });
         try collectSmartSelectRow(context, line);
     }
 }
@@ -513,7 +513,7 @@ fn collectTableCells(context: *SmartSelectContext, line: usize, text: []const u8
     for (0..pipes.len - 1) |index| {
         const start = pipes[index];
         const end = pipes[index + 1] + 1;
-        try context.table_cells.append(.{
+        try context.table_cells.append(context.arena, .{
             .line = line,
             .start = start,
             .end = end,
@@ -573,7 +573,7 @@ fn collectCellInlineSpans(context: *SmartSelectContext, line: usize, base_col: u
         .max_nesting = 512,
     });
 
-    var raw = std.array_list.Managed(RawInlineSpan).init(context.arena);
+    var raw: std.ArrayList(RawInlineSpan) = .empty;
     var claims = std.AutoHashMap(usize, usize).init(context.arena);
     var inline_context = InlineCollectContext{
         .arena = context.arena,
@@ -591,7 +591,7 @@ fn collectCellInlineSpans(context: *SmartSelectContext, line: usize, base_col: u
         const content_start = span.content_start - prefix.len;
         const content_end = span.content_end - prefix.len;
         if (start > text.len or end > text.len or content_start > content_end) continue;
-        try context.inline_spans.append(.{
+        try context.inline_spans.append(context.arena, .{
             .kind = span.kind,
             .start = .{ .line = line, .character = base_col + start },
             .end = .{ .line = line, .character = base_col + end },
@@ -625,7 +625,7 @@ fn collectTokens(context: *Context, node: *markdown.Node) ParseError!void {
     // inside a heading whose inline tokens are built separately.
     if (node.data == .inline_code) {
         if (node.position) |pos| {
-            try context.inline_code.append(.{
+            try context.inline_code.append(context.arena, .{
                 .start = context.document.positionAt(pos.start.offset),
                 .end = context.document.positionAt(pos.end.offset),
             });
@@ -642,7 +642,7 @@ fn collectTokens(context: *Context, node: *markdown.Node) ParseError!void {
             if (!isBlockHtmlNode(node)) return;
             if (isAutolinkHtml(html)) return;
             if (blockMap(node)) |map| {
-                try context.tokens.append(.{
+                try context.tokens.append(context.arena, .{
                     .type = .html_block,
                     .content = html,
                     .map = map,
@@ -675,10 +675,10 @@ fn appendBlockWithChildren(
     close_type: TokenType,
 ) !void {
     const map = blockMap(node);
-    try context.tokens.append(.{ .type = open_type, .map = map });
+    try context.tokens.append(context.arena, .{ .type = open_type, .map = map });
     var child = node.first_child;
     while (child) |next| : (child = next.next) try collectTokens(context, next);
-    try context.tokens.append(.{ .type = close_type });
+    try context.tokens.append(context.arena, .{ .type = close_type });
 }
 
 fn collectTableInlineCode(context: *Context, map: [2]usize) ParseError!void {
@@ -715,7 +715,7 @@ fn collectTableInlineCode(context: *Context, map: [2]usize) ParseError!void {
                 scan += 1;
             }
             if (found_end) |end| {
-                try context.inline_code.append(.{
+                try context.inline_code.append(context.arena, .{
                     .start = .{ .line = line, .character = open_start },
                     .end = .{ .line = line, .character = end },
                 });
@@ -737,21 +737,21 @@ fn appendHeading(context: *Context, node: *markdown.Node, depth: u8) !void {
     else
         try repeatedHash(context.arena, depth);
 
-    try context.tokens.append(.{
+    try context.tokens.append(context.arena, .{
         .type = .heading_open,
         .markup = markup,
         .map = map,
     });
 
-    var inline_children = std.array_list.Managed(Token).init(context.arena);
+    var inline_children: std.ArrayList(Token) = .empty;
     var child = node.first_child;
     while (child) |next| : (child = next.next) try appendInlineToken(context, next, &inline_children);
-    try context.tokens.append(.{
+    try context.tokens.append(context.arena, .{
         .type = .inline_,
         .map = map,
-        .children = try inline_children.toOwnedSlice(),
+        .children = try inline_children.toOwnedSlice(context.arena),
     });
-    try context.tokens.append(.{ .type = .heading_close, .markup = markup, .map = map });
+    try context.tokens.append(context.arena, .{ .type = .heading_close, .markup = markup, .map = map });
 }
 
 fn repeatedHash(arena: Allocator, depth: u8) ![]const u8 {
@@ -763,20 +763,20 @@ fn repeatedHash(arena: Allocator, depth: u8) ![]const u8 {
 /// Port of `TableOfContents.#tokenToPlainText` shape for the token types the
 /// native AST exposes. Emphasis/link wrappers contribute their children; raw
 /// HTML and image text are intentionally excluded, like the upstream switch.
-fn appendInlineToken(context: *Context, node: *markdown.Node, out: *std.array_list.Managed(Token)) !void {
+fn appendInlineToken(context: *Context, node: *markdown.Node, out: *std.ArrayList(Token)) !void {
     if (context.depth >= max_recursion_depth) return;
     context.depth += 1;
     defer context.depth -= 1;
     switch (node.data) {
-        .text => |text| try out.append(.{ .type = .text, .content = text }),
+        .text => |text| try out.append(context.arena, .{ .type = .text, .content = text }),
         .inline_code => |code| {
             if (node.position) |pos| {
-                try context.inline_code.append(.{
+                try context.inline_code.append(context.arena, .{
                     .start = context.document.positionAt(pos.start.offset),
                     .end = context.document.positionAt(pos.end.offset),
                 });
             }
-            try out.append(.{ .type = .code_inline, .content = code });
+            try out.append(context.arena, .{ .type = .code_inline, .content = code });
         },
         .image, .image_reference, .html, .break_ => {},
         else => {
@@ -813,7 +813,7 @@ fn codeToken(document: *const TextDocument, node: *markdown.Node) ?CodeToken {
 
 fn appendCode(context: *Context, node: *markdown.Node) !void {
     const token = codeToken(context.document, node) orelse return;
-    try context.tokens.append(.{
+    try context.tokens.append(context.arena, .{
         .type = if (token.kind == .fence) .fence else .code_block,
         .content = node.data.code.value,
         .map = token.map,

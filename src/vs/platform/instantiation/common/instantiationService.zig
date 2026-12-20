@@ -196,7 +196,7 @@ pub const InstantiationService = struct {
         if (self.disposed) return error.ServiceDisposed;
         if (store) |s| {
             if (s.isDisposed) return error.ServiceDisposed;
-            try s.disposables.ensureUnusedCapacity(1);
+            try s.disposables.ensureUnusedCapacity(self.allocator, 1);
         }
         const child = try self.allocator.create(InstantiationService);
         errdefer self.allocator.destroy(child);

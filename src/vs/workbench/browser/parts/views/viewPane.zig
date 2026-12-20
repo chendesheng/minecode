@@ -59,7 +59,7 @@ pub const Header = struct {
     outdated: bool = false,
     test_id: ?[]const u8 = null,
     body: @import("../../../../base/browser/ui/viewBody.zig").ViewBody = .{},
-    nodes: std.array_list.Managed(NodeRef),
+    nodes: std.ArrayList(NodeRef),
     signature: u64 = 0,
 
     pub const NodeRef = struct { id: []const u8, node: *ui.Node, toggle: bool = false };
@@ -68,13 +68,13 @@ pub const Header = struct {
         return .{
             .allocator = allocator,
             .title = title,
-            .nodes = std.array_list.Managed(NodeRef).init(allocator),
+            .nodes = .empty,
         };
     }
 
     pub fn deinit(self: *Header) void {
         self.body.deinit();
-        self.nodes.deinit();
+        self.nodes.deinit(self.allocator);
         self.* = undefined;
     }
 
@@ -175,13 +175,13 @@ pub const Header = struct {
             const twistie_icon = icon_presentation.disclosureIcon(!self.collapsed);
             _ = try twistie.appendText(if (palette) |icon_colors| icon_colors.icon(twistie_icon) else twistie_icon.fallback);
             _ = try root.appendChild(twistie);
-            try self.nodes.append(.{ .id = "", .node = twistie, .toggle = true });
+            try self.nodes.append(self.allocator, .{ .id = "", .node = twistie, .toggle = true });
 
             const label = try doc.createElement(.span);
             try label.addClass(css.Class.title);
             _ = try label.appendText(self.title);
             _ = try root.appendChild(label);
-            try self.nodes.append(.{ .id = "", .node = label, .toggle = true });
+            try self.nodes.append(self.allocator, .{ .id = "", .node = label, .toggle = true });
 
             if (self.outdated) {
                 const badge = try doc.createElement(.span);
@@ -204,7 +204,7 @@ pub const Header = struct {
                 if (action_focused and self.native_outline) try button.setDecoration(.{ .focus = colors.focus_border });
                 try button.setHoverStyle(.{ .background = colors.hover_background });
                 _ = try toolbar.appendChild(button);
-                try self.nodes.append(.{ .id = action.id, .node = button });
+                try self.nodes.append(self.allocator, .{ .id = action.id, .node = button });
             }
             _ = try holder.appendChild(root);
             self.signature = signature;

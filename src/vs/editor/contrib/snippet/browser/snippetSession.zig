@@ -64,7 +64,7 @@ pub const OneSnippet = struct {
     snippet: *TextmateSnippet,
     snippet_line_leading_whitespace: []u8,
     placeholder_decorations: ?std.AutoHashMap(*Marker, u64) = null,
-    placeholder_groups: std.ArrayListUnmanaged(std.ArrayListUnmanaged(*Marker)) = .empty,
+    placeholder_groups: std.ArrayList(std.ArrayList(*Marker)) = .empty,
     offset: ?usize = null,
     placeholder_groups_idx: ?usize = null,
     nesting_level: f64 = 1,
@@ -97,7 +97,7 @@ pub const OneSnippet = struct {
 
     pub fn dispose(self: *OneSnippet) void {
         if (self.placeholder_decorations) |map| {
-            var ids = std.ArrayListUnmanaged(u64).empty;
+            var ids = std.ArrayList(u64).empty;
             defer ids.deinit(self.allocator);
             var iterator = map.valueIterator();
             while (iterator.next()) |id| ids.append(self.allocator, id.*) catch {};
@@ -127,9 +127,9 @@ pub const OneSnippet = struct {
         errdefer map.deinit();
 
         const placeholders = try self.snippet.placeholders();
-        var decorations = std.ArrayListUnmanaged(@import("../../../common/model.zig").ModelDeltaDecoration).empty;
+        var decorations = std.ArrayList(@import("../../../common/model.zig").ModelDeltaDecoration).empty;
         defer decorations.deinit(self.allocator);
-        var placeholder_list = std.ArrayListUnmanaged(*Marker).empty;
+        var placeholder_list = std.ArrayList(*Marker).empty;
         defer placeholder_list.deinit(self.allocator);
 
         for (placeholders) |placeholder| {
@@ -160,9 +160,9 @@ pub const OneSnippet = struct {
         const model = self.editor.model;
 
         if (self.placeholder_groups_idx) |index| {
-            var operations = std.ArrayListUnmanaged(TextEdit).empty;
+            var operations = std.ArrayList(TextEdit).empty;
             defer operations.deinit(self.allocator);
-            var owned_texts = std.ArrayListUnmanaged([]u8).empty;
+            var owned_texts = std.ArrayList([]u8).empty;
             defer {
                 for (owned_texts.items) |text| self.allocator.free(text);
                 owned_texts.deinit(self.allocator);
@@ -203,7 +203,7 @@ pub const OneSnippet = struct {
 
         var active = std.AutoHashMap(*Marker, void).init(self.allocator);
         defer active.deinit();
-        var selections = std.ArrayListUnmanaged(Selection).empty;
+        var selections = std.ArrayList(Selection).empty;
         defer selections.deinit(self.allocator);
 
         const group = self.placeholder_groups.items[active_index];
@@ -238,12 +238,12 @@ pub const OneSnippet = struct {
     }
 
     fn fixTransformedIndentation(self: *OneSnippet, value: []const u8) ![]u8 {
-        var lines = std.ArrayListUnmanaged([]const u8).empty;
+        var lines = std.ArrayList([]const u8).empty;
         defer lines.deinit(self.allocator);
         try splitLines(self.allocator, value, &lines);
         if (lines.items.len <= 1) return self.allocator.dupe(u8, value);
 
-        var out = std.ArrayListUnmanaged(u8).empty;
+        var out = std.ArrayList(u8).empty;
         errdefer out.deinit(self.allocator);
         try out.appendSlice(self.allocator, lines.items[0]);
         const eol = eolString(self.editor.model.getEOL());
@@ -312,10 +312,10 @@ pub const OneSnippet = struct {
     };
 
     pub fn computePossibleSelections(self: *OneSnippet, allocator: Allocator) ![]PossibleSelections {
-        var result = std.ArrayListUnmanaged(PossibleSelections).empty;
+        var result = std.ArrayList(PossibleSelections).empty;
         errdefer result.deinit(allocator);
         for (self.placeholder_groups.items) |group| {
-            var ranges = std.ArrayListUnmanaged(Range).empty;
+            var ranges = std.ArrayList(Range).empty;
             errdefer ranges.deinit(allocator);
             var valid = true;
             var index: f64 = 0;
@@ -372,7 +372,7 @@ pub const OneSnippet = struct {
         return self.placeholder_groups.items[index].items.len;
     }
 
-    pub fn merge(self: *OneSnippet, others: *std.ArrayListUnmanaged(*OneSnippet)) !void {
+    pub fn merge(self: *OneSnippet, others: *std.ArrayList(*OneSnippet)) !void {
         const active_index = self.placeholder_groups_idx orelse return;
         self.nesting_level *= 10;
         const group = self.placeholder_groups.items[active_index];
@@ -390,7 +390,7 @@ pub const OneSnippet = struct {
                 }
             }
 
-            var clones = std.ArrayListUnmanaged(*Marker).empty;
+            var clones = std.ArrayList(*Marker).empty;
             defer clones.deinit(self.allocator);
             for (nested.snippet.children()) |child| {
                 try clones.append(self.allocator, try child.cloneInto(self.snippet));
@@ -408,9 +408,9 @@ pub const OneSnippet = struct {
             const nested_placeholders = try nested.snippet.placeholders();
             const cloned_placeholders = try collectPlaceholders(self.snippet, clones.items, self.allocator);
             defer self.allocator.free(cloned_placeholders);
-            var decorations = std.ArrayListUnmanaged(@import("../../../common/model.zig").ModelDeltaDecoration).empty;
+            var decorations = std.ArrayList(@import("../../../common/model.zig").ModelDeltaDecoration).empty;
             defer decorations.deinit(self.allocator);
-            var keys = std.ArrayListUnmanaged(*Marker).empty;
+            var keys = std.ArrayList(*Marker).empty;
             defer keys.deinit(self.allocator);
             for (nested_placeholders, 0..) |original, nested_index| {
                 if (nested_index >= cloned_placeholders.len) break;
@@ -440,7 +440,7 @@ pub const OneSnippet = struct {
     }
 
     fn renormalizePlaceholderIndices(self: *OneSnippet) !void {
-        var unique = std.ArrayListUnmanaged(f64).empty;
+        var unique = std.ArrayList(f64).empty;
         defer unique.deinit(self.allocator);
         for (try self.snippet.placeholders()) |placeholder| {
             if (placeholder.isFinalTabstop()) continue;
@@ -496,14 +496,14 @@ pub const OneSnippet = struct {
             if (group_index) |index| {
                 try self.placeholder_groups.items[index].append(self.allocator, placeholder);
             } else {
-                var group = std.ArrayListUnmanaged(*Marker).empty;
+                var group = std.ArrayList(*Marker).empty;
                 errdefer group.deinit(self.allocator);
                 try group.append(self.allocator, placeholder);
                 try self.placeholder_groups.append(self.allocator, group);
             }
         }
-        support_sort.unstable(std.ArrayListUnmanaged(*Marker), self.placeholder_groups.items, {}, struct {
-            fn lessThan(_: void, a: std.ArrayListUnmanaged(*Marker), b: std.ArrayListUnmanaged(*Marker)) bool {
+        support_sort.unstable(std.ArrayList(*Marker), self.placeholder_groups.items, {}, struct {
+            fn lessThan(_: void, a: std.ArrayList(*Marker), b: std.ArrayList(*Marker)) bool {
                 return comparePlaceholders(a.items[0], b.items[0]) < 0;
             }
         }.lessThan);
@@ -520,14 +520,14 @@ pub const OneSnippet = struct {
 };
 
 fn collectPlaceholders(snippet: *TextmateSnippet, roots: []const *Marker, allocator: Allocator) ![]*Marker {
-    var result = std.ArrayListUnmanaged(*Marker).empty;
+    var result = std.ArrayList(*Marker).empty;
     var index: usize = 0;
     for (roots) |root| try result.append(allocator, root);
     while (index < result.items.len) : (index += 1) {
         const marker = result.items[index];
         for (marker.children.items) |child| try result.append(allocator, child);
     }
-    var placeholders = std.ArrayListUnmanaged(*Marker).empty;
+    var placeholders = std.ArrayList(*Marker).empty;
     for (result.items) |marker| {
         if (marker.kind == .placeholder) try placeholders.append(allocator, marker);
     }
@@ -574,8 +574,8 @@ pub const SnippetSession = struct {
     template_text: []u8,
     template_edits: ?[]SnippetEdit = null,
     options: InsertOptions,
-    snippets: std.ArrayListUnmanaged(*OneSnippet) = .empty,
-    template_merges: std.ArrayListUnmanaged(MergeLog) = .empty,
+    snippets: std.ArrayList(*OneSnippet) = .empty,
+    template_merges: std.ArrayList(MergeLog) = .empty,
     inserted: bool = false,
 
     pub fn init(allocator: Allocator, editor: *Editor, template: []const u8, options: InsertOptions) !*SnippetSession {
@@ -629,7 +629,7 @@ pub const SnippetSession = struct {
     }
 
     pub fn logInfo(self: *SnippetSession, allocator: Allocator) ![]u8 {
-        var out = std.ArrayListUnmanaged(u8).empty;
+        var out = std.ArrayList(u8).empty;
         errdefer out.deinit(allocator);
         try out.appendSlice(allocator, "template=\"");
         try out.appendSlice(allocator, self.template_text);
@@ -724,7 +724,7 @@ pub const SnippetSession = struct {
         const can_merge = built.snippets.items.len == active_count;
 
         if (!is_trivial and can_merge) {
-            var nested = std.ArrayListUnmanaged(*OneSnippet).empty;
+            var nested = std.ArrayList(*OneSnippet).empty;
             defer nested.deinit(self.allocator);
             try nested.appendSlice(self.allocator, built.snippets.items);
             for (self.snippets.items) |snippet| {
@@ -771,7 +771,7 @@ pub const SnippetSession = struct {
     }
 
     fn move(self: *SnippetSession, fwd: ?bool) ![]Selection {
-        var selections = std.ArrayListUnmanaged(Selection).empty;
+        var selections = std.ArrayList(Selection).empty;
         errdefer selections.deinit(self.allocator);
         for (self.snippets.items) |snippet| {
             const one = try snippet.move(fwd);
@@ -818,7 +818,7 @@ pub const SnippetSession = struct {
 
         if (selections_owned.len < self.snippets.items.len) return false;
 
-        var all_possible = std.AutoHashMap(u64, std.ArrayListUnmanaged(Range)).init(self.allocator);
+        var all_possible = std.AutoHashMap(u64, std.ArrayList(Range)).init(self.allocator);
         defer {
             var iterator = all_possible.valueIterator();
             while (iterator.next()) |ranges| ranges.deinit(self.allocator);
@@ -841,7 +841,7 @@ pub const SnippetSession = struct {
                     for (selections_owned) |selection| {
                         const selection_range = rangeOfSelection(selection);
                         if (sorted[0].containsRange(&selection_range)) {
-                            try all_possible.put(@bitCast(entry.index), std.ArrayListUnmanaged(Range).empty);
+                            try all_possible.put(@bitCast(entry.index), std.ArrayList(Range).empty);
                             break;
                         }
                     }
@@ -861,7 +861,7 @@ pub const SnippetSession = struct {
         defer self.allocator.free(selections);
         support_sort.stable(Selection, selections, {}, selectionLessThan);
 
-        var remove_keys = std.ArrayListUnmanaged(u64).empty;
+        var remove_keys = std.ArrayList(u64).empty;
         defer remove_keys.deinit(self.allocator);
         var iterator = all_possible.iterator();
         while (iterator.next()) |entry| {
@@ -923,7 +923,7 @@ fn collapseAtEnds(allocator: Allocator, applied: []const AppliedTextEdit) ![]Sel
 
 const BuiltSession = struct {
     edits: []TextEdit,
-    snippets: std.ArrayListUnmanaged(*OneSnippet),
+    snippets: std.ArrayList(*OneSnippet),
 };
 
 fn createEditsAndSnippetsFromEdits(
@@ -1020,7 +1020,7 @@ fn createEditsAndSnippetsFromEdits(
 
     try parser_state.ensureFinalTabstop(snippet, enforce_final_tabstop, true);
 
-    var snippets = std.ArrayListUnmanaged(*OneSnippet).empty;
+    var snippets = std.ArrayList(*OneSnippet).empty;
     errdefer snippets.deinit(allocator);
     const one = try OneSnippet.init(allocator, editor, snippet, "");
     try snippets.append(allocator, one);
@@ -1071,7 +1071,7 @@ fn createEditsAndSnippetsFromSelections(
         for (edits) |edit| allocator.free(edit.text);
         allocator.free(edits);
     }
-    var snippets = std.ArrayListUnmanaged(*OneSnippet).empty;
+    var snippets = std.ArrayList(*OneSnippet).empty;
     errdefer {
         for (snippets.items) |snippet| snippet.deinit();
         snippets.deinit(allocator);
@@ -1226,7 +1226,7 @@ pub fn adjustWhitespace(
             if (!active_filter.contains(marker)) continue;
         }
 
-        var lines = std.ArrayListUnmanaged([]const u8).empty;
+        var lines = std.ArrayList([]const u8).empty;
         defer lines.deinit(snippet_allocator);
         try splitLines(snippet_allocator, marker.value, &lines);
 
@@ -1250,7 +1250,7 @@ pub fn adjustWhitespace(
             }
         }
 
-        var new_value = std.ArrayListUnmanaged(u8).empty;
+        var new_value = std.ArrayList(u8).empty;
         defer new_value.deinit(snippet_allocator);
         const eol = eolString(model.getEOL());
         for (lines.items, 0..) |line_value, index| {
@@ -1308,7 +1308,7 @@ fn eolString(eol: anytype) []const u8 {
     };
 }
 
-fn splitLines(allocator: Allocator, value: []const u8, out: *std.ArrayListUnmanaged([]const u8)) !void {
+fn splitLines(allocator: Allocator, value: []const u8, out: *std.ArrayList([]const u8)) !void {
     var start: usize = 0;
     var index: usize = 0;
     while (index < value.len) : (index += 1) {

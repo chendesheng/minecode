@@ -7,7 +7,7 @@
 // deliberate addition, not an upstream port.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const ui = @import("ui");
 const lifecycle = @import("../../../base/common/lifecycle.zig");
 
@@ -82,12 +82,12 @@ pub const KeyInputRegistry = struct {
     pub fn init(allocator: Allocator) KeyInputRegistry {
         return .{
             .allocator = allocator,
-            .entries = ArrayList(Entry).init(allocator),
+            .entries = .empty,
         };
     }
 
     pub fn deinit(self: *KeyInputRegistry) void {
-        self.entries.deinit();
+        self.entries.deinit(self.allocator);
     }
 
     pub fn setErrorCallback(self: *KeyInputRegistry, callback: ?DispatchErrorCallback) void {
@@ -102,7 +102,7 @@ pub const KeyInputRegistry = struct {
         var index: usize = 0;
         while (index < self.entries.items.len and
             @backingInt(self.entries.items[index].handler.priority) >= @backingInt(handler.priority)) index += 1;
-        try self.entries.insert(index, .{ .id = id, .handler = handler });
+        try self.entries.insert(self.allocator, index, .{ .id = id, .handler = handler });
         var cursor = self.delivery;
         while (cursor) |current| : (cursor = current.outer) {
             if (index < current.next) current.next += 1;

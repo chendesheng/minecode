@@ -48,13 +48,13 @@ const TestItem = struct {
 const Harness = struct {
     allocator: Allocator,
     factory: contextkey.ContextKeyExpr,
-    items: std.array_list.Managed(*TestItem),
+    items: std.ArrayList(*TestItem),
 
     fn init(allocator: Allocator) Harness {
         return .{
             .allocator = allocator,
             .factory = contextkey.ContextKeyExpr.init(allocator),
-            .items = std.array_list.Managed(*TestItem).init(allocator),
+            .items = .empty,
         };
     }
 
@@ -63,7 +63,7 @@ const Harness = struct {
             item.deinit(self.allocator);
             self.allocator.destroy(item);
         }
-        self.items.deinit();
+        self.items.deinit(self.allocator);
         self.factory.deinit();
     }
 
@@ -71,7 +71,7 @@ const Harness = struct {
         const item = try self.allocator.create(TestItem);
         errdefer self.allocator.destroy(item);
         try item.init(self.allocator, input, command, args, when, is_default);
-        try self.items.append(item);
+        try self.items.append(self.allocator, item);
         return item;
     }
 

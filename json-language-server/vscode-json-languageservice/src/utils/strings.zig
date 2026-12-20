@@ -32,7 +32,7 @@ pub fn endsWith(haystack: []const u8, needle: []const u8) bool {
 }
 
 pub fn convertSimple2RegExpPattern(allocator: Allocator, pattern: []const u8) ![]u8 {
-    var out: std.ArrayListUnmanaged(u8) = .empty;
+    var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     for (pattern) |ch| {
         switch (ch) {
@@ -191,7 +191,7 @@ pub const RegexCache = struct {
 /// - Unescaped `[` inside `[...]` -> `\[` (JS has no POSIX classes or intersection)
 /// - Unescaped `-` at start/end of `[...]` preserved cleanly
 pub fn translateJsPattern(allocator: Allocator, pattern: []const u8, flags: JsRegExpFlags) Allocator.Error![]u8 {
-    var out: std.ArrayListUnmanaged(u8) = .empty;
+    var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
 
     var in_class = false;

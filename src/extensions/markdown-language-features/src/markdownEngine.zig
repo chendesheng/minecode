@@ -38,36 +38,36 @@ fn tokenize(context: *const anyopaque, arena: Allocator, doc: *const ITextDocume
         .max_nesting = 512,
     });
 
-    var tokens = std.array_list.Managed(smart.Token).init(arena);
-    try collectTokens(&tokens, root);
-    return tokens.toOwnedSlice();
+    var tokens: std.ArrayList(smart.Token) = .empty;
+    try collectTokens(arena, &tokens, root);
+    return tokens.toOwnedSlice(arena);
 }
 
-fn collectTokens(tokens: *std.array_list.Managed(smart.Token), node: *markdown.Node) !void {
+fn collectTokens(allocator: std.mem.Allocator, tokens: *std.ArrayList(smart.Token), node: *markdown.Node) !void {
     switch (node.data) {
-        .paragraph => try appendBlock(tokens, node, .paragraph_open),
-        .heading => try appendBlock(tokens, node, .heading_open),
-        .list => |list| try appendBlock(tokens, node, if (list.ordered) .ordered_list_open else .bullet_list_open),
-        .list_item => try appendBlock(tokens, node, .list_item_open),
-        .blockquote => try appendBlock(tokens, node, .blockquote_open),
-        .code => try appendBlock(tokens, node, .code_block),
+        .paragraph => try appendBlock(allocator, tokens, node, .paragraph_open),
+        .heading => try appendBlock(allocator, tokens, node, .heading_open),
+        .list => |list| try appendBlock(allocator, tokens, node, if (list.ordered) .ordered_list_open else .bullet_list_open),
+        .list_item => try appendBlock(allocator, tokens, node, .list_item_open),
+        .blockquote => try appendBlock(allocator, tokens, node, .blockquote_open),
+        .code => try appendBlock(allocator, tokens, node, .code_block),
         .html => {
-            if (isBlockHtmlNode(node)) try appendBlock(tokens, node, .html_block);
+            if (isBlockHtmlNode(node)) try appendBlock(allocator, tokens, node, .html_block);
         },
-        .yaml => try appendBlock(tokens, node, .yaml_frontmatter),
-        .toml => try appendBlock(tokens, node, .toml_frontmatter),
-        .math => try appendBlock(tokens, node, .math_block),
-        .table, .thematic_break, .footnote_definition, .definition => try appendBlock(tokens, node, .other),
+        .yaml => try appendBlock(allocator, tokens, node, .yaml_frontmatter),
+        .toml => try appendBlock(allocator, tokens, node, .toml_frontmatter),
+        .math => try appendBlock(allocator, tokens, node, .math_block),
+        .table, .thematic_break, .footnote_definition, .definition => try appendBlock(allocator, tokens, node, .other),
         else => {},
     }
 
     var child = node.first_child;
-    while (child) |next| : (child = next.next) try collectTokens(tokens, next);
+    while (child) |next| : (child = next.next) try collectTokens(allocator, tokens, next);
 }
 
-fn appendBlock(tokens: *std.array_list.Managed(smart.Token), node: *markdown.Node, token_type: smart.TokenType) !void {
+fn appendBlock(allocator: std.mem.Allocator, tokens: *std.ArrayList(smart.Token), node: *markdown.Node, token_type: smart.TokenType) !void {
     const map = blockMap(node) orelse return;
-    try tokens.append(.{ .type = token_type, .map = map });
+    try tokens.append(allocator, .{ .type = token_type, .map = map });
 }
 
 fn blockMap(node: *markdown.Node) ?[2]usize {

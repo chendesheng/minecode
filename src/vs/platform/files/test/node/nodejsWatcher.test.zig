@@ -7,10 +7,10 @@ const files = @import("../../common/files.zig");
 const nodejs_mod = @import("../../node/watcher/nodejs/nodejsWatcherLib.zig");
 
 const Recorder = struct {
-    changes: std.array_list.Managed(files.FileChange),
+    changes: std.ArrayList(files.FileChange),
 
     fn onChange(changes: []const files.FileChange, self: *Recorder) !void {
-        for (changes) |change| try self.changes.append(change);
+        for (changes) |change| try self.changes.append(std.testing.allocator, change);
     }
 };
 
@@ -44,8 +44,8 @@ test "nodejs watcher: file update and atomic save" {
 
     var watcher = try nodejs_mod.NodeJSWatcher.init(allocator, io, .{});
     defer watcher.deinit();
-    var recorder = Recorder{ .changes = std.array_list.Managed(files.FileChange).init(allocator) };
-    defer recorder.changes.deinit();
+    var recorder = Recorder{ .changes = .empty };
+    defer recorder.changes.deinit(allocator);
     _ = try watcher.on_change.listen(&recorder, Recorder.onChange);
 
     try watcher.watch(&.{.{ .path = path, .recursive = false }});
@@ -78,8 +78,8 @@ test "nodejs watcher: folder events, correlation and filter" {
 
     var watcher = try nodejs_mod.NodeJSWatcher.init(allocator, io, .{});
     defer watcher.deinit();
-    var recorder = Recorder{ .changes = std.array_list.Managed(files.FileChange).init(allocator) };
-    defer recorder.changes.deinit();
+    var recorder = Recorder{ .changes = .empty };
+    defer recorder.changes.deinit(allocator);
     _ = try watcher.on_change.listen(&recorder, Recorder.onChange);
 
     try watcher.watch(&.{.{
@@ -112,8 +112,8 @@ test "nodejs watcher: missing file is suspended and resumes" {
     defer watcher.deinit();
     watcher.base.suspended_polling_interval_ms = 25;
 
-    var recorder = Recorder{ .changes = std.array_list.Managed(files.FileChange).init(allocator) };
-    defer recorder.changes.deinit();
+    var recorder = Recorder{ .changes = .empty };
+    defer recorder.changes.deinit(allocator);
     _ = try watcher.on_change.listen(&recorder, Recorder.onChange);
 
     try watcher.watch(&.{.{ .path = path, .recursive = false }});

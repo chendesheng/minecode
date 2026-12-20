@@ -2,7 +2,7 @@
 const std = @import("std");
 const Io = std.Io;
 const BoundedArray = @import("../../../../../support/boundedArray.zig").BoundedArray;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const Allocator = std.mem.Allocator;
 const findFirstIdxMonotonousOrArrLen = @import("../../../../base/common/utils.zig").findFirstIdxMonotonousOrArrLen;
 const findLastIdxMonotonous = @import("../../../../base/common/utils.zig").findLastIdxMonotonous;
@@ -177,9 +177,9 @@ pub const LineRange = struct {
     }
 
     pub fn mapToLineArray(self: *const LineRange, comptime T: type, context: anytype, f: fn (lineNumber: usize, ctx: @TypeOf(context)) T) !ArrayList(T) {
-        var result = ArrayList(T).init(context.allocator);
+        var result: ArrayList(T) = .empty;
         for (self.startLineNumber..self.endLineNumberExclusive) |lineNumber| {
-            try result.append(f(lineNumber, context));
+            try result.append(context.allocator, f(lineNumber, context));
         }
         return result;
     }

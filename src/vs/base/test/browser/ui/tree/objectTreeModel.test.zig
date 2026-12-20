@@ -8,10 +8,10 @@ const ObjectTreeModel = object_tree.ObjectTreeModel(i32);
 const Element = object_tree.ObjectTreeElement(i32);
 
 fn collect(model: *ObjectTreeModel, allocator: std.mem.Allocator) ![]*ObjectTreeModel.Node {
-    var list = std.array_list.Managed(*ObjectTreeModel.Node).init(allocator);
-    errdefer list.deinit();
-    try model.collectRendered(&list);
-    return list.toOwnedSlice();
+    var list: std.ArrayList(*ObjectTreeModel.Node) = .empty;
+    errdefer list.deinit(allocator);
+    try model.collectRendered(allocator, &list);
+    return list.toOwnedSlice(allocator);
 }
 
 test "ObjectTreeModel: setChildren and lookups" {

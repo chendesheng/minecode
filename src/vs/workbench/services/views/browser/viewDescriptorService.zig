@@ -282,12 +282,12 @@ pub const ViewDescriptorService = struct {
 
     /// Containers currently located at `location`, in registration order.
     pub fn getViewContainersByLocation(self: *const ViewDescriptorService, location: ViewContainerLocation, allocator: Allocator) ![]*const ViewContainer {
-        var result = std.array_list.Managed(*const ViewContainer).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(*const ViewContainer) = .empty;
+        errdefer result.deinit(allocator);
         for (self.registry.containers.items) |container| {
-            if (self.getViewContainerLocation(container) == location) try result.append(container);
+            if (self.getViewContainerLocation(container) == location) try result.append(allocator, container);
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     /// Moves a container between locations. Returns false when the container

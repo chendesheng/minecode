@@ -57,8 +57,8 @@ pub const Table = struct {
     };
 
     allocator: Allocator,
-    bytes: std.ArrayListUnmanaged(u8) = .empty,
-    entries: std.ArrayListUnmanaged(Span) = .empty,
+    bytes: std.ArrayList(u8) = .empty,
+    entries: std.ArrayList(Span) = .empty,
     map: std.HashMapUnmanaged(u32, void, MapContext, std.hash_map.default_max_load_percentage) = .empty,
 
     pub fn init(allocator: Allocator) !Table {

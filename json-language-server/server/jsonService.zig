@@ -258,8 +258,8 @@ pub const JsonService = struct {
     ls_instance: *ServiceInstance,
     documents: std.StringHashMapUnmanaged(*DocumentSnapshot) = .empty,
     model_cache: LanguageModelCache,
-    schema_settings: std.ArrayListUnmanaged(OwnedSchemaSetting) = .empty,
-    schema_associations: std.ArrayListUnmanaged(OwnedAssociation) = .empty,
+    schema_settings: std.ArrayList(OwnedSchemaSetting) = .empty,
+    schema_associations: std.ArrayList(OwnedAssociation) = .empty,
     validate_content_counter: u64 = 0,
 
     pub fn textDocument(self: *JsonService) TextDocumentService {
@@ -329,7 +329,7 @@ pub const JsonService = struct {
         language_id: []const u8,
         version: i64,
         content_allocator: Allocator,
-        owned_buffer: std.ArrayListUnmanaged(u8),
+        owned_buffer: std.ArrayList(u8),
     ) !void {
         var doc = try TextDocument.fromOwnedBuffer(self.allocator, uri, language_id, version, content_allocator, owned_buffer);
         errdefer doc.deinit();
@@ -387,7 +387,7 @@ pub const JsonService = struct {
         uri: []const u8,
         version: i64,
         content_allocator: Allocator,
-        owned_buffer: std.ArrayListUnmanaged(u8),
+        owned_buffer: std.ArrayList(u8),
     ) !bool {
         const slot = self.documents.getPtr(uri) orelse {
             var buf = owned_buffer;
@@ -430,7 +430,7 @@ pub const JsonService = struct {
     }
 
     pub fn openDocumentUris(self: *const JsonService, allocator: Allocator) ![][]u8 {
-        var out: std.ArrayListUnmanaged([]u8) = .empty;
+        var out: std.ArrayList([]u8) = .empty;
         errdefer {
             for (out.items) |u| allocator.free(u);
             out.deinit(allocator);
@@ -526,7 +526,7 @@ pub const JsonService = struct {
         defer scratch.deinit();
         const sa = scratch.allocator();
 
-        var list: std.ArrayListUnmanaged(SchemaConfiguration) = .empty;
+        var list: std.ArrayList(SchemaConfiguration) = .empty;
         for (self.schema_associations.items) |assoc| {
             try list.append(sa, .{
                 .uri = assoc.uri,

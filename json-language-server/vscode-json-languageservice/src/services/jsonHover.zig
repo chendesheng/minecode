@@ -130,7 +130,7 @@ pub const JSONHover = struct {
             }
         }
 
-        var out: std.ArrayListUnmanaged(u8) = .empty;
+        var out: std.ArrayList(u8) = .empty;
         errdefer out.deinit(allocator);
 
         if (title) |t| {
@@ -165,7 +165,7 @@ pub const JSONHover = struct {
 
 pub fn toMarkdown(allocator: Allocator, plain: []const u8) Allocator.Error![]u8 {
     const trimmed = std.mem.trim(u8, plain, " \t\r\n");
-    var out: std.ArrayListUnmanaged(u8) = .empty;
+    var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
 
     var at_line_start = true;

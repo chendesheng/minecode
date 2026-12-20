@@ -331,8 +331,8 @@ pub const BreadcrumbsControl = struct {
             self.widget.setEnabled(false);
             return;
         };
-        var items = std.array_list.Managed(Item).init(self.allocator);
-        defer items.deinit();
+        var items: std.ArrayList(Item) = .empty;
+        defer items.deinit(self.allocator);
         for (model.getElements()) |element| {
             switch (element) {
                 .file => |file| {
@@ -347,14 +347,14 @@ pub const BreadcrumbsControl = struct {
                             } };
                         }
                     }
-                    try items.append(.{
+                    try items.append(self.allocator, .{
                         .label = label,
                         .kind = if (is_file) .file else .folder,
                         .icon = icon,
                     });
                 },
                 .outline => |outline| {
-                    try items.append(.{
+                    try items.append(self.allocator, .{
                         .label = outline.label,
                         .kind = if (outline.placeholder) .placeholder else .symbol,
                         .icon = if (self.settings.icons and !outline.placeholder)
@@ -1103,11 +1103,11 @@ pub const BreadcrumbsControlCollection = struct {
         const anchor_y = pane.rect.y.snap() + pane.titleHeight();
         switch (selection) {
             .file => |file| if (file.kind == .ROOT_FOLDER) {
-                var folders = std.array_list.Managed(picker_mod.FolderRef).init(arena);
+                var folders: std.ArrayList(picker_mod.FolderRef) = .empty;
                 for (self.workspace.getWorkspace().folders.items) |folder| {
                     // As with the browser tree, an open picker keeps its input
                     // even if the workspace replaces these folders.
-                    try folders.append(.{
+                    try folders.append(arena, .{
                         .path = try arena.dupe(u8, folder.resource),
                         .name = try arena.dupe(u8, folder.name),
                     });

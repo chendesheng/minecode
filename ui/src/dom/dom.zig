@@ -195,10 +195,10 @@ pub const NodeRareData = struct {
     next_free: ?*NodeRareData = null,
     /// Event listeners in registration order. Removing marks an entry removed
     /// instead of shifting the list, so an in-progress dispatch stays valid.
-    listeners: std.ArrayListUnmanaged(event.ListenerEntry) = .empty,
+    listeners: std.ArrayList(event.ListenerEntry) = .empty,
     key_default: ?event.KeyDefaultAction = null,
-    attributes: std.ArrayListUnmanaged(Attribute) = .empty,
-    extra_classes: std.ArrayListUnmanaged(u16) = .empty,
+    attributes: std.ArrayList(Attribute) = .empty,
+    extra_classes: std.ArrayList(u16) = .empty,
     hover_style: ?HoverStyle = null,
     image: ?Image = null,
     tag_data: ?Element.TagData = null,
@@ -353,7 +353,7 @@ pub const GeometryProvider = struct {
     list_marker: ?*const fn (*anyopaque, *const Node) []const u8 = null,
 };
 
-fn removeListenerEntry(entries: *std.ArrayListUnmanaged(event.ListenerEntry), listener: event.Listener) bool {
+fn removeListenerEntry(entries: *std.ArrayList(event.ListenerEntry), listener: event.Listener) bool {
     for (entries.items) |*entry| {
         if (entry.removed) continue;
         if (entry.listener.eql(listener)) {
@@ -462,10 +462,10 @@ pub const Document = struct {
     window_document: bool = false,
     /// Listeners registered on the document itself. They survive `clear()`,
     /// unlike node listeners, because the document identity outlives its tree.
-    document_listeners: std.ArrayListUnmanaged(event.ListenerEntry) = .empty,
+    document_listeners: std.ArrayList(event.ListenerEntry) = .empty,
     /// Listeners registered on the owning window. The event path invokes the
     /// window outside the document, so they share the document's generation.
-    window_listeners: std.ArrayListUnmanaged(event.ListenerEntry) = .empty,
+    window_listeners: std.ArrayList(event.ListenerEntry) = .empty,
     /// The owning `ui.Window`, set when that window exposes the document.
     /// Stored without a type dependency so the document stays independent of
     /// window construction; use `ui.windowOf(document)` for the typed view.
@@ -481,7 +481,7 @@ pub const Document = struct {
     /// Spinner nodes whose `animate` property is true. They stay registered
     /// while detached so reattachment resumes the same phase; only connected
     /// nodes count as active animations.
-    spinner_nodes: std.ArrayListUnmanaged(*Node) = .empty,
+    spinner_nodes: std.ArrayList(*Node) = .empty,
     spinner_observer: ?SpinnerObserver = null,
 
     /// Captures the arena lifetime for owners that span clear(). The document
@@ -942,7 +942,7 @@ pub const Document = struct {
     /// Every element with `name=value` in tree preorder. Nodes and values are
     /// borrowed; the returned slice is owned by the caller.
     pub fn findAllByAttribute(self: *const Document, allocator: std.mem.Allocator, name: []const u8, value: []const u8) ![]*Node {
-        var matches: std.ArrayListUnmanaged(AttributeMatch) = .empty;
+        var matches: std.ArrayList(AttributeMatch) = .empty;
         defer matches.deinit(allocator);
         try self.collectAttributeMatches(allocator, name, value, &matches);
         const result = try allocator.alloc(*Node, matches.items.len);
@@ -952,7 +952,7 @@ pub const Document = struct {
 
     /// Every element carrying `name`, with its value, in tree preorder.
     pub fn findAllWithAttribute(self: *const Document, allocator: std.mem.Allocator, name: []const u8) ![]AttributeMatch {
-        var matches: std.ArrayListUnmanaged(AttributeMatch) = .empty;
+        var matches: std.ArrayList(AttributeMatch) = .empty;
         errdefer matches.deinit(allocator);
         try self.collectAttributeMatches(allocator, name, null, &matches);
         return matches.toOwnedSlice(allocator);

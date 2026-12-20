@@ -24,7 +24,7 @@ pub const JSONScanner = struct {
     ignore_trivia: bool,
     pos: usize = 0,
     value_slice: []const u8 = "",
-    value_buf: std.ArrayListUnmanaged(u8) = .empty,
+    value_buf: std.ArrayList(u8) = .empty,
     use_buf: bool = false,
     token_offset: usize = 0,
     token: SyntaxKind = .Unknown,

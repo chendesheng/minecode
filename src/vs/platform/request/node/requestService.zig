@@ -198,7 +198,7 @@ pub const RequestService = struct {
     /// headers (for `Vary` and request directives) plus `no-cache` when the
     /// caller disables caching.
     fn cacheRequestHeaders(allocator: Allocator, options: IRequestOptions) ![]const ui.HttpHeader {
-        var headers: std.ArrayListUnmanaged(ui.HttpHeader) = .empty;
+        var headers: std.ArrayList(ui.HttpHeader) = .empty;
         if (options.headers) |values| {
             for (values.items.items) |header| {
                 if (isUnsafeHeader(header.name)) continue;
@@ -223,7 +223,7 @@ pub const RequestService = struct {
     ) !ui.HttpResponse {
         _ = io;
         if (self.transport) |transport| {
-            var headers: std.ArrayListUnmanaged(ui.HttpHeader) = .empty;
+            var headers: std.ArrayList(ui.HttpHeader) = .empty;
             defer headers.deinit(allocator);
             if (override) |values| {
                 for (values) |header| {
@@ -244,18 +244,18 @@ pub const RequestService = struct {
             if (count == 0) .unhandled else .init(count)
         else if (options.data == null) .init(3) else .unhandled;
 
-        var extra = std.array_list.Managed(http.Header).init(allocator);
-        defer extra.deinit();
-        var privileged = std.array_list.Managed(http.Header).init(allocator);
-        defer privileged.deinit();
+        var extra: std.ArrayList(http.Header) = .empty;
+        defer extra.deinit(allocator);
+        var privileged: std.ArrayList(http.Header) = .empty;
+        defer privileged.deinit(allocator);
         if (override) |headers| {
             for (headers) |header| {
                 if (isUnsafeHeader(header.name)) continue;
                 const entry = http.Header{ .name = header.name, .value = header.value };
                 if (isSensitiveHeader(header.name)) {
-                    try privileged.append(entry);
+                    try privileged.append(allocator, entry);
                 } else {
-                    try extra.append(entry);
+                    try extra.append(allocator, entry);
                 }
             }
         } else if (options.headers) |headers| {
@@ -263,14 +263,14 @@ pub const RequestService = struct {
                 if (isUnsafeHeader(header.name)) continue;
                 const entry = http.Header{ .name = header.name, .value = header.value };
                 if (isSensitiveHeader(header.name)) {
-                    try privileged.append(entry);
+                    try privileged.append(allocator, entry);
                 } else {
-                    try extra.append(entry);
+                    try extra.append(allocator, entry);
                 }
             }
         }
         if (override == null and options.disable_cache) {
-            try extra.append(.{ .name = "cache-control", .value = "no-cache" });
+            try extra.append(allocator, .{ .name = "cache-control", .value = "no-cache" });
         }
         var authorization: ?[]u8 = null;
         defer if (authorization) |value| allocator.free(value);
@@ -283,10 +283,10 @@ pub const RequestService = struct {
             defer allocator.free(encoded);
             _ = std.base64.standard.Encoder.encode(encoded, raw);
             authorization = try std.fmt.allocPrint(allocator, "Basic {s}", .{encoded});
-            try privileged.append(.{ .name = "authorization", .value = authorization.? });
+            try privileged.append(allocator, .{ .name = "authorization", .value = authorization.? });
         }
         if (options.proxy_authorization orelse self.proxy_authorization) |value| {
-            try privileged.append(.{ .name = "proxy-authorization", .value = value });
+            try privileged.append(allocator, .{ .name = "proxy-authorization", .value = value });
         }
 
         var req = self.client.request(method, uri, .{

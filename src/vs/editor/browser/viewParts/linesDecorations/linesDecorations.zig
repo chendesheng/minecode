@@ -110,13 +110,13 @@ pub const LinesDecorationsOverlay = struct {
         const decorations = try context.restricted.viewportData.getDecorationsInViewport(self.allocator);
         defer self.allocator.free(decorations);
 
-        var result = std.array_list.Managed(DecorationToRender).init(self.allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(DecorationToRender) = .empty;
+        errdefer result.deinit(self.allocator);
         for (decorations) |decoration| {
             const tooltip = decoration.options.linesDecorationsTooltip;
             const z_index: i32 = if (decoration.options.zIndex) |value| @intCast(value) else 0;
             if (decoration.options.linesDecorationsClassName) |class_name| {
-                try result.append(.{
+                try result.append(self.allocator, .{
                     .start_line_number = decoration.range.startLineNumber,
                     .end_line_number = decoration.range.endLineNumber,
                     .class_name = class_name,
@@ -125,7 +125,7 @@ pub const LinesDecorationsOverlay = struct {
                 });
             }
             if (decoration.options.firstLineDecorationClassName) |class_name| {
-                try result.append(.{
+                try result.append(self.allocator, .{
                     .start_line_number = decoration.range.startLineNumber,
                     .end_line_number = decoration.range.startLineNumber,
                     .class_name = class_name,
@@ -134,7 +134,7 @@ pub const LinesDecorationsOverlay = struct {
                 });
             }
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(self.allocator);
     }
 
     fn prepareRenderCallback(overlay: *DynamicViewOverlay, context: *const RenderingContext) void {

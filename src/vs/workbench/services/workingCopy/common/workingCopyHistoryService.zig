@@ -14,14 +14,14 @@ const Emitter = @import("../../../../base/common/event.zig").Emitter;
 
 pub const WorkingCopyHistoryService = struct {
     allocator: Allocator,
-    entries: std.array_list.Managed(Entry),
+    entries: std.ArrayList(Entry),
     max_entries_per_resource: usize,
     on_did_change: Emitter([]const u8),
 
     pub fn init(allocator: Allocator, max_entries_per_resource: usize) WorkingCopyHistoryService {
         return .{
             .allocator = allocator,
-            .entries = std.array_list.Managed(Entry).init(allocator),
+            .entries = .empty,
             .max_entries_per_resource = max_entries_per_resource,
             .on_did_change = Emitter([]const u8).init(allocator),
         };
@@ -29,7 +29,7 @@ pub const WorkingCopyHistoryService = struct {
 
     pub fn deinit(self: *WorkingCopyHistoryService) void {
         for (self.entries.items) |entry| self.freeEntry(entry);
-        self.entries.deinit();
+        self.entries.deinit(self.allocator);
         self.on_did_change.deinit();
     }
 
@@ -47,7 +47,7 @@ pub const WorkingCopyHistoryService = struct {
             .content = try self.allocator.dupe(u8, content),
         };
         errdefer self.freeEntry(entry);
-        try self.entries.insert(0, entry);
+        try self.entries.insert(self.allocator, 0, entry);
 
         var count: usize = 0;
         var index: usize = 0;
@@ -68,18 +68,18 @@ pub const WorkingCopyHistoryService = struct {
 
     /// Returns matching entries newest-first; the caller frees the slice only.
     pub fn getEntries(self: *const WorkingCopyHistoryService, resource: []const u8, allocator: Allocator) ![]EntryView {
-        var result = std.array_list.Managed(EntryView).init(allocator);
-        defer result.deinit();
+        var result: std.ArrayList(EntryView) = .empty;
+        defer result.deinit(allocator);
         for (self.entries.items) |entry| {
             if (!std.mem.eql(u8, entry.resource, resource)) continue;
-            try result.append(.{
+            try result.append(allocator, .{
                 .resource = entry.resource,
                 .type_id = entry.type_id,
                 .timestamp = entry.timestamp,
                 .content = entry.content,
             });
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     pub fn entryCount(self: *const WorkingCopyHistoryService) usize {

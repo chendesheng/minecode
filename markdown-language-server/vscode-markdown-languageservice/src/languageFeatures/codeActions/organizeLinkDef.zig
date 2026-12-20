@@ -69,14 +69,14 @@ pub const MdOrganizeLinkDefinitionProvider = struct {
             }
         }
 
-        var edits = std.array_list.Managed(TextEdit).init(allocator);
+        var edits: std.ArrayList(TextEdit) = .empty;
         errdefer {
             for (edits.items) |edit| {
                 if (edit.new_text.len > 0) allocator.free(edit.new_text);
             }
-            edits.deinit();
+            edits.deinit(allocator);
         }
-        if (definitions.items.len == 0) return edits.toOwnedSlice();
+        if (definitions.items.len == 0) return edits.toOwnedSlice(allocator);
 
         const existing_def_block = getExistingDefinitionBlock(doc, definitions.items);
 
@@ -92,7 +92,7 @@ pub const MdOrganizeLinkDefinitionProvider = struct {
             if (!should_remove) continue;
             // Don't replace the trailing newline of the last definition in
             // the group.
-            try edits.append(.{
+            try edits.append(allocator, .{
                 .range = Range.create(
                     group.start_line,
                     0,
@@ -135,7 +135,7 @@ pub const MdOrganizeLinkDefinitionProvider = struct {
                 new_definitions.items.len == definitions.items.len and
                 sameDefinitionOrder(definitions.items, new_definitions.items))
             {
-                return edits.toOwnedSlice();
+                return edits.toOwnedSlice(allocator);
             }
 
             if (new_definitions.items.len == 0) {
@@ -143,7 +143,7 @@ pub const MdOrganizeLinkDefinitionProvider = struct {
                     block.start_line - 1
                 else
                     block.start_line;
-                try edits.append(.{
+                try edits.append(allocator, .{
                     .new_text = "",
                     .range = Range.create(
                         start_line,
@@ -159,7 +159,7 @@ pub const MdOrganizeLinkDefinitionProvider = struct {
                     def_block.items,
                 );
                 errdefer allocator.free(new_text);
-                try edits.append(.{
+                try edits.append(allocator, .{
                     .new_text = new_text,
                     .range = Range.create(
                         block.start_line,
@@ -177,13 +177,13 @@ pub const MdOrganizeLinkDefinitionProvider = struct {
                 def_block.items,
             );
             errdefer allocator.free(new_text);
-            try edits.append(.{
+            try edits.append(allocator, .{
                 .new_text = new_text,
                 .range = Range.create(line + 1, 0, doc.lineCount(), 0),
             });
         }
 
-        return edits.toOwnedSlice();
+        return edits.toOwnedSlice(allocator);
     }
 };
 
@@ -230,8 +230,8 @@ fn getDefinitionBlockGroups(
     allocator: Allocator,
     definitions: []const *const MdLinkDefinition,
 ) ![]DefinitionBlock {
-    var groups = std.array_list.Managed(DefinitionBlock).init(allocator);
-    errdefer groups.deinit();
+    var groups: std.ArrayList(DefinitionBlock) = .empty;
+    errdefer groups.deinit(allocator);
 
     var index: usize = 0;
     while (index < definitions.len) {
@@ -243,14 +243,14 @@ fn getDefinitionBlockGroups(
             end_definition = next_definition;
             index += 1;
         }
-        try groups.append(.{
+        try groups.append(allocator, .{
             .start_line = start_definition.source.range.start.line,
             .end_line = end_definition.source.range.end.line,
         });
         index += 1;
     }
 
-    return groups.toOwnedSlice();
+    return groups.toOwnedSlice(allocator);
 }
 
 /// Upstream `#getLastNonWhitespaceLine`.

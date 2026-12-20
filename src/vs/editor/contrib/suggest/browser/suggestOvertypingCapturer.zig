@@ -13,7 +13,7 @@ const max_selection_length: usize = 51200;
 
 pub const OvertypingCapturer = struct {
     allocator: Allocator,
-    last_overtyped: std.ArrayListUnmanaged(?Entry) = .empty,
+    last_overtyped: std.ArrayList(?Entry) = .empty,
     locked: bool = false,
 
     pub const Entry = struct {

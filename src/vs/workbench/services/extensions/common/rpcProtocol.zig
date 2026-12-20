@@ -498,18 +498,18 @@ pub const RpcProtocol = struct {
     }
 
     fn decodeRequestArgs(payload: []const u8, offset: *usize, arena: Allocator, mixed: bool) ![]const Arg {
-        var args: std.array_list.Managed(Arg) = .init(arena);
+        var args: std.ArrayList(Arg) = .empty;
         if (!mixed) {
             const json = readLongString(payload, offset) orelse return error.InvalidMessage;
             const value = try std.json.parseFromSliceLeaky(std.json.Value, arena, json, .{});
             switch (value) {
                 .array => |array| {
-                    try args.ensureTotalCapacity(array.items.len);
+                    try args.ensureTotalCapacity(arena, array.items.len);
                     for (array.items) |item| args.appendAssumeCapacity(.{ .json = item });
                 },
                 else => return error.InvalidMessage,
             }
-            return args.toOwnedSlice();
+            return args.toOwnedSlice(arena);
         }
 
         if (offset.* >= payload.len) return error.InvalidMessage;
@@ -523,11 +523,11 @@ pub const RpcProtocol = struct {
             switch (arg_type) {
                 1 => {
                     const json = readLongString(payload, offset) orelse return error.InvalidMessage;
-                    try args.append(.{ .json = try std.json.parseFromSliceLeaky(std.json.Value, arena, json, .{}) });
+                    try args.append(arena, .{ .json = try std.json.parseFromSliceLeaky(std.json.Value, arena, json, .{}) });
                 },
                 2 => {
                     const bytes = readBuffer(payload, offset) orelse return error.InvalidMessage;
-                    try args.append(.{ .buffer = bytes });
+                    try args.append(arena, .{ .buffer = bytes });
                 },
                 3 => {
                     // Retain the side table for binary-valued members; the
@@ -540,13 +540,13 @@ pub const RpcProtocol = struct {
                     stripUndefinedReferences(&value);
                     const buffers = try arena.alloc([]const u8, buffer_count);
                     for (buffers) |*bytes| bytes.* = readBuffer(payload, offset) orelse return error.InvalidMessage;
-                    try args.append(if (buffer_count == 0) .{ .json = value } else .{ .json_buffers = .{ .value = value, .buffers = buffers } });
+                    try args.append(arena, if (buffer_count == 0) .{ .json = value } else .{ .json_buffers = .{ .value = value, .buffers = buffers } });
                 },
-                4 => try args.append(.undefined),
+                4 => try args.append(arena, .undefined),
                 else => return error.InvalidMessage,
             }
         }
-        return args.toOwnedSlice();
+        return args.toOwnedSlice(arena);
     }
 
     pub fn sendReply(self: *RpcProtocol, request_id: u32, reply: HandlerReply) void {

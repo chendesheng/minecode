@@ -7,7 +7,7 @@
 // directed half-open ranges, including one range per row of a block.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const Position = @import("../../../common/core/position.zig").Position;
 const Range = @import("../../../common/core/range.zig").Range;
 const Selection = @import("../../../common/core/selection.zig").Selection;
@@ -232,9 +232,9 @@ pub const VimEngine = struct {
             .command_line = CommandLine.init(allocator),
             .search_buffer = .empty,
             .last_search = .empty,
-            .pending_keys = ArrayList(RecordedKey).init(allocator),
-            .last_change = ArrayList(RecordedKey).init(allocator),
-            .replace_undo = ArrayList(ReplaceUndo).init(allocator),
+            .pending_keys = .empty,
+            .last_change = .empty,
+            .replace_undo = .empty,
             .registers = registers,
             .owns_registers = shared_registers == null,
         };
@@ -250,17 +250,17 @@ pub const VimEngine = struct {
         for (&self.macros) |*macro| {
             if (macro.*) |*list| {
                 self.clearRecorded(list);
-                list.deinit();
+                list.deinit(self.allocator);
                 macro.* = null;
             }
         }
         self.clearRecorded(&self.pending_keys);
         self.clearRecorded(&self.last_change);
-        self.pending_keys.deinit();
-        self.last_change.deinit();
+        self.pending_keys.deinit(self.allocator);
+        self.last_change.deinit(self.allocator);
         if (self.line_undo) |*undo| self.allocator.free(undo.text);
         for (self.replace_undo.items) |entry| self.allocator.free(entry.text);
-        self.replace_undo.deinit();
+        self.replace_undo.deinit(self.allocator);
         if (self.owns_registers) {
             self.registers.deinit();
             self.allocator.destroy(self.registers);
@@ -383,7 +383,7 @@ pub const VimEngine = struct {
 
     fn recordMacroKey(self: *VimEngine, event: *const KeyInputEvent) !void {
         const index = self.macro_register orelse return;
-        if (self.macros[index] == null) self.macros[index] = ArrayList(RecordedKey).init(self.allocator);
+        if (self.macros[index] == null) self.macros[index] = .empty;
         try self.recordKeyInto(&self.macros[index].?, event);
     }
 
@@ -394,14 +394,14 @@ pub const VimEngine = struct {
             errdefer self.allocator.free(copy);
             recorded.key = .{ .text = copy };
         }
-        try list.append(recorded);
+        try list.append(self.allocator, recorded);
     }
 
     fn startMacro(self: *VimEngine, index: usize) void {
         if (self.macros[index]) |*list| {
             self.clearRecorded(list);
         } else {
-            self.macros[index] = ArrayList(RecordedKey).init(self.allocator);
+            self.macros[index] = .empty;
         }
         self.macro_register = index;
         self.last_macro = index;
@@ -438,7 +438,7 @@ pub const VimEngine = struct {
             errdefer self.allocator.free(copy);
             recorded.key = .{ .text = copy };
         }
-        try self.pending_keys.append(recorded);
+        try self.pending_keys.append(self.allocator, recorded);
     }
 
     fn clearRecorded(self: *VimEngine, keys: *ArrayList(RecordedKey)) void {
@@ -1592,7 +1592,7 @@ pub const VimEngine = struct {
             const range = Range.init(cursor.lineNumber, cursor.column, cursor.lineNumber, end_column);
             var original = try self.editor.model.getValueInRange(range, .LF);
             defer original.deinit();
-            try self.replace_undo.append(.{
+            try self.replace_undo.append(self.allocator, .{
                 .position = cursor,
                 .text = try self.allocator.dupe(u8, original.items),
             });
@@ -1601,7 +1601,7 @@ pub const VimEngine = struct {
                 &[_]Position{Position.init(cursor.lineNumber, cursor.column + len)},
             );
         } else {
-            try self.replace_undo.append(.{
+            try self.replace_undo.append(self.allocator, .{
                 .position = cursor,
                 .text = try self.allocator.dupe(u8, ""),
             });
@@ -2530,11 +2530,11 @@ pub const VimEngine = struct {
             return true;
         }
 
-        var edits = ArrayList(modal_host.ITextEdit).init(self.allocator);
-        defer edits.deinit();
+        var edits: ArrayList(modal_host.ITextEdit) = .empty;
+        defer edits.deinit(self.allocator);
         var line = bounds.start_line;
         while (line <= bounds.end_line) : (line += 1) {
-            try edits.append(.{
+            try edits.append(self.allocator, .{
                 .range = try bounds.range(self, line),
                 .text = "",
             });

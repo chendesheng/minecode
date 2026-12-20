@@ -9,7 +9,7 @@
 // whitespace-only line differences without changing upstream diff semantics.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const OffsetRange = @import("../../core/ranges/offsetRange.zig").OffsetRange;
 const LineRange = @import("../../core/ranges/lineRange.zig").LineRange;
 const Position = @import("../../core/position.zig").Position;

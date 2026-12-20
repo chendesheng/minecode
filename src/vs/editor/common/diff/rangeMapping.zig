@@ -1,7 +1,7 @@
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const LineRange = @import("../core/ranges/lineRange.zig").LineRange;
 const Position = @import("../core/position.zig").Position;
 const Range = @import("../core/range.zig").Range;
@@ -32,7 +32,7 @@ pub const LineRangeMapping = struct {
         modified_line_count: usize,
     ) ![]LineRangeMapping {
         var result = try ArrayList(LineRangeMapping).initCapacity(allocator, mapping.len + 1);
-        errdefer result.deinit();
+        errdefer result.deinit(allocator);
 
         var last_original_end_line_number: usize = 1;
         var last_modified_end_line_number: usize = 1;
@@ -56,7 +56,7 @@ pub const LineRangeMapping = struct {
         if (!last.modified.isEmpty()) {
             result.appendAssumeCapacity(last);
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     pub fn clip(

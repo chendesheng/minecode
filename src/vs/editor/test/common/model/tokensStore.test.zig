@@ -1,5 +1,5 @@
 const std = @import("std");
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const TestModel = @import("../port/testSupport.zig").TestModel;
 const createSparseTokens = @import("../port/testSupport.zig").createSparseTokens;
 const SparseMultilineTokens = @import("../../../common/tokens/sparseMultilineTokens.zig").SparseMultilineTokens;
@@ -61,10 +61,10 @@ fn parseTokensState(allocator: std.mem.Allocator, state: []const []const u8) !st
 }
 
 fn extractState(allocator: std.mem.Allocator, model: *@import("../../../common/model/textModel.zig").TextModel) !ArrayList(std.ArrayList(u8)) {
-    var result = ArrayList(std.ArrayList(u8)).init(allocator);
+    var result: ArrayList(std.ArrayList(u8)) = .empty;
     errdefer {
         for (result.items) |*line| line.deinit(allocator);
-        result.deinit();
+        result.deinit(allocator);
     }
     var lineNumber: usize = 1;
     while (lineNumber <= model.getLineCount()) : (lineNumber += 1) {
@@ -86,16 +86,16 @@ fn extractState(allocator: std.mem.Allocator, model: *@import("../../../common/m
                 try lineText.appendSlice(allocator, tokenText);
             }
         }
-        try result.append(lineText);
+        try result.append(allocator, lineText);
     }
     return result;
 }
 
 fn applyEdits(model: *@import("../../../common/model/textModel.zig").TextModel, edits: []const Edit) !void {
-    var ops = ArrayList(IdentifiedSingleEditOperation).init(model.getAllocator());
-    defer ops.deinit();
+    var ops: ArrayList(IdentifiedSingleEditOperation) = .empty;
+    defer ops.deinit(model.getAllocator());
     for (edits) |edit| {
-        try ops.append(IdentifiedSingleEditOperation.init(edit.range, if (edit.text.len == 0) null else String.initBorrowed(edit.text)));
+        try ops.append(model.getAllocator(), IdentifiedSingleEditOperation.init(edit.range, if (edit.text.len == 0) null else String.initBorrowed(edit.text)));
     }
     _ = try model.applyEdits(ops.items, false);
 }
@@ -118,7 +118,7 @@ fn testTokensAdjustment(
     var actual = try extractState(allocator, ctx.model);
     defer {
         for (actual.items) |*line| line.deinit(allocator);
-        actual.deinit();
+        actual.deinit(allocator);
     }
     try std.testing.expectEqual(expected.len, actual.items.len);
     for (expected, actual.items) |want, got| {
@@ -189,7 +189,7 @@ test "tokensStore: render lines before, within and between sparse semantic token
     var rendered = try extractState(allocator, ctx.model);
     defer {
         for (rendered.items) |*line| line.deinit(allocator);
-        rendered.deinit();
+        rendered.deinit(allocator);
     }
     const expected = [_][]const u8{ "top", "leading", "|one| |two|", "gap", "|last|", "end" };
     try std.testing.expectEqual(expected.len, rendered.items.len);

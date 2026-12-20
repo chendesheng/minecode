@@ -127,7 +127,7 @@ fn EntryStore(comptime T: type) type {
         get_value: ValueFn,
         deinit_value: ValueDeinitFn,
         entries: std.StringHashMapUnmanaged(*EntryT) = .empty,
-        order: std.ArrayListUnmanaged(*EntryT) = .empty,
+        order: std.ArrayList(*EntryT) = .empty,
 
         fn init(allocator: Allocator, workspace: IWorkspace, get_value: ValueFn, deinit_value: ValueDeinitFn) Self {
             return .{
@@ -443,7 +443,7 @@ pub fn WorkspaceInfoCache(comptime T: type) type {
         /// Port of `values()`: every document value in workspace order.
         pub fn values(self: *Self, allocator: Allocator) ![]*T {
             try self.ensureInitialized();
-            var result: std.ArrayListUnmanaged(*T) = .empty;
+            var result: std.ArrayList(*T) = .empty;
             errdefer result.deinit(allocator);
             for (self.store.order.items) |entry| {
                 const maybe = self.store.valueOf(entry) catch |err| switch (err) {
@@ -459,7 +459,7 @@ pub fn WorkspaceInfoCache(comptime T: type) type {
         /// Port of `entries()`: `[resource, value]` pairs in workspace order.
         pub fn entries(self: *Self, allocator: Allocator) ![]View {
             try self.ensureInitialized();
-            var result: std.ArrayListUnmanaged(View) = .empty;
+            var result: std.ArrayList(View) = .empty;
             errdefer {
                 for (result.items) |view| allocator.free(view.uri);
                 result.deinit(allocator);

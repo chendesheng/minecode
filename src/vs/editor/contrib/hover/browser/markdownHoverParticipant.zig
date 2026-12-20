@@ -12,7 +12,7 @@
 const std = @import("std");
 const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const ui = @import("ui");
 const theme_mod = @import("../../../common/editorTheme.zig");
@@ -423,10 +423,10 @@ pub const MarkdownHoverParticipant = struct {
         errdefer rendered.deinit(allocator);
         for (sorted) |part| {
             const hover: *const MarkdownHover = @ptrCast(@alignCast(part.data orelse continue));
-            var contents = ArrayList(markdown.Content).init(allocator);
+            var contents: ArrayList(markdown.Content) = .empty;
             for (hover.contents) |content| {
                 if (isEmptyMarkdownString(content.value)) continue;
-                try contents.append(try markdown.parseWithOptions(allocator, self.model.clockIo(), content.value, .{
+                try contents.append(allocator, try markdown.parseWithOptions(allocator, self.model.clockIo(), content.value, .{
                     .code_fence_fallback_language = self.model.getLanguageId(),
                     .code_background = self.code_background,
                     .hover_link_labels_only = true,
@@ -439,7 +439,7 @@ pub const MarkdownHoverParticipant = struct {
             const state = try allocator.create(RenderedMarkdownHover);
             state.* = .{
                 .hover_part = part,
-                .contents = try contents.toOwnedSlice(),
+                .contents = try contents.toOwnedSlice(allocator),
                 .allocator = self.allocator,
                 .opener = self.opener,
                 .on_toggle = .{ .context = render_context.context, .changed = render_context.on_contents_changed },

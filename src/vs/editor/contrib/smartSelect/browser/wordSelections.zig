@@ -6,7 +6,7 @@
 const ITextModel = @import("../../../common/model.zig").ITextModel;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const Position = @import("../../../common/core/position.zig").Position;
 const Range = @import("../../../common/core/range.zig").Range;
@@ -55,17 +55,17 @@ pub const WordSelectionRangeProvider = struct {
         errdefer for (result[0..initialized]) |bucket| allocator.free(bucket);
 
         for (positions, 0..) |position, index| {
-            var bucket = ArrayList(SelectionRange).init(allocator);
-            errdefer bucket.deinit();
+            var bucket: ArrayList(SelectionRange) = .empty;
+            errdefer bucket.deinit(allocator);
 
             if (self.select_subwords) {
-                try self.addInWordRanges(&bucket, model, position);
+                try self.addInWordRanges(allocator, &bucket, model, position);
             }
-            try self.addWordRanges(&bucket, model, position);
-            try self.addWhitespaceLine(&bucket, model, position);
-            try bucket.append(.{ .range = model.getFullModelRange() });
+            try self.addWordRanges(allocator, &bucket, model, position);
+            try self.addWhitespaceLine(allocator, &bucket, model, position);
+            try bucket.append(allocator, .{ .range = model.getFullModelRange() });
 
-            result[index] = try bucket.toOwnedSlice();
+            result[index] = try bucket.toOwnedSlice(allocator);
             initialized += 1;
         }
 
@@ -73,12 +73,12 @@ pub const WordSelectionRangeProvider = struct {
     }
 
     fn addInWordRanges(
-        self: *WordSelectionRangeProvider,
+        _: *WordSelectionRangeProvider,
+        allocator: Allocator,
         bucket: *ArrayList(SelectionRange),
         model: ITextModel,
         pos: Position,
     ) !void {
-        _ = self;
         const maybe_word = model.getWordAtPosition(pos);
         if (maybe_word == null) return;
         var word = maybe_word.?;
@@ -122,7 +122,7 @@ pub const WordSelectionRangeProvider = struct {
         }
 
         if (start < end) {
-            try bucket.append(.{ .range = Range.init(
+            try bucket.append(allocator, .{ .range = Range.init(
                 pos.lineNumber,
                 word.startColumn + start,
                 pos.lineNumber,
@@ -132,17 +132,17 @@ pub const WordSelectionRangeProvider = struct {
     }
 
     fn addWordRanges(
-        self: *WordSelectionRangeProvider,
+        _: *WordSelectionRangeProvider,
+        allocator: Allocator,
         bucket: *ArrayList(SelectionRange),
         model: ITextModel,
         pos: Position,
     ) !void {
-        _ = self;
         const maybe_word = model.getWordAtPosition(pos);
         if (maybe_word == null) return;
         var word = maybe_word.?;
         defer word.deinit();
-        try bucket.append(.{ .range = Range.init(
+        try bucket.append(allocator, .{ .range = Range.init(
             pos.lineNumber,
             word.startColumn,
             pos.lineNumber,
@@ -151,17 +151,17 @@ pub const WordSelectionRangeProvider = struct {
     }
 
     fn addWhitespaceLine(
-        self: *WordSelectionRangeProvider,
+        _: *WordSelectionRangeProvider,
+        allocator: Allocator,
         bucket: *ArrayList(SelectionRange),
         model: ITextModel,
         pos: Position,
     ) !void {
-        _ = self;
         if (model.getLineLength(pos.lineNumber) > 0 and
             try model.getLineFirstNonWhitespaceColumn(pos.lineNumber) == 0 and
             try model.getLineLastNonWhitespaceColumn(pos.lineNumber) == 0)
         {
-            try bucket.append(.{ .range = Range.init(
+            try bucket.append(allocator, .{ .range = Range.init(
                 pos.lineNumber,
                 1,
                 pos.lineNumber,

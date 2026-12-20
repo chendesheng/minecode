@@ -27,14 +27,14 @@ pub const SyntaxTheme = struct {
         defer arena.deinit();
         const scratch = arena.allocator();
 
-        var rules = std.array_list.Managed(ITokenThemeRule).init(scratch);
-        var tm_settings = std.array_list.Managed(tm_theme.RawThemeSetting).init(scratch);
+        var rules: std.ArrayList(ITokenThemeRule) = .empty;
+        var tm_settings: std.ArrayList(tm_theme.RawThemeSetting) = .empty;
         var colors: std.json.ObjectMap = .empty;
         try appendTheme(scratch, "dark_plus.json", &rules, &tm_settings, &colors, 0);
 
         const foreground = colorString(colors, "editor.foreground") orelse "#D4D4D4";
         const background = colorString(colors, "editor.background") orelse "#1E1E1E";
-        try rules.append(.{ .token = "", .foreground = foreground, .background = background });
+        try rules.append(scratch, .{ .token = "", .foreground = foreground, .background = background });
 
         try self.installTheme(allocator, scratch, rules.items, &tm_settings);
     }
@@ -44,7 +44,7 @@ pub const SyntaxTheme = struct {
         allocator: Allocator,
         scratch: Allocator,
         rules: []const ITokenThemeRule,
-        tm_settings: *std.array_list.Managed(tm_theme.RawThemeSetting),
+        tm_settings: *std.ArrayList(tm_theme.RawThemeSetting),
     ) !void {
         self.theme = try TokenTheme.createFromRawTokenTheme(allocator, rules, &.{});
         errdefer self.theme.deinit();
@@ -54,7 +54,7 @@ pub const SyntaxTheme = struct {
     fn publishTheme(
         self: *SyntaxTheme,
         scratch: Allocator,
-        tm_settings: *std.array_list.Managed(tm_theme.RawThemeSetting),
+        tm_settings: *std.ArrayList(tm_theme.RawThemeSetting),
     ) !void {
         // Ensure every color referenced by TextMate rules is present in the
         // editor's frozen color map so `vscode_textmate` assigns the exact
@@ -114,8 +114,8 @@ fn colorString(colors: std.json.ObjectMap, key: []const u8) ?[]const u8 {
 fn appendTheme(
     allocator: Allocator,
     name: []const u8,
-    rules: *std.array_list.Managed(ITokenThemeRule),
-    tm_settings: *std.array_list.Managed(tm_theme.RawThemeSetting),
+    rules: *std.ArrayList(ITokenThemeRule),
+    tm_settings: *std.ArrayList(tm_theme.RawThemeSetting),
     colors: *std.json.ObjectMap,
     depth: usize,
 ) !void {
@@ -151,8 +151,8 @@ fn appendTheme(
 fn appendRule(
     allocator: Allocator,
     item: std.json.Value,
-    rules: *std.array_list.Managed(ITokenThemeRule),
-    tm_settings: *std.array_list.Managed(tm_theme.RawThemeSetting),
+    rules: *std.ArrayList(ITokenThemeRule),
+    tm_settings: *std.ArrayList(tm_theme.RawThemeSetting),
 ) !void {
     if (item != .object) return;
     const object = item.object;
@@ -176,13 +176,13 @@ fn appendRule(
     const norm_bg = try normalizeHex6(allocator, background);
 
     const scopes_value = object.get("scope") orelse {
-        try rules.append(.{
+        try rules.append(allocator, .{
             .token = "",
             .foreground = foreground,
             .background = background,
             .fontStyle = font_style,
         });
-        try tm_settings.append(.{
+        try tm_settings.append(allocator, .{
             .scope = null,
             .settings = .{
                 .foreground = norm_fg,
@@ -196,7 +196,7 @@ fn appendRule(
     switch (scopes_value) {
         .string => |scope| {
             try appendScopes(allocator, scope, rules, foreground, background, font_style);
-            try tm_settings.append(.{
+            try tm_settings.append(allocator, .{
                 .scope = .{ .single = scope },
                 .settings = .{
                     .foreground = norm_fg,
@@ -214,7 +214,7 @@ fn appendRule(
                 }
             }
             if (scope_list.items.len > 0) {
-                try tm_settings.append(.{
+                try tm_settings.append(allocator, .{
                     .scope = .{ .list = try scope_list.toOwnedSlice(allocator) },
                     .settings = .{
                         .foreground = norm_fg,
@@ -231,7 +231,7 @@ fn appendRule(
 fn appendScopes(
     allocator: Allocator,
     scopes: []const u8,
-    rules: *std.array_list.Managed(ITokenThemeRule),
+    rules: *std.ArrayList(ITokenThemeRule),
     foreground: ?[]const u8,
     background: ?[]const u8,
     font_style: ?[]const u8,
@@ -252,7 +252,7 @@ fn appendScopes(
         }
         if (selector.len == 0) continue;
 
-        try rules.append(.{
+        try rules.append(allocator, .{
             .token = try allocator.dupe(u8, selector),
             .foreground = foreground,
             .background = background,

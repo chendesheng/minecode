@@ -157,7 +157,7 @@ test "getBracketPairsInRange: Basic 1" {
     defer fixture.deinit();
 
     var pairs = try fixture.model.model.getBracketPairsInRange(fixture.queryRange());
-    defer pairs.deinit();
+    defer pairs.deinit(std.testing.allocator);
     try expectPairs(pairs.items, &.{
         .{ .level = 0, .range = Range.init(1, 1, 1, 24), .open = Range.init(1, 1, 1, 2), .close = Range.init(1, 23, 1, 24) },
         .{ .level = 1, .range = Range.init(1, 3, 1, 10), .open = Range.init(1, 3, 1, 4), .close = Range.init(1, 9, 1, 10) },
@@ -170,7 +170,7 @@ test "getBracketPairsInRange: Basic 2" {
     defer fixture.deinit();
 
     var pairs = try fixture.model.model.getBracketPairsInRange(fixture.queryRange());
-    defer pairs.deinit();
+    defer pairs.deinit(std.testing.allocator);
     try expectPairs(pairs.items, &.{
         .{ .level = 0, .range = Range.init(1, 1, 1, 24), .open = Range.init(1, 1, 1, 2), .close = Range.init(1, 23, 1, 24) },
         .{ .level = 1, .range = Range.init(1, 3, 1, 10), .open = Range.init(1, 3, 1, 4), .close = Range.init(1, 9, 1, 10) },
@@ -182,7 +182,7 @@ test "getBracketPairsInRange: Basic Empty" {
     defer fixture.deinit();
 
     var pairs = try fixture.model.model.getBracketPairsInRange(fixture.queryRange());
-    defer pairs.deinit();
+    defer pairs.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 0), pairs.items.len);
 }
 
@@ -191,7 +191,7 @@ test "getBracketPairsInRange: Basic All" {
     defer fixture.deinit();
 
     var pairs = try fixture.model.model.getBracketPairsInRange(fixture.queryRange());
-    defer pairs.deinit();
+    defer pairs.deinit(std.testing.allocator);
     try expectPairs(pairs.items, &.{
         .{ .level = 0, .range = Range.init(1, 2, 1, 24), .open = Range.init(1, 2, 1, 3), .close = Range.init(1, 23, 1, 24) },
         .{ .level = 1, .range = Range.init(1, 4, 1, 10), .open = Range.init(1, 4, 1, 5), .close = Range.init(1, 9, 1, 10) },
@@ -236,7 +236,7 @@ test "getBracketPairsInRange: getBracketsInRange" {
     defer fixture.deinit();
 
     var brackets = try fixture.model.model.bracketPairs().getBracketsInRange(fixture.queryRange(), false);
-    defer brackets.deinit();
+    defer brackets.deinit(std.testing.allocator);
     try expectBrackets(brackets.items, &.{
         .{ .level = 0, .equal_level = 0, .range = Range.init(1, 2, 1, 3) },
         .{ .level = 1, .equal_level = 0, .range = Range.init(1, 4, 1, 5) },
@@ -260,7 +260,7 @@ test "getBracketPairsInRange: Test Error Brackets" {
     defer fixture.deinit();
 
     var brackets = try fixture.model.model.bracketPairs().getBracketsInRange(fixture.queryRange(), false);
-    defer brackets.deinit();
+    defer brackets.deinit(std.testing.allocator);
     try expectBrackets(brackets.items, &.{
         .{ .level = 0, .equal_level = 0, .range = Range.init(1, 2, 1, 3), .invalid = true, .check_invalid = true },
         .{ .level = 1, .equal_level = 0, .range = Range.init(1, 4, 1, 5), .check_invalid = true },
@@ -274,7 +274,7 @@ test "getBracketPairsInRange: colorizedBracketsVSBrackets" {
     defer fixture.deinit();
 
     var colorized = try fixture.model.model.bracketPairs().getBracketsInRange(fixture.queryRange(), true);
-    defer colorized.deinit();
+    defer colorized.deinit(std.testing.allocator);
     try expectBrackets(colorized.items, &.{
         .{ .level = 0, .equal_level = 0, .range = Range.init(1, 2, 1, 3) },
         .{ .level = 0, .equal_level = 0, .range = Range.init(1, 3, 1, 4) },
@@ -287,7 +287,7 @@ test "getBracketPairsInRange: colorizedBracketsVSBrackets" {
     });
 
     var all = try fixture.model.model.bracketPairs().getBracketsInRange(fixture.queryRange(), false);
-    defer all.deinit();
+    defer all.deinit(std.testing.allocator);
     try expectBrackets(all.items, &.{
         .{ .level = 0, .equal_level = 0, .range = Range.init(1, 2, 1, 3) },
         .{ .level = 0, .equal_level = 0, .range = Range.init(1, 3, 1, 4) },

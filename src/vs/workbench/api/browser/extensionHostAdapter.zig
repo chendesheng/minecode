@@ -2715,10 +2715,10 @@ pub const Extensions = struct {
     }
 
     fn applyEditSpecs(self: *Extensions, arena: Allocator, editor: *Editor, edits: []const EditSpec) !void {
-        var text_edits = std.array_list.Managed(TextEdit).init(self.allocator);
+        var text_edits: std.ArrayList(TextEdit) = .empty;
         defer {
             for (text_edits.items) |edit| self.allocator.free(edit.text);
-            text_edits.deinit();
+            text_edits.deinit(self.allocator);
         }
         for (edits) |edit| {
             if (edit.text.len == 0 and edit.start_line == edit.end_line and edit.start_column == edit.end_column) continue;
@@ -2730,7 +2730,7 @@ pub const Extensions = struct {
             );
             const copied = try self.allocator.dupe(u8, edit.text);
             errdefer self.allocator.free(copied);
-            try text_edits.append(.{ .range = range, .text = copied });
+            try text_edits.append(self.allocator, .{ .range = range, .text = copied });
         }
         if (text_edits.items.len == 0) return;
         try editor.applyTextEdits(text_edits.items, &.{});
@@ -7966,10 +7966,10 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                     try std.testing.expect(timer.tick(due));
                 }
                 fn call(host: *Extensions, allocator: Allocator, id: @TypeOf(command), name: []const u8, argument: ?[]const u8) !std.json.Value {
-                    var args = std.array_list.Managed(rpc.Arg).init(allocator);
-                    defer args.deinit();
-                    try args.append(.{ .json = .{ .string = name } });
-                    if (argument) |value| try args.append(.{ .json = .{ .string = value } });
+                    var args: std.ArrayList(rpc.Arg) = .empty;
+                    defer args.deinit(allocator);
+                    try args.append(allocator, .{ .json = .{ .string = name } });
+                    if (argument) |value| try args.append(allocator, .{ .json = .{ .string = value } });
                     return host.host.requestSync(allocator, id, "$executeContributedCommand", args.items, null, 5000);
                 }
                 fn waitFor(host: *Extensions, allocator: Allocator, id: @TypeOf(command), name: []const u8, kind: []const u8, count: usize) !void {
@@ -8151,10 +8151,10 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const command_id = ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands);
             const commands = struct {
                 fn call(host: *Extensions, allocator: Allocator, id: @TypeOf(command_id), name: []const u8, value: ?[]const u8) !std.json.Value {
-                    var args = std.array_list.Managed(rpc.Arg).init(allocator);
-                    defer args.deinit();
-                    try args.append(.{ .json = .{ .string = name } });
-                    if (value) |argument| try args.append(.{ .json = .{ .string = argument } });
+                    var args: std.ArrayList(rpc.Arg) = .empty;
+                    defer args.deinit(allocator);
+                    try args.append(allocator, .{ .json = .{ .string = name } });
+                    if (value) |argument| try args.append(allocator, .{ .json = .{ .string = argument } });
                     return host.host.requestSync(allocator, id, "$executeContributedCommand", args.items, null, 5000);
                 }
             };

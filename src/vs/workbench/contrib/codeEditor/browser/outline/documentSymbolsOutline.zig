@@ -88,7 +88,7 @@ pub const DocumentSymbolsOutline = struct {
     version: u32 = 0,
     removed_length: ?usize = null,
     emitter: Emitter(OutlineChangeEvent),
-    elements: std.array_list.Managed(BreadcrumbsOutlineElement),
+    elements: std.ArrayList(BreadcrumbsOutlineElement),
     tree_arena: std.heap.ArenaAllocator,
     tree_roots: []const TreeElement = &.{},
     interface_value: IOutline = undefined,
@@ -106,12 +106,12 @@ pub const DocumentSymbolsOutline = struct {
             .host = host,
             .cursor_timer = .{ .owner = self },
             .emitter = Emitter(OutlineChangeEvent).init(allocator),
-            .elements = std.array_list.Managed(BreadcrumbsOutlineElement).init(allocator),
+            .elements = .empty,
             .tree_arena = std.heap.ArenaAllocator.init(allocator),
         };
         errdefer {
             self.tree_arena.deinit();
-            self.elements.deinit();
+            self.elements.deinit(self.allocator);
             self.emitter.deinit();
             allocator.destroy(self);
         }
@@ -352,17 +352,17 @@ pub const DocumentSymbolsOutline = struct {
     fn rebuildTree(self: *DocumentSymbolsOutline) void {
         _ = self.tree_arena.reset(.retain_capacity);
         const arena = self.tree_arena.allocator();
-        var roots = std.array_list.Managed(TreeElement).init(arena);
+        var roots: std.ArrayList(TreeElement) = .empty;
         for (self.model.roots) |element| {
             const tree = buildTreeElement(arena, element) catch break;
-            roots.append(tree) catch break;
+            roots.append(arena, tree) catch break;
         }
-        self.tree_roots = roots.toOwnedSlice() catch &.{};
+        self.tree_roots = roots.toOwnedSlice(arena) catch &.{};
     }
 
     fn buildTreeElement(arena: Allocator, element: *SymbolElement) !TreeElement {
-        var children = std.array_list.Managed(TreeElement).init(arena);
-        for (element.children) |child| try children.append(try buildTreeElement(arena, child));
+        var children: std.ArrayList(TreeElement) = .empty;
+        for (element.children) |child| try children.append(arena, try buildTreeElement(arena, child));
         return .{
             .element = @ptrCast(element),
             .label = element.symbol.name,
@@ -372,7 +372,7 @@ pub const DocumentSymbolsOutline = struct {
             .marker_count = if (element.marker) |marker| marker.count else 0,
             .marker_severity = if (element.marker) |marker| marker.top_severity else null,
             .deprecated = hasTag(element.symbol, deprecated_tag),
-            .children = try children.toOwnedSlice(),
+            .children = try children.toOwnedSlice(arena),
         };
     }
 
@@ -384,7 +384,7 @@ pub const DocumentSymbolsOutline = struct {
         defer self.allocator.free(chain);
         for (chain) |element| {
             if (!self.visible(element.symbol.kind)) break;
-            self.elements.append(.{
+            self.elements.append(self.allocator, .{
                 .element = @ptrCast(element),
                 .label = element.symbol.name,
                 .symbol_kind = element.symbol.kind,
@@ -475,7 +475,7 @@ pub const DocumentSymbolsOutline = struct {
         self.clearOutlineListeners();
         if (self.provider_listener) |id| self.features.?.document_symbol_provider.on_did_change.unlisten(id);
         if (self.content_listener) |id| self.buffer.?.removeDidChangeContentListener(id);
-        self.elements.deinit();
+        self.elements.deinit(self.allocator);
         self.tree_arena.deinit();
         self.emitter.deinit();
         self.model.deinit();

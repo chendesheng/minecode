@@ -10,7 +10,7 @@
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const strings = @import("../../../../../base/common/strings.zig");
 const Range = @import("../../../../../editor/common/core/range.zig").Range;
 const TextModel = @import("../../../../../editor/common/model/textModel.zig").TextModel;
@@ -137,12 +137,12 @@ const TestMergeDiffComputer = struct {
         var original_lines = try text_model1.getLinesContent();
         defer {
             for (original_lines.items) |*line| line.deinit();
-            original_lines.deinit();
+            original_lines.deinit(allocator);
         }
         var modified_lines = try text_model2.getLinesContent();
         defer {
             for (modified_lines.items) |*line| line.deinit();
-            modified_lines.deinit();
+            modified_lines.deinit(allocator);
         }
 
         const all_views = try allocator.alloc([]const u8, original_lines.items.len + modified_lines.items.len);
@@ -307,10 +307,10 @@ const ModelInterface = struct {
             self.allocator.destroy(copy);
         }
 
-        var operations = ArrayList(IdentifiedSingleEditOperation).init(self.allocator);
-        defer operations.deinit();
-        var texts = ArrayList(String).init(self.allocator);
-        defer texts.deinit();
+        var operations: ArrayList(IdentifiedSingleEditOperation) = .empty;
+        defer operations.deinit(self.allocator);
+        var texts: ArrayList(String) = .empty;
+        defer texts.deinit(self.allocator);
 
         for (labeled_ranges) |labeled| {
             var original = try copy.getValueInRange(labeled.range, null);
@@ -321,8 +321,8 @@ const ModelInterface = struct {
                 .{ original.items, labeled.label },
             );
             const text = String.initOwnedSlice(self.allocator, formatted);
-            try texts.append(text);
-            try operations.append(IdentifiedSingleEditOperation.init(labeled.range, text));
+            try texts.append(self.allocator, text);
+            try operations.append(self.allocator, IdentifiedSingleEditOperation.init(labeled.range, text));
         }
         _ = copy.applyEdits(operations.items, false) catch |err| {
             return err;
@@ -370,27 +370,27 @@ const ModelInterface = struct {
             result_labels.deinit(self.allocator);
         }
 
-        var base_labeled = ArrayList(LabeledRange).init(self.allocator);
-        defer base_labeled.deinit();
-        var input1_labeled = ArrayList(LabeledRange).init(self.allocator);
-        defer input1_labeled.deinit();
-        var input2_labeled = ArrayList(LabeledRange).init(self.allocator);
-        defer input2_labeled.deinit();
-        var result_labeled = ArrayList(LabeledRange).init(self.allocator);
-        defer result_labeled.deinit();
+        var base_labeled: ArrayList(LabeledRange) = .empty;
+        defer base_labeled.deinit(self.allocator);
+        var input1_labeled: ArrayList(LabeledRange) = .empty;
+        defer input1_labeled.deinit(self.allocator);
+        var input2_labeled: ArrayList(LabeledRange) = .empty;
+        defer input2_labeled.deinit(self.allocator);
+        var result_labeled: ArrayList(LabeledRange) = .empty;
+        defer result_labeled.deinit(self.allocator);
 
         for (base_ranges, 0..) |*base_range, index| {
             const base_label = try toSmallNumbersDec(self.allocator, index);
             try base_labels.append(self.allocator, base_label);
-            try base_labeled.append(.{ .range = base_range.base_range.toExclusiveRange(), .label = base_label });
+            try base_labeled.append(self.allocator, .{ .range = base_range.base_range.toExclusiveRange(), .label = base_label });
 
             const input1_label = try toSmallNumbersDec(self.allocator, index);
             try input1_labels.append(self.allocator, input1_label);
-            try input1_labeled.append(.{ .range = base_range.input1_range.toExclusiveRange(), .label = input1_label });
+            try input1_labeled.append(self.allocator, .{ .range = base_range.input1_range.toExclusiveRange(), .label = input1_label });
 
             const input2_label = try toSmallNumbersDec(self.allocator, index);
             try input2_labels.append(self.allocator, input2_label);
-            try input2_labeled.append(.{ .range = base_range.input2_range.toExclusiveRange(), .label = input2_label });
+            try input2_labeled.append(self.allocator, .{ .range = base_range.input2_range.toExclusiveRange(), .label = input2_label });
 
             const state = try self.merge_model.getState(base_range);
             var state_buffer: [32]u8 = undefined;
@@ -403,7 +403,7 @@ const ModelInterface = struct {
                 small_number,
             });
             try result_labels.append(self.allocator, result_label);
-            try result_labeled.append(.{
+            try result_labeled.append(self.allocator, .{
                 .range = self.merge_model.getLineRangeInResult(base_range.base_range).toExclusiveRange(),
                 .label = result_label,
             });
@@ -922,10 +922,10 @@ test "merge editor model batches multiple conflict edits in one transaction" {
     });
     defer model.deinit();
 
-    var conflicts = ArrayList(*ModifiedBaseRange).init(allocator);
-    defer conflicts.deinit();
+    var conflicts: ArrayList(*ModifiedBaseRange) = .empty;
+    defer conflicts.deinit(allocator);
     for (model.merge_model.modifiedBaseRangesMutable()) |*range| {
-        if (range.isConflicting()) try conflicts.append(range);
+        if (range.isConflicting()) try conflicts.append(allocator, range);
     }
     try std.testing.expectEqual(@as(usize, 2), conflicts.items.len);
 

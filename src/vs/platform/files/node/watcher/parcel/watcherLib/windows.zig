@@ -123,20 +123,20 @@ pub const Backend = struct {
     allocator: Allocator,
     io: Io,
     ready_event: HANDLE,
-    subscriptions: std.array_list.Managed(*Subscription),
+    subscriptions: std.ArrayList(*Subscription),
 
     pub fn init(allocator: Allocator, io: Io) !Backend {
         return .{
             .allocator = allocator,
             .io = io,
             .ready_event = CreateEventW(null, .TRUE, .FALSE, null) orelse return error.WatchFailed,
-            .subscriptions = std.array_list.Managed(*Subscription).init(allocator),
+            .subscriptions = .empty,
         };
     }
 
     pub fn deinit(self: *Backend) void {
         for (self.subscriptions.items) |subscription| self.destroySubscription(subscription);
-        self.subscriptions.deinit();
+        self.subscriptions.deinit(self.allocator);
         windows.CloseHandle(self.ready_event);
     }
 
@@ -178,7 +178,7 @@ pub const Backend = struct {
         };
         subscription.overlapped.h_event = event_handle;
 
-        try self.subscriptions.append(subscription);
+        try self.subscriptions.append(self.allocator, subscription);
         errdefer _ = self.subscriptions.pop();
         try self.issue(subscription);
     }

@@ -4,7 +4,7 @@
 // of `Uint32Array`/`ArrayBuffer` values, so cached entries are freed on
 // replacement and the store needs an allocator.
 const std = @import("std");
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const Allocator = std.mem.Allocator;
 const Range = @import("../core/range.zig").Range;
 const Position = @import("../core/position.zig").Position;
@@ -226,7 +226,7 @@ pub const ContiguousTokensStore = struct {
         try self._insertLines(position.lineNumber, eolCount);
     }
 
-    pub fn setMultilineTokens(self: *ContiguousTokensStore, tokens: []ContiguousMultilineTokens, textModel: ITextModel, changes: *ArrayList(ModelTokensChangedRange)) !void {
+    pub fn setMultilineTokens(self: *ContiguousTokensStore, allocator: std.mem.Allocator, tokens: []ContiguousMultilineTokens, textModel: ITextModel, changes: *ArrayList(ModelTokensChangedRange)) !void {
         if (tokens.len == 0) return;
 
         for (tokens) |*element| {
@@ -252,7 +252,7 @@ pub const ContiguousTokensStore = struct {
             }
 
             if (hasChange) {
-                try changes.append(.{ .fromLineNumber = minChangedLineNumber, .toLineNumber = maxChangedLineNumber });
+                try changes.append(allocator, .{ .fromLineNumber = minChangedLineNumber, .toLineNumber = maxChangedLineNumber });
             }
         }
     }

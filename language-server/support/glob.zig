@@ -89,17 +89,17 @@ pub const Expression = struct {
     pub const empty = Expression{ .patterns = &.{} };
 
     pub fn init(arena: Allocator, patterns: []const []const u8, options: Options) !Expression {
-        var list = std.array_list.Managed(Pattern).init(arena);
+        var list: std.ArrayList(Pattern) = .empty;
         for (patterns) |pattern| {
             try appendExpanded(arena, &list, pattern, null, options);
         }
-        return .{ .patterns = try list.toOwnedSlice() };
+        return .{ .patterns = try list.toOwnedSlice(arena) };
     }
 
     /// Compiles plain and relative patterns. Relative bases are copied into
     /// `arena`, so the caller does not need to keep the sources alive.
     pub fn initSources(arena: Allocator, sources: []const Source, options: Options) !Expression {
-        var list = std.array_list.Managed(Pattern).init(arena);
+        var list: std.ArrayList(Pattern) = .empty;
         for (sources) |source| {
             switch (source) {
                 .string => |pattern| try appendExpanded(arena, &list, pattern, null, options),
@@ -109,7 +109,7 @@ pub const Expression = struct {
                 },
             }
         }
-        return .{ .patterns = try list.toOwnedSlice() };
+        return .{ .patterns = try list.toOwnedSlice(arena) };
     }
 
     pub fn isEmpty(self: Expression) bool {
@@ -248,14 +248,14 @@ pub const ParsedExcludeExpression = struct {
         const arena_allocator = arena.allocator();
 
         var exclude_patterns: std.ArrayList([]const u8) = .empty;
-        var sibling_rules = std.array_list.Managed(SiblingRule).init(arena_allocator);
+        var sibling_rules: std.ArrayList(SiblingRule) = .empty;
         for (entries) |entry| {
             if (!entry.enabled) continue;
             const pattern = std.mem.trim(u8, entry.pattern, " \t\r\n");
             if (pattern.len == 0 or isExcludeException(pattern)) continue;
             if (entry.when) |when| {
                 const rule_expression = try Expression.init(arena_allocator, &.{pattern}, options);
-                try sibling_rules.append(.{
+                try sibling_rules.append(arena_allocator, .{
                     .patterns = rule_expression.patterns,
                     .when = try arena_allocator.dupe(u8, when),
                 });
@@ -510,7 +510,7 @@ pub fn evaluateExcludeTreeEntry(
 pub const GlobList = struct {
     allocator: Allocator,
     arena: std.heap.ArenaAllocator,
-    rules: std.array_list.Managed(Rule),
+    rules: std.ArrayList(Rule),
 
     pub const Rule = struct {
         patterns: []const Pattern,
@@ -525,7 +525,7 @@ pub const GlobList = struct {
         var self = GlobList{
             .allocator = allocator,
             .arena = std.heap.ArenaAllocator.init(allocator),
-            .rules = std.array_list.Managed(Rule).init(allocator),
+            .rules = .empty,
         };
         errdefer self.deinit();
 
@@ -567,10 +567,10 @@ pub const GlobList = struct {
             else
                 try arena.dupe(u8, piece);
 
-            var patterns = std.array_list.Managed(Pattern).init(arena);
+            var patterns: std.ArrayList(Pattern) = .empty;
             try appendExpanded(arena, &patterns, written, null, options);
-            try self.rules.append(.{
-                .patterns = try patterns.toOwnedSlice(),
+            try self.rules.append(self.allocator, .{
+                .patterns = try patterns.toOwnedSlice(arena),
                 .negated = negated,
             });
         }
@@ -578,7 +578,7 @@ pub const GlobList = struct {
     }
 
     pub fn deinit(self: *GlobList) void {
-        self.rules.deinit();
+        self.rules.deinit(self.allocator);
         self.arena.deinit();
     }
 
@@ -696,7 +696,7 @@ fn findBrace(pattern: []const u8) ?Brace {
 
 fn appendExpanded(
     arena: Allocator,
-    list: *std.array_list.Managed(Pattern),
+    list: *std.ArrayList(Pattern),
     raw: []const u8,
     base: ?[]const u8,
     options: Options,
@@ -723,7 +723,7 @@ fn appendExpanded(
     }
 
     const owned = try normalizePatternSeparators(arena, pattern);
-    try list.append(.{
+    try list.append(arena, .{
         .segments = try splitSegments(arena, owned),
         .ignore_case = options.ignore_case,
         .base = base,

@@ -506,8 +506,8 @@ pub fn ObjectTreeModelWithHash(comptime T: type, comptime Context: type) type {
             try self.model.expandToNode(node);
         }
 
-        pub fn collectRendered(self: *const Self, out: *std.array_list.Managed(*Node)) !void {
-            try self.model.collectRendered(out);
+        pub fn collectRendered(self: *const Self, allocator: std.mem.Allocator, out: *std.ArrayList(*Node)) !void {
+            try self.model.collectRendered(allocator, out);
         }
 
         pub fn rerender(self: *Self, element: ?T) !void {

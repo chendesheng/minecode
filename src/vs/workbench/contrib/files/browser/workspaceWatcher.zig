@@ -15,11 +15,11 @@ const WorkspaceContextService = @import("../../../services/workspaces/common/wor
 const ConfigurationService = @import("../../../services/configuration/browser/configurationService.zig").ConfigurationService;
 
 const WatchedFolder = struct {
-    handles: std.array_list.Managed(files.FileWatch),
+    handles: std.ArrayList(files.FileWatch),
 
-    fn deinit(self: *WatchedFolder) void {
+    fn deinit(self: *WatchedFolder, allocator: Allocator) void {
         for (self.handles.items) |handle| handle.dispose();
-        self.handles.deinit();
+        self.handles.deinit(allocator);
     }
 };
 
@@ -133,10 +133,10 @@ pub const WorkspaceWatcher = struct {
         }
         try self.collectPaths(folder, &paths);
 
-        var handles = std.array_list.Managed(files.FileWatch).init(self.allocator);
+        var handles: std.ArrayList(files.FileWatch) = .empty;
         errdefer {
             for (handles.items) |handle| handle.dispose();
-            handles.deinit();
+            handles.deinit(self.allocator);
         }
         for (paths.items) |path| {
             const handle = try self.file_service.watch(.{ .scheme = "file", .path = .{ .raw = path } }, .{
@@ -144,7 +144,7 @@ pub const WorkspaceWatcher = struct {
                 .excludes = excludes.items,
             });
             errdefer handle.dispose();
-            try handles.append(handle);
+            try handles.append(self.allocator, handle);
         }
 
         const key = try self.allocator.dupe(u8, folder.resource);
@@ -225,7 +225,7 @@ pub const WorkspaceWatcher = struct {
     fn unwatchWorkspace(self: *WorkspaceWatcher, path: []const u8) void {
         const removed = self.watched.fetchRemove(path) orelse return;
         var value = removed.value;
-        value.deinit();
+        value.deinit(self.allocator);
         self.allocator.free(removed.key);
     }
 

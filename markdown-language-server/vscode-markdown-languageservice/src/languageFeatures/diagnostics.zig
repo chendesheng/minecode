@@ -314,7 +314,7 @@ pub const DiagnosticComputer = struct {
         const links: []const MdLink = if (cached_links) |info| info.links else computed_links.?.links;
         const definitions: *const LinkDefinitionSet = if (cached_links) |info| &info.definitions else &computed_links.?.definitions;
 
-        var diagnostics = std.array_list.Managed(Diagnostic).init(arena);
+        var diagnostics: std.ArrayList(Diagnostic) = .empty;
         const ignore_expression = try glob.Expression.init(arena, options.ignore_links, .{});
 
         // Upstream creates the stat cache after computing the links and seeds
@@ -358,7 +358,7 @@ pub const DiagnosticComputer = struct {
 
         return .{
             .arena = arena_state,
-            .diagnostics = try diagnostics.toOwnedSlice(),
+            .diagnostics = try diagnostics.toOwnedSlice(arena),
             .links = links,
             .stat_cache = stat_cache,
         };
@@ -374,7 +374,7 @@ pub const DiagnosticComputer = struct {
         own_toc: *OwnToc,
         ignore_expression: glob.Expression,
         stat_cache: *StatCache,
-        output: *std.array_list.Managed(Diagnostic),
+        output: *std.ArrayList(Diagnostic),
     ) !void {
         const path_severity = toSeverity(options.validate_file_links) orelse return;
         const fragment_severity = toSeverity(
@@ -403,7 +403,7 @@ pub const DiagnosticComputer = struct {
                 for (outgoing) |link| {
                     if (isIgnoredLink(ignore_expression, link.source.href_path_text)) continue;
                     if (isIgnoredLink(ignore_expression, link.source.href_text)) continue;
-                    try output.append(.{
+                    try output.append(arena, .{
                         .code = .link_no_such_file,
                         .message = message,
                         .range = link.source.href_range,
@@ -473,7 +473,7 @@ pub const DiagnosticComputer = struct {
         options: DiagnosticOptions,
         own_toc: *OwnToc,
         ignore_expression: glob.Expression,
-        output: *std.array_list.Managed(Diagnostic),
+        output: *std.ArrayList(Diagnostic),
     ) !void {
         _ = self;
         const severity = toSeverity(options.validate_fragment_links) orelse return;
@@ -496,7 +496,7 @@ pub const DiagnosticComputer = struct {
             if (isIgnoredLink(ignore_expression, source.href_text)) continue;
 
             const message = try std.fmt.allocPrint(arena, "No header found: '{s}'", .{internal.fragment});
-            try output.append(.{
+            try output.append(arena, .{
                 .code = .link_no_such_header_in_own_file,
                 .message = message,
                 .range = source.href_range,
@@ -889,7 +889,7 @@ fn validateReferenceLinks(
     links: []const MdLink,
     definitions: *const LinkDefinitionSet,
     options: DiagnosticOptions,
-    output: *std.array_list.Managed(Diagnostic),
+    output: *std.ArrayList(Diagnostic),
 ) !void {
     const severity = toSeverity(options.validate_references) orelse return;
 
@@ -901,7 +901,7 @@ fn validateReferenceLinks(
         if (definitions.lookup(reference.ref) != null) continue;
 
         const message = try std.fmt.allocPrint(arena, "No link definition found: '{s}'", .{reference.ref});
-        try output.append(.{
+        try output.append(arena, .{
             .code = .link_no_such_references,
             .message = message,
             .range = link.source().href_range,
@@ -916,7 +916,7 @@ fn validateUnusedLinkDefinitions(
     arena: Allocator,
     links: []const MdLink,
     options: DiagnosticOptions,
-    output: *std.array_list.Managed(Diagnostic),
+    output: *std.ArrayList(Diagnostic),
 ) !void {
     const severity = toSeverity(options.validate_unused_link_definitions) orelse return;
 
@@ -938,7 +938,7 @@ fn validateUnusedLinkDefinitions(
         };
         if (used.contains(try normalizeReference(arena, definition.ref_text))) continue;
 
-        try output.append(.{
+        try output.append(arena, .{
             .code = .link_unused_definition,
             .message = "Link definition is unused",
             .range = definition.source.range,
@@ -953,7 +953,7 @@ fn validateDuplicateLinkDefinitions(
     arena: Allocator,
     links: []const MdLink,
     options: DiagnosticOptions,
-    output: *std.array_list.Managed(Diagnostic),
+    output: *std.ArrayList(Diagnostic),
 ) !void {
     const severity = toSeverity(options.validate_duplicate_link_definitions) orelse return;
 
@@ -990,7 +990,7 @@ fn validateDuplicateLinkDefinitions(
             }
 
             const message = try std.fmt.allocPrint(arena, "Link definition for '{s}' already exists", .{definition.ref_text});
-            try output.append(.{
+            try output.append(arena, .{
                 .code = .link_duplicate_definition,
                 .message = message,
                 .range = definition.ref_range,
@@ -1015,7 +1015,7 @@ fn validateFileFragments(
     outgoing: []const OutgoingLink,
     severity: DiagnosticSeverity,
     ignore_expression: glob.Expression,
-    output: *std.array_list.Managed(Diagnostic),
+    output: *std.ArrayList(Diagnostic),
 ) !void {
     for (outgoing) |link| {
         if (link.fragment.len == 0) continue;
@@ -1039,7 +1039,7 @@ fn validateFileFragments(
             link.source.href_range;
 
         const message = try std.fmt.allocPrint(arena, "Header does not exist in file: {s}", .{link.fragment});
-        try output.append(.{
+        try output.append(arena, .{
             .code = .link_no_such_header_in_file,
             .message = message,
             .range = range,
@@ -1107,7 +1107,7 @@ const OutgoingLink = struct {
 
 const FileLinks = struct {
     path: URI,
-    outgoing: std.array_list.Managed(OutgoingLink),
+    outgoing: std.ArrayList(OutgoingLink),
 };
 
 /// Port of `FileLinkMap`: insertion-ordered map of resolved file paths to the
@@ -1131,10 +1131,10 @@ const FileLinkMap = struct {
             if (!entry.found_existing) {
                 entry.value_ptr.* = .{
                     .path = internal.path.withoutFragment(),
-                    .outgoing = std.array_list.Managed(OutgoingLink).init(arena),
+                    .outgoing = .empty,
                 };
             }
-            try entry.value_ptr.outgoing.append(.{
+            try entry.value_ptr.outgoing.append(arena, .{
                 .source = source.*,
                 .fragment = internal.fragment,
             });

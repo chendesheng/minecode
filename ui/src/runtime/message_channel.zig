@@ -425,7 +425,7 @@ pub fn Transfer(comptime T: type) type {
 pub fn OwnedBuffer(comptime T: type) type {
     return struct {
         const Self = @This();
-        const List = std.ArrayListUnmanaged(T);
+        const List = std.ArrayList(T);
 
         allocator: Allocator,
         list: List = .empty,
@@ -631,7 +631,7 @@ fn OneWayChannel(comptime T: type, comptime capacity: usize) type {
         ring_head: usize = 0,
         ring_len: usize = 0,
         state_mutex: Io.Mutex = .init,
-        overflow: std.ArrayListUnmanaged(T) = .empty,
+        overflow: std.ArrayList(T) = .empty,
         overflow_head: usize = 0,
         readable_cond: Io.Condition = .init,
         writable_cond: Io.Condition = .init,

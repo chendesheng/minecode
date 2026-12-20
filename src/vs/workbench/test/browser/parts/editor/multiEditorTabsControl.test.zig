@@ -62,13 +62,13 @@ const Strip = struct {
         self: *Strip,
         tabs: []const TabInfo,
         active: usize,
-        hits: *std.array_list.Managed(Hit),
+        hits: *std.ArrayList(Hit),
         options: tabs_control.DrawOptions,
     ) !void {
         const dom_doc = self.document();
         self.root.clearChildren();
         var dom = TabDom.init(dom_doc, self.root, 0, 0, dom_doc.cols, 1);
-        try dom.drawDom(tabs, active, hits, options, null);
+        try dom.drawDom(tabs, active, self.allocator, hits, options, null);
         try self.surface.paintFrame();
     }
 };
@@ -81,8 +81,8 @@ test "tabBar draws labels, active state and hits" {
     var strip = try Strip.init(allocator, 32, false);
     defer strip.deinit();
 
-    var hits = std.array_list.Managed(Hit).init(allocator);
-    defer hits.deinit();
+    var hits: std.ArrayList(Hit) = .empty;
+    defer hits.deinit(allocator);
 
     const tabs = [_]TabInfo{
         .{ .label = "a.txt", .icon = test_file_icon },
@@ -113,8 +113,8 @@ test "tabBar close hits and hovered close" {
     var strip = try Strip.init(allocator, 32, false);
     defer strip.deinit();
 
-    var hits = std.array_list.Managed(Hit).init(allocator);
-    defer hits.deinit();
+    var hits: std.ArrayList(Hit) = .empty;
+    defer hits.deinit(allocator);
 
     const tabs = [_]TabInfo{
         .{ .label = "a.txt", .icon = test_file_icon },
@@ -133,8 +133,8 @@ test "tabBar can place the close cell on the left" {
     var strip = try Strip.init(allocator, 20, false);
     defer strip.deinit();
 
-    var hits = std.array_list.Managed(Hit).init(allocator);
-    defer hits.deinit();
+    var hits: std.ArrayList(Hit) = .empty;
+    defer hits.deinit(allocator);
 
     const tabs = [_]TabInfo{
         .{ .label = "a.txt", .icon = test_file_icon },
@@ -151,8 +151,8 @@ test "tabBar supports fit, shrink and fixed sizing" {
     var strip = try Strip.init(allocator, 40, false);
     defer strip.deinit();
 
-    var hits = std.array_list.Managed(Hit).init(allocator);
-    defer hits.deinit();
+    var hits: std.ArrayList(Hit) = .empty;
+    defer hits.deinit(allocator);
     const tabs = [_]TabInfo{
         .{ .label = "very-long-file-name-a.ts", .icon = test_ts_icon },
         .{ .label = "very-long-file-name-b.ts", .icon = test_ts_icon },
@@ -179,8 +179,8 @@ test "tabBar scrolls to keep the active tab visible" {
     var strip = try Strip.init(allocator, 10, false);
     defer strip.deinit();
 
-    var hits = std.array_list.Managed(Hit).init(allocator);
-    defer hits.deinit();
+    var hits: std.ArrayList(Hit) = .empty;
+    defer hits.deinit(allocator);
 
     const tabs = [_]TabInfo{
         .{ .label = "first.txt", .icon = test_file_icon },
@@ -199,8 +199,8 @@ test "tabBar italicizes preview tabs" {
     var strip = try Strip.init(allocator, 24, false);
     defer strip.deinit();
 
-    var hits = std.array_list.Managed(Hit).init(allocator);
-    defer hits.deinit();
+    var hits: std.ArrayList(Hit) = .empty;
+    defer hits.deinit(allocator);
 
     const tabs = [_]TabInfo{
         .{ .label = "p.ts", .icon = test_ts_icon, .pinned = false },
@@ -218,8 +218,8 @@ test "tabBar: title action reserves the right corner and reports its hit" {
     const allocator = std.testing.allocator;
     var strip = try Strip.init(allocator, 30, false);
     defer strip.deinit();
-    var hits = std.array_list.Managed(Hit).init(allocator);
-    defer hits.deinit();
+    var hits: std.ArrayList(Hit) = .empty;
+    defer hits.deinit(allocator);
 
     const tabs = [_]TabInfo{
         .{ .label = "a.md", .icon = test_file_icon },
@@ -227,8 +227,8 @@ test "tabBar: title action reserves the right corner and reports its hit" {
     };
     var action = Action.init(allocator, "open", "Open Preview", "open-preview", true, null, &hits);
     defer action.deinit();
-    var toolbar = std.array_list.Managed(ToolbarHit).init(allocator);
-    defer toolbar.deinit();
+    var toolbar: std.ArrayList(ToolbarHit) = .empty;
+    defer toolbar.deinit(allocator);
     try strip.draw(&tabs, 0, &hits, .{
         .primary_actions = &.{action.interface()},
         .toolbar_hits = &toolbar,
@@ -244,16 +244,16 @@ test "tabBar: title action reserves the right corner and reports its hit" {
 
 test "tabBar: narrow toolbar keeps both terminal dropdown buttons beside the active tab" {
     const allocator = std.testing.allocator;
-    var hits = std.array_list.Managed(Hit).init(allocator);
-    defer hits.deinit();
+    var hits: std.ArrayList(Hit) = .empty;
+    defer hits.deinit(allocator);
     const tabs = [_]TabInfo{.{ .label = "long terminal title", .icon_text = "❯" }};
     for ([_]usize{ 12, 15, 32 }) |cols| {
         var strip = try Strip.init(allocator, cols, false);
         defer strip.deinit();
         var primary = Action.init(allocator, "new", "New Terminal", "plus", true, null, &hits);
         defer primary.deinit();
-        var toolbar = std.array_list.Managed(ToolbarHit).init(allocator);
-        defer toolbar.deinit();
+        var toolbar: std.ArrayList(ToolbarHit) = .empty;
+        defer toolbar.deinit(allocator);
         try strip.draw(&tabs, 0, &hits, .{ .primary_actions = &.{primary.interface()}, .toolbar_hits = &toolbar, .dropdown_action = "new" });
         const action = toolbar.items[0];
         try std.testing.expectEqual(cols - 5, action.start);
@@ -270,8 +270,8 @@ test "tabBar: strip paints the resolved file icons and leaves iconless tabs unpa
     var strip = try Strip.init(allocator, 70, false);
     defer strip.deinit();
 
-    var hits = std.array_list.Managed(Hit).init(allocator);
-    defer hits.deinit();
+    var hits: std.ArrayList(Hit) = .empty;
+    defer hits.deinit(allocator);
 
     const tabs = [_]TabInfo{
         .{ .label = "app.js", .icon = test_file_icon },
@@ -316,8 +316,8 @@ test "tabBar: drop preview marks the insertion cell" {
     var strip = try Strip.init(allocator, 30, false);
     defer strip.deinit();
 
-    var hits = std.array_list.Managed(Hit).init(allocator);
-    defer hits.deinit();
+    var hits: std.ArrayList(Hit) = .empty;
+    defer hits.deinit(allocator);
 
     const tabs = [_]TabInfo{
         .{ .label = "a.txt", .icon = test_file_icon },
@@ -337,8 +337,8 @@ test "tabBar: drop preview uses a cell-border stroke when available" {
     var strip = try Strip.init(allocator, 30, true);
     defer strip.deinit();
 
-    var hits = std.array_list.Managed(Hit).init(allocator);
-    defer hits.deinit();
+    var hits: std.ArrayList(Hit) = .empty;
+    defer hits.deinit(allocator);
 
     const tabs = [_]TabInfo{
         .{ .label = "a.txt", .icon = test_file_icon },
@@ -357,8 +357,8 @@ test "tabBar: hover background and last-pinned separator" {
     var strip = try Strip.init(allocator, 40, false);
     defer strip.deinit();
 
-    var hits = std.array_list.Managed(Hit).init(allocator);
-    defer hits.deinit();
+    var hits: std.ArrayList(Hit) = .empty;
+    defer hits.deinit(allocator);
 
     const tabs = [_]TabInfo{
         .{ .label = "a.txt", .icon = test_file_icon, .pinned = true },

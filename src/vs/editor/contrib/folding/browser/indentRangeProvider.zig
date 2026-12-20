@@ -2,7 +2,7 @@
 // `src/vs/editor/contrib/folding/browser/indentRangeProvider.ts`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
 const FoldingMarkers = @import("../../../common/languages/languageConfiguration.zig").FoldingMarkers;
@@ -124,9 +124,9 @@ pub fn computeRanges(allocator: Allocator, model: *TextModel, off_side: bool, ma
     var collector = RangesCollector.init(allocator, limit_reporter);
     defer collector.deinit();
 
-    var previous = ArrayList(PreviousRegion).init(allocator);
-    defer previous.deinit();
-    try previous.append(.{ .indent = null, .endAbove = model.getLineCount() + 1, .line = model.getLineCount() + 1 });
+    var previous: ArrayList(PreviousRegion) = .empty;
+    defer previous.deinit(allocator);
+    try previous.append(allocator, .{ .indent = null, .endAbove = model.getLineCount() + 1, .line = model.getLineCount() + 1 });
 
     var line_number = model.getLineCount();
     while (line_number > 0) : (line_number -= 1) {
@@ -169,7 +169,7 @@ pub fn computeRanges(allocator: Allocator, model: *TextModel, off_side: bool, ma
                     continue;
                 }
             } else {
-                try previous.append(.{ .indent = null, .endAbove = line_number, .line = line_number });
+                try previous.append(allocator, .{ .indent = null, .endAbove = line_number, .line = line_number });
                 continue;
             }
         }
@@ -189,7 +189,7 @@ pub fn computeRanges(allocator: Allocator, model: *TextModel, off_side: bool, ma
             top.endAbove = line_number;
             previous.items[previous.items.len - 1] = top;
         } else {
-            try previous.append(.{ .indent = indent, .endAbove = line_number, .line = line_number });
+            try previous.append(allocator, .{ .indent = indent, .endAbove = line_number, .line = line_number });
         }
     }
 

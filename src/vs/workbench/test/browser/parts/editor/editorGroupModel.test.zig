@@ -86,45 +86,45 @@ const GroupEvents = struct {
     index: usize = 0,
     label: usize = 0,
 
-    opened: std.array_list.Managed(EditorChange),
-    activated: std.array_list.Managed(EditorChange),
-    closed: std.array_list.Managed(EditorCloseChange),
-    pinned: std.array_list.Managed(EditorChange),
-    unpinned: std.array_list.Managed(EditorChange),
-    sticky: std.array_list.Managed(EditorChange),
-    unsticky: std.array_list.Managed(EditorChange),
-    transient: std.array_list.Managed(EditorChange),
-    moved: std.array_list.Managed(EditorMoveChange),
-    disposed: std.array_list.Managed(EditorChange),
+    opened: std.ArrayList(EditorChange),
+    activated: std.ArrayList(EditorChange),
+    closed: std.ArrayList(EditorCloseChange),
+    pinned: std.ArrayList(EditorChange),
+    unpinned: std.ArrayList(EditorChange),
+    sticky: std.ArrayList(EditorChange),
+    unsticky: std.ArrayList(EditorChange),
+    transient: std.ArrayList(EditorChange),
+    moved: std.ArrayList(EditorMoveChange),
+    disposed: std.ArrayList(EditorChange),
 
     fn init(allocator: Allocator, group: *EditorGroupModel) GroupEvents {
         return .{
             .allocator = allocator,
             .group = group,
-            .opened = std.array_list.Managed(EditorChange).init(allocator),
-            .activated = std.array_list.Managed(EditorChange).init(allocator),
-            .closed = std.array_list.Managed(EditorCloseChange).init(allocator),
-            .pinned = std.array_list.Managed(EditorChange).init(allocator),
-            .unpinned = std.array_list.Managed(EditorChange).init(allocator),
-            .sticky = std.array_list.Managed(EditorChange).init(allocator),
-            .unsticky = std.array_list.Managed(EditorChange).init(allocator),
-            .transient = std.array_list.Managed(EditorChange).init(allocator),
-            .moved = std.array_list.Managed(EditorMoveChange).init(allocator),
-            .disposed = std.array_list.Managed(EditorChange).init(allocator),
+            .opened = .empty,
+            .activated = .empty,
+            .closed = .empty,
+            .pinned = .empty,
+            .unpinned = .empty,
+            .sticky = .empty,
+            .unsticky = .empty,
+            .transient = .empty,
+            .moved = .empty,
+            .disposed = .empty,
         };
     }
 
     fn deinit(self: *GroupEvents) void {
-        self.opened.deinit();
-        self.activated.deinit();
-        self.closed.deinit();
-        self.pinned.deinit();
-        self.unpinned.deinit();
-        self.sticky.deinit();
-        self.unsticky.deinit();
-        self.transient.deinit();
-        self.moved.deinit();
-        self.disposed.deinit();
+        self.opened.deinit(self.allocator);
+        self.activated.deinit(self.allocator);
+        self.closed.deinit(self.allocator);
+        self.pinned.deinit(self.allocator);
+        self.unpinned.deinit(self.allocator);
+        self.sticky.deinit(self.allocator);
+        self.unsticky.deinit(self.allocator);
+        self.transient.deinit(self.allocator);
+        self.moved.deinit(self.allocator);
+        self.disposed.deinit(self.allocator);
     }
 
     fn listen(self: *GroupEvents) !void {
@@ -137,26 +137,26 @@ const GroupEvents = struct {
             .GROUP_ACTIVE => self.active += 1,
             .GROUP_INDEX => self.index += 1,
             .GROUP_LABEL => self.label += 1,
-            .EDITOR_OPEN => |change| try self.opened.append(change),
-            .EDITOR_CLOSE => |change| try self.closed.append(change),
-            .EDITOR_ACTIVE => |change| try self.activated.append(change),
+            .EDITOR_OPEN => |change| try self.opened.append(self.allocator, change),
+            .EDITOR_CLOSE => |change| try self.closed.append(self.allocator, change),
+            .EDITOR_ACTIVE => |change| try self.activated.append(self.allocator, change),
             .EDITOR_PIN => |change| {
                 if (self.group.isPinned(.{ .editor = change.editor })) {
-                    try self.pinned.append(change);
+                    try self.pinned.append(self.allocator, change);
                 } else {
-                    try self.unpinned.append(change);
+                    try self.unpinned.append(self.allocator, change);
                 }
             },
             .EDITOR_STICKY => |change| {
                 if (self.group.isSticky(.{ .editor = change.editor })) {
-                    try self.sticky.append(change);
+                    try self.sticky.append(self.allocator, change);
                 } else {
-                    try self.unsticky.append(change);
+                    try self.unsticky.append(self.allocator, change);
                 }
             },
-            .EDITOR_TRANSIENT => |change| try self.transient.append(change),
-            .EDITOR_MOVE => |change| try self.moved.append(change),
-            .EDITOR_WILL_DISPOSE => |change| try self.disposed.append(change),
+            .EDITOR_TRANSIENT => |change| try self.transient.append(self.allocator, change),
+            .EDITOR_MOVE => |change| try self.moved.append(self.allocator, change),
+            .EDITOR_WILL_DISPOSE => |change| try self.disposed.append(self.allocator, change),
             .EDITORS_SELECTION, .EDITOR_LABEL, .EDITOR_CAPABILITIES, .EDITOR_DIRTY => {},
         }
     }
@@ -2008,14 +2008,15 @@ test "EditorGroupModel: side-by-side matching unwraps composites" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const group = try makeGroup(allocator, .{});
-    defer group.deinit();
 
     const input1 = try newInput(allocator, .serializable, "1", "/one");
     const input2 = try newInput(allocator, .serializable, "2", "/two");
     const input3 = try newInput(allocator, .serializable, "3", "/three");
     const composite = try @import("../../../../common/editor/sideBySideEditorInput.zig").SideBySideEditorInput.init(allocator, null, null, input2, input1);
     defer composite.destroy();
+
+    const group = try makeGroup(allocator, .{});
+    defer group.deinit();
     _ = try group.openEditor(&composite.base, .{ .pinned = true, .active = true });
 
     const any = workbench_editor.MatchEditorOptions{ .support_side_by_side = .ANY };
@@ -2041,13 +2042,14 @@ test "EditorGroupModel: diff inputs unwrap like side-by-side inputs" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const group = try makeGroup(allocator, .{});
-    defer group.deinit();
 
     const original = try newInput(allocator, .serializable, "original", "/original");
     const modified = try newInput(allocator, .serializable, "modified", "/modified");
     const diff = try @import("../../../../common/editor/diffEditorInput.zig").DiffEditorInput.init(allocator, null, null, original, modified);
     defer diff.destroy();
+
+    const group = try makeGroup(allocator, .{});
+    defer group.deinit();
     _ = try group.openEditor(&diff.base, .{ .pinned = true, .active = true });
 
     const any = workbench_editor.MatchEditorOptions{ .support_side_by_side = .ANY };
@@ -2069,8 +2071,6 @@ test "EditorGroupModel: composite inputs match by both sides" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const group = try makeGroup(allocator, .{});
-    defer group.deinit();
 
     const input1 = try newInput(allocator, .serializable, "1", "/one");
     const input2 = try newInput(allocator, .serializable, "2", "/two");
@@ -2082,6 +2082,9 @@ test "EditorGroupModel: composite inputs match by both sides" {
     defer diff2.destroy();
     const side_same = try side_mod.SideBySideEditorInput.init(allocator, null, null, input1, input1);
     defer side_same.destroy();
+
+    const group = try makeGroup(allocator, .{});
+    defer group.deinit();
 
     _ = try group.openEditor(input1, .{ .pinned = true, .active = true });
     try std.testing.expect(group.contains(.{ .input = input1 }, .{}));
@@ -2105,8 +2108,6 @@ test "EditorGroupModel: openEditor prefers existing side by side editor if same"
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const group = try makeGroup(allocator, .{});
-    defer group.deinit();
 
     const input1 = try newInput(allocator, .serializable, "1", "/one");
     const input2 = try newInput(allocator, .serializable, "2", "/two");
@@ -2115,6 +2116,9 @@ test "EditorGroupModel: openEditor prefers existing side by side editor if same"
     defer side_same.destroy();
     const side_different = try side_mod.SideBySideEditorInput.init(allocator, null, null, input1, input2);
     defer side_different.destroy();
+
+    const group = try makeGroup(allocator, .{});
+    defer group.deinit();
 
     var result = try group.openEditor(&side_same.base, .{ .pinned = true, .active = true });
     try std.testing.expect(result.editor == &side_same.base);
@@ -2138,12 +2142,13 @@ test "EditorGroupModel: indexOf prefers a direct match over side by side" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const group = try makeGroup(allocator, .{});
-    defer group.deinit();
 
     const input1 = try newInput(allocator, .serializable, "1", "/one");
     const side = try @import("../../../../common/editor/sideBySideEditorInput.zig").SideBySideEditorInput.init(allocator, null, null, input1, input1);
     defer side.destroy();
+
+    const group = try makeGroup(allocator, .{});
+    defer group.deinit();
     _ = try group.openEditor(&side.base, .{ .pinned = true, .active = true });
 
     try std.testing.expectEqual(@as(?usize, 0), group.indexOf(.{ .input = &side.base }));

@@ -1935,7 +1935,7 @@ test "Editor: large document builds bracket AST on request" {
     const pairs = editor.model.bracketPairs();
     try std.testing.expect(pairs.isDirty());
     var brackets = try pairs.getBracketsInRange(Range.init(1, 1, 1, editor.model.getLineMaxColumn(1)), false);
-    defer brackets.deinit();
+    defer brackets.deinit(allocator);
     try std.testing.expect(brackets.items.len > 0);
     try std.testing.expect(!pairs.isDirty());
     try std.testing.expect(pairs.hasDocument());

@@ -181,7 +181,7 @@ pub const SearchView = struct {
     tree: *SearchTree,
     tree_elements: std.AutoHashMap(Row, *SearchTreeElement),
     tree_child_slices: std.ArrayList([]*SearchTreeElement),
-    rows: std.array_list.Managed(Row),
+    rows: std.ArrayList(Row),
     depths: std.ArrayList(usize),
     collapsed: OwnedStringSet,
     collapse_seen: OwnedStringSet,
@@ -252,7 +252,7 @@ pub const SearchView = struct {
             .tree = undefined,
             .tree_elements = std.AutoHashMap(Row, *SearchTreeElement).init(allocator),
             .tree_child_slices = .empty,
-            .rows = std.array_list.Managed(Row).init(allocator),
+            .rows = .empty,
             .depths = .empty,
             .collapsed = OwnedStringSet.init(allocator),
             .collapse_seen = OwnedStringSet.init(allocator),
@@ -337,7 +337,7 @@ pub const SearchView = struct {
         self.body.deinit();
         self.controller.deinit();
         self.widget.deinit();
-        self.rows.deinit();
+        self.rows.deinit(self.allocator);
         self.depths.deinit(self.allocator);
         self.collapsed.deinit();
         self.collapse_seen.deinit();
@@ -858,7 +858,7 @@ pub const SearchView = struct {
             const wrapper = self.tree.renderedItem(index) orelse continue;
             const row = wrapper.node;
             const rendered = self.tree.renderedRow(index) orelse continue;
-            self.rows.append(row) catch break;
+            self.rows.append(self.allocator, row) catch break;
             self.depths.append(self.allocator, rendered.depth -| 1) catch break;
         }
         self.clampSelection();

@@ -146,7 +146,7 @@ pub fn findNodeAtOffset(node: *const ASTNode, offset: usize, include_right_bound
 }
 
 pub fn getNodePath(allocator: Allocator, node: *const ASTNode) Allocator.Error![]Segment {
-    var path: std.ArrayListUnmanaged(Segment) = .empty;
+    var path: std.ArrayList(Segment) = .empty;
     errdefer {
         for (path.items) |seg| {
             if (seg == .property) allocator.free(seg.property);
@@ -157,7 +157,7 @@ pub fn getNodePath(allocator: Allocator, node: *const ASTNode) Allocator.Error![
     return path.toOwnedSlice(allocator);
 }
 
-fn collectNodePath(allocator: Allocator, node: *const ASTNode, out: *std.ArrayListUnmanaged(Segment)) Allocator.Error!void {
+fn collectNodePath(allocator: Allocator, node: *const ASTNode, out: *std.ArrayList(Segment)) Allocator.Error!void {
     const parent = node.parent orelse return;
     try collectNodePath(allocator, parent, out);
     if (parent.type == .property) {
@@ -539,7 +539,7 @@ pub const SchemaCollector = struct {
     noop: bool = false,
     focus_offset: ?usize = null,
     exclude: ?*const ASTNode = null,
-    schemas: std.ArrayListUnmanaged(IApplicableSchema) = .empty,
+    schemas: std.ArrayList(IApplicableSchema) = .empty,
 
     pub fn add(self: *SchemaCollector, item: IApplicableSchema) Allocator.Error!void {
         if (self.noop) return;
@@ -570,7 +570,7 @@ pub const SchemaCollector = struct {
 
 pub const ValidationResult = struct {
     arena: Allocator,
-    problems: std.ArrayListUnmanaged(IProblem) = .empty,
+    problems: std.ArrayList(IProblem) = .empty,
     properties_matches: usize = 0,
     processed_properties: std.StringHashMapUnmanaged(void) = .empty,
     evaluated_array_prefix: usize = 0,
@@ -578,7 +578,7 @@ pub const ValidationResult = struct {
     properties_value_matches: usize = 0,
     primary_value_matches: usize = 0,
     enum_value_match: bool = false,
-    enum_values: ?std.ArrayListUnmanaged(SchemaValue) = null,
+    enum_values: ?std.ArrayList(SchemaValue) = null,
 
     pub fn init(arena: Allocator) ValidationResult {
         return .{ .arena = arena };
@@ -674,7 +674,7 @@ pub const ValidationResult = struct {
 };
 
 fn formatEnumMismatchMessage(arena: Allocator, values: []const SchemaValue) Allocator.Error![]u8 {
-    var out: std.ArrayListUnmanaged(u8) = .empty;
+    var out: std.ArrayList(u8) = .empty;
     try out.appendSlice(arena, "Value is not accepted. Valid values: ");
     for (values, 0..) |v, i| {
         if (i > 0) try out.appendSlice(arena, ", ");
@@ -757,8 +757,8 @@ pub const JSONDocument = struct {
             .regex_cache = regex_cache,
         };
         var collector = SchemaCollector{ .arena = a, .noop = true };
-        var schema_stack: std.ArrayListUnmanaged(*SchemaObject) = .empty;
-        var schema_roots: std.ArrayListUnmanaged(*SchemaObject) = .empty;
+        var schema_stack: std.ArrayList(*SchemaObject) = .empty;
+        var schema_roots: std.ArrayList(*SchemaObject) = .empty;
         try schema_roots.append(a, schema);
 
         try validateNode(a, root, schema, &validation_result, &collector, context, &schema_stack, &schema_roots);
@@ -828,8 +828,8 @@ pub const JSONDocument = struct {
             .focus_offset = focus_offset,
             .exclude = exclude,
         };
-        var schema_stack: std.ArrayListUnmanaged(*SchemaObject) = .empty;
-        var schema_roots: std.ArrayListUnmanaged(*SchemaObject) = .empty;
+        var schema_stack: std.ArrayList(*SchemaObject) = .empty;
+        var schema_roots: std.ArrayList(*SchemaObject) = .empty;
         try schema_roots.append(a, schema);
 
         try validateNode(a, root, schema, &validation_result, &collector, context, &schema_stack, &schema_roots);
@@ -890,8 +890,8 @@ fn validateNode(
     validation_result: *ValidationResult,
     matching_schemas: *SchemaCollector,
     context: EvaluationContext,
-    schema_stack: *std.ArrayListUnmanaged(*SchemaObject),
-    schema_roots: *std.ArrayListUnmanaged(*SchemaObject),
+    schema_stack: *std.ArrayList(*SchemaObject),
+    schema_roots: *std.ArrayList(*SchemaObject),
 ) Allocator.Error!void {
     const n = n_opt orelse return;
     if (!matching_schemas.include(n)) return;
@@ -999,8 +999,8 @@ fn validateGenericNode(
     validation_result: *ValidationResult,
     matching_schemas: *SchemaCollector,
     context: EvaluationContext,
-    schema_stack: *std.ArrayListUnmanaged(*SchemaObject),
-    schema_roots: *std.ArrayListUnmanaged(*SchemaObject),
+    schema_stack: *std.ArrayList(*SchemaObject),
+    schema_roots: *std.ArrayList(*SchemaObject),
 ) Allocator.Error!void {
     if (kw.type_val) |type_val| {
         if (isKeywordEnabledInContext("type", context)) {
@@ -1017,7 +1017,7 @@ fn validateGenericNode(
                         const msg = if (kw.error_message) |em|
                             em
                         else blk: {
-                            var buf: std.ArrayListUnmanaged(u8) = .empty;
+                            var buf: std.ArrayList(u8) = .empty;
                             try buf.appendSlice(arena, "Incorrect type. Expected one of ");
                             var first = true;
                             for (arr.items) |item| {
@@ -1127,7 +1127,7 @@ fn validateGenericNode(
                     break;
                 }
             }
-            var vals_copy: std.ArrayListUnmanaged(SchemaValue) = .empty;
+            var vals_copy: std.ArrayList(SchemaValue) = .empty;
             try vals_copy.appendSlice(arena, enum_arr);
             validation_result.enum_values = vals_copy;
             validation_result.enum_value_match = enum_match;
@@ -1157,7 +1157,7 @@ fn validateGenericNode(
             } else {
                 validation_result.enum_value_match = true;
             }
-            var vals_copy: std.ArrayListUnmanaged(SchemaValue) = .empty;
+            var vals_copy: std.ArrayList(SchemaValue) = .empty;
             try vals_copy.append(arena, const_val);
             validation_result.enum_values = vals_copy;
         }
@@ -1183,8 +1183,8 @@ fn testAlternatives(
     validation_result: *ValidationResult,
     matching_schemas: *SchemaCollector,
     context: EvaluationContext,
-    schema_stack: *std.ArrayListUnmanaged(*SchemaObject),
-    schema_roots: *std.ArrayListUnmanaged(*SchemaObject),
+    schema_stack: *std.ArrayList(*SchemaObject),
+    schema_roots: *std.ArrayList(*SchemaObject),
 ) Allocator.Error!void {
     const BestMatch = struct {
         schema: *SchemaObject,
@@ -1687,8 +1687,8 @@ fn validateArrayNode(
     validation_result: *ValidationResult,
     matching_schemas: *SchemaCollector,
     context: EvaluationContext,
-    schema_stack: *std.ArrayListUnmanaged(*SchemaObject),
-    schema_roots: *std.ArrayListUnmanaged(*SchemaObject),
+    schema_stack: *std.ArrayList(*SchemaObject),
+    schema_roots: *std.ArrayList(*SchemaObject),
 ) Allocator.Error!void {
     const items = node.items();
     const child_ctx = context.forChild();
@@ -1879,8 +1879,8 @@ fn validateObjectNode(
     validation_result: *ValidationResult,
     matching_schemas: *SchemaCollector,
     context: EvaluationContext,
-    schema_stack: *std.ArrayListUnmanaged(*SchemaObject),
-    schema_roots: *std.ArrayListUnmanaged(*SchemaObject),
+    schema_stack: *std.ArrayList(*SchemaObject),
+    schema_roots: *std.ArrayList(*SchemaObject),
 ) Allocator.Error!void {
     const has_obj_rules = kw.required != null or kw.properties != null or kw.pattern_properties != null or
         kw.additional_properties != null or kw.dependent_required != null or kw.dependent_schemas != null or
@@ -2169,8 +2169,8 @@ fn validatePropertyDependencies(
     validation_result: *ValidationResult,
     matching_schemas: *SchemaCollector,
     context: EvaluationContext,
-    schema_stack: *std.ArrayListUnmanaged(*SchemaObject),
-    schema_roots: *std.ArrayListUnmanaged(*SchemaObject),
+    schema_stack: *std.ArrayList(*SchemaObject),
+    schema_roots: *std.ArrayList(*SchemaObject),
 ) Allocator.Error!void {
     if (property_dep == .array) {
         for (property_dep.array.items) |req_item| {
@@ -2211,27 +2211,27 @@ pub fn parse(allocator: Allocator, text_document: *TextDocument, config: JSONDoc
     };
     const SeenMap = std.StringHashMapUnmanaged(SeenEntry);
 
-    var node_scratch: std.ArrayListUnmanaged(*ASTNode) = .empty;
+    var node_scratch: std.ArrayList(*ASTNode) = .empty;
     defer node_scratch.deinit(allocator);
-    var map_pool: std.ArrayListUnmanaged(SeenMap) = .empty;
+    var map_pool: std.ArrayList(SeenMap) = .empty;
     defer {
         for (map_pool.items) |*m| m.deinit(allocator);
         map_pool.deinit(allocator);
     }
 
-    var problems: std.ArrayListUnmanaged(Diagnostic) = .empty;
-    var comment_ranges: std.ArrayListUnmanaged(Range) = .empty;
+    var problems: std.ArrayList(Diagnostic) = .empty;
+    var comment_ranges: std.ArrayList(Range) = .empty;
 
     const ParserState = struct {
         arena: Allocator,
         scratch_alloc: Allocator,
-        node_scratch: *std.ArrayListUnmanaged(*ASTNode),
-        map_pool: *std.ArrayListUnmanaged(SeenMap),
+        node_scratch: *std.ArrayList(*ASTNode),
+        map_pool: *std.ArrayList(SeenMap),
         text_document: *TextDocument,
         text: []const u8,
         sc: *jsonc.JSONScanner,
-        problems: *std.ArrayListUnmanaged(Diagnostic),
-        comment_ranges: *std.ArrayListUnmanaged(Range),
+        problems: *std.ArrayList(Diagnostic),
+        comment_ranges: *std.ArrayList(Range),
         collect_comments: bool,
         last_problem_offset: ?usize = null,
         node_slab: []ASTNode = &.{},

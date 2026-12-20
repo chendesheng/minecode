@@ -4,7 +4,7 @@
 // the attached-view visible-range plumbing is kept.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const TextModel = @import("../textModel.zig").TextModel;
 const LineTokens = @import("../../tokens/lineTokens.zig").LineTokens;
 const StandardTokenType = @import("../../encodedTokenAttributes.zig").StandardTokenType;
@@ -35,7 +35,7 @@ pub const AttachedViews = struct {
     pub fn init(allocator: Allocator) AttachedViews {
         return .{
             ._onDidChangeVisibleRanges = Emitter(AttachedViewAndState).init(allocator),
-            ._views = ArrayList(*AttachedView).init(allocator),
+            ._views = .empty,
             .visibleLineRanges = .empty,
             .allocator = allocator,
         };
@@ -49,7 +49,7 @@ pub const AttachedViews = struct {
             view.deinit();
             self.allocator.destroy(view);
         }
-        self._views.deinit();
+        self._views.deinit(self.allocator);
         self.visibleLineRanges.deinit(self.allocator);
         self._onDidChangeVisibleRanges.deinit();
     }
@@ -89,7 +89,7 @@ pub const AttachedViews = struct {
             }
         }.handle);
         errdefer self.allocator.destroy(view);
-        try self._views.append(view);
+        try self._views.append(self.allocator, view);
         try self.triggerViewChanged();
         return view;
     }

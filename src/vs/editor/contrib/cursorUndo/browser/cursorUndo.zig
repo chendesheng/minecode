@@ -3,7 +3,7 @@
 const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const Selection = @import("../../../common/core/selection.zig").Selection;
 const editor_extensions = @import("../../../browser/editorExtensions.zig");

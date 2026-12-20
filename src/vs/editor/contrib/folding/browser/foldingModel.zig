@@ -7,7 +7,7 @@
 // the previous folded ranges and the region queries are kept here.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
 const Selection = @import("../../../common/core/selection.zig").Selection;
@@ -81,8 +81,8 @@ pub const FoldingModel = struct {
         var incoming = regions;
         defer incoming.deinit();
 
-        var folded = ArrayList(FoldRange).init(self.allocator);
-        defer folded.deinit();
+        var folded: ArrayList(FoldRange) = .empty;
+        defer folded.deinit(self.allocator);
         if (self.regions) |*old| {
             for (0..old.length()) |index| {
                 const source = old.getSource(index);
@@ -101,7 +101,7 @@ pub const FoldingModel = struct {
                         continue;
                     }
                 }
-                try folded.append(fold_range);
+                try folded.append(self.allocator, fold_range);
             }
         }
 
@@ -158,15 +158,15 @@ pub const FoldingModel = struct {
     /// contains the line followed by its parents.
     pub fn getAllRegionsAtLine(self: *FoldingModel, line: usize) ![]FoldingRegion {
         const regions = if (self.regions) |*r| r else return self.allocator.alloc(FoldingRegion, 0);
-        var result = ArrayList(FoldingRegion).init(self.allocator);
-        errdefer result.deinit();
+        var result: ArrayList(FoldingRegion) = .empty;
+        errdefer result.deinit(self.allocator);
         var index = try regions.findRange(line);
         while (index) |i| {
             const region = self.getRegion(i) orelse break;
-            try result.append(region);
+            try result.append(self.allocator, region);
             index = region.parentIndex;
         }
-        return try result.toOwnedSlice();
+        return try result.toOwnedSlice(self.allocator);
     }
 
     /// Regions strictly inside `parent` (or all regions when `parent` is
@@ -174,8 +174,8 @@ pub const FoldingModel = struct {
     /// parent, matching the filter used by the folding actions.
     pub fn getRegionsInside(self: *FoldingModel, parent: ?FoldingRegion, levels: usize) ![]FoldingRegion {
         const regions = if (self.regions) |*r| r else return self.allocator.alloc(FoldingRegion, 0);
-        var result = ArrayList(FoldingRegion).init(self.allocator);
-        errdefer result.deinit();
+        var result: ArrayList(FoldingRegion) = .empty;
+        errdefer result.deinit(self.allocator);
 
         const start_index = if (parent) |p| p.regionIndex + 1 else 0;
         const end_line = if (parent) |p| p.endLineNumber else std.math.maxInt(usize);
@@ -194,9 +194,9 @@ pub const FoldingModel = struct {
                 if (current.regionIndex != p.regionIndex) continue;
                 if (level > levels) continue;
             }
-            try result.append(region);
+            try result.append(self.allocator, region);
         }
-        return try result.toOwnedSlice();
+        return try result.toOwnedSlice(self.allocator);
     }
 
     /// Port of `toggleCollapseState(foldingModel, levels, lineNumbers)`.
@@ -331,16 +331,16 @@ pub const FoldingModel = struct {
             }
         }.call;
 
-        var kept = ArrayList(FoldRange).init(self.allocator);
-        defer kept.deinit();
+        var kept: ArrayList(FoldRange) = .empty;
+        defer kept.deinit(self.allocator);
         for (0..regions.length()) |index| {
             const fold_range = regions.toFoldRange(index);
             if (fold_range.source == .provider) {
-                try kept.append(fold_range);
+                try kept.append(self.allocator, fold_range);
                 continue;
             }
             if (remove_all or remove_indexes.contains(index) or intersects(ranges, fold_range)) continue;
-            try kept.append(fold_range);
+            try kept.append(self.allocator, fold_range);
         }
         const merged = try FoldingRegions.fromFoldRanges(self.allocator, kept.items);
         self.updatePost(merged);
@@ -445,9 +445,9 @@ pub const FoldingModel = struct {
 
     /// Exclude the innermost region at each selected line, its ancestors and descendants.
     pub fn setCollapseStateForRest(self: *FoldingModel, collapse: bool, blocked_lines: []const usize) !void {
-        var blocked = ArrayList(FoldingRegion).init(self.allocator);
-        defer blocked.deinit();
-        for (blocked_lines) |line| if (self.getRegionAtLine(line)) |region| try blocked.append(region);
+        var blocked: ArrayList(FoldingRegion) = .empty;
+        defer blocked.deinit(self.allocator);
+        for (blocked_lines) |line| if (self.getRegionAtLine(line)) |region| try blocked.append(self.allocator, region);
         var indexes: std.ArrayList(usize) = .empty;
         defer indexes.deinit(self.allocator);
         region_loop: for (0..self.length()) |index| {

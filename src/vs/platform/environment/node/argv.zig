@@ -410,10 +410,10 @@ pub fn parseArgs(
         }
     }
 
-    var alias_map = std.ArrayListUnmanaged(minimist.Alias).empty;
-    var string_options = std.ArrayListUnmanaged([]const u8).empty;
-    var boolean_options = std.ArrayListUnmanaged([]const u8).empty;
-    var global_options = std.ArrayListUnmanaged(Entry).empty;
+    var alias_map = std.ArrayList(minimist.Alias).empty;
+    var string_options = std.ArrayList([]const u8).empty;
+    var boolean_options = std.ArrayList([]const u8).empty;
+    var global_options = std.ArrayList(Entry).empty;
     try string_options.append(arena, "_");
 
     var selected_command: ?Subcommand = null;
@@ -446,10 +446,10 @@ pub fn parseArgs(
     }
 
     if (selected_command != null and first_possible_command != null) {
-        var sub_entries = std.ArrayListUnmanaged(Entry).empty;
+        var sub_entries = std.ArrayList(Entry).empty;
         try sub_entries.appendSlice(arena, global_options.items);
         try sub_entries.appendSlice(arena, selected_command.?.options);
-        var sub_args = std.ArrayListUnmanaged([]const u8).empty;
+        var sub_args = std.ArrayList([]const u8).empty;
         for (args) |arg| {
             if (std.mem.eql(u8, arg, first_possible_command.?)) continue;
             try sub_args.append(arena, arg);
@@ -466,8 +466,8 @@ pub fn parseArgs(
 
     // Pre-process `--no-KEY` where `no-KEY` is a declared boolean: minimist
     // would otherwise strip the prefix and set KEY=false.
-    var no_booleans = std.ArrayListUnmanaged([]const u8).empty;
-    var filtered_args = std.ArrayListUnmanaged([]const u8).empty;
+    var no_booleans = std.ArrayList([]const u8).empty;
+    var filtered_args = std.ArrayList([]const u8).empty;
     for (args) |arg| {
         if (std.mem.startsWith(u8, arg, "--no-")) {
             const no_key = arg[2..];
@@ -544,7 +544,7 @@ pub fn parseArgs(
                     if (option.allow_empty_value) {
                         try result.values.put(arena, entry.id, .{ .strings = list });
                     } else {
-                        var sanitized = std.ArrayListUnmanaged([]const u8).empty;
+                        var sanitized = std.ArrayList([]const u8).empty;
                         for (list) |value| if (value.len > 0) try sanitized.append(arena, value);
                         if (sanitized.items.len != list.len) {
                             reporter.on_empty_value(reporter.context, entry.id);
@@ -610,7 +610,7 @@ fn valueTruthy(value: minimist.Value) bool {
 // ---------------------------------------------------------------------------
 
 fn formatUsage(arena: Allocator, option_id: []const u8, option: Option) ![]const u8 {
-    var args_text = std.ArrayListUnmanaged([]const u8).empty;
+    var args_text = std.ArrayList([]const u8).empty;
     if (option.args.len > 0) {
         for (option.args) |arg| try args_text.append(arena, try std.fmt.allocPrint(arena, "<{s}>", .{arg}));
     }
@@ -624,7 +624,7 @@ fn formatUsage(arena: Allocator, option_id: []const u8, option: Option) ![]const
 const UsageText = struct { usage: []const u8, description: []const u8 };
 
 fn wrapText(arena: Allocator, text: []const u8, columns: usize) ![]const []const u8 {
-    var lines = std.ArrayListUnmanaged([]const u8).empty;
+    var lines = std.ArrayList([]const u8).empty;
     var remaining = text;
     while (remaining.len > 0) {
         var index: usize = undefined;
@@ -663,7 +663,7 @@ fn formatUsageTexts(arena: Allocator, usages: []const UsageText, columns: usize)
     for (usages) |usage| max_length = @max(max_length, usage.usage.len);
     const arg_length = max_length + 3; // left padding + right padding
 
-    var result = std.ArrayListUnmanaged([]const u8).empty;
+    var result = std.ArrayList([]const u8).empty;
     if (columns < arg_length + 25) {
         // Condensed version on narrow terminals.
         for (usages) |usage| {
@@ -692,7 +692,7 @@ fn formatUsageTexts(arena: Allocator, usages: []const UsageText, columns: usize)
 }
 
 fn optionUsageTexts(arena: Allocator, options: []const Entry, category: ?Category) ![]const UsageText {
-    var usages = std.ArrayListUnmanaged(UsageText).empty;
+    var usages = std.ArrayList(UsageText).empty;
     for (options) |*entry| {
         if (isSubcommand(entry)) {
             const sub = subcommandOf(entry);
@@ -722,7 +722,7 @@ fn optionUsageTexts(arena: Allocator, options: []const Entry, category: ?Categor
 
 /// Upstream `formatOptions`: returns the help lines for one option table.
 pub fn formatOptions(arena: Allocator, options: []const Entry, columns: usize) ![]const []const u8 {
-    var usages = std.ArrayListUnmanaged(UsageText).empty;
+    var usages = std.ArrayList(UsageText).empty;
     for (options) |*entry| {
         if (isSubcommand(entry)) {
             const description = subcommandOf(entry).description orelse continue;
@@ -771,7 +771,7 @@ pub fn buildHelpMessage(
     columns: usize,
     capabilities: HelpCapabilities,
 ) ![]const u8 {
-    var lines = std.ArrayListUnmanaged([]const u8).empty;
+    var lines = std.ArrayList([]const u8).empty;
     try lines.append(arena, try std.fmt.allocPrint(arena, "{s} {s}", .{ product_name, version }));
     try lines.append(arena, "");
 
@@ -792,7 +792,7 @@ pub fn buildHelpMessage(
 
     // Categories appear in first-declaration order, as in JS object insertion
     // order.
-    var seen_categories = std.ArrayListUnmanaged(Category).empty;
+    var seen_categories = std.ArrayList(Category).empty;
     for (options) |*entry| {
         const option = entry.option orelse continue;
         const category = option.cat orelse continue;
@@ -805,7 +805,7 @@ pub fn buildHelpMessage(
         try lines.append(arena, "");
     }
 
-    var subcommand_usages = std.ArrayListUnmanaged(UsageText).empty;
+    var subcommand_usages = std.ArrayList(UsageText).empty;
     for (options) |*entry| {
         if (!isSubcommand(entry)) continue;
         const sub = subcommandOf(entry);

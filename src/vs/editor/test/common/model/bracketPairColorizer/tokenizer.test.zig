@@ -6,7 +6,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const TestModel = @import("../../port/testSupport.zig").TestModel;
 const TokenizationRegistry = @import("../../../../common/tokenizationRegistry.zig").TokenizationRegistry;
 const languages = @import("../../../../common/languages.zig");
@@ -30,8 +30,7 @@ fn makeToken(allocator: Allocator, tokens: *ArrayList(TokenPacked), end: usize, 
     metadata.languageId = 0;
     metadata.tokenType = token_type;
     metadata.balancedBrackets = true;
-    try tokens.append(.{ .endOffset = @intCast(end), .metadata = metadata });
-    _ = allocator;
+    try tokens.append(allocator, .{ .endOffset = @intCast(end), .metadata = metadata });
 }
 
 const Support = struct {
@@ -40,8 +39,8 @@ const Support = struct {
     }
 
     fn tokenizeEncoded(_: *anyopaque, _: std.Io, allocator: Allocator, line: []const u8, _: bool, _: IState) anyerror!EncodedTokenizationResult {
-        var tokens = ArrayList(TokenPacked).init(allocator);
-        errdefer tokens.deinit();
+        var tokens: ArrayList(TokenPacked) = .empty;
+        errdefer tokens.deinit(allocator);
         if (std.mem.eql(u8, line, " { } begin end")) {
             try makeToken(allocator, &tokens, 0, .Other);
             try makeToken(allocator, &tokens, 5, .Other);
@@ -51,7 +50,7 @@ const Support = struct {
             try makeToken(allocator, &tokens, 5, .Comment);
             try makeToken(allocator, &tokens, 6, .Other);
         }
-        return .{ .tokens = try tokens.toOwnedSlice(), .endState = NullState };
+        return .{ .tokens = try tokens.toOwnedSlice(allocator), .endState = NullState };
     }
 
     fn dispose(_: *anyopaque) void {}
@@ -82,7 +81,7 @@ test "bracket tokenizer: Basic" {
     defer {
         var it = bracket_map.valueIterator();
         while (it.next()) |value| {
-            value.defs.deinit();
+            value.defs.deinit(allocator);
             value.all.deinit(allocator);
         }
         bracket_map.deinit();

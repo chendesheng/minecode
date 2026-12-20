@@ -208,7 +208,7 @@ test "hover: contribution descriptions" {
     var dummy: u8 = 0;
     const contrib_fn = struct {
         fn getInfo(_: *anyopaque, alloc: std.mem.Allocator, uri: []const u8, location: JSONPath) std.mem.Allocator.Error![]MarkupContent {
-            var buf: std.ArrayListUnmanaged(u8) = .empty;
+            var buf: std.ArrayList(u8) = .empty;
             errdefer buf.deinit(alloc);
             try buf.appendSlice(alloc, uri);
             try buf.appendSlice(alloc, ": ");

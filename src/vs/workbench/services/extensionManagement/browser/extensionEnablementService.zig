@@ -233,9 +233,9 @@ pub const ExtensionEnablementService = struct {
     /// Serializes the upstream profile value shape: `[{"id":"…"}]`.
     fn persist(self: *ExtensionEnablementService, identifiers: []const []u8) !void {
         const store = self.store orelse return;
-        var items: std.array_list.Managed(StoredIdentifier) = .init(self.allocator);
-        defer items.deinit();
-        try items.ensureTotalCapacity(identifiers.len);
+        var items: std.ArrayList(StoredIdentifier) = .empty;
+        defer items.deinit(self.allocator);
+        try items.ensureTotalCapacity(self.allocator, identifiers.len);
         for (identifiers) |identifier| items.appendAssumeCapacity(.{ .id = identifier });
         const wrapped = try std.json.Stringify.valueAlloc(self.allocator, items.items, .{});
         defer self.allocator.free(wrapped);

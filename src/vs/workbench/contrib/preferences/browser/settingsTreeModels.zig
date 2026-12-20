@@ -95,11 +95,11 @@ pub fn inspectSetting(
     const inspected = configuration_service.inspect(key, overrides);
     const scope = targetScope(inspected, target);
     const configured_value = if (language_filter != null) scope.override_value else scope.value;
-    var overridden = std.array_list.Managed(ConfigurationTarget).init(allocator);
+    var overridden: std.ArrayList(ConfigurationTarget) = .empty;
     const tag = std.meta.activeTag(target);
-    if (inspected.user_inspect.value != null and (tag != .user or language_filter != null)) try overridden.append(.USER_LOCAL);
-    if (inspected.workspace_inspect.value != null and (tag != .workspace or language_filter != null)) try overridden.append(.WORKSPACE);
-    if (inspected.workspace_folder_inspect.value != null and tag != .folder) try overridden.append(.WORKSPACE_FOLDER);
+    if (inspected.user_inspect.value != null and (tag != .user or language_filter != null)) try overridden.append(allocator, .USER_LOCAL);
+    if (inspected.workspace_inspect.value != null and (tag != .workspace or language_filter != null)) try overridden.append(allocator, .WORKSPACE);
+    if (inspected.workspace_folder_inspect.value != null and tag != .folder) try overridden.append(allocator, .WORKSPACE_FOLDER);
 
     var languages: std.ArrayList([]const u8) = .empty;
     for (inspected.user_inspect.overrides) |override| {
@@ -118,7 +118,7 @@ pub fn inspectSetting(
         .display_value = configured_value orelse inspected.default_inspect.override_value orelse inspected.default_inspect.value,
         .default_value = inspected.default_inspect.override_value orelse inspected.default_inspect.value,
         .is_configured = configured_value != null,
-        .overridden_scope_list = try overridden.toOwnedSlice(),
+        .overridden_scope_list = try overridden.toOwnedSlice(allocator),
         .overridden_languages = try languages.toOwnedSlice(allocator),
     };
 }
@@ -224,11 +224,11 @@ pub const SettingsTreeModel = struct {
         level: usize,
         filter: ?*const SearchMatches,
     ) ![]*SettingsTreeElement {
-        var children = std.array_list.Managed(*SettingsTreeElement).init(arena);
+        var children: std.ArrayList(*SettingsTreeElement) = .empty;
         for (resolved.settings) |setting| {
             if (filter) |matches| if (!matches.contains(setting.key)) continue;
             const element = try self.createSettingElement(arena, setting, parent, level);
-            if (element) |created| try children.append(created);
+            if (element) |created| try children.append(arena, created);
         }
         for (resolved.children) |child| {
             const group = try arena.create(SettingsTreeElement);
@@ -241,9 +241,9 @@ pub const SettingsTreeModel = struct {
             };
             group.children = try self.buildChildren(arena, child, group, level + 1, filter);
             group.count = elementCount(group.children);
-            if (group.count > 0) try children.append(group);
+            if (group.count > 0) try children.append(arena, group);
         }
-        return children.toOwnedSlice();
+        return children.toOwnedSlice(arena);
     }
 
     fn createSettingElement(
@@ -481,12 +481,12 @@ pub fn resolveSettingsTree(
     toc: settingsLayout.TOCEntry([]const u8),
     groups: []const ISettingsGroup,
 ) !*ResolvedTOC {
-    var all = std.array_list.Managed(*const ISetting).init(arena);
+    var all: std.ArrayList(*const ISetting) = .empty;
     for (groups) |group| {
         if (group.extension_info != null) continue;
         for (group.sections) |section| {
             for (section.settings, 0..) |_, index| {
-                try all.append(&section.settings[index]);
+                try all.append(arena, &section.settings[index]);
             }
         }
     }
@@ -505,14 +505,14 @@ fn resolveNode(
     used: *std.StringHashMap(void),
 ) !?*ResolvedTOC {
     if (toc.hide) return null;
-    var children = std.array_list.Managed(*ResolvedTOC).init(arena);
+    var children: std.ArrayList(*ResolvedTOC) = .empty;
     for (toc.children) |child| {
         if (try resolveNode(arena, child, all, used)) |resolved| {
-            try children.append(resolved);
+            try children.append(arena, resolved);
         }
     }
 
-    var settings = std.array_list.Managed(*const ISetting).init(arena);
+    var settings: std.ArrayList(*const ISetting) = .empty;
     for (all) |setting| {
         if (used.contains(setting.key)) continue;
         var matches = false;
@@ -525,7 +525,7 @@ fn resolveNode(
         }
         if (!matches) continue;
         try used.put(setting.key, {});
-        try settings.append(setting);
+        try settings.append(arena, setting);
     }
     sortSettings(settings.items);
 
@@ -535,8 +535,8 @@ fn resolveNode(
         .id = try arena.dupe(u8, toc.id),
         .label = try arena.dupe(u8, toc.label),
         .order = toc.order,
-        .settings = try settings.toOwnedSlice(),
-        .children = try children.toOwnedSlice(),
+        .settings = try settings.toOwnedSlice(arena),
+        .children = try children.toOwnedSlice(arena),
     };
     return result;
 }

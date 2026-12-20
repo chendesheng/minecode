@@ -77,7 +77,7 @@ pub fn normalizeId(allocator: Allocator, id_in: []const u8) ![]u8 {
     const raw_query = if (parsed.query) |q| try q.toRawMaybeAlloc(a) else "";
     const raw_fragment = if (parsed.fragment) |f| try f.toRawMaybeAlloc(a) else "";
 
-    var out: std.ArrayListUnmanaged(u8) = .empty;
+    var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     try out.appendSlice(allocator, scheme);
     try out.append(allocator, ':');
@@ -136,7 +136,7 @@ pub fn normalizeResourceForMatching(allocator: Allocator, resource: []const u8) 
     const raw_host = if (parsed.host) |h| try h.toRawMaybeAlloc(a) else "";
     const raw_path = try parsed.path.toRawMaybeAlloc(a);
 
-    var out: std.ArrayListUnmanaged(u8) = .empty;
+    var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     try out.appendSlice(allocator, scheme);
     try out.append(allocator, ':');
@@ -205,7 +205,7 @@ pub fn resolveRelativePath(allocator: Allocator, relative_path: []const u8, base
         return allocator.dupe(u8, relative_path);
     }
 
-    var merged: std.ArrayListUnmanaged(u8) = .empty;
+    var merged: std.ArrayList(u8) = .empty;
     defer merged.deinit(allocator);
 
     if (rel_path.len > 0 and rel_path[0] == '/') {
@@ -227,7 +227,7 @@ pub fn resolveRelativePath(allocator: Allocator, relative_path: []const u8, base
 }
 
 fn removeDotSegments(allocator: Allocator, path: []const u8) Allocator.Error![]u8 {
-    var segments: std.ArrayListUnmanaged([]const u8) = .empty;
+    var segments: std.ArrayList([]const u8) = .empty;
     defer segments.deinit(allocator);
 
     const leading_slash = path.len > 0 and path[0] == '/';
@@ -252,7 +252,7 @@ fn removeDotSegments(allocator: Allocator, path: []const u8) Allocator.Error![]u
         try segments.append(allocator, seg);
     }
 
-    var out: std.ArrayListUnmanaged(u8) = .empty;
+    var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     if (leading_slash) try out.append(allocator, '/');
     for (segments.items, 0..) |seg, i| {
@@ -266,7 +266,7 @@ fn removeDotSegments(allocator: Allocator, path: []const u8) Allocator.Error![]u
 }
 
 pub fn percentDecode(allocator: Allocator, input: []const u8) Allocator.Error![]u8 {
-    var out: std.ArrayListUnmanaged(u8) = .empty;
+    var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     var i: usize = 0;
     while (i < input.len) {
@@ -287,7 +287,7 @@ pub fn percentDecode(allocator: Allocator, input: []const u8) Allocator.Error![]
 
 pub fn percentEncodeComponent(allocator: Allocator, input: []const u8) Allocator.Error![]u8 {
     const hex = "0123456789ABCDEF";
-    var out: std.ArrayListUnmanaged(u8) = .empty;
+    var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     for (input) |ch| {
         if (std.ascii.isAlphanumeric(ch) or ch == '-' or ch == '_' or ch == '.' or ch == '!' or ch == '~' or ch == '*' or ch == '\'' or ch == '(' or ch == ')') {

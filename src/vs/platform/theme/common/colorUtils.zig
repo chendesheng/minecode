@@ -211,11 +211,11 @@ pub const ColorRegistry = struct {
 
     /// Contributions in insertion order; the returned slice is caller-owned.
     pub fn getColors(self: *ColorRegistry, allocator: Allocator) ![]const *const ColorContribution {
-        var result = std.array_list.Managed(*const ColorContribution).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(*const ColorContribution) = .empty;
+        errdefer result.deinit(allocator);
         var iterator = self.colors.valueIterator();
-        while (iterator.next()) |contribution| try result.append(contribution);
-        return result.toOwnedSlice();
+        while (iterator.next()) |contribution| try result.append(allocator, contribution);
+        return result.toOwnedSlice(allocator);
     }
 
     pub fn getColor(self: *ColorRegistry, id: ColorIdentifier) ?ColorContribution {

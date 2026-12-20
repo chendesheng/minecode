@@ -14,92 +14,92 @@ const OnEnterRule = language_configuration.OnEnterRule;
 /// Owns the compiled regexes and the rule array so tests can dispose them.
 pub const JavascriptRules = struct {
     allocator: Allocator,
-    regexes: std.array_list.Managed(RegExp),
+    regexes: std.ArrayList(RegExp),
     rules: []OnEnterRule,
 
     pub fn init(allocator: Allocator) !JavascriptRules {
         var self = JavascriptRules{
             .allocator = allocator,
-            .regexes = std.array_list.Managed(RegExp).init(allocator),
+            .regexes = .empty,
             .rules = &.{},
         };
         errdefer self.deinit();
 
-        var rules = std.array_list.Managed(OnEnterRule).init(allocator);
-        errdefer rules.deinit();
+        var rules: std.ArrayList(OnEnterRule) = .empty;
+        errdefer rules.deinit(allocator);
 
         // e.g. /** | */
-        try rules.append(try self.rule(
+        try rules.append(allocator, try self.rule(
             "^\\s*\\/\\*\\*(?!\\/)([^\\*]|\\*(?!\\/))*$",
             "^\\s*\\*\\/$",
             null,
             .{ .indentAction = .IndentOutdent, .appendText = " * ", .removeText = null },
         ));
         // e.g. /** ...|
-        try rules.append(try self.rule(
+        try rules.append(allocator, try self.rule(
             "^\\s*\\/\\*\\*(?!\\/)([^\\*]|\\*(?!\\/))*$",
             null,
             null,
             .{ .indentAction = .None, .appendText = " * ", .removeText = null },
         ));
         // e.g.  * ...|
-        try rules.append(try self.rule(
+        try rules.append(allocator, try self.rule(
             "^(\\t|[ ])*[ ]\\*([ ]([^\\*]|\\*(?!\\/))*)?$",
             null,
             "(?=^(\\s*(\\/\\*\\*|\\*)).*)(?=(?!(\\s*\\*\\/)))",
             .{ .indentAction = .None, .appendText = "* ", .removeText = null },
         ));
         // e.g.  */|
-        try rules.append(try self.rule(
+        try rules.append(allocator, try self.rule(
             "^(\\t|[ ])*[ ]\\*\\/\\s*$",
             null,
             null,
             .{ .indentAction = .None, .appendText = null, .removeText = 1 },
         ));
         // e.g.  *-----*/|
-        try rules.append(try self.rule(
+        try rules.append(allocator, try self.rule(
             "^(\\t|[ ])*[ ]\\*[^/]*\\*\\/\\s*$",
             null,
             null,
             .{ .indentAction = .None, .appendText = null, .removeText = 1 },
         ));
         // case/default
-        try rules.append(try self.rule(
+        try rules.append(allocator, try self.rule(
             "^\\s*(\\bcase\\s.+:|\\bdefault:)$",
             "^(?!\\s*(\\bcase\\b|\\bdefault\\b))",
             null,
             .{ .indentAction = .Indent, .appendText = null, .removeText = null },
         ));
         // else/if/for/while outdent
-        try rules.append(try self.rule(
+        try rules.append(allocator, try self.rule(
             "^\\s+([^{i\\s]|i(?!f\\b))",
             null,
             "^\\s*(((else ?)?if|for|while)\\s*\\(.*\\)\\s*|else\\s*)$",
             .{ .indentAction = .Outdent, .appendText = null, .removeText = null },
         ));
         // inside ()
-        try rules.append(try self.rule(
+        try rules.append(allocator, try self.rule(
             "^.*\\([^\\)]*$",
             "^\\s*\\).*$",
             null,
             .{ .indentAction = .IndentOutdent, .appendText = "\t", .removeText = null },
         ));
         // inside {}
-        try rules.append(try self.rule(
+        try rules.append(allocator, try self.rule(
             "^.*\\{[^\\}]*$",
             "^\\s*\\}.*$",
             null,
             .{ .indentAction = .IndentOutdent, .appendText = "\t", .removeText = null },
         ));
         // inside []
-        try rules.append(try self.rule(
+        try rules.append(allocator, try self.rule(
             "^.*\\[[^\\]]*$",
             "^\\s*\\].*$",
             null,
             .{ .indentAction = .IndentOutdent, .appendText = "\t", .removeText = null },
         ));
 
-        self.rules = try rules.toOwnedSlice();
+        self.rules = try rules.toOwnedSlice(allocator);
         return self;
     }
 
@@ -136,7 +136,7 @@ pub const JavascriptRules = struct {
     }
 
     fn appendRegex(self: *JavascriptRules, compiled: RegExp) !void {
-        self.regexes.append(compiled) catch |err| {
+        self.regexes.append(self.allocator, compiled) catch |err| {
             compiled.deinit();
             return err;
         };
@@ -144,7 +144,7 @@ pub const JavascriptRules = struct {
 
     pub fn deinit(self: *JavascriptRules) void {
         for (self.regexes.items) |*re| re.deinit();
-        self.regexes.deinit();
+        self.regexes.deinit(self.allocator);
         if (self.rules.len > 0) self.allocator.free(self.rules);
         self.rules = &.{};
     }

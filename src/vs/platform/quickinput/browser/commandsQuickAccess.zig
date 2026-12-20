@@ -189,8 +189,8 @@ pub const CommandsQuickAccessProvider = struct {
         const arena = self.arena.allocator();
 
         const all = try self.source.get_picks(self.source.context, arena);
-        var filtered = std.array_list.Managed(CommandPick).init(arena);
-        var label_matches = std.array_list.Managed(LabelMatch).init(arena);
+        var filtered: std.ArrayList(CommandPick) = .empty;
+        var label_matches: std.ArrayList(LabelMatch) = .empty;
 
         for (all) |command| {
             const display_label = try formatLabel(arena, command);
@@ -209,13 +209,13 @@ pub const CommandsQuickAccessProvider = struct {
             }
             if (!keep) continue;
 
-            try filtered.append(.{
+            try filtered.append(arena, .{
                 .command_id = command.command_id,
                 .label = display_label,
                 .category = command.category,
                 .description = command.description,
             });
-            try label_matches.append(.{ .command_id = command.command_id, .label = label_match });
+            try label_matches.append(arena, .{ .command_id = command.command_id, .label = label_match });
         }
 
         // Duplicate labels are disambiguated with the command id, as upstream.

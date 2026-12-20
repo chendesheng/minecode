@@ -138,7 +138,7 @@ const ScrollObservation = struct {
 pub const ListView = struct {
     allocator: std.mem.Allocator,
     delegate: VirtualDelegate,
-    items: std.array_list.Managed(ItemState),
+    items: std.ArrayList(ItemState),
     range_map: RangeMap,
     scroll_top: f64 = 0,
     viewport_height: f64 = 0,
@@ -183,8 +183,8 @@ pub const ListView = struct {
     /// Compatibility cache for the first selected row. Secondary-selection
     /// arrays are authoritative when populated.
     selected: ?usize = null,
-    selection_indexes: std.array_list.Managed(usize),
-    selection_sorted: std.array_list.Managed(usize),
+    selection_indexes: std.ArrayList(usize),
+    selection_sorted: std.ArrayList(usize),
     /// Port of `ListView.currentSelectionBounds` (upstream stores an inclusive
     /// row range from the document's native selection).
     current_selection_bounds: ?SelectionBounds = null,
@@ -204,8 +204,8 @@ pub const ListView = struct {
     dom_renderer: ?list.DomRenderer = null,
     dom_renderers: ?[]list.DomRenderer = null,
     dom_host: ?ui.RowHost = null,
-    dom_placements: std.array_list.Managed(ui.RowPlacement),
-    measurement_pool: std.array_list.Managed(MeasurementPoolEntry),
+    dom_placements: std.ArrayList(ui.RowPlacement),
+    measurement_pool: std.ArrayList(MeasurementPoolEntry),
     /// Incremented by `splice`, `replaceAll`, and `setScrollTop` so `renderDom`
     /// only re-runs `updateDomPlacements` when a synchronous renderer callback
     /// actually mutated the list or scroll offset during `host.render`.
@@ -219,13 +219,13 @@ pub const ListView = struct {
         return .{
             .allocator = allocator,
             .delegate = delegate,
-            .items = std.array_list.Managed(ItemState).init(allocator),
+            .items = .empty,
             .range_map = RangeMap.init(allocator, 0),
-            .dom_placements = std.array_list.Managed(ui.RowPlacement).init(allocator),
-            .measurement_pool = std.array_list.Managed(MeasurementPoolEntry).init(allocator),
+            .dom_placements = .empty,
+            .measurement_pool = .empty,
             .content_width_emitter = event_mod.Emitter(usize).init(allocator),
-            .selection_indexes = std.array_list.Managed(usize).init(allocator),
-            .selection_sorted = std.array_list.Managed(usize).init(allocator),
+            .selection_indexes = .empty,
+            .selection_sorted = .empty,
         };
     }
 
@@ -258,12 +258,12 @@ pub const ListView = struct {
             host.deinit();
         }
         if (self.dom_renderers) |renderers| self.allocator.free(renderers);
-        self.dom_placements.deinit();
-        self.measurement_pool.deinit();
+        self.dom_placements.deinit(self.allocator);
+        self.measurement_pool.deinit(self.allocator);
         self.range_map.deinit();
-        self.items.deinit();
-        self.selection_indexes.deinit();
-        self.selection_sorted.deinit();
+        self.items.deinit(self.allocator);
+        self.selection_indexes.deinit(self.allocator);
+        self.selection_sorted.deinit(self.allocator);
         self.content_width_emitter.deinit();
     }
 
@@ -359,7 +359,7 @@ pub const ListView = struct {
             try self.splice(0, self.items.items.len, elements);
             return;
         }
-        try self.items.ensureTotalCapacity(elements.len);
+        try self.items.ensureTotalCapacity(self.allocator, elements.len);
         for (elements, 0..) |element, index| self.items.items[index] = self.entryFor(element);
         self.items.items.len = elements.len;
         if (self.range_map.count() != elements.len or self.range_map.size() != @as(f64, @floatFromInt(elements.len))) {
@@ -418,15 +418,15 @@ pub const ListView = struct {
             sizes[i] = .{ .size = self.delegate.height(element) };
         }
 
-        var next: std.array_list.Managed(ItemState) = .init(self.allocator);
-        errdefer next.deinit();
-        try next.appendSlice(self.items.items[0..@min(index, self.items.items.len)]);
-        for (elements) |element| try next.append(self.entryFor(element));
+        var next: std.ArrayList(ItemState) = .empty;
+        errdefer next.deinit(self.allocator);
+        try next.appendSlice(self.allocator, self.items.items[0..@min(index, self.items.items.len)]);
+        for (elements) |element| try next.append(self.allocator, self.entryFor(element));
         const after = @min(index + delete_count, self.items.items.len);
-        try next.appendSlice(self.items.items[after..]);
+        try next.appendSlice(self.allocator, self.items.items[after..]);
 
         try self.range_map.splice(index, delete_count, sizes);
-        self.items.deinit();
+        self.items.deinit(self.allocator);
         self.items = next;
         self.clampScroll();
         if (self.support_dynamic_heights and self.scroll_anchor_at_bottom) try self.refreshDom();
@@ -477,7 +477,7 @@ pub const ListView = struct {
         const start = @min(index, old_len);
         const deleted = @min(delete_count, old_len - start);
         const new_len = old_len - deleted + elements.len;
-        try self.items.ensureTotalCapacity(new_len);
+        try self.items.ensureTotalCapacity(self.allocator, new_len);
         const buf = self.items.allocatedSlice();
         const after = start + deleted;
         const tail_len = old_len - after;
@@ -721,10 +721,10 @@ pub const ListView = struct {
     fn measureAllRenderedRows(self: *ListView) !void {
         const host = if (self.dom_host) |*mounted| mounted else return;
         if (host.rows.items.len == 0) return;
-        var targets: std.array_list.Managed(WidthTarget) = .init(self.allocator);
-        defer targets.deinit();
-        try targets.ensureTotalCapacity(host.rows.items.len);
-        for (host.rows.items) |row| try targets.append(.{
+        var targets: std.ArrayList(WidthTarget) = .empty;
+        defer targets.deinit(self.allocator);
+        try targets.ensureTotalCapacity(self.allocator, host.rows.items.len);
+        for (host.rows.items) |row| try targets.append(self.allocator, .{
             .index = row.index,
             .element = row.element,
             .node = row.node,
@@ -779,10 +779,10 @@ pub const ListView = struct {
     /// Multi-selection counterpart of `setSelection`. The order given is kept
     /// for `getSelection()`; membership checks use a sorted copy.
     fn assignSelection(self: *ListView, indexes: []const usize) !void {
-        try self.selection_indexes.ensureTotalCapacity(indexes.len);
+        try self.selection_indexes.ensureTotalCapacity(self.allocator, indexes.len);
         self.selection_indexes.clearRetainingCapacity();
         self.selection_indexes.appendSliceAssumeCapacity(indexes);
-        try self.selection_sorted.ensureTotalCapacity(indexes.len);
+        try self.selection_sorted.ensureTotalCapacity(self.allocator, indexes.len);
         self.selection_sorted.clearRetainingCapacity();
         self.selection_sorted.appendSliceAssumeCapacity(indexes);
         std.mem.sort(usize, self.selection_sorted.items, {}, std.sort.asc(usize));
@@ -1054,20 +1054,20 @@ pub const ListView = struct {
         host.options.horizontal_scrolling = self.horizontal_scrolling;
         host.options.content_width = if (self.horizontal_scrolling) self.contentWidth() else 0;
 
-        var retained: std.array_list.Managed(RetainedMeasurement) = .init(self.allocator);
+        var retained: std.ArrayList(RetainedMeasurement) = .empty;
         defer {
             self.releaseRetainedMeasurements(&retained);
-            retained.deinit();
+            retained.deinit(self.allocator);
         }
-        var previous_rows: std.array_list.Managed(RowSnapshot) = .init(self.allocator);
-        defer previous_rows.deinit();
+        var previous_rows: std.ArrayList(RowSnapshot) = .empty;
+        defer previous_rows.deinit(self.allocator);
         const row_selection = self.rowSelection();
         try self.updateDomPlacements(height);
         var first_host_render = true;
         while (true) {
             previous_rows.clearRetainingCapacity();
             if (self.horizontal_scrolling) {
-                for (host.rows.items) |row| try previous_rows.append(.{
+                for (host.rows.items) |row| try previous_rows.append(self.allocator, .{
                     .index = row.index,
                     .element = row.element,
                     .node = row.node,
@@ -1090,11 +1090,11 @@ pub const ListView = struct {
             var geometry_changed = false;
             var width_changed = false;
             if (self.horizontal_scrolling and self.viewport_height > 0) {
-                var targets: std.array_list.Managed(WidthTarget) = .init(self.allocator);
-                defer targets.deinit();
+                var targets: std.ArrayList(WidthTarget) = .empty;
+                defer targets.deinit(self.allocator);
                 for (host.rows.items) |row| {
                     if (containsRowSnapshot(previous_rows.items, row.index, row.element, row.node)) continue;
-                    try targets.append(.{ .index = row.index, .element = row.element, .node = row.node });
+                    try targets.append(self.allocator, .{ .index = row.index, .element = row.element, .node = row.node });
                 }
                 if (targets.items.len > 0) {
                     const previous_width = self.contentWidth();
@@ -1187,7 +1187,7 @@ pub const ListView = struct {
             const element = self.items.items[index].element;
             const row_height = self.elementHeight(index);
             const content_top = self.range_map.positionAt(@intCast(index));
-            try self.dom_placements.append(.{
+            try self.dom_placements.append(self.allocator, .{
                 .index = index,
                 .element = element,
                 .top = content_top,
@@ -1259,12 +1259,12 @@ pub const ListView = struct {
         index: usize,
         element: Element,
     ) !f64 {
-        var retained: std.array_list.Managed(RetainedMeasurement) = .init(self.allocator);
+        var retained: std.ArrayList(RetainedMeasurement) = .empty;
         defer {
             self.releaseRetainedMeasurements(&retained);
-            retained.deinit();
+            retained.deinit(self.allocator);
         }
-        try retained.ensureUnusedCapacity(1);
+        try retained.ensureUnusedCapacity(self.allocator, 1);
         const measurement = try self.createRetainedMeasurement(host, index, element);
         retained.appendAssumeCapacity(measurement);
         const active = &retained.items[retained.items.len - 1];
@@ -1342,7 +1342,7 @@ pub const ListView = struct {
         if (self.takePooledMeasurement(template_id)) |pooled| {
             var return_to_pool = true;
             errdefer if (return_to_pool) {
-                self.measurement_pool.append(pooled) catch {
+                self.measurement_pool.append(self.allocator, pooled) catch {
                     if (pooled.renderer.dispose_template) |dispose|
                         dispose(pooled.renderer.context, pooled.template);
                     pooled.node.release();
@@ -1422,7 +1422,7 @@ pub const ListView = struct {
         }
         _ = measurement.node.retain();
         measurement.node.remove();
-        self.measurement_pool.append(.{
+        self.measurement_pool.append(self.allocator, .{
             .template_id = measurement.template_id,
             .renderer = measurement.renderer,
             .node = measurement.node,
@@ -1434,7 +1434,7 @@ pub const ListView = struct {
         };
     }
 
-    fn releaseRetainedMeasurements(self: *ListView, retained: *std.array_list.Managed(RetainedMeasurement)) void {
+    fn releaseRetainedMeasurements(self: *ListView, retained: *std.ArrayList(RetainedMeasurement)) void {
         for (retained.items) |*measurement| {
             if (measurement.rendered) {
                 if (measurement.renderer.dispose_element) |dispose|
@@ -1458,13 +1458,13 @@ pub const ListView = struct {
     fn probeDynamicHeights(
         self: *ListView,
         doc: *ui.Document,
-        retained: *std.array_list.Managed(RetainedMeasurement),
+        retained: *std.ArrayList(RetainedMeasurement),
     ) !bool {
         const window = doc.defaultView() orelse return false;
         const host = if (self.dom_host) |*mounted| mounted else return false;
 
-        var measurements: std.array_list.Managed(DynamicHeightMeasurement) = .init(self.allocator);
-        defer measurements.deinit();
+        var measurements: std.ArrayList(DynamicHeightMeasurement) = .empty;
+        defer measurements.deinit(self.allocator);
         var any_changed = false;
 
         while (true) {
@@ -1499,7 +1499,7 @@ pub const ListView = struct {
                     var style = node.style();
                     style.height = null;
                     try node.setStyle(style);
-                    try measurements.append(.{
+                    try measurements.append(self.allocator, .{
                         .index = index,
                         .element = element,
                         .previous_size = previous_size,
@@ -1509,7 +1509,7 @@ pub const ListView = struct {
                 }
 
                 if (hasRetainedMeasurement(retained.items, index, element)) continue;
-                try retained.ensureUnusedCapacity(1);
+                try retained.ensureUnusedCapacity(self.allocator, 1);
                 const measurement = try self.createRetainedMeasurement(host, index, element);
                 retained.appendAssumeCapacity(measurement);
                 const retained_measurement = &retained.items[retained.items.len - 1];
@@ -1521,7 +1521,7 @@ pub const ListView = struct {
                     retained_measurement.template,
                     .{},
                 );
-                try measurements.append(.{
+                try measurements.append(self.allocator, .{
                     .index = index,
                     .element = element,
                     .previous_size = previous_size,
@@ -1531,9 +1531,9 @@ pub const ListView = struct {
 
             if (measurements.items.len > 0) {
                 try window.ensureLayout();
-                var heights: std.array_list.Managed(f64) = .init(self.allocator);
-                defer heights.deinit();
-                try heights.ensureTotalCapacity(measurements.items.len);
+                var heights: std.ArrayList(f64) = .empty;
+                defer heights.deinit(self.allocator);
+                try heights.ensureTotalCapacity(self.allocator, measurements.items.len);
                 for (measurements.items) |measurement| {
                     if (self.dynamic_height_read_observer) |observer| observer.callback(observer.context);
                     heights.appendAssumeCapacity(measurement.node.boundingRect().h.toFloat());
@@ -1568,7 +1568,7 @@ pub const ListView = struct {
     fn promoteRetainedMeasurements(
         self: *ListView,
         host: *ui.RowHost,
-        retained: *std.array_list.Managed(RetainedMeasurement),
+        retained: *std.ArrayList(RetainedMeasurement),
     ) !void {
         var i: usize = 0;
         while (i < retained.items.len) {
@@ -1607,7 +1607,7 @@ pub const ListView = struct {
             style.overflow = .hidden;
             try measurement.node.setStyle(style);
             try setRowIndex(measurement.node, measurement.index);
-            try host.rows.append(.{
+            try host.rows.append(host.allocator, .{
                 .index = measurement.index,
                 .element = measurement.element,
                 .node = measurement.node,

@@ -40,7 +40,7 @@ pub const WorkspaceFolder = struct {
 pub const Workspace = struct {
     allocator: Allocator,
     id: []u8,
-    folders: std.array_list.Managed(WorkspaceFolder),
+    folders: std.ArrayList(WorkspaceFolder),
     /// The workspace configuration file, when this is a saved workspace.
     configuration: ?[]u8 = null,
     name: ?[]u8 = null,
@@ -49,13 +49,13 @@ pub const Workspace = struct {
         return .{
             .allocator = allocator,
             .id = try allocator.dupe(u8, id),
-            .folders = std.array_list.Managed(WorkspaceFolder).init(allocator),
+            .folders = .empty,
         };
     }
 
     pub fn deinit(self: *Workspace) void {
         for (self.folders.items) |*folder| folder.deinit(self.allocator);
-        self.folders.deinit();
+        self.folders.deinit(self.allocator);
         self.allocator.free(self.id);
         if (self.configuration) |value| self.allocator.free(value);
         if (self.name) |value| self.allocator.free(value);
@@ -63,7 +63,7 @@ pub const Workspace = struct {
 
     pub fn addFolder(self: *Workspace, resource: []const u8, name: []const u8) !*WorkspaceFolder {
         const folder = try WorkspaceFolder.create(self.allocator, resource, name, self.folders.items.len);
-        try self.folders.append(folder);
+        try self.folders.append(self.allocator, folder);
         return &self.folders.items[self.folders.items.len - 1];
     }
 

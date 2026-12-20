@@ -65,19 +65,19 @@ pub fn format(allocator: Allocator, document_text: []const u8, range: ?Range, op
     defer sc.deinit();
     var has_error = false;
 
-    var edit_operations: std.ArrayListUnmanaged(Edit) = .empty;
+    var edit_operations: std.ArrayList(Edit) = .empty;
     errdefer {
         for (edit_operations.items) |e| allocator.free(e.content);
         edit_operations.deinit(allocator);
     }
 
-    var scratch: std.ArrayListUnmanaged(u8) = .empty;
+    var scratch: std.ArrayList(u8) = .empty;
     defer scratch.deinit(allocator);
 
     const Helper = struct {
         fn newLinesAndIndent(
             alloc: Allocator,
-            buf: *std.ArrayListUnmanaged(u8),
+            buf: *std.ArrayList(u8),
             n_breaks: usize,
             eol_str: []const u8,
             sup_eol: ?intern.SupportedEOL,
@@ -128,7 +128,7 @@ pub fn format(allocator: Allocator, document_text: []const u8, range: ?Range, op
 
         fn addEdit(
             alloc: Allocator,
-            ops: *std.ArrayListUnmanaged(Edit),
+            ops: *std.ArrayList(Edit),
             doc: []const u8,
             err_flag: bool,
             has_range: bool,

@@ -47,7 +47,7 @@ fn assertScanError(text: []const u8, scan_error: ScanError, kinds: []const Synta
 
 fn assertValidParse(input: []const u8, expected_json: []const u8, options: ParseOptions) !void {
     const allocator = std.testing.allocator;
-    var errors: std.ArrayListUnmanaged(ParseError) = .empty;
+    var errors: std.ArrayList(ParseError) = .empty;
     defer errors.deinit(allocator);
     var actual = try jsonc.parse(allocator, input, &errors, options);
     defer if (actual) |*v| v.deinit(allocator);
@@ -61,7 +61,7 @@ fn assertValidParse(input: []const u8, expected_json: []const u8, options: Parse
 
 fn assertInvalidParse(input: []const u8, expected_json: ?[]const u8, options: ParseOptions) !void {
     const allocator = std.testing.allocator;
-    var errors: std.ArrayListUnmanaged(ParseError) = .empty;
+    var errors: std.ArrayList(ParseError) = .empty;
     defer errors.deinit(allocator);
     var actual = try jsonc.parse(allocator, input, &errors, options);
     defer if (actual) |*v| v.deinit(allocator);
@@ -310,7 +310,7 @@ test "jsonc-parser location: properties, arrays, matches" {
 test "jsonc-parser tree: literals, arrays, objects, findNodeAtLocation, getNodePath, getNodeValue" {
     const allocator = std.testing.allocator;
     {
-        var errs: std.ArrayListUnmanaged(ParseError) = .empty;
+        var errs: std.ArrayList(ParseError) = .empty;
         defer errs.deinit(allocator);
         const root = (try jsonc.parseTree(allocator, "{  \"id\": { \"foo\": { } } , }", &errs, .{})).?;
         defer root.deinit(allocator);
@@ -362,8 +362,8 @@ test "jsonc-parser visit: suppression and malformed recovery" {
     };
     const Recorder = struct {
         allocator: std.mem.Allocator,
-        events: std.ArrayListUnmanaged(Event) = .empty,
-        errors: std.ArrayListUnmanaged(ParseError) = .empty,
+        events: std.ArrayList(Event) = .empty,
+        errors: std.ArrayList(ParseError) = .empty,
         stop_offset: ?usize = null,
 
         fn onObjBegin(ctx: *anyopaque, off: usize, len: usize, line: usize, col: usize, _: []const Segment) anyerror!bool {

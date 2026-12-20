@@ -24,8 +24,8 @@ pub const Sheet = struct {
 /// a packed `StoredStyle` alongside its precomputed `StyleMask` so cascade
 /// skips untouched property groups on every class application.
 pub const StyleTable = struct {
-    styles: std.ArrayListUnmanaged(style_mod.StoredStyle) = .empty,
-    masks: std.ArrayListUnmanaged(style_mod.StyleMask) = .empty,
+    styles: std.ArrayList(style_mod.StoredStyle) = .empty,
+    masks: std.ArrayList(style_mod.StyleMask) = .empty,
 
     pub fn deinit(self: *StyleTable, allocator: std.mem.Allocator) void {
         self.styles.deinit(allocator);

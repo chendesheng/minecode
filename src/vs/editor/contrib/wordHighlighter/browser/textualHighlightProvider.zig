@@ -10,7 +10,7 @@
 const ITextModel = @import("../../../common/model.zig").ITextModel;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const Position = @import("../../../common/core/position.zig").Position;
 const Range = @import("../../../common/core/range.zig").Range;
@@ -34,8 +34,8 @@ pub const TextualDocumentHighlightProvider = struct {
     }
 
     fn highlightsForWord(allocator: Allocator, model: ITextModel, word: []const u8) ![]DocumentHighlight {
-        var result = ArrayList(DocumentHighlight).init(allocator);
-        errdefer result.deinit();
+        var result: ArrayList(DocumentHighlight) = .empty;
+        errdefer result.deinit(allocator);
 
         // Upstream passes `USUAL_WORD_SEPARATORS`; the model only reads the
         // separators, hence the const cast around the shared literal.
@@ -52,9 +52,9 @@ pub const TextualDocumentHighlightProvider = struct {
         defer matches.deinit(model.getAllocator());
 
         for (matches.items) |match| {
-            try result.append(.{ .range = match.range, .kind = .Text });
+            try result.append(allocator, .{ .range = match.range, .kind = .Text });
         }
-        return try result.toOwnedSlice();
+        return try result.toOwnedSlice(allocator);
     }
 
     pub fn provideMultiDocumentHighlights(allocator: Allocator, primary: ITextModel, position: Position, other_models: []const ITextModel) ![]languages.MultiDocumentHighlight {

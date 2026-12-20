@@ -8,7 +8,7 @@
 // - The optional upstream log callback is not ported; resolution is silent.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const contextkey = @import("../../contextkey/common/contextkey.zig");
 const item_module = @import("resolvedKeybindingItem.zig");
 const ResolvedKeybindingItem = item_module.ResolvedKeybindingItem;
@@ -76,10 +76,10 @@ pub const KeybindingResolver = struct {
     ownedKeys: std.ArrayList([]u8),
 
     pub fn init(allocator: Allocator, default_keybindings: ItemList, overrides: ItemList) !KeybindingResolver {
-        var combined = ArrayList(?*const ResolvedKeybindingItem).init(allocator);
-        defer combined.deinit();
-        for (default_keybindings) |item| try combined.append(item);
-        for (overrides) |item| try combined.append(item);
+        var combined: ArrayList(?*const ResolvedKeybindingItem) = .empty;
+        defer combined.deinit(allocator);
+        for (default_keybindings) |item| try combined.append(allocator, item);
+        for (overrides) |item| try combined.append(allocator, item);
 
         var rules: std.ArrayList(*const ResolvedKeybindingItem) = .empty;
         defer rules.deinit(allocator);

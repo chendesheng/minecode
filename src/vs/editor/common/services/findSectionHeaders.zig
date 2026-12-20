@@ -6,7 +6,7 @@
 // flag. Match offsets are bytes, not code units.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const strings = @import("../../../base/common/strings.zig");
 const re = @import("regexp");
@@ -75,10 +75,10 @@ pub fn findSectionHeaders(
     model: ISectionHeaderFinderTarget,
     options: *const FindSectionHeaderOptions,
 ) ![]SectionHeader {
-    var headers = ArrayList(SectionHeader).init(allocator);
+    var headers: ArrayList(SectionHeader) = .empty;
     errdefer {
         for (headers.items) |header| allocator.free(header.text);
-        headers.deinit();
+        headers.deinit(allocator);
     }
     if (options.findRegionSectionHeaders and options.foldingRules != null and options.foldingRules.?.markers != null) {
         try collectRegionHeaders(allocator, &headers, model, options);
@@ -86,7 +86,7 @@ pub fn findSectionHeaders(
     if (options.findMarkSectionHeaders) {
         try collectMarkHeaders(allocator, &headers, model, options);
     }
-    return headers.toOwnedSlice();
+    return headers.toOwnedSlice(allocator);
 }
 
 /// Port of `getHeaderText`: trims the text, remembers whether it started with a
@@ -124,7 +124,7 @@ fn collectRegionHeaders(
             allocator.free(header_text.text);
             continue;
         }
-        try headers.append(.{
+        try headers.append(allocator, .{
             .range = range,
             .text = header_text.text,
             .hasSeparatorLine = header_text.hasSeparatorLine,
@@ -277,7 +277,7 @@ fn processMarkMatch(
         return;
     }
 
-    try headers.append(.{
+    try headers.append(allocator, .{
         .range = range,
         .text = try allocator.dupe(u8, label),
         .hasSeparatorLine = has_separator_line,

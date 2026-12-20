@@ -8,7 +8,7 @@
 // status-bar actions are bound through the editor services.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const ui = @import("ui");
 
@@ -453,30 +453,30 @@ const RenderedMarkerHover = struct {
 };
 
 fn buildLines(allocator: Allocator, hover: *const MarkerHover, palette: ?@import("../../../../platform/theme/common/themeService.zig").IColorTheme) ![]const markdown.Line {
-    var lines = ArrayList(markdown.Line).init(allocator);
+    var lines: ArrayList(markdown.Line) = .empty;
     var first_line = true;
     const icon = severityGlyph(hover.severity);
     const color = severityColor(hover.severity, palette);
 
     var message_lines = std.mem.splitScalar(u8, hover.message, '\n');
     while (message_lines.next()) |message| {
-        var spans = ArrayList(markdown.Span).init(allocator);
+        var spans: ArrayList(markdown.Span) = .empty;
         if (first_line) {
-            try spans.append(.{ .text = icon, .style = .{ .color = color } });
-            try spans.append(.{ .text = " " });
+            try spans.append(allocator, .{ .text = icon, .style = .{ .color = color } });
+            try spans.append(allocator, .{ .text = " " });
             first_line = false;
         }
         if (message.len > 0) {
-            try spans.append(.{ .text = try allocator.dupe(u8, message) });
+            try spans.append(allocator, .{ .text = try allocator.dupe(u8, message) });
         }
-        try lines.append(.{ .spans = try spans.toOwnedSlice() });
+        try lines.append(allocator, .{ .spans = try spans.toOwnedSlice(allocator) });
     }
 
     if (hover.code_target != null and hover.code != null) {
-        var spans = ArrayList(markdown.Span).init(allocator);
-        if (hover.source) |source| try spans.append(.{ .text = source, .style = .{ .dim = true } });
-        try spans.append(.{ .text = hover.code.?, .style = .{ .dim = true, .underline = true }, .link = "code" });
-        try lines.append(.{ .spans = try spans.toOwnedSlice() });
+        var spans: ArrayList(markdown.Span) = .empty;
+        if (hover.source) |source| try spans.append(allocator, .{ .text = source, .style = .{ .dim = true } });
+        try spans.append(allocator, .{ .text = hover.code.?, .style = .{ .dim = true, .underline = true }, .link = "code" });
+        try lines.append(allocator, .{ .spans = try spans.toOwnedSlice(allocator) });
     } else if (hover.source != null or hover.code != null) {
         const details = if (hover.source != null and hover.code != null)
             try std.fmt.allocPrint(allocator, "{s}({s})", .{ hover.source.?, hover.code.? })
@@ -484,20 +484,20 @@ fn buildLines(allocator: Allocator, hover: *const MarkerHover, palette: ?@import
             try allocator.dupe(u8, source)
         else
             try std.fmt.allocPrint(allocator, "({s})", .{hover.code.?});
-        try lines.append(.{ .spans = try allocator.dupe(markdown.Span, &.{
+        try lines.append(allocator, .{ .spans = try allocator.dupe(markdown.Span, &.{
             .{ .text = details, .style = .{ .dim = true } },
         }) });
     }
     for (hover.related_information, 0..) |info, index| {
         const location = try relatedLocationLabel(allocator, info);
         var related_lines = std.mem.splitScalar(u8, info.message, '\n');
-        try lines.append(.{ .spans = try allocator.dupe(markdown.Span, &.{
+        try lines.append(allocator, .{ .spans = try allocator.dupe(markdown.Span, &.{
             .{ .text = location, .style = .{ .underline = true }, .link = try std.fmt.allocPrint(allocator, "{d}", .{index}) },
             .{ .text = related_lines.next() orelse "" },
         }) });
-        while (related_lines.next()) |message| try lines.append(.{ .spans = try allocator.dupe(markdown.Span, &.{.{ .text = message }}) });
+        while (related_lines.next()) |message| try lines.append(allocator, .{ .spans = try allocator.dupe(markdown.Span, &.{.{ .text = message }}) });
     }
-    return try lines.toOwnedSlice();
+    return try lines.toOwnedSlice(allocator);
 }
 
 fn relatedLocationLabel(allocator: Allocator, info: markers.RelatedInformation) ![]const u8 {

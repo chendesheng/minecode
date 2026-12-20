@@ -407,19 +407,19 @@ pub fn VisibleLinesCollection(comptime T: type) type {
             const before_count = if (has_overlap) overlap_start - start else target_count;
             const after_count = if (has_overlap) end - overlap_end else 0;
 
-            var before = std.array_list.Managed(T).init(self.allocator);
-            defer before.deinit();
-            var after = std.array_list.Managed(T).init(self.allocator);
-            defer after.deinit();
+            var before: std.ArrayList(T) = .empty;
+            defer before.deinit(self.allocator);
+            var after: std.ArrayList(T) = .empty;
+            defer after.deinit(self.allocator);
             var created_committed = false;
             defer if (!created_committed) {
                 for (before.items) |*line| self.lines.disposeLine(line);
                 for (after.items) |*line| self.lines.disposeLine(line);
             };
 
-            try before.ensureTotalCapacity(before_count);
+            try before.ensureTotalCapacity(self.allocator, before_count);
             for (0..before_count) |_| before.appendAssumeCapacity(try self.line_factory.create(self.line_factory.context));
-            try after.ensureTotalCapacity(after_count);
+            try after.ensureTotalCapacity(self.allocator, after_count);
             for (0..after_count) |_| after.appendAssumeCapacity(try self.line_factory.create(self.line_factory.context));
 
             var replacement: std.ArrayList(T) = .empty;

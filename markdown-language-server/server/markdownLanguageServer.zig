@@ -361,7 +361,7 @@ pub const Server = struct {
     pub fn installWorkspaceUris(self: *Server, folder_uris: []const []const u8) void {
         _ = self.workspace_arena.reset(.retain_capacity);
         const arena = self.workspace_arena.allocator();
-        var list = std.ArrayListUnmanaged(URI).empty;
+        var list = std.ArrayList(URI).empty;
         for (folder_uris) |folder_uri| {
             const uri = uri_mod.parse(arena, folder_uri) catch continue;
             list.append(arena, uri) catch return;
@@ -599,21 +599,21 @@ pub const Server = struct {
         defer scratch_state.deinit();
         const scratch = scratch_state.allocator();
         const doc_uri = uri_mod.parse(scratch, cache.document.uri) catch null;
-        var result = std.array_list.Managed(DocumentLink).init(allocator);
+        var result: std.ArrayList(DocumentLink) = .empty;
         errdefer {
             for (result.items) |*link| link.deinit(allocator);
-            result.deinit();
+            result.deinit(allocator);
         }
-        try result.ensureTotalCapacity(info.links.len);
+        try result.ensureTotalCapacity(allocator, info.links.len);
         for (info.links) |*link| {
             const target = self.resolveLinkTarget(allocator, scratch, doc_uri, cache, link) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
                 else => continue,
             };
             const owned = target orelse continue;
-            try result.append(owned);
+            try result.append(allocator, owned);
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     pub fn definition(
@@ -1436,7 +1436,7 @@ pub const Server = struct {
         allocator: Allocator,
         changed: URI,
     ) ![]RevalidatedDocument {
-        var result: std.ArrayListUnmanaged(RevalidatedDocument) = .empty;
+        var result: std.ArrayList(RevalidatedDocument) = .empty;
         errdefer {
             for (result.items) |*document| document.deinit(allocator);
             result.deinit(allocator);
@@ -1490,7 +1490,7 @@ pub const Server = struct {
 
     fn appendRevalidated(
         allocator: Allocator,
-        result: *std.ArrayListUnmanaged(RevalidatedDocument),
+        result: *std.ArrayList(RevalidatedDocument),
         uri: []const u8,
     ) !void {
         const copy = try allocator.dupe(u8, uri);
@@ -1511,7 +1511,7 @@ pub const Server = struct {
         defer arena_state.deinit();
         const arena = arena_state.allocator();
 
-        var result: std.ArrayListUnmanaged([]u8) = .empty;
+        var result: std.ArrayList([]u8) = .empty;
         errdefer {
             for (result.items) |document| allocator.free(document);
             result.deinit(allocator);
@@ -1521,7 +1521,7 @@ pub const Server = struct {
 
         // Open unsaved buffers come before disk documents. Sort their URIs so
         // symbols and cache-entry order do not depend on hash-map iteration.
-        var open_uris: std.ArrayListUnmanaged([]const u8) = .empty;
+        var open_uris: std.ArrayList([]const u8) = .empty;
         defer open_uris.deinit(arena);
         var iterator = self.documents.valueIterator();
         while (iterator.next()) |document_ptr| {
@@ -1631,10 +1631,10 @@ pub const Server = struct {
         defer allocator.free(path);
         var dir = std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true }) catch return &.{};
         defer dir.close(self.io);
-        var entries = std.array_list.Managed(workspace_mod.DirectoryEntry).init(allocator);
+        var entries: std.ArrayList(workspace_mod.DirectoryEntry) = .empty;
         errdefer {
             for (entries.items) |entry| allocator.free(entry.name);
-            entries.deinit();
+            entries.deinit(allocator);
         }
         var iterator = dir.iterate();
         while (iterator.next(self.io) catch null) |entry| {
@@ -1648,12 +1648,12 @@ pub const Server = struct {
             };
             const name_copy = try allocator.dupe(u8, entry.name);
             errdefer allocator.free(name_copy);
-            try entries.append(.{
+            try entries.append(allocator, .{
                 .name = name_copy,
                 .stat = .{ .is_directory = is_directory },
             });
         }
-        return entries.toOwnedSlice();
+        return entries.toOwnedSlice(allocator);
     }
 
     fn ensureCache(self: *Server, document: *Document) !*Cache {

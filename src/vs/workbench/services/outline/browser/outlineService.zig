@@ -45,7 +45,7 @@ pub const CreatorEntry = struct {
 
 pub const OutlineService = struct {
     allocator: Allocator,
-    creators: std.array_list.Managed(CreatorEntry),
+    creators: std.ArrayList(CreatorEntry),
     api: outline_mod.IOutlineService = undefined,
     on_did_change: Emitter(void),
 
@@ -57,7 +57,7 @@ pub const OutlineService = struct {
     pub fn init(allocator: Allocator) OutlineService {
         return .{
             .allocator = allocator,
-            .creators = std.array_list.Managed(CreatorEntry).init(allocator),
+            .creators = .empty,
             .on_did_change = Emitter(void).init(allocator),
         };
     }
@@ -92,7 +92,7 @@ pub const OutlineService = struct {
 
     pub fn deinit(self: *OutlineService) void {
         self.on_did_change.deinit();
-        self.creators.deinit();
+        self.creators.deinit(self.allocator);
     }
 
     pub fn notifyOutlineChanged(self: *OutlineService) void {
@@ -126,7 +126,7 @@ pub const OutlineService = struct {
     pub fn registerOutlineCreator(self: *OutlineService, creator: IOutlineCreator) !IDisposable {
         const registration = try self.allocator.create(Registration);
         errdefer self.allocator.destroy(registration);
-        try self.creators.append(.{ .creator = creator });
+        try self.creators.append(self.allocator, .{ .creator = creator });
         registration.* = .{ .service = self, .index = self.creators.items.len - 1 };
         self.notifyOutlineChanged();
         return .{ .context = registration, .disposeFn = disposeRegistration };

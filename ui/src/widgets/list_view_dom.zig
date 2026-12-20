@@ -174,15 +174,15 @@ pub const RowHost = struct {
     /// One template per registered renderer. Lookup follows the owning list
     /// delegate's template id; duplicate ids keep the last registration, like
     /// the upstream renderer map.
-    renderers: std.array_list.Managed(Renderer),
+    renderers: std.ArrayList(Renderer),
     scroll_view: scroll_view.ScrollView = undefined,
     root: ?*dom.Node = null,
     sticky_root: ?*dom.Node = null,
     sticky_root_width: usize = 0,
     sticky_root_height: f64 = -1,
-    rows: std.array_list.Managed(Row),
-    row_pool: std.array_list.Managed(Row),
-    sticky_rows: std.array_list.Managed(Row),
+    rows: std.ArrayList(Row),
+    row_pool: std.ArrayList(Row),
+    sticky_rows: std.ArrayList(Row),
     build_width: usize = 0,
     build_height: usize = 0,
     build_left: f64 = 0,
@@ -213,21 +213,21 @@ pub const RowHost = struct {
             .allocator = allocator,
             .doc = doc,
             .parent = parent,
-            .renderers = std.array_list.Managed(Renderer).init(allocator),
-            .rows = std.array_list.Managed(Row).init(allocator),
-            .row_pool = std.array_list.Managed(Row).init(allocator),
-            .sticky_rows = std.array_list.Managed(Row).init(allocator),
+            .renderers = .empty,
+            .rows = .empty,
+            .row_pool = .empty,
+            .sticky_rows = .empty,
             .content_height = options.content_height,
             .options = options,
         };
         errdefer {
             host.destroy();
-            host.renderers.deinit();
-            host.rows.deinit();
-            host.row_pool.deinit();
-            host.sticky_rows.deinit();
+            host.renderers.deinit(host.allocator);
+            host.rows.deinit(host.allocator);
+            host.row_pool.deinit(host.allocator);
+            host.sticky_rows.deinit(host.allocator);
         }
-        try host.renderers.append(renderer);
+        try host.renderers.append(host.allocator, renderer);
         try host.rebuild();
         return host;
     }
@@ -238,7 +238,7 @@ pub const RowHost = struct {
         if (renderersEqual(self.renderers.items, renderers)) return;
         self.clearRowPool();
         self.renderers.clearRetainingCapacity();
-        try self.renderers.appendSlice(renderers);
+        try self.renderers.appendSlice(self.allocator, renderers);
     }
 
     fn renderersEqual(a: []const Renderer, b: []const Renderer) bool {
@@ -268,10 +268,10 @@ pub const RowHost = struct {
     pub fn deinit(self: *RowHost) void {
         self.clearRowPool();
         self.disposeTemplates();
-        self.renderers.deinit();
-        self.rows.deinit();
-        self.row_pool.deinit();
-        self.sticky_rows.deinit();
+        self.renderers.deinit(self.allocator);
+        self.rows.deinit(self.allocator);
+        self.row_pool.deinit(self.allocator);
+        self.sticky_rows.deinit(self.allocator);
     }
 
     /// Disposes templates and detaches the host's node subtree. Only valid
@@ -311,7 +311,7 @@ pub const RowHost = struct {
         if (self.options.row_cache_limit > 0 and self.row_pool.items.len < self.options.row_cache_limit) {
             _ = row.node.retain();
             row.node.remove();
-            self.row_pool.append(.{
+            self.row_pool.append(self.allocator, .{
                 .index = 0,
                 .element = row.element,
                 .node = row.node,
@@ -648,7 +648,7 @@ pub const RowHost = struct {
                     template = pooled.template;
                     row_node.removeAttribute("data-sticky-index");
                     try row_node.setStyle(rowStyle(placement.top, placement.height, content_width));
-                    try self.rows.append(.{
+                    try self.rows.append(self.allocator, .{
                         .index = placement.index,
                         .element = placement.element,
                         .node = row_node,
@@ -666,7 +666,7 @@ pub const RowHost = struct {
                     if (renderer.row_class) |class| try row_node.addClass(class);
                     try row_node.setStyle(rowStyle(placement.top, placement.height, content_width));
                     template = try renderer.render_template(renderer.context, row_node);
-                    try self.rows.append(.{
+                    try self.rows.append(self.allocator, .{
                         .index = placement.index,
                         .element = placement.element,
                         .node = row_node,
@@ -800,7 +800,7 @@ pub const RowHost = struct {
                 template = pooled.template;
                 if (self.options.row_class) |class| try row_node.addClass(class);
                 try row_node.setStyle(rowStyle(wanted.top, wanted.height, viewport_width));
-                try self.sticky_rows.append(.{
+                try self.sticky_rows.append(self.allocator, .{
                     .index = wanted.index,
                     .element = wanted.element,
                     .node = row_node,
@@ -818,7 +818,7 @@ pub const RowHost = struct {
                 if (renderer.row_class) |class| try row_node.addClass(class);
                 try row_node.setStyle(rowStyle(wanted.top, wanted.height, viewport_width));
                 template = try renderer.render_template(renderer.context, row_node);
-                try self.sticky_rows.append(.{
+                try self.sticky_rows.append(self.allocator, .{
                     .index = wanted.index,
                     .element = wanted.element,
                     .node = row_node,

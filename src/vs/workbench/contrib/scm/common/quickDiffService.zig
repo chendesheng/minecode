@@ -32,7 +32,7 @@ pub const QuickDiffService = struct {
     allocator: Allocator,
     providers_list: std.ArrayList(*QuickDiffProvider),
     sorted_providers: std.ArrayList(*QuickDiffProvider),
-    registrations: std.array_list.Managed(*Registration),
+    registrations: std.ArrayList(*Registration),
     hidden: std.StringHashMap(void),
     storage: ?*StorageService = null,
     on_did_change_providers: Emitter(void),
@@ -42,7 +42,7 @@ pub const QuickDiffService = struct {
             .allocator = allocator,
             .providers_list = .empty,
             .sorted_providers = .empty,
-            .registrations = .init(allocator),
+            .registrations = .empty,
             .hidden = std.StringHashMap(void).init(allocator),
             .storage = storage_service,
             .on_did_change_providers = Emitter(void).init(allocator),
@@ -56,7 +56,7 @@ pub const QuickDiffService = struct {
         while (iterator.next()) |key| self.allocator.free(key.*);
         self.hidden.deinit();
         for (self.registrations.items) |registration| self.allocator.destroy(registration);
-        self.registrations.deinit();
+        self.registrations.deinit(self.allocator);
         self.providers_list.deinit(self.allocator);
         self.sorted_providers.deinit(self.allocator);
         self.on_did_change_providers.deinit();
@@ -103,7 +103,7 @@ pub const QuickDiffService = struct {
     /// registration owner must dispose it before releasing the provider.
     pub fn addQuickDiffProvider(self: *QuickDiffService, provider: *QuickDiffProvider) !IDisposable {
         const present = std.mem.indexOfScalar(*QuickDiffProvider, self.providers_list.items, provider) != null;
-        try self.registrations.ensureUnusedCapacity(1);
+        try self.registrations.ensureUnusedCapacity(self.allocator, 1);
         if (!present) {
             try self.providers_list.ensureUnusedCapacity(self.allocator, 1);
             try self.sorted_providers.ensureUnusedCapacity(self.allocator, 1);

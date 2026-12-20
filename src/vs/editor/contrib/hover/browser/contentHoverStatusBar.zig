@@ -6,7 +6,7 @@
 // status message represents the upstream transient placeholder element.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const ui = @import("ui");
 const hoverTypes = @import("./hoverTypes.zig");
@@ -46,8 +46,8 @@ pub const EditorHoverStatusBar = struct {
     pub fn init(allocator: Allocator) EditorHoverStatusBar {
         return .{
             .allocator = allocator,
-            .actions = ArrayList(Action).init(allocator),
-            .handles = ArrayList(*ActionHandle).init(allocator),
+            .actions = .empty,
+            .handles = .empty,
         };
     }
 
@@ -67,8 +67,8 @@ pub const EditorHoverStatusBar = struct {
             if (action.keybinding.len > 0) self.allocator.free(@constCast(action.keybinding));
         }
         for (self.handles.items) |handle| self.allocator.destroy(handle);
-        self.handles.deinit();
-        self.actions.deinit();
+        self.handles.deinit(self.allocator);
+        self.actions.deinit(self.allocator);
         if (self.message) |message| self.allocator.free(message);
     }
 
@@ -122,7 +122,7 @@ pub const EditorHoverStatusBar = struct {
             break :blk self.allocator.dupe(u8, value) catch &.{};
         } else &.{};
         const index = self.actions.items.len;
-        self.actions.append(.{
+        self.actions.append(self.allocator, .{
             .label = label,
             .command_id = command_id,
             .keybinding = keybinding,
@@ -139,7 +139,7 @@ pub const EditorHoverStatusBar = struct {
             .set_enabled = noopSetEnabled,
         };
         handle.* = .{ .bar = self, .index = index };
-        self.handles.append(handle) catch {
+        self.handles.append(self.allocator, handle) catch {
             self.allocator.destroy(handle);
             return .{ .context = self, .set_enabled = noopSetEnabled };
         };

@@ -1,7 +1,7 @@
 // Port of `src/vs/editor/common/model/textModelStringEdit.ts`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const edit_operation = @import("../core/editOperation.zig");
 const EditOperation = edit_operation.EditOperation;
 const ISingleEditOperation = edit_operation.ISingleEditOperation;
@@ -40,9 +40,9 @@ pub fn offsetEditFromContentChanges(
     allocator: Allocator,
     content_changes: []const ModelContentChange,
 ) !StringEdit {
-    var replacements = ArrayList(StringReplacement).init(allocator);
-    defer replacements.deinit();
-    try replacements.ensureTotalCapacity(content_changes.len);
+    var replacements: ArrayList(StringReplacement) = .empty;
+    defer replacements.deinit(allocator);
+    try replacements.ensureTotalCapacity(allocator, content_changes.len);
 
     // The changes are ordered from the end of the document to the beginning,
     // so reverse them to make the replacement ranges sorted.
@@ -64,8 +64,8 @@ pub fn offsetEditFromLineRangeMapping(
     modified: *TextModel,
     changes: []const DetailedLineRangeMapping,
 ) !StringEdit {
-    var edits = ArrayList(StringReplacement).init(allocator);
-    defer edits.deinit();
+    var edits: ArrayList(StringReplacement) = .empty;
+    defer edits.deinit(allocator);
 
     // Keep the replacement texts alive until the edit has copied them.
     var text_arena = std.heap.ArenaAllocator.init(allocator);
@@ -82,7 +82,7 @@ pub fn offsetEditFromLineRangeMapping(
             const end_ex_orig = original.getOffsetAt(inner.originalRange.getEndPosition());
             const orig_range = OffsetRange.init(start_orig, end_ex_orig);
 
-            try edits.append(try StringReplacement.replace(orig_range, new_text.items).clone(text_allocator));
+            try edits.append(allocator, try StringReplacement.replace(orig_range, new_text.items).clone(text_allocator));
         }
     }
 
@@ -93,12 +93,12 @@ pub fn linesLengthEditFromModelContentChange(
     allocator: Allocator,
     changes: []const ModelContentChange,
 ) !LengthEdit {
-    var edits = ArrayList(LengthEdit).init(allocator);
+    var edits: ArrayList(LengthEdit) = .empty;
     defer {
         for (edits.items) |*length_edit_value| {
             length_edit_value.deinit();
         }
-        edits.deinit();
+        edits.deinit(allocator);
     }
 
     var i = changes.len;
@@ -108,7 +108,7 @@ pub fn linesLengthEditFromModelContentChange(
         // Expand the edit range to include the entire line
         const edit_range = OffsetRange.init(change.range.startLineNumber - 1, change.range.endLineNumber);
         const replacement_length = countEOL(change.text.items).eolCount + 1;
-        try edits.append(try length_edit.replace(allocator, edit_range, replacement_length));
+        try edits.append(allocator, try length_edit.replace(allocator, edit_range, replacement_length));
     }
 
     return length_edit.composeAll(allocator, edits.items);

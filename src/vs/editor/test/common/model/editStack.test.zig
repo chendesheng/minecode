@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const Selection = @import("../../../common/core/selection.zig").Selection;
 const EOL = @import("../../../common/core/misc/eolCounter.zig").EOL;
 const TextChange = @import("../../../common/core/textChange.zig").TextChange;
@@ -17,8 +17,8 @@ fn dupeSelections(allocator: Allocator, selections: []const Selection) ![]Select
 test "EditStack: issue #118041: unicode character undo bug" {
     const allocator = std.testing.allocator;
 
-    var changes = ArrayList(TextChange).init(allocator);
-    try changes.append(TextChange.init(
+    var changes: ArrayList(TextChange) = .empty;
+    try changes.append(allocator, TextChange.init(
         428,
         String.initBorrowed("\u{feff}"),
         428,
@@ -26,6 +26,7 @@ test "EditStack: issue #118041: unicode character undo bug" {
     ));
 
     var data = SingleModelEditStackDataUnserialized{
+        .allocator = allocator,
         .beforeVersionId = 1,
         .afterVersionId = 2,
         .beforeEOL = .LF,
@@ -73,14 +74,15 @@ test "EditStack: split returns independent elements" {
     const allocator = std.testing.allocator;
     const uri = try std.Uri.parse("file:///split-test");
 
-    var changes = ArrayList(TextChange).init(allocator);
-    try changes.append(TextChange.init(
+    var changes: ArrayList(TextChange) = .empty;
+    try changes.append(allocator, TextChange.init(
         0,
         String.initBorrowed("a"),
         1,
         String.initBorrowed("b"),
     ));
     const data = SingleModelEditStackDataUnserialized{
+        .allocator = allocator,
         .beforeVersionId = 1,
         .afterVersionId = 2,
         .beforeEOL = .LF,

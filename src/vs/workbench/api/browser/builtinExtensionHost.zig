@@ -45,7 +45,7 @@ fn tabCancelEditorSuggestions(context: *anyopaque) void {
 // `api/common/extensionApi.zig`; extensions see only those interfaces.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const Editor = @import("../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const EditorService = @import("../../services/editor/browser/editorService.zig").EditorService;

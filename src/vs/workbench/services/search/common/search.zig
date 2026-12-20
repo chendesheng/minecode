@@ -591,8 +591,8 @@ pub const TextSearchMatch = struct {
 
             var preview: std.ArrayList(u8) = .empty;
             defer preview.deinit(allocator);
-            var locations = std.array_list.Managed(RangeLocation).init(allocator);
-            defer locations.deinit();
+            var locations: std.ArrayList(RangeLocation) = .empty;
+            defer locations.deinit(allocator);
 
             var shift: isize = 0;
             var last_end: usize = 0;
@@ -614,7 +614,7 @@ pub const TextSearchMatch = struct {
                     }
                 }
                 last_end = preview_end;
-                try locations.append(.{
+                try locations.append(allocator, .{
                     .source = range,
                     .preview = SearchRange.init(
                         0,
@@ -628,7 +628,7 @@ pub const TextSearchMatch = struct {
             return .{
                 .allocator = allocator,
                 .preview_text = try preview.toOwnedSlice(allocator),
-                .range_locations = try locations.toOwnedSlice(),
+                .range_locations = try locations.toOwnedSlice(allocator),
             };
         }
 

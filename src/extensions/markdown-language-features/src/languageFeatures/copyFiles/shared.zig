@@ -178,7 +178,7 @@ pub fn createInsertUriListEdit(
         }
     }
 
-    var edits = std.array_list.Managed(SnippetTextEdit).init(arena);
+    var edits: std.ArrayList(SnippetTextEdit) = .empty;
     var counts = SnippetCounts{};
     var placeholder_start_index = 1 + url_list.entries.len;
 
@@ -198,13 +198,13 @@ pub fn createInsertUriListEdit(
         counts.inserted_video_count += snippet.inserted_video_count;
         placeholder_start_index += url_list.entries.len;
 
-        try edits.append(.{ .range = range, .snippet = snippet.snippet });
+        try edits.append(arena, .{ .range = range, .snippet = snippet.snippet });
     }
 
     const result = getSnippetLabelAndKind(counts);
     return .{
         .arena = arena_state,
-        .edits = try edits.toOwnedSlice(),
+        .edits = try edits.toOwnedSlice(arena),
         .label = result.label,
         .kind = result.kind,
     };

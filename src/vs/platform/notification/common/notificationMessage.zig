@@ -50,16 +50,16 @@ pub const NotificationText = struct {
     pub fn concat(allocator: Allocator, parts: []const Part) !NotificationText {
         var self = init(allocator);
         errdefer self.arena.deinit();
-        var nodes = std.array_list.Managed(linked.LinkedTextNode).init(self.arena.allocator());
+        var nodes: std.ArrayList(linked.LinkedTextNode) = .empty;
         for (parts) |part| {
             switch (part) {
-                .text => |text| try nodes.append(.{ .text = try self.arena.allocator().dupe(u8, text) }),
+                .text => |text| try nodes.append(self.arena.allocator(), .{ .text = try self.arena.allocator().dupe(u8, text) }),
                 .content => |content| for (content.nodes) |node| {
-                    try nodes.append(try cloneNode(self.arena.allocator(), node));
+                    try nodes.append(self.arena.allocator(), try cloneNode(self.arena.allocator(), node));
                 },
             }
         }
-        self.nodes = try nodes.toOwnedSlice();
+        self.nodes = try nodes.toOwnedSlice(self.arena.allocator());
         return self;
     }
 
@@ -68,7 +68,7 @@ pub const NotificationText = struct {
     pub fn format(allocator: Allocator, template: []const u8, args: []const Part) !NotificationText {
         var self = init(allocator);
         errdefer self.arena.deinit();
-        var nodes = std.array_list.Managed(linked.LinkedTextNode).init(self.arena.allocator());
+        var nodes: std.ArrayList(linked.LinkedTextNode) = .empty;
 
         var index: usize = 0;
         var position: usize = 0;
@@ -79,17 +79,17 @@ pub const NotificationText = struct {
                     if (digits.len > 0 and std.ascii.isDigit(digits[0])) {
                         const argument = std.fmt.parseInt(usize, digits, 10) catch null;
                         if (position > index) {
-                            try nodes.append(.{ .text = try self.arena.allocator().dupe(u8, template[index..position]) });
+                            try nodes.append(self.arena.allocator(), .{ .text = try self.arena.allocator().dupe(u8, template[index..position]) });
                         }
                         if (argument != null and argument.? < args.len) {
                             switch (args[argument.?]) {
-                                .text => |text| try nodes.append(.{ .text = try self.arena.allocator().dupe(u8, text) }),
+                                .text => |text| try nodes.append(self.arena.allocator(), .{ .text = try self.arena.allocator().dupe(u8, text) }),
                                 .content => |content| for (content.nodes) |node| {
-                                    try nodes.append(try cloneNode(self.arena.allocator(), node));
+                                    try nodes.append(self.arena.allocator(), try cloneNode(self.arena.allocator(), node));
                                 },
                             }
                         } else {
-                            try nodes.append(.{ .text = try self.arena.allocator().dupe(u8, template[position .. end + 1]) });
+                            try nodes.append(self.arena.allocator(), .{ .text = try self.arena.allocator().dupe(u8, template[position .. end + 1]) });
                         }
                         index = end + 1;
                         position = index;
@@ -100,9 +100,9 @@ pub const NotificationText = struct {
             position += 1;
         }
         if (index < template.len) {
-            try nodes.append(.{ .text = try self.arena.allocator().dupe(u8, template[index..]) });
+            try nodes.append(self.arena.allocator(), .{ .text = try self.arena.allocator().dupe(u8, template[index..]) });
         }
-        self.nodes = try nodes.toOwnedSlice();
+        self.nodes = try nodes.toOwnedSlice(self.arena.allocator());
         return self;
     }
 

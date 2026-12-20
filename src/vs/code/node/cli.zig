@@ -65,16 +65,16 @@ const supported_help_options = [_][]const u8{
 };
 
 fn buildHelpOptions(arena: Allocator) ![]const argv.Entry {
-    var entries = std.array_list.Managed(argv.Entry).init(arena);
+    var entries: std.ArrayList(argv.Entry) = .empty;
     for (argv.OPTIONS) |entry| {
         for (supported_help_options) |id| {
             if (std.mem.eql(u8, entry.id, id)) {
-                try entries.append(entry);
+                try entries.append(arena, entry);
                 break;
             }
         }
     }
-    return entries.toOwnedSlice();
+    return entries.toOwnedSlice(arena);
 }
 
 /// Port of `main`'s parse-then-dispatch order. `raw_args` excludes the

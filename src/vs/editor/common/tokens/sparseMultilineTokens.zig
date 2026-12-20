@@ -5,7 +5,7 @@
 // `endLineNumber === startLineNumber - 1`, which saturates at 0 here).
 const std = @import("std");
 const Io = std.Io;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const Range = @import("../core/range.zig").Range;
 const countEOL = @import("../core/misc/eolCounter.zig").countEOL;
 const ITextModel = @import("../model.zig").ITextModel;
@@ -31,8 +31,8 @@ pub const SparseMultilineTokens = struct {
     _endLineNumber: usize,
     _tokens: SparseMultilineTokensStorage,
 
-    pub fn create(startLineNumber: usize, tokens: ArrayList(SparseToken)) SparseMultilineTokens {
-        return SparseMultilineTokens.init(startLineNumber, SparseMultilineTokensStorage.init(tokens));
+    pub fn create(allocator: std.mem.Allocator, startLineNumber: usize, tokens: ArrayList(SparseToken)) SparseMultilineTokens {
+        return SparseMultilineTokens.init(startLineNumber, SparseMultilineTokensStorage.init(allocator, tokens));
     }
 
     // (Inclusive) start line number for these tokens.
@@ -60,7 +60,7 @@ pub const SparseMultilineTokens = struct {
     }
 
     pub fn toString(self: *SparseMultilineTokens) !std.ArrayList(u8) {
-        var out: Io.Writer.Allocating = .init(self._tokens._tokens.allocator);
+        var out: Io.Writer.Allocating = .init(self._tokens.allocator);
         errdefer out.deinit();
         try self._tokens.toString(&out.writer, self._startLineNumber);
         return std.ArrayList(u8).fromOwnedSlice(try out.toOwnedSlice());
@@ -227,14 +227,15 @@ pub const SparseMultilineTokensStorage = struct {
     //  4*i+1  startCharacter (from the line start)
     //  4*i+2  endCharacter (from the line start)
     //  4*i+3  metadata
+    allocator: std.mem.Allocator,
     _tokens: ArrayList(SparseToken),
 
-    pub fn init(tokens: ArrayList(SparseToken)) SparseMultilineTokensStorage {
-        return .{ ._tokens = tokens };
+    pub fn init(allocator: std.mem.Allocator, tokens: ArrayList(SparseToken)) SparseMultilineTokensStorage {
+        return .{ .allocator = allocator, ._tokens = tokens };
     }
 
     pub fn deinit(self: *SparseMultilineTokensStorage) void {
-        self._tokens.deinit();
+        self._tokens.deinit(self.allocator);
     }
 
     pub fn toString(self: *const SparseMultilineTokensStorage, writer: *Io.Writer, startLineNumber: usize) !void {
@@ -367,11 +368,11 @@ pub const SparseMultilineTokensStorage = struct {
 
     pub fn split(self: *SparseMultilineTokensStorage, startDeltaLine: usize, startChar: usize, endDeltaLine: usize, endChar: usize) !struct { a: SparseMultilineTokensStorage, b: SparseMultilineTokensStorage, destFirstDeltaLine: usize } {
         const tokens = self._tokens.items;
-        const allocator = self._tokens.allocator;
-        var aTokens = ArrayList(SparseToken).init(allocator);
-        errdefer aTokens.deinit();
-        var bTokens = ArrayList(SparseToken).init(allocator);
-        errdefer bTokens.deinit();
+        const allocator = self.allocator;
+        var aTokens: ArrayList(SparseToken) = .empty;
+        errdefer aTokens.deinit(allocator);
+        var bTokens: ArrayList(SparseToken) = .empty;
+        errdefer bTokens.deinit(allocator);
         var inB = false;
         var destFirstDeltaLine: usize = 0;
 
@@ -388,7 +389,7 @@ pub const SparseMultilineTokensStorage = struct {
             }
 
             const dest = if (inB) &bTokens else &aTokens;
-            try dest.append(.{
+            try dest.append(allocator, .{
                 .deltaLine = @intCast(token.deltaLine - destFirstDeltaLine),
                 .startCharacter = token.startCharacter,
                 .endCharacter = token.endCharacter,
@@ -397,8 +398,8 @@ pub const SparseMultilineTokensStorage = struct {
         }
 
         return .{
-            .a = SparseMultilineTokensStorage.init(aTokens),
-            .b = SparseMultilineTokensStorage.init(bTokens),
+            .a = SparseMultilineTokensStorage.init(allocator, aTokens),
+            .b = SparseMultilineTokensStorage.init(allocator, bTokens),
             .destFirstDeltaLine = destFirstDeltaLine,
         };
     }
@@ -641,10 +642,7 @@ pub const SparseMultilineTokensStorage = struct {
 };
 
 // test "SparseMultilineTokensStorage/init" {
-//     var tokens = ArrayList(SparseToken).init(std.testing.allocator);
-//     defer tokens.deinit();
-
-//     var storage = SparseMultilineTokensStorage.init(tokens);
+//     var storage = SparseMultilineTokensStorage.init(std.testing.allocator, .empty);
 //     defer storage.deinit();
 
 //     try storage.acceptInsertText(0, 10, 0, 10, 10, 0);

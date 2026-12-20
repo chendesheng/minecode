@@ -173,13 +173,13 @@ pub const DefaultOverride = struct {
 pub const ConfigurationRegistry = struct {
     allocator: Allocator,
     arena: std.heap.ArenaAllocator,
-    defaults: std.array_list.Managed(*ConfigurationModel),
+    defaults: std.ArrayList(*ConfigurationModel),
     properties: std.StringHashMap(Property),
     policies: std.StringHashMap(void),
     policy_configurations: std.StringHashMap([]const u8),
     policy_reference_configurations: std.StringHashMap(std.ArrayList([]const u8)),
     base_defaults: std.StringHashMap(std.json.Value),
-    contributions: std.array_list.Managed(Contribution),
+    contributions: std.ArrayList(Contribution),
     excluded_properties: std.StringHashMap(Property),
     agent_host_configurations: std.StringHashMap(AgentHostConfig),
     nodes: std.StringHashMap(std.ArrayList([]const u8)),
@@ -200,13 +200,13 @@ pub const ConfigurationRegistry = struct {
         self.* = .{
             .allocator = allocator,
             .arena = std.heap.ArenaAllocator.init(allocator),
-            .defaults = std.array_list.Managed(*ConfigurationModel).init(allocator),
+            .defaults = .empty,
             .properties = std.StringHashMap(Property).init(allocator),
             .policies = std.StringHashMap(void).init(allocator),
             .policy_configurations = std.StringHashMap([]const u8).init(allocator),
             .policy_reference_configurations = std.StringHashMap(std.ArrayList([]const u8)).init(allocator),
             .base_defaults = std.StringHashMap(std.json.Value).init(allocator),
-            .contributions = std.array_list.Managed(Contribution).init(allocator),
+            .contributions = .empty,
             .excluded_properties = std.StringHashMap(Property).init(allocator),
             .agent_host_configurations = std.StringHashMap(AgentHostConfig).init(allocator),
             .nodes = std.StringHashMap(std.ArrayList([]const u8)).init(allocator),
@@ -221,7 +221,7 @@ pub const ConfigurationRegistry = struct {
             model.deinit();
             self.allocator.destroy(model);
         }
-        self.defaults.deinit();
+        self.defaults.deinit(self.allocator);
         self.properties.deinit();
         self.policies.deinit();
         self.policy_configurations.deinit();
@@ -229,7 +229,7 @@ pub const ConfigurationRegistry = struct {
         while (references.next()) |list| list.deinit(self.arena.allocator());
         self.policy_reference_configurations.deinit();
         self.base_defaults.deinit();
-        self.contributions.deinit();
+        self.contributions.deinit(self.allocator);
         self.excluded_properties.deinit();
         self.agent_host_configurations.deinit();
         var nodes = self.nodes.valueIterator();
@@ -369,15 +369,15 @@ pub const ConfigurationRegistry = struct {
     pub fn registerDefaultConfigurationsWithSource(self: *ConfigurationRegistry, overrides: []const DefaultOverride, source: ?ConfigurationDefaultSource) !void {
         const arena = self.arena.allocator();
         const owned_source = try cloneSource(arena, source);
-        var entries = std.array_list.Managed(DefaultOverride).init(arena);
+        var entries: std.ArrayList(DefaultOverride) = .empty;
         for (overrides) |override_value| {
-            try entries.append(.{
+            try entries.append(arena, .{
                 .key = try arena.dupe(u8, override_value.key),
                 .value = try cloneValue(arena, override_value.value),
                 .source = owned_source,
             });
         }
-        try self.contributions.append(.{ .source = owned_source, .entries = try entries.toOwnedSlice() });
+        try self.contributions.append(self.allocator, .{ .source = owned_source, .entries = try entries.toOwnedSlice(arena) });
         try self.rebuildDefaults();
         var keys: std.ArrayList([]const u8) = .empty;
         for (overrides) |override_value| try keys.append(arena, override_value.key);
@@ -509,20 +509,20 @@ pub const ConfigurationRegistry = struct {
             try clone.property_order.append(self.allocator, try arena.dupe(u8, key));
         }
         for (self.contributions.items) |contribution| {
-            var entries = std.array_list.Managed(DefaultOverride).init(arena);
+            var entries: std.ArrayList(DefaultOverride) = .empty;
             for (contribution.entries) |entry| {
-                try entries.append(.{
+                try entries.append(arena, .{
                     .key = try arena.dupe(u8, entry.key),
                     .value = try cloneValue(arena, entry.value),
                     .source = try cloneSource(arena, entry.source),
                 });
             }
-            try clone.contributions.append(.{ .source = try cloneSource(arena, contribution.source), .entries = try entries.toOwnedSlice() });
+            try clone.contributions.append(clone.allocator, .{ .source = try cloneSource(arena, contribution.source), .entries = try entries.toOwnedSlice(arena) });
         }
         for (self.defaults.items) |model| {
             const cloned_model = try self.allocator.create(ConfigurationModel);
             cloned_model.* = try ConfigurationModel.merge(self.allocator, &.{model});
-            try clone.defaults.append(cloned_model);
+            try clone.defaults.append(clone.allocator, cloned_model);
         }
         return .{ .registry = clone };
     }
@@ -567,7 +567,7 @@ pub const ConfigurationRegistry = struct {
             model.deinit();
             self.allocator.destroy(model);
         }
-        self.defaults.deinit();
+        self.defaults.deinit(self.allocator);
         self.properties.deinit();
         self.excluded_properties.deinit();
         self.base_defaults.deinit();
@@ -581,7 +581,7 @@ pub const ConfigurationRegistry = struct {
         while (nodes.next()) |keys| keys.deinit(self.arena.allocator());
         self.nodes.deinit();
         self.property_order.deinit(self.allocator);
-        self.contributions.deinit();
+        self.contributions.deinit(self.allocator);
         self.arena.deinit();
         self.properties = std.StringHashMap(Property).init(self.allocator);
         self.excluded_properties = std.StringHashMap(Property).init(self.allocator);
@@ -592,8 +592,8 @@ pub const ConfigurationRegistry = struct {
         self.agent_host_configurations = std.StringHashMap(AgentHostConfig).init(self.allocator);
         self.nodes = std.StringHashMap(std.ArrayList([]const u8)).init(self.allocator);
         self.property_order = .empty;
-        self.contributions = std.array_list.Managed(Contribution).init(self.allocator);
-        self.defaults = std.array_list.Managed(*ConfigurationModel).init(self.allocator);
+        self.contributions = .empty;
+        self.defaults = .empty;
         self.arena = std.heap.ArenaAllocator.init(self.allocator);
     }
 
@@ -670,13 +670,13 @@ pub const ConfigurationRegistry = struct {
     /// keys removed by deregistration or by default-only property cleanup.
     /// The caller owns the returned slice.
     pub fn getConfigurationPropertiesInOrder(self: *ConfigurationRegistry, allocator: Allocator) ![]OrderedProperty {
-        var result = std.array_list.Managed(OrderedProperty).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(OrderedProperty) = .empty;
+        errdefer result.deinit(allocator);
         for (self.property_order.items) |key| {
             const property = self.properties.getPtr(key) orelse continue;
-            try result.append(.{ .key = key, .property = property });
+            try result.append(allocator, .{ .key = key, .property = property });
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     pub fn getExcludedConfigurationProperties(self: *ConfigurationRegistry) *std.StringHashMap(Property) {
@@ -689,10 +689,10 @@ pub const ConfigurationRegistry = struct {
 
     /// Flattened registered default overrides (borrowed from the registry).
     pub fn getRegisteredDefaultConfigurations(self: *ConfigurationRegistry, allocator: Allocator) ![]DefaultOverride {
-        var result = std.array_list.Managed(DefaultOverride).init(allocator);
-        errdefer result.deinit();
-        for (self.contributions.items) |contribution| try result.appendSlice(contribution.entries);
-        return result.toOwnedSlice();
+        var result: std.ArrayList(DefaultOverride) = .empty;
+        errdefer result.deinit(allocator);
+        for (self.contributions.items) |contribution| try result.appendSlice(allocator, contribution.entries);
+        return result.toOwnedSlice(allocator);
     }
 
     /// Removes every property contributed by the node id.
@@ -778,7 +778,7 @@ pub const ConfigurationRegistry = struct {
         errdefer self.allocator.destroy(model);
         model.* = try ConfigurationModel.fromJson(self.allocator, text);
         errdefer model.deinit();
-        try self.defaults.append(model);
+        try self.defaults.append(self.allocator, model);
         self.on_did_update_configuration.fire(&.{}) catch {};
     }
 
@@ -788,9 +788,9 @@ pub const ConfigurationRegistry = struct {
     /// too: upstream's default configuration is the merged property defaults,
     /// not only the JSON fragments registered with `registerDefaultsJson`.
     pub fn buildDefaultModel(self: *const ConfigurationRegistry, allocator: Allocator) !ConfigurationModel {
-        var models = std.array_list.Managed(*const ConfigurationModel).init(allocator);
-        defer models.deinit();
-        for (self.defaults.items) |model| try models.append(model);
+        var models: std.ArrayList(*const ConfigurationModel) = .empty;
+        defer models.deinit(allocator);
+        for (self.defaults.items) |model| try models.append(allocator, model);
 
         var property_model: ?ConfigurationModel = null;
         defer if (property_model) |*model| model.deinit();
@@ -804,7 +804,7 @@ pub const ConfigurationRegistry = struct {
                 try raw.put(scratch, entry.key_ptr.*, entry.value_ptr.default);
             }
             property_model = try ConfigurationModel.fromValue(allocator, .{ .object = raw });
-            try models.append(&property_model.?);
+            try models.append(allocator, &property_model.?);
         }
         return ConfigurationModel.merge(allocator, models.items);
     }

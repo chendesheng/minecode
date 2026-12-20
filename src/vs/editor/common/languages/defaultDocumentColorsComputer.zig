@@ -10,7 +10,7 @@
 //    fractional hue/saturation/alpha values.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const color_module = @import("../../../base/common/color.zig");
 const Color = color_module.Color;
@@ -73,8 +73,8 @@ fn findHexColorInformation(range: Range, hex_value: []const u8) ?IColorInformati
 /// are not numbers (e.g. the full match). A group that parses to zero is kept
 /// unless it is only whitespace.
 fn parseCaptureGroups(allocator: Allocator, match: regexp.SearchResult) !ArrayList(f64) {
-    var values = ArrayList(f64).init(allocator);
-    errdefer values.deinit();
+    var values: ArrayList(f64) = .empty;
+    errdefer values.deinit(allocator);
 
     var group_index: usize = 0;
     while (group_index < match.numberOfGroups()) : (group_index += 1) {
@@ -89,7 +89,7 @@ fn parseCaptureGroups(allocator: Allocator, match: regexp.SearchResult) !ArrayLi
         }
         const is_truthy = parsed_number != 0 or (parsed_number == 0 and without_whitespace.items.len != 0);
         if (is_truthy) {
-            try values.append(parsed_number);
+            try values.append(allocator, parsed_number);
         }
     }
     return values;
@@ -110,7 +110,7 @@ fn findRGBColorInformation(
     }
 
     var parsed_regex = try parseCaptureGroups(allocator, first_match);
-    defer parsed_regex.deinit();
+    defer parsed_regex.deinit(allocator);
     if (parsed_regex.items.len < (if (is_alpha) @as(usize, 4) else @as(usize, 3))) {
         return null;
     }
@@ -141,7 +141,7 @@ fn findHSLColorInformation(
     }
 
     var parsed_regex = try parseCaptureGroups(allocator, first_match);
-    defer parsed_regex.deinit();
+    defer parsed_regex.deinit(allocator);
     if (parsed_regex.items.len < (if (is_alpha) @as(usize, 4) else @as(usize, 3))) {
         return null;
     }
@@ -183,8 +183,8 @@ const hsla_parameters_pattern =
     "^\\(\\s*((?:360(?:\\.0+)?|(?:36[0]|3[0-5][0-9]|[12][0-9][0-9]|[1-9]?[0-9])(?:\\.\\d+)?))\\s*[\\s,]\\s*(100(?:\\.0+)?|\\d{1,2}[.]\\d*|\\d{1,2})%\\s*[\\s,]\\s*(100(?:\\.0+)?|\\d{1,2}[.]\\d*|\\d{1,2})%\\s*(?:[\\s,]|[\\s]*\\/)\\s*(0[.][0-9]+|[.][0-9]+|[01][.]0*|[01])\\s*\\)$";
 
 fn computeColors(allocator: Allocator, model: IDocumentColorComputerTarget) !ArrayList(IColorInformation) {
-    var result = ArrayList(IColorInformation).init(allocator);
-    errdefer result.deinit();
+    var result: ArrayList(IColorInformation) = .empty;
+    errdefer result.deinit(allocator);
 
     const value = try model.getValue(model.context, allocator);
     defer allocator.free(value);
@@ -241,7 +241,7 @@ fn computeColors(allocator: Allocator, model: IDocumentColorComputerTarget) !Arr
         }
 
         if (color_information) |information| {
-            try result.append(information);
+            try result.append(allocator, information);
         }
     }
 
@@ -293,7 +293,7 @@ test "computeDefaultDocumentColors: finds hex colors" {
 
     var target = TestTarget{ .value = "color: #ff0000;" };
     var colors = try computeDefaultDocumentColors(allocator, target.interface());
-    defer colors.deinit();
+    defer colors.deinit(allocator);
 
     try std.testing.expectEqual(@as(usize, 1), colors.items.len);
     try std.testing.expectEqual(@as(f32, 1), colors.items[0].color.red);
@@ -307,7 +307,7 @@ test "computeDefaultDocumentColors: finds the short hex forms" {
 
     var target = TestTarget{ .value = "#f00\n#f008" };
     var colors = try computeDefaultDocumentColors(allocator, target.interface());
-    defer colors.deinit();
+    defer colors.deinit(allocator);
 
     try std.testing.expectEqual(@as(usize, 2), colors.items.len);
     try std.testing.expectEqual(@as(f32, 1), colors.items[0].color.red);
@@ -319,7 +319,7 @@ test "computeDefaultDocumentColors: finds rgb and rgba" {
 
     var target = TestTarget{ .value = "rgb(255, 0, 0) rgba(0, 0, 255, 0.5)" };
     var colors = try computeDefaultDocumentColors(allocator, target.interface());
-    defer colors.deinit();
+    defer colors.deinit(allocator);
 
     try std.testing.expectEqual(@as(usize, 2), colors.items.len);
     try std.testing.expectEqual(@as(f32, 1), colors.items[0].color.red);
@@ -333,7 +333,7 @@ test "computeDefaultDocumentColors: rejects out of range rgb values" {
 
     var target = TestTarget{ .value = "rgb(256, 0, 0)" };
     var colors = try computeDefaultDocumentColors(allocator, target.interface());
-    defer colors.deinit();
+    defer colors.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 0), colors.items.len);
 }
 
@@ -342,7 +342,7 @@ test "computeDefaultDocumentColors: finds hsl and hsla" {
 
     var target = TestTarget{ .value = "hsl(0, 100%, 50%) hsla(240, 100%, 50%, 0.5)" };
     var colors = try computeDefaultDocumentColors(allocator, target.interface());
-    defer colors.deinit();
+    defer colors.deinit(allocator);
 
     try std.testing.expectEqual(@as(usize, 2), colors.items.len);
     try std.testing.expectEqual(@as(f32, 1), colors.items[0].color.red);

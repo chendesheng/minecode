@@ -1503,12 +1503,12 @@ pub const MainThreadLanguageFeatures = struct {
         // upstream's FinalizationRegistry release is deliberately disabled.
         const id: ?u32 = if (object.get("id")) |value| if (value == .integer and value.integer >= 0 and value.integer <= std.math.maxInt(u32)) @intCast(value.integer) else null else null;
         const contents_value = object.get("contents") orelse return null;
-        var contents = std.array_list.Managed(languages.IMarkdownString).init(allocator);
+        var contents: std.ArrayList(languages.IMarkdownString) = .empty;
         try appendHoverContents(&contents, allocator, contents_value);
         if (contents.items.len == 0) return null;
         return .{
             .id = id,
-            .contents = try contents.toOwnedSlice(),
+            .contents = try contents.toOwnedSlice(allocator),
             .range = if (object.get("range")) |range| rangeFromJson(model, range) else null,
             .can_increase_verbosity = optionalBool(object.get("canIncreaseVerbosity")),
             .can_decrease_verbosity = optionalBool(object.get("canDecreaseVerbosity")),
@@ -1557,14 +1557,14 @@ pub const MainThreadLanguageFeatures = struct {
     }
 
     fn completionArgs(scratch: Allocator, handle: u32, model: ITextModel, position: Position, trigger: completion.CompletionContext) ![]rpc.Arg {
-        var args = std.array_list.Managed(rpc.Arg).init(scratch);
-        try args.append(.{ .json = .{ .integer = handle } });
-        try args.append(.{ .json = try std_uri.jsonComponents(scratch, model.uri()) });
-        try args.append(.{ .json = try positionJson(scratch, model, position) });
+        var args: std.ArrayList(rpc.Arg) = .empty;
+        try args.append(scratch, .{ .json = .{ .integer = handle } });
+        try args.append(scratch, .{ .json = try std_uri.jsonComponents(scratch, model.uri()) });
+        try args.append(scratch, .{ .json = try positionJson(scratch, model, position) });
         var context_json: std.json.ObjectMap = .empty;
         try context_json.put(scratch, "triggerKind", .{ .integer = @backingInt(trigger.trigger_kind) });
         if (trigger.trigger_character) |character| try context_json.put(scratch, "triggerCharacter", .{ .string = try scratch.dupe(u8, character) });
-        try args.append(.{ .json = .{ .object = context_json } });
+        try args.append(scratch, .{ .json = .{ .object = context_json } });
         return args.items;
     }
 
@@ -1605,12 +1605,12 @@ pub const MainThreadLanguageFeatures = struct {
         const items_value = object.get("b") orelse return .{ .disposable = disposable };
         if (items_value != .array) return .{ .disposable = disposable };
         const default_range = object.get("a");
-        var items = std.array_list.Managed(completion.CompletionItem).init(allocator);
+        var items: std.ArrayList(completion.CompletionItem) = .empty;
         for (items_value.array.items) |item_value| {
             if (item_value != .object) continue;
-            try items.append(try parseCompletionItem(allocator, item_value.object, default_range, model));
+            try items.append(allocator, try parseCompletionItem(allocator, item_value.object, default_range, model));
         }
-        const owned = try items.toOwnedSlice();
+        const owned = try items.toOwnedSlice(allocator);
         return .{
             .items = owned,
             .disposable = disposable,
@@ -1750,13 +1750,13 @@ pub const MainThreadLanguageFeatures = struct {
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const scratch = arena.allocator();
-        var args = std.array_list.Managed(rpc.Arg).init(scratch);
-        try args.append(.{ .json = .{ .integer = state.registration.handle } });
-        try args.append(.{ .json = try std_uri.jsonComponents(scratch, model.uri()) });
-        try args.append(.{ .json = try positionJson(scratch, model, position) });
+        var args: std.ArrayList(rpc.Arg) = .empty;
+        try args.append(scratch, .{ .json = .{ .integer = state.registration.handle } });
+        try args.append(scratch, .{ .json = try std_uri.jsonComponents(scratch, model.uri()) });
+        try args.append(scratch, .{ .json = try positionJson(scratch, model, position) });
         const reply = self.call(scratch, method, args.items, token, timeout_default_ms) catch return &.{};
         if (reply != .array) return &.{};
-        var result = std.array_list.Managed(languages.LocationLink).init(allocator);
+        var result: std.ArrayList(languages.LocationLink) = .empty;
         for (reply.array.items) |item| {
             if (item != .object) continue;
             const object = item.object;
@@ -1770,7 +1770,7 @@ pub const MainThreadLanguageFeatures = struct {
             const uri = try resourceKeyFromComponentsJson(allocator, uri_value);
             const range = self.resolveTargetRange(model, uri, raw_range, range_fallback);
             const selection_range = self.resolveTargetRange(model, uri, raw_selection, selection_fallback);
-            try result.append(.{
+            try result.append(allocator, .{
                 .origin_selection_range = if (object.get("originSelectionRange")) |value| rangeFromJson(model, value) else null,
                 .uri = uri,
                 .range = range,
@@ -1780,7 +1780,7 @@ pub const MainThreadLanguageFeatures = struct {
                 .is_location_link = object.contains("targetSelectionRange") or object.contains("originSelectionRange"),
             });
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     fn provideReferences(context: *anyopaque, allocator: Allocator, model: ITextModel, position: Position, reference_context: languages.ReferenceContext, token: CancellationToken) anyerror![]languages.Location {
@@ -1789,16 +1789,16 @@ pub const MainThreadLanguageFeatures = struct {
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const scratch = arena.allocator();
-        var args = std.array_list.Managed(rpc.Arg).init(scratch);
-        try args.append(.{ .json = .{ .integer = state.registration.handle } });
-        try args.append(.{ .json = try std_uri.jsonComponents(scratch, model.uri()) });
-        try args.append(.{ .json = try positionJson(scratch, model, position) });
+        var args: std.ArrayList(rpc.Arg) = .empty;
+        try args.append(scratch, .{ .json = .{ .integer = state.registration.handle } });
+        try args.append(scratch, .{ .json = try std_uri.jsonComponents(scratch, model.uri()) });
+        try args.append(scratch, .{ .json = try positionJson(scratch, model, position) });
         var context_json: std.json.ObjectMap = .empty;
         try context_json.put(scratch, "includeDeclaration", .{ .bool = reference_context.include_declaration });
-        try args.append(.{ .json = .{ .object = context_json } });
+        try args.append(scratch, .{ .json = .{ .object = context_json } });
         const reply = self.call(scratch, "$provideReferences", args.items, token, timeout_default_ms) catch return &.{};
         if (reply != .array) return &.{};
-        var result = std.array_list.Managed(languages.Location).init(allocator);
+        var result: std.ArrayList(languages.Location) = .empty;
         for (reply.array.items) |item| {
             if (item != .object) continue;
             const object = item.object;
@@ -1808,13 +1808,13 @@ pub const MainThreadLanguageFeatures = struct {
             const raw_range = rawRangeFromJson(range_value) orelse range_fallback;
             const uri = try resourceKeyFromComponentsJson(allocator, uri_value);
             const range = self.resolveTargetRange(model, uri, raw_range, range_fallback);
-            try result.append(.{
+            try result.append(allocator, .{
                 .uri = uri,
                 .range = range,
                 .range_utf16 = rawRangeFromJson(range_value),
             });
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     fn provideDocumentSymbols(context: *anyopaque, allocator: Allocator, model: ITextModel, token: CancellationToken) anyerror![]languages.DocumentSymbol {
@@ -1823,21 +1823,21 @@ pub const MainThreadLanguageFeatures = struct {
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const scratch = arena.allocator();
-        var args = std.array_list.Managed(rpc.Arg).init(scratch);
-        try args.append(.{ .json = .{ .integer = state.registration.handle } });
-        try args.append(.{ .json = try std_uri.jsonComponents(scratch, model.uri()) });
+        var args: std.ArrayList(rpc.Arg) = .empty;
+        try args.append(scratch, .{ .json = .{ .integer = state.registration.handle } });
+        try args.append(scratch, .{ .json = try std_uri.jsonComponents(scratch, model.uri()) });
         const reply = self.call(scratch, "$provideDocumentSymbols", args.items, token, timeout_format_ms) catch return &.{};
         return parseDocumentSymbolsReply(allocator, model, reply);
     }
 
     fn parseDocumentSymbolsReply(allocator: Allocator, model: ITextModel, reply: std.json.Value) ![]languages.DocumentSymbol {
         if (reply != .array) return &.{};
-        var result = std.array_list.Managed(languages.DocumentSymbol).init(allocator);
+        var result: std.ArrayList(languages.DocumentSymbol) = .empty;
         for (reply.array.items) |item| {
             if (item != .object) continue;
-            try result.append(try parseDocumentSymbol(allocator, item.object, model));
+            try result.append(allocator, try parseDocumentSymbol(allocator, item.object, model));
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     const DocumentSymbolsAsyncRequest = struct {
@@ -2180,12 +2180,12 @@ pub const MainThreadLanguageFeatures = struct {
         errdefer if (release) |disposable| disposable.dispose();
         const link_values = value.object.get("links") orelse return .{ .links = &.{}, .disposable = release };
         if (link_values != .array) return .{ .links = &.{}, .disposable = release };
-        var links = std.array_list.Managed(languages.ILink).init(allocator);
-        errdefer links.deinit();
+        var links: std.ArrayList(languages.ILink) = .empty;
+        errdefer links.deinit(allocator);
         for (link_values.array.items) |item| {
-            if (try parseLink(allocator, model, item)) |link| try links.append(link);
+            if (try parseLink(allocator, model, item)) |link| try links.append(allocator, link);
         }
-        return .{ .links = try links.toOwnedSlice(), .disposable = release };
+        return .{ .links = try links.toOwnedSlice(allocator), .disposable = release };
     }
 
     fn provideLinks(context: *anyopaque, allocator: Allocator, model: ITextModel, token: CancellationToken) anyerror!?languages.LinksList {
@@ -2497,34 +2497,34 @@ pub const MainThreadLanguageFeatures = struct {
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const scratch = arena.allocator();
-        var args = std.array_list.Managed(rpc.Arg).init(scratch);
-        try args.append(.{ .json = .{ .integer = registration.handle } });
-        try args.append(.{ .json = try std_uri.jsonComponents(scratch, model.uri()) });
+        var args: std.ArrayList(rpc.Arg) = .empty;
+        try args.append(scratch, .{ .json = .{ .integer = registration.handle } });
+        try args.append(scratch, .{ .json = try std_uri.jsonComponents(scratch, model.uri()) });
         const method = if (on_type != null) "$provideOnTypeFormattingEdits" else if (range != null) "$provideDocumentRangeFormattingEdits" else "$provideDocumentFormattingEdits";
-        if (range) |value| try args.append(.{ .json = try rangeJson(scratch, model, value) });
+        if (range) |value| try args.append(scratch, .{ .json = try rangeJson(scratch, model, value) });
         if (on_type) |value| {
-            try args.append(.{ .json = try positionJson(scratch, model, value.position) });
-            try args.append(.{ .json = .{ .string = try scratch.dupe(u8, value.ch) } });
+            try args.append(scratch, .{ .json = try positionJson(scratch, model, value.position) });
+            try args.append(scratch, .{ .json = .{ .string = try scratch.dupe(u8, value.ch) } });
         }
         var options_json: std.json.ObjectMap = .empty;
         try options_json.put(scratch, "tabSize", .{ .integer = @intCast(options.tab_size) });
         try options_json.put(scratch, "insertSpaces", .{ .bool = options.insert_spaces });
-        try args.append(.{ .json = .{ .object = options_json } });
+        try args.append(scratch, .{ .json = .{ .object = options_json } });
         const reply = self.call(scratch, method, args.items, token, timeout_format_ms) catch return &.{};
         if (reply != .array) return &.{};
-        var result = std.array_list.Managed(languages.TextEdit).init(allocator);
+        var result: std.ArrayList(languages.TextEdit) = .empty;
         for (reply.array.items) |item| {
             if (item != .object) continue;
             const object = item.object;
             const range_value = object.get("range") orelse continue;
             const text_value = object.get("text") orelse continue;
             if (text_value != .string) continue;
-            try result.append(.{
+            try result.append(allocator, .{
                 .range = rangeFromJson(model, range_value) orelse continue,
                 .text = try allocator.dupe(u8, text_value.string),
             });
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     fn call(self: *MainThreadLanguageFeatures, allocator: Allocator, method: []const u8, args: []const rpc.Arg, token: CancellationToken, timeout_ms: u32) !std.json.Value {
@@ -2692,12 +2692,12 @@ fn optionalBool(value: ?std.json.Value) ?bool {
     return if (item == .bool) item.bool else null;
 }
 
-fn appendHoverContents(result: *std.array_list.Managed(languages.IMarkdownString), allocator: Allocator, value: std.json.Value) !void {
+fn appendHoverContents(result: *std.ArrayList(languages.IMarkdownString), allocator: Allocator, value: std.json.Value) !void {
     switch (value) {
-        .string => |text| try result.append(.{ .value = try allocator.dupe(u8, text) }),
+        .string => |text| try result.append(allocator, .{ .value = try allocator.dupe(u8, text) }),
         .object => |object| {
             if (object.get("value")) |content| {
-                if (content == .string) try result.append(.{
+                if (content == .string) try result.append(allocator, .{
                     .value = try allocator.dupe(u8, content.string),
                     .is_trusted = optionalBool(object.get("isTrusted")),
                     .support_theme_icons = optionalBool(object.get("supportThemeIcons")),
@@ -2729,7 +2729,7 @@ fn parseCompletionItem(allocator: Allocator, object: std.json.ObjectMap, default
     const parsed_kind: ?completion.CompletionItemKind = if (kind_value) |value| if (value == .integer) std.enums.fromInt(completion.CompletionItemKind, @as(u32, @intCast(value.integer))) else null else null;
     const kind: completion.CompletionItemKind = parsed_kind orelse .Property;
 
-    var additional = std.array_list.Managed(completion.TextEdit).init(allocator);
+    var additional: std.ArrayList(completion.TextEdit) = .empty;
     if (object.get("l")) |value| {
         if (value == .array) {
             for (value.array.items) |edit| {
@@ -2737,7 +2737,7 @@ fn parseCompletionItem(allocator: Allocator, object: std.json.ObjectMap, default
                 const range_value = edit.object.get("range") orelse continue;
                 const text_value = edit.object.get("text") orelse continue;
                 if (text_value != .string) continue;
-                try additional.append(.{
+                try additional.append(allocator, .{
                     .range = rangeFromJson(model, range_value) orelse continue,
                     .new_text = try allocator.dupe(u8, text_value.string),
                 });
@@ -2785,7 +2785,7 @@ fn parseCompletionItem(allocator: Allocator, object: std.json.ObjectMap, default
         .insert_text_rules = if (object.get("i")) |value| if (value == .integer) @intCast(value.integer) else 0 else 0,
         .range = range orelse insert_range,
         .insert_range = insert_range,
-        .additional_text_edits = try additional.toOwnedSlice(),
+        .additional_text_edits = try additional.toOwnedSlice(allocator),
         .commit_characters = try commit.toOwnedSlice(allocator),
         .preselect = boolValue(object.get("g")),
         .tags = tags,
@@ -2809,11 +2809,11 @@ fn completionRange(value: std.json.Value, model: ITextModel, part: []const u8) ?
 }
 
 fn parseDocumentSymbol(allocator: Allocator, object: std.json.ObjectMap, model: ITextModel) !languages.DocumentSymbol {
-    var children = std.array_list.Managed(languages.DocumentSymbol).init(allocator);
+    var children: std.ArrayList(languages.DocumentSymbol) = .empty;
     if (object.get("children")) |value| {
         if (value == .array) {
             for (value.array.items) |child| {
-                if (child == .object) try children.append(try parseDocumentSymbol(allocator, child.object, model));
+                if (child == .object) try children.append(allocator, try parseDocumentSymbol(allocator, child.object, model));
             }
         }
     }
@@ -2831,7 +2831,7 @@ fn parseDocumentSymbol(allocator: Allocator, object: std.json.ObjectMap, model: 
         .container_name = try optionalJsonString(allocator, object.get("containerName")),
         .range = if (object.get("range")) |value| rangeFromJson(model, value) orelse Range.init(1, 1, 1, 1) else Range.init(1, 1, 1, 1),
         .selection_range = if (object.get("selectionRange")) |value| rangeFromJson(model, value) orelse Range.init(1, 1, 1, 1) else Range.init(1, 1, 1, 1),
-        .children = try children.toOwnedSlice(),
+        .children = try children.toOwnedSlice(allocator),
     };
 }
 

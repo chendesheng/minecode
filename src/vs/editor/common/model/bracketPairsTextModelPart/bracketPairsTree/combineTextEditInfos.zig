@@ -1,7 +1,7 @@
 // Port of `src/vs/editor/common/model/bracketPairsTextModelPart/bracketPairsTree/combineTextEditInfos.ts`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const length_mod = @import("./length.zig");
 const TextEditInfo = @import("./beforeEditPositionMapper.zig").TextEditInfo;
 
@@ -32,14 +32,14 @@ const Mapping = struct {
 };
 
 fn toMappings(allocator: Allocator, edits: []const TextEditInfo) !ArrayList(Mapping) {
-    var result = ArrayList(Mapping).init(allocator);
-    errdefer result.deinit();
+    var result: ArrayList(Mapping) = .empty;
+    errdefer result.deinit(allocator);
     var lastOffset: length_mod.Length = 0;
     for (edits) |edit| {
         const space = length_mod.lengthDiffNonNegative(lastOffset, edit.startOffset);
-        if (!length_mod.lengthIsZero(space)) try result.append(.{ .modified = false, .before = space, .after = space });
+        if (!length_mod.lengthIsZero(space)) try result.append(allocator, .{ .modified = false, .before = space, .after = space });
         const before = length_mod.lengthDiffNonNegative(edit.startOffset, edit.endOffset);
-        try result.append(.{ .modified = true, .before = before, .after = edit.newLength });
+        try result.append(allocator, .{ .modified = true, .before = before, .after = edit.newLength });
         lastOffset = edit.endOffset;
     }
     return result;
@@ -60,10 +60,10 @@ pub fn combineTextEditInfos(allocator: Allocator, first: []const TextEditInfo, s
     }
 
     var firstMappings = try toMappings(allocator, first);
-    defer firstMappings.deinit();
+    defer firstMappings.deinit(allocator);
     var secondMappings = try toMappings(allocator, second);
-    defer secondMappings.deinit();
-    try secondMappings.append(.{ .modified = false, .before = 0, .after = 0, .copy_all = true });
+    defer secondMappings.deinit(allocator);
+    try secondMappings.append(allocator, .{ .modified = false, .before = 0, .after = 0, .copy_all = true });
 
     var result: std.ArrayList(TextEditInfo) = .empty;
     errdefer result.deinit(allocator);
@@ -74,9 +74,9 @@ pub fn combineTextEditInfos(allocator: Allocator, first: []const TextEditInfo, s
 
     var s0offset: length_mod.Length = 0;
     for (secondMappings.items) |s1ToS2| {
-        var s0ToS1 = ArrayList(Mapping).init(allocator);
-        defer s0ToS1.deinit();
-        try takeFirstMappings(&firstMappings, &firstIdx, &curItem, s1ToS2.before, &s0ToS1, s1ToS2.copy_all);
+        var s0ToS1: ArrayList(Mapping) = .empty;
+        defer s0ToS1.deinit(allocator);
+        try takeFirstMappings(allocator, &firstMappings, &firstIdx, &curItem, s1ToS2.before, &s0ToS1, s1ToS2.copy_all);
 
         if (s1ToS2.modified) {
             var s0Length: length_mod.Length = 0;
@@ -96,6 +96,7 @@ pub fn combineTextEditInfos(allocator: Allocator, first: []const TextEditInfo, s
 }
 
 fn takeFirstMappings(
+    allocator: std.mem.Allocator,
     all: *ArrayList(Mapping),
     index: *usize,
     cur: *?Mapping,
@@ -105,9 +106,9 @@ fn takeFirstMappings(
 ) !void {
     if (copyAll) {
         // Consume everything (used for the sentinel copy-all mapping).
-        if (cur.*) |item| try out.append(item);
+        if (cur.*) |item| try out.append(allocator, item);
         cur.* = null;
-        while (index.* < all.items.len) : (index.* += 1) try out.append(all.items[index.*]);
+        while (index.* < all.items.len) : (index.* += 1) try out.append(allocator, all.items[index.*]);
         return;
     }
 
@@ -115,7 +116,7 @@ fn takeFirstMappings(
     while (cur.* != null and !length_mod.lengthIsZero(remaining)) {
         const item = cur.*.?;
         const split = item.splitAt(remaining);
-        try out.append(split[0].?);
+        try out.append(allocator, split[0].?);
         remaining = length_mod.lengthDiffNonNegative(split[0].?.after, remaining);
         if (split[1]) |rest| {
             cur.* = rest;
@@ -125,7 +126,7 @@ fn takeFirstMappings(
         }
     }
     if (!length_mod.lengthIsZero(remaining)) {
-        try out.append(.{ .modified = false, .before = remaining, .after = remaining });
+        try out.append(allocator, .{ .modified = false, .before = remaining, .after = remaining });
     }
 }
 

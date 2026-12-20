@@ -16,7 +16,7 @@ test "JsonService: document lifecycle, incremental UTF-8 deltas, and copy-on-wri
     defer svc.deinit();
 
     // Adopt owned buffer without copy
-    var buf: std.ArrayListUnmanaged(u8) = .empty;
+    var buf: std.ArrayList(u8) = .empty;
     try buf.appendSlice(allocator, "{\"😀\": 1, \"name\": \"alice\"}");
     try svc.openDocument("file:///doc.json", "json", 1, allocator, buf);
 

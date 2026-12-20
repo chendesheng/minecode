@@ -3004,8 +3004,8 @@ test "View: overview markers honor the per-decoration flag" {
     const view = try View.init(allocator, editor);
     defer view.deinit();
 
-    var markers = std.array_list.Managed(decorationsOverviewRuler.Decoration).init(allocator);
-    defer markers.deinit();
+    var markers: std.ArrayList(decorationsOverviewRuler.Decoration) = .empty;
+    defer markers.deinit(allocator);
     var brackets = editor.createDecorationsCollection();
     defer brackets.clear() catch {};
     try brackets.set(&[_]editorBrowser.Decoration{
@@ -3013,7 +3013,7 @@ test "View: overview markers honor the per-decoration flag" {
         .{ .range = Range.init(2, 1, 2, 2), .kind = .find_scope },
         .{ .range = Range.init(3, 1, 3, 2), .kind = .bracket_match },
     });
-    try view.appendOverviewMarkers(&markers);
+    try view.appendOverviewMarkers(allocator, &markers);
     try std.testing.expectEqual(@as(usize, 1), markers.items.len);
     try std.testing.expectEqual(@as(usize, 3), markers.items[0].start_line_number);
     try std.testing.expectEqual(overview_bracket_color, markers.items[0].color);
@@ -3045,9 +3045,9 @@ test "View: overview marker theme ids resolve at paint time" {
     const ids = try editor.model.deltaDecorations(&.{}, &.{.{ .range = Range.init(1, 1, 1, 2), .options = &options }}, 0);
     defer allocator.free(ids);
     view.invalidate();
-    var markers = std.array_list.Managed(decorationsOverviewRuler.Decoration).init(allocator);
-    defer markers.deinit();
-    try view.appendOverviewMarkers(&markers);
+    var markers: std.ArrayList(decorationsOverviewRuler.Decoration) = .empty;
+    defer markers.deinit(allocator);
+    try view.appendOverviewMarkers(allocator, &markers);
     try std.testing.expect(markers.items.len > 0);
     try std.testing.expectEqual([3]u8{ 0x11, 0x22, 0x33 }, markers.items[0].color);
 }
@@ -3065,13 +3065,13 @@ test "View: overview markers follow wrapped view lines" {
     const view = try View.init(allocator, editor);
     defer view.deinit();
 
-    var markers = std.array_list.Managed(decorationsOverviewRuler.Decoration).init(allocator);
-    defer markers.deinit();
+    var markers: std.ArrayList(decorationsOverviewRuler.Decoration) = .empty;
+    defer markers.deinit(allocator);
     try view.replaceModelDecorations(DecorationOwner.find, &[_]editorBrowser.Decoration{
         .{ .range = Range.init(1, 1, 1, 2), .kind = .find_match },
         .{ .range = Range.init(1, 7, 1, 9), .kind = .find_match },
     });
-    try view.appendOverviewMarkers(&markers);
+    try view.appendOverviewMarkers(allocator, &markers);
     // Adjacent wrapped lines of the same lane and color form one range.
     try std.testing.expectEqual(@as(usize, 1), markers.items.len);
     try std.testing.expectEqual(@as(usize, 1), markers.items[0].start_line_number);

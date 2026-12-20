@@ -236,10 +236,10 @@ pub const AnythingQuickAccessProvider = struct {
         recent: []const RecentFile,
     ) ![]FileMatch {
         _ = self;
-        var matches = std.array_list.Managed(ScoredRecent).init(arena);
+        var matches: std.ArrayList(ScoredRecent) = .empty;
         for (recent) |entry| {
             if (try scoreRecent(arena, filter, entry)) |scored| {
-                try matches.append(.{ .file = entry, .score = scored.score, .label_matches = scored.label_matches, .description_matches = scored.description_matches });
+                try matches.append(arena, .{ .file = entry, .score = scored.score, .label_matches = scored.label_matches, .description_matches = scored.description_matches });
             }
         }
         const SortContext = struct {};
@@ -251,9 +251,9 @@ pub const AnythingQuickAccessProvider = struct {
             }
         }.lessThan);
 
-        var result = std.array_list.Managed(FileMatch).init(arena);
+        var result: std.ArrayList(FileMatch) = .empty;
         for (matches.items) |match| {
-            try result.append(.{
+            try result.append(arena, .{
                 .path = match.file.path,
                 .label = match.file.label,
                 .description = match.file.description,
@@ -261,7 +261,7 @@ pub const AnythingQuickAccessProvider = struct {
                 .description_matches = match.description_matches,
             });
         }
-        return try result.toOwnedSlice();
+        return try result.toOwnedSlice(arena);
     }
 
     fn acceptItem(context: *anyopaque) anyerror!void {
@@ -300,8 +300,8 @@ fn scoreRecent(allocator: Allocator, filter: []const u8, entry: RecentFile) !?Re
     // Prefer label matches; fall back to the description path if any word
     // does not match the label.
     var label_ok = true;
-    var label_matches = std.array_list.Managed(filters.Match).init(allocator);
-    var description_matches = std.array_list.Managed(filters.Match).init(allocator);
+    var label_matches: std.ArrayList(filters.Match) = .empty;
+    var description_matches: std.ArrayList(filters.Match) = .empty;
 
     while (words.next()) |word| {
         word_count += 1;
@@ -310,11 +310,11 @@ fn scoreRecent(allocator: Allocator, filter: []const u8, entry: RecentFile) !?Re
             break;
         };
         total += scored.score;
-        try appendMatches(&label_matches, scored.positions);
+        try appendMatches(allocator, &label_matches, scored.positions);
     }
 
     if (label_ok and word_count > 0) {
-        return .{ .score = total, .label_matches = try label_matches.toOwnedSlice() };
+        return .{ .score = total, .label_matches = try label_matches.toOwnedSlice(allocator) };
     }
 
     total = 0;
@@ -326,26 +326,27 @@ fn scoreRecent(allocator: Allocator, filter: []const u8, entry: RecentFile) !?Re
             break;
         };
         total += scored.score;
-        try appendMatches(&description_matches, scored.positions);
+        try appendMatches(allocator, &description_matches, scored.positions);
     }
     if (description_ok) {
         return .{
             .score = total,
-            .description_matches = try description_matches.toOwnedSlice(),
+            .description_matches = try description_matches.toOwnedSlice(allocator),
         };
     }
     return null;
 }
 
 fn appendMatches(
-    matches: *std.array_list.Managed(filters.Match),
+    allocator: std.mem.Allocator,
+    matches: *std.ArrayList(filters.Match),
     positions: []const usize,
 ) !void {
     for (positions) |position| {
         if (matches.items.len > 0 and matches.items[matches.items.len - 1].end == position) {
             matches.items[matches.items.len - 1].end = position + 1;
         } else {
-            try matches.append(.{ .start = position, .end = position + 1 });
+            try matches.append(allocator, .{ .start = position, .end = position + 1 });
         }
     }
 }

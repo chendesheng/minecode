@@ -243,8 +243,8 @@ pub fn coalesceEventsWithCase(
     defer arena.deinit();
     const arena_allocator = arena.allocator();
 
-    var entries = std.array_list.Managed(CoalescedEntry).init(allocator);
-    defer entries.deinit();
+    var entries: std.ArrayList(CoalescedEntry) = .empty;
+    defer entries.deinit(allocator);
     var index_by_key = std.StringHashMap(usize).init(allocator);
     defer index_by_key.deinit();
 
@@ -280,19 +280,19 @@ pub fn coalesceEventsWithCase(
         }
     }
 
-    var add_or_change = std.array_list.Managed(FileChange).init(allocator);
-    defer add_or_change.deinit();
+    var add_or_change: std.ArrayList(FileChange) = .empty;
+    defer add_or_change.deinit(allocator);
     var deleted_paths: std.ArrayList([]const u8) = .empty;
     defer deleted_paths.deinit(allocator);
-    var deleted = std.array_list.Managed(FileChange).init(allocator);
-    defer deleted.deinit();
+    var deleted: std.ArrayList(FileChange) = .empty;
+    defer deleted.deinit(allocator);
 
     for (entries.items) |entry| {
         if (!entry.alive) continue;
         if (entry.change.type != .DELETED) {
-            try add_or_change.append(entry.change);
+            try add_or_change.append(allocator, entry.change);
         } else {
-            try deleted.append(entry.change);
+            try deleted.append(allocator, entry.change);
         }
     }
 
@@ -319,22 +319,21 @@ pub fn coalesceEventsWithCase(
     }
 
     deleted.items.len = kept;
-    try deleted.appendSlice(add_or_change.items);
-    return try deleted.toOwnedSlice();
+    try deleted.appendSlice(allocator, add_or_change.items);
+    return try deleted.toOwnedSlice(allocator);
 }
 
 fn appendCoalesced(
     allocator: Allocator,
-    entries: *std.array_list.Managed(CoalescedEntry),
+    entries: *std.ArrayList(CoalescedEntry),
     index_by_key: *std.StringHashMap(usize),
     key_allocator: Allocator,
     change: FileChange,
     ignore_case: bool,
 ) !void {
     const key = try caseKey(key_allocator, change.resource, ignore_case);
-    try entries.append(.{ .change = change, .alive = true });
+    try entries.append(allocator, .{ .change = change, .alive = true });
     try index_by_key.put(key, entries.items.len - 1);
-    _ = allocator;
 }
 
 fn caseKey(allocator: Allocator, value: []const u8, ignore_case: bool) ![]const u8 {

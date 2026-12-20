@@ -280,7 +280,7 @@ pub const BulkEditPreviewProvider = struct {
         uri: std.Uri,
         original: ?resolver.ModelReference = null,
         preview: ?resolver.ModelReference = null,
-        undo: ?std.array_list.Managed(model_types.ValidEditOperation) = null,
+        undo: ?std.ArrayList(model_types.ValidEditOperation) = null,
         pending: ?resolver.ModelReferenceRequest = null,
         done: bool = false,
         changed: bool = false,
@@ -297,7 +297,7 @@ pub const BulkEditPreviewProvider = struct {
         fn clearUndo(self: *Slot) void {
             if (self.undo) |*undo| {
                 for (undo.items) |*edit| edit.deinit();
-                undo.deinit();
+                undo.deinit(self.preview.?.object.textEditorModel.getAllocator());
             }
             self.undo = null;
         }

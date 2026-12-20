@@ -70,7 +70,7 @@ pub const ViewOverlays = struct {
     // The text projection uses ViewOverlayLine. Terminal cells instead
     // consume the prepared typed ranges in the line and margin painters.
     output: ?*StringBuilder = null,
-    dynamic_overlays: std.array_list.Managed(*DynamicViewOverlay),
+    dynamic_overlays: std.ArrayList(*DynamicViewOverlay),
     to_render: std.ArrayList(*DynamicViewOverlay) = .empty,
     lines: VisibleLinesCollection(ViewOverlayLine),
     is_focused: bool = false,
@@ -79,7 +79,7 @@ pub const ViewOverlays = struct {
         self.* = .{
             .allocator = allocator,
             .base = undefined,
-            .dynamic_overlays = std.array_list.Managed(*DynamicViewOverlay).init(allocator),
+            .dynamic_overlays = .empty,
             .lines = VisibleLinesCollection(ViewOverlayLine).init(allocator, context.view_layout, .{ .context = self, .create = createLine }),
         };
         self.base.initWithHandlerContext(context, self, .{
@@ -116,14 +116,14 @@ pub const ViewOverlays = struct {
         self.lines.lines.flush();
         self.lines.deinit();
         self.to_render.deinit(self.allocator);
-        self.dynamic_overlays.deinit();
+        self.dynamic_overlays.deinit(self.allocator);
     }
 
     pub fn addDynamicOverlay(self: *ViewOverlays, overlay: *DynamicViewOverlay) !void {
         // Preparation is infallible. Reserve room for the entire filter
         // result when the group grows.
         try self.to_render.ensureTotalCapacity(self.allocator, self.dynamic_overlays.items.len + 1);
-        try self.dynamic_overlays.append(overlay);
+        try self.dynamic_overlays.append(self.allocator, overlay);
     }
 
     fn shouldRenderChildren(part: *const ViewPart) bool {
@@ -322,7 +322,7 @@ test "view overlays concatenate dynamic overlays per line" {
         .getBracketGuidesInRangeByLine = struct {
             fn f(_: *anyopaque, start_line_number: usize, end_line_number: usize, _: ?@import("../../common/core/position.zig").Position, _: view_model.BracketGuideOptions, allocator: Allocator) anyerror![]view_model.LineGuides {
                 const result = try allocator.alloc(view_model.LineGuides, end_line_number - start_line_number + 1);
-                for (result) |*line| line.* = view_model.LineGuides.init(allocator);
+                for (result) |*line| line.* = .empty;
                 return result;
             }
         }.f,

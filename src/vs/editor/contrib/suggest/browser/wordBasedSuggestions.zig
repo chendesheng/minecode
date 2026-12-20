@@ -48,7 +48,7 @@ pub const WordBasedCompletionProvider = struct {
         const line_count = model.getLineCount();
         const start_line = if (line_count > max_lines) line_count - max_lines + 1 else 1;
 
-        var items = std.array_list.Managed(completion.CompletionItem).init(allocator);
+        var items: std.ArrayList(completion.CompletionItem) = .empty;
         var seen = std.StringHashMap(void).init(allocator);
         var scanned: usize = 0;
 
@@ -81,7 +81,7 @@ pub const WordBasedCompletionProvider = struct {
                 const owned_key = try allocator.dupe(u8, key);
                 try seen.put(owned_key, {});
                 const label = try allocator.dupe(u8, word);
-                try items.append(.{
+                try items.append(allocator, .{
                     .label = label,
                     .kind = .Text,
                     .sort_text = label,
@@ -92,7 +92,7 @@ pub const WordBasedCompletionProvider = struct {
             if (scanned > max_words) break;
         }
 
-        return .{ .items = try items.toOwnedSlice() };
+        return .{ .items = try items.toOwnedSlice(allocator) };
     }
 };
 

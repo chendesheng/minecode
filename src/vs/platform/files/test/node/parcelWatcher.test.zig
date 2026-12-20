@@ -83,13 +83,13 @@ test "universal watcher: recursive create/update/delete" {
     defer watcher.deinit();
 
     const Counter = struct {
-        changes: std.array_list.Managed(files.FileChange),
+        changes: std.ArrayList(files.FileChange),
         fn onChange(changes: []const files.FileChange, self: *@This()) !void {
-            for (changes) |change| try self.changes.append(change);
+            for (changes) |change| try self.changes.append(std.testing.allocator, change);
         }
     };
-    var counter = Counter{ .changes = std.array_list.Managed(files.FileChange).init(allocator) };
-    defer counter.changes.deinit();
+    var counter = Counter{ .changes = .empty };
+    defer counter.changes.deinit(std.testing.allocator);
     _ = try watcher.on_change.listen(&counter, Counter.onChange);
 
     try watcher.watch(&.{.{ .path = root, .recursive = true }});

@@ -71,20 +71,20 @@ pub fn toDisposable(allocator: Allocator, comptime T: type, value: *T) IDisposab
 /// any disposable added to the store is disposed immediately.
 pub const DisposableStore = struct {
     allocator: Allocator,
-    disposables: std.array_list.Managed(IDisposable),
+    disposables: std.ArrayList(IDisposable),
     isDisposed: bool = false,
 
     pub fn init(allocator: Allocator) DisposableStore {
         return .{
             .allocator = allocator,
-            .disposables = std.array_list.Managed(IDisposable).init(allocator),
+            .disposables = .empty,
         };
     }
 
     /// Disposes all registered disposables and frees the backing storage.
     pub fn deinit(self: *DisposableStore) void {
         self.dispose();
-        self.disposables.deinit();
+        self.disposables.deinit(self.allocator);
     }
 
     pub fn add(self: *DisposableStore, disposable: IDisposable) void {
@@ -95,7 +95,7 @@ pub const DisposableStore = struct {
             disposable.dispose();
             return;
         }
-        self.disposables.append(disposable) catch |err| {
+        self.disposables.append(self.allocator, disposable) catch |err| {
             // There is no way to surface the allocation failure; make sure the
             // resource is still released.
             disposable.dispose();

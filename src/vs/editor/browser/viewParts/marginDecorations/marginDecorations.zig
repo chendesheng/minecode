@@ -97,11 +97,11 @@ pub const MarginViewLineDecorationsOverlay = struct {
         const decorations = try context.restricted.viewportData.getDecorationsInViewport(self.allocator);
         defer self.allocator.free(decorations);
 
-        var result = std.array_list.Managed(DecorationToRender).init(self.allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(DecorationToRender) = .empty;
+        errdefer result.deinit(self.allocator);
         for (decorations) |decoration| {
             if (decoration.options.marginClassName) |class_name| {
-                try result.append(.{
+                try result.append(self.allocator, .{
                     .start_line_number = decoration.range.startLineNumber,
                     .end_line_number = decoration.range.endLineNumber,
                     .class_name = class_name,
@@ -110,7 +110,7 @@ pub const MarginViewLineDecorationsOverlay = struct {
                 });
             }
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(self.allocator);
     }
 
     fn prepareRenderCallback(overlay: *DynamicViewOverlay, context: *const RenderingContext) void {

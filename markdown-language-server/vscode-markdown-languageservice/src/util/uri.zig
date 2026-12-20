@@ -344,7 +344,7 @@ pub fn normalizePosix(arena: Allocator, path: []const u8) ![]const u8 {
 fn normalizeJoinedPosix(arena: Allocator, absolute: bool, first: []const u8, second: []const u8) ![]const u8 {
     var stack_parts: [64][]const u8 = undefined;
     var stack_len: usize = 0;
-    var heap_parts: ?std.ArrayListUnmanaged([]const u8) = null;
+    var heap_parts: ?std.ArrayList([]const u8) = null;
     defer if (heap_parts) |*hp| hp.deinit(arena);
 
     const sources = [_][]const u8{ first, second };
@@ -368,7 +368,7 @@ fn normalizeJoinedPosix(arena: Allocator, absolute: bool, first: []const u8, sec
                             stack_parts[stack_len] = "..";
                             stack_len += 1;
                         } else {
-                            var hp: std.ArrayListUnmanaged([]const u8) = .empty;
+                            var hp: std.ArrayList([]const u8) = .empty;
                             try hp.ensureTotalCapacity(arena, stack_len + 16);
                             hp.appendSliceAssumeCapacity(stack_parts[0..stack_len]);
                             hp.appendAssumeCapacity("..");
@@ -384,7 +384,7 @@ fn normalizeJoinedPosix(arena: Allocator, absolute: bool, first: []const u8, sec
                 stack_parts[stack_len] = part;
                 stack_len += 1;
             } else {
-                var hp: std.ArrayListUnmanaged([]const u8) = .empty;
+                var hp: std.ArrayList([]const u8) = .empty;
                 try hp.ensureTotalCapacity(arena, stack_len + 16);
                 hp.appendSliceAssumeCapacity(stack_parts[0..stack_len]);
                 hp.appendAssumeCapacity(part);

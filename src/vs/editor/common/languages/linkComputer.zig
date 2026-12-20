@@ -1,6 +1,6 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const CharCode = @import("../../../base/common/charCode.zig").CharCode;
 const Range = @import("../core/range.zig").Range;
 const CharacterClassifier = @import("../core/characterClassifier.zig").CharacterClassifier;
@@ -212,8 +212,8 @@ pub const LinkComputer = struct {
         var classifier = try getClassifier(allocator);
         defer classifier.deinit();
 
-        var result = ArrayList(ILink).init(allocator);
-        errdefer result.deinit();
+        var result: ArrayList(ILink) = .empty;
+        errdefer result.deinit(allocator);
 
         var line_number: usize = 1;
         while (line_number <= model.lineCount()) : (line_number += 1) {
@@ -289,7 +289,7 @@ pub const LinkComputer = struct {
 
                     // Check if character terminates link.
                     if (ch_class == .ForceTermination) {
-                        try result.append(createLink(&classifier, line, line_number, link_begin_index, j));
+                        try result.append(allocator, createLink(&classifier, line, line_number, link_begin_index, j));
                         reset_state_machine = true;
                     }
                 } else if (state == .End) {
@@ -331,11 +331,11 @@ pub const LinkComputer = struct {
             }
 
             if (state == .Accept) {
-                try result.append(createLink(&classifier, line, line_number, link_begin_index, len));
+                try result.append(allocator, createLink(&classifier, line, line_number, link_begin_index, len));
             }
         }
 
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 };
 

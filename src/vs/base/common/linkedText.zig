@@ -40,23 +40,23 @@ pub fn parseLinkedText(allocator: Allocator, text: []const u8) !LinkedText {
     var regex = try regexp.RegExp.init(link_pattern, .{ .ignore_case = true });
     defer regex.deinit();
 
-    var nodes = std.array_list.Managed(LinkedTextNode).init(allocator);
-    errdefer nodes.deinit();
+    var nodes: std.ArrayList(LinkedTextNode) = .empty;
+    errdefer nodes.deinit(allocator);
 
     var index: usize = 0;
     var search_index: usize = 0;
     while (regex.searchFrom(text, search_index)) |result| {
         defer result.deinit();
         const start = result.index();
-        if (start > index) try nodes.append(.{ .text = text[index..start] });
+        if (start > index) try nodes.append(allocator, .{ .text = text[index..start] });
         const label = result.groupN(1);
         const href = result.groupN(2);
         const title = result.groupNOrNull(4);
-        try nodes.append(.{ .link = .{ .label = label, .href = href, .title = title } });
+        try nodes.append(allocator, .{ .link = .{ .label = label, .href = href, .title = title } });
         index = start + result.length();
         search_index = index;
     }
-    if (index < text.len) try nodes.append(.{ .text = text[index..] });
+    if (index < text.len) try nodes.append(allocator, .{ .text = text[index..] });
 
-    return .{ .nodes = try nodes.toOwnedSlice() };
+    return .{ .nodes = try nodes.toOwnedSlice(allocator) };
 }

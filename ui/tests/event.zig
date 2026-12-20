@@ -989,7 +989,7 @@ test "event: target focus runs capture listeners before bubble listeners" {
     doc.setRoot(root);
 
     const Recorder = struct {
-        order: *std.ArrayListUnmanaged([2]u8),
+        order: *std.ArrayList([2]u8),
         allocator: std.mem.Allocator,
 
         fn push(self: *@This(), value: []const u8) void {
@@ -1014,7 +1014,7 @@ test "event: target focus runs capture listeners before bubble listeners" {
         }
     };
 
-    var order: std.ArrayListUnmanaged([2]u8) = .empty;
+    var order: std.ArrayList([2]u8) = .empty;
     defer order.deinit(allocator);
     var recorder = Recorder{ .order = &order, .allocator = allocator };
     try child.addEventListener(.{ .context = &recorder, .focus = Recorder.bubble1 });

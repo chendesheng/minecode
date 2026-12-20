@@ -2,7 +2,7 @@
 //
 // Positions, offsets and serialized text changes are UTF-8 bytes.
 const std = @import("std");
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const Allocator = std.mem.Allocator;
 const countEOL = @import("../../core/misc/eolCounter.zig").countEOL;
 const StringEOL = @import("../../core/misc/eolCounter.zig").StringEOL;
@@ -72,7 +72,7 @@ pub const PieceTreeTextBuffer = struct {
         };
     }
 
-    pub fn deinit(self: *const PieceTreeTextBuffer) void {
+    pub fn deinit(self: *PieceTreeTextBuffer) void {
         self._pieceTree.deinit();
     }
 
@@ -280,16 +280,16 @@ pub const PieceTreeTextBuffer = struct {
         var canReduceOperations = true;
 
         var single_op_buf: [1]ValidatedEditOperation = undefined;
-        var heap_operations = ArrayList(ValidatedEditOperation).init(allocator);
+        var heap_operations: ArrayList(ValidatedEditOperation) = .empty;
         var operations_len: usize = 0;
         const use_stack_ops = rawOperations.len <= 1;
         if (!use_stack_ops) {
-            try heap_operations.ensureTotalCapacityPrecise(rawOperations.len);
+            try heap_operations.ensureTotalCapacityPrecise(allocator, rawOperations.len);
         }
         defer {
             const ops_slice = if (use_stack_ops) single_op_buf[0..operations_len] else heap_operations.items;
             for (ops_slice) |*op| op.deinit();
-            heap_operations.deinit();
+            heap_operations.deinit(allocator);
         }
         for (rawOperations, 0..) |*op, i| {
             if (canReduceOperations and op._isTracked) {
@@ -411,10 +411,10 @@ pub const PieceTreeTextBuffer = struct {
             }
         }
 
-        var newTrimAutoWhitespaceCandidates = ArrayList(TrimAutoWhitespaceCandidate).init(allocator);
+        var newTrimAutoWhitespaceCandidates: ArrayList(TrimAutoWhitespaceCandidate) = .empty;
         defer {
             for (newTrimAutoWhitespaceCandidates.items) |candidate| candidate.oldContent.deinit();
-            newTrimAutoWhitespaceCandidates.deinit();
+            newTrimAutoWhitespaceCandidates.deinit(allocator);
         }
         if (need_auto_ws) {
             for (ops_slice, 0..) |op, i| {
@@ -431,7 +431,7 @@ pub const PieceTreeTextBuffer = struct {
                             }
                         }
 
-                        try newTrimAutoWhitespaceCandidates.append(TrimAutoWhitespaceCandidate{
+                        try newTrimAutoWhitespaceCandidates.append(allocator, TrimAutoWhitespaceCandidate{
                             .lineNumber = lineNumber,
                             .oldContent = currentLineContent,
                         });
@@ -441,16 +441,16 @@ pub const PieceTreeTextBuffer = struct {
         }
 
         var reverseEdits: ?ArrayList(ValidEditOperation) = null;
-        errdefer if (reverseEdits) |edits| {
+        errdefer if (reverseEdits) |*edits| {
             for (edits.items) |*edit| edit.deinit();
-            edits.deinit();
+            edits.deinit(allocator);
         };
         if (computeUndoEdits) {
             var reverseRangeDeltaOffset: isize = 0;
             var reverseOperations = try ArrayList(ValidEditOperation).initCapacity(allocator, ops_slice.len);
             errdefer {
                 for (reverseOperations.items) |*e| e.deinit();
-                reverseOperations.deinit();
+                reverseOperations.deinit(allocator);
             }
             for (ops_slice, 0..) |op, i| {
                 const reverseRange = reverse_ranges_slice[i];
@@ -545,7 +545,7 @@ pub const PieceTreeTextBuffer = struct {
         // e.g. a formatter inserting ridiculous ammounts of \n on a model with a single line
         // Therefore, the strategy is to collapse all the operations into a huge single edit operation
         // (built from the full list before the original replacement strings are released).
-        try operations.ensureTotalCapacity(1);
+        try operations.ensureTotalCapacity(self.getAllocator(), 1);
         const collapsed = try self._toSingleEditOperation(operations.items);
         for (operations.items) |*op| {
             op.text.deinit();
@@ -574,10 +574,10 @@ pub const PieceTreeTextBuffer = struct {
 
         // Keep every fetched old-text buffer alive until after the join; the
         // slices in `result` point into these allocations.
-        var oldTexts = ArrayList(String).init(allocator);
+        var oldTexts: ArrayList(String) = .empty;
         defer {
             for (oldTexts.items) |oldText| oldText.deinit();
-            oldTexts.deinit();
+            oldTexts.deinit(allocator);
         }
 
         for (operations) |operation| {
@@ -585,7 +585,7 @@ pub const PieceTreeTextBuffer = struct {
             forceMoveMarkers = forceMoveMarkers or operation.forceMoveMarkers;
 
             // (1) -- Push old text between the previous end and this start
-            try oldTexts.append(try self.getValueInRange(Range{
+            try oldTexts.append(allocator, try self.getValueInRange(Range{
                 .startLineNumber = lastEndLineNumber,
                 .startColumn = lastEndColumn,
                 .endLineNumber = range.startLineNumber,
@@ -807,7 +807,7 @@ fn _sortTrimAutoWhitespaceCandidatesDescending(context: void, a: TrimAutoWhitesp
 
 test "init" {
     const allocator = std.testing.allocator;
-    const buffer = try PieceTreeTextBuffer.init(allocator, &[_]StringBuffer{
+    var buffer = try PieceTreeTextBuffer.init(allocator, &[_]StringBuffer{
         try StringBuffer.init(allocator, "Hello\nWorld\r\n"),
     }, "", .LF, false, false, false, false);
     defer buffer.deinit();
@@ -971,11 +971,11 @@ test "applyEdits: collapses 1000+ operations without losing text" {
     var test_model = try TestModel.init(allocator, &source, "plaintext");
     defer test_model.deinit();
 
-    var operations = std.array_list.Managed(Model.IdentifiedSingleEditOperation).init(allocator);
-    defer operations.deinit();
+    var operations: std.ArrayList(Model.IdentifiedSingleEditOperation) = .empty;
+    defer operations.deinit(allocator);
     for (0..1000) |i| {
         const column = i * 2 + 1;
-        try operations.append(Model.IdentifiedSingleEditOperation.init(
+        try operations.append(allocator, Model.IdentifiedSingleEditOperation.init(
             Range.init(1, column, 1, column + 1),
             String.initBorrowed("b"),
         ));

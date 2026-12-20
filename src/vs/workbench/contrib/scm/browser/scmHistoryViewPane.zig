@@ -216,7 +216,7 @@ pub const SCMHistoryViewPane = struct {
     loaded_pages: usize = 1,
     load_more: LoadMore = .no,
 
-    rows: std.array_list.Managed(Row),
+    rows: std.ArrayList(Row),
     selection: usize = 0,
     selection_active: bool = false,
     /// Independent focus row for listSelectionNavigation's updateFocus.
@@ -293,7 +293,7 @@ pub const SCMHistoryViewPane = struct {
             .changes_arena = std.heap.ArenaAllocator.init(allocator),
             .graph_arena = std.heap.ArenaAllocator.init(allocator),
             .filter_ids = .empty,
-            .rows = std.array_list.Managed(Row).init(allocator),
+            .rows = .empty,
             .expanded = std.StringHashMap(void).init(allocator),
             .collapsed_folders = std.StringHashMap(void).init(allocator),
             .changes = std.StringHashMap([]const history.ISCMHistoryItemChange).init(allocator),
@@ -329,7 +329,7 @@ pub const SCMHistoryViewPane = struct {
         self.arena.deinit();
         self.changes_arena.deinit();
         self.graph_arena.deinit();
-        self.rows.deinit();
+        self.rows.deinit(self.allocator);
         self.* = undefined;
     }
 
@@ -652,7 +652,7 @@ pub const SCMHistoryViewPane = struct {
         const provider = self.provider orelse {
             self.view_models = &.{};
             self.rows.clearRetainingCapacity();
-            self.rows.append(.welcome) catch {};
+            self.rows.append(self.allocator, .welcome) catch {};
             self.revision += 1;
             return;
         };
@@ -693,7 +693,7 @@ pub const SCMHistoryViewPane = struct {
                 self.loaded_pages = 0;
                 self.load_more = .no;
                 if (self.rows.items.len == 0) {
-                    try self.rows.append(.welcome);
+                    try self.rows.append(self.allocator, .welcome);
                     self.clampSelection();
                 }
                 try self.fetchNextPage();
@@ -1045,16 +1045,16 @@ pub const SCMHistoryViewPane = struct {
     fn rebuildRows(self: *SCMHistoryViewPane) !void {
         self.rows.clearRetainingCapacity();
         if (self.view_models.len == 0) {
-            try self.rows.append(.welcome);
+            try self.rows.append(self.allocator, .welcome);
             return;
         }
         for (self.view_models, 0..) |view_model, vm_index| {
-            try self.rows.append(.{ .history_item = vm_index });
+            try self.rows.append(self.allocator, .{ .history_item = vm_index });
             if (self.expanded.contains(view_model.history_item.id)) {
                 const changes = self.ensureChanges(vm_index);
                 if (self.view_mode == .list) {
                     for (changes) |*change| {
-                        try self.rows.append(.{ .change = .{ .vm = vm_index, .change = change, .depth = 0 } });
+                        try self.rows.append(self.allocator, .{ .change = .{ .vm = vm_index, .change = change, .depth = 0 } });
                     }
                 } else {
                     try self.appendTreeRows(vm_index, changes);
@@ -1063,7 +1063,7 @@ pub const SCMHistoryViewPane = struct {
         }
         const last_index = self.view_models.len - 1;
         if (!self.history_exhausted and self.view_models[last_index].output_swimlanes.len > 0) {
-            try self.rows.append(.{ .load_more = .{ .vm = last_index } });
+            try self.rows.append(self.allocator, .{ .load_more = .{ .vm = last_index } });
         }
     }
 
@@ -1086,7 +1086,7 @@ pub const SCMHistoryViewPane = struct {
         depth: usize,
     ) !void {
         if (node.element) |change_index| {
-            try self.rows.append(.{ .change = .{ .vm = vm_index, .change = &changes[change_index], .depth = depth } });
+            try self.rows.append(self.allocator, .{ .change = .{ .vm = vm_index, .change = &changes[change_index], .depth = depth } });
             return;
         }
         var current = node;
@@ -1103,7 +1103,7 @@ pub const SCMHistoryViewPane = struct {
         }
         const key = current.relative_path;
         const collapsed = self.collapsed_folders.contains(key);
-        try self.rows.append(.{ .folder = .{
+        try self.rows.append(self.allocator, .{ .folder = .{
             .name = try self.changes_arena.allocator().dupe(u8, compressed.items),
             .key = try self.changes_arena.allocator().dupe(u8, key),
             .depth = depth,

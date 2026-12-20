@@ -17,7 +17,7 @@ const Range = @import("../../core/range.zig").Range;
 const SENTINEL = rbt.SENTINEL;
 const TreeNode = rbt.TreeNode;
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const safeUtf8Prefix = @import("../../../../base/common/strings.zig").safeUtf8Prefix;
 const safeUtf8Range = @import("../../../../base/common/strings.zig").safeUtf8Range;
 const String = @import("../../../../base/common/strings.zig").String;
@@ -259,13 +259,13 @@ pub const PieceTreeSnapshot = struct {
     _BOM: []const u8,
 
     fn init(tree: *const PieceTreeBase, BOM: []const u8) !PieceTreeSnapshot {
-        var pieces = ArrayList(Piece).init(tree.allocator);
-        errdefer pieces.deinit();
+        var pieces: ArrayList(Piece) = .empty;
+        errdefer pieces.deinit(tree.allocator);
 
         var iter = tree.root.iterator();
         while (iter.next()) |node| {
             if (node.piece) |piece| {
-                try pieces.append(piece);
+                try pieces.append(tree.allocator, piece);
             }
         }
 
@@ -290,7 +290,7 @@ pub const PieceTreeSnapshot = struct {
 
     pub fn deinit(self: *PieceTreeSnapshot) void {
         if (self._first_read) |*first| first.deinit(self._tree.allocator);
-        self._pieces.deinit();
+        self._pieces.deinit(self.allocator);
     }
 
     pub fn read(self: *PieceTreeSnapshot) ?[]const u8 {
@@ -438,7 +438,7 @@ pub const PieceTreeBase = struct {
         var tree = PieceTreeBase{
             .allocator = allocator,
             .root = SENTINEL,
-            ._buffers = ArrayList(StringBuffer).init(allocator),
+            ._buffers = .empty,
             ._changeBufferIndex = 0,
             ._lineCnt = 1,
             ._length = 0,
@@ -467,12 +467,12 @@ pub const PieceTreeBase = struct {
         return tree;
     }
 
-    pub fn deinit(self: *const PieceTreeBase) void {
+    pub fn deinit(self: *PieceTreeBase) void {
         rbt.freeTree(self.allocator, self.root);
         for (self._buffers.items) |*buffer| {
             buffer.deinit();
         }
-        self._buffers.deinit();
+        self._buffers.deinit(self.allocator);
         self._searchCache.deinit();
     }
 
@@ -481,11 +481,11 @@ pub const PieceTreeBase = struct {
             for (self._buffers.items) |*buffer| {
                 buffer.deinit();
             }
-            try self._buffers.resize(0);
+            try self._buffers.resize(self.allocator, 0);
         }
 
         self._changeBufferIndex = 0;
-        try self._buffers.append(try StringBuffer.init(self.allocator, ""));
+        try self._buffers.append(self.allocator, try StringBuffer.init(self.allocator, ""));
 
         var lastNode: ?*TreeNode = null;
         for (1.., chunks) |i, chunk| {
@@ -497,7 +497,7 @@ pub const PieceTreeBase = struct {
                     .lineFeedCnt = chunk.lineStarts.items.len - 1,
                     .length = chunk.length(),
                 };
-                try self._buffers.append(chunk);
+                try self._buffers.append(self.allocator, chunk);
                 lastNode = try self.rbInsertRight(lastNode, piece);
             } else {
                 var empty_chunk = chunk;
@@ -512,8 +512,8 @@ pub const PieceTreeBase = struct {
         var tempChunk: std.ArrayList(u8) = .empty;
         defer tempChunk.deinit(self.allocator);
 
-        var chunks = ArrayList(StringBuffer).init(self.allocator);
-        defer chunks.deinit();
+        var chunks: ArrayList(StringBuffer) = .empty;
+        defer chunks.deinit(self.allocator);
 
         var iter = self.root.iterator();
         while (iter.next()) |node| {
@@ -528,14 +528,14 @@ pub const PieceTreeBase = struct {
             } else {
                 // flush anyways
                 try replaceEOL(self.allocator, &tempChunk, eol);
-                try chunks.append(try StringBuffer.init(self.allocator, tempChunk.items));
+                try chunks.append(self.allocator, try StringBuffer.init(self.allocator, tempChunk.items));
                 try tempChunk.replaceRange(self.allocator, 0, tempChunk.items.len, str);
             }
         }
 
         if (tempChunk.items.len > 0) {
             try replaceEOL(self.allocator, &tempChunk, eol);
-            try chunks.append(try StringBuffer.init(self.allocator, tempChunk.items));
+            try chunks.append(self.allocator, try StringBuffer.init(self.allocator, tempChunk.items));
         }
 
         rbt.freeTree(self.allocator, self.root);
@@ -841,7 +841,7 @@ pub const PieceTreeBase = struct {
         var lines = try ArrayList(String).initCapacity(self.allocator, self._lineCnt);
         errdefer {
             for (lines.items) |line| line.deinit();
-            lines.deinit();
+            lines.deinit(self.allocator);
         }
 
         var currentLine = PendingLine.init(self.allocator);
@@ -874,7 +874,7 @@ pub const PieceTreeBase = struct {
                     pieceStartOffset += 1;
                     pieceLength -= 1;
                 }
-                try lines.append(currentLine.finish());
+                try lines.append(self.allocator, currentLine.finish());
                 danglingCR = false;
                 if (pieceLength == 0) {
                     continue;
@@ -894,11 +894,11 @@ pub const PieceTreeBase = struct {
 
             // add the text before the first line start in this piece
             try currentLine.append(if (self._EOLNormalized) buffer.substring(pieceStartOffset, @max(pieceStartOffset, lineStarts[pieceStartLine + 1] - self._EOLLength)) else sliceLineFeeds(buffer.substring(pieceStartOffset, lineStarts[pieceStartLine + 1])));
-            try lines.append(currentLine.finish());
+            try lines.append(self.allocator, currentLine.finish());
 
             for (pieceStartLine + 1..pieceEndLine) |line| {
                 const slice = if (self._EOLNormalized) buffer.substring(lineStarts[line], lineStarts[line + 1] - self._EOLLength) else sliceLineFeeds(buffer.substring(lineStarts[line], lineStarts[line + 1]));
-                try lines.append(String.initBorrowed(slice));
+                try lines.append(self.allocator, String.initBorrowed(slice));
             }
 
             if (!self._EOLNormalized and buffer.charCodeAt(lineStarts[pieceEndLine] + piece.end.column - 1) == '\r') {
@@ -917,10 +917,10 @@ pub const PieceTreeBase = struct {
         }
 
         if (danglingCR) {
-            try lines.append(currentLine.finish());
+            try lines.append(self.allocator, currentLine.finish());
         }
 
-        try lines.append(currentLine.finish());
+        try lines.append(self.allocator, currentLine.finish());
         return lines;
     }
 
@@ -1365,7 +1365,7 @@ pub const PieceTreeBase = struct {
                     _ = try self.rbInsertRight(node, newPiece);
                 } else {
                     var newPieces: ArrayList(Piece) = try self.createNewPieces(val);
-                    defer newPieces.deinit();
+                    defer newPieces.deinit(self.allocator);
 
                     var tmpNode = node;
                     for (0..newPieces.items.len) |k| {
@@ -1382,8 +1382,8 @@ pub const PieceTreeBase = struct {
                 const piece = try self.createNewPiece(value);
                 _ = try self.rbInsertLeft(null, piece);
             } else {
-                const pieces = try self.createNewPieces(value);
-                defer pieces.deinit();
+                var pieces = try self.createNewPieces(value);
+                defer pieces.deinit(self.allocator);
                 var node = try self.rbInsertLeft(null, pieces.items[0]);
 
                 for (1..pieces.items.len) |k| {
@@ -1444,27 +1444,27 @@ pub const PieceTreeBase = struct {
             return;
         }
 
-        var nodesToDel = ArrayList(*TreeNode).init(self.allocator);
-        defer nodesToDel.deinit();
+        var nodesToDel: ArrayList(*TreeNode) = .empty;
+        defer nodesToDel.deinit(self.allocator);
 
         const startSplitPosInBuffer = self.positionInBuffer(startNode, startPosition.remainder);
         self.deleteNodeTail(startNode, startSplitPosInBuffer);
         self._searchCache.validate(offset);
         if (startNode.piece.?.length == 0) {
-            try nodesToDel.append(startNode);
+            try nodesToDel.append(self.allocator, startNode);
         }
 
         // update last touched node
         const endSplitPosInBuffer = self.positionInBuffer(endNode, endPosition.remainder);
         self.deleteNodeHead(endNode, endSplitPosInBuffer);
         if (endNode.piece.?.length == 0) {
-            try nodesToDel.append(endNode);
+            try nodesToDel.append(self.allocator, endNode);
         }
 
         // delete nodes in between
         var node = startNode.next();
         while (node != SENTINEL and node != endNode) {
-            try nodesToDel.append(node);
+            try nodesToDel.append(self.allocator, node);
             node = node.next();
         }
 
@@ -1511,8 +1511,8 @@ pub const PieceTreeBase = struct {
             const newPiece = try self.createNewPiece(val);
             newNode = try self.rbInsertLeft(node, newPiece);
         } else {
-            const newPieces = try self.createNewPieces(val);
-            defer newPieces.deinit();
+            var newPieces = try self.createNewPieces(val);
+            defer newPieces.deinit(self.allocator);
 
             newNode = try self.rbInsertLeft(node, newPieces.items[newPieces.items.len - 1]);
             if (newPieces.items.len >= 2) {
@@ -1545,8 +1545,8 @@ pub const PieceTreeBase = struct {
             const newPiece = try self.createNewPiece(val);
             newNode = try self.rbInsertRight(node, newPiece);
         } else {
-            const newPieces = try self.createNewPieces(val);
-            defer newPieces.deinit();
+            var newPieces = try self.createNewPieces(val);
+            defer newPieces.deinit(self.allocator);
 
             newNode = try self.rbInsertRight(node, newPieces.items[0]);
             var tmpNode = newNode;
@@ -1646,7 +1646,7 @@ pub const PieceTreeBase = struct {
         if (text.len > AverageBufferSize) {
             // the content is large, operations like substring, charCode becomes slow
             // so here we split it into smaller chunks, just like what we did for CR/LF normalization
-            var newPieces = ArrayList(Piece).init(self.allocator);
+            var newPieces: ArrayList(Piece) = .empty;
             var txt = text;
             while (txt.len > AverageBufferSize) {
                 // Upstream inspects the character at the split boundary, not
@@ -1661,31 +1661,31 @@ pub const PieceTreeBase = struct {
 
                 const buf = try StringBuffer.init(self.allocator, splitText);
                 const lineStarts = buf.lineStarts.items;
-                try newPieces.append(.{
+                try newPieces.append(self.allocator, .{
                     .bufferIndex = self._buffers.items.len,
                     .start = .{ .line = 0, .column = 0 },
                     .end = .{ .line = lineStarts.len - 1, .column = splitText.len - lineStarts[lineStarts.len - 1] },
                     .lineFeedCnt = lineStarts.len - 1,
                     .length = splitText.len,
                 });
-                try self._buffers.append(buf);
+                try self._buffers.append(self.allocator, buf);
             }
 
             const buf = try StringBuffer.init(self.allocator, txt);
             const lineStarts = buf.lineStarts.items;
-            try newPieces.append(.{
+            try newPieces.append(self.allocator, .{
                 .bufferIndex = self._buffers.items.len,
                 .start = .{ .line = 0, .column = 0 },
                 .end = .{ .line = lineStarts.len - 1, .column = txt.len - lineStarts[lineStarts.len - 1] },
                 .lineFeedCnt = lineStarts.len - 1,
                 .length = txt.len,
             });
-            try self._buffers.append(buf);
+            try self._buffers.append(self.allocator, buf);
             return newPieces;
         }
 
-        var newPieces = ArrayList(Piece).init(self.allocator);
-        try newPieces.append(try self.createNewPiece(text));
+        var newPieces: ArrayList(Piece) = .empty;
+        try newPieces.append(self.allocator, try self.createNewPiece(text));
         return newPieces;
     }
 
@@ -1702,7 +1702,7 @@ pub const PieceTreeBase = struct {
         }
         var next_buf = try StringBuffer.initCapacity(self.allocator, @max(AverageBufferSize, needed));
         errdefer next_buf.deinit();
-        try self._buffers.append(next_buf);
+        try self._buffers.append(self.allocator, next_buf);
         self._changeBufferIndex = self._buffers.items.len - 1;
         self._lastChangeBufferPos = .{ .line = 0, .column = 0 };
         return self._changeBufferIndex;
@@ -2484,8 +2484,8 @@ test "getLinesContent" {
     var tree = try PieceTreeBase.init(allocator, null, &buffers, .LF, false);
     defer tree.deinit();
 
-    const lines = try tree.getLinesContent();
-    defer lines.deinit();
+    var lines = try tree.getLinesContent();
+    defer lines.deinit(allocator);
     defer {
         for (lines.items) |line| {
             line.deinit();
@@ -2796,13 +2796,13 @@ test "equal" {
     var buffers1 = [_]StringBuffer{
         try StringBuffer.init(allocator, "First\nSecond\nThird\n"),
     };
-    const tree1 = try PieceTreeBase.init(allocator, null, &buffers1, .LF, false);
+    var tree1 = try PieceTreeBase.init(allocator, null, &buffers1, .LF, false);
     defer tree1.deinit();
 
     var buffers2 = [_]StringBuffer{
         try StringBuffer.init(allocator, "First\nSecond\nThird\n"),
     };
-    const tree2 = try PieceTreeBase.init(allocator, null, &buffers2, .LF, false);
+    var tree2 = try PieceTreeBase.init(allocator, null, &buffers2, .LF, false);
     defer tree2.deinit();
 
     try std.testing.expect(try tree1.equal(&tree2));
@@ -3000,10 +3000,10 @@ test "getLinesContent: dangling CR at the end of a piece does not double free" {
     try tree.insert(0, "a\r\nb", false);
     try tree.insert(2, "X", false);
 
-    const lines = try tree.getLinesContent();
+    var lines = try tree.getLinesContent();
     defer {
         for (lines.items) |line| line.deinit();
-        lines.deinit();
+        lines.deinit(allocator);
     }
     try std.testing.expect(lines.items.len > 0);
 }

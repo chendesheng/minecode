@@ -370,7 +370,7 @@ const Builder = struct {
     arena: Allocator,
     source: []const u8,
     last: usize = 0,
-    pieces: std.array_list.Managed(Piece),
+    pieces: std.ArrayList(Piece),
     current_static: std.ArrayList(u8),
 
     fn init(outer: Allocator, arena: Allocator, source: []const u8) Builder {
@@ -378,13 +378,13 @@ const Builder = struct {
             .outer = outer,
             .arena = arena,
             .source = source,
-            .pieces = std.array_list.Managed(Piece).init(outer),
+            .pieces = .empty,
             .current_static = .empty,
         };
     }
 
     fn deinit(self: *Builder) void {
-        self.pieces.deinit();
+        self.pieces.deinit(self.outer);
         self.current_static.deinit(self.outer);
     }
 
@@ -400,10 +400,10 @@ const Builder = struct {
 
     fn emitMatchIndex(self: *Builder, index: usize, to: usize, case_ops: []const u8) !void {
         if (self.current_static.items.len != 0) {
-            try self.pieces.append(.{ .static_value = try self.arena.dupe(u8, self.current_static.items) });
+            try self.pieces.append(self.outer, .{ .static_value = try self.arena.dupe(u8, self.current_static.items) });
             self.current_static.clearRetainingCapacity();
         }
-        try self.pieces.append(.{
+        try self.pieces.append(self.outer, .{
             .match_index = index,
             .case_ops = try self.arena.dupe(u8, case_ops),
         });
@@ -413,7 +413,7 @@ const Builder = struct {
     fn finalize(self: *Builder) !ReplacePattern {
         try self.emitUnchanged(self.source.len);
         if (self.current_static.items.len != 0) {
-            try self.pieces.append(.{ .static_value = try self.arena.dupe(u8, self.current_static.items) });
+            try self.pieces.append(self.outer, .{ .static_value = try self.arena.dupe(u8, self.current_static.items) });
             self.current_static.clearRetainingCapacity();
         }
         return ReplacePattern.init(self.outer, self.pieces.items);

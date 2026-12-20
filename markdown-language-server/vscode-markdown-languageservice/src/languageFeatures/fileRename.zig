@@ -159,8 +159,8 @@ pub const MdFileRenameProvider = struct {
 
         var builder = Builder.init(allocator);
         defer builder.deinit();
-        var participating = std.array_list.Managed(FileRename).init(allocator);
-        errdefer participating.deinit();
+        var participating: std.ArrayList(FileRename) = .empty;
+        errdefer participating.deinit(allocator);
         var emitted_ranges: std.StringHashMapUnmanaged(void) = .empty;
 
         for (edits) |edit| {
@@ -169,14 +169,14 @@ pub const MdFileRenameProvider = struct {
                 try self.addDirectoryRenameEdits(scratch, edit, &builder, &emitted_ranges)
             else
                 try self.addSingleFileRenameEdits(scratch, edit, edits, &builder, &emitted_ranges);
-            if (did_participate) try participating.append(edit);
+            if (did_participate) try participating.append(allocator, edit);
         }
 
         var edit = try builder.finish();
         errdefer edit.deinit();
         return .{
             .allocator = allocator,
-            .participating_renames = try participating.toOwnedSlice(),
+            .participating_renames = try participating.toOwnedSlice(allocator),
             .edit = edit,
         };
     }

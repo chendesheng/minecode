@@ -170,11 +170,11 @@ pub const SizeRegistry = struct {
 
     /// Contributions in insertion order; caller frees the returned slice.
     pub fn getSizes(self: *SizeRegistry, allocator: Allocator) ![]const *const SizeContribution {
-        var result = std.array_list.Managed(*const SizeContribution).init(allocator);
-        errdefer result.deinit();
+        var result: std.ArrayList(*const SizeContribution) = .empty;
+        errdefer result.deinit(allocator);
         var iterator = self.sizes.valueIterator();
-        while (iterator.next()) |contribution| try result.append(contribution);
-        return result.toOwnedSlice();
+        while (iterator.next()) |contribution| try result.append(allocator, contribution);
+        return result.toOwnedSlice(allocator);
     }
 
     pub fn getSizeCustomizationSchema(self: *SizeRegistry) CustomizationSchema {

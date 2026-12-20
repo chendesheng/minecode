@@ -72,14 +72,14 @@ const RangesFixture = struct {
 };
 
 fn cursorPositions(allocator: Allocator, contents: []const u8) ![]Position {
-    var positions = std.array_list.Managed(Position).init(allocator);
-    errdefer positions.deinit();
+    var positions: std.ArrayList(Position) = .empty;
+    errdefer positions.deinit(allocator);
     var line: usize = 0;
     var line_start: usize = 0;
     var index: usize = 0;
     while (index < contents.len) {
         if (std.mem.startsWith(u8, contents[index..], CURSOR)) {
-            try positions.append(.{
+            try positions.append(allocator, .{
                 .line = line,
                 .character = index - line_start,
             });
@@ -92,7 +92,7 @@ fn cursorPositions(allocator: Allocator, contents: []const u8) ![]Position {
         }
         index += 1;
     }
-    return positions.toOwnedSlice();
+    return positions.toOwnedSlice(allocator);
 }
 
 fn getSelectionRangesForDocument(

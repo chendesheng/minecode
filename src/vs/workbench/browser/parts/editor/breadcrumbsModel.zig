@@ -73,7 +73,7 @@ pub const Element = union(enum) {
 };
 
 const FileInfo = struct {
-    path: std.array_list.Managed(FileElement),
+    path: std.ArrayList(FileElement),
     is_relative: bool = false,
 };
 
@@ -100,7 +100,7 @@ pub const BreadcrumbsModel = struct {
     outline_service: ?IOutlineService,
     editor: ?OutlineEditor,
     file_info: FileInfo,
-    elements: std.array_list.Managed(Element),
+    elements: std.ArrayList(Element),
     outline: ?*IOutline = null,
     outline_listener: ?Emitter(OutlineChangeEvent).ListenerId = null,
     service_listener: ?Emitter(void).ListenerId = null,
@@ -135,8 +135,8 @@ pub const BreadcrumbsModel = struct {
             .settings = settings,
             .outline_service = outline_service,
             .editor = editor,
-            .file_info = .{ .path = std.array_list.Managed(FileElement).init(allocator) },
-            .elements = std.array_list.Managed(Element).init(allocator),
+            .file_info = .{ .path = .empty },
+            .elements = .empty,
             .on_did_update = Emitter(void).init(allocator),
         };
         errdefer self.deinitSlices();
@@ -152,8 +152,8 @@ pub const BreadcrumbsModel = struct {
         if (self.folder_listener) |listener| listener.dispose();
         self.unbind();
         for (self.file_info.path.items) |*element| element.deinit(self.allocator);
-        self.file_info.path.deinit();
-        self.elements.deinit();
+        self.file_info.path.deinit(self.allocator);
+        self.elements.deinit(self.allocator);
         self.on_did_update.deinit();
     }
 
@@ -179,18 +179,18 @@ pub const BreadcrumbsModel = struct {
         // until the replacement has been built and listeners have consumed it.
         var previous = self.file_info;
         var elements = self.elements;
-        self.file_info = .{ .path = std.array_list.Managed(FileElement).init(self.allocator) };
-        self.elements = std.array_list.Managed(Element).init(self.allocator);
+        self.file_info = .{ .path = .empty };
+        self.elements = .empty;
         const allocator = self.allocator;
         defer {
             for (previous.path.items) |*item| item.deinit(allocator);
-            previous.path.deinit();
-            elements.deinit();
+            previous.path.deinit(self.allocator);
+            elements.deinit(allocator);
         }
         {
             errdefer {
                 std.mem.swap(FileInfo, &previous, &self.file_info);
-                std.mem.swap(std.array_list.Managed(Element), &elements, &self.elements);
+                std.mem.swap(std.ArrayList(Element), &elements, &self.elements);
             }
             try self.initFilePathInfo();
             try self.rebuildElements();
@@ -237,7 +237,7 @@ pub const BreadcrumbsModel = struct {
                 .kind = if (first) .FILE else .FOLDER,
             };
             errdefer self.allocator.free(element.path);
-            try self.file_info.path.insert(0, element);
+            try self.file_info.path.insert(self.allocator, 0, element);
             first = false;
 
             const parent = dirnameAny(current);
@@ -253,7 +253,7 @@ pub const BreadcrumbsModel = struct {
                 errdefer self.allocator.free(label);
                 const root = try self.allocator.dupe(u8, workspace_folder.resource);
                 errdefer self.allocator.free(root);
-                try self.file_info.path.insert(0, .{
+                try self.file_info.path.insert(self.allocator, 0, .{
                     .path = root,
                     .kind = .ROOT_FOLDER,
                     .label = label,
@@ -273,10 +273,10 @@ pub const BreadcrumbsModel = struct {
 
         switch (self.settings.file_path) {
             .on => for (self.file_info.path.items) |*element| {
-                try self.elements.append(.{ .file = element });
+                try self.elements.append(self.allocator, .{ .file = element });
             },
             .last => if (self.file_info.path.items.len > 0) {
-                try self.elements.append(.{ .file = &self.file_info.path.items[self.file_info.path.items.len - 1] });
+                try self.elements.append(self.allocator, .{ .file = &self.file_info.path.items[self.file_info.path.items.len - 1] });
             },
             .off => {},
         }
@@ -286,7 +286,7 @@ pub const BreadcrumbsModel = struct {
         const data_source = outline.config.breadcrumbs_data_source;
         const symbols = data_source.get_breadcrumb_elements(data_source.context);
         if (symbols.len == 0) {
-            if (!outline.is_empty) try self.elements.append(.{ .outline = .{
+            if (!outline.is_empty) try self.elements.append(self.allocator, .{ .outline = .{
                 .element = @ptrCast(outline),
                 .outline = outline,
                 .label = "…",
@@ -296,7 +296,7 @@ pub const BreadcrumbsModel = struct {
         }
         const start: usize = if (self.settings.symbol_path == .last) symbols.len - 1 else 0;
         for (symbols[start..]) |symbol| {
-            try self.elements.append(.{ .outline = .{
+            try self.elements.append(self.allocator, .{ .outline = .{
                 .element = symbol.element,
                 .outline = outline,
                 .label = symbol.label,

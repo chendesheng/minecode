@@ -58,7 +58,7 @@ pub const ModelUndoRedoParticipant = struct {
     fn prepareUndoRedo(context: *anyopaque, element: *edit_stack.MultiModelEditStackElement, listener: undo.PrepareUndoRedoListener) !?Disposable {
         const self: *ModelUndoRedoParticipant = @ptrCast(@alignCast(context));
         var missing = try element.getMissingModels();
-        defer missing.deinit();
+        defer missing.deinit(element.allocator);
         if (missing.items.len == 0) {
             listener.complete(listener.context, .none);
             return null;

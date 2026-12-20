@@ -84,8 +84,8 @@ pub const JsonSchemaRequestService = struct {
     schema_download_enable: bool = true,
     workspace_trusted: bool = true,
     use_custom_trusted_domains: bool = false,
-    trusted_domains: std.ArrayListUnmanaged(OwnedDomainRule) = .empty,
-    configured_schema_urls: std.ArrayListUnmanaged([]u8) = .empty,
+    trusted_domains: std.ArrayList(OwnedDomainRule) = .empty,
+    configured_schema_urls: std.ArrayList([]u8) = .empty,
     timeout_ms: u32 = default_timeout_ms,
 
     pub fn init(allocator: Allocator, server_io: Io) JsonSchemaRequestService {

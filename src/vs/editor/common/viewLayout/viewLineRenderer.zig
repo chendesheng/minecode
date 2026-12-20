@@ -376,7 +376,7 @@ pub fn renderLine(allocator: Allocator, input: Input) !RenderedLine {
         defer allocator.free(sorted);
         std.mem.sort(LineDecoration, sorted, {}, LineDecoration.lessThan);
         var normalized = try LineDecorationsNormalizer.normalize(allocator, input.content, sorted);
-        segments = try normalized.toOwnedSlice();
+        segments = try normalized.toOwnedSlice(allocator);
     }
 
     // Upstream `resolveRenderLineInput`: truncate at

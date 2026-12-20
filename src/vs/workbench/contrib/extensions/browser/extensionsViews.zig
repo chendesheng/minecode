@@ -1818,16 +1818,16 @@ fn filterExtensionsWithService(allocator: Allocator, local: []const IExtension, 
     // These queries require gallery/update metadata; an unavailable gallery
     // does not turn them into an unfiltered list of installed extensions.
     if (parsed.recommended or parsed.popular or parsed.recently_published or parsed.tags.len > 0 or ((parsed.updates or parsed.restart_required) and service == null)) return allocator.alloc(*const IExtension, 0);
-    var result: std.array_list.Managed(*const IExtension) = .init(allocator);
-    errdefer result.deinit();
+    var result: std.ArrayList(*const IExtension) = .empty;
+    errdefer result.deinit(allocator);
     if (parsed.feature_id) |id| {
-        const workbench = service orelse return result.toOwnedSlice();
-        const descriptor = workbench.feature_registry.getExtensionFeature(id) orelse return result.toOwnedSlice();
+        const workbench = service orelse return result.toOwnedSlice(allocator);
+        const descriptor = workbench.feature_registry.getExtensionFeature(id) orelse return result.toOwnedSlice(allocator);
         for (local) |*extension| {
             const manifest = workbench.localManifest(extension.identifier) orelse continue;
-            if (descriptor.should_render(manifest)) try result.append(extension);
+            if (descriptor.should_render(manifest)) try result.append(allocator, extension);
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
     for (local) |*extension| {
         if (parsed.updates and service.?.availableUpdate(extension.identifier) == null) continue;
@@ -1840,8 +1840,8 @@ fn filterExtensionsWithService(allocator: Allocator, local: []const IExtension, 
         if (!matchesId(extension, parsed.ids)) continue;
         if (!matchesCategories(extension, parsed.included_categories, parsed.excluded_categories)) continue;
         if (!matchesText(extension, parsed.text)) continue;
-        try result.append(extension);
+        try result.append(allocator, extension);
     }
     if (parsed.recently_updated or parsed.sort_update_date) support_sort.stable(*const IExtension, result.items, {}, newerExtension) else support_sort.stable(*const IExtension, result.items, {}, lessThanExtension);
-    return result.toOwnedSlice();
+    return result.toOwnedSlice(allocator);
 }

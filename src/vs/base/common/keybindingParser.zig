@@ -7,7 +7,7 @@
 // chord.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const key_codes = @import("keyCodes.zig");
 const key_bindings = @import("keybindings.zig");
 
@@ -22,20 +22,20 @@ pub const KeybindingParser = struct {
     pub fn parseKeybinding(allocator: Allocator, input: []const u8) !?Keybinding {
         if (input.len == 0) return null;
 
-        var chords = ArrayList(Chord).init(allocator);
-        errdefer chords.deinit();
+        var chords: ArrayList(Chord) = .empty;
+        errdefer chords.deinit(allocator);
         var remaining = input;
         while (true) {
             const trimmed = std.mem.trim(u8, remaining, " \t\r\n");
             if (trimmed.len == 0) break;
             const parsed = parseChord(&remaining);
-            try chords.append(parsed);
+            try chords.append(allocator, parsed);
         }
         if (chords.items.len == 0) {
-            chords.deinit();
+            chords.deinit(allocator);
             return null;
         }
-        return Keybinding{ .chords = try chords.toOwnedSlice() };
+        return Keybinding{ .chords = try chords.toOwnedSlice(allocator) };
     }
 
     /// Parses one chord modifier prefix into the modifier booleans.

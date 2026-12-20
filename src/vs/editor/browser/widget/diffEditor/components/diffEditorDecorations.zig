@@ -354,12 +354,12 @@ fn createModels(
     var original_lines = try original_model.model.getLinesContent();
     defer {
         for (original_lines.items) |*line| line.deinit();
-        original_lines.deinit();
+        original_lines.deinit(allocator);
     }
     var modified_lines = try modified_model.model.getLinesContent();
     defer {
         for (modified_lines.items) |*line| line.deinit();
-        modified_lines.deinit();
+        modified_lines.deinit(allocator);
     }
     const original_views = try allocator.alloc([]const u8, original_lines.items.len);
     defer allocator.free(original_views);

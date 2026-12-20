@@ -538,10 +538,10 @@ pub const GitHistoryProvider = struct {
                     try allocator.alloc(git_common.GitCommit, 0);
                 defer git_common.freeGitCommits(allocator, grep_commits);
 
-                var merged = std.array_list.Managed(git_common.GitCommit).init(allocator);
+                var merged: std.ArrayList(git_common.GitCommit) = .empty;
                 errdefer {
                     for (merged.items) |*commit| commit.deinit(allocator);
-                    merged.deinit();
+                    merged.deinit(allocator);
                 }
                 var hashes = std.StringHashMap(void).init(allocator);
                 defer hashes.deinit();
@@ -549,10 +549,10 @@ pub const GitHistoryProvider = struct {
                     for (source) |commit| {
                         if (hashes.contains(commit.hash)) continue;
                         try hashes.put(commit.hash, {});
-                        try merged.append(try commit.clone(allocator));
+                        try merged.append(allocator, try commit.clone(allocator));
                     }
                 }
-                commits = try merged.toOwnedSlice();
+                commits = try merged.toOwnedSlice(allocator);
                 commits_owned = true;
                 if (commits.len > page_size) {
                     // Keep the first page and free the tail's owned strings; the
@@ -649,10 +649,10 @@ pub const GitHistoryProvider = struct {
             try self.repository.diffRootCommit(allocator, history_item_id);
         defer git_common.freeGitDiffChanges(allocator, diffs);
 
-        var changes = std.array_list.Managed(scm_history.ISCMHistoryItemChange).init(allocator);
+        var changes: std.ArrayList(scm_history.ISCMHistoryItemChange) = .empty;
         errdefer {
             for (changes.items) |*change| change.deinit(allocator);
-            changes.deinit();
+            changes.deinit(allocator);
         }
         for (diffs) |diff| {
             const path = try allocator.dupe(u8, diff.change.path);
@@ -672,7 +672,7 @@ pub const GitHistoryProvider = struct {
             errdefer if (original_uri) |value| allocator.free(value);
             const modified_uri = if (diff.change.status != 'D') try uris.gitUriString(allocator, modified_path, history_item_id) else null;
             errdefer if (modified_uri) |value| allocator.free(value);
-            try changes.append(.{
+            try changes.append(allocator, .{
                 .path = path,
                 .original_path = original,
                 .original_uri = original_uri,
@@ -682,7 +682,7 @@ pub const GitHistoryProvider = struct {
                 .deletions = diff.deletions,
             });
         }
-        return changes.toOwnedSlice();
+        return changes.toOwnedSlice(allocator);
     }
 
     fn resolveHistoryItemRefsCommonAncestor(

@@ -836,7 +836,7 @@ fn invokeUiListener(listener: Listener, event: *UiEvent) void {
     handler(listener.context, event);
 }
 
-fn invokeUiListenerEntries(entries: *const std.ArrayListUnmanaged(ListenerEntry), event: *UiEvent, capture: bool) void {
+fn invokeUiListenerEntries(entries: *const std.ArrayList(ListenerEntry), event: *UiEvent, capture: bool) void {
     const end = entries.items.len;
     var index: usize = 0;
     while (index < end and index < entries.items.len) : (index += 1) {
@@ -863,7 +863,7 @@ pub fn dispatchSyntheticKey(target: *dom.Node, event: *KeyEvent) bool {
     return !event.default_prevented;
 }
 
-fn invokeKeyListenerEntries(entries: *const std.ArrayListUnmanaged(ListenerEntry), event: *KeyEvent, capture: bool) void {
+fn invokeKeyListenerEntries(entries: *const std.ArrayList(ListenerEntry), event: *KeyEvent, capture: bool) void {
     const end = entries.items.len;
     var index: usize = 0;
     while (index < end and index < entries.items.len) : (index += 1) {
@@ -1393,7 +1393,7 @@ fn invokeMouseListener(listener: Listener, event: *MouseEvent) void {
     handler(listener.context, event);
 }
 
-fn invokeMouseListenerEntries(entries: *const std.ArrayListUnmanaged(ListenerEntry), event: *MouseEvent, capture: bool) void {
+fn invokeMouseListenerEntries(entries: *const std.ArrayList(ListenerEntry), event: *MouseEvent, capture: bool) void {
     // Document and Window do not have a Node identity.
     event.current_target = null;
     event.phase = if (capture) .capture else .bubble;
@@ -2115,7 +2115,7 @@ const FocusEventOptions = struct {
     related_target: ?*dom.Node = null,
 };
 
-fn invokeFocusListenerEntries(entries: *const std.ArrayListUnmanaged(ListenerEntry), kind: FocusKind, event: *FocusEvent, phase: Phase, capture: bool) bool {
+fn invokeFocusListenerEntries(entries: *const std.ArrayList(ListenerEntry), kind: FocusKind, event: *FocusEvent, phase: Phase, capture: bool) bool {
     var ran = false;
     const end = entries.items.len;
     var index: usize = 0;

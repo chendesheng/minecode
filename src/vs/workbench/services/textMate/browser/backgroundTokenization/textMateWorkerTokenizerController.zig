@@ -8,7 +8,7 @@
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const ContiguousMultilineTokensBuilder = @import("../../../../../editor/common/tokens/contiguousMultilineTokensBuilder.zig").ContiguousMultilineTokensBuilder;
 const IBackgroundTokenizer = @import("../../../../../editor/common/languages.zig").IBackgroundTokenizer;
 const IBackgroundTokenizationStore = @import("../../../../../editor/common/languages.zig").IBackgroundTokenizationStore;
@@ -172,26 +172,26 @@ pub const Controller = struct {
 
         var filtered = ContiguousMultilineTokensBuilder.init(self.allocator);
         var use_filtered = false;
-        var token_transformers = std.array_list.Managed(index_transformer.MonotonousIndexTransformer).init(self.allocator);
-        var token_edits = std.array_list.Managed(LengthEdit).init(self.allocator);
+        var token_transformers: std.ArrayList(index_transformer.MonotonousIndexTransformer) = .empty;
+        var token_edits: std.ArrayList(LengthEdit) = .empty;
         defer {
             for (token_edits.items) |*edit| edit.deinit();
-            token_edits.deinit();
-            token_transformers.deinit();
+            token_edits.deinit(self.allocator);
+            token_transformers.deinit(self.allocator);
             filtered.deinit();
         }
 
         if (self.pending_changes.items.len > 0) {
             use_filtered = true;
             for (self.pending_changes.items) |*pending| {
-                token_edits.append(linesLengthEditFromModelContentChange(self.allocator, pending.changes) catch continue) catch continue;
+                token_edits.append(self.allocator, linesLengthEditFromModelContentChange(self.allocator, pending.changes) catch continue) catch continue;
             }
-            var edit_ptrs = ArrayList(*const LengthEdit).init(self.allocator);
-            defer edit_ptrs.deinit();
-            for (token_edits.items) |*edit| edit_ptrs.append(edit) catch {};
+            var edit_ptrs: ArrayList(*const LengthEdit) = .empty;
+            defer edit_ptrs.deinit(self.allocator);
+            for (token_edits.items) |*edit| edit_ptrs.append(self.allocator, edit) catch {};
             const transformers = index_transformer.fromMany(self.allocator, edit_ptrs.items) catch &.{};
             defer if (transformers.len > 0) self.allocator.free(transformers);
-            for (transformers) |transformer| token_transformers.append(transformer) catch {};
+            for (transformers) |transformer| token_transformers.append(self.allocator, transformer) catch {};
 
             for (token_blocks.items) |*block| {
                 var line = block.getStartLineNumber();
@@ -227,23 +227,23 @@ pub const Controller = struct {
 
         // Apply state deltas before setting tokens, so consumers reading a
         // token event never observe an invalid state.
-        var state_transformers = std.array_list.Managed(index_transformer.MonotonousIndexTransformer).init(self.allocator);
-        var state_edits = std.array_list.Managed(LengthEdit).init(self.allocator);
+        var state_transformers: std.ArrayList(index_transformer.MonotonousIndexTransformer) = .empty;
+        var state_edits: std.ArrayList(LengthEdit) = .empty;
         defer {
             for (state_edits.items) |*edit| edit.deinit();
-            state_edits.deinit();
-            state_transformers.deinit();
+            state_edits.deinit(self.allocator);
+            state_transformers.deinit(self.allocator);
         }
         if (self.pending_changes.items.len > 0) {
             for (self.pending_changes.items) |*pending| {
-                state_edits.append(linesLengthEditFromModelContentChange(self.allocator, pending.changes) catch continue) catch continue;
+                state_edits.append(self.allocator, linesLengthEditFromModelContentChange(self.allocator, pending.changes) catch continue) catch continue;
             }
-            var state_edit_ptrs = ArrayList(*const LengthEdit).init(self.allocator);
-            defer state_edit_ptrs.deinit();
-            for (state_edits.items) |*edit| state_edit_ptrs.append(edit) catch {};
+            var state_edit_ptrs: ArrayList(*const LengthEdit) = .empty;
+            defer state_edit_ptrs.deinit(self.allocator);
+            for (state_edits.items) |*edit| state_edit_ptrs.append(self.allocator, edit) catch {};
             const transformers = index_transformer.fromMany(self.allocator, state_edit_ptrs.items) catch &.{};
             defer if (transformers.len > 0) self.allocator.free(transformers);
-            for (transformers) |transformer| state_transformers.append(transformer) catch {};
+            for (transformers) |transformer| state_transformers.append(self.allocator, transformer) catch {};
         }
 
         for (result.state_deltas) |*deltas| {

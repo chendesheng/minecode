@@ -43,7 +43,7 @@ pub const JSONDocumentSymbols = struct {
         var limit: usize = context.result_limit orelse std.math.maxInt(usize);
         const resource_string = document.uri;
 
-        var result: std.ArrayListUnmanaged(SymbolInformation) = .empty;
+        var result: std.ArrayList(SymbolInformation) = .empty;
         errdefer {
             for (result.items) |*s| s.deinit(allocator);
             result.deinit(allocator);
@@ -84,7 +84,7 @@ pub const JSONDocumentSymbols = struct {
             node: *const ASTNode,
             container_name: []const u8,
         };
-        var to_visit: std.ArrayListUnmanaged(Entry) = .empty;
+        var to_visit: std.ArrayList(Entry) = .empty;
         defer to_visit.deinit(allocator);
         try to_visit.append(allocator, .{ .node = root, .container_name = "" });
 
@@ -156,7 +156,7 @@ pub const JSONDocumentSymbols = struct {
         const resource_string = document.uri;
 
         if (isKeybindingsResource(resource_string) and root.type == .array) {
-            var result: std.ArrayListUnmanaged(DocumentSymbol) = .empty;
+            var result: std.ArrayList(DocumentSymbol) = .empty;
             errdefer {
                 for (result.items) |*s| s.deinit(allocator);
                 result.deinit(allocator);
@@ -196,7 +196,7 @@ pub const JSONDocumentSymbols = struct {
             kind: SymbolKind = .Object,
             range: Range = Range.createCoords(0, 0, 0, 0),
             selection_range: Range = Range.createCoords(0, 0, 0, 0),
-            children: std.ArrayListUnmanaged(*@This()) = .empty,
+            children: std.ArrayList(*@This()) = .empty,
 
             fn freeOwnedStrings(b: *@This(), alloc: Allocator) void {
                 if (b.name.len > 0) {
@@ -243,7 +243,7 @@ pub const JSONDocumentSymbols = struct {
             node: *const ASTNode,
             parent_builder: *Builder,
         };
-        var to_visit: std.ArrayListUnmanaged(VisitItem) = .empty;
+        var to_visit: std.ArrayList(VisitItem) = .empty;
         try to_visit.append(ba, .{ .node = root, .parent_builder = root_builder });
 
         var next_to_visit: usize = 0;
@@ -339,7 +339,7 @@ pub const JSONDocumentSymbols = struct {
         );
         defer allocator.free(matching);
 
-        var result: std.ArrayListUnmanaged(ColorInformation) = .empty;
+        var result: std.ArrayList(ColorInformation) = .empty;
         errdefer result.deinit(allocator);
         var visited: std.AutoHashMapUnmanaged(usize, void) = .empty;
         defer visited.deinit(allocator);
@@ -417,7 +417,7 @@ fn getKeyLabel(allocator: Allocator, prop: *const ASTNode) Allocator.Error![]u8 
         }
         return std.fmt.allocPrint(allocator, "\"{s}\"", .{raw});
     }
-    var replaced: std.ArrayListUnmanaged(u8) = .empty;
+    var replaced: std.ArrayList(u8) = .empty;
     errdefer replaced.deinit(allocator);
     try replaced.ensureTotalCapacity(allocator, raw.len + 8);
     for (raw) |ch| {

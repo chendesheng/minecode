@@ -146,7 +146,7 @@ pub const MarkdownPreview = struct {
     request_service: ?RequestService = null,
     /// Sizes of the images the preview's image store has resolved. The row
     /// projection reserves rows for these; unresolved sources keep alt text.
-    image_specs: std.array_list.Managed(preview_doc.ImageSpec),
+    image_specs: std.ArrayList(preview_doc.ImageSpec),
     /// The window queue and its WorkerIo. `Node.setSrc` loads images on the
     /// window thread and the store's completion rebuilds the row projection.
     window: ?*dispatch.Queue = null,
@@ -212,7 +212,7 @@ pub const MarkdownPreview = struct {
             .editor_dispose_listener = undefined,
             .content_listener = undefined,
             .tokenization_listener = undefined,
-            .image_specs = std.array_list.Managed(preview_doc.ImageSpec).init(allocator),
+            .image_specs = .empty,
             .window = window,
             .mermaid = .{ .allocator = allocator },
             .math = .{ .allocator = allocator, .script_name = "render-math.mjs" },
@@ -220,7 +220,7 @@ pub const MarkdownPreview = struct {
         };
         self.selection.feedback = theme_colors_mod.ThemeColors.flashFeedback(null, window);
         self.selection.repaint_rows = .{ .context = self, .notify = flashChanged };
-        errdefer self.image_specs.deinit();
+        errdefer self.image_specs.deinit(self.allocator);
         if (window) |queue| {
             self.monitor_task = .{ .queue = queue, .context = self, .run = onMonitorDeadline };
             self.render_completion = .{ .queue = queue, .context = self, .run = onRenderCompletion, .progress = true };
@@ -937,7 +937,7 @@ pub const MarkdownPreview = struct {
         self.monitor_task.schedule(null);
         if (self.request_service) |*service| service.deinit();
         self.request_service = null;
-        self.image_specs.deinit();
+        self.image_specs.deinit(self.allocator);
         if (self.base_dir.len > 0) self.allocator.free(self.base_dir);
         self.source_document.model.removeDidChangeContentListener(self.content_listener);
         if (self.editor) |editor| {
@@ -1417,7 +1417,7 @@ pub const MarkdownPreview = struct {
     }
 
     fn appendSpec(self: *MarkdownPreview, url: []const u8, width: usize, height: usize) !void {
-        try self.image_specs.append(.{ .url = url, .width = width, .height = height });
+        try self.image_specs.append(self.allocator, .{ .url = url, .width = width, .height = height });
     }
 
     /// The workbench calls this for changed files; a changed image source is

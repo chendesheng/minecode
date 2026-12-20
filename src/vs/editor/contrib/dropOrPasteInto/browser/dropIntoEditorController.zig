@@ -147,7 +147,7 @@ pub const DropOperation = struct {
         self.edit_session = null;
         self.data_transfer.deinit();
         self.cts.deinit();
-        self.controller.retired_operations.append(self) catch {};
+        self.controller.retired_operations.append(self.controller.allocator, self) catch {};
     }
 
     fn finalize(self: *DropOperation) void {
@@ -165,7 +165,7 @@ pub const DropOperation = struct {
             self.finish(false);
             return;
         }
-        var filtered = std.array_list.Managed(languages.DocumentDropEditProvider).init(self.arena.allocator());
+        var filtered: std.ArrayList(languages.DocumentDropEditProvider) = .empty;
         for (providers) |provider| {
             if (provider.drop_mime_types) |mime_types| {
                 var matches = false;
@@ -177,7 +177,7 @@ pub const DropOperation = struct {
                 }
                 if (!matches) continue;
             }
-            filtered.append(provider) catch {};
+            filtered.append(self.arena.allocator(), provider) catch {};
         }
         if (filtered.items.len == 0) {
             self.finish(false);
@@ -256,7 +256,7 @@ const DropEditsRequest = struct {
     providers: []const languages.DocumentDropEditProvider,
     slots: []Slot,
     remaining: usize,
-    handles: std.array_list.Managed(IDisposable),
+    handles: std.ArrayList(IDisposable),
     store: *DisposableStore,
     store_transferred: bool = false,
     finished: bool = false,
@@ -299,11 +299,11 @@ const DropEditsRequest = struct {
             .providers = providers,
             .slots = &.{},
             .remaining = providers.len,
-            .handles = std.array_list.Managed(IDisposable).init(allocator),
+            .handles = .empty,
             .store = store,
         };
         errdefer {
-            request.handles.deinit();
+            request.handles.deinit(request.allocator);
             destroyStore(store);
             request.arena.deinit();
         }
@@ -343,7 +343,7 @@ const DropEditsRequest = struct {
                 if (self.canceled or self.finished) {
                     if (handle) |pending| pending.dispose();
                 } else if (handle) |pending| {
-                    self.handles.append(pending) catch pending.dispose();
+                    self.handles.append(self.allocator, pending) catch pending.dispose();
                 }
             }
         }
@@ -367,11 +367,11 @@ const DropEditsRequest = struct {
         for (self.handles.items) |handle| handle.dispose();
         self.handles.clearRetainingCapacity();
 
-        var edits = std.array_list.Managed(DropEditWithProvider).init(arena_allocator);
+        var edits: std.ArrayList(DropEditWithProvider) = .empty;
         for (self.slots) |*slot| {
             if (slot.session) |*session| {
                 self.store.add(session.disposable);
-                for (session.edits) |edit| edits.append(.{ .edit = edit, .provider = slot.provider }) catch {};
+                for (session.edits) |edit| edits.append(arena_allocator, .{ .edit = edit, .provider = slot.provider }) catch {};
                 slot.session = null;
             }
         }
@@ -412,12 +412,12 @@ const DropEditsRequest = struct {
     fn retire(self: *DropEditsRequest) void {
         if (self.retired) return;
         self.retired = true;
-        self.operation.controller.retired_requests.append(self) catch {};
+        self.operation.controller.retired_requests.append(self.operation.controller.allocator, self) catch {};
     }
 
     fn finalize(self: *DropEditsRequest) void {
         self.disposeSessions();
-        self.handles.deinit();
+        self.handles.deinit(self.allocator);
         self.arena.deinit();
         self.allocator.destroy(self);
     }
@@ -430,8 +430,8 @@ const ControllerSession = struct {
     post_manager: *DropPostManager,
     current_drop: ?*DropOperation = null,
     last_finished: ?bool = null,
-    retired_operations: std.array_list.Managed(*DropOperation),
-    retired_requests: std.array_list.Managed(*DropEditsRequest),
+    retired_operations: std.ArrayList(*DropOperation),
+    retired_requests: std.ArrayList(*DropEditsRequest),
 
     pub fn init(
         allocator: Allocator,
@@ -451,8 +451,8 @@ const ControllerSession = struct {
             .host = host,
             .language_features = language_features,
             .post_manager = post_manager,
-            .retired_operations = std.array_list.Managed(*DropOperation).init(allocator),
-            .retired_requests = std.array_list.Managed(*DropEditsRequest).init(allocator),
+            .retired_operations = .empty,
+            .retired_requests = .empty,
         };
     }
 
@@ -464,9 +464,9 @@ const ControllerSession = struct {
         self.post_manager.deinit();
         self.allocator.destroy(self.post_manager);
         for (self.retired_requests.items) |request| request.finalize();
-        self.retired_requests.deinit();
+        self.retired_requests.deinit(self.allocator);
         for (self.retired_operations.items) |operation| operation.finalize();
-        self.retired_operations.deinit();
+        self.retired_operations.deinit(self.allocator);
     }
 
     pub fn finishedDrop(self: *ControllerSession) ?bool {
@@ -495,11 +495,11 @@ const ControllerSession = struct {
         self.host.focus(self.host.context);
         self.host.set_position(self.host.context, position) catch return;
 
-        var providers = std.array_list.Managed(languages.DocumentDropEditProvider).init(self.allocator);
-        defer providers.deinit();
+        var providers: std.ArrayList(languages.DocumentDropEditProvider) = .empty;
+        defer providers.deinit(self.allocator);
         const ordered = self.language_features.document_drop_edit_provider.ordered(self.allocator, model, false) catch return;
         defer self.allocator.free(ordered);
-        for (ordered) |provider| providers.append(provider) catch return;
+        for (ordered) |provider| providers.append(self.allocator, provider) catch return;
 
         const operation = DropOperation.create(self, model, position, transfer) catch return;
         self.current_drop = operation;

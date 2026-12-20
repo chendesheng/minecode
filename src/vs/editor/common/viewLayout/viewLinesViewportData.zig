@@ -201,7 +201,7 @@ const TestModel = struct {
             .getBracketGuidesInRangeByLine = struct {
                 fn f(_: *anyopaque, start_line_number: usize, end_line_number: usize, _: ?@import("../core/position.zig").Position, _: @import("../textModelGuides.zig").BracketGuideOptions, allocator: std.mem.Allocator) anyerror![]@import("../textModelGuides.zig").LineGuides {
                     const result = try allocator.alloc(@import("../textModelGuides.zig").LineGuides, end_line_number - start_line_number + 1);
-                    for (result) |*line| line.* = @import("../textModelGuides.zig").LineGuides.init(allocator);
+                    for (result) |*line| line.* = .empty;
                     return result;
                 }
             }.f,

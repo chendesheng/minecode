@@ -261,7 +261,7 @@ fn buildEnviron(
     overrides: []const EnvVar,
     inherit: bool,
 ) ![:null]const ?[*:0]const u8 {
-    var values: std.array_list.Managed(?[*:0]const u8) = .init(scratch);
+    var values: std.ArrayList(?[*:0]const u8) = .empty;
     if (inherit) {
         const environ = std.mem.span(std.c.environ);
         var deleted = std.StringHashMapUnmanaged(void).empty;
@@ -276,7 +276,7 @@ fn buildEnviron(
             const equals = std.mem.indexOfScalar(u8, bytes, '=') orelse continue;
             const key = bytes[0..equals];
             if (isOverridden(overrides, key) or deleted.contains(key)) continue;
-            try values.append(entry);
+            try values.append(scratch, entry);
         }
     }
     for (overrides, 0..) |entry, index| {
@@ -284,10 +284,10 @@ fn buildEnviron(
         const value = entry.value orelse continue;
         const joined = try std.fmt.allocPrint(scratch, "{s}={s}", .{ entry.key, value });
         const joined_z = try dupeZ(scratch, joined);
-        try values.append(joined_z.ptr);
+        try values.append(scratch, joined_z.ptr);
     }
-    try values.append(null);
-    const slice = try values.toOwnedSlice();
+    try values.append(scratch, null);
+    const slice = try values.toOwnedSlice(scratch);
     const sentinel = try scratch.allocSentinel(?[*:0]const u8, slice.len - 1, null);
     @memcpy(sentinel, slice[0 .. slice.len - 1]);
     return sentinel;

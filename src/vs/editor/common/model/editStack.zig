@@ -5,7 +5,7 @@
 // element is ported but no bulk-edit producer exists in this port yet.
 const std = @import("std");
 const Io = std.Io;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const Allocator = std.mem.Allocator;
 const Uri = std.Uri;
 const UriHashMap = @import("../model.zig").UriHashMap;
@@ -168,28 +168,28 @@ pub const EditStackElement = union(enum) {
     /// and must `deinit()` every one; mirrors upstream's `split()` contract
     /// while making the ownership explicit.
     pub fn split(self: EditStackElement, allocator: Allocator) ![]EditStackElement {
-        var result = ArrayList(EditStackElement).init(allocator);
+        var result: ArrayList(EditStackElement) = .empty;
         errdefer {
             for (result.items) |element| element.deinit();
-            result.deinit();
+            result.deinit(allocator);
         }
         switch (self) {
             .single_model => |element| {
                 const clone = try allocator.create(SingleModelEditStackElement);
                 errdefer allocator.destroy(clone);
                 clone.* = try element.clone();
-                try result.append(.{ .single_model = clone });
+                try result.append(allocator, .{ .single_model = clone });
             },
             .multi_model => |element| {
                 for (element._editStackElementsArr.items) |*single| {
                     const clone = try allocator.create(SingleModelEditStackElement);
                     errdefer allocator.destroy(clone);
                     clone.* = try single.clone();
-                    try result.append(.{ .single_model = clone });
+                    try result.append(allocator, .{ .single_model = clone });
                 }
             },
         }
-        return result.toOwnedSlice();
+        return result.toOwnedSlice(allocator);
     }
 
     pub fn resource(self: EditStackElement) Uri {
@@ -245,6 +245,7 @@ pub const SingleModelEditStackDataUnserialized = struct {
     afterEOL: EOL,
     beforeCursorState: ?[]Selection,
     afterCursorState: ?[]Selection,
+    allocator: Allocator,
     changes: ArrayList(TextChange),
 
     pub fn create(allocator: Allocator, alternativeVersionId: u32, eol: EOL, beforeCursorState: ?[]Selection) !SingleModelEditStackDataUnserialized {
@@ -259,16 +260,17 @@ pub const SingleModelEditStackDataUnserialized = struct {
             .afterEOL = eol,
             .beforeCursorState = before,
             .afterCursorState = after,
-            .changes = ArrayList(TextChange).init(allocator),
+            .allocator = allocator,
+            .changes = .empty,
         };
     }
 
     pub fn deinit(self: *SingleModelEditStackDataUnserialized) void {
-        const allocator = self.changes.allocator;
+        const allocator = self.allocator;
         for (self.changes.items) |*change| {
             change.deinit();
         }
-        self.changes.deinit();
+        self.changes.deinit(self.allocator);
         freeSelections(allocator, self.beforeCursorState);
         freeSelections(allocator, self.afterCursorState);
         self.beforeCursorState = null;
@@ -276,12 +278,12 @@ pub const SingleModelEditStackDataUnserialized = struct {
     }
 
     pub fn clone(self: *const SingleModelEditStackDataUnserialized, allocator: Allocator) !SingleModelEditStackDataUnserialized {
-        var changes = ArrayList(TextChange).init(allocator);
+        var changes: ArrayList(TextChange) = .empty;
         errdefer {
             for (changes.items) |*change| change.deinit();
-            changes.deinit();
+            changes.deinit(allocator);
         }
-        for (self.changes.items) |*change| try changes.append(try cloneTextChange(allocator, change.*));
+        for (self.changes.items) |*change| try changes.append(allocator, try cloneTextChange(allocator, change.*));
         return .{
             .beforeVersionId = self.beforeVersionId,
             .afterVersionId = self.afterVersionId,
@@ -289,6 +291,7 @@ pub const SingleModelEditStackDataUnserialized = struct {
             .afterEOL = self.afterEOL,
             .beforeCursorState = try dupeSelections(allocator, self.beforeCursorState),
             .afterCursorState = try dupeSelections(allocator, self.afterCursorState),
+            .allocator = allocator,
             .changes = changes,
         };
     }
@@ -296,15 +299,15 @@ pub const SingleModelEditStackDataUnserialized = struct {
     pub fn append(self: *SingleModelEditStackDataUnserialized, textChanges: []const TextChange, afterEOL: EOL, afterVersionId: u32, afterCursorState: ?[]Selection) !void {
         if (textChanges.len > 0) {
             if (self.changes.items.len == 0) {
-                try self.changes.ensureTotalCapacity(textChanges.len);
+                try self.changes.ensureTotalCapacity(self.allocator, textChanges.len);
                 for (textChanges) |change| {
-                    self.changes.appendAssumeCapacity(try cloneTextChange(self.changes.allocator, change));
+                    self.changes.appendAssumeCapacity(try cloneTextChange(self.allocator, change));
                 }
             } else {
                 // Consecutive edits use positions relative to different model
                 // states. Compress them into one change before serializing the
                 // group; replaying the originals as one batch can hit wrong ranges.
-                var arena = std.heap.ArenaAllocator.init(self.changes.allocator);
+                var arena = std.heap.ArenaAllocator.init(self.allocator);
                 defer arena.deinit();
                 const temp_allocator = arena.allocator();
 
@@ -318,30 +321,30 @@ pub const SingleModelEditStackDataUnserialized = struct {
                 }
 
                 const compressed = try compressConsecutiveTextChanges(temp_allocator, prev, curr.items);
-                var owned = try ArrayList(TextChange).initCapacity(self.changes.allocator, compressed.items.len);
+                var owned = try ArrayList(TextChange).initCapacity(self.allocator, compressed.items.len);
                 errdefer {
                     for (owned.items) |*change| change.deinit();
-                    owned.deinit();
+                    owned.deinit(self.allocator);
                 }
                 for (compressed.items) |*change| {
-                    owned.appendAssumeCapacity(try cloneTextChange(self.changes.allocator, change.*));
+                    owned.appendAssumeCapacity(try cloneTextChange(self.allocator, change.*));
                 }
 
                 for (self.changes.items) |*change| change.deinit();
-                self.changes.deinit();
+                self.changes.deinit(self.allocator);
                 self.changes = owned;
             }
         }
-        const newAfter = try dupeSelections(self.changes.allocator, afterCursorState);
-        freeSelections(self.changes.allocator, self.afterCursorState);
+        const newAfter = try dupeSelections(self.allocator, afterCursorState);
+        freeSelections(self.allocator, self.afterCursorState);
         self.afterEOL = afterEOL;
         self.afterVersionId = afterVersionId;
         self.afterCursorState = newAfter;
     }
 
     pub fn setAfterCursorState(self: *SingleModelEditStackDataUnserialized, selections: ?[]const Selection) !void {
-        const newAfter = try dupeSelections(self.changes.allocator, selections);
-        freeSelections(self.changes.allocator, self.afterCursorState);
+        const newAfter = try dupeSelections(self.allocator, selections);
+        freeSelections(self.allocator, self.afterCursorState);
         self.afterCursorState = newAfter;
     }
 
@@ -391,8 +394,8 @@ pub const SingleModelEditStackDataUnserialized = struct {
             necessarySize += change.writeSize();
         }
 
-        var b = try std.ArrayList(u8).initCapacity(self.changes.allocator, necessarySize);
-        try b.resize(self.changes.allocator, necessarySize);
+        var b = try std.ArrayList(u8).initCapacity(self.allocator, necessarySize);
+        try b.resize(self.allocator, necessarySize);
         var writer = Io.Writer.fixed(b.items);
 
         try writer.writeInt(u32, self.beforeVersionId, .big);
@@ -422,8 +425,8 @@ pub const SingleModelEditStackDataUnserialized = struct {
         errdefer afterCursorState.deinit(allocator);
         try _readSelections(allocator, &reader, &afterCursorState);
         const changeCount = try reader.takeInt(u32, .big);
-        var changes = ArrayList(TextChange).init(allocator);
-        errdefer changes.deinit();
+        var changes: ArrayList(TextChange) = .empty;
+        errdefer changes.deinit(allocator);
         for (0..changeCount) |_| {
             try TextChange.read(&reader, allocator, &changes);
         }
@@ -438,6 +441,7 @@ pub const SingleModelEditStackDataUnserialized = struct {
             .afterEOL = afterEOL,
             .beforeCursorState = before,
             .afterCursorState = after,
+            .allocator = allocator,
             .changes = changes,
         };
     }
@@ -829,12 +833,12 @@ pub const MultiModelEditStackElement = struct {
         const owned_code = try metadata.allocator().dupe(u8, code);
         var editStackElementsMap = UriHashMap(*SingleModelEditStackElement).init(allocator);
         errdefer editStackElementsMap.deinit();
-        var arr = ArrayList(SingleModelEditStackElement).init(allocator);
-        errdefer arr.deinit();
-        try arr.appendSlice(editStackElements);
-        var resource_list = ArrayList(Uri).init(allocator);
-        errdefer resource_list.deinit();
-        try resource_list.ensureTotalCapacity(arr.items.len);
+        var arr: ArrayList(SingleModelEditStackElement) = .empty;
+        errdefer arr.deinit(allocator);
+        try arr.appendSlice(allocator, editStackElements);
+        var resource_list: ArrayList(Uri) = .empty;
+        errdefer resource_list.deinit(allocator);
+        try resource_list.ensureTotalCapacity(allocator, arr.items.len);
         for (arr.items) |*item| {
             try editStackElementsMap.put(item.resource(), item);
             resource_list.appendAssumeCapacity(item.resource());
@@ -853,12 +857,12 @@ pub const MultiModelEditStackElement = struct {
     }
 
     pub fn deinit(self: *MultiModelEditStackElement) void {
-        self._resources.deinit();
+        self._resources.deinit(self.allocator);
         self._editStackElementsMap.deinit();
         for (self._editStackElementsArr.items) |*element| {
             element.deinit();
         }
-        self._editStackElementsArr.deinit();
+        self._editStackElementsArr.deinit(self.allocator);
         if (self.metadata_arena) |*arena| arena.deinit();
     }
 
@@ -883,13 +887,13 @@ pub const MultiModelEditStackElement = struct {
     }
 
     pub fn getMissingModels(self: *MultiModelEditStackElement) !ArrayList(Uri) {
-        var result = ArrayList(Uri).init(self.allocator);
-        errdefer result.deinit();
+        var result: ArrayList(Uri) = .empty;
+        errdefer result.deinit(self.allocator);
         for (self._editStackElementsArr.items) |editStackElement| {
             switch (editStackElement.model) {
                 .model => {},
                 .uri => |uri| {
-                    try result.append(uri);
+                    try result.append(self.allocator, uri);
                 },
             }
         }
@@ -1128,18 +1132,18 @@ pub const EditStack = struct {
         var inverseEditOperations = (try self.textModel().applyValidatedEdits(editOperations, true)).?;
         defer {
             for (inverseEditOperations.items) |*op| op.deinit();
-            inverseEditOperations.deinit();
+            inverseEditOperations.deinit(self.textModel().getAllocator());
         }
         const afterCursorState = EditStack._computeCursorState(cursorStateComputer, inverseEditOperations.items);
 
-        var textChangesWithIndex = ArrayList(Pair(*TextChange, usize)).init(self.textModel().getAllocator());
+        var textChangesWithIndex: ArrayList(Pair(*TextChange, usize)) = .empty;
         for (inverseEditOperations.items, 0..) |*op, i| {
-            try textChangesWithIndex.append(pair(&op.textChange, i));
+            try textChangesWithIndex.append(self.textModel().getAllocator(), pair(&op.textChange, i));
         }
-        defer textChangesWithIndex.deinit();
+        defer textChangesWithIndex.deinit(self.textModel().getAllocator());
         std.sort.heap(Pair(*TextChange, usize), textChangesWithIndex.items, {}, lessThanTextChangeWithIndex);
-        const textChanges = try fromIndexedPair(TextChange, self.textModel().getAllocator(), textChangesWithIndex.items);
-        defer textChanges.deinit();
+        var textChanges = try fromIndexedPair(TextChange, self.textModel().getAllocator(), textChangesWithIndex.items);
+        defer textChanges.deinit(self.textModel().getAllocator());
 
         try editStackElement.append(self.textModel(), textChanges.items, self.textModel().getEOL(), self.textModel().getAlternativeVersionId(), afterCursorState);
         return afterCursorState;

@@ -7,7 +7,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const tree = @import("../../../../common/model/bracketPairsTextModelPart/bracketPairsTree/bracketPairsTree.zig");
 const mapper_mod = @import("../../../../common/model/bracketPairsTextModelPart/bracketPairsTree/beforeEditPositionMapper.zig");
 const BeforeEditPositionMapper = mapper_mod.BeforeEditPositionMapper;
@@ -52,10 +52,10 @@ fn applyEdits(allocator: Allocator, text: []const u8, edits: []const Edit) ![]u8
     var starts = try lineStartOffsets(allocator, text);
     defer starts.deinit(allocator);
 
-    var offsets = ArrayList(struct { start: usize, end: usize, edit: *const Edit }).init(allocator);
-    defer offsets.deinit();
+    var offsets: ArrayList(struct { start: usize, end: usize, edit: *const Edit }) = .empty;
+    defer offsets.deinit(allocator);
     for (edits) |*edit| {
-        try offsets.append(.{
+        try offsets.append(allocator, .{
             .start = lengthToOffset(starts.items, edit.start),
             .end = lengthToOffset(starts.items, edit.end),
             .edit = edit,
@@ -98,10 +98,10 @@ fn compute(allocator: Allocator, input_lines: []const []const u8, edits: []const
     var lines = try splitLines(allocator, new_text);
     defer lines.deinit(allocator);
 
-    var infos = ArrayList(TextEditInfo).init(allocator);
-    defer infos.deinit();
+    var infos: ArrayList(TextEditInfo) = .empty;
+    defer infos.deinit(allocator);
     for (edits) |edit| {
-        try infos.append(TextEditInfo.init(edit.start, edit.end, tree.lengthOfString(edit.text)));
+        try infos.append(allocator, TextEditInfo.init(edit.start, edit.end, tree.lengthOfString(edit.text)));
     }
     var mapper = try BeforeEditPositionMapper.init(allocator, infos.items);
     defer mapper.deinit();

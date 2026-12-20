@@ -9,10 +9,27 @@ const Model = index_tree.IndexTreeModel(i32);
 const Element = tree.TreeElement(i32);
 
 fn collect(model: *Model, allocator: std.mem.Allocator) ![]*Model.Node {
-    var list = std.array_list.Managed(*Model.Node).init(allocator);
-    errdefer list.deinit();
-    try model.collectRendered(&list);
-    return list.toOwnedSlice();
+    var list: std.ArrayList(*Model.Node) = .empty;
+    errdefer list.deinit(allocator);
+    try model.collectRendered(allocator, &list);
+    return list.toOwnedSlice(allocator);
+}
+
+test "IndexTreeModel: collectRendered grows the caller's list with its allocator" {
+    var model = try Model.init(testing.allocator, "test", -1, .{});
+    defer model.deinit();
+    try model.splice(&.{0}, 0, &.{.{ .element = 7 }});
+
+    var rendered: std.ArrayList(*Model.Node) = .empty;
+    defer rendered.deinit(testing.allocator);
+    var failing = testing.FailingAllocator.init(testing.allocator, .{ .fail_index = 0 });
+    try testing.expectError(error.OutOfMemory, model.collectRendered(failing.allocator(), &rendered));
+    try testing.expectEqual(0, rendered.items.len);
+    try model.collectRendered(testing.allocator, &rendered);
+    try model.collectRendered(testing.allocator, &rendered);
+    try testing.expectEqual(2, rendered.items.len);
+    try testing.expectEqual(7, rendered.items[0].element);
+    try testing.expectEqual(rendered.items[0], rendered.items[1]);
 }
 
 test "IndexTreeModel: insert and deep insert" {

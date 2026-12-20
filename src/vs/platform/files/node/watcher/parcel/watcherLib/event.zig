@@ -24,7 +24,7 @@ const State = struct {
 pub const EventList = struct {
     allocator: Allocator,
     arena: std.heap.ArenaAllocator,
-    states: std.array_list.Managed(State),
+    states: std.ArrayList(State),
     index: std.StringHashMap(usize),
     error_message: ?[]const u8 = null,
 
@@ -32,13 +32,13 @@ pub const EventList = struct {
         return .{
             .allocator = allocator,
             .arena = std.heap.ArenaAllocator.init(allocator),
-            .states = std.array_list.Managed(State).init(allocator),
+            .states = .empty,
             .index = std.StringHashMap(usize).init(allocator),
         };
     }
 
     pub fn deinit(self: *EventList) void {
-        self.states.deinit();
+        self.states.deinit(self.allocator);
         self.index.deinit();
         self.arena.deinit();
     }
@@ -57,7 +57,7 @@ pub const EventList = struct {
     fn ensure(self: *EventList, path: []const u8) !usize {
         if (self.find(path)) |found| return found;
         const owned = try self.arena.allocator().dupe(u8, path);
-        try self.states.append(.{ .path = owned });
+        try self.states.append(self.allocator, .{ .path = owned });
         errdefer _ = self.states.pop();
         const index = self.states.items.len - 1;
         try self.index.put(owned, index);
@@ -105,8 +105,8 @@ pub const EventList = struct {
     /// Returns events whose path slices are owned by the list and valid until
     /// the next `clear`.
     pub fn getEvents(self: *EventList, allocator: Allocator) ![]Event {
-        var events = std.array_list.Managed(Event).init(allocator);
-        errdefer events.deinit();
+        var events: std.ArrayList(Event) = .empty;
+        errdefer events.deinit(allocator);
         for (self.states.items) |state| {
             if (state.created and state.deleted) continue;
             const event_type: EventType = if (state.created)
@@ -115,9 +115,9 @@ pub const EventList = struct {
                 .delete
             else
                 .update;
-            try events.append(.{ .path = state.path, .type = event_type });
+            try events.append(allocator, .{ .path = state.path, .type = event_type });
         }
-        return try events.toOwnedSlice();
+        return try events.toOwnedSlice(allocator);
     }
 };
 

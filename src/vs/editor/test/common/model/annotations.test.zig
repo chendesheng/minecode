@@ -6,7 +6,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const annotations_mod = @import("../../../common/model/tokens/annotations.zig");
 const AnnotatedString = annotations_mod.AnnotatedString([]const u8);
 const AnnotationsUpdate = annotations_mod.AnnotationsUpdate([]const u8);
@@ -38,14 +38,14 @@ const Visual = struct {
 
     fn ownId(self: *Visual, text: []const u8) ![]const u8 {
         const id = try self.allocator.dupe(u8, text);
-        try self.ids.append(id);
+        try self.ids.append(self.allocator, id);
         return id;
     }
 };
 
 fn parseVisual(allocator: Allocator, visual: []const u8) !struct { annotations: ArrayList(AnnotatedString.IAnnotationUpdate), base: std.ArrayList(u8), ids: std.ArrayList([]u8) } {
-    var list = ArrayList(AnnotatedString.IAnnotationUpdate).init(allocator);
-    errdefer list.deinit();
+    var list: ArrayList(AnnotatedString.IAnnotationUpdate) = .empty;
+    errdefer list.deinit(allocator);
     var base: std.ArrayList(u8) = .empty;
     errdefer base.deinit(allocator);
     var ids: std.ArrayList([]u8) = .empty;
@@ -63,7 +63,7 @@ fn parseVisual(allocator: Allocator, visual: []const u8) !struct { annotations: 
             try ids.append(allocator, id);
             const start = base.items.len;
             try base.appendSlice(allocator, visual[colon + 1 .. close]);
-            try list.append(.{ .range = OffsetRange.init(start, base.items.len), .annotation = id });
+            try list.append(allocator, .{ .range = OffsetRange.init(start, base.items.len), .annotation = id });
             i = close + 1;
         } else {
             try base.append(allocator, visual[i]);
@@ -78,7 +78,7 @@ fn fromVisual(allocator: Allocator, visual: []const u8) !Visual {
     var result = Visual.init(allocator);
     errdefer result.deinit();
     try result.annotated.setAnnotations(parsed.annotations.items);
-    parsed.annotations.deinit();
+    parsed.annotations.deinit(allocator);
     result.ids = parsed.ids;
     result.base = parsed.base;
     parsed.ids = .empty;
@@ -110,7 +110,7 @@ fn assertVisual(allocator: Allocator, view: *Visual, expected_visual: []const u8
     defer allocator.free(actual);
     var expected = try parseVisual(allocator, expected_visual);
     defer {
-        expected.annotations.deinit();
+        expected.annotations.deinit(allocator);
         expected.base.deinit(allocator);
         for (expected.ids.items) |id| allocator.free(id);
         expected.ids.deinit(allocator);
@@ -127,8 +127,8 @@ fn assertVisual(allocator: Allocator, view: *Visual, expected_visual: []const u8
 }
 
 fn updateFromVisual(allocator: Allocator, visual: []const u8) !struct { update: AnnotationsUpdate, ids: std.ArrayList([]u8) } {
-    var updates = ArrayList(AnnotatedString.IAnnotationUpdate).init(allocator);
-    defer updates.deinit();
+    var updates: ArrayList(AnnotatedString.IAnnotationUpdate) = .empty;
+    defer updates.deinit(allocator);
     var ids: std.ArrayList([]u8) = .empty;
     errdefer {
         for (ids.items) |id| allocator.free(id);
@@ -149,7 +149,7 @@ fn updateFromVisual(allocator: Allocator, visual: []const u8) !struct { update: 
             try ids.append(allocator, id);
             const start = text.items.len;
             try text.appendSlice(allocator, visual[colon + 1 .. close]);
-            try updates.append(.{
+            try updates.append(allocator, .{
                 .range = OffsetRange.init(start, text.items.len),
                 .annotation = if (is_set) id else null,
             });

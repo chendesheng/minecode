@@ -269,7 +269,7 @@ pub const Element = struct {
     /// Lowercased source tag name. `unknown` tags keep it for diagnostics.
     name: []const u8,
     attributes: []const Attribute,
-    children: std.ArrayListUnmanaged(Node) = .empty,
+    children: std.ArrayList(Node) = .empty,
     /// `<tag/>` in the source. HTML ignores the slash for non-void elements;
     /// the flag is kept for callers that care about the spelling.
     self_closing: bool = false,
@@ -317,12 +317,12 @@ const Parser = struct {
     allocator: Allocator,
     source: []const u8,
     pos: usize = 0,
-    roots: std.ArrayListUnmanaged(Node) = .empty,
-    stack: std.ArrayListUnmanaged(*Element) = .empty,
-    stray_end: std.ArrayListUnmanaged([]const u8) = .empty,
+    roots: std.ArrayList(Node) = .empty,
+    stack: std.ArrayList(*Element) = .empty,
+    stray_end: std.ArrayList([]const u8) = .empty,
     /// Tag names whose start tag was ignored by the nesting cap. Their end
     /// tags are consumed silently so they do not look like stray markup.
-    ignored: std.ArrayListUnmanaged(Tag) = .empty,
+    ignored: std.ArrayList(Tag) = .empty,
 
     fn run(self: *Parser) Allocator.Error!void {
         const source = self.source;
@@ -375,7 +375,7 @@ const Parser = struct {
         const name = try lowercase(self.allocator, source[name_start..self.pos]);
         const tag = tag_names.get(name) orelse .unknown;
 
-        var attributes: std.ArrayListUnmanaged(Attribute) = .empty;
+        var attributes: std.ArrayList(Attribute) = .empty;
         var self_closing = false;
         while (self.pos < source.len) {
             while (self.pos < source.len and std.ascii.isWhitespace(source[self.pos])) self.pos += 1;
@@ -580,7 +580,7 @@ const Parser = struct {
 
     fn decodeEntities(self: *Parser, text: []const u8) Allocator.Error![]const u8 {
         if (std.mem.indexOfScalar(u8, text, '&') == null) return text;
-        var out: std.ArrayListUnmanaged(u8) = .empty;
+        var out: std.ArrayList(u8) = .empty;
         var index: usize = 0;
         while (index < text.len) {
             if (text[index] != '&') {
@@ -603,7 +603,7 @@ const Parser = struct {
 /// the replacement text and returns the consumed byte count, or null when the
 /// text is not a complete reference. Mirrors `markdown-zig`'s
 /// `escape.decodeEntityAt`, including the U+FFFD replacement rules.
-fn decodeEntityAt(allocator: Allocator, out: *std.ArrayListUnmanaged(u8), slice: []const u8) Allocator.Error!?usize {
+fn decodeEntityAt(allocator: Allocator, out: *std.ArrayList(u8), slice: []const u8) Allocator.Error!?usize {
     if (slice.len < 2 or slice[0] != '&') return null;
     var index: usize = 1;
     while (index < slice.len and index < max_entity_len) : (index += 1) {
@@ -809,7 +809,7 @@ test "markdown html: malformed markup degrades to text" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const fragment = try parse(arena.allocator(), "a < b, <3 and </>");
-    var text: std.ArrayListUnmanaged(u8) = .empty;
+    var text: std.ArrayList(u8) = .empty;
     for (fragment.roots) |node| switch (node) {
         .text => |slice| try text.appendSlice(arena.allocator(), slice),
         .element => return error.UnexpectedElement,
@@ -821,7 +821,7 @@ test "markdown html: nesting cap keeps the document renderable" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const depth = max_nesting + 16;
-    var source: std.ArrayListUnmanaged(u8) = .empty;
+    var source: std.ArrayList(u8) = .empty;
     defer source.deinit(std.testing.allocator);
     var index: usize = 0;
     while (index < depth) : (index += 1) try source.appendSlice(std.testing.allocator, "<div>");

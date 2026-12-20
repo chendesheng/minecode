@@ -143,9 +143,9 @@ pub const StatusbarPart = struct {
     element: ?*ui.Node = null,
     tooltip: ?*ui.Node = null,
     base_entries: std.ArrayList(BaseEntry),
-    entry_overrides: std.array_list.Managed(EntryOverrideEntry),
-    style_overrides: std.array_list.Managed(StyleOverrideEntry),
-    nodes: std.array_list.Managed(NodeEntry),
+    entry_overrides: std.ArrayList(EntryOverrideEntry),
+    style_overrides: std.ArrayList(StyleOverrideEntry),
+    nodes: std.ArrayList(NodeEntry),
     command_services: ?item_mod.CommandServices = null,
     menus: ?@import("../../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService = null,
     toggle_bar: ?@import("statusbarActions.zig").ToggleStatusbarVisibilityAction = null,
@@ -243,9 +243,9 @@ pub const StatusbarPart = struct {
             .allocator = allocator,
             .model = StatusbarModel.init(allocator),
             .base_entries = .empty,
-            .entry_overrides = std.array_list.Managed(EntryOverrideEntry).init(allocator),
-            .style_overrides = std.array_list.Managed(StyleOverrideEntry).init(allocator),
-            .nodes = std.array_list.Managed(NodeEntry).init(allocator),
+            .entry_overrides = .empty,
+            .style_overrides = .empty,
+            .nodes = .empty,
         };
     }
 
@@ -351,9 +351,9 @@ pub const StatusbarPart = struct {
             node.release();
         }
         self.base.deinit();
-        self.nodes.deinit();
-        self.style_overrides.deinit();
-        self.entry_overrides.deinit();
+        self.nodes.deinit(self.allocator);
+        self.style_overrides.deinit(self.allocator);
+        self.entry_overrides.deinit(self.allocator);
         self.base_entries.deinit(self.allocator);
         self.model.deinit();
     }
@@ -468,7 +468,7 @@ pub const StatusbarPart = struct {
         id: []const u8,
         override: StatusbarEntryOverride,
     ) !EntryOverrideHandle {
-        try self.entry_overrides.append(.{ .id = id, .override = override });
+        try self.entry_overrides.append(self.allocator, .{ .id = id, .override = override });
         const index = self.entry_overrides.items.len - 1;
         self.reapplyForId(id);
         self.invalidate();
@@ -485,7 +485,7 @@ pub const StatusbarPart = struct {
     }
 
     pub fn overrideStyle(self: *StatusbarPart, style: StatusbarStyleOverride) !StyleOverrideHandle {
-        try self.style_overrides.append(.{ .style = style });
+        try self.style_overrides.append(self.allocator, .{ .style = style });
         self.invalidate();
         return .{ .part = self, .index = self.style_overrides.items.len - 1 };
     }
@@ -830,7 +830,7 @@ pub const StatusbarPart = struct {
             try nodes.label.setAttribute("id", try std.fmt.bufPrint(&buffer, "statusbar-entry-{d}", .{entry.handle}));
             try nodes.bindCommand(self, activate);
         }
-        try self.nodes.append(.{
+        try self.nodes.append(self.allocator, .{
             .label_node = nodes.label,
             .content_node = nodes.content,
             .handle = entry.handle,

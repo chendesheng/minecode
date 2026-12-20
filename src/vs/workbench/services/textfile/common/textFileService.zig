@@ -88,24 +88,24 @@ pub const TextFileService = struct {
     allocator: Allocator,
     files: *DiskFileService,
     notifications: ?@import("../../../../platform/notification/common/notification.zig").INotificationService = null,
-    save_participants: std.array_list.Managed(SaveParticipant),
+    save_participants: std.ArrayList(SaveParticipant),
     document_save_participants: std.ArrayList(DocumentSaveParticipant) = .empty,
 
     pub fn init(allocator: Allocator, files: *DiskFileService) TextFileService {
         return .{
             .allocator = allocator,
             .files = files,
-            .save_participants = std.array_list.Managed(SaveParticipant).init(allocator),
+            .save_participants = .empty,
         };
     }
 
     pub fn deinit(self: *TextFileService) void {
-        self.save_participants.deinit();
+        self.save_participants.deinit(self.allocator);
         self.document_save_participants.deinit(self.allocator);
     }
 
     pub fn addSaveParticipant(self: *TextFileService, context: *anyopaque, callback: *const fn (context: *anyopaque, model: *anyopaque) anyerror!void) !void {
-        try self.save_participants.append(.{ .context = context, .participate = callback });
+        try self.save_participants.append(self.allocator, .{ .context = context, .participate = callback });
     }
 
     pub fn removeSaveParticipant(self: *TextFileService, context: *anyopaque) void {

@@ -190,18 +190,18 @@ const RowTemplateData = struct {
 pub const TableListRenderer = struct {
     allocator: Allocator,
     table: *Table,
-    rendered_templates: std.array_list.Managed(*RowTemplateData),
+    rendered_templates: std.ArrayList(*RowTemplateData),
 
     pub fn init(allocator: Allocator, table: *Table) TableListRenderer {
         return .{
             .allocator = allocator,
             .table = table,
-            .rendered_templates = std.array_list.Managed(*RowTemplateData).init(allocator),
+            .rendered_templates = .empty,
         };
     }
 
     pub fn deinit(self: *TableListRenderer) void {
-        self.rendered_templates.deinit();
+        self.rendered_templates.deinit(self.allocator);
     }
 
     pub fn domRenderer(self: *TableListRenderer) list.DomRenderer {
@@ -259,7 +259,7 @@ pub const TableListRenderer = struct {
         const data = try self.allocator.create(RowTemplateData);
         errdefer self.allocator.destroy(data);
         data.* = .{ .container = container, .row = row, .cells = cells };
-        try self.rendered_templates.append(data);
+        try self.rendered_templates.append(self.allocator, data);
         return data;
     }
 
@@ -458,9 +458,9 @@ pub const Table = struct {
         self.splitview.state.size = total_weight;
         self.splitview.state.content_size = total_weight;
         if (total_weight > 0) {
-            var proportions = std.array_list.Managed(?f64).init(allocator);
-            errdefer proportions.deinit();
-            try proportions.ensureTotalCapacity(self.columns.len);
+            var proportions: std.ArrayList(?f64) = .empty;
+            errdefer proportions.deinit(allocator);
+            try proportions.ensureTotalCapacity(allocator, self.columns.len);
             for (self.splitview.state.view_items.items) |item| {
                 const proportion: ?f64 = if (item.proportional_layout and item.visible())
                     @as(f64, @floatFromInt(item.size)) / @as(f64, @floatFromInt(total_weight))

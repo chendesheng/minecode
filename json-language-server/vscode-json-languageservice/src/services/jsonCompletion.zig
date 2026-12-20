@@ -66,11 +66,11 @@ const CollectorState = struct {
     allocator: Allocator,
     overwrite_range: Range,
     is_incomplete: bool = false,
-    items: std.ArrayListUnmanaged(CompletionItem) = .empty,
+    items: std.ArrayList(CompletionItem) = .empty,
     /// Maps label -> index into `items`, or `SENTINEL` for already-present object properties.
     proposed: std.StringHashMapUnmanaged(usize) = .empty,
     /// Owned keys stored in `proposed` (only for sentinels; item labels are owned by `items`).
-    sentinel_keys: std.ArrayListUnmanaged([]u8) = .empty,
+    sentinel_keys: std.ArrayList([]u8) = .empty,
 
     const SENTINEL: usize = std.math.maxInt(usize);
 
@@ -1003,7 +1003,7 @@ pub const JSONCompletion = struct {
             var schema_type = s.get("type");
             var val = def_val;
             for (0..array_depth) |_| {
-                var list: std.ArrayListUnmanaged(SchemaValue) = .empty;
+                var list: std.ArrayList(SchemaValue) = .empty;
                 try list.append(wa, val);
                 val = .{ .array = list };
                 schema_type = .{ .string = "array" };
@@ -1032,7 +1032,7 @@ pub const JSONCompletion = struct {
                 var schema_type = s.get("type");
                 var val = example;
                 for (0..array_depth) |_| {
-                    var list: std.ArrayListUnmanaged(SchemaValue) = .empty;
+                    var list: std.ArrayList(SchemaValue) = .empty;
                     try list.append(wa, val);
                     val = .{ .array = list };
                     schema_type = .{ .string = "array" };
@@ -1064,7 +1064,7 @@ pub const JSONCompletion = struct {
                 if (snip.get("body")) |body_val| {
                     var val = body_val;
                     for (0..array_depth) |_| {
-                        var list: std.ArrayListUnmanaged(SchemaValue) = .empty;
+                        var list: std.ArrayList(SchemaValue) = .empty;
                         try list.append(wa, val);
                         val = .{ .array = list };
                         schema_type = .{ .string = "array" };
@@ -1077,11 +1077,11 @@ pub const JSONCompletion = struct {
                         label_opt = try getLabelForSnippetValue(allocator, val);
                     }
                 } else if (snip.getString("bodyText")) |body_text| {
-                    var prefix: std.ArrayListUnmanaged(u8) = .empty;
+                    var prefix: std.ArrayList(u8) = .empty;
                     defer prefix.deinit(allocator);
-                    var suffix: std.ArrayListUnmanaged(u8) = .empty;
+                    var suffix: std.ArrayList(u8) = .empty;
                     defer suffix.deinit(allocator);
-                    var indent: std.ArrayListUnmanaged(u8) = .empty;
+                    var indent: std.ArrayList(u8) = .empty;
                     defer indent.deinit(allocator);
 
                     for (0..array_depth) |_| {
@@ -1093,7 +1093,7 @@ pub const JSONCompletion = struct {
                         try indent.append(allocator, '\t');
                         schema_type = .{ .string = "array" };
                     }
-                    var joined: std.ArrayListUnmanaged(u8) = .empty;
+                    var joined: std.ArrayList(u8) = .empty;
                     errdefer joined.deinit(allocator);
                     try joined.appendSlice(allocator, prefix.items);
                     try joined.appendSlice(allocator, indent.items);
@@ -1384,7 +1384,7 @@ fn getFilterTextForValue(allocator: Allocator, value: SchemaValue) Allocator.Err
 }
 
 fn stripSnippetPlaceholders(allocator: Allocator, input: []const u8) Allocator.Error![]u8 {
-    var out: std.ArrayListUnmanaged(u8) = .empty;
+    var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     var i: usize = 0;
     while (i < input.len) {
@@ -1432,7 +1432,7 @@ fn getLabelForSnippetValue(allocator: Allocator, value: SchemaValue) Allocator.E
 
 fn getInsertTextForPlainText(allocator: Allocator, text: []const u8) Allocator.Error![]u8 {
     if (isPlainSnippetText(text)) return allocator.dupe(u8, text);
-    var out: std.ArrayListUnmanaged(u8) = .empty;
+    var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     try out.ensureTotalCapacity(allocator, text.len + 4);
     for (text) |ch| {
@@ -1737,7 +1737,7 @@ fn endsWithTriggerPlaceholder(insert_text: []const u8, separator_after: []const 
 }
 
 fn replaceNewlinesWithReturnArrow(allocator: Allocator, s: []const u8) Allocator.Error![]u8 {
-    var out: std.ArrayListUnmanaged(u8) = .empty;
+    var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     for (s) |ch| {
         if (ch == '\n') {
@@ -1750,7 +1750,7 @@ fn replaceNewlinesWithReturnArrow(allocator: Allocator, s: []const u8) Allocator
 }
 
 fn stripNewlines(allocator: Allocator, s: []const u8) Allocator.Error![]u8 {
-    var out: std.ArrayListUnmanaged(u8) = .empty;
+    var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     for (s) |ch| {
         if (ch != '\n') try out.append(allocator, ch);

@@ -71,7 +71,7 @@ pub const JSONValidation = struct {
             resolved_opt = try self.json_schema_service.getSchemaForResource(text_document.uri, json_document);
         }
 
-        var diagnostics: std.ArrayListUnmanaged(Diagnostic) = .empty;
+        var diagnostics: std.ArrayList(Diagnostic) = .empty;
         errdefer {
             for (diagnostics.items) |*d| d.deinit(allocator);
             diagnostics.deinit(allocator);
@@ -163,7 +163,7 @@ fn addSchemaProblem(
     error_message: []const u8,
     error_code: u32,
     related_information: ?[]const DiagnosticRelatedInformation,
-    diagnostics: *std.ArrayListUnmanaged(Diagnostic),
+    diagnostics: *std.ArrayList(Diagnostic),
     added: *std.StringHashMapUnmanaged(void),
 ) Allocator.Error!void {
     const ast_root = json_document.root orelse return;
@@ -248,7 +248,7 @@ fn cloneDiagnostic(allocator: Allocator, d: Diagnostic) Allocator.Error!Diagnost
 fn addProblemOwned(
     allocator: Allocator,
     problem: Diagnostic,
-    diagnostics: *std.ArrayListUnmanaged(Diagnostic),
+    diagnostics: *std.ArrayList(Diagnostic),
     added: *std.StringHashMapUnmanaged(void),
 ) Allocator.Error!void {
     var owned = problem;

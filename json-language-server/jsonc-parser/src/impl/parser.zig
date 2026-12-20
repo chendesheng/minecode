@@ -23,7 +23,7 @@ pub fn getLocation(allocator: Allocator, text: []const u8, position: usize) !Loc
     const State = struct {
         allocator: Allocator,
         position: usize,
-        segments: std.ArrayListUnmanaged(Segment) = .empty,
+        segments: std.ArrayList(Segment) = .empty,
         has_previous: bool = false,
         previous_node: Node = .{
             .type = .object,
@@ -228,7 +228,7 @@ pub fn parseJsonNumber(token_value: []const u8) ?f64 {
     return val;
 }
 
-pub fn parse(allocator: Allocator, text: []const u8, errors: ?*std.ArrayListUnmanaged(ParseError), options: ParseOptions) !?JsonValue {
+pub fn parse(allocator: Allocator, text: []const u8, errors: ?*std.ArrayList(ParseError), options: ParseOptions) !?JsonValue {
     const Frame = union(enum) {
         array: usize,
         object: std.StringArrayHashMapUnmanaged(JsonValue),
@@ -236,11 +236,11 @@ pub fn parse(allocator: Allocator, text: []const u8, errors: ?*std.ArrayListUnma
 
     const ParseState = struct {
         allocator: Allocator,
-        errors: ?*std.ArrayListUnmanaged(ParseError),
+        errors: ?*std.ArrayList(ParseError),
         current_property: ?[]u8 = null,
-        frames: std.ArrayListUnmanaged(Frame) = .empty,
-        pending_keys: std.ArrayListUnmanaged(?[]u8) = .empty,
-        value_stack: std.ArrayListUnmanaged(JsonValue) = .empty,
+        frames: std.ArrayList(Frame) = .empty,
+        pending_keys: std.ArrayList(?[]u8) = .empty,
+        value_stack: std.ArrayList(JsonValue) = .empty,
 
         fn deinit(self: *@This()) void {
             if (self.current_property) |p| self.allocator.free(p);
@@ -386,7 +386,7 @@ pub fn parse(allocator: Allocator, text: []const u8, errors: ?*std.ArrayListUnma
     return result;
 }
 
-pub fn parseTree(allocator: Allocator, text: []const u8, errors: ?*std.ArrayListUnmanaged(ParseError), options: ParseOptions) !?*Node {
+pub fn parseTree(allocator: Allocator, text: []const u8, errors: ?*std.ArrayList(ParseError), options: ParseOptions) !?*Node {
     const ContainerFrame = struct {
         node: *Node,
         child_start: usize,
@@ -394,9 +394,9 @@ pub fn parseTree(allocator: Allocator, text: []const u8, errors: ?*std.ArrayList
 
     const State = struct {
         allocator: Allocator,
-        errors: ?*std.ArrayListUnmanaged(ParseError),
-        frames: std.ArrayListUnmanaged(ContainerFrame) = .empty,
-        child_stack: std.ArrayListUnmanaged(*Node) = .empty,
+        errors: ?*std.ArrayList(ParseError),
+        frames: std.ArrayList(ContainerFrame) = .empty,
+        child_stack: std.ArrayList(*Node) = .empty,
 
         fn deinitOnError(self: *@This()) void {
             // Finalize any still-open frames so root_node.deinit cleans up every created Node.
@@ -619,7 +619,7 @@ pub fn findNodeAtLocation(root: ?*const Node, path: []const Segment) ?*const Nod
 }
 
 pub fn getNodePath(allocator: Allocator, node: *const Node) ![]Segment {
-    var path: std.ArrayListUnmanaged(Segment) = .empty;
+    var path: std.ArrayList(Segment) = .empty;
     errdefer {
         for (path.items) |seg| {
             if (seg == .property) allocator.free(seg.property);
@@ -630,7 +630,7 @@ pub fn getNodePath(allocator: Allocator, node: *const Node) ![]Segment {
     return path.toOwnedSlice(allocator);
 }
 
-fn collectNodePath(allocator: Allocator, node: *const Node, out: *std.ArrayListUnmanaged(Segment)) !void {
+fn collectNodePath(allocator: Allocator, node: *const Node, out: *std.ArrayList(Segment)) !void {
     const parent = node.parent orelse return;
     const parent_children = parent.children orelse return;
     try collectNodePath(allocator, parent, out);
@@ -809,8 +809,8 @@ pub fn visitWith(
     var sc = scanner_mod.createScanner(allocator, text, false);
     defer sc.deinit();
 
-    var json_path: std.ArrayListUnmanaged(Segment) = .empty;
-    var path_owned: std.ArrayListUnmanaged(bool) = .empty;
+    var json_path: std.ArrayList(Segment) = .empty;
+    var path_owned: std.ArrayList(bool) = .empty;
     defer if (track_path) {
         for (json_path.items, path_owned.items) |seg, owned| {
             if (owned and seg == .property) allocator.free(seg.property);
@@ -824,8 +824,8 @@ pub fn visitWith(
         sc: *scanner_mod.JSONScanner,
         visitor: *V,
         options: ParseOptions,
-        json_path: *std.ArrayListUnmanaged(Segment),
-        path_owned: *std.ArrayListUnmanaged(bool),
+        json_path: *std.ArrayList(Segment),
+        path_owned: *std.ArrayList(bool),
         suppressed_callbacks: usize = 0,
 
         inline fn currentPath(self: *const @This()) []const Segment {
@@ -1155,7 +1155,7 @@ pub fn stripComments(allocator: Allocator, text: []const u8, replace_ch: ?[]cons
     var sc = scanner_mod.createScanner(allocator, text, false);
     defer sc.deinit();
 
-    var out: std.ArrayListUnmanaged(u8) = .empty;
+    var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     try out.ensureTotalCapacity(allocator, text.len);
 

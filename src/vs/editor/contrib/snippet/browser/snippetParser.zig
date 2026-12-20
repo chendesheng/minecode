@@ -137,7 +137,7 @@ pub const TextmateSnippet = struct {
     allocator: Allocator,
     arena: std.heap.ArenaAllocator,
     root: Marker,
-    regexps: std.ArrayListUnmanaged(*regexp.RegExp) = .empty,
+    regexps: std.ArrayList(*regexp.RegExp) = .empty,
     placeholder_cache: ?PlaceholderInfo = null,
 
     pub const PlaceholderInfo = struct {
@@ -245,7 +245,7 @@ pub const TextmateSnippet = struct {
 
     pub fn placeholderInfo(self: *TextmateSnippet) !PlaceholderInfo {
         if (self.placeholder_cache) |info| return info;
-        var all = std.ArrayListUnmanaged(*Marker).empty;
+        var all = std.ArrayList(*Marker).empty;
         var last: ?*Marker = null;
         for (try self.walkArena()) |marker| {
             if (marker.kind == .placeholder) {
@@ -260,8 +260,8 @@ pub const TextmateSnippet = struct {
     /// Pre-order traversal, matching upstream `TextmateSnippet.walk`. The
     /// returned list is arena-owned and lives as long as the snippet.
     pub fn walkArena(self: *TextmateSnippet) ![]*Marker {
-        var stack = std.ArrayListUnmanaged(*Marker).empty;
-        var result = std.ArrayListUnmanaged(*Marker).empty;
+        var stack = std.ArrayList(*Marker).empty;
+        var result = std.ArrayList(*Marker).empty;
         for (self.children()) |child| try stack.append(self.arenaAllocator(), child);
         while (stack.items.len > 0) {
             const marker = stack.orderedRemove(0);
@@ -281,7 +281,7 @@ pub const TextmateSnippet = struct {
 
     pub fn offset(self: *TextmateSnippet, marker: *Marker) !?usize {
         var pos: usize = 0;
-        var stack = std.ArrayListUnmanaged(*Marker).empty;
+        var stack = std.ArrayList(*Marker).empty;
         defer stack.deinit(self.arenaAllocator());
         for (self.children()) |child| try stack.append(self.arenaAllocator(), child);
         while (stack.items.len > 0) {
@@ -300,7 +300,7 @@ pub const TextmateSnippet = struct {
     pub fn fullLen(self: *TextmateSnippet, marker: *Marker) usize {
         _ = self;
         var ret: usize = 0;
-        var stack = std.ArrayListUnmanaged(*Marker).empty;
+        var stack = std.ArrayList(*Marker).empty;
         defer stack.deinit(marker.allocator);
         stack.append(marker.allocator, marker) catch return ret;
         while (stack.items.len > 0) {
@@ -312,7 +312,7 @@ pub const TextmateSnippet = struct {
     }
 
     pub fn enclosingPlaceholders(self: *TextmateSnippet, placeholder: *Marker) ![]*Marker {
-        var ret = std.ArrayListUnmanaged(*Marker).empty;
+        var ret = std.ArrayList(*Marker).empty;
         var parent = placeholder.parent;
         while (parent) |marker| {
             if (marker.kind == .placeholder) try ret.append(self.arenaAllocator(), marker);
@@ -332,7 +332,7 @@ pub const TextmateSnippet = struct {
     }
 
     pub fn toTextmateString(self: *TextmateSnippet, allocator: Allocator) Allocator.Error![]u8 {
-        var out = std.ArrayListUnmanaged(u8).empty;
+        var out = std.ArrayList(u8).empty;
         errdefer out.deinit(allocator);
         for (self.children()) |child| {
             const value = try child.toTextmateString(allocator);
@@ -352,7 +352,7 @@ pub const TextmateSnippet = struct {
     }
 
     pub fn toString(self: *TextmateSnippet, allocator: Allocator) Allocator.Error![]u8 {
-        var out = std.ArrayListUnmanaged(u8).empty;
+        var out = std.ArrayList(u8).empty;
         errdefer out.deinit(allocator);
         for (self.children()) |child| {
             const value = try child.toString(allocator);
@@ -366,8 +366,8 @@ pub const TextmateSnippet = struct {
 pub const Marker = struct {
     kind: MarkerKind,
     parent: ?*Marker = null,
-    children: std.ArrayListUnmanaged(*Marker) = .empty,
-    options: std.ArrayListUnmanaged(*Marker) = .empty,
+    children: std.ArrayList(*Marker) = .empty,
+    options: std.ArrayList(*Marker) = .empty,
     value: []const u8 = "",
     index: f64 = 0,
     name: []const u8 = "",
@@ -415,7 +415,7 @@ pub const Marker = struct {
         while (index < parent.children.items.len and parent.children.items[index] != child) index += 1;
         if (index == parent.children.items.len) return;
 
-        var new_children = std.ArrayListUnmanaged(*Marker).empty;
+        var new_children = std.ArrayList(*Marker).empty;
         errdefer new_children.deinit(parent.allocator);
         try new_children.appendSlice(parent.allocator, parent.children.items[0..index]);
         try new_children.appendSlice(parent.allocator, others);
@@ -457,7 +457,7 @@ pub const Marker = struct {
             .transform, .format_string => return allocator.dupe(u8, ""),
             else => {},
         }
-        var out = std.ArrayListUnmanaged(u8).empty;
+        var out = std.ArrayList(u8).empty;
         errdefer out.deinit(allocator);
         for (self.children.items) |child| {
             const value = try child.toString(allocator);
@@ -470,7 +470,7 @@ pub const Marker = struct {
     pub fn toTextmateString(self: *const Marker, allocator: Allocator) Allocator.Error![]u8 {
         switch (self.kind) {
             .text => {
-                var out = std.ArrayListUnmanaged(u8).empty;
+                var out = std.ArrayList(u8).empty;
                 errdefer out.deinit(allocator);
                 for (self.value) |ch| {
                     if (ch == '$' or ch == '}' or ch == '\\') try out.append(allocator, '\\');
@@ -479,7 +479,7 @@ pub const Marker = struct {
                 return out.toOwnedSlice(allocator);
             },
             .placeholder => {
-                var out = std.ArrayListUnmanaged(u8).empty;
+                var out = std.ArrayList(u8).empty;
                 errdefer out.deinit(allocator);
                 if (self.children.items.len == 0 and self.transform == null) {
                     try appendIndex(&out, allocator, self.index, "$");
@@ -525,7 +525,7 @@ pub const Marker = struct {
                 return out.toOwnedSlice(allocator);
             },
             .choice => {
-                var out = std.ArrayListUnmanaged(u8).empty;
+                var out = std.ArrayList(u8).empty;
                 errdefer out.deinit(allocator);
                 for (self.options.items, 0..) |option, index| {
                     if (index > 0) try out.append(allocator, ',');
@@ -537,7 +537,7 @@ pub const Marker = struct {
                 return out.toOwnedSlice(allocator);
             },
             .variable => {
-                var out = std.ArrayListUnmanaged(u8).empty;
+                var out = std.ArrayList(u8).empty;
                 errdefer out.deinit(allocator);
                 try out.appendSlice(allocator, "${");
                 try out.appendSlice(allocator, self.name);
@@ -564,7 +564,7 @@ pub const Marker = struct {
                 return out.toOwnedSlice(allocator);
             },
             .format_string => {
-                var out = std.ArrayListUnmanaged(u8).empty;
+                var out = std.ArrayList(u8).empty;
                 errdefer out.deinit(allocator);
                 try out.appendSlice(allocator, "${");
                 try appendIndex(&out, allocator, self.index, "");
@@ -587,7 +587,7 @@ pub const Marker = struct {
                 return out.toOwnedSlice(allocator);
             },
             .snippet => {
-                var out = std.ArrayListUnmanaged(u8).empty;
+                var out = std.ArrayList(u8).empty;
                 errdefer out.deinit(allocator);
                 for (self.children.items) |child| {
                     const value = try child.toTextmateString(allocator);
@@ -682,7 +682,7 @@ pub const Transform = struct {
     options: []const u8,
     global: bool,
     ignore_case: bool,
-    children: std.ArrayListUnmanaged(*Marker) = .empty,
+    children: std.ArrayList(*Marker) = .empty,
     allocator: Allocator,
 
     pub fn appendChild(self: *Transform, child: *Marker) !void {
@@ -706,7 +706,7 @@ pub const Transform = struct {
     }
 
     pub fn resolve(self: *const Transform, allocator: Allocator, value: []const u8) ![]u8 {
-        var out = std.ArrayListUnmanaged(u8).empty;
+        var out = std.ArrayList(u8).empty;
         errdefer out.deinit(allocator);
 
         var did_match = false;
@@ -752,7 +752,7 @@ pub const Transform = struct {
         return out.toOwnedSlice(allocator);
     }
 
-    fn replace(self: *const Transform, allocator: Allocator, out: *std.ArrayListUnmanaged(u8), result: ?*const regexp.SearchResult) !void {
+    fn replace(self: *const Transform, allocator: Allocator, out: *std.ArrayList(u8), result: ?*const regexp.SearchResult) !void {
         for (self.children.items) |child| {
             if (child.kind == .format_string) {
                 if (result) |match| {
@@ -780,7 +780,7 @@ pub const Transform = struct {
     }
 
     pub fn toTextmateString(self: *const Transform, allocator: Allocator) Allocator.Error![]u8 {
-        var out = std.ArrayListUnmanaged(u8).empty;
+        var out = std.ArrayList(u8).empty;
         errdefer out.deinit(allocator);
         try out.append(allocator, '/');
         try out.appendSlice(allocator, self.regex_source);
@@ -827,7 +827,7 @@ pub const SnippetParser = struct {
 
         var placeholder_default_values = std.AutoHashMap(u64, []const *Marker).init(snippet.arenaAllocator());
         defer placeholder_default_values.deinit();
-        var incomplete = std.ArrayListUnmanaged(*Marker).empty;
+        var incomplete = std.ArrayList(*Marker).empty;
         defer incomplete.deinit(snippet.arenaAllocator());
 
         for (try snippet.walkArena()) |marker| {
@@ -995,7 +995,7 @@ pub const SnippetParser = struct {
 
     fn parseChoiceElement(self: *SnippetParser, parent: *Marker) Allocator.Error!bool {
         const token = self.token;
-        var values = std.ArrayListUnmanaged(u8).empty;
+        var values = std.ArrayList(u8).empty;
         defer values.deinit(self.allocator());
         while (true) {
             if (self.token.type == .comma or self.token.type == .pipe) break;
@@ -1057,9 +1057,9 @@ pub const SnippetParser = struct {
     }
 
     fn parseTransform(self: *SnippetParser, parent: *Marker) Allocator.Error!bool {
-        var regex_value = std.ArrayListUnmanaged(u8).empty;
+        var regex_value = std.ArrayList(u8).empty;
         defer regex_value.deinit(self.allocator());
-        var regex_options = std.ArrayListUnmanaged(u8).empty;
+        var regex_options = std.ArrayList(u8).empty;
         defer regex_options.deinit(self.allocator());
 
         while (true) {
@@ -1227,7 +1227,7 @@ fn isAllDigits(value: []const u8) bool {
 }
 
 fn unescape(value: []const u8, allocator: Allocator) ![]const u8 {
-    var out = std.ArrayListUnmanaged(u8).empty;
+    var out = std.ArrayList(u8).empty;
     errdefer out.deinit(allocator);
     var index: usize = 0;
     while (index < value.len) : (index += 1) {
@@ -1241,7 +1241,7 @@ fn unescape(value: []const u8, allocator: Allocator) ![]const u8 {
     return out.toOwnedSlice(allocator);
 }
 
-fn appendIndex(out: *std.ArrayListUnmanaged(u8), allocator: Allocator, index: f64, prefix: []const u8) !void {
+fn appendIndex(out: *std.ArrayList(u8), allocator: Allocator, index: f64, prefix: []const u8) !void {
     try out.appendSlice(allocator, prefix);
     const integer: i64 = @intFromFloat(index);
     var buffer: [32]u8 = undefined;
@@ -1275,10 +1275,10 @@ fn mapCase(allocator: Allocator, value: []const u8, case: Case) ![]u8 {
     return out;
 }
 
-fn collectWords(allocator: Allocator, value: []const u8, pattern: []const u8) !?std.ArrayListUnmanaged([]const u8) {
+fn collectWords(allocator: Allocator, value: []const u8, pattern: []const u8) !?std.ArrayList([]const u8) {
     var re = regexp.RegExp.init(pattern, regexp.DefaultOption) catch return null;
     defer re.deinit();
-    var words = std.ArrayListUnmanaged([]const u8).empty;
+    var words = std.ArrayList([]const u8).empty;
     errdefer words.deinit(allocator);
     var offset: usize = 0;
     while (re.searchFrom(value, offset)) |result| {
@@ -1300,7 +1300,7 @@ fn toPascalCase(allocator: Allocator, value: []const u8) ![]u8 {
     var words = (try collectWords(allocator, value, "[\\p{L}0-9]+")) orelse return allocator.dupe(u8, value);
     defer words.deinit(allocator);
     if (words.items.len == 0) return allocator.dupe(u8, value);
-    var out = std.ArrayListUnmanaged(u8).empty;
+    var out = std.ArrayList(u8).empty;
     errdefer out.deinit(allocator);
     for (words.items) |word| {
         if (word.len == 0) continue;
@@ -1314,7 +1314,7 @@ fn toCamelCase(allocator: Allocator, value: []const u8) ![]u8 {
     var words = (try collectWords(allocator, value, "[\\p{L}0-9]+")) orelse return allocator.dupe(u8, value);
     defer words.deinit(allocator);
     if (words.items.len == 0) return allocator.dupe(u8, value);
-    var out = std.ArrayListUnmanaged(u8).empty;
+    var out = std.ArrayList(u8).empty;
     errdefer out.deinit(allocator);
     for (words.items, 0..) |word, index| {
         if (word.len == 0) continue;
@@ -1344,7 +1344,7 @@ fn toKebabCase(allocator: Allocator, value: []const u8) ![]u8 {
     if (words.items.len == 0) {
         return joinCaseWords(allocator, trimmed, '-', false);
     }
-    var out = std.ArrayListUnmanaged(u8).empty;
+    var out = std.ArrayList(u8).empty;
     errdefer out.deinit(allocator);
     for (words.items, 0..) |word, index| {
         if (index > 0) try out.append(allocator, '-');
@@ -1358,7 +1358,7 @@ fn toKebabCase(allocator: Allocator, value: []const u8) ![]u8 {
 fn toSnakeCase(allocator: Allocator, value: []const u8) ![]u8 {
     var re = regexp.RegExp.init("(\\p{Ll})(\\p{Lu})", regexp.DefaultOption) catch return allocator.dupe(u8, value);
     defer re.deinit();
-    var out = std.ArrayListUnmanaged(u8).empty;
+    var out = std.ArrayList(u8).empty;
     defer out.deinit(allocator);
     var last: usize = 0;
     var offset: usize = 0;
@@ -1378,7 +1378,7 @@ fn toSnakeCase(allocator: Allocator, value: []const u8) ![]u8 {
     }
     try out.appendSlice(allocator, value[last..]);
 
-    var final = std.ArrayListUnmanaged(u8).empty;
+    var final = std.ArrayList(u8).empty;
     errdefer final.deinit(allocator);
     var index: usize = 0;
     while (index < out.items.len) : (index += 1) {
@@ -1393,7 +1393,7 @@ fn toSnakeCase(allocator: Allocator, value: []const u8) ![]u8 {
 }
 
 fn joinCaseWords(allocator: Allocator, value: []const u8, separator: u8, lower: bool) ![]u8 {
-    var out = std.ArrayListUnmanaged(u8).empty;
+    var out = std.ArrayList(u8).empty;
     errdefer out.deinit(allocator);
     var start: ?usize = null;
     var index: usize = 0;
@@ -1465,7 +1465,7 @@ pub fn parse(allocator: Allocator, value: []const u8, insert_final_tabstop: bool
 }
 
 pub fn escape(allocator: Allocator, value: []const u8) ![]u8 {
-    var out = std.ArrayListUnmanaged(u8).empty;
+    var out = std.ArrayList(u8).empty;
     errdefer out.deinit(allocator);
     for (value) |ch| {
         if (ch == '$' or ch == '}' or ch == '\\') try out.append(allocator, '\\');

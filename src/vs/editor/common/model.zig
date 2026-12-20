@@ -5,7 +5,7 @@ const Uri = std.Uri;
 const Allocator = std.mem.Allocator;
 const Range = @import("./core/range.zig").Range;
 const TextChange = @import("./core/textChange.zig").TextChange;
-const ArrayList = @import("std").array_list.Managed;
+const ArrayList = std.ArrayList;
 const default_max_load_percentage = @import("std").hash_map.default_max_load_percentage;
 const strings = @import("../../base/common/strings.zig");
 const RegExp = @import("regexp").RegExp;
@@ -145,11 +145,11 @@ pub const ApplyEditsResult = struct {
     trimAutoWhitespaceLineNumbers: ?std.ArrayList(usize),
 
     pub fn deinit(self: *ApplyEditsResult) void {
-        if (self.reverseEdits) |edits| {
+        if (self.reverseEdits) |*edits| {
             for (edits.items) |*edit| {
                 edit.deinit();
             }
-            edits.deinit();
+            edits.deinit(self.allocator);
         }
         for (self.changes.items) |*change| change.modelContentChange.deinit();
         if (self.trimAutoWhitespaceLineNumbers) |*lines| {

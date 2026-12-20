@@ -71,7 +71,7 @@ const RecordingReporter = struct {
     allocator: std.mem.Allocator,
     result: *std.ArrayList([]const u8),
     prefix: []const u8,
-    children: std.array_list.Managed(*RecordingReporter),
+    children: std.ArrayList(*RecordingReporter),
 
     fn create(allocator: std.mem.Allocator, result: *std.ArrayList([]const u8), prefix: []const u8) !*RecordingReporter {
         const self = try allocator.create(RecordingReporter);
@@ -79,7 +79,7 @@ const RecordingReporter = struct {
             .allocator = allocator,
             .result = result,
             .prefix = prefix,
-            .children = std.array_list.Managed(*RecordingReporter).init(allocator),
+            .children = .empty,
         };
         return self;
     }
@@ -89,7 +89,7 @@ const RecordingReporter = struct {
             child.deinit();
             self.allocator.destroy(child);
         }
-        self.children.deinit();
+        self.children.deinit(self.allocator);
     }
 
     fn record(self: *RecordingReporter, comptime fmt: []const u8, args: anytype) !void {
@@ -121,7 +121,7 @@ const RecordingReporter = struct {
         const self: *RecordingReporter = @ptrCast(@alignCast(context));
         const prefix = std.fmt.allocPrint(self.allocator, "{s}{s}-", .{ self.prefix, command }) catch return null;
         const child = RecordingReporter.create(self.allocator, self.result, prefix) catch return null;
-        self.children.append(child) catch return null;
+        self.children.append(self.allocator, child) catch return null;
         return child.reporter();
     }
 

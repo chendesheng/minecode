@@ -1,5 +1,5 @@
 const std = @import("std");
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const Allocator = std.mem.Allocator;
 const Range = @import("./core/range.zig").Range;
 const Selection = @import("./core/selection.zig").Selection;
@@ -171,12 +171,12 @@ pub const LineInjectedText = struct {
     }
 
     pub fn fromDecorations(allocator: Allocator, decorations: []const ModelDecoration) !ArrayList(LineInjectedText) {
-        var result = ArrayList(LineInjectedText).init(allocator);
-        errdefer result.deinit();
+        var result: ArrayList(LineInjectedText) = .empty;
+        errdefer result.deinit(allocator);
         for (decorations) |decoration| {
             if (decoration.options.before) |before| {
                 if (before.content.len > 0) {
-                    try result.append(LineInjectedText{
+                    try result.append(allocator, LineInjectedText{
                         .ownerId = decoration.ownerId,
                         .lineNumber = decoration.range.startLineNumber,
                         .column = decoration.range.startColumn,
@@ -187,7 +187,7 @@ pub const LineInjectedText = struct {
             }
             if (decoration.options.after) |after| {
                 if (after.content.len > 0) {
-                    try result.append(LineInjectedText{
+                    try result.append(allocator, LineInjectedText{
                         .ownerId = decoration.ownerId,
                         .lineNumber = decoration.range.endLineNumber,
                         .column = decoration.range.endColumn,
@@ -286,26 +286,28 @@ pub const ModelRawLinesInserted = struct {
     // `toLineNumber` - `fromLineNumber` + 1 denotes the number of lines that were inserted
     toLineNumber: usize,
     // The text that was inserted
+    allocator: Allocator,
     detail: ArrayList(String),
     // The injected texts for every inserted line.
     injectedTexts: ArrayList(?[]const LineInjectedText),
 
-    pub fn init(fromLineNumber: usize, toLineNumber: usize, detail: ArrayList(String), injectedTexts: ArrayList(?[]const LineInjectedText)) ModelRawLinesInserted {
+    pub fn init(allocator: Allocator, fromLineNumber: usize, toLineNumber: usize, detail: ArrayList(String), injectedTexts: ArrayList(?[]const LineInjectedText)) ModelRawLinesInserted {
         return ModelRawLinesInserted{
             .fromLineNumber = fromLineNumber,
             .toLineNumber = toLineNumber,
             .detail = detail,
+            .allocator = allocator,
             .injectedTexts = injectedTexts,
         };
     }
 
-    pub fn deinit(self: *const ModelRawLinesInserted) void {
+    pub fn deinit(self: *ModelRawLinesInserted) void {
         for (self.detail.items) |line| line.deinit();
-        self.detail.deinit();
+        self.detail.deinit(self.allocator);
         for (self.injectedTexts.items) |maybe_injected| {
-            if (maybe_injected) |injected| LineInjectedText.freeEventCopy(self.injectedTexts.allocator, injected);
+            if (maybe_injected) |injected| LineInjectedText.freeEventCopy(self.allocator, injected);
         }
-        self.injectedTexts.deinit();
+        self.injectedTexts.deinit(self.allocator);
     }
 };
 
@@ -334,7 +336,7 @@ pub const ModelRawChange = union(RawContentChangedType) {
         };
     }
 
-    pub fn deinit(self: *const ModelRawChange) void {
+    pub fn deinit(self: *ModelRawChange) void {
         switch (self.*) {
             .lineChanged => self.lineChanged.deinit(),
             .linesInserted => self.linesInserted.deinit(),

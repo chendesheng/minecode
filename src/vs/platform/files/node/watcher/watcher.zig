@@ -88,16 +88,16 @@ pub const UniversalWatcher = struct {
     }
 
     pub fn watch(self: *UniversalWatcher, requests: []const WatchRequest) !void {
-        var recursive = std.array_list.Managed(WatchRequest).init(self.allocator);
-        defer recursive.deinit();
-        var non_recursive = std.array_list.Managed(WatchRequest).init(self.allocator);
-        defer non_recursive.deinit();
+        var recursive: std.ArrayList(WatchRequest) = .empty;
+        defer recursive.deinit(self.allocator);
+        var non_recursive: std.ArrayList(WatchRequest) = .empty;
+        defer non_recursive.deinit(self.allocator);
 
         for (requests) |request| {
             if (request.recursive) {
-                try recursive.append(request);
+                try recursive.append(self.allocator, request);
             } else {
-                try non_recursive.append(request);
+                try non_recursive.append(self.allocator, request);
             }
         }
 

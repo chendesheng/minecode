@@ -278,9 +278,9 @@ const DecorationsManager = struct {
         const key = uri_util.resourceKey(self.allocator, editor_model.uri()) catch return;
         defer self.allocator.free(key);
 
-        var deltas: std.ArrayListUnmanaged(model_mod.ModelDeltaDecoration) = .empty;
+        var deltas: std.ArrayList(model_mod.ModelDeltaDecoration) = .empty;
         defer deltas.deinit(self.allocator);
-        var references: std.ArrayListUnmanaged(*OneReference) = .empty;
+        var references: std.ArrayList(*OneReference) = .empty;
         defer references.deinit(self.allocator);
         for (reference.children) |*child| {
             if (self.decoration_ignore_set.contains(child.id)) continue;
@@ -300,7 +300,7 @@ const DecorationsManager = struct {
         const editor_model = self.editor.getModel() orelse return;
         const model = self.attached_model orelse return;
         if (editor_model != model) return;
-        var remove_ids: std.ArrayListUnmanaged(u64) = .empty;
+        var remove_ids: std.ArrayList(u64) = .empty;
         defer remove_ids.deinit(self.allocator);
         var iterator = self.decorations.iterator();
         while (iterator.next()) |entry| {
@@ -334,7 +334,7 @@ const DecorationsManager = struct {
     fn removeDecorations(self: *DecorationsManager) void {
         if (self.attached_model) |model| {
             if (self.decorations.count() > 0) {
-                var ids: std.ArrayListUnmanaged(u64) = .empty;
+                var ids: std.ArrayList(u64) = .empty;
                 defer ids.deinit(self.allocator);
                 var iterator = self.decorations.keyIterator();
                 while (iterator.next()) |id| ids.append(self.allocator, id.*) catch {};

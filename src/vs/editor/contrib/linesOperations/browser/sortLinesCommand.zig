@@ -6,7 +6,7 @@
 const std = @import("std");
 const support_sort = @import("../../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 
 const Range = @import("../../../common/core/range.zig").Range;
 const selection_mod = @import("../../../common/core/selection.zig");
@@ -24,13 +24,14 @@ const String = @import("../../../../base/common/strings.zig").String;
 const SortData = struct {
     start_line_number: usize,
     end_line_number: usize,
+    allocator: std.mem.Allocator,
     lines: ArrayList(String),
     sorted: std.ArrayList([]const u8),
 
     fn deinit(self: *SortData) void {
         for (self.lines.items) |line| line.deinit();
-        self.sorted.deinit(self.lines.allocator);
-        self.lines.deinit();
+        self.sorted.deinit(self.allocator);
+        self.lines.deinit(self.allocator);
     }
 };
 
@@ -56,14 +57,15 @@ fn getSortData(allocator: Allocator, model: *TextModel, selection: Selection, de
     var data = SortData{
         .start_line_number = start_line_number,
         .end_line_number = end_line_number,
-        .lines = ArrayList(String).init(allocator),
+        .allocator = allocator,
+        .lines = .empty,
         .sorted = .empty,
     };
     errdefer data.deinit();
 
     var line_number = start_line_number;
     while (line_number <= end_line_number) : (line_number += 1) {
-        try data.lines.append(try model.getLineContent(line_number));
+        try data.lines.append(data.allocator, try model.getLineContent(line_number));
         try data.sorted.append(allocator, data.lines.items[data.lines.items.len - 1].items);
     }
 

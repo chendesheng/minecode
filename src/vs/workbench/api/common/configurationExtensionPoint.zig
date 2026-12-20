@@ -157,7 +157,7 @@ fn registerNode(
     var arena = std.heap.ArenaAllocator.init(registry.allocator);
     defer arena.deinit();
     const scratch = arena.allocator();
-    var properties = std.array_list.Managed(PropertySchema).init(scratch);
+    var properties: std.ArrayList(PropertySchema) = .empty;
 
     var iterator = properties_value.object.iterator();
     while (iterator.next()) |entry| {
@@ -175,7 +175,7 @@ fn registerNode(
             included_value != .bool or included_value.bool
         else
             true;
-        try properties.append(.{
+        try properties.append(scratch, .{
             .key = try scratch.dupe(u8, key),
             .value_type = if (value_types.len > 0) value_types[0] else "object",
             .value_types = if (value_types.len > 0) value_types else null,
@@ -299,10 +299,10 @@ pub fn registerConfigurationDefaults(
     var arena = std.heap.ArenaAllocator.init(registry.allocator);
     defer arena.deinit();
     const scratch = arena.allocator();
-    var overrides = std.array_list.Managed(DefaultOverride).init(scratch);
+    var overrides: std.ArrayList(DefaultOverride) = .empty;
     var iterator = value.object.iterator();
     while (iterator.next()) |entry| {
-        try overrides.append(.{
+        try overrides.append(scratch, .{
             .key = try scratch.dupe(u8, entry.key_ptr.*),
             .value = try configuration.cloneValue(scratch, entry.value_ptr.*),
         });

@@ -12,7 +12,7 @@ const Position = @import("../../../common/core/position.zig").Position;
 const Range = @import("../../../common/core/range.zig").Range;
 const Selection = @import("../../../common/core/selection.zig").Selection;
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const EditorTextEdit = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").TextEdit;
 
 pub const KeyInputEvent = ui.KeyEvent;
@@ -377,10 +377,10 @@ fn editorClampNormal(context: *anyopaque) anyerror!void {
 
 fn editorApplyEdits(context: *anyopaque, edits: []const ITextEdit, cursors: []const Position) anyerror!void {
     const editor = editorFrom(context);
-    var translated = ArrayList(EditorTextEdit).init(editor.allocator);
-    defer translated.deinit();
+    var translated: ArrayList(EditorTextEdit) = .empty;
+    defer translated.deinit(editor.allocator);
     for (edits) |edit| {
-        try translated.append(.{ .range = edit.range, .text = edit.text });
+        try translated.append(editor.allocator, .{ .range = edit.range, .text = edit.text });
     }
     try editor.applyTextEdits(translated.items, cursors);
 }

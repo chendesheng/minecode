@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
+const ArrayList = std.ArrayList;
 const TestModel = @import("../../port/testSupport.zig").TestModel;
 const tree = @import("../../../../common/model/bracketPairsTextModelPart/bracketPairsTree/bracketPairsTree.zig");
 const TextEditInfo = @import("../../../../common/model/bracketPairsTextModelPart/bracketPairsTree/beforeEditPositionMapper.zig").TextEditInfo;
@@ -43,8 +43,8 @@ fn editText(allocator: Allocator, edit: TextEditInfo) ![]u8 {
 }
 
 fn applyInfos(allocator: Allocator, model: *@import("../../../../common/model/textModel.zig").TextModel, edits: []const TextEditInfo) !void {
-    var ops = ArrayList(IdentifiedSingleEditOperation).init(allocator);
-    defer ops.deinit();
+    var ops: ArrayList(IdentifiedSingleEditOperation) = .empty;
+    defer ops.deinit(allocator);
     var texts: std.ArrayList([]u8) = .empty;
     defer {
         for (texts.items) |text| allocator.free(text);
@@ -53,7 +53,7 @@ fn applyInfos(allocator: Allocator, model: *@import("../../../../common/model/te
     for (edits) |edit| {
         const text = try editText(allocator, edit);
         try texts.append(allocator, text);
-        try ops.append(IdentifiedSingleEditOperation.init(
+        try ops.append(allocator, IdentifiedSingleEditOperation.init(
             Range.fromPositions(
                 tree.lengthToPosition(edit.startOffset),
                 tree.lengthToPosition(edit.endOffset),
@@ -78,12 +78,12 @@ fn runTest(allocator: Allocator, seed: u64) !void {
     var s0 = try TestModel.init(allocator, "abcde\nfghij\nklmno\npqrst\n", "plaintext");
     defer s0.deinit();
 
-    var edits1 = ArrayList(TextEditInfo).init(allocator);
-    defer edits1.deinit();
+    var edits1: ArrayList(TextEditInfo) = .empty;
+    defer edits1.deinit(allocator);
     var offset: usize = 0;
     for (0..nextInt(rng, 1, 3)) |_| {
         const edit = try randomEditInfo(allocator, s0.model, offset, rng);
-        try edits1.append(edit);
+        try edits1.append(allocator, edit);
         offset = s0.model.getOffsetAt(tree.lengthToPosition(edit.endOffset));
     }
 
@@ -95,12 +95,12 @@ fn runTest(allocator: Allocator, seed: u64) !void {
 
     var s1_value = try s1.model.getValue(.LF, false);
     defer s1_value.deinit();
-    var edits2 = ArrayList(TextEditInfo).init(allocator);
-    defer edits2.deinit();
+    var edits2: ArrayList(TextEditInfo) = .empty;
+    defer edits2.deinit(allocator);
     offset = 0;
     for (0..nextInt(rng, 1, 3)) |_| {
         const edit = try randomEditInfo(allocator, s1.model, offset, rng);
-        try edits2.append(edit);
+        try edits2.append(allocator, edit);
         offset = s1.model.getOffsetAt(tree.lengthToPosition(edit.endOffset));
     }
 
