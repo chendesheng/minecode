@@ -11,7 +11,7 @@
 //
 // ImagePreviewPane tracks focus and press modifiers, including modified
 // wheel reports. Native touch gestures, pixelated rendering, clipboard
-// image copy and context menus remain open. See docs/terminal-ui.md.
+// image copy and context menus remain open.
 
 const std = @import("std");
 

@@ -12,8 +12,7 @@
 //! strikethrough, inline code and links. Fenced code blocks are tokenized with
 //! the tokenizers registered by the host when the fence language is known.
 //!
-//! Terminal substitutions, documented in `README.md` and
-//! `docs/terminal-ui.md`:
+//! Terminal substitutions:
 //!  * editor-hover links render their label and keep destinations as metadata;
 //!    file and web links are actionable, and trusted Markdown command links
 //!    open through the shared opener. Other consumers can retain a URL suffix

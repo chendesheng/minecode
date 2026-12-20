@@ -1,4 +1,4 @@
-// Bun/Node launcher for the pinned VS Code extension host (docs/extensions.md §6).
+// Bun/Node launcher for the pinned VS Code extension host.
 //
 // This replaces `src/vs/workbench/api/node/extensionHostProcess.ts`: it owns
 // the local IPC transport (with legacy fd 3/4 fallback), the handshake and the
@@ -6,8 +6,7 @@
 // upstream `ExtensionHostMain`. It does not vendor VS Code sources.
 //
 // A deliberate divergence from the real bootstrap: the `natives` blocklist
-// and the process.exit/process.crash patches are not installed yet. See
-// docs/extensions.md §16.
+// and the process.exit/process.crash patches are not installed yet.
 
 import * as fs from 'node:fs';
 import * as net from 'node:net';

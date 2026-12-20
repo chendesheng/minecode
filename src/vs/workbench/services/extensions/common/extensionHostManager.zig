@@ -3,7 +3,7 @@
 // Transport adaptation of VS Code's IPCExtHostConnection: a local Unix socket
 // or Windows named pipe carries the existing framed RPC stream. The pinned
 // desktop Electron MessagePort is not available in a standalone Zig process.
-// The transport and RPC bytes are independent (docs/extensions.md §5).
+// The transport and RPC bytes are independent.
 //
 // The reader thread only copies complete frames into a queue. `pump()` runs on
 // the window thread after attachment. The terminal adaptation of the

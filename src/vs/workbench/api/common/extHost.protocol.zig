@@ -3,7 +3,7 @@
 // Do not edit by hand. Regenerate when the pinned host changes.
 //
 // Pinned host: VS Code 1.147.0. The identifier order and the void/promise
-// split are part of the wire contract (docs/extensions.md §5.2).
+// split are part of the wire contract.
 
 pub const pinned_version = "1.147.0";
 pub const main_context_count = 89;

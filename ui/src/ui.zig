@@ -3,8 +3,8 @@
 //! Styles are authored as declarations that cascade from parent computed
 //! styles; class names are integer IDs into the document's array-backed
 //! stylesheet. There is no CSS parser or selector engine. The renderer is a
-//! whole-cell layout pass and a double-buffered ANSI delta. See
-//! docs/terminal-ui.md and docs/css.md in the parent repository.
+//! whole-cell layout pass and a double-buffered ANSI delta. See this package's
+//! README and docs/css.md in the parent repository.
 
 pub const ansi = @import("terminal/ansi.zig");
 pub const box = @import("layout/box.zig");

@@ -13,8 +13,7 @@
 // the track; multiple markers landing on one row resolve by z-index, then
 // color, matching upstream's group paint order. A row has one foreground
 // color, so a marker that shares only one half of a row still wins the whole
-// row. This quantization is inherent to terminal cells and is documented in
-// `docs/terminal-ui.md`.
+// row. This quantization is inherent to terminal cells.
 
 const std = @import("std");
 const support_sort = @import("../../../../../support/sort.zig");

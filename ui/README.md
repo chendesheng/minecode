@@ -24,8 +24,8 @@ window and chrome, while the ported VS Code view parts produce the structured
 line/decoration data it paints. `src/tui/workbench.zig` composites the parts
 into one frame and writes the ANSI diff.
 
-- Terminal integration and the browser-to-cell substitutions are documented in
-  [the terminal UI notes](../docs/terminal-ui.md).
+- See the [project architecture](../README.md#architecture) for the boundary
+  between the library and the workbench.
 - Upstream editor `.css` files are ported by hand to typed class sheets; see
   [the CSS porting rules](../docs/css.md).
 - The cell-border probe lives in `src/tui/cellBorders.zig`; kitty images and
@@ -51,8 +51,6 @@ into one frame and writes the ANSI diff.
   `postMessageBlocking` for bounded backpressure, cooperative
   `receive`/`receiveBatch`/`receiveTimeout` on `WorkerIo` fibers, and
   `setWake` for event-loop integration.
-
-See also: [root README](../README.md), [design notes](../docs/design.md).
 
 - A DOM-like retained tree (`Node` is an element or text) with authored
   `Style` declarations. No CSS parser, no HTML parser and no selector engine:
@@ -213,9 +211,6 @@ See also: [root README](../README.md), [design notes](../docs/design.md).
   top-level renderer's shape changes. See “Pointer shapes” below.
 - No hidden globals; allocators are passed explicitly.
 
-The architecture and the staged editor plan are in
-[`../docs/terminal-ui.md`](../docs/terminal-ui.md).
-
 ## Examples
 
 ```sh
@@ -362,8 +357,8 @@ can call `Window.tickAnimations()` directly or install a fake scheduler.
 Changing variants resets to frame 0; detaching pauses a spinner and
 reattaching resumes it; `Document.clear` and node destruction unregister it.
 The circle variant is used by workbench `~spin` labels; the braille variant is
-the generic default. See [the terminal UI notes](../docs/terminal-ui.md) for the
-paint/replaced-element contract and `examples/spinner.zig` for a runnable scene.
+the generic default. See [the spinner example](examples/spinner.zig) for a
+runnable scene.
 
 ## Styles, classes and cascade
 

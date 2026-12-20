@@ -8,8 +8,8 @@
 // and owns the anchored picker through the group control collection. Resource
 // opening and native focus are supplied by the host.
 //
-// Not ported here (documented in README/docs/terminal-ui.md): drag data, hover
-// tooltips and browser-only context-view geometry. The editor-type dropdown
+// Not ported here: drag data, hover tooltips and browser-only context-view
+// geometry. The editor-type dropdown
 // uses the right-aligned cell button and context menu; the picker uses the
 // terminal cell geometry and the ported async data tree.
 //

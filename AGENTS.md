@@ -155,9 +155,7 @@ The extension gallery is an intentional product difference from upstream:
 Minecode uses Open VSX's native search and identifier/version APIs rather than
 the VS Code Marketplace protocol for normal gallery queries. Keep the
 registry-specific adapter inside the gallery service and preserve upstream
-extension-management contracts. See
-`docs/design.md#open-vsx-gallery-and-slim-releases` for the provider decision,
-release inventory and compatible-query fallback.
+extension-management contracts.
 
 ## Standalone UI library
 
@@ -174,7 +172,7 @@ release inventory and compatible-query fallback.
   `ui.css.Sheet`; register it in
   `src/vs/editor/browser/editorCss.zig`. Do not add a CSS parser or generator.
 - The renderer is a double-buffered cell grid with an ANSI frame diff; see
-  `docs/terminal-ui.md`. Library tests read `Window.grid()`, not ANSI strings.
+  `ui/README.md`. Library tests read `Window.grid()`, not ANSI strings.
 - Layout runs on the derived box tree in `ui/src/layout/box.zig`, never on DOM nodes:
   viewport root, principal element boxes, anonymous inline/flex-item boxes and
   text boxes. `ui/src/layout/layout.zig` solves that tree;
@@ -197,7 +195,7 @@ release inventory and compatible-query fallback.
   Reimplement the behavior in Zig; do not copy code (TermDOM is MIT, WebKit is
   LGPL-2.1/BSD). When a terminal constraint forces a deviation (no CSS parser or
   selectors, no subpixel units, no HTML parser), state it in the file comment and in
-  `docs/terminal-ui.md`. Lightpanda remains a reference for DOM linking and
+  `ui/README.md`. Lightpanda remains a reference for DOM linking and
   ownership only; it has no layout engine.
 - Keyboard events and focus live in `ui/src/dom/event.zig`; terminal byte decoding is
   `ui/src/terminal/input.zig`. Key events capture/target/bubble and only `key_down` exists.
@@ -241,9 +239,9 @@ release inventory and compatible-query fallback.
      effects, subpixel rendering, browser text selection/IME); or
 8. Do not invent behavior that upstream does not have. If a shortcut or command
    is TUI-specific, say so.
-9. Update `docs/design.md` when adding a contribution, changing supported
-   behavior, or leaving a notable feature unported. Update `README.md` and
-   `docs/usage.md` when the user-facing scope or setup changes.
+9. Document the supported behavior and remaining gaps in the relevant
+   file headers. Update `README.md` when the user-facing scope or setup
+   changes.
 10. **Port upstream event and state flows faithfully.** Do not invent a
     parallel mechanism (a revision counter, snapshot poll, dirty flag, or
     similar) when upstream already has an event or callback for the same
@@ -311,7 +309,7 @@ release inventory and compatible-query fallback.
   revisions, fast paths or special cases to ported editor/workbench code. An
   editor-side performance change is allowed only when it mirrors an upstream
   optimization; a verified upstream divergence must be documented in the file
-  header, `docs/design.md` and `docs/terminal-ui.md` before it is relied on.
+  header and `ui/README.md` before it is relied on.
 - A collapsed terminal-only renderer is debt to remove, not a pattern to
   extend. When touching one, move the behavior into the upstream-shaped
   `View`/view-part pipeline and keep only the terminal boundary adapter.
@@ -438,7 +436,7 @@ by hand instead of copying the styling decisions into the widget:
   Prefer the `ui-*`, `textmate-*` and `minimist-*` steps at the root.
   When running Zig from `ui/`, `textmate/` or `minimist/`, set
   `ZIG_LOCAL_CACHE_DIR` to the absolute checkout cache path or pass
-  `--cache-dir ../.zig-cache`. See `docs/usage.md` for shell examples.
+  `--cache-dir ../.zig-cache`.
 - Build caches are disposable and can grow to many gigabytes. Check `df -h`
   before and after large builds, and clean the build cache before free space is
   exhausted instead of waiting for `NoSpaceLeft` or a corrupted build.
@@ -619,7 +617,7 @@ Also verify:
       transitions before a render or input event when applicable.
 - [ ] View-side behavior is ported through the upstream-shaped layers, not only
       the model/controller; any terminal/browser-infrastructure exception is
-      documented in the file header and `docs/design.md`.
+      documented in the file header.
 - [ ] Ported view/render code keeps the upstream `View`/`ViewPart`/event
       structure; no terminal-only `rebuild`/`resize` method was added.
 - [ ] Performance work is in `ui/` or is a documented, verified upstream
@@ -627,8 +625,7 @@ Also verify:
 - [ ] New public command/interface adapters use `interface()`.
 - [ ] Allocations have cleanup paths.
 - [ ] TUI wiring and shortcuts are documented if applicable.
-- [ ] `docs/design.md` records the detailed ported scope and remaining
-      limitations; the README notes the user-facing scope and limitations.
+- [ ] The README notes the user-facing scope and limitations.
 - [ ] Build caches were checked and cleaned as needed; the filesystem still has
       free space.
 - [ ] The working tree contains only intentional changes.

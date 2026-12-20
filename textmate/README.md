@@ -293,9 +293,7 @@ too large for syncing, or the tokenizer has no TextMate grammar.
 ## See also
 
 - [Root README](../README.md) — project overview and quick start.
-- [Design notes](../docs/design.md) — workbench/editor architecture and the
-  tokenizer integration record.
-- [Terminal UI notes](../docs/terminal-ui.md) — the cell renderer that paints
+- [Terminal UI library](../ui/README.md) — the cell renderer that paints
   the resulting tokens.
 
 ## License

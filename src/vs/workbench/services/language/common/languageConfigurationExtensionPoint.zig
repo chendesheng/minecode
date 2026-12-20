@@ -4,7 +4,7 @@
 // The TUI consumes comments, brackets, auto-closing/surrounding pairs,
 // colorized bracket pairs, the off-side folding flag and the compiled
 // indentation rules. `wordPattern`, `onEnterRules` and folding markers remain
-// deferred in docs/extensions.md.
+// deferred.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const configuration_models = @import("../../../../platform/configuration/common/configurationModels.zig");

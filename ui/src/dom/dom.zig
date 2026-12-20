@@ -1,6 +1,6 @@
 //! A small DOM-like retained tree for the terminal UI.
 //!
-//! The link layout follows Lightpanda's Zig DOM (see docs/terminal-ui.md):
+//! The link layout follows Lightpanda's Zig DOM:
 //! `first_child.?.prev` is the last child, so `lastChild` and `nextSibling` are
 //! O(1); detached nodes have null links. Lightpanda uses a contiguous
 //! prototype chain because it needs JS/WebIDL interop. We do not, so the node

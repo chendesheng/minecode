@@ -3,8 +3,7 @@
 // Terminal limitation: every terminal row is exactly one cell high. The
 // manager, custom-line-height data types and tests stay faithful to upstream,
 // and `editor.allowVariableLineHeights` is mapped, but no terminal paint path
-// installs custom heights (`ViewLayout` has no variable-row renderer). This is
-// recorded in `docs/design.md` and `docs/terminal-ui.md`.
+// installs custom heights (`ViewLayout` has no variable-row renderer).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;

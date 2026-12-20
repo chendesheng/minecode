@@ -1,7 +1,6 @@
 // Interop test with the pinned extension host (Bun 1.5+ preferred, Node.js
-// fallback). This is the S2 smoke
-// test from docs/extensions.md: boot the host, initialize workspace and
-// configuration and start the extension host.
+// fallback). Boot the host, initialize the workspace and configuration,
+// then start the extension host.
 //
 // It needs Bun or Node.js, the bundled launcher (host/dist/extensionHost.mjs) and the
 // TypeScript fixture. Only `test-extension-host` enables the host_integration

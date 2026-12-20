@@ -13,7 +13,7 @@ const files = [_]struct { name: []const u8, lines: u32 }{
     .{ .name = "src/tui/preview.zig", .lines = 321 },
     .{ .name = "ui/src/dom/dom.zig", .lines = 470 },
     .{ .name = "ui/src/surface.zig", .lines = 121 },
-    .{ .name = "docs/terminal-ui.md", .lines = 481 },
+    .{ .name = "docs/css.md", .lines = 322 },
 };
 
 pub fn main(init: std.process.Init) !void {

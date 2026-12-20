@@ -307,7 +307,7 @@ fn columnAtByte(text: []const u8, byte: usize) !usize {
 /// The byte range a word, sentence or paragraph occupies in one UTF-8 run.
 /// `byte_index` is clamped and snapped to a grapheme boundary. Sentence
 /// granularity is a small punctuation heuristic, not Unicode sentence
-/// segmentation; see `docs/terminal-ui.md`.
+/// segmentation.
 pub fn textUnitBounds(
     allocator: std.mem.Allocator,
     text: []const u8,

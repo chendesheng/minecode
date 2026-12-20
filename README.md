@@ -28,7 +28,7 @@ curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/chendesh
 Installs to `~/.local/opt/minecode/` with a launcher at `~/.local/bin/minecode`
 (add `~/.local/bin` to `PATH`). On **Windows without Git Bash**, extract the
 ZIP from [Releases](https://github.com/chendesheng/minecode/releases) and run
-`.\bin\minecode.exe .` (see [install layout](docs/usage.md#install-layout)).
+`.\bin\minecode.exe .`.
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/chendesheng/minecode/main/scripts/install.sh | sh -s -- --prerelease
@@ -44,10 +44,10 @@ scripts/install.sh --local                     # install ReleaseFast without deb
 ```
 
 Use `minecode --zen` to start in Zen Mode. For programs that launch
-[`$EDITOR`](docs/usage.md#use-minecode-as-editor), `minecode --editor --zen -- file`
-waits for the requested files to close and reports discarded edits to the caller.
+`$EDITOR`, `minecode --editor --zen -- file` waits for the requested files
+to close and reports discarded edits to the caller.
 
-With [`minecode --merge`](docs/usage.md#command-line), use the **Merge Editor**
+With `minecode --merge`, use the **Merge Editor**
 commands in the Command Palette to navigate conflicts and toggle either
 input while the result tab is active.
 
@@ -77,7 +77,7 @@ Minecode's diff editor. Use `git -c core.pager='minecode --pager' show <commit>`
 to review a commit the same way. Changes across multiple files open in the Multi Diff
 Editor. Hover over a file or focus it to see its actions. In Source Control,
 you can stage or unstage that file from its header. Each file keeps its
-[folded unchanged regions](docs/usage.md#diff-editor-settings) as you scroll.
+folded unchanged regions as you scroll.
 By default, diffs switch to inline view when the diff editor is 80 columns
 wide or narrower. Set `diffEditor.renderSideBySideInlineBreakpoint` in columns
 to change that threshold. In a single-file diff, Explorer’s Outline shows
@@ -88,20 +88,19 @@ The Output panel renders through the same read-only editor pane as files, with
 TextMate syntax highlighting for log output channels and custom channel
 language ids, editor selection/copy, wheel scrolling and smart scroll lock.
 
-[`minecode --pager`](docs/usage.md#use-minecode-as-a-git-pager)
-opens other output in a read-only text editor with your usual Helix or Vim
-bindings. To read a text file this way, run `minecode --pager < file` in a
-terminal. Close the editor or press `Alt+Q` to quit.
+`minecode --pager` opens other output in a read-only text editor with your
+usual Helix or Vim bindings. To read a text file this way, run
+`minecode --pager < file` in a terminal. Close the editor or press `Alt+Q` to quit.
 
-JavaScript and TypeScript [auto-close braces](docs/usage.md#editor-and-appearance-commands)
-in code blocks and template strings without a language server.
+JavaScript and TypeScript auto-close braces in code blocks and
+template strings without a language server.
 
-In [Vim mode](docs/vim.md), use `v`, `V` or `Ctrl-V` to select characters,
+In Vim mode, use `v`, `V` or `Ctrl-V` to select characters,
 lines or a rectangle. Use `gv` to restore the previous selection and `gn`
 or `gN` to select a search match. With the Explorer focused, `a` creates a
 file, `r` renames and `d` deletes, also outside Vim mode.
 
-Press `:` in [Helix](docs/helix.md) or Vim to edit a command in the status
+Press `:` in Helix or Vim to edit a command in the status
 bar. Helix uses the same input for live search (`/`, `?`), selection (`s`)
 and splitting (`S`). Enter accepts the result and Escape cancels. Helix
 shows the primary selection and total beside the cursor position, for
@@ -141,26 +140,24 @@ Press **Ctrl-F** in a Markdown preview to find rendered text; **Enter** and
 **Shift-Enter** move through matches and **Escape** keeps the current match
 selected. **/** opens find, **j**/**k** scroll a rendered row and
 **Ctrl-D**/**Ctrl-U** scroll half a screen.
-In a focused [image preview](docs/usage.md#image-preview), click to zoom in
-or use **Ctrl** with the scroll wheel for finer adjustments.
+In a focused image preview, click to zoom in or use **Ctrl** with the
+scroll wheel for finer adjustments.
 
-Right-click or press **Shift+F10** for the editor context menu. See
-[editor navigation](docs/usage.md#editor-mouse-navigation) and
-[editor settings](docs/usage.md#settings-themes-and-keybindings) for definition
-links, selection highlighting, formatting and indentation on paste.
+Right-click or press **Shift+F10** for the editor context menu.
+The editor supports definition links, selection highlighting, formatting
+and indentation on paste.
 Definition, declaration, implementation and references peeks open the
 reference widget with an embedded preview editor and a grouped reference tree;
 `F4`/`Shift+F4` walk references, `Enter` navigates and `Escape` closes.
 When several paste edits are available, the insert button below the text
 opens the list of alternatives.
 
-The [editor](docs/usage.md#editor-and-appearance-commands) supports color
-swatches and a standalone color picker, provider-backed linked editing,
-Unicode warnings and drag-and-drop editing. Enable middle-button scrolling
-with `editor.scrollOnMiddleClick`.
+The editor supports color swatches and a standalone color picker,
+provider-backed linked editing, Unicode warnings and drag-and-drop editing.
+Enable middle-button scrolling with `editor.scrollOnMiddleClick`.
 
-The [integrated terminal](docs/usage.md#integrated-terminal) lets you
-choose which shortcuts run workbench commands and which reach the shell.
+The integrated terminal lets you choose which shortcuts run workbench
+commands and which reach the shell.
 
 ## Architecture
 
@@ -174,9 +171,6 @@ choose which shortcuts run workbench commands and which reach the shell.
 | [`textmate/`](textmate/README.md) | Standalone `vscode-textmate` port; no dependency on `src/`. |
 | `host/` | Extension host bundle (Bun 1.5+ preferred, Node.js fallback) and RPC table tied to VS Code 1.147.0. |
 | `vscode/` | Read-only pinned upstream submodule (`1.147.0`); `web/` holds the browser demo. |
-
-See [docs/design.md](docs/design.md) for architecture, upstream pins and
-remaining gaps, and [docs/terminal-ui.md](docs/terminal-ui.md) for UI design.
 
 ## Development
 
@@ -195,13 +189,10 @@ zig build check-workbench     # Composition and import boundaries
 The [Zig E2E runner](scripts/e2e/README.md) drives the installed or staged
 launcher through a PTY on Linux and macOS or ConPTY on Windows. It runs
 scripts in parallel using the unit-test pool. Set `-Dtest-workers=1` for
-serial execution. See
-[installed TUI tests](docs/usage.md#installed-tui-end-to-end-tests).
+serial execution.
 
-See [docs/usage.md](docs/usage.md#building-and-testing) for full build,
-benchmark and watcher commands. Contributions following the upstream structure
-are welcome — read [AGENTS.md](AGENTS.md) before porting; CI must pass on Linux,
-macOS and Windows.
+Contributions following the upstream structure are welcome. Read
+[AGENTS.md](AGENTS.md) before porting. CI must pass on Linux, macOS and Windows.
 
 ## License
 

@@ -1,6 +1,6 @@
 // Port of the workspace-backed `MergeEditorInputModel` state machine in
-// `src/vs/workbench/contrib/mergeEditor/browser/mergeEditorInputModel.ts`, with
-// the terminal merge pane adaptation described in `docs/design.md`.
+// `src/vs/workbench/contrib/mergeEditor/browser/mergeEditorInputModel.ts`, adapted
+// for the terminal merge pane.
 //
 // The browser contribution owns four editors, a view model, gutter widgets and
 // scroll synchronization. The terminal launch uses the ported model directly

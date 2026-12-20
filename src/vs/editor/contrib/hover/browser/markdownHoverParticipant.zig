@@ -6,7 +6,7 @@
 // stream their results through the cancellable `getHover.zig` aggregation.
 //
 // Not ported, because the corresponding infrastructure does not exist in the
-// TUI (documented in `README.md` and `docs/terminal-ui.md`):
+// TUI:
 //  * the accessible view and screen-reader announcements,
 //  * hover images (this participant uses alt text).
 const std = @import("std");

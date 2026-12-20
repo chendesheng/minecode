@@ -6,7 +6,7 @@
 //  * a local actor is a struct with an `invoke` function instead of an object
 //    whose methods are looked up by name.
 //
-// Everything on the wire is the upstream format (docs/extensions.md §5). The
+// Everything on the wire is the upstream format. The
 // observable ordering is preserved: a request handler runs, then the
 // acknowledgement is sent, then the reply.
 const std = @import("std");

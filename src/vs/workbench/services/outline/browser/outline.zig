@@ -6,7 +6,7 @@
 // text editor, return an `IOutline`, and expose a breadcrumbs data source plus
 // a reveal operation.
 //
-// Terminal adaptations (documented in README and docs/terminal-ui.md):
+// Terminal adaptations:
 // - `IOutlineListConfig` keeps the breadcrumbs data source plus a terminal
 //   tree snapshot, comparator and kind filter for the Outline side panel. The
 //   browser renderer/delegate and quick-pick source are replaced by the

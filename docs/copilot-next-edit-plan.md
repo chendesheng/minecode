@@ -11,11 +11,10 @@ the exact implemented scope and deviations.
 `e31c2e52f563620846caab877103f630ea361b9c`.
 **Copilot provider:** the optional
 [GitHub Copilot Language Server](https://github.com/github/copilot-language-server-release)
-adapter. `docs/usage.md` currently pins `@github/copilot-language-server@1.574.1`;
-`1.576.0` is the current release.
-**Related:** [Copilot setup](usage.md#copilot-inline-completions) ·
-[built-in extension status](vscode-builtin-extension-status.md) ·
-[extension host](extensions.md) · [terminal UI](terminal-ui.md).
+adapter. This plan targets `@github/copilot-language-server@1.574.1`.
+The latest release at the time of writing was `1.576.0`.
+**Related:** [Extension host launcher](../host/extensionHost.ts) ·
+[Terminal UI library](../ui/README.md).
 
 ## 1. Summary
 
@@ -104,9 +103,6 @@ Implemented in the terminal tree:
   `host/test-fixtures/copilot-server.cjs` and `scripts/e2e/smoke/copilot-inline.e2e`
   cover accept, jump, reject, telemetry commands and undo without a live
   subscription.
-- `docs/usage.md`, `docs/design.md`, `docs/terminal-ui.md`,
-  `docs/extensions.md`, `docs/vscode-builtin-extension-status.md` and
-  `README.md` describe the new behavior and the remaining limits.
 
 Not implemented (deliberate remaining scope from the sections below):
 
@@ -142,10 +138,9 @@ editor:
    `github.copilot.nextEditSuggestions.enabled`-gated suggestions. The current
    deterministic fixture covers the full loop without a signed-in subscription.
 5. `zig build`, `zig build test --summary all`, `zig build check-workbench`,
-   `zig fmt --check` and `git diff --check` pass; `docs/design.md`,
-   `docs/terminal-ui.md`, `docs/usage.md`, `README.md` and
-   `docs/vscode-builtin-extension-status.md` describe the ported scope and the
-   remaining browser-only omissions.
+   `zig fmt --check` and `git diff --check` pass. This plan records the
+   ported scope and remaining browser-only omissions. Update `README.md`
+   for user-facing changes.
 
 ## 3. Current state
 
@@ -187,7 +182,7 @@ What is missing or wrong:
 
 - **Secrets are session-only.** The GitHub provider stores its tokens with
   `context.secrets`; after restart every account is signed out. Consent grants
-  are also an in-memory list. `docs/usage.md` documents this limitation.
+  are also an in-memory list.
 - **The service layering is inverted.** Provider/session/account logic and
   in-memory grants sit in `api/browser`, not in
   `workbench/services/authentication`. That makes the bridge the owner of
@@ -205,10 +200,10 @@ What is missing or wrong:
   ignored. The pinned `github-authentication` extension enables the
   `authIssuers`, `authProviderSpecific`, `authSessionAccountIcon`,
   `authSessionExpiration` and `notificationTelemetry` proposals.
-- **Live GitHub is unverified.** `docs/vscode-builtin-extension-status.md`
-  records local-provider coverage and a signed-out official Copilot server
-  only. Browser loopback and device-code sign-in against github.com, session
-  refresh and restart persistence have not been tested.
+- **Live GitHub is unverified.** Tests cover only the local provider and
+  a signed-out official Copilot server. Browser loopback and device-code
+  sign-in against github.com, session refresh and restart persistence have
+  not been tested.
 
 For the Copilot extension path, the main entry points are
 `authentication.getAccounts('github')` and
@@ -239,10 +234,8 @@ the upstream extension:
 - The bridge explicitly disables NES: it sends `includeInlineEdits: false`
   and skips every item where `isInlineEdit` is true
   (`inlineCompletionSession.zig:230` and `:260-262`).
-- `docs/extensions.md` still lists inline completions as deferred with no
-  terminal renderer, which is stale relative to the adapter; it also records
-  upstream `vscode/extensions/copilot` as a manifest-scanner fixture, "not an
-  activation target".
+- The manifest scanner uses upstream `vscode/extensions/copilot` as a
+  fixture. The host activates the adapter instead.
 - The upstream extension is not bundled. `host/build-builtin-extensions.js`
   replaces the `copilot` output directory with the adapter bundle.
 
@@ -294,9 +287,7 @@ The authentication extensions are built from the pinned upstream sources under
 `vscode/extensions/` by esbuild (`host/build-builtin-extensions.js`); they are
 not vendored marketplace VSIXs. The slim-release inventory
 (`src/vs/platform/product/common/galleryExtensions.txt`) omits only the four
-qualified language-feature extensions, and
-[the gallery design notes](design.md#open-vsx-gallery-and-slim-releases) record auth as "keep current
-bundled integration".
+qualified language-feature extensions. Authentication stays bundled.
 
 Downloading the auth providers from Open VSX is technically possible but not
 a drop-in replacement:
@@ -352,7 +343,7 @@ Create the portable secret-storage contract and file-backed implementation:
   `workbenchServices.zig`: one `0600` file under the data directory, written
   atomically (temporary file, fsync, rename), with extension/key namespacing,
   zeroing on delete, and no secret values in logs. State the deliberate
-  adaptation from the OS keychain in the file header and `docs/extensions.md`.
+  adaptation from the OS keychain in the file header and section 1.1.
 - Wire `src/vs/workbench/api/browser/mainThreadSecretState.zig` to the service
   and delete its in-memory list. Preserve the `$getKeys`, `$getPassword`,
   `$setPassword`, `$deletePassword` and `$onDidChangePassword` contract.
@@ -426,7 +417,7 @@ Handle each generated method with upstream semantics or an explicit
   challenge calls (`$getSessionsFromChallenges`,
   `$createSessionFromChallenges`) are the `authIssuers`/MCP surface. Keep them
   out of the first milestone, but return clear unsupported errors and record
-  the decision in `docs/extensions.md`.
+  the decision in section 1.1.
 - Honor `supportsMultipleAccounts` in provider records and account selection,
   and pass `supportedAuthorizationServers` through for GitHub Enterprise
   discovery. Add a test for two accounts under one provider and for a
@@ -443,14 +434,14 @@ Verification is a deliverable, not a manual afterthought:
    scope prompt text, account switch, sign-out, and error/cancel paths.
 3. Restart with a signed-in account: `getSession(..., { silent: true })`
    returns the stored session without a prompt; `getAccounts` lists it; a
-   changed scope still prompts. Record the exact server version and platform in
-   `docs/vscode-builtin-extension-status.md`.
+   changed scope still prompts. Record the exact server version and platform
+   in section 1.1.
 4. Use the Copilot adapter's `getAccounts`/`getSession` shape as the acceptance
    probe, even though the adapter presently signs in through the language
    server.
 
 A live network run is opt-in and must not be part of deterministic CI. Record
-its result in the status document and keep the fixture path in CI.
+its result in section 1.1 and keep the fixture path in CI.
 
 ## 5. Phase 2 — port the inline completion contribution
 
@@ -528,8 +519,8 @@ Replace `ghostText.zig` with the upstream-shaped view:
 - The hints widget (`inlineCompletionsHintsWidget.ts`, 613 lines) is a DOM
   toolbar. Implement the portable hint/action state and render it through the
   existing status/hint affordance, or omit the toolbar with a specific
-  terminal limitation recorded in the file header and
-  `docs/terminal-ui.md`. Do not replace it with an invented command table.
+  terminal limitation recorded in the file header and section 1.1.
+  Do not replace it with an invented command table.
 - Port the hover participant on the existing hover infrastructure. The
   accessible view can be deferred if the ported accessible-view registry does
   not exist yet; state the deferred scope.
@@ -601,8 +592,8 @@ anchored by view line geometry:
   outside the viewport; port the placement decision, not the DOM widget.
 - Omit `inlineEditsSideBySideView.ts` (browser layout plus an embedded diff
   editor), `debugVisualization.ts` and the new-user onboarding, and document
-  the omission in the file headers, `docs/design.md` and
-  `docs/terminal-ui.md`. The inline layout is the supported terminal mode.
+  the omission in the file headers and section 1.1. The inline layout is
+  the supported terminal mode.
 - Register the `inlineEdit.*` theme colors from
   `view/inlineEdits/theme.ts` and map them to cell backgrounds, strikethrough
   and gutter colors. Reuse the existing color registry and theme resolution.
@@ -655,10 +646,9 @@ Before changing the adapter, verify the pinned server:
 2. Capture request/response samples for insertion, deletion, word replacement,
    line replacement, off-cursor and multi-edit responses, including
    `cacheTelemetryContext`.
-3. If the method is absent or not usable, bump the documented pin to a
-   verified release (`1.576.0` at the time of writing) and update
-   `docs/usage.md` and the status document. Do not silently keep an unverified
-   pin.
+3. If the method is absent or unusable, update the pin in this plan to a
+   verified release (`1.576.0` at the time of writing) and record the
+   verification in section 1.1.
 
 The result decides whether Phase 4 ships with the existing adapter or waits for
 a version bump; Phases 1–3 do not depend on it.
@@ -726,7 +716,7 @@ Extend `host/copilot-inline/extension.cjs`:
 | 1a | File-backed secret storage | `src/vs/platform/secrets/common/secrets.zig`, `src/tui/secretStorage.zig`, `mainThreadSecretState.zig` | restart/permissions/failure tests |
 | 1b | Persistent grants and access service | `workbench/services/authentication/browser/authenticationAccessService.zig` | ported upstream access tests |
 | 1c | AuthenticationService layering | `workbench/services/authentication/{browser,common}`, thin `mainThreadAuthentication.zig` | ported service tests |
-| 1d | Remaining RPC decisions and live verification | `mainThreadAuthentication.zig`, `authenticationRequest.zig`, status docs | fixture e2e plus recorded live run |
+| 1d | Remaining RPC decisions and live verification | `mainThreadAuthentication.zig`, `authenticationRequest.zig`, section 1.1 | fixture e2e plus recorded live run |
 | 2a | Provider contract and transport | `editor/common/languages/inlineCompletions.zig`, `services/languageFeaturesService.zig`, `languageFeatures.zig`, `mainThreadLanguageFeatures.zig`, `inlineCompletionSession.zig` | bridge/provider round-trip tests |
 | 2b | Model and controller | `editor/contrib/inlineCompletions/browser/{model,controller}`, `inlineCompletions.contribution.zig` | ported model/controller tests |
 | 2c | Ghost-text view | `browser/view/ghostText`, `inlineSuggestionsView.zig`, `hintsWidget` | ported view tests |
@@ -735,7 +725,7 @@ Extend `host/copilot-inline/extension.cjs`:
 | 3c | NES commands/settings/keybindings | `controller/commands.zig`, context keys, editor options | action/keybinding tests |
 | 4a | Adapter NES request and mapping | `host/copilot-inline/extension.cjs`, `copilot-server.cjs` | adapter fixture tests |
 | 4b | Bridge inline-edit fields and notifications | `inlineCompletionSession.zig`, `mainThreadLanguageFeatures.zig` | e2e NES test |
-| 4c | Documentation and status | `design.md`, `terminal-ui.md`, `usage.md`, `README.md`, status doc, `extensions.md` | doc review |
+| 4c | Documentation and status | `README.md` and section 1.1 of this plan | doc review |
 
 The source layout follows the upstream tree. Tests keep their upstream paths
 (for example
@@ -792,10 +782,10 @@ Manual verification matrix:
 | NES at cursor, off cursor, multi-line, deletion | inline diff painted, no model change before accept |
 | NES jump, accept, reject, partial accept, undo | commands and provider feedback match upstream |
 | NES target outside viewport, scroll, resize | hint/collapsed view, no stale overlay |
-| Signed-in official server | completions and NES requested; recorded in status doc |
+| Signed-in official server | completions and NES requested; recorded in section 1.1 |
 
-Update `docs/vscode-builtin-extension-status.md` only with observed results. A
-live subscription run that cannot be performed stays marked unverified.
+Record only observed results in [Implementation status](#11-implementation-status).
+If a live subscription run cannot be performed, mark it unverified.
 
 ## 11. Risks and open questions
 

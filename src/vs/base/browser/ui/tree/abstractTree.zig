@@ -14,8 +14,7 @@
 // `StickyScrollFocus`, caching state across unchanged `(scroll_top,
 // viewport_height)` paints and reusing row buffers with zero per-frame
 // allocations. Rows are whole cells, so a pinned row that upstream would clip
-// in pixels at the viewport edge is either painted whole or hidden (see
-// `docs/terminal-ui.md`).
+// in pixels at the viewport edge is either painted whole or hidden.
 
 const std = @import("std");
 const ui = @import("ui");

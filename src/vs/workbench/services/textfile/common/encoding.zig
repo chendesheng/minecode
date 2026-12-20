@@ -3,8 +3,7 @@
 // The synchronous terminal port covers BOM detection and UTF-8/UTF-16
 // decode/encode. The streaming encoders/decoders and the heuristic
 // `detectEncodingFromBuffer` guesses (which use jschardet/ICU in the browser
-// and node hosts) are not ported; the exact reasons are documented in
-// README.md and `docs/design.md`.
+// and node hosts) are not ported.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 

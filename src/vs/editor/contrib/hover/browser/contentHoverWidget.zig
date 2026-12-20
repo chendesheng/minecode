@@ -9,8 +9,7 @@
 // library owns the scrollbar column and `fitWidth` decides whether the box can
 // grow or must narrow its content, so this widget never computes a bar width.
 //
-// Browser-only pieces that are intentionally absent, documented in
-// `README.md` and `docs/terminal-ui.md`:
+// Browser-only pieces that are intentionally absent:
 //  * sash resizing and the `ResizableContentWidget` minimum/maximum geometry,
 //  * the accessible-view hint and screen-reader announcements.
 const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamped;

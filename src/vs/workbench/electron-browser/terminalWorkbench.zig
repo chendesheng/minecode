@@ -1,8 +1,7 @@
 //! Native terminal workbench window and composition adapter. The portable
 //! Workbench in src/vs/workbench/browser/workbench.zig owns layout, startup,
 //! notifications and lifecycle. This window owns native service instances
-//! and host wiring; remaining feature commands are audited in
-//! docs/workbench-audit.md. Terminal readiness lives in terminalHost.zig.
+//! and host wiring. Terminal readiness lives in terminalHost.zig.
 //!
 //! Every group gets a tab row and an editor pane, groups are arranged in an
 //! oriented split tree under the window document. The UI library owns

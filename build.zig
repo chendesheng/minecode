@@ -640,7 +640,7 @@ fn linkMacFrameworks(module: *std.Build.Module, target: std.Build.ResolvedTarget
 }
 
 fn terminalVtModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions) *std.Build.Module {
-    // The workbench renders kitty images itself (see docs/terminal-ui.md);
+    // The workbench renders kitty images itself;
     // the integrated-terminal engine still has no kitty-graphics support, so
     // keep the feature off here. Besides avoiding unused code, this keeps the
     // Wuffs C image decoder out of the build graph: it does not compile with
@@ -1655,9 +1655,8 @@ fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTa
     terminal_test_step.dependOn(&run_terminal_tests.step);
 
     // The Node extension-host interop test needs Node and the esbuild bundle
-    // in host/dist. Keep it out of the hermetic `test` step;
-    // docs/extensions.md defines this target. The build option `host_integration` replaces
-    // the old environment gate.
+    // in host/dist. Keep it out of the hermetic `test` step. The build option
+    // `host_integration` replaces the old environment gate.
     const interop_progress = b.option(bool, "interop-progress", "Stream integration test names and results directly") orelse false;
     const interop_runner: ?std.Build.Step.Compile.TestRunner = if (no_traces) blk: {
         var configured = layerTestRunner(b, generator, true);

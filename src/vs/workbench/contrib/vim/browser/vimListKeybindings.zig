@@ -3,8 +3,7 @@
 // VS Code core has no h/j/k/l list bindings. VSCodeVim contributes these from
 // its package.json `contributes.keybindings` with
 // `when: "listFocus && !inputFocus"`. The terminal ships the same defaults,
-// always on and independent of the native Vim built-in, a product difference
-// recorded in docs/vim.md.
+// always on and independent of the native Vim built-in.
 //
 // The extra view-focus disjunction keeps the bindings off lists that do not
 // register with IListService: `listFocus` is currently derived from side bar

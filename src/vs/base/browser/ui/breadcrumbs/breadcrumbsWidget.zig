@@ -9,7 +9,7 @@
 // Cell coordinates replace the browser's item-node lookup using the current
 // scroll geometry, including between setItems and the next drawDom.
 //
-// Terminal adaptations, documented in `docs/terminal-ui.md`:
+// Terminal adaptations:
 // - The one-cell row cannot accommodate a separate horizontal scrollbar.
 //   ScrollView clips/translates the row; wheel and focus reveal scroll it.
 //   The 80% maximum item width from editortitlecontrol.css is measured in
