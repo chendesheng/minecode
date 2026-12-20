@@ -1174,38 +1174,50 @@ pub const ExtensionEditor = struct {
                 if (event.y >= 7 and event.x >= 1) {
                     if (self.additionalWidth() > 0 and event.x > self.bodyWidth()) {
                         self.focus_area = .additional;
-                        if (self.additional_layout) |*document_layout| if (document_layout.linkAt(self.additional_scroll + event.y - 7, event.x -| (self.bodyWidth() + 2))) |href| {
-                            if (std.mem.startsWith(u8, href, "minecode-extension-category:")) {
-                                const category = href["minecode-extension-category:".len..];
-                                const query = try std.fmt.allocPrint(self.allocator, "@category:\"{s}\"", .{category});
-                                defer self.allocator.free(query);
-                                try self.service.openSearch(query);
-                            } else if (std.mem.startsWith(u8, href, "https://") or std.mem.startsWith(u8, href, "http://")) {
-                                if (self.opener) |opener| opener.requestOpen(href) catch {};
+                        if (self.additional_layout) |*document_layout| {
+                            if (document_layout.linkAt(self.additional_scroll + event.y - 7, event.x -| (self.bodyWidth() + 2))) |href| {
+                                if (std.mem.startsWith(u8, href, "minecode-extension-category:")) {
+                                    const category = href["minecode-extension-category:".len..];
+                                    const query = try std.fmt.allocPrint(self.allocator, "@category:\"{s}\"", .{category});
+                                    defer self.allocator.free(query);
+                                    try self.service.openSearch(query);
+                                } else if (isExternalHttpOrMailtoLink(href)) {
+                                    if (self.opener) |opener| opener.requestOpen(href) catch {};
+                                }
                             }
-                        };
+                        }
                         return true;
                     }
                     const feature_width = self.featureListWidth();
                     if (feature_width > 0 and event.x < feature_width) return true;
                     self.focus_area = .body;
                     const document_x = if (feature_width > 0) feature_width + 1 else 0;
-                    if (self.content_layout) |*document_layout| if (document_layout.linkAt(self.scroll + event.y - 7, event.x -| (document_x + 1))) |href| {
-                        if ((self.active_tab == .dependencies or self.active_tab == .extensionPack) and std.mem.startsWith(u8, href, "minecode-extension-id:")) {
-                            const identifier = href["minecode-extension-id:".len..];
-                            try self.service.open(identifier);
-                        } else if (std.mem.startsWith(u8, href, "#")) {
-                            if (document_layout.anchorElement(href)) |target| self.scroll = @intFromFloat(@max(0, target.top));
-                        } else if (std.mem.startsWith(u8, href, "https://") or std.mem.startsWith(u8, href, "http://")) {
-                            if (self.opener) |opener| opener.requestOpen(href) catch {};
+                    if (self.content_layout) |*document_layout| {
+                        if (document_layout.linkAt(self.scroll + event.y - 7, event.x -| (document_x + 1))) |href| {
+                            if (std.mem.startsWith(u8, href, "minecode-extension-id:")) {
+                                const identifier = href["minecode-extension-id:".len..];
+                                try self.service.open(identifier);
+                            } else if (std.mem.startsWith(u8, href, "#")) {
+                                if (document_layout.anchorElement(href)) |target| self.scroll = @intFromFloat(@max(0, target.top));
+                            } else if (isExternalHttpOrMailtoLink(href)) {
+                                if (self.opener) |opener| opener.requestOpen(href) catch {};
+                            }
                         }
-                    };
+                    }
                 }
             },
             else => return false,
         }
         self.clampScroll();
         return true;
+    }
+
+    /// The extension-details webview accepts http(s) and mailto links; other
+    /// schemes stay inert, matching `renderMarkdown`'s allowed link protocols.
+    fn isExternalHttpOrMailtoLink(href: []const u8) bool {
+        return std.ascii.startsWithIgnoreCase(href, "https://") or
+            std.ascii.startsWithIgnoreCase(href, "http://") or
+            std.ascii.startsWithIgnoreCase(href, "mailto:");
     }
 
     fn onKeyDown(context: ?*anyopaque, event: *ui.KeyEvent) void {

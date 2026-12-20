@@ -677,5 +677,82 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try std.testing.expectEqual(@as(usize, 1), view.rows.len);
             try std.testing.expectEqualStrings("pub.user-ext", view.rows[0].identifier);
         }
+
+        test "Workbench: extension pack details link opens the member detail editor" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.createDirPath(io, "system");
+            try tmp.dir.createDirPath(io, "user/pub.member-ext-1.0.0");
+            try tmp.dir.writeFile(io, .{ .sub_path = "user/pub.member-ext-1.0.0/package.json", .data =
+                \\{"name":"member-ext","publisher":"pub","version":"1.0.0","engines":{"vscode":"*"},"displayName":"Member Ext","description":"Member extension."}
+            });
+            try tmp.dir.writeFile(io, .{ .sub_path = "user/pub.member-ext-1.0.0/README.md", .data = "# Member\n\nMember details." });
+            try tmp.dir.createDirPath(io, "user/pub.pack-ext-1.0.0");
+            try tmp.dir.writeFile(io, .{ .sub_path = "user/pub.pack-ext-1.0.0/package.json", .data =
+                \\{"name":"pack-ext","publisher":"pub","version":"1.0.0","engines":{"vscode":"*"},"displayName":"Pack Ext","description":"Pack extension.","categories":["Extension Packs"],"extensionPack":["pub.member-ext"]}
+            });
+            try tmp.dir.writeFile(io, .{ .sub_path = "user/pub.pack-ext-1.0.0/README.md", .data = "# Pack\n\nPack details." });
+            var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const path_length = try tmp.dir.realPath(io, &path_buffer);
+            const root = try allocator.dupe(u8, path_buffer[0..path_length]);
+            defer allocator.free(root);
+            const system_dir = try std.fs.path.join(allocator, &.{ root, "system" });
+            defer allocator.free(system_dir);
+            const user_dir = try std.fs.path.join(allocator, &.{ root, "user" });
+            defer allocator.free(user_dir);
+
+            var enablement = try extensions_enablement.ExtensionEnablementService.init(allocator, null);
+            defer enablement.deinit();
+            var service = try extensions_service_mod.ExtensionsWorkbenchService.init(allocator, io, .{
+                .system_location = system_dir,
+                .user_location = user_dir,
+                .enablement = enablement,
+            });
+            defer service.deinit();
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{}, 70, 20);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            workbench.setExtensionsService(service);
+
+            const detail_mod = @import("../../browser/extensionEditor.zig");
+            try detail_mod.openExtension(&workbench.editor_opening, service, "pub.pack-ext");
+            pumpOpenForTests(workbench);
+            const active = workbench.activeTab() orelse return error.TestUnexpectedResult;
+            const detail = detail_mod.fromTab(active) orelse return error.TestUnexpectedResult;
+            try std.testing.expectEqualStrings("pub.pack-ext", detail.input.identifier);
+
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(workbench, &out.writer);
+            var pack_link: ?usize = null;
+            for (detail.content_layout.?.links, 0..) |link, index| {
+                if (std.mem.eql(u8, link.href, "minecode-extension-id:pub.member-ext")) {
+                    pack_link = index;
+                    break;
+                }
+            }
+            const link = detail.content_layout.?.links[pack_link orelse return error.MissingPackLink];
+            const origin = detail.body.?.boundingRect();
+            const link_x = origin.x.snap() + 1 + link.start;
+            const link_y = origin.y.snap() + 7 + link.row;
+            try dispatchWindowPointer(workbench, .{ .kind = .down, .button = .left, .x = link_x, .y = link_y });
+            try std.testing.expect(workbench.activeTab().? == active);
+            try dispatchWindowPointer(workbench, .{ .kind = .up, .button = .left, .x = link_x, .y = link_y });
+            const deadline = time_compat.milliTimestamp(io) + 2_000;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (workbench.activeTab()) |tab| {
+                    if (detail_mod.fromTab(tab)) |opened| {
+                        if (std.mem.eql(u8, opened.input.identifier, "pub.member-ext")) break;
+                    }
+                }
+                std.Io.sleep(io, .fromMilliseconds(1), .awake) catch {};
+            }
+            const opened = detail_mod.fromTab(workbench.activeTab() orelse return error.TestUnexpectedResult) orelse return error.TestUnexpectedResult;
+            try std.testing.expectEqualStrings("pub.member-ext", opened.input.identifier);
+        }
     };
 }

@@ -4534,8 +4534,9 @@ a palette item.
   projection like the preview. Fenced code blocks request their TextMate
   grammar on first use, paint `textCodeBlock.background`, and re-parse when the
   grammar loads or the token color map changes. Extension-pack member lists in
-  the Details tab are preserved across those re-parses. Header details, status
-  and no-content messages
+  the Details tab are preserved across those re-parses, and their links open
+  the member's detail editor. README `http(s):` and `mailto:` links use the
+  shared external opener. Header details, status and no-content messages
   use retained DOM text selection; the selectable header lines declare
   `user_select = .text` (the action bar opts out), match upstream's header
   `user-select: text`, and clear the virtual body selection when a header
