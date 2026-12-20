@@ -97,6 +97,114 @@ const RawEmitter = struct {
     }
 };
 
+/// Port of `EventBufferer` from `src/vs/base/common/event.ts`.
+///
+/// Buffers events fired on attached emitters while `begin()`/`end()` is active
+/// (supporting nested calls) and flushes them in FIFO order once the outermost
+/// buffering scope finishes. Small payloads (<= 24 bytes, alignment <= 8) are
+/// stored inline so buffering common pointer/struct events performs no per-event
+/// heap allocations.
+pub const EventBufferer = struct {
+    const inline_cap = 24;
+
+    const BufferedEntry = struct {
+        emitter: ?*anyopaque,
+        deliver: *const fn (emitter: *anyopaque, payload: *const anyopaque) anyerror!void,
+        inline_buf: [inline_cap]u8 align(8) = undefined,
+        heap_buf: ?[]u8 = null,
+    };
+
+    allocator: Allocator,
+    depth: usize = 0,
+    entries: std.ArrayList(BufferedEntry) = .empty,
+
+    pub fn init(allocator: Allocator) EventBufferer {
+        return .{ .allocator = allocator };
+    }
+
+    pub fn deinit(self: *EventBufferer) void {
+        for (self.entries.items) |entry| {
+            if (entry.heap_buf) |buf| self.allocator.free(buf);
+        }
+        self.entries.deinit(self.allocator);
+    }
+
+    pub fn isBuffering(self: *const EventBufferer) bool {
+        return self.depth > 0;
+    }
+
+    pub fn begin(self: *EventBufferer) void {
+        self.depth += 1;
+    }
+
+    pub fn end(self: *EventBufferer) anyerror!void {
+        if (self.depth == 0) return;
+        self.depth -= 1;
+        if (self.depth > 0 or self.entries.items.len == 0) return;
+
+        // Swap out the queue so listeners firing re-entrant buffered events
+        // enqueue cleanly into a fresh buffer.
+        var pending = self.entries;
+        self.entries = .empty;
+        defer {
+            for (pending.items) |entry| {
+                if (entry.heap_buf) |buf| self.allocator.free(buf);
+            }
+            if (self.entries.capacity == 0) {
+                pending.clearRetainingCapacity();
+                self.entries = pending;
+            } else {
+                pending.deinit(self.allocator);
+            }
+        }
+
+        for (pending.items) |*entry| {
+            const emitter = entry.emitter orelse continue;
+            const payload_ptr: *const anyopaque = if (entry.heap_buf) |buf|
+                @ptrCast(buf.ptr)
+            else
+                @ptrCast(&entry.inline_buf);
+            try entry.deliver(emitter, payload_ptr);
+        }
+    }
+
+    fn cancelEmitter(self: *EventBufferer, emitter: *anyopaque) void {
+        for (self.entries.items) |*entry| {
+            if (entry.emitter == emitter) entry.emitter = null;
+        }
+    }
+
+    fn enqueue(self: *EventBufferer, comptime T: type, emitter: *Emitter(T), payload: T) !void {
+        const Adapter = struct {
+            fn deliver(raw_emitter: *anyopaque, raw_payload: *const anyopaque) anyerror!void {
+                const typed: *Emitter(T) = @ptrCast(@alignCast(raw_emitter));
+                var value: T = undefined;
+                if (@sizeOf(T) > 0) {
+                    const src: [*]const u8 = @ptrCast(raw_payload);
+                    @memcpy(std.mem.asBytes(&value), src[0..@sizeOf(T)]);
+                }
+                try typed.fireImmediate(value);
+            }
+        };
+
+        var entry = BufferedEntry{
+            .emitter = @ptrCast(emitter),
+            .deliver = Adapter.deliver,
+        };
+        if (@sizeOf(T) == 0) {
+            // Nothing to copy.
+        } else if (@sizeOf(T) <= inline_cap and @alignOf(T) <= 8) {
+            @memcpy(entry.inline_buf[0..@sizeOf(T)], std.mem.asBytes(&payload));
+        } else {
+            const buf = try self.allocator.alloc(u8, @sizeOf(T));
+            @memcpy(buf, std.mem.asBytes(&payload));
+            entry.heap_buf = buf;
+        }
+        errdefer if (entry.heap_buf) |buf| self.allocator.free(buf);
+        try self.entries.append(self.allocator, entry);
+    }
+};
+
 fn drainDeliveryQueue(queue: *DeliveryQueue) anyerror!void {
     while (queue.current) |raw| {
         if (queue.index >= queue.end) {
@@ -122,19 +230,36 @@ pub fn Emitter(comptime T: type) type {
         pub const ListenerId = usize;
 
         raw: RawEmitter,
+        bufferer: ?*EventBufferer = null,
 
         pub fn init(allocator: Allocator) Self {
             return Self{ .raw = RawEmitter.init(allocator) };
         }
 
         pub fn deinit(self: *Self) void {
+            if (self.bufferer) |buf| buf.cancelEmitter(@ptrCast(self));
             if (self.raw.queue) |queue| {
                 if (queue.current == &self.raw) queue.reset();
             }
             self.raw.deinit();
         }
 
+        pub fn setEventBufferer(self: *Self, bufferer: ?*EventBufferer) void {
+            self.bufferer = bufferer;
+        }
+
         pub fn fire(self: *Self, payload: T) anyerror!void {
+            if (!self.hasListeners()) return;
+            if (self.bufferer) |buf| {
+                if (buf.isBuffering()) {
+                    try buf.enqueue(T, self, payload);
+                    return;
+                }
+            }
+            try self.fireImmediate(payload);
+        }
+
+        fn fireImmediate(self: *Self, payload: T) anyerror!void {
             if (self.raw.queue) |queue| {
                 if (queue.current != null) try drainDeliveryQueue(queue);
                 if (self.raw.listeners.items.len > 1) {
