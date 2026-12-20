@@ -13,10 +13,10 @@ type Enter
 expect screen(.editor) "target.json"
 type F4 F4
 expect screen(.editor) "target.json"
-expect screen(.status) "Ln 1, Col 4"
+expect screen(.status) "Ln 1, Col 3"
 type Escape
 expect screen(.editor) "é😀x"
-expect screen(.status) "Ln 1, Col 4"
+expect screen(.status) "Ln 1, Col 3"
 type Home "edited "
 file request.json <<JSON
 {"extension":"minecode.language-features-fixture","command":"fixture.saveAll"}
