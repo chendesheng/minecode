@@ -43,6 +43,13 @@ The headers were produced with the pinned sources using
 trimmed to the delegates above. Regenerate them from the same pinned commits
 when a dependency version changes; do not edit the generated headers by hand.
 
+The static MagickWand codec libraries (ImageMagick, zlib, libpng,
+libjpeg-turbo and libtiff) are compiled with `ReleaseFast` when the application
+is built in Debug mode. Without native optimization, decoding and PNG-encoding
+the 117-frame walkthrough GIF in `example-image` takes about 39 seconds;
+optimizing these pinned libraries reduces that to about 2 seconds while Zig
+sources keep their Debug checks.
+
 ## Rebuilding
 
 ```sh

@@ -14,6 +14,15 @@ const std = @import("std");
 
 pub const image_magick_version = "7.1.2-36";
 
+/// The pinned C codecs are optimized even in Debug application builds.
+/// Unoptimized ImageMagick/libpng took ~39s to decode and PNG-encode the
+/// 117-frame Swift walkthrough GIF; an optimized build takes ~2s. Keeping
+/// the C libraries optimized makes UI tests and Debug examples usable without
+/// changing Zig's own debug checks.
+fn nativeOptimize(optimize: std.builtin.Optimize) std.builtin.Optimize {
+    return if (optimize == .debug) .fast else optimize;
+}
+
 pub fn configKey(target: std.Build.ResolvedTarget) []const u8 {
     return switch (target.result.os.tag) {
         .windows => "windows-x86_64",
@@ -46,6 +55,7 @@ pub fn addBinding(
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.Optimize,
 ) *std.Build.Module {
+    const native_optimize = nativeOptimize(optimize);
     const key = configKey(target);
     const config_root = b.path(b.fmt("native/config/{s}", .{key}));
     const common_config = b.path("native/config/common");
@@ -57,7 +67,7 @@ pub fn addBinding(
     const zlib = b.addLibrary(.{
         .name = "minecode_zlib",
         .linkage = .static,
-        .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
+        .root_module = b.createModule(.{ .target = target, .optimize = native_optimize, .link_libc = true }),
     });
     if (target.result.os.tag == .linux) {
         zlib.root_module.addCSourceFiles(.{
@@ -77,7 +87,7 @@ pub fn addBinding(
     const png = b.addLibrary(.{
         .name = "minecode_png",
         .linkage = .static,
-        .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
+        .root_module = b.createModule(.{ .target = target, .optimize = native_optimize, .link_libc = true }),
     });
     png.root_module.addCSourceFiles(.{
         .root = png_root,
@@ -92,7 +102,7 @@ pub fn addBinding(
     const jpeg = b.addLibrary(.{
         .name = "minecode_jpeg",
         .linkage = .static,
-        .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
+        .root_module = b.createModule(.{ .target = target, .optimize = native_optimize, .link_libc = true }),
     });
     jpeg.root_module.addCSourceFiles(.{
         .root = jpeg_root,
@@ -106,7 +116,7 @@ pub fn addBinding(
     const tiff = b.addLibrary(.{
         .name = "minecode_tiff",
         .linkage = .static,
-        .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
+        .root_module = b.createModule(.{ .target = target, .optimize = native_optimize, .link_libc = true }),
     });
     if (target.result.os.tag == .windows) {
         tiff.root_module.addCSourceFiles(.{
@@ -148,7 +158,7 @@ pub fn addBinding(
     const core = b.addLibrary(.{
         .name = "minecode_MagickCore",
         .linkage = .static,
-        .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
+        .root_module = b.createModule(.{ .target = target, .optimize = native_optimize, .link_libc = true }),
     });
     core.root_module.addCSourceFiles(.{
         .root = image_magick,
@@ -189,7 +199,7 @@ pub fn addBinding(
     const wand = b.addLibrary(.{
         .name = "minecode_MagickWand",
         .linkage = .static,
-        .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
+        .root_module = b.createModule(.{ .target = target, .optimize = native_optimize, .link_libc = true }),
     });
     wand.root_module.addCSourceFiles(.{
         .root = image_magick,
