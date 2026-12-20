@@ -306,7 +306,10 @@ With the Explorer focused, `F2` renames, `Delete` deletes, and
 `Shift+Delete` permanently deletes. New names are validated as in VS Code
 (duplicate, invalid character and reserved names are rejected); rename and
 delete confirmations honor `explorer.confirmDelete`, and deletion warns about
-unsaved changes and read-only files.
+unsaved changes and read-only files. Creating and renaming edit the name
+inline in the Explorer row: Enter confirms, Escape cancels, moving focus
+accepts valid names, and `F2` cycles the selected prefix, whole name and
+extension while renaming a file.
 **Open Recent...** lists folders, workspaces and files. **Clear Recently
 Opened...** asks for confirmation before clearing both application-wide
 recents and the current workspace's recent files. **Reopen Closed Editor**

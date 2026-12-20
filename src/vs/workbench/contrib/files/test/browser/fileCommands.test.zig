@@ -3,6 +3,7 @@
 const expectLine = window_fixture.expectLine;
 const std = @import("std");
 const Io = std.Io;
+const ui = @import("ui");
 const time_compat = @import("../../../../../base/common/timeCompat.zig");
 const seedFile = window_fixture.seedFile;
 const window_fixture = @import("../../../../test/browser/workbenchTestServices.zig");
@@ -10,6 +11,8 @@ const window_fixture = @import("../../../../test/browser/workbenchTestServices.z
 pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, comptime git_fixture: type, comptime native: type) type {
     const TestWindow = window_fixture.TestWindow(Desktop.TerminalWorkbench, createView);
     const Workbench = Desktop.TerminalWorkbench;
+    const renderFrame = Desktop.renderFrame;
+    const dispatchWindowKey = TestWindow.dispatchWindowKey;
     const pumpDiffForTests = git_fixture.pumpDiffForTests;
     const pumpOpenForTests = TestWindow.pumpOpenForTests;
     const pumpSidebarForTests = native.pumpSidebarForTests;
@@ -196,17 +199,23 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             const wb = window.workbench;
             try wb.initSidebar(root);
             pumpSidebarForTests(wb);
+            var frame_out: std.Io.Writer.Allocating = .init(a);
+            defer frame_out.deinit();
+            try renderFrame(wb, &frame_out.writer);
             const picker = wb.quick_access.inputService().pickerRef();
+            var enter = ui.KeyEvent{ .key = .enter };
             try wb.commands.execute("explorer.newFolder");
-            try picker.setValue("nested");
-            picker.accept();
+            const folder_edit = wb.explorer.view.?.activeInlineEdit() orelse return error.MissingInlineEdit;
+            try folder_edit.setValue("nested");
+            try std.testing.expect(dispatchWindowKey(wb, &enter));
             try wb.bulk_edit_service.file_jobs.await(wb.window_events.io);
             pumpSidebarForTests(wb);
             var nested = try tmp.dir.openDir(io, "nested", .{});
             defer nested.close(io);
             try wb.commands.execute("explorer.newFile");
-            try picker.setValue("new.txt");
-            picker.accept();
+            const file_edit = wb.explorer.view.?.activeInlineEdit() orelse return error.MissingInlineEdit;
+            try file_edit.setValue("new.txt");
+            try std.testing.expect(dispatchWindowKey(wb, &enter));
             try wb.bulk_edit_service.file_jobs.await(wb.window_events.io);
             pumpOpenForTests(wb);
             try std.testing.expectEqualStrings("new.txt", wb.activeTab().?.input.getName());

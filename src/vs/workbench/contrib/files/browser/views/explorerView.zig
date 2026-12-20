@@ -29,6 +29,10 @@ const abstract_tree = @import("../../../../../base/browser/ui/tree/abstractTree.
 const file_icon = @import("../../../../services/themes/browser/fileIconThemeData.zig");
 const explorer_css = @import("../media/explorerviewlet_css.zig");
 const tree_css = @import("../../../../../base/browser/ui/tree/media/tree_css.zig");
+const workbench_views = @import("../../../../common/views.zig");
+const inline_edit_mod = @import("../../../../browser/parts/views/inlineEditInputBox.zig");
+const InlineEditInputBox = inline_edit_mod.InlineEditInputBox;
+const severity_mod = @import("../../../../../base/common/severity.zig");
 
 const ExplorerItem = explorer.ExplorerItem;
 const ExplorerModel = explorer.ExplorerModel;
@@ -159,6 +163,11 @@ pub const ExplorerContextKeys = struct {
     }
 };
 
+pub const EditableState = struct {
+    stat: *ExplorerItem,
+    data: workbench_views.IEditableData,
+};
+
 pub const Sidebar = struct {
     pub const ID = "explorer";
     allocator: Allocator,
@@ -199,6 +208,18 @@ pub const Sidebar = struct {
     files_configuration: ?*files_configuration_mod.FilesConfigurationService = null,
     file_service: ?*const file_system.IFileService = null,
     readonly_listener: ?SignalSubscription = null,
+    /// Port of `ExplorerService.editable`: one item is editable at a time.
+    editable: ?EditableState = null,
+    /// Bumped whenever a new editable payload is installed so row templates
+    /// rebuild their inline input exactly when the editing transaction changes.
+    editable_generation: u64 = 0,
+    /// Set after the inline input finishes so a frame rendered before
+    /// `on_finish` clears the editable state does not recreate the input.
+    edit_finished: bool = false,
+    active_inline_edit: ?*InlineEditInputBox = null,
+    edit_message_node: ?*ui.Node = null,
+    rendering_body: bool = false,
+    disposing: bool = false,
 
     /// Test/standalone entry point: uses the caller's Io for both the model and
     /// the async listing jobs.
@@ -238,6 +259,7 @@ pub const Sidebar = struct {
             .sort_order = readSortOrder(configuration, explorer_model),
         };
         errdefer self.files_filter.deinit();
+        self.files_filter.editable_predicate = .{ .context = self, .is_editable = isItemEditable };
         try self.files_filter.attachConfiguration();
         errdefer self.list_focus.deinit();
 
@@ -296,6 +318,13 @@ pub const Sidebar = struct {
     }
 
     pub fn deinit(self: *Sidebar) void {
+        self.disposing = true;
+        if (self.editable) |editing| {
+            self.editable = null;
+            self.edit_finished = false;
+            editing.data.on_finish(editing.data.context, "", false);
+        }
+        self.files_filter.editable_predicate = null;
         if (self.color_listener) |listener| listener.dispose();
         if (self.editor_listener) |listener| listener.dispose();
         if (self.readonly_listener) |listener| listener.dispose();
@@ -310,7 +339,147 @@ pub const Sidebar = struct {
         self.data_source.delivery.schedule(null);
         self.files_filter.deinit();
         self.model.deinit();
+        self.active_inline_edit = null;
         self.allocator.destroy(self);
+    }
+
+    fn isItemEditable(context: *anyopaque, item: *ExplorerItem) bool {
+        const self: *Sidebar = @ptrCast(@alignCast(context));
+        return self.getEditableData(item) != null;
+    }
+
+    pub fn setEditable(self: *Sidebar, stat: *ExplorerItem, data: ?workbench_views.IEditableData) !void {
+        if (self.disposing) {
+            if (data == null) {
+                self.editable = null;
+                self.edit_finished = false;
+            }
+            return;
+        }
+        if (data) |value| {
+            self.editable = .{ .stat = stat, .data = value };
+            self.editable_generation +%= 1;
+            self.edit_finished = false;
+        } else {
+            self.editable = null;
+            self.edit_finished = false;
+        }
+        const is_editing = self.isEditable(stat);
+        try self.viewSetEditable(stat, is_editing);
+    }
+
+    pub fn getEditable(self: *const Sidebar) ?EditableState {
+        return self.editable;
+    }
+
+    pub fn getEditableData(self: *const Sidebar, stat: *ExplorerItem) ?workbench_views.IEditableData {
+        const editing = self.editable orelse return null;
+        return if (editing.stat == stat) editing.data else null;
+    }
+
+    /// Upstream `isEditable(stat)` treats an omitted item as "any item is being
+    /// edited"; Zig callers pass `null` for that form.
+    pub fn isEditable(self: *const Sidebar, stat: ?*ExplorerItem) bool {
+        const editing = self.editable orelse return false;
+        if (stat) |item| return editing.stat == item;
+        return true;
+    }
+
+    pub fn activeInlineEdit(self: *const Sidebar) ?*InlineEditInputBox {
+        return self.active_inline_edit;
+    }
+
+    fn viewSetEditable(self: *Sidebar, stat: *ExplorerItem, is_editing: bool) !void {
+        const parent = stat.parent;
+        if (is_editing) {
+            self.horizontalScrollingEditing();
+            if (parent) |folder| self.expandFolderForEditing(folder);
+            self.refreshEditingParent(parent) catch {};
+            self.revealEditingItem(stat);
+            self.rerenderBody();
+        } else {
+            self.restoreHorizontalScrollingEditing();
+            self.refreshEditingParent(parent) catch {};
+            self.rerenderBody();
+            self.focusTreeDom();
+        }
+    }
+
+    fn horizontalScrollingEditing(self: *Sidebar) void {
+        _ = self;
+        // The terminal tree does not paint horizontal overflow rows; the
+        // upstream option toggle (`insert`/`remove('highlight')`) has no DOM
+        // class counterpart. Editing keeps the tree visible on the same path.
+    }
+
+    fn restoreHorizontalScrollingEditing(self: *Sidebar) void {
+        _ = self;
+    }
+
+    fn expandFolderForEditing(self: *Sidebar, folder: *ExplorerItem) void {
+        if (!self.show_roots and folder.parent == null) return;
+        if (!self.tree.hasNode(folder)) return;
+        if (self.tree.isCollapsed(folder)) {
+            _ = self.tree.expand(folder, false);
+        }
+    }
+
+    fn refreshEditingParent(self: *Sidebar, parent: ?*ExplorerItem) !void {
+        if (parent) |folder| {
+            self.updateTreeForParent(folder);
+        } else {
+            _ = try self.tree.updateChildren(null, false, true);
+        }
+        self.updateContextKeys();
+    }
+
+    fn revealEditingItem(self: *Sidebar, stat: *ExplorerItem) void {
+        if (self.editingRowIndex(stat)) |index| {
+            self.tree.tree.view.widget.view.revealAt(index, 0);
+        }
+    }
+
+    fn editingRowIndex(self: *Sidebar, stat: *ExplorerItem) ?usize {
+        for (0..self.count()) |index| {
+            const row = self.tree.renderedRow(index) orelse continue;
+            for (row.elements) |node| {
+                if (node.element == stat) return index;
+            }
+        }
+        return null;
+    }
+
+    fn rerenderBody(self: *Sidebar) void {
+        if (self.disposing) return;
+        if (self.list_body.element == null) return;
+        const rect = self.last_rect;
+        const width = rect.w.snap();
+        const height = rect.h.snap();
+        if (width == 0 or height <= self.header_rows) return;
+        const x = rect.x.snap();
+        const y = rect.y.snap() + self.header_rows;
+        self.renderDomBody(x, y, width, height - self.header_rows) catch return;
+        if (self.list_body.element) |body| {
+            if (body.ownerDocument().defaultView()) |window| window.requestPresentation();
+        }
+    }
+
+    fn focusTreeDom(self: *Sidebar) void {
+        const host = if (self.tree.tree.view.widget.view.dom_host) |*mounted| mounted else return;
+        var node: ?*ui.Node = host.parent;
+        while (node) |candidate| : (node = candidate.parent) {
+            if (candidate.isFocusableFlag()) {
+                _ = candidate.focus();
+                return;
+            }
+        }
+        if (host.doc.root) |root| _ = root.focus();
+    }
+
+    fn inlineEditHasFocus(self: *const Sidebar) bool {
+        const edit = self.active_inline_edit orelse return false;
+        const node = edit.inputElement() orelse return false;
+        return node.ownerDocument().focusedElement() == node;
     }
 
     /// Enables async interactive expansion. Initialization already starts with
@@ -393,6 +562,13 @@ pub const Sidebar = struct {
             if (done or !self.tree.hasPending()) {
                 self.allocator.free(path);
                 self.pending_reveal = null;
+                changed = true;
+            }
+        }
+        if (self.editable) |editing| {
+            if (!self.edit_finished and self.active_inline_edit == null and self.editingRowIndex(editing.stat) != null) {
+                self.revealEditingItem(editing.stat);
+                self.rerenderBody();
                 changed = true;
             }
         }
@@ -565,7 +741,26 @@ pub const Sidebar = struct {
 
     fn onListScroll(context: *anyopaque) void {
         const self: *Sidebar = @ptrCast(@alignCast(context));
+        if (!self.rendering_body) {
+            if (self.editable) |editing| {
+                const view = &self.tree.tree.view.widget.view;
+                if (view.viewport_height > 0 and !self.isEditingItemVisible(editing.stat)) {
+                    // Upstream `tree.onDidScroll` cancels editing when the
+                    // edited row has been scrolled out of view.
+                    editing.data.on_finish(editing.data.context, "", false);
+                }
+            }
+        }
         self.list_focus.notifyScrollChanged();
+    }
+
+    fn isEditingItemVisible(self: *Sidebar, stat: *ExplorerItem) bool {
+        const view = &self.tree.tree.view.widget.view;
+        if (view.viewport_height <= 0) return true;
+        const index = self.editingRowIndex(stat) orelse return false;
+        const top = view.range_map.positionAt(@intCast(index));
+        const height = view.elementHeight(index);
+        return top + height > view.scroll_top and top < view.scroll_top + view.viewport_height;
     }
 
     fn treeElementState(context: *anyopaque) ?list_service.TreeElementState {
@@ -709,6 +904,9 @@ pub const Sidebar = struct {
     }
 
     pub fn handleKey(self: *Sidebar, event: *const ui.KeyEvent) !Action {
+        // Keep editing keys and any unconsumed keys from the focused inline
+        // input away from tree navigation, like the browser input focus.
+        if (self.inlineEditHasFocus()) return .none;
         // While the sticky widget owns the focus, upstream's
         // `list.stickyScroll*` commands take priority over the Explorer's own
         // Enter/Space handling. Tab enters the widget (the terminal analogue of
@@ -753,6 +951,16 @@ pub const Sidebar = struct {
     /// ExplorerView's tree open listener. A single press can select a
     /// folder or a sticky row without producing an editor open request.
     pub fn handleBodyMouse(self: *Sidebar, event: *const ui.MouseEvent) !bool {
+        if (self.active_inline_edit) |edit| {
+            if (edit.inputElement()) |input| {
+                if (event.target) |target| {
+                    if (input.contains(target)) {
+                        if (event.kind == .wheel) return self.handleMouse(event);
+                        return true;
+                    }
+                }
+            }
+        }
         if ((event.kind == .down or event.kind == .dblclick) and (event.button == .left or event.button == .none)) {
             const detail = if (event.kind == .dblclick) @max(event.detail, 2) else event.detail;
             if (try self.handleClickInternal(event.x, event.y, event.target, detail, event.mods)) |path| {
@@ -889,6 +1097,7 @@ pub const Sidebar = struct {
             const resource = try std.fs.path.join(self.allocator, &.{ parent.resource, name });
             defer self.allocator.free(resource);
             const child = try ExplorerItem.create(self.allocator, resource, name, null, folder or parts.peek() != null);
+            if (child.is_directory) child.is_directory_resolved = true;
             parent.addChild(child) catch |err| {
                 child.destroy();
                 return err;
@@ -1179,6 +1388,8 @@ pub const Sidebar = struct {
         width: usize,
         rows: usize,
     ) !void {
+        self.rendering_body = true;
+        defer self.rendering_body = false;
         const background = sidebarBackgroundColor(self.theme);
         const root = try self.list_body.layout(x, y, width, rows, background);
         const doc = root.ownerDocument();
@@ -1188,9 +1399,114 @@ pub const Sidebar = struct {
             ui.scroll_view.default_thumb_color;
         self.tree.tree.view.widget.view.setScrollbarColors(null, thumb_color);
         try self.tree.renderDom(doc, root, ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(rows)), background);
+        try self.renderEditMessage(root, width, rows);
     }
 
+    fn renderEditMessage(self: *Sidebar, root: *ui.Node, width: usize, rows: usize) !void {
+        const edit = self.active_inline_edit orelse return self.hideEditMessage();
+        const message = edit.validationMessage() orelse return self.hideEditMessage();
+        if (message.content.len == 0) return self.hideEditMessage();
+        const editing = self.editable orelse return self.hideEditMessage();
+        const index = self.editingRowIndex(editing.stat) orelse return self.hideEditMessage();
+        const row = self.tree.renderedRow(index) orelse return self.hideEditMessage();
+        const view = &self.tree.tree.view.widget.view;
+        const relative_top = view.range_map.positionAt(@intCast(index)) - view.scroll_top;
+        if (relative_top + 1.0 <= 0 or relative_top >= @as(f64, @floatFromInt(rows))) return self.hideEditMessage();
+        const row_top: i64 = @intFromFloat(@floor(relative_top));
+        _ = row;
+        const x: usize = 0;
+        const message_width = width;
+        if (message_width == 0) return self.hideEditMessage();
+        const colors = validationMessageColors(self.theme, message.severity);
+        const doc = root.ownerDocument();
+        var plain: std.ArrayList(u8) = .empty;
+        defer plain.deinit(self.allocator);
+        var bold_flags: std.ArrayList(bool) = .empty;
+        defer bold_flags.deinit(self.allocator);
+        try stripValidationMarkup(self.allocator, &plain, &bold_flags, message.content);
+        var lines: std.ArrayList(ValidationLine) = .empty;
+        defer lines.deinit(self.allocator);
+        try wrapValidationMessage(self.allocator, &lines, doc, plain.items, message_width);
+        if (lines.items.len == 0) return self.hideEditMessage();
+
+        const rows_i: i64 = @intCast(rows);
+        const below: i64 = row_top + 1;
+        var message_top: i64 = 0;
+        if (below >= 0 and below < rows_i) {
+            const available_below: usize = @intCast(rows_i - below);
+            if (lines.items.len <= available_below) {
+                message_top = below;
+            } else if (row_top > 0 and lines.items.len <= @as(usize, @intCast(row_top))) {
+                message_top = row_top - @as(i64, @intCast(lines.items.len));
+            } else {
+                message_top = below;
+            }
+        } else if (row_top > 0) {
+            const above = @as(usize, @intCast(row_top));
+            if (lines.items.len <= above) {
+                message_top = row_top - @as(i64, @intCast(lines.items.len));
+            } else {
+                message_top = 0;
+            }
+        }
+        if (message_top < 0) message_top = 0;
+        if (message_top >= rows_i) message_top = rows_i - 1;
+        const start_row: usize = @intCast(message_top);
+        const available_rows = rows -| start_row;
+        const line_count = @min(lines.items.len, available_rows);
+
+        const node = if (self.edit_message_node) |existing| blk: {
+            if (existing.parent != root) _ = try root.appendChild(existing);
+            break :blk existing;
+        } else blk: {
+            const created = try doc.createElement(.div);
+            _ = try root.appendChild(created);
+            self.edit_message_node = created;
+            break :blk created;
+        };
+        try node.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(x) },
+            .top = .{ .cells = @floatFromInt(start_row) },
+            .width = .{ .cells = @floatFromInt(message_width) },
+            .height = .{ .cells = @floatFromInt(line_count) },
+            .display = .block,
+            .white_space = .pre,
+            .overflow = .hidden,
+            .z_index = 300,
+            .pointer_events = .none,
+            .background = colors.bg,
+            .color = colors.fg,
+        });
+        node.clearChildren();
+        for (lines.items[0..line_count], 0..) |line, line_index| {
+            try appendValidationLine(
+                doc,
+                node,
+                plain.items,
+                bold_flags.items,
+                line,
+                line_index,
+                message_width,
+                colors.fg,
+            );
+        }
+    }
+
+    fn hideEditMessage(self: *Sidebar) void {
+        const node = self.edit_message_node orelse return;
+        var style = node.style();
+        if (style.display) |display| {
+            if (display == .none) return;
+        }
+        style.display = .none;
+        node.setStyle(style) catch {};
+    }
+
+    const F2SelectionState = enum { prefix, all, suffix };
+
     const ExplorerDomTemplate = struct {
+        sidebar: *Sidebar,
         surface: *ui.Node,
         indent: *ui.Node,
         twistie: *ui.Node,
@@ -1198,6 +1514,12 @@ pub const Sidebar = struct {
         icon_text: *ui.Node,
         gap_after_icon: *ui.Node,
         label: *ui.Node,
+        input_container: *ui.Node,
+        inline_edit: ?*InlineEditInputBox = null,
+        editing_item: ?*ExplorerItem = null,
+        editing_generation: u64 = 0,
+        editing_collapsed: bool = false,
+        f2_selection: F2SelectionState = .prefix,
     };
 
     fn explorerDomRenderer(sidebar: *Sidebar) list.DomRenderer {
@@ -1206,16 +1528,33 @@ pub const Sidebar = struct {
             .template_id = 0,
             .render_template = renderExplorerTemplate,
             .render_element = renderExplorerElement,
+            .dispose_element = disposeExplorerElement,
             .dispose_template = disposeExplorerTemplate,
         };
     }
 
+    fn disposeTemplateInlineEdit(template: *ExplorerDomTemplate) void {
+        if (template.inline_edit) |edit| {
+            edit.destroy();
+        }
+        template.inline_edit = null;
+        template.editing_item = null;
+        template.editing_generation = 0;
+    }
+
+    fn disposeExplorerElement(_: *anyopaque, _: list.Element, _: usize, template_ptr: *anyopaque) void {
+        const template: *ExplorerDomTemplate = @ptrCast(@alignCast(template_ptr));
+        disposeTemplateInlineEdit(template);
+    }
+
     fn disposeExplorerTemplate(_: *anyopaque, template_ptr: *anyopaque) void {
         const template: *ExplorerDomTemplate = @ptrCast(@alignCast(template_ptr));
+        disposeTemplateInlineEdit(template);
         template.surface.ownerDocument().allocator.destroy(template);
     }
 
-    fn renderExplorerTemplate(_: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
+    fn renderExplorerTemplate(context: *anyopaque, container: *ui.Node) anyerror!*anyopaque {
+        const sidebar: *Sidebar = @ptrCast(@alignCast(context));
         const doc = container.ownerDocument();
         const template = try doc.allocator.create(ExplorerDomTemplate);
         errdefer doc.allocator.destroy(template);
@@ -1270,7 +1609,20 @@ pub const Sidebar = struct {
         try label.setStyle(.{ .flex_shrink = 1, .min_width = .{ .cells = 0 }, .white_space = .pre, .overflow = .hidden });
         _ = try surface.appendChild(label);
 
+        const input_container = try doc.createElement(.div);
+        try input_container.setStyle(.{
+            .position = .relative,
+            .display = .none,
+            .flex_grow = 1,
+            .flex_shrink = 1,
+            .min_width = .{ .cells = 0 },
+            .height = .{ .cells = 1 },
+            .overflow = .hidden,
+        });
+        _ = try surface.appendChild(input_container);
+
         template.* = .{
+            .sidebar = sidebar,
             .surface = surface,
             .indent = indent,
             .twistie = twistie,
@@ -1278,8 +1630,89 @@ pub const Sidebar = struct {
             .icon_text = icon_text,
             .gap_after_icon = gap_after_icon,
             .label = label,
+            .input_container = input_container,
         };
         return @ptrCast(template);
+    }
+
+    fn onInlineEditDisposed(context: ?*anyopaque, box: *InlineEditInputBox, finished: bool) void {
+        const template: *ExplorerDomTemplate = @ptrCast(@alignCast(context orelse return));
+        if (template.inline_edit == box) template.inline_edit = null;
+        const sidebar = template.sidebar;
+        if (sidebar.active_inline_edit == box) sidebar.active_inline_edit = null;
+        if (finished) sidebar.edit_finished = true;
+    }
+
+    fn onInlineEditChanged(context: ?*anyopaque, widget: *InlineEditInputBox, value: []const u8) void {
+        const template: *ExplorerDomTemplate = @ptrCast(@alignCast(context orelse return));
+        if (template.inline_edit != widget) return;
+        const stat = template.editing_item orelse return;
+        _ = template.sidebar.applyExplorerIcon(template, stat, value, template.editing_collapsed) catch {};
+    }
+
+    fn onInlineEditKeyDown(context: ?*anyopaque, event: *ui.KeyEvent) void {
+        const template: *ExplorerDomTemplate = @ptrCast(@alignCast(context orelse return));
+        if (event.key != .f2) return;
+        const edit = template.inline_edit orelse return;
+        const stat = template.editing_item orelse return;
+        if (stat.is_directory) return;
+        const value = edit.input_box.getValue();
+        const dot_index = std.mem.lastIndexOfScalar(u8, value, '.') orelse return;
+        switch (template.f2_selection) {
+            .prefix => {
+                template.f2_selection = .all;
+                edit.input_box.select(.{ .start = 0, .end = value.len });
+            },
+            .all => {
+                template.f2_selection = .suffix;
+                edit.input_box.select(.{ .start = dot_index + 1, .end = value.len });
+            },
+            .suffix => {
+                template.f2_selection = .prefix;
+                edit.input_box.select(.{ .start = 0, .end = dot_index });
+            },
+        }
+        event.preventDefault();
+        event.stopPropagation();
+    }
+
+    fn applyExplorerIcon(
+        self: *Sidebar,
+        template: *ExplorerDomTemplate,
+        stat: *ExplorerItem,
+        value: []const u8,
+        collapsed: bool,
+    ) !bool {
+        const icons: file_icon.FileIconThemeData = if (self.theme_service) |service| service.getFileIconTheme() else .{};
+        const fallback_name = if (stat.name.len > 0) stat.name else " ";
+        const name = if (value.len > 0) value else fallback_name;
+        const resolved_icon = if (stat.is_directory)
+            icons.forFolder(name, !collapsed)
+        else
+            icons.forFile(name, null);
+        if (resolved_icon) |icon| {
+            var icon_buf: [4]u8 = undefined;
+            const icon_len = std.unicode.utf8Encode(icon.glyph, &icon_buf) catch 0;
+            if (icon_len > 0) try template.icon_text.setTextContent(icon_buf[0..icon_len]);
+            try template.icon_box.setStyle(.{ .width = .{ .cells = 1 }, .flex_shrink = 0, .display = .block, .color = icon.color });
+            try template.gap_after_icon.setStyle(.{ .width = .{ .cells = 1 }, .flex_shrink = 0, .display = .block });
+            return true;
+        }
+        try template.icon_box.setStyle(.{ .display = .none });
+        try template.gap_after_icon.setStyle(.{ .display = .none });
+        return false;
+    }
+
+    fn rowContentWidth(self: *const Sidebar) usize {
+        const view = &self.tree.tree.view.widget.view;
+        if (view.dom_host) |*host| return host.contentWidth();
+        return self.last_rect.w.snap();
+    }
+
+    fn inlineInputWidth(self: *const Sidebar, indent_width: usize, has_icon: bool) usize {
+        const total = self.rowContentWidth();
+        const consumed = row_padding + indent_width + 1 + 1 + (if (has_icon) @as(usize, 2) else 0);
+        return @max(total -| consumed, 1);
     }
 
     fn renderExplorerElement(
@@ -1298,7 +1731,19 @@ pub const Sidebar = struct {
             self.tree.renderedRow(index) orelse return;
         const elements = row_data.elements;
         if (elements.len == 0) return;
-        const item = elements[elements.len - 1].element orelse return;
+        const last_item = elements[elements.len - 1].element orelse return;
+
+        var editable_stat: ?*ExplorerItem = null;
+        if (!details.sticky) {
+            for (elements) |element_node| {
+                const candidate = element_node.element orelse continue;
+                if (self.getEditableData(candidate) != null) {
+                    editable_stat = candidate;
+                    break;
+                }
+            }
+        }
+        const display_item = editable_stat orelse last_item;
 
         const sticky_highlight = details.sticky and (details.sticky_hovered or details.sticky_focused);
         var fg = domFileForeground;
@@ -1307,7 +1752,7 @@ pub const Sidebar = struct {
             if (details.selected) {
                 fg = palette.color(if (details.focused) "list.activeSelectionForeground" else "list.inactiveSelectionForeground", .{ 245, 245, 245 });
                 bg = palette.color(if (details.focused) "list.activeSelectionBackground" else "list.inactiveSelectionBackground", .{ 55, 65, 80 });
-            } else if (item.is_directory) {
+            } else if (display_item.is_directory) {
                 fg = palette.color("symbolIcon.folderForeground", .{ 170, 190, 210 });
             } else {
                 fg = palette.color("sideBar.foreground", .{ 190, 190, 190 });
@@ -1375,38 +1820,272 @@ pub const Sidebar = struct {
             .color = if (details.render_indent_guides) guide_color else fg,
         });
 
-        const glyph = if (item.is_directory)
+        // The twistie belongs to the row's final element; an editable stat may
+        // be an earlier segment of a compressed chain.
+        const glyph = if (last_item.is_directory)
             theme_colors_mod.treeTwistie(self.theme, !row_data.collapsed)
         else
             " ";
         try template.twistie.setTextContent(glyph);
 
-        const icons: file_icon.FileIconThemeData = if (self.theme_service) |service| service.getFileIconTheme() else .{};
-        const resolved_icon = if (item.is_directory)
-            icons.forFolder(item.name, !row_data.collapsed)
-        else
-            icons.forFile(item.name, null);
-        if (resolved_icon) |icon| {
-            var icon_buf: [4]u8 = undefined;
-            const icon_len = std.unicode.utf8Encode(icon.glyph, &icon_buf) catch 0;
-            if (icon_len > 0) try template.icon_text.setTextContent(icon_buf[0..icon_len]);
-            try template.icon_box.setStyle(.{ .width = .{ .cells = 1 }, .flex_shrink = 0, .display = .block, .color = icon.color });
-            try template.gap_after_icon.setStyle(.{ .width = .{ .cells = 1 }, .flex_shrink = 0, .display = .block });
-        } else {
-            try template.icon_box.setStyle(.{ .display = .none });
-            try template.gap_after_icon.setStyle(.{ .display = .none });
-        }
+        const label_style: ui.Style = .{
+            .flex_shrink = 1,
+            .min_width = .{ .cells = 0 },
+            .white_space = .pre,
+            .overflow = .hidden,
+        };
+        var input_style: ui.Style = .{
+            .position = .relative,
+            .flex_grow = 1,
+            .flex_shrink = 1,
+            .min_width = .{ .cells = 0 },
+            .height = .{ .cells = 1 },
+            .overflow = .hidden,
+        };
 
-        var label_text: std.ArrayList(u8) = .empty;
-        defer label_text.deinit(self.allocator);
-        for (elements, 0..) |element_node, element_index| {
-            const label_element = element_node.element orelse continue;
-            if (element_index > 0) try label_text.append(self.allocator, '/');
-            try label_text.appendSlice(self.allocator, label_element.name);
+        if (editable_stat) |stat| {
+            const current_value = if (template.inline_edit) |edit| edit.input_box.getValue() else stat.name;
+            const has_icon = try self.applyExplorerIcon(template, stat, current_value, row_data.collapsed);
+            try template.label.setStyle(.{ .display = .none, .flex_shrink = 1, .min_width = .{ .cells = 0 }, .white_space = .pre, .overflow = .hidden });
+            var shown_input = input_style;
+            shown_input.display = .block;
+            try template.input_container.setStyle(shown_input);
+            const matches = if (template.inline_edit) |edit|
+                !edit.disposed and template.editing_item == stat and template.editing_generation == self.editable_generation
+            else
+                false;
+            if (!matches) {
+                if (template.inline_edit) |edit| edit.destroy();
+                template.editing_item = stat;
+                template.editing_generation = self.editable_generation;
+                template.editing_collapsed = row_data.collapsed;
+                template.f2_selection = .prefix;
+                if (!self.edit_finished) {
+                    if (self.getEditableData(stat)) |editable_data| {
+                        const initial = stat.name;
+                        const last_dot = std.mem.lastIndexOfScalar(u8, initial, '.');
+                        const selection_end: usize = if (last_dot) |dot|
+                            (if (dot > 0 and !stat.is_directory) dot else initial.len)
+                        else
+                            initial.len;
+                        var options: InlineEditInputBox.Options = .{
+                            .aria_label = "Type file name. Press Enter to confirm or Escape to cancel.",
+                            .value = initial,
+                            .selection = .{ .start = 0, .end = selection_end },
+                            .width = self.inlineInputWidth(indent_width, has_icon),
+                        };
+                        if (self.theme) |palette| {
+                            options.background = palette.color("input.background", .{ 60, 60, 60 });
+                            options.foreground = palette.color("input.foreground", .{ 204, 204, 204 });
+                            options.selection_background = palette.color("editor.selectionBackground", .{ 38, 79, 120 });
+                            options.selection_foreground = palette.color("editor.selectionForeground", .{ 245, 245, 245 });
+                            options.placeholder_color = palette.color("input.placeholderForeground", .{ 128, 128, 128 });
+                        }
+                        const box = try InlineEditInputBox.create(
+                            self.allocator,
+                            template.input_container,
+                            editable_data,
+                            options,
+                        );
+                        template.inline_edit = box;
+                        box.on_disposed = .{ .context = template, .callback = onInlineEditDisposed };
+                        box.on_did_change = .{ .context = template, .callback = onInlineEditChanged };
+                        if (box.inputElement()) |input_node| {
+                            try input_node.addEventListener(.{ .context = template, .key_down = onInlineEditKeyDown });
+                        }
+                        self.active_inline_edit = box;
+                    }
+                }
+            } else if (template.inline_edit) |edit| {
+                template.editing_collapsed = row_data.collapsed;
+                try edit.resize(self.inlineInputWidth(indent_width, has_icon));
+            }
+            if (template.inline_edit != null) {
+                try template.input_container.setStyle(shown_input);
+            } else {
+                input_style.display = .none;
+                try template.input_container.setStyle(input_style);
+            }
+        } else {
+            if (template.inline_edit) |edit| edit.destroy();
+            template.editing_item = null;
+            template.editing_generation = 0;
+            _ = try self.applyExplorerIcon(template, last_item, last_item.name, row_data.collapsed);
+            var hidden_input = input_style;
+            hidden_input.display = .none;
+            try template.input_container.setStyle(hidden_input);
+            var visible_label = label_style;
+            visible_label.display = null;
+            try template.label.setStyle(visible_label);
+
+            var label_text: std.ArrayList(u8) = .empty;
+            defer label_text.deinit(self.allocator);
+            for (elements, 0..) |element_node, element_index| {
+                const label_element = element_node.element orelse continue;
+                if (element_index > 0) try label_text.append(self.allocator, '/');
+                try label_text.appendSlice(self.allocator, label_element.name);
+            }
+            try template.label.setTextContent(label_text.items);
         }
-        try template.label.setTextContent(label_text.items);
     }
 };
+
+const ValidationColors = struct { fg: ui.Color, bg: ui.Color };
+
+fn validationMessageColors(theme: ?*const theme_colors_mod.ThemeColors, message_severity: severity_mod.Severity) ValidationColors {
+    const defaults: ValidationColors = switch (message_severity) {
+        .Warning => .{ .fg = .{ .r = 204, .g = 167, .b = 0 }, .bg = .{ .r = 53, .g = 42, .b = 5 } },
+        .Info => .{ .fg = .{ .r = 55, .g = 148, .b = 255 }, .bg = .{ .r = 6, .g = 59, .b = 73 } },
+        else => .{ .fg = .{ .r = 248, .g = 128, .b = 112 }, .bg = .{ .r = 90, .g = 29, .b = 29 } },
+    };
+    if (theme) |palette| {
+        return switch (message_severity) {
+            .Warning => .{
+                .fg = palette.color("inputValidation.warningForeground", .{ defaults.fg.r, defaults.fg.g, defaults.fg.b }),
+                .bg = palette.color("inputValidation.warningBackground", .{ defaults.bg.r, defaults.bg.g, defaults.bg.b }),
+            },
+            .Info => .{
+                .fg = palette.color("inputValidation.infoForeground", .{ defaults.fg.r, defaults.fg.g, defaults.fg.b }),
+                .bg = palette.color("inputValidation.infoBackground", .{ defaults.bg.r, defaults.bg.g, defaults.bg.b }),
+            },
+            else => .{
+                .fg = palette.color("inputValidation.errorForeground", .{ defaults.fg.r, defaults.fg.g, defaults.fg.b }),
+                .bg = palette.color("inputValidation.errorBackground", .{ defaults.bg.r, defaults.bg.g, defaults.bg.b }),
+            },
+        };
+    }
+    return defaults;
+}
+
+const ValidationLine = struct { start: usize, end: usize };
+
+/// Turns `**bold**` markup from the upstream formatted validation message
+/// into plain bytes plus one bold flag per byte.
+fn stripValidationMarkup(
+    allocator: std.mem.Allocator,
+    plain: *std.ArrayList(u8),
+    bold_flags: *std.ArrayList(bool),
+    content: []const u8,
+) !void {
+    var bold = false;
+    var index: usize = 0;
+    while (index < content.len) {
+        if (index + 1 < content.len and content[index] == '*' and content[index + 1] == '*') {
+            bold = !bold;
+            index += 2;
+            continue;
+        }
+        const decoded = ui.dom.decodeAt(content, index);
+        const length = if (decoded.len == 0) 1 else decoded.len;
+        const end = @min(index + length, content.len);
+        try plain.appendSlice(allocator, content[index..end]);
+        try bold_flags.appendNTimes(allocator, bold, end - index);
+        index = end;
+    }
+}
+
+fn wrapValidationMessage(
+    allocator: std.mem.Allocator,
+    lines: *std.ArrayList(ValidationLine),
+    doc: *const ui.Document,
+    text: []const u8,
+    width: usize,
+) !void {
+    if (text.len == 0 or width == 0) return;
+    var position: usize = 0;
+    while (position < text.len) {
+        while (position < text.len and text[position] == ' ') position += 1;
+        if (position >= text.len) break;
+        const line_start = position;
+        var line_end = position;
+        var last_space: ?usize = null;
+        var used: usize = 0;
+        while (position < text.len) {
+            if (text[position] == '\n') {
+                line_end = position;
+                position += 1;
+                break;
+            }
+            const decoded = ui.dom.decodeAt(text, position);
+            const length = if (decoded.len == 0) 1 else decoded.len;
+            const end = @min(position + length, text.len);
+            const cells = doc.measureText(text[position..end]);
+            if (used + cells > width and position > line_start) {
+                if (text[position] == ' ') {
+                    line_end = position;
+                    position += 1;
+                } else if (last_space) |space| {
+                    if (space > line_start) {
+                        line_end = space;
+                        position = space + 1;
+                    } else {
+                        line_end = position;
+                    }
+                } else {
+                    line_end = position;
+                }
+                break;
+            }
+            if (text[position] == ' ') last_space = position;
+            used += cells;
+            position = end;
+            line_end = position;
+            if (used >= width and position < text.len and text[position] != ' ') {
+                if (last_space) |space| {
+                    if (space > line_start) {
+                        line_end = space;
+                        position = space + 1;
+                    }
+                }
+                break;
+            }
+        }
+        if (line_end == line_start and position < text.len) {
+            const decoded = ui.dom.decodeAt(text, position);
+            const length = if (decoded.len == 0) 1 else decoded.len;
+            line_end = @min(position + length, text.len);
+            position = line_end;
+        }
+        while (line_end > line_start and text[line_end - 1] == ' ') line_end -= 1;
+        try lines.append(allocator, .{ .start = line_start, .end = line_end });
+        while (position < text.len and text[position] == ' ') position += 1;
+    }
+}
+
+fn appendValidationLine(
+    doc: *ui.Document,
+    parent: *ui.Node,
+    plain: []const u8,
+    bold_flags: []const bool,
+    line: ValidationLine,
+    top: usize,
+    width: usize,
+    fg: ui.Color,
+) !void {
+    const row = try doc.createElement(.div);
+    try row.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = @floatFromInt(top) },
+        .width = .{ .cells = @floatFromInt(width) },
+        .height = .{ .cells = 1 },
+        .display = .block,
+        .white_space = .pre,
+        .overflow = .hidden,
+        .color = fg,
+    });
+    var position = line.start;
+    while (position < line.end) {
+        const bold = bold_flags[position];
+        var end = position + 1;
+        while (end < line.end and bold_flags[end] == bold) end += 1;
+        const text_node = try doc.createText(plain[position..end]);
+        try text_node.setStyle(.{ .color = fg, .bold = bold });
+        _ = try row.appendChild(text_node);
+        position = end;
+    }
+    _ = try parent.appendChild(row);
+}
 
 fn filterItem(context: *anyopaque, item: ?*ExplorerItem, parent_visibility: tree.TreeVisibility) tree.TreeVisibility {
     if (parent_visibility == .hidden) return .hidden;

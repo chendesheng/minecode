@@ -50,8 +50,9 @@ independent feedback. The UI library schedules expiry and requests repaint.
 The File contribution opens resource comparisons through the editor service.
 Disk and clipboard snapshots use distinct URI schemes. The working side
 shares its text model with the open editor. File, folder and workspace
-dialogs use Quick Input. The Explorer supplies the parent directory for
-creation, and the bulk edit service records the operation for undo.
+dialogs use Quick Input; Explorer file/folder creation and rename use the
+inline input box in the Explorer row. The bulk edit service records the
+creation/rename operation for undo.
 `NativeWorkspacesService` supplies the recently opened files, folders
 and workspace configurations from application storage. The terminal uses
 the service directly in place of the Electron IPC proxy. It is available
@@ -2158,18 +2159,24 @@ remains separate from the service's optional delegate.
   focus and read-only configuration changes. `validateFileName` and
   `extpath.isValidBasename` are ported with the upstream empty/whitespace,
   duplicate, slash, invalid-character, reserved-name, trailing-dot and length
-  rules. Terminal adaptation: the inline rename/create input box is the shared
-  Quick Input session with the existing name prefilled and selected; filename
-  validation updates the picker message and errors block accept. New
-  file/folder entries use bulk edit with the upstream undo labels and retry
-  prompt, rename edits the open editor tabs through the working-copy move flow,
-  and delete uses the upstream dirty-working-copy, read-only, irreversible and
-  restore-confirmation messages plus `explorer.confirmDelete`,
-  `explorer.enableUndo` and `explorer.confirmUndo` defaults. The deletion
-  "Do not ask me again" checkbox is not part of the terminal dialog contract,
-  the inline input's `F2` prefix/extension/all selection cycling is not ported
-  (the initial prefix selection is applied), and the disk provider does not
-  advertise Trash capability, so
+  rules. New file, new folder and rename use the ported inline input box
+  (`src/vs/workbench/browser/parts/views/inlineEditInputBox.zig`) rendered in
+  the Explorer row instead of a Quick Input session: `IEditableData`,
+  `NewExplorerItem`, the Explorer edit state, the prefilled prefix/suffix
+  selection, `F2` prefix/extension/all selection cycling, live validation,
+  Enter/Escape handling and focus-move accept/cancel follow upstream.
+  Terminal adaptations: `ui.InputBox` replaces the browser input element,
+  validation messages wrap over the rows below/above the edited row instead
+  of a context view, and blur commits synchronously rather than through a
+  `timeout(0)` turn; the browser input context menu cases are not applicable.
+  New file/folder entries use bulk edit with the upstream undo labels and
+  retry prompt, rename edits the open editor tabs through the working-copy
+  move flow, and delete uses the upstream dirty-working-copy, read-only,
+  irreversible and restore-confirmation messages plus
+  `explorer.confirmDelete`, `explorer.enableUndo` and
+  `explorer.confirmUndo` defaults. The deletion "Do not ask me again"
+  checkbox is not part of the terminal dialog contract, and the disk provider
+  does not advertise Trash capability, so
   `moveFileToTrash` is unavailable from the default Explorer keybindings.
   Selection fallback, model/tree refresh after create/rename/delete and the
   Vim `a`/`r`/`d` Explorer keys are covered by mounted workbench tests. The

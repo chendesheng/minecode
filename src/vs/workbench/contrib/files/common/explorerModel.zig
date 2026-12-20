@@ -170,7 +170,6 @@ pub const ExplorerItem = struct {
         for (self.children.items, 0..) |candidate, index| {
             if (candidate == child) {
                 _ = self.children.orderedRemove(index);
-                child.parent = null;
                 return;
             }
         }
@@ -198,7 +197,11 @@ pub const ExplorerItem = struct {
     fn updateResourceRecursive(self: *ExplorerItem) !void {
         var new_resource: []u8 = undefined;
         if (self.parent) |parent| {
-            new_resource = try std.fs.path.join(self.allocator, &.{ parent.resource, self.name });
+            if (self.name.len == 0) {
+                new_resource = try self.allocator.dupe(u8, parent.resource);
+            } else {
+                new_resource = try std.fs.path.join(self.allocator, &.{ parent.resource, self.name });
+            }
         } else {
             new_resource = try self.allocator.dupe(u8, self.name);
         }
@@ -276,6 +279,17 @@ pub const ExplorerItem = struct {
         for (self.children.items) |child| child.destroy();
         self.children.clearRetainingCapacity();
         self.is_directory_resolved = false;
+    }
+};
+
+/// Port of `NewExplorerItem` from `explorerModel.ts`: a placeholder child
+/// whose empty name and resolved-directory state keep it out of disk reads
+/// until the inline edit commits.
+pub const NewExplorerItem = struct {
+    pub fn create(allocator: Allocator, parent: *ExplorerItem, is_directory: bool) !*ExplorerItem {
+        const item = try ExplorerItem.create(allocator, "", "", parent, is_directory);
+        item.is_directory_resolved = true;
+        return item;
     }
 };
 

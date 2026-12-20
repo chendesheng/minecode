@@ -51,6 +51,7 @@ const platform = @import("../../../../base/common/platform.zig");
 const extpath = @import("../../../../base/common/extpath.zig");
 const strings = @import("../../../../base/common/strings.zig");
 const severity_mod = @import("../../../../base/common/severity.zig");
+const workbench_views = @import("../../../common/views.zig");
 const Expr = @import("../../../../platform/contextkey/common/contextkey.zig").Expr;
 const active: Expr = .{ .Defined = "activeEditor" };
 const has_folder: Expr = .{ .Greater = .{ .key = "workspaceFolderCount", .value = .{ .number = 0 } } };
@@ -447,97 +448,6 @@ fn findExplorerItem(view: *Sidebar, path: []const u8) ?*ExplorerItem {
     return null;
 }
 
-const PromptEnv = struct {
-    context: *anyopaque,
-    resolve: *const fn (*anyopaque) FileNameTarget,
-    submit: *const fn (*anyopaque, []const u8) void,
-    cancel: *const fn (*anyopaque) void,
-};
-
-/// Terminal adaptation of the Explorer inline edit input box: the same
-/// validation and accept/cancel semantics run through the shared quick input,
-/// with the file name prefilled and selected like upstream.
-const FileNamePrompt = struct {
-    allocator: std.mem.Allocator,
-    input: *quick.IQuickInputService,
-    env: PromptEnv,
-    message_buffer: [4096]u8 = undefined,
-    refs: usize = 1,
-    submitted: bool = false,
-
-    fn start(
-        allocator: std.mem.Allocator,
-        input: *quick.IQuickInputService,
-        placeholder: []const u8,
-        initial_value: []const u8,
-        selection: ?quick.ValueSelection,
-        env: PromptEnv,
-    ) !void {
-        const prompt = try allocator.create(FileNamePrompt);
-        errdefer allocator.destroy(prompt);
-        prompt.* = .{ .allocator = allocator, .input = input, .env = env };
-        input.showSession(.{
-            .placeholder = placeholder,
-            .value = initial_value,
-            .value_selection = selection,
-            .free_input = true,
-        }, .{
-            .context = prompt,
-            .on_accept = onAccept,
-            .on_hide = onHide,
-            .on_value = onValue,
-        }) catch |err| {
-            allocator.destroy(prompt);
-            env.cancel(env.context);
-            return err;
-        };
-    }
-
-    fn validate(self: *FileNamePrompt, value: []const u8) ?FileNameValidation {
-        var fba = std.heap.FixedBufferAllocator.init(self.message_buffer[0..]);
-        const target = self.env.resolve(self.env.context);
-        return validateFileName(fba.allocator(), target, value, platform.OS) catch null;
-    }
-
-    fn onValue(context: *anyopaque, value: []const u8) void {
-        const self: *FileNamePrompt = @ptrCast(@alignCast(context));
-        const result = self.validate(value);
-        _ = self.input.updateSession(self, .{
-            .validation_message = if (result) |message| message.content else "",
-        }) catch false;
-    }
-
-    fn onAccept(context: *anyopaque, value: []const u8, _: []const []const u8) void {
-        const self: *FileNamePrompt = @ptrCast(@alignCast(context));
-        if (self.validate(value)) |result| {
-            if (result.severity == .Error) {
-                _ = self.input.updateSession(self, .{ .validation_message = result.content }) catch false;
-                return;
-            }
-        }
-        const allocator = self.allocator;
-        const copy = allocator.dupe(u8, value) catch return;
-        defer allocator.free(copy);
-        self.refs += 1;
-        self.submitted = true;
-        self.input.hideSession(self);
-        self.env.submit(self.env.context, copy);
-        self.release();
-    }
-
-    fn onHide(context: *anyopaque) void {
-        const self: *FileNamePrompt = @ptrCast(@alignCast(context));
-        self.release();
-    }
-
-    fn release(self: *FileNamePrompt) void {
-        self.refs -= 1;
-        if (self.refs > 0) return;
-        if (!self.submitted) self.env.cancel(self.env.context);
-        self.allocator.destroy(self);
-    }
-};
-
 fn createExplorerItem(accessor: Accessor, folder: bool) !void {
     const ws = try accessor.get(workspace.workspace_context_service_id);
     const editors = try accessor.get(editor.editor_service_id);
@@ -548,99 +458,128 @@ fn createExplorerItem(accessor: Accessor, folder: bool) !void {
         if (folder) return error.OpenFolderOrWorkspaceFirst;
         return editors.newUntitled(null);
     }
-    var parent_path = roots[0].resource;
-    if (sidebar) |view| {
-        if (view.selectedNode()) |node| {
-            if (node.is_directory) {
-                parent_path = node.resource;
-            } else if (node.parent) |parent| {
-                parent_path = parent.resource;
-            }
-        } else if (view.model.roots.items.len > 0) {
-            parent_path = view.model.roots.items[0].resource;
-        }
+    const view = sidebar orelse return error.ExplorerViewUnavailable;
+
+    var parent_folder: ?*ExplorerItem = null;
+    if (view.selectedNode()) |node| {
+        parent_folder = if (node.is_directory) node else node.parent;
     }
+    if (parent_folder == null) {
+        if (view.model.roots.items.len == 0) return error.ExplorerRootMissing;
+        parent_folder = view.model.roots.items[0];
+    }
+    const folder_item = parent_folder.?;
     const files_configuration = try accessor.get(files_configuration_mod.service_id);
-    if (files_configuration.isReadonly(.{ .scheme = "file", .path = .{ .raw = parent_path } })) {
+    if (files_configuration.isReadonly(.{ .scheme = "file", .path = .{ .raw = folder_item.resource } })) {
         return error.ParentFolderIsReadonly;
     }
 
     const state = try ws.allocator.create(CreateState);
     state.* = .{
         .arena = .init(ws.allocator),
-        .parent = "",
+        .parent_folder = folder_item,
+        .new_item = null,
         .folder = folder,
         .editors = editors,
         .views = view_service,
         .edits = try accessor.get(bulk.bulk_edit_service_id),
         .notifications = try accessor.get(notify.notification_service_id),
     };
-    state.parent = state.arena.allocator().dupe(u8, parent_path) catch |err| {
-        state.destroy();
+    errdefer state.destroy();
+
+    const new_item = try explorer_model.NewExplorerItem.create(ws.allocator, folder_item, folder);
+    folder_item.addChild(new_item) catch |err| {
+        new_item.destroy();
         return err;
     };
-    try FileNamePrompt.start(
-        ws.allocator,
-        try accessor.get(quick.quick_input_service_id),
-        if (folder) "Folder name" else "File name",
-        "",
-        null,
-        .{ .context = state, .resolve = CreateState.resolveTarget, .submit = CreateState.onSubmit, .cancel = CreateState.onCancel },
-    );
+    state.new_item = new_item;
+    folder_item.sortChildren(view.sort_order);
+
+    const editable: workbench_views.IEditableData = .{
+        .context = state,
+        .validation_message = CreateState.validationMessage,
+        .on_finish = CreateState.onFinish,
+    };
+    view.setEditable(new_item, editable) catch |err| {
+        if (new_item.parent) |parent| parent.removeChild(new_item);
+        state.new_item = null;
+        new_item.destroy();
+        return err;
+    };
 }
 
 const CreateState = struct {
     arena: std.heap.ArenaAllocator,
-    parent: []const u8,
+    parent_folder: *ExplorerItem,
+    new_item: ?*ExplorerItem,
     folder: bool,
     editors: *editor.IEditorService,
     views: *views.IViewsService,
     edits: *bulk.IBulkEditService,
     notifications: *notify.INotificationService,
-    started: bool = false,
+    validation_buffer: [4096]u8 = undefined,
     effective_folder: bool = false,
     path: []const u8 = "",
     value: []const u8 = "",
     label: []const u8 = "",
 
     fn destroy(self: *CreateState) void {
+        if (self.new_item) |item| {
+            if (item.parent) |parent| parent.removeChild(item);
+            item.destroy();
+            self.new_item = null;
+        }
         const allocator = self.arena.child_allocator;
         self.arena.deinit();
         allocator.destroy(self);
     }
 
-    fn resolveTarget(context: *anyopaque) FileNameTarget {
+    fn validationMessage(context: *anyopaque, value: []const u8) ?workbench_views.EditableMessage {
         const self: *CreateState = @ptrCast(@alignCast(context));
-        var parent: ?*ExplorerItem = null;
-        if (self.views.getViewWithId(Sidebar)) |view| {
-            parent = findExplorerItem(view, self.parent);
-            if (parent == null and view.model.roots.items.len > 0) parent = view.model.roots.items[0];
-        }
-        return .{ .parent = parent, .existing = null, .existing_name = "", .resource = self.parent };
-    }
-
-    fn onSubmit(context: *anyopaque, value: []const u8) void {
-        const self: *CreateState = @ptrCast(@alignCast(context));
-        self.submit(value) catch |err| {
-            self.notifications.err(.{ .text = @errorName(err) });
-            self.destroy();
+        const item = self.new_item orelse return null;
+        var fba = std.heap.FixedBufferAllocator.init(self.validation_buffer[0..]);
+        const target: FileNameTarget = .{
+            .parent = item.parent,
+            .existing = item,
+            .existing_name = item.name,
+            .resource = item.resource,
         };
-    }
-
-    fn onCancel(context: *anyopaque) void {
-        const self: *CreateState = @ptrCast(@alignCast(context));
-        self.destroy();
-    }
-
-    fn submit(self: *CreateState, raw_value: []const u8) !void {
-        if (!self.started) {
-            const a = self.arena.allocator();
-            self.value = try a.dupe(u8, raw_value);
-            self.effective_folder = self.folder or std.mem.endsWith(u8, self.value, "/");
-            self.path = try joinExplorerPath(a, self.parent, self.value);
-            self.label = try std.fmt.allocPrint(a, "Create {s}", .{self.value});
-            self.started = true;
+        const result = validateFileName(fba.allocator(), target, value, platform.OS) catch return null;
+        if (result) |message| {
+            return .{ .content = message.content, .severity = message.severity };
         }
+        return null;
+    }
+
+    fn onFinish(context: *anyopaque, raw_value: []const u8, success: bool) void {
+        const self: *CreateState = @ptrCast(@alignCast(context));
+        const view = self.views.getViewWithId(Sidebar);
+        if (self.new_item) |item| {
+            if (item.parent) |parent| parent.removeChild(item);
+            if (view) |sidebar| {
+                if (sidebar.isEditable(item)) sidebar.setEditable(item, null) catch {};
+            }
+            self.new_item = null;
+            item.destroy();
+        }
+        if (!success) {
+            self.destroy();
+            return;
+        }
+        const a = self.arena.allocator();
+        self.value = a.dupe(u8, raw_value) catch {
+            self.destroy();
+            return;
+        };
+        self.effective_folder = self.folder or std.mem.endsWith(u8, self.value, "/");
+        self.path = joinExplorerPath(a, self.parent_folder.resource, self.value) catch {
+            self.destroy();
+            return;
+        };
+        self.label = std.fmt.allocPrint(a, "Create {s}", .{self.value}) catch {
+            self.destroy();
+            return;
+        };
         self.perform();
     }
 
@@ -721,6 +660,7 @@ fn renameHandler(_: *anyopaque, accessor: Accessor) !void {
     const state = try ws.allocator.create(RenameState);
     state.* = .{
         .arena = .init(ws.allocator),
+        .stat = stat,
         .old_path = "",
         .old_name = "",
         .parent = "",
@@ -729,38 +669,26 @@ fn renameHandler(_: *anyopaque, accessor: Accessor) !void {
         .notifications = try accessor.get(notify.notification_service_id),
         .configuration = try accessor.get(configuration.configuration_service_id),
     };
+    errdefer state.destroy();
     const a = state.arena.allocator();
-    state.old_path = a.dupe(u8, stat.resource) catch |err| {
-        state.destroy();
-        return err;
-    };
-    state.old_name = a.dupe(u8, stat.name) catch |err| {
-        state.destroy();
-        return err;
-    };
-    state.parent = a.dupe(u8, stat.parent.?.resource) catch |err| {
-        state.destroy();
-        return err;
-    };
+    state.old_path = try a.dupe(u8, stat.resource);
+    state.old_name = try a.dupe(u8, stat.name);
+    state.parent = try a.dupe(u8, stat.parent.?.resource);
 
-    var selection_end = stat.name.len;
-    if (!stat.is_directory) {
-        if (std.mem.lastIndexOfScalar(u8, stat.name, '.')) |dot| {
-            if (dot > 0) selection_end = dot;
-        }
-    }
-    try FileNamePrompt.start(
-        ws.allocator,
-        try accessor.get(quick.quick_input_service_id),
-        "",
-        stat.name,
-        .{ .start = 0, .end = selection_end },
-        .{ .context = state, .resolve = RenameState.resolveTarget, .submit = RenameState.onSubmit, .cancel = RenameState.onCancel },
-    );
+    const editable: workbench_views.IEditableData = .{
+        .context = state,
+        .validation_message = RenameState.validationMessage,
+        .on_finish = RenameState.onFinish,
+    };
+    sidebar.setEditable(stat, editable) catch |err| {
+        state.destroy();
+        return err;
+    };
 }
 
 const RenameState = struct {
     arena: std.heap.ArenaAllocator,
+    stat: *ExplorerItem,
     old_path: []const u8,
     old_name: []const u8,
     parent: []const u8,
@@ -768,6 +696,7 @@ const RenameState = struct {
     edits: *bulk.IBulkEditService,
     notifications: *notify.INotificationService,
     configuration: *configuration.IConfigurationService,
+    validation_buffer: [4096]u8 = undefined,
     value: []const u8 = "",
     target_path: []const u8 = "",
     label: []const u8 = "",
@@ -778,47 +707,55 @@ const RenameState = struct {
         allocator.destroy(self);
     }
 
-    fn resolveTarget(context: *anyopaque) FileNameTarget {
+    fn validationMessage(context: *anyopaque, value: []const u8) ?workbench_views.EditableMessage {
         const self: *RenameState = @ptrCast(@alignCast(context));
-        if (self.views.getViewWithId(Sidebar)) |view| {
-            if (findExplorerItem(view, self.old_path)) |item| {
-                return .{
-                    .parent = item.parent,
-                    .existing = item,
-                    .existing_name = item.name,
-                    .resource = self.old_path,
-                };
-            }
-        }
-        return .{ .parent = null, .existing = null, .existing_name = self.old_name, .resource = self.old_path };
-    }
-
-    fn onSubmit(context: *anyopaque, value: []const u8) void {
-        const self: *RenameState = @ptrCast(@alignCast(context));
-        self.submit(value) catch |err| {
-            self.notifications.err(.{ .text = @errorName(err) });
-            self.destroy();
+        var fba = std.heap.FixedBufferAllocator.init(self.validation_buffer[0..]);
+        const target: FileNameTarget = .{
+            .parent = self.stat.parent,
+            .existing = self.stat,
+            .existing_name = self.old_name,
+            .resource = self.old_path,
         };
+        const result = validateFileName(fba.allocator(), target, value, platform.OS) catch return null;
+        if (result) |message| {
+            return .{ .content = message.content, .severity = message.severity };
+        }
+        return null;
     }
 
-    fn onCancel(context: *anyopaque) void {
+    fn clearEditable(self: *RenameState) void {
+        const view = self.views.getViewWithId(Sidebar) orelse return;
+        if (view.isEditable(self.stat)) view.setEditable(self.stat, null) catch {};
+    }
+
+    fn onFinish(context: *anyopaque, raw_value: []const u8, success: bool) void {
         const self: *RenameState = @ptrCast(@alignCast(context));
-        self.destroy();
-    }
-
-    fn submit(self: *RenameState, raw_value: []const u8) !void {
-        const a = self.arena.allocator();
-        self.value = try a.dupe(u8, raw_value);
-        self.target_path = try joinExplorerPath(a, self.parent, self.value);
-        if (std.mem.eql(u8, self.target_path, self.old_path)) {
+        if (!success) {
+            self.clearEditable();
             self.destroy();
             return;
         }
-        self.label = try std.fmt.allocPrint(a, "Rename {s} to {s}", .{ self.old_name, self.value });
-        self.perform();
-    }
-
-    fn perform(self: *RenameState) void {
+        const a = self.arena.allocator();
+        self.value = a.dupe(u8, raw_value) catch {
+            self.clearEditable();
+            self.destroy();
+            return;
+        };
+        self.target_path = joinExplorerPath(a, self.parent, self.value) catch {
+            self.clearEditable();
+            self.destroy();
+            return;
+        };
+        if (std.mem.eql(u8, self.target_path, self.old_path)) {
+            self.clearEditable();
+            self.destroy();
+            return;
+        }
+        self.label = std.fmt.allocPrint(a, "Rename {s} to {s}", .{ self.old_name, self.value }) catch {
+            self.clearEditable();
+            self.destroy();
+            return;
+        };
         const old_resource: std.Uri = .{ .scheme = "file", .path = .{ .raw = self.old_path } };
         const new_resource: std.Uri = .{ .scheme = "file", .path = .{ .raw = self.target_path } };
         const edit_items = [_]languages.WorkspaceResourceEdit{.{ .file = .{
@@ -835,6 +772,7 @@ const RenameState = struct {
             .{ .context = self, .complete = complete },
         ) catch |err| {
             self.notifications.err(.{ .text = @errorName(err) });
+            self.clearEditable();
             self.destroy();
             return;
         };
@@ -844,20 +782,25 @@ const RenameState = struct {
     fn complete(context: *anyopaque, reply: anyerror!bulk.IBulkEditResult) void {
         const self: *RenameState = @ptrCast(@alignCast(context));
         defer self.destroy();
-        const result = reply catch |err| {
+        const view = self.views.getViewWithId(Sidebar);
+        if (reply) |result| {
+            if (view) |sidebar| {
+                if (sidebar.isEditable(self.stat)) sidebar.setEditable(self.stat, null) catch {};
+            }
+            if (!result.is_applied) return;
+            const sidebar = view orelse return;
+            if (std.mem.indexOfAny(u8, self.value, "/\\") != null) {
+                sidebar.applyRenamedResourcePath(self.old_path, self.target_path) catch |err| {
+                    self.notifications.err(.{ .text = @errorName(err) });
+                };
+            } else {
+                sidebar.applyRenamedResource(self.old_path, self.value) catch |err| {
+                    self.notifications.err(.{ .text = @errorName(err) });
+                };
+            }
+        } else |err| {
             self.notifications.err(.{ .text = @errorName(err) });
-            return;
-        };
-        if (!result.is_applied) return;
-        const view = self.views.getViewWithId(Sidebar) orelse return;
-        if (std.mem.indexOfAny(u8, self.value, "/\\") != null) {
-            view.applyRenamedResourcePath(self.old_path, self.target_path) catch |err| {
-                self.notifications.err(.{ .text = @errorName(err) });
-            };
-        } else {
-            view.applyRenamedResource(self.old_path, self.value) catch |err| {
-                self.notifications.err(.{ .text = @errorName(err) });
-            };
+            self.clearEditable();
         }
     }
 };

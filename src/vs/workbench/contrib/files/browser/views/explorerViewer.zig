@@ -61,6 +61,14 @@ pub const ChangeCallback = struct {
     callback: *const fn (context: *anyopaque) void,
 };
 
+/// Upstream `FilesFilter` asks `IExplorerService.getEditableData(stat)` so the
+/// item currently being edited stays visible regardless of exclusions, ignore
+/// files or editor visibility. This callback is the terminal owner lookup.
+pub const EditablePredicate = struct {
+    context: *anyopaque,
+    is_editable: *const fn (context: *anyopaque, item: *ExplorerItem) bool,
+};
+
 /// Applies the Explorer's `files.exclude` expression and, when enabled, one
 /// ignore chain per resolved directory. Both settings are resource-scoped, so
 /// each workspace root gets its own parsed root filter; the ignore-chain map is
@@ -81,6 +89,7 @@ pub const FilesFilter = struct {
     folders_leading_to_exceptions: std.AutoHashMap(*ExplorerItem, void),
     editors: ?*const IEditorService = null,
     model: ?*explorer.ExplorerModel = null,
+    editable_predicate: ?EditablePredicate = null,
     configuration_listener: ?@import("../../../../../base/common/event.zig").SignalSubscription = null,
     visible_listener: ?@import("../../../../../base/common/event.zig").SignalSubscription = null,
     // Input identity only. An input that left the visible set can already be disposed.
@@ -272,6 +281,9 @@ pub const FilesFilter = struct {
         if (parent_visibility == .hidden) {
             item.is_excluded = true;
             return false;
+        }
+        if (self.editable_predicate) |predicate| {
+            if (predicate.is_editable(predicate.context, item)) return true;
         }
 
         const root_filter = self.rootFilter(item.root()) catch return true;

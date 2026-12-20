@@ -15,6 +15,30 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Emitter = @import("../../base/common/event.zig").Emitter;
 const terminal_icon = @import("../../platform/theme/common/iconPresentation.zig");
+const severity_mod = @import("../../base/common/severity.zig");
+
+/// Port of `IEditableData` from `src/vs/workbench/common/views.ts`.
+///
+/// The browser editor passes a validation callback returning an object and a
+/// promise-returning finish callback. The terminal keeps the same contract
+/// with explicit context pointers: the validation content only needs to stay
+/// valid until the callback returns (the inline input copies it), and
+/// `on_finish` owns any asynchronous work it starts.
+pub const EditableMessage = struct {
+    content: []const u8,
+    severity: severity_mod.Severity,
+};
+
+pub const IEditableData = struct {
+    context: *anyopaque,
+    validation_message: *const fn (context: *anyopaque, value: []const u8) ?EditableMessage,
+    placeholder: ?[]const u8 = null,
+    starting_value: ?[]const u8 = null,
+    on_finish: *const fn (context: *anyopaque, value: []const u8, success: bool) void,
+};
+
+/// Alias matching the concrete Zig payload where no interface keyword exists.
+pub const EditableData = IEditableData;
 
 /// Upstream `ViewContainerLocation`. The numeric values match so persisted
 /// layout state keeps the same meaning.

@@ -115,6 +115,22 @@ test "ExplorerModel: finds and resolves children with directories first" {
     try std.testing.expectEqual(@as(usize, 1), found.len);
 }
 
+test "NewExplorerItem: placeholder inherits parent resource and removes without clearing parent" {
+    const allocator = std.testing.allocator;
+    const root = try ExplorerItem.create(allocator, "/root", "root", null, true);
+    defer root.destroy();
+    const placeholder = try explorer.NewExplorerItem.create(allocator, root, false);
+    try root.addChild(placeholder);
+    try std.testing.expectEqualStrings("", placeholder.name);
+    try std.testing.expectEqualStrings(root.resource, placeholder.resource);
+    try std.testing.expect(!placeholder.is_directory);
+    try std.testing.expect(placeholder.is_directory_resolved);
+    root.removeChild(placeholder);
+    try std.testing.expect(root.getChild("") == null);
+    try std.testing.expectEqual(root, placeholder.parent.?);
+    placeholder.destroy();
+}
+
 test "ExplorerItem: fetchChildren resolves symbolic link targets" {
     if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
     const allocator = std.testing.allocator;

@@ -114,6 +114,8 @@ comptime {
     _ = @import("./vs/workbench/contrib/scm/test/browser/scmHistoryViewPane.test.zig");
     _ = @import("./vs/workbench/services/views/common/viewContainerModel.zig");
     _ = @import("./vs/workbench/browser/parts/views/viewPane.zig");
+    _ = @import("./vs/workbench/browser/parts/views/inlineEditInputBox.zig");
+    _ = @import("./vs/workbench/test/browser/parts/views/inlineEditInputBox.test.zig");
 }
 comptime {
     _ = @import("./vs/workbench/browser/parts/views/viewPaneContainer.zig");

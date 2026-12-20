@@ -1520,23 +1520,29 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             pumpSidebarForTests(wb);
             try std.testing.expectEqualStrings("a.txt", sidebar.selectedNode().?.name);
 
+            var frame_out: std.Io.Writer.Allocating = .init(allocator);
+            defer frame_out.deinit();
+            try renderFrame(wb, &frame_out.writer);
             try wb.commands.execute("renameFile");
-            const picker = wb.quick_access.inputService().pickerRef();
-            try std.testing.expect(wb.quick_access.isOpen());
-            try std.testing.expectEqualStrings("a.txt", picker.value.items);
+            try std.testing.expect(!wb.quick_access.isOpen());
+            const edit = sidebar.activeInlineEdit() orelse return error.MissingInlineEdit;
+            try std.testing.expect(wb.ui_window.document().focusedElement().?.isTag(.input));
+            try std.testing.expectEqualStrings("a.txt", edit.getValue());
 
-            // Invalid names and duplicates stay in the input like upstream.
-            try picker.setValue("b.txt");
-            try std.testing.expect(std.mem.indexOf(u8, picker.validation_message, "already exists") != null);
-            picker.accept();
-            try std.testing.expect(wb.quick_access.isOpen());
-            try picker.setValue("   ");
-            try std.testing.expect(std.mem.indexOf(u8, picker.validation_message, "must be provided") != null);
-            picker.accept();
-            try std.testing.expect(wb.quick_access.isOpen());
-            try picker.setValue("renamed.txt");
-            try std.testing.expectEqualStrings("", picker.validation_message);
-            picker.accept();
+            // Invalid names and duplicates stay in the inline input like upstream.
+            try edit.setValue("b.txt");
+            try std.testing.expect(std.mem.indexOf(u8, edit.validationMessage().?.content, "already exists") != null);
+            var enter = ui.KeyEvent{ .key = .enter };
+            try std.testing.expect(dispatchWindowKey(wb, &enter));
+            try std.testing.expect(sidebar.activeInlineEdit() != null);
+            try std.testing.expect(!wb.quick_access.isOpen());
+            try edit.setValue("   ");
+            try std.testing.expect(std.mem.indexOf(u8, edit.validationMessage().?.content, "must be provided") != null);
+            try std.testing.expect(dispatchWindowKey(wb, &enter));
+            try std.testing.expect(sidebar.activeInlineEdit() != null);
+            try edit.setValue("renamed.txt");
+            try std.testing.expect(edit.validationMessage() == null);
+            try std.testing.expect(dispatchWindowKey(wb, &enter));
             try std.testing.expect(!wb.quick_access.isOpen());
             try wb.bulk_edit_service.file_jobs.await(wb.window_events.io);
             for (0..20) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
@@ -1596,13 +1602,17 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             pumpSidebarForTests(wb);
             try std.testing.expectEqualStrings("a.txt", sidebar.selectedNode().?.name);
 
-            const picker = wb.quick_access.inputService().pickerRef();
+            var frame_out: std.Io.Writer.Allocating = .init(allocator);
+            defer frame_out.deinit();
+            try renderFrame(wb, &frame_out.writer);
             var key_a = ui.KeyEvent{ .key = .{ .char = 'a' } };
             try std.testing.expect(dispatchWindowKey(wb, &key_a));
-            try std.testing.expect(wb.quick_access.isOpen());
-            try std.testing.expectEqualStrings("File name", picker.placeholder);
-            try picker.setValue("vim_new.txt");
-            picker.accept();
+            try std.testing.expect(!wb.quick_access.isOpen());
+            const new_edit = sidebar.activeInlineEdit() orelse return error.MissingInlineEdit;
+            try std.testing.expectEqualStrings("", new_edit.getValue());
+            try new_edit.setValue("vim_new.txt");
+            var enter = ui.KeyEvent{ .key = .enter };
+            try std.testing.expect(dispatchWindowKey(wb, &enter));
             try wb.bulk_edit_service.file_jobs.await(wb.window_events.io);
             for (0..20) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
             pumpSidebarForTests(wb);
@@ -1615,10 +1625,11 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             pumpSidebarForTests(wb);
             var text_r = ui.KeyEvent{ .key = .{ .text = "r" } };
             try std.testing.expect(dispatchWindowKey(wb, &text_r));
-            try std.testing.expect(wb.quick_access.isOpen());
-            try std.testing.expectEqualStrings("a.txt", picker.value.items);
-            try picker.setValue("vim_renamed.txt");
-            picker.accept();
+            try std.testing.expect(!wb.quick_access.isOpen());
+            const rename_edit = sidebar.activeInlineEdit() orelse return error.MissingInlineEdit;
+            try std.testing.expectEqualStrings("a.txt", rename_edit.getValue());
+            try rename_edit.setValue("vim_renamed.txt");
+            try std.testing.expect(dispatchWindowKey(wb, &enter));
             try wb.bulk_edit_service.file_jobs.await(wb.window_events.io);
             for (0..20) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
             pumpSidebarForTests(wb);
@@ -1672,19 +1683,25 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try sidebar.revealPath(path_a);
             pumpSidebarForTests(wb);
 
+            var frame_out: std.Io.Writer.Allocating = .init(allocator);
+            defer frame_out.deinit();
+            try renderFrame(wb, &frame_out.writer);
             try wb.commands.execute("explorer.newFile");
-            const picker = wb.quick_access.inputService().pickerRef();
-            try picker.setValue("existing.txt");
-            try std.testing.expect(std.mem.indexOf(u8, picker.validation_message, "already exists") != null);
-            picker.accept();
-            try std.testing.expect(wb.quick_access.isOpen());
-            try picker.setValue("/bad");
-            try std.testing.expect(std.mem.indexOf(u8, picker.validation_message, "start with a slash") != null);
-            picker.accept();
-            try std.testing.expect(wb.quick_access.isOpen());
-            try picker.setValue("created.txt");
-            try std.testing.expectEqualStrings("", picker.validation_message);
-            picker.accept();
+            try std.testing.expect(!wb.quick_access.isOpen());
+            const new_edit = sidebar.activeInlineEdit() orelse return error.MissingInlineEdit;
+            try std.testing.expectEqualStrings("", new_edit.getValue());
+            var enter = ui.KeyEvent{ .key = .enter };
+            try new_edit.setValue("existing.txt");
+            try std.testing.expect(std.mem.indexOf(u8, new_edit.validationMessage().?.content, "already exists") != null);
+            try std.testing.expect(dispatchWindowKey(wb, &enter));
+            try std.testing.expect(sidebar.activeInlineEdit() != null);
+            try new_edit.setValue("/bad");
+            try std.testing.expect(std.mem.indexOf(u8, new_edit.validationMessage().?.content, "start with a slash") != null);
+            try std.testing.expect(dispatchWindowKey(wb, &enter));
+            try std.testing.expect(sidebar.activeInlineEdit() != null);
+            try new_edit.setValue("created.txt");
+            try std.testing.expect(new_edit.validationMessage() == null);
+            try std.testing.expect(dispatchWindowKey(wb, &enter));
             try wb.bulk_edit_service.file_jobs.await(wb.window_events.io);
             for (0..20) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
             pumpSidebarForTests(wb);
@@ -1693,9 +1710,10 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
 
             wb.focusSidebar();
             try wb.commands.execute("workbench.files.action.createFolderFromExplorer");
-            try std.testing.expectEqualStrings("Folder name", picker.placeholder);
-            try picker.setValue("sub/");
-            picker.accept();
+            const folder_edit = sidebar.activeInlineEdit() orelse return error.MissingInlineEdit;
+            try std.testing.expectEqualStrings("", folder_edit.getValue());
+            try folder_edit.setValue("sub/");
+            try std.testing.expect(dispatchWindowKey(wb, &enter));
             try wb.bulk_edit_service.file_jobs.await(wb.window_events.io);
             for (0..20) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
             pumpSidebarForTests(wb);
@@ -1708,8 +1726,9 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             pumpSidebarForTests(wb);
             try std.testing.expectEqualStrings("existing.txt", sidebar.selectedNode().?.name);
             try wb.commands.execute("renameFile");
-            try picker.setValue("sub/moved.txt");
-            picker.accept();
+            const rename_edit = sidebar.activeInlineEdit() orelse return error.MissingInlineEdit;
+            try rename_edit.setValue("sub/moved.txt");
+            try std.testing.expect(dispatchWindowKey(wb, &enter));
             try wb.bulk_edit_service.file_jobs.await(wb.window_events.io);
             for (0..20) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
             pumpSidebarForTests(wb);
@@ -1728,6 +1747,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try wb.files_configuration.updateReadonly(.{ .scheme = "file", .path = .{ .raw = sub_path } }, true);
             try std.testing.expectError(error.ParentFolderIsReadonly, wb.commands.execute("explorer.newFile"));
             try std.testing.expect(!wb.quick_access.isOpen());
+            try std.testing.expect(sidebar.activeInlineEdit() == null);
             try wb.files_configuration.updateReadonly(.{ .scheme = "file", .path = .{ .raw = sub_path } }, null);
 
             wb.focusSidebar();
@@ -1827,12 +1847,18 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try wb.explorer.view.?.revealPath(path);
             pumpSidebarForTests(wb);
 
+            var frame_out: std.Io.Writer.Allocating = .init(allocator);
+            defer frame_out.deinit();
+            try renderFrame(wb, &frame_out.writer);
             var f2 = ui.KeyEvent{ .key = .f2 };
             try std.testing.expect(dispatchWindowKey(wb, &f2));
-            try std.testing.expect(wb.quick_access.isOpen());
-            try std.testing.expectEqualStrings("keys.txt", wb.quick_access.inputService().pickerRef().value.items);
-            wb.quick_access.inputService().pickerRef().hide();
             try std.testing.expect(!wb.quick_access.isOpen());
+            const edit = wb.explorer.view.?.activeInlineEdit() orelse return error.MissingInlineEdit;
+            try std.testing.expectEqualStrings("keys.txt", edit.getValue());
+            var escape = ui.KeyEvent{ .key = .escape };
+            try std.testing.expect(dispatchWindowKey(wb, &escape));
+            try std.testing.expect(!wb.quick_access.isOpen());
+            try std.testing.expect(wb.explorer.view.?.activeInlineEdit() == null);
 
             var delete = ui.KeyEvent{ .key = .delete };
             try std.testing.expect(dispatchWindowKey(wb, &delete));
@@ -1846,6 +1872,121 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             wb.dialog_service.model.close(1);
             try std.testing.expect(!wb.isDialogOpen());
             _ = try tmp.dir.statFile(io, "keys.txt", .{});
+        }
+
+        test "Workbench: Explorer inline rename renders input, cycles F2 selection and cancels" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path_a = try window_fixture.seedBinary(allocator, io, &tmp, "a.txt", "alpha");
+            defer allocator.free(path_a);
+            const path_b = try window_fixture.seedBinary(allocator, io, &tmp, "b.txt", "beta");
+            defer allocator.free(path_b);
+            const root = std.fs.path.dirname(path_a).?;
+
+            const window = try TestWindow.init(allocator, io, &.{}, 100, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            wb.focusSidebar();
+            const sidebar = wb.explorer.view.?;
+            try sidebar.revealPath(path_a);
+            pumpSidebarForTests(wb);
+            var frame_out: std.Io.Writer.Allocating = .init(allocator);
+            defer frame_out.deinit();
+            try renderFrame(wb, &frame_out.writer);
+
+            try wb.commands.execute("renameFile");
+            const edit = sidebar.activeInlineEdit() orelse return error.MissingInlineEdit;
+            try std.testing.expectEqualStrings("a.txt", edit.getValue());
+
+            // Initial selection is the prefix before the last dot.
+            var selection = edit.input_box.getSelection().?;
+            try std.testing.expectEqual(@as(usize, 0), selection.start);
+            try std.testing.expectEqual(@as(usize, 1), selection.end);
+            var f2 = ui.KeyEvent{ .key = .f2 };
+            try std.testing.expect(dispatchWindowKey(wb, &f2));
+            selection = edit.input_box.getSelection().?;
+            try std.testing.expectEqual(@as(usize, 0), selection.start);
+            try std.testing.expectEqual(@as(usize, 5), selection.end);
+            try std.testing.expect(dispatchWindowKey(wb, &f2));
+            selection = edit.input_box.getSelection().?;
+            try std.testing.expectEqual(@as(usize, 2), selection.start);
+            try std.testing.expectEqual(@as(usize, 5), selection.end);
+            try std.testing.expect(dispatchWindowKey(wb, &f2));
+            selection = edit.input_box.getSelection().?;
+            try std.testing.expectEqual(@as(usize, 0), selection.start);
+            try std.testing.expectEqual(@as(usize, 1), selection.end);
+
+            try edit.setValue("renamed.txt");
+            var renamed_out: std.Io.Writer.Allocating = .init(allocator);
+            defer renamed_out.deinit();
+            try renderFrame(wb, &renamed_out.writer);
+            try std.testing.expect(std.mem.indexOf(u8, renamed_out.written(), "renamed.txt") != null);
+
+            try edit.setValue("b.txt");
+            var invalid_out: std.Io.Writer.Allocating = .init(allocator);
+            defer invalid_out.deinit();
+            try renderFrame(wb, &invalid_out.writer);
+            try std.testing.expect(std.mem.indexOf(u8, invalid_out.written(), "already exists") != null);
+            try std.testing.expect(std.mem.indexOf(u8, invalid_out.written(), "**") == null);
+
+            var escape = ui.KeyEvent{ .key = .escape };
+            try std.testing.expect(dispatchWindowKey(wb, &escape));
+            try std.testing.expect(sidebar.activeInlineEdit() == null);
+            try std.testing.expect(!wb.ui_window.document().focusedElement().?.isTag(.input));
+            _ = try tmp.dir.statFile(io, "a.txt", .{});
+            _ = try tmp.dir.statFile(io, "b.txt", .{});
+            try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "renamed.txt", .{}));
+        }
+
+        test "Workbench: Explorer inline new file cancel removes placeholder and blur commits" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const time_compat = @import("../../../../../base/common/timeCompat.zig");
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try window_fixture.seedBinary(allocator, io, &tmp, "existing.txt", "alpha");
+            defer allocator.free(path);
+            const root = std.fs.path.dirname(path).?;
+
+            const window = try TestWindow.init(allocator, io, &.{}, 100, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            wb.focusSidebar();
+            const sidebar = wb.explorer.view.?;
+            try sidebar.revealPath(path);
+            pumpSidebarForTests(wb);
+            var frame_out: std.Io.Writer.Allocating = .init(allocator);
+            defer frame_out.deinit();
+            try renderFrame(wb, &frame_out.writer);
+            const root_item = sidebar.model.roots.items[0];
+            try std.testing.expectEqual(@as(usize, 1), root_item.children.items.len);
+
+            try wb.commands.execute("explorer.newFile");
+            const first_edit = sidebar.activeInlineEdit() orelse return error.MissingInlineEdit;
+            try std.testing.expectEqualStrings("", first_edit.getValue());
+            try std.testing.expectEqual(@as(usize, 2), root_item.children.items.len);
+            var escape = ui.KeyEvent{ .key = .escape };
+            try std.testing.expect(dispatchWindowKey(wb, &escape));
+            try std.testing.expect(sidebar.activeInlineEdit() == null);
+            try std.testing.expectEqual(@as(usize, 1), root_item.children.items.len);
+
+            try wb.commands.execute("explorer.newFile");
+            const second_edit = sidebar.activeInlineEdit() orelse return error.MissingInlineEdit;
+            try second_edit.setValue("blurred.txt");
+            wb.ui_window.document().blur();
+            try std.testing.expect(sidebar.activeInlineEdit() == null);
+            try wb.bulk_edit_service.file_jobs.await(wb.window_events.io);
+            for (0..20) |_| _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+            pumpSidebarForTests(wb);
+            pumpOpenForTests(wb);
+            _ = try tmp.dir.statFile(io, "blurred.txt", .{});
+            try std.testing.expectEqualStrings("blurred.txt", wb.activeTab().?.input.getName());
         }
     };
 }

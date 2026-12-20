@@ -55,7 +55,8 @@ Use **Reopen Closed Editor** (`Ctrl-Shift-T`) to restore a closed tab.
 If your terminal reserves that shortcut, use the Command Palette.
 In the Explorer, create files and folders from the title bar or Command
 Palette, rename with `F2` and delete with `Delete`; filenames are validated
-like VS Code and delete confirmations warn about unsaved and read-only files.
+inline in the Explorer row like VS Code, and delete confirmations warn about
+unsaved and read-only files.
 
 Use `Ctrl-Space` for completions. The selected suggestion can show its
 signature inline. Press `Ctrl-Space` again or click the chevron on the
