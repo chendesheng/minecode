@@ -323,3 +323,174 @@ test "annotations: rebase" {
         try std.testing.expectEqualStrings(left.annotation, right.annotation);
     }
 }
+
+test "annotations: setAnnotations 4" {
+    const allocator = std.testing.allocator;
+    var view = try fromVisual(allocator, "Lorem ipsum dolor sit amet, consectetur adipiscing el[:it]");
+    defer view.deinit();
+    try applyVisualUpdate(allocator, &view, "Lorem ipsum dolor sit amet, consectetur adipiscing el<_:i>t");
+    try assertVisual(allocator, &view, "Lorem ipsum dolor sit amet, consectetur adipiscing elit");
+}
+
+test "annotations: getAnnotationsIntersecting boundary cases" {
+    const allocator = std.testing.allocator;
+    {
+        var view = try fromVisual(allocator, "[1:Lorem] [2:i]p[3:s]");
+        defer view.deinit();
+        const r1 = try view.annotated.getAnnotationsIntersecting(OffsetRange.init(5, 7));
+        defer allocator.free(r1);
+        try std.testing.expectEqual(@as(usize, 1), r1.len);
+        try std.testing.expectEqualStrings("2", r1[0].annotation);
+
+        const r2 = try view.annotated.getAnnotationsIntersecting(OffsetRange.init(5, 9));
+        defer allocator.free(r2);
+        try std.testing.expectEqual(@as(usize, 2), r2.len);
+        try std.testing.expectEqualStrings("2", r2[0].annotation);
+        try std.testing.expectEqualStrings("3", r2[1].annotation);
+    }
+    {
+        var view = try fromVisual(allocator, "[1:Lorem] ipsum [2:dolor]");
+        defer view.deinit();
+        const r1 = try view.annotated.getAnnotationsIntersecting(OffsetRange.init(4, 13));
+        defer allocator.free(r1);
+        try std.testing.expectEqual(@as(usize, 2), r1.len);
+        try std.testing.expectEqualStrings("1", r1[0].annotation);
+        try std.testing.expectEqualStrings("2", r1[1].annotation);
+
+        try applyVisualUpdate(allocator, &view, "[3:Lore]m[4: ipsu]");
+        try assertVisual(allocator, &view, "[3:Lore]m[4: ipsu]m [2:dolor]");
+        const r2 = try view.annotated.getAnnotationsIntersecting(OffsetRange.init(7, 13));
+        defer allocator.free(r2);
+        try std.testing.expectEqual(@as(usize, 2), r2.len);
+        try std.testing.expectEqualStrings("4", r2[0].annotation);
+        try std.testing.expectEqualStrings("2", r2[1].annotation);
+    }
+    {
+        var view = try fromVisual(allocator, "[1:Lorem ][2:ip][3:sum]");
+        defer view.deinit();
+        const r = try view.annotated.getAnnotationsIntersecting(OffsetRange.init(6, 6));
+        defer allocator.free(r);
+        try std.testing.expectEqual(@as(usize, 1), r.len);
+        try std.testing.expectEqualStrings("2", r[0].annotation);
+    }
+}
+
+test "annotations: applyEdit between, consuming, multi-replacement, and left border" {
+    const allocator = std.testing.allocator;
+    {
+        // applyEdit 4 - deletion between annotations
+        var view = try fromVisual(allocator, "[1:Lorem ip]sum and [2:dolor] sit [3:amet]");
+        defer view.deinit();
+        var edit = try string_edit.delete(allocator, OffsetRange.init(10, 12));
+        defer edit.deinit();
+        try applyEditToView(allocator, &view, &edit);
+        try assertVisual(allocator, &view, "[1:Lorem ip]suand [2:dolor] sit [3:amet]");
+    }
+    {
+        // applyEdit 6 - several edits composed
+        var view = try fromVisual(allocator, "[1:Lorem] ipsum [2:dolor] sit [3:amet]");
+        defer view.deinit();
+        var e1 = try string_edit.delete(allocator, OffsetRange.init(0, 6));
+        defer e1.deinit();
+        var e2 = try string_edit.delete(allocator, OffsetRange.init(6, 12));
+        defer e2.deinit();
+        var e3 = try string_edit.delete(allocator, OffsetRange.init(12, 17));
+        defer e3.deinit();
+        var e12 = try e1.compose(&e2);
+        defer e12.deinit();
+        var edit = try e12.compose(&e3);
+        defer edit.deinit();
+        try applyEditToView(allocator, &view, &edit);
+        try assertVisual(allocator, &view, "ipsum sit [3:am]");
+    }
+    {
+        // applyEdit 7 - replace then delete composed
+        var view = try fromVisual(allocator, "[1:Lorem] ipsum [2:dolor] sit [3:amet]");
+        defer view.deinit();
+        var e1 = try string_edit.replace(allocator, OffsetRange.init(0, 3), "XXXX");
+        defer e1.deinit();
+        var e2 = try string_edit.delete(allocator, OffsetRange.init(0, 2));
+        defer e2.deinit();
+        var edit = try e1.compose(&e2);
+        defer edit.deinit();
+        try applyEditToView(allocator, &view, &edit);
+        try assertVisual(allocator, &view, "[1:XXem] ipsum [2:dolor] sit [3:amet]");
+    }
+    {
+        // applyEdit 11 - replacement consuming annotation
+        var view = try fromVisual(allocator, "[1:L]o[2:rem] [3:i]");
+        defer view.deinit();
+        var edit = try string_edit.replace(allocator, OffsetRange.init(1, 6), "X");
+        defer edit.deinit();
+        try applyEditToView(allocator, &view, &edit);
+        try assertVisual(allocator, &view, "[1:L]X[3:i]");
+    }
+    {
+        // applyEdit 12 - multiple disjoint edits
+        var view = try fromVisual(allocator, "[1:Lorem] ipsum [2:dolor] sit [3:amet!] [4:done]");
+        defer view.deinit();
+        var e1 = try string_edit.insert(allocator, 0, "X");
+        defer e1.deinit();
+        var e2 = try string_edit.delete(allocator, OffsetRange.init(12, 13));
+        defer e2.deinit();
+        var e3 = try string_edit.replace(allocator, OffsetRange.init(21, 22), "YY");
+        defer e3.deinit();
+        var e4 = try string_edit.replace(allocator, OffsetRange.init(28, 32), "Z");
+        defer e4.deinit();
+        var e12 = try e1.compose(&e2);
+        defer e12.deinit();
+        var e123 = try e12.compose(&e3);
+        defer e123.deinit();
+        var edit = try e123.compose(&e4);
+        defer edit.deinit();
+        try applyEditToView(allocator, &view, &edit);
+        try assertVisual(allocator, &view, "X[1:Lorem] ipsum[2:dolor] sitYY[3:amet!]Z[4:e]");
+    }
+    {
+        // applyEdit 13 - edit on the left border
+        var view = try fromVisual(allocator, "lorem ipsum dolor[1: ]");
+        defer view.deinit();
+        var edit = try string_edit.insert(allocator, 17, "X");
+        defer edit.deinit();
+        try applyEditToView(allocator, &view, &edit);
+        try assertVisual(allocator, &view, "lorem ipsum dolorX[1: ]");
+    }
+}
+
+test "annotations: applyEdit large-N linear pass" {
+    const allocator = std.testing.allocator;
+    const IntAnnotated = annotations_mod.AnnotatedString(u32);
+    var annotated = IntAnnotated.init(allocator);
+    defer annotated.deinit();
+
+    const count: usize = 5000;
+    try annotated.annotations.ensureTotalCapacity(allocator, count);
+    for (0..count) |i| {
+        const start = i * 4;
+        annotated.annotations.appendAssumeCapacity(.{
+            .range = OffsetRange.init(start, start + 3),
+            .annotation = @intCast(i),
+        });
+    }
+
+    var edit = try string_edit.create(allocator, &.{
+        string_edit.StringReplacement.insert(0, "AB"),
+        string_edit.StringReplacement.replace(OffsetRange.init(4000, 4003), ""),
+        string_edit.StringReplacement.replace(OffsetRange.init(16000, 16001), "XYZ"),
+    });
+    defer edit.deinit();
+
+    const deleted = try annotated.applyEdit(&edit);
+    defer allocator.free(deleted);
+
+    try std.testing.expectEqual(@as(usize, 1), deleted.len);
+    try std.testing.expectEqual(@as(u32, 1000), deleted[0].annotation);
+    try std.testing.expectEqual(count - 1, annotated.annotations.items.len);
+    try std.testing.expectEqual(OffsetRange.init(2, 5), annotated.annotations.items[0].range);
+    // Annotation 1001 shifted by +2 - 3 = -1
+    try std.testing.expectEqual(OffsetRange.init(4003, 4006), annotated.annotations.items[1000].range);
+    // Last annotation shifted by +2 - 3 + 2 = +1
+    const last = annotated.annotations.items[annotated.annotations.items.len - 1];
+    try std.testing.expectEqual(@as(u32, count - 1), last.annotation);
+    try std.testing.expectEqual(OffsetRange.init((count - 1) * 4 + 1, (count - 1) * 4 + 4), last.range);
+}

@@ -198,46 +198,89 @@ pub fn AnnotatedString(comptime T: type) type {
         /// ranges accordingly. Returns the annotations that were deleted
         /// (became empty) as a result of the edit.
         pub fn applyEdit(self: *Self, edit: *const StringEdit) ![]IAnnotation {
+            if (self.annotations.items.len == 0) {
+                return &.{};
+            }
+
             const SignedAnnotation = struct {
                 range: SignedRange,
                 annotation: T,
             };
 
-            var remaining: ArrayList(SignedAnnotation) = .empty;
-            defer remaining.deinit(self.allocator);
-            try remaining.ensureTotalCapacity(self.allocator, self.annotations.items.len);
-            for (self.annotations.items) |annotation| {
-                remaining.appendAssumeCapacity(.{
-                    .range = SignedRange.fromOffsetRange(annotation.range),
-                    .annotation = annotation.annotation,
-                });
-            }
+            const Queue = struct {
+                items: []const IAnnotation,
+                head: usize = 0,
+                pushed_back: ArrayList(SignedAnnotation) = .empty,
+
+                fn deinit(q: *@This(), allocator: Allocator) void {
+                    q.pushed_back.deinit(allocator);
+                }
+
+                fn peek(q: *const @This()) ?SignedAnnotation {
+                    if (q.pushed_back.items.len > 0) {
+                        return q.pushed_back.items[q.pushed_back.items.len - 1];
+                    }
+                    if (q.head < q.items.len) {
+                        const a = q.items[q.head];
+                        return .{ .range = SignedRange.fromOffsetRange(a.range), .annotation = a.annotation };
+                    }
+                    return null;
+                }
+
+                fn pop(q: *@This()) SignedAnnotation {
+                    if (q.pushed_back.items.len > 0) {
+                        return q.pushed_back.pop().?;
+                    }
+                    const a = q.items[q.head];
+                    q.head += 1;
+                    return .{ .range = SignedRange.fromOffsetRange(a.range), .annotation = a.annotation };
+                }
+
+                fn unshift(q: *@This(), allocator: Allocator, item: SignedAnnotation) !void {
+                    try q.pushed_back.append(allocator, item);
+                }
+            };
+
+            var queue = Queue{ .items = self.annotations.items };
+            defer queue.deinit(self.allocator);
 
             var final_annotations: ArrayList(IAnnotation) = .empty;
             errdefer final_annotations.deinit(self.allocator);
+            try final_annotations.ensureTotalCapacity(self.allocator, self.annotations.items.len);
+
             var deleted_annotations: ArrayList(IAnnotation) = .empty;
             errdefer deleted_annotations.deinit(self.allocator);
+
+            var intersecting: ArrayList(SignedAnnotation) = .empty;
+            defer intersecting.deinit(self.allocator);
 
             var offset: isize = 0;
 
             for (edit.replacements) |replacement| {
                 const replace_range = SignedRange.fromOffsetRange(replacement.replaceRange);
+                const new_text_len: isize = @intCast(replacement.newText.len);
+                const length_delta = replacement.getLengthDelta();
 
                 // Ranges before the current edit.
-                while (remaining.items.len > 0 and remaining.items[0].range.endExclusive < replace_range.start) {
-                    const annotation = remaining.orderedRemove(0);
+                while (queue.peek()) |front| {
+                    if (front.range.endExclusive >= replace_range.start) break;
+                    const annotation = queue.pop();
                     const moved = annotation.range.delta(offset);
+                    const out_item = IAnnotation{
+                        .range = moved.toOffsetRange() orelse OffsetRange.emptyAt(0),
+                        .annotation = annotation.annotation,
+                    };
                     if (!moved.isEmpty()) {
-                        try final_annotations.append(self.allocator, .{ .range = moved.toOffsetRange() orelse OffsetRange.emptyAt(0), .annotation = annotation.annotation });
+                        try final_annotations.append(self.allocator, out_item);
                     } else {
-                        try deleted_annotations.append(self.allocator, .{ .range = moved.toOffsetRange() orelse OffsetRange.emptyAt(0), .annotation = annotation.annotation });
+                        try deleted_annotations.append(self.allocator, out_item);
                     }
                 }
 
-                var intersecting: ArrayList(SignedAnnotation) = .empty;
-                defer intersecting.deinit(self.allocator);
-                while (remaining.items.len > 0 and remaining.items[0].range.intersectsOrTouches(replace_range)) {
-                    try intersecting.append(self.allocator, remaining.orderedRemove(0));
+                intersecting.clearRetainingCapacity();
+                while (queue.peek()) |front| {
+                    if (!front.range.intersectsOrTouches(replace_range)) break;
+                    try intersecting.append(self.allocator, queue.pop());
                 }
 
                 var i = intersecting.items.len;
@@ -255,8 +298,7 @@ pub fn AnnotatedString(comptime T: type) type {
                     // Annotation shrinks by the overlap then grows with the new
                     // text length.
                     const overlap = annotation_range.intersectionLength(replace_range);
-                    annotation_range.endExclusive += -overlap +
-                        (if (should_extend) @as(isize, @intCast(replacement.newText.len)) else 0);
+                    annotation_range.endExclusive += -overlap + (if (should_extend) new_text_len else 0);
 
                     // If the annotation starts after the edit start, shift left
                     // to the edit start position.
@@ -269,29 +311,32 @@ pub fn AnnotatedString(comptime T: type) type {
                     // If the annotation shouldn't be extended AND it is after
                     // or on the edit start, move it after the newly inserted text.
                     if (!should_extend and range_ahead_of_replace_range >= 0) {
-                        annotation_range.start += @intCast(replacement.newText.len);
-                        annotation_range.endExclusive += @intCast(replacement.newText.len);
+                        annotation_range.start += new_text_len;
+                        annotation_range.endExclusive += new_text_len;
                     }
 
                     // Offset is added again when the annotation is taken from
                     // the queue, so remove it here.
-                    const length_delta = replacement.getLengthDelta();
                     annotation_range.start -= length_delta;
                     annotation_range.endExclusive -= length_delta;
 
-                    try remaining.insert(self.allocator, 0, .{ .range = annotation_range, .annotation = annotation.annotation });
+                    try queue.unshift(self.allocator, .{ .range = annotation_range, .annotation = annotation.annotation });
                 }
 
-                offset += replacement.getLengthDelta();
+                offset += length_delta;
             }
 
-            while (remaining.items.len > 0) {
-                const annotation = remaining.orderedRemove(0);
+            while (queue.peek() != null) {
+                const annotation = queue.pop();
                 const moved = annotation.range.delta(offset);
+                const out_item = IAnnotation{
+                    .range = moved.toOffsetRange() orelse OffsetRange.emptyAt(0),
+                    .annotation = annotation.annotation,
+                };
                 if (!moved.isEmpty()) {
-                    try final_annotations.append(self.allocator, .{ .range = moved.toOffsetRange() orelse OffsetRange.emptyAt(0), .annotation = annotation.annotation });
+                    try final_annotations.append(self.allocator, out_item);
                 } else {
-                    try deleted_annotations.append(self.allocator, .{ .range = moved.toOffsetRange() orelse OffsetRange.emptyAt(0), .annotation = annotation.annotation });
+                    try deleted_annotations.append(self.allocator, out_item);
                 }
             }
 
@@ -337,19 +382,17 @@ pub fn AnnotationsUpdate(comptime T: type) type {
             var annotated = @import("annotations.zig").AnnotatedString(?T).init(self.allocator);
             defer annotated.deinit();
 
+            try annotated.annotations.ensureTotalCapacity(annotated.allocator, self.updates.items.len);
             for (self.updates.items) |update| {
-                try annotated.annotations.append(annotated.allocator, .{ .range = update.range, .annotation = update.annotation });
+                annotated.annotations.appendAssumeCapacity(.{ .range = update.range, .annotation = update.annotation });
             }
 
             const deleted = try annotated.applyEdit(edit);
             self.allocator.free(deleted);
 
-            const all = try annotated.getAllAnnotations();
-            defer self.allocator.free(all);
-
             self.updates.clearRetainingCapacity();
-            try self.updates.ensureTotalCapacity(self.allocator, all.len);
-            for (all) |annotation| {
+            try self.updates.ensureTotalCapacity(self.allocator, annotated.annotations.items.len);
+            for (annotated.annotations.items) |annotation| {
                 self.updates.appendAssumeCapacity(.{
                     .range = annotation.range,
                     .annotation = annotation.annotation,
