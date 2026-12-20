@@ -4,11 +4,14 @@
 // therefore carries the explicitly typed factory and disposal functions that
 // the constructor and its decorators would express in TypeScript. Static
 // arguments are captured by the factory function instead of stored in an
-// `unknown[]`. The erased view is what a `ServiceCollection` stores; it keeps
-// the descriptor value behind a stable, owned context so function pointers do
-// not need closures.
+// `unknown[]`. The erased `Descriptor` is a plain value type storing the
+// type-erased function pointers directly (no heap-allocated holder); only
+// non-empty `dependencies` slices are duplicated into allocator-owned storage.
 const std = @import("std");
-const ServicesAccessor = @import("instantiation.zig").ServicesAccessor;
+const api = @import("instantiation.zig");
+const ServicesAccessor = api.ServicesAccessor;
+const ServiceKey = api.ServiceKey;
+const TypeId = api.TypeId;
 
 /// Explicit replacement for the constructor parameter decorators that
 /// upstream reads with `_util.getServiceDependencies`. Declared dependencies
@@ -17,11 +20,16 @@ const ServicesAccessor = @import("instantiation.zig").ServicesAccessor;
 /// resolves them on first use, which keeps upstream's delayed activation.
 pub const Dependency = struct {
     id: []const u8,
-    value_type: []const u8,
+    hash: u64,
+    value_type: TypeId,
+
+    pub fn serviceKey(self: Dependency) ServiceKey {
+        return .{ .id = self.id, .hash = self.hash };
+    }
 };
 
 pub fn dependency(comptime Id: type) Dependency {
-    return .{ .id = Id.id, .value_type = @typeName(Id.Value) };
+    return .{ .id = Id.id, .hash = Id.key.hash, .value_type = Id.value_type };
 }
 
 pub fn SyncDescriptor(comptime T: type) type {
@@ -37,92 +45,94 @@ pub fn SyncDescriptor(comptime T: type) type {
         supports_delayed_instantiation: bool = false,
         dependencies: []const Dependency = &.{},
 
-        pub fn erased(self: *const @This()) Descriptor {
-            return erase(T, self);
+        /// Returns a non-owning erased view of this descriptor. Calling
+        /// `destroy` on the returned view is a safe no-op.
+        pub fn erased(self: @This()) Descriptor {
+            return erase(T, self, self.dependencies, false);
         }
     };
 }
 
 /// Type-erased descriptor stored by the service collection and the singleton
-/// registry. The callbacks receive the descriptor context explicitly, which
-/// is the Zig replacement for JavaScript closures.
+/// registry. Stores the underlying typed factory/dispose function pointers
+/// directly alongside static comptime adapters, avoiding per-descriptor heap
+/// allocations.
 pub const Descriptor = struct {
-    context: *const anyopaque,
+    create_target: *const anyopaque,
+    dispose_target: *const anyopaque,
     create_fn: *const fn (std.mem.Allocator, ServicesAccessor, *const anyopaque) anyerror!*anyopaque,
     dispose_fn: *const fn (std.mem.Allocator, *anyopaque, *const anyopaque) void,
-    clone_fn: *const fn (std.mem.Allocator, *const anyopaque) anyerror!Descriptor,
-    destroy_fn: *const fn (std.mem.Allocator, *const anyopaque) void,
-    value_type: []const u8,
+    value_type: TypeId,
     supports_delayed_instantiation: bool,
     dependencies: []const Dependency,
+    owns_dependencies: bool = false,
 
     pub fn create(self: Descriptor, allocator: std.mem.Allocator, accessor: ServicesAccessor) anyerror!*anyopaque {
-        return self.create_fn(allocator, accessor, self.context);
+        return self.create_fn(allocator, accessor, self.create_target);
     }
 
     pub fn dispose(self: Descriptor, allocator: std.mem.Allocator, instance: *anyopaque) void {
-        self.dispose_fn(allocator, instance, self.context);
+        self.dispose_fn(allocator, instance, self.dispose_target);
     }
 
-    /// Duplicates the descriptor value and returns a descriptor that owns the
-    /// duplicate. `ServiceCollection.clone` uses this to keep each collection
-    /// independent of the other collection's lifetime.
+    /// Duplicates any non-empty dependency slice so the returned descriptor
+    /// owns its storage independently of the source collection or registry.
     pub fn clone(self: Descriptor, allocator: std.mem.Allocator) !Descriptor {
-        return self.clone_fn(allocator, self.context);
+        var copy = self;
+        if (self.dependencies.len > 0) {
+            copy.dependencies = try allocator.dupe(Dependency, self.dependencies);
+            copy.owns_dependencies = true;
+        } else {
+            copy.dependencies = &.{};
+            copy.owns_dependencies = false;
+        }
+        return copy;
     }
 
     pub fn destroy(self: Descriptor, allocator: std.mem.Allocator) void {
-        self.destroy_fn(allocator, self.context);
+        if (self.owns_dependencies and self.dependencies.len > 0) {
+            allocator.free(self.dependencies);
+        }
     }
 };
 
-/// Copies `descriptor` into allocator-owned storage and returns its erased
-/// view. Release the result with `Descriptor.destroy` (or hand it to a service
-/// collection, which takes ownership).
+/// Returns an erased `Descriptor` whose non-empty `dependencies` slice is
+/// duplicated into allocator-owned storage. Release with `Descriptor.destroy`
+/// (or hand it to a service collection, which takes ownership).
 pub fn createOwned(comptime T: type, descriptor: SyncDescriptor(T), allocator: std.mem.Allocator) !Descriptor {
-    const holder = try allocator.create(SyncDescriptor(T));
-    errdefer allocator.destroy(holder);
-    errdefer allocator.destroy(holder);
-    holder.* = descriptor;
-    // Registration can supply a temporary array. Only the identifiers and
-    // type names inside it have static storage from dependency(Id).
-    holder.dependencies = try allocator.dupe(Dependency, descriptor.dependencies);
-    return erase(T, holder);
+    if (descriptor.dependencies.len > 0) {
+        // Registration can supply a temporary stack array. Duplicate the slice
+        // so it outlives the caller's stack frame.
+        const deps = try allocator.dupe(Dependency, descriptor.dependencies);
+        return erase(T, descriptor, deps, true);
+    }
+    return erase(T, descriptor, &.{}, false);
 }
 
-fn erase(comptime T: type, descriptor: *const SyncDescriptor(T)) Descriptor {
+fn erase(comptime T: type, descriptor: SyncDescriptor(T), deps: []const Dependency, owns_dependencies: bool) Descriptor {
+    const CreateFn = *const fn (std.mem.Allocator, ServicesAccessor) anyerror!*T;
+    const DisposeFn = *const fn (std.mem.Allocator, *T) void;
     const Adapter = struct {
-        fn create(allocator: std.mem.Allocator, accessor: ServicesAccessor, context: *const anyopaque) anyerror!*anyopaque {
-            const self: *const SyncDescriptor(T) = @ptrCast(@alignCast(context));
-            const value = try self.create(allocator, accessor);
+        fn create(allocator: std.mem.Allocator, accessor: ServicesAccessor, target: *const anyopaque) anyerror!*anyopaque {
+            const func: CreateFn = @ptrCast(@alignCast(target));
+            const value = try func(allocator, accessor);
             return @ptrCast(value);
         }
 
-        fn dispose(allocator: std.mem.Allocator, instance: *anyopaque, context: *const anyopaque) void {
-            const self: *const SyncDescriptor(T) = @ptrCast(@alignCast(context));
-            self.dispose(allocator, @ptrCast(@alignCast(instance)));
-        }
-
-        fn clone(allocator: std.mem.Allocator, context: *const anyopaque) anyerror!Descriptor {
-            const self: *const SyncDescriptor(T) = @ptrCast(@alignCast(context));
-            return createOwned(T, self.*, allocator);
-        }
-
-        fn destroy(allocator: std.mem.Allocator, context: *const anyopaque) void {
-            const self: *const SyncDescriptor(T) = @ptrCast(@alignCast(context));
-            allocator.free(self.dependencies);
-            allocator.destroy(self);
+        fn dispose(allocator: std.mem.Allocator, instance: *anyopaque, target: *const anyopaque) void {
+            const func: DisposeFn = @ptrCast(@alignCast(target));
+            func(allocator, @ptrCast(@alignCast(instance)));
         }
     };
 
     return .{
-        .context = descriptor,
+        .create_target = @ptrCast(descriptor.create),
+        .dispose_target = @ptrCast(descriptor.dispose),
         .create_fn = Adapter.create,
         .dispose_fn = Adapter.dispose,
-        .clone_fn = Adapter.clone,
-        .destroy_fn = Adapter.destroy,
-        .value_type = @typeName(T),
+        .value_type = api.typeId(T),
         .supports_delayed_instantiation = descriptor.supports_delayed_instantiation,
-        .dependencies = descriptor.dependencies,
+        .dependencies = deps,
+        .owns_dependencies = owns_dependencies,
     };
 }

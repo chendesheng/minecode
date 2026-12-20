@@ -59,7 +59,7 @@ pub const DesktopMain = struct {
         const storage = try self.createStorageService(options);
         errdefer storage.deinit();
         _ = try self.services.set(storage_mod.storage_service_id, &storage.api);
-        errdefer _ = self.services.entries.remove(storage_mod.storage_service_id.id);
+        errdefer _ = self.services.remove(storage_mod.storage_service_id);
         const parent = self.surface.document().root orelse return error.MissingWorkbenchParent;
         const allocator = self.services.allocator;
         const window = try allocator.create(Workbench);
@@ -68,9 +68,9 @@ pub const DesktopMain = struct {
         // before building the workbench. The window adopts them on success.
         try self.createWorkspaceService(window, options);
         errdefer {
-            _ = self.services.entries.remove(@import("../../platform/configuration/common/configurationRegistry.zig").configuration_registry_id.id);
-            _ = self.services.entries.remove(@import("../../platform/configuration/common/configuration.zig").configuration_service_id.id);
-            _ = self.services.entries.remove(@import("../services/workspaces/common/workspaceContextService.zig").workspace_context_service_id.id);
+            _ = self.services.remove(@import("../../platform/configuration/common/configurationRegistry.zig").configuration_registry_id);
+            _ = self.services.remove(@import("../../platform/configuration/common/configuration.zig").configuration_service_id);
+            _ = self.services.remove(@import("../services/workspaces/common/workspaceContextService.zig").workspace_context_service_id);
             window.configuration.?.deinit();
             window.workspace.deinit();
         }
@@ -137,9 +137,9 @@ pub const DesktopMain = struct {
         const workspace_id = @import("../services/workspaces/common/workspaceContextService.zig").workspace_context_service_id;
         const configuration_id = @import("../../platform/configuration/common/configuration.zig").configuration_service_id;
         _ = try self.services.set(workspace_id, window.workspace);
-        errdefer _ = self.services.entries.remove(workspace_id.id);
+        errdefer _ = self.services.remove(workspace_id);
         _ = try self.services.set(configuration_id, &window.configuration_api);
-        errdefer _ = self.services.entries.remove(configuration_id.id);
+        errdefer _ = self.services.remove(configuration_id);
         _ = try self.services.set(@import("../../platform/configuration/common/configurationRegistry.zig").configuration_registry_id, configuration.registry);
     }
 

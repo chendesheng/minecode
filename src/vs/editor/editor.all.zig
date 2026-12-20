@@ -422,10 +422,10 @@ pub const EditorFeatures = struct {
         // must leave no reference to this owner in the service collection.
         inline for (.{ semantic.document_semantic_tokens_id, navigation.marker_navigation_service_id }) |Id| {
             if (services.get(Id)) |old| {
-                if (!std.mem.eql(u8, old.value_type, @typeName(Id.Value))) return error.ServiceTypeMismatch;
+                if (!old.matchesType(Id)) return error.ServiceTypeMismatch;
             }
         }
-        try services.entries.ensureUnusedCapacity(2);
+        try services.ensureUnusedCapacity(2);
         _ = try services.set(semantic.document_semantic_tokens_id, self.tokens.?);
         _ = try services.set(navigation.marker_navigation_service_id, &self.marker_api);
 

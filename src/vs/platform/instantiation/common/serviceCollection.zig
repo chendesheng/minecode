@@ -1,10 +1,14 @@
 // Port of `src/vs/platform/instantiation/common/serviceCollection.ts`.
-// The collection borrows registered instances and owns the descriptor values
-// it is given. InstantiationService owns only the instances it creates from
-// descriptors. `clone()` duplicates the descriptor values, matching the
-// upstream guarantee that each instantiation service gets its own collection.
+// The collection borrows registered instances and owns any non-empty
+// dependency slices copied for its descriptors. InstantiationService owns
+// only the instances it creates from descriptors. `clone()` duplicates
+// non-empty dependency slices, matching the upstream guarantee that each
+// instantiation service gets its own independent collection.
 const std = @import("std");
-const ServicesAccessor = @import("instantiation.zig").ServicesAccessor;
+const api = @import("instantiation.zig");
+const ServicesAccessor = api.ServicesAccessor;
+const ServiceKey = api.ServiceKey;
+const TypeId = api.TypeId;
 const descriptors = @import("descriptors.zig");
 
 pub const Descriptor = descriptors.Descriptor;
@@ -12,54 +16,63 @@ pub fn SyncDescriptor(comptime T: type) type {
     return descriptors.SyncDescriptor(T);
 }
 
-/// Compatibility shape for callers that build an erased factory by hand. New
-/// code registers a `SyncDescriptor` via `setDescriptor`.
-pub const Factory = struct {
-    create: *const fn (std.mem.Allocator, ServicesAccessor) anyerror!*anyopaque,
-    dispose: *const fn (std.mem.Allocator, *anyopaque) void,
-};
-
 pub const Entry = struct {
-    value_type: []const u8,
+    value_type: TypeId,
     value: union(enum) { instance: *anyopaque, descriptor: Descriptor },
+
+    pub fn matchesType(self: Entry, comptime Id: type) bool {
+        return self.value_type == Id.value_type;
+    }
 };
 
 pub const ServiceCollection = struct {
     allocator: std.mem.Allocator,
-    entries: std.StringHashMap(Entry),
-    owned_descriptors: std.ArrayList(Descriptor) = .empty,
+    entries: std.HashMapUnmanaged(ServiceKey, Entry, ServiceKey.HashContext, std.hash_map.default_max_load_percentage) = .empty,
+    owned_dependencies: std.ArrayList([]const descriptors.Dependency) = .empty,
 
     pub fn init(allocator: std.mem.Allocator) ServiceCollection {
-        return .{ .allocator = allocator, .entries = .init(allocator) };
+        return .{ .allocator = allocator };
     }
 
     pub fn deinit(self: *ServiceCollection) void {
-        while (self.owned_descriptors.pop()) |descriptor| descriptor.destroy(self.allocator);
-        self.owned_descriptors.deinit(self.allocator);
-        self.entries.deinit();
+        while (self.owned_dependencies.pop()) |deps| self.allocator.free(deps);
+        self.owned_dependencies.deinit(self.allocator);
+        self.entries.deinit(self.allocator);
+    }
+
+    pub fn ensureUnusedCapacity(self: *ServiceCollection, additional_count: u32) !void {
+        return self.entries.ensureUnusedCapacity(self.allocator, additional_count);
     }
 
     pub fn set(self: *ServiceCollection, comptime Id: type, instance: *Id.Value) !?Entry {
-        return self.put(Id, .{ .instance = instance });
+        return self.putKey(Id.key, Id.value_type, .{ .instance = instance });
     }
 
     pub fn setDescriptor(self: *ServiceCollection, comptime Id: type, descriptor: descriptors.SyncDescriptor(Id.Value)) !?Entry {
         const owned = try descriptors.createOwned(Id.Value, descriptor, self.allocator);
         errdefer owned.destroy(self.allocator);
-        try self.owned_descriptors.append(self.allocator, owned);
-        errdefer _ = self.owned_descriptors.pop();
-        return self.put(Id, .{ .descriptor = owned });
+        if (owned.owns_dependencies) {
+            try self.owned_dependencies.append(self.allocator, owned.dependencies);
+        }
+        errdefer if (owned.owns_dependencies) {
+            _ = self.owned_dependencies.pop();
+        };
+        return self.putKey(Id.key, Id.value_type, .{ .descriptor = owned });
     }
 
-    /// Registers an already erased descriptor by service identifier. The
-    /// collection duplicates the descriptor so it can outlive the registry it
-    /// came from.
-    pub fn setErased(self: *ServiceCollection, id: []const u8, descriptor: Descriptor) !?Entry {
+    /// Registers an already erased descriptor by service key. The collection
+    /// duplicates any non-empty dependency slice so it can outlive the
+    /// registry it came from.
+    pub fn setErased(self: *ServiceCollection, key: ServiceKey, descriptor: Descriptor) !?Entry {
         const owned = try descriptor.clone(self.allocator);
         errdefer owned.destroy(self.allocator);
-        try self.owned_descriptors.append(self.allocator, owned);
-        errdefer _ = self.owned_descriptors.pop();
-        return self.putId(id, owned.value_type, .{ .descriptor = owned });
+        if (owned.owns_dependencies) {
+            try self.owned_dependencies.append(self.allocator, owned.dependencies);
+        }
+        errdefer if (owned.owns_dependencies) {
+            _ = self.owned_dependencies.pop();
+        };
+        return self.putKey(key, owned.value_type, .{ .descriptor = owned });
     }
 
     pub fn setFactory(
@@ -74,18 +87,20 @@ pub const ServiceCollection = struct {
         });
     }
 
-    fn put(self: *ServiceCollection, comptime Id: type, value: @FieldType(Entry, "value")) !?Entry {
-        return self.putId(Id.id, @typeName(Id.Value), value);
+    fn putKey(self: *ServiceCollection, key: ServiceKey, value_type: TypeId, value: @FieldType(Entry, "value")) !?Entry {
+        const gop = try self.entries.getOrPut(self.allocator, key);
+        if (gop.found_existing) {
+            const previous = gop.value_ptr.*;
+            if (previous.value_type != value_type) return error.ServiceTypeMismatch;
+            gop.value_ptr.* = .{ .value_type = value_type, .value = value };
+            return previous;
+        }
+        gop.value_ptr.* = .{ .value_type = value_type, .value = value };
+        return null;
     }
 
-    fn putId(self: *ServiceCollection, id: []const u8, value_type: []const u8, value: @FieldType(Entry, "value")) !?Entry {
-        const entry = try self.entries.getOrPut(id);
-        const previous = if (entry.found_existing) entry.value_ptr.* else null;
-        if (previous) |old| {
-            if (!std.mem.eql(u8, old.value_type, value_type)) return error.ServiceTypeMismatch;
-        }
-        entry.value_ptr.* = .{ .value_type = value_type, .value = value };
-        return previous;
+    pub fn remove(self: *ServiceCollection, comptime Id: type) bool {
+        return self.entries.remove(Id.key);
     }
 
     /// A native adapter can detach before the collection is destroyed.
@@ -93,36 +108,38 @@ pub const ServiceCollection = struct {
     pub fn removeInstance(self: *ServiceCollection, comptime Id: type, instance: *Id.Value) void {
         const entry = self.get(Id) orelse return;
         if (entry.value == .instance and entry.value.instance == @as(*anyopaque, instance)) {
-            _ = self.entries.remove(Id.id);
+            _ = self.entries.remove(Id.key);
         }
     }
 
     pub fn has(self: *const ServiceCollection, comptime Id: type) bool {
-        return self.entries.contains(Id.id);
+        return self.entries.contains(Id.key);
     }
 
     pub fn get(self: *const ServiceCollection, comptime Id: type) ?Entry {
-        return self.entries.get(Id.id);
+        return self.entries.get(Id.key);
     }
 
-    /// A collection of the same services. Descriptor values are duplicated so
-    /// disposing either collection leaves the other usable.
+    /// A collection of the same services. Non-empty descriptor dependency
+    /// slices are duplicated so disposing either collection leaves the other
+    /// usable.
     pub fn clone(self: *const ServiceCollection) !ServiceCollection {
         var result = ServiceCollection.init(self.allocator);
         errdefer result.deinit();
-        try result.entries.ensureUnusedCapacity(self.entries.count());
+        try result.entries.ensureTotalCapacity(self.allocator, self.entries.count());
         var iterator = self.entries.iterator();
         while (iterator.next()) |entry| {
             const key = entry.key_ptr.*;
             const value = entry.value_ptr.*;
             switch (value.value) {
-                .instance => try result.entries.put(key, value),
+                .instance => result.entries.putAssumeCapacity(key, value),
                 .descriptor => |descriptor| {
                     const owned = try descriptor.clone(self.allocator);
                     errdefer owned.destroy(self.allocator);
-                    try result.owned_descriptors.append(self.allocator, owned);
-                    errdefer _ = result.owned_descriptors.pop();
-                    try result.entries.put(key, .{ .value_type = value.value_type, .value = .{ .descriptor = owned } });
+                    if (owned.owns_dependencies) {
+                        try result.owned_dependencies.append(self.allocator, owned.dependencies);
+                    }
+                    result.entries.putAssumeCapacity(key, .{ .value_type = value.value_type, .value = .{ .descriptor = owned } });
                 },
             }
         }

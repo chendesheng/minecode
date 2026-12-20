@@ -8,6 +8,7 @@
 // their upstream meaning; `apply` is the Zig equivalent of Workbench setting
 // every registered descriptor into its service collection.
 const std = @import("std");
+const api = @import("instantiation.zig");
 const descriptors = @import("descriptors.zig");
 const ServiceCollection = @import("serviceCollection.zig").ServiceCollection;
 
@@ -20,7 +21,7 @@ pub const InstantiationType = enum(u8) {
 };
 
 pub const SingletonDescriptor = struct {
-    id: []const u8,
+    key: api.ServiceKey,
     descriptor: descriptors.Descriptor,
 };
 
@@ -45,7 +46,7 @@ pub const SingletonRegistry = struct {
     ) !void {
         const owned = try descriptors.createOwned(Id.Value, descriptor, self.allocator);
         errdefer owned.destroy(self.allocator);
-        try self.entries.append(self.allocator, .{ .id = Id.id, .descriptor = owned });
+        try self.entries.append(self.allocator, .{ .key = Id.key, .descriptor = owned });
     }
 
     pub fn getSingletonServiceDescriptors(self: *const SingletonRegistry) []const SingletonDescriptor {
@@ -56,7 +57,10 @@ pub const SingletonRegistry = struct {
     /// collection. The registry remains usable for another independent
     /// window; the collection owns its own descriptor copies and instances.
     pub fn apply(self: *const SingletonRegistry, services: *ServiceCollection) !void {
-        for (self.entries.items) |entry| _ = try services.setErased(entry.id, entry.descriptor);
+        if (self.entries.items.len > 0) {
+            try services.ensureUnusedCapacity(@intCast(self.entries.items.len));
+        }
+        for (self.entries.items) |entry| _ = try services.setErased(entry.key, entry.descriptor);
     }
 };
 
@@ -79,7 +83,7 @@ pub fn registerSingletonType(
     registry: *SingletonRegistry,
     comptime Id: type,
     comptime instantiation_type: InstantiationType,
-    comptime create: fn (std.mem.Allocator, @import("instantiation.zig").ServicesAccessor) anyerror!*Id.Value,
+    comptime create: fn (std.mem.Allocator, api.ServicesAccessor) anyerror!*Id.Value,
     comptime dispose: fn (std.mem.Allocator, *Id.Value) void,
 ) !void {
     return registry.registerSingleton(Id, .{

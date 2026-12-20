@@ -599,3 +599,411 @@ test "createInstance resolves declared dependencies before construction" {
     try std.testing.expectEqual(@as(u8, 7), consumer.value);
     try std.testing.expectEqual(@as(usize, 1), counter.created);
 }
+
+test "service collection overwrite returns previous, has, remove, and detects type mismatch" {
+    const allocator = std.testing.allocator;
+    const OtherCounter = struct { value: usize = 42 };
+    const colliding_id = instantiation.ServiceIdentifier(OtherCounter, "counter");
+
+    var collection = ServiceCollection.init(allocator);
+    defer collection.deinit();
+
+    var first: Counter = .{ .created = 1 };
+    var second: Counter = .{ .created = 2 };
+    var other: OtherCounter = .{};
+
+    try std.testing.expect(!collection.has(counter_id));
+    try std.testing.expectEqual(@as(?@import("../../common/serviceCollection.zig").Entry, null), try collection.set(counter_id, &first));
+    try std.testing.expect(collection.has(counter_id));
+    try std.testing.expect(collection.get(counter_id).?.matchesType(counter_id));
+    try std.testing.expect(!collection.get(counter_id).?.matchesType(colliding_id));
+
+    const previous = (try collection.set(counter_id, &second)).?;
+    try std.testing.expectEqual(@as(*anyopaque, &first), previous.value.instance);
+    try std.testing.expectEqual(@as(*anyopaque, &second), collection.get(counter_id).?.value.instance);
+
+    try std.testing.expectError(error.ServiceTypeMismatch, collection.set(colliding_id, &other));
+    try std.testing.expect(collection.remove(counter_id));
+    try std.testing.expect(!collection.has(counter_id));
+    try std.testing.expect(!collection.remove(counter_id));
+}
+
+test "strict mode rejects missing declared dependencies and type mismatch is always rejected" {
+    const allocator = std.testing.allocator;
+    const Wrong = struct { value: u32 = 1 };
+    const wrong_example_id = instantiation.ServiceIdentifier(Wrong, "example");
+    const Probe = struct {
+        var called: usize = 0;
+        fn create(alloc: std.mem.Allocator, _: ServicesAccessor) anyerror!*ConsumerService {
+            called += 1;
+            return createConsumer(alloc, undefined);
+        }
+    };
+
+    // strict: true fails before the consumer factory runs.
+    {
+        Probe.called = 0;
+        var collection = ServiceCollection.init(allocator);
+        defer collection.deinit();
+        var service: InstantiationService = undefined;
+        try service.initWithOptions(allocator, &collection, .{ .strict = true });
+        defer service.deinit();
+        try std.testing.expectError(error.UnknownService, service.createInstance(ConsumerService, .{
+            .create = Probe.create,
+            .dispose = disposeConsumer,
+            .dependencies = &.{descriptors.dependency(example_id)},
+        }));
+        try std.testing.expectEqual(@as(usize, 0), Probe.called);
+    }
+
+    // strict: false still rejects ServiceTypeMismatch in declared dependencies.
+    {
+        Probe.called = 0;
+        var collection = ServiceCollection.init(allocator);
+        defer collection.deinit();
+        var wrong: Wrong = .{};
+        _ = try collection.set(wrong_example_id, &wrong);
+        var service: InstantiationService = undefined;
+        try service.initWithOptions(allocator, &collection, .{ .strict = false });
+        defer service.deinit();
+        try std.testing.expectError(error.ServiceTypeMismatch, service.createInstance(ConsumerService, .{
+            .create = Probe.create,
+            .dispose = disposeConsumer,
+            .dependencies = &.{descriptors.dependency(example_id)},
+        }));
+        try std.testing.expectEqual(@as(usize, 0), Probe.called);
+    }
+}
+
+test "recursive instantiation of a shared dependency constructs it once (#105562)" {
+    const allocator = std.testing.allocator;
+    const S2 = struct {
+        id: usize,
+        var created: usize = 0;
+        fn create(alloc: std.mem.Allocator, _: ServicesAccessor) anyerror!*@This() {
+            created += 1;
+            const self = try alloc.create(@This());
+            self.* = .{ .id = created };
+            return self;
+        }
+        fn dispose(alloc: std.mem.Allocator, self: *@This()) void {
+            alloc.destroy(self);
+        }
+    };
+    const s2_id = instantiation.ServiceIdentifier(S2, "issue105562.service2");
+    const S1 = struct {
+        s2: *S2,
+        fn create(alloc: std.mem.Allocator, accessor: ServicesAccessor) anyerror!*@This() {
+            const insta = try accessor.get(@import("../../common/instantiationService.zig").instantiation_service_id);
+            const s2 = try insta.invokeFunction(struct {
+                fn get(a: ServicesAccessor) !*S2 {
+                    return a.get(s2_id);
+                }
+            }.get, .{});
+            const self = try alloc.create(@This());
+            self.* = .{ .s2 = s2 };
+            return self;
+        }
+        fn dispose(alloc: std.mem.Allocator, self: *@This()) void {
+            alloc.destroy(self);
+        }
+    };
+    const s1_id = instantiation.ServiceIdentifier(S1, "issue105562.service1");
+    const S21 = struct {
+        s1: *S1,
+        s2: *S2,
+        fn create(alloc: std.mem.Allocator, accessor: ServicesAccessor) anyerror!*@This() {
+            const self = try alloc.create(@This());
+            self.* = .{
+                .s1 = try accessor.get(s1_id),
+                .s2 = try accessor.get(s2_id),
+            };
+            return self;
+        }
+        fn dispose(alloc: std.mem.Allocator, self: *@This()) void {
+            alloc.destroy(self);
+        }
+    };
+    const s21_id = instantiation.ServiceIdentifier(S21, "issue105562.service21");
+
+    S2.created = 0;
+    var collection = ServiceCollection.init(allocator);
+    defer collection.deinit();
+    _ = try collection.setDescriptor(s1_id, .{ .create = S1.create, .dispose = S1.dispose });
+    _ = try collection.setDescriptor(s2_id, .{ .create = S2.create, .dispose = S2.dispose });
+    _ = try collection.setDescriptor(s21_id, .{
+        .create = S21.create,
+        .dispose = S21.dispose,
+        .dependencies = &.{ descriptors.dependency(s1_id), descriptors.dependency(s2_id) },
+    });
+    var service: InstantiationService = undefined;
+    try service.init(allocator, &collection);
+    defer service.deinit();
+
+    const s21 = try service.invokeFunction(struct {
+        fn get(accessor: ServicesAccessor) !*S21 {
+            return accessor.get(s21_id);
+        }
+    }.get, .{});
+    try std.testing.expectEqual(@as(usize, 1), S2.created);
+    try std.testing.expectEqual(s21.s1.s2, s21.s2);
+}
+
+test "re-entrant get inside an early delayed listener returns the initialized instance" {
+    const allocator = std.testing.allocator;
+    const Context = struct {
+        ref: EventRef,
+        seen: ?*EventService = null,
+        count: usize = 0,
+
+        fn subscribe(svc: *EventService, self: *@This()) !event.SignalSubscription {
+            self.seen = try self.ref.get();
+            return svc.listen(&self.count);
+        }
+    };
+
+    var queue = @import("../../../../base/common/windowDispatch.zig").Queue{ .io = std.testing.io };
+    var collection = ServiceCollection.init(allocator);
+    defer collection.deinit();
+    var counter: Counter = .{};
+    _ = try collection.set(counter_id, &counter);
+    _ = try collection.setDescriptor(event_id, .{
+        .create = EventService.create,
+        .dispose = EventService.dispose,
+        .supports_delayed_instantiation = true,
+    });
+    var service: InstantiationService = undefined;
+    try service.initWithOptions(allocator, &collection, .{ .idle_queue = &queue });
+    defer service.deinit();
+
+    const captured = try service.invokeFunction(captureEvent, .{});
+    var ctx = Context{ .ref = captured };
+    const sub = try captured.listen(&ctx, Context.subscribe);
+    defer sub.dispose();
+
+    const instance = try captured.get();
+    try std.testing.expectEqual(instance, ctx.seen.?);
+    try instance.doIt();
+    try std.testing.expectEqual(@as(usize, 1), ctx.count);
+}
+
+test "delayed service idle failure is cached and surfaced on get and listen" {
+    const allocator = std.testing.allocator;
+    const Failing = struct {
+        var calls: usize = 0;
+        fn create(_: std.mem.Allocator, _: ServicesAccessor) anyerror!*@This() {
+            calls += 1;
+            return error.DelayedInitFailed;
+        }
+        fn dispose(alloc: std.mem.Allocator, self: *@This()) void {
+            alloc.destroy(self);
+        }
+        fn subscribe(_: *@This(), _: *usize) !event.SignalSubscription {
+            unreachable;
+        }
+    };
+    const failing_id = instantiation.ServiceIdentifier(Failing, "failingDelayed");
+
+    Failing.calls = 0;
+    var queue = @import("../../../../base/common/windowDispatch.zig").Queue{ .io = std.testing.io };
+    var collection = ServiceCollection.init(allocator);
+    defer collection.deinit();
+    _ = try collection.setDescriptor(failing_id, .{
+        .create = Failing.create,
+        .dispose = Failing.dispose,
+        .supports_delayed_instantiation = true,
+    });
+    var service: InstantiationService = undefined;
+    try service.initWithOptions(allocator, &collection, .{ .idle_queue = &queue });
+    defer service.deinit();
+
+    const ref = try service.getDelayed(failing_id);
+    _ = try queue.dispatchChecked(0);
+    try std.testing.expectEqual(@as(usize, 1), Failing.calls);
+    try std.testing.expectError(error.DelayedInitFailed, ref.get());
+    var dummy: usize = 0;
+    try std.testing.expectError(error.DelayedInitFailed, ref.listen(&dummy, Failing.subscribe));
+    try std.testing.expectEqual(@as(usize, 1), Failing.calls);
+}
+
+test "disposing service during invokeFunction rejects further accessor lookups" {
+    const allocator = std.testing.allocator;
+    var collection = ServiceCollection.init(allocator);
+    defer collection.deinit();
+    var counter: Counter = .{};
+    _ = try collection.set(counter_id, &counter);
+    var service: InstantiationService = undefined;
+    try service.init(allocator, &collection);
+    defer service.deinit();
+
+    try service.invokeFunction(struct {
+        fn run(accessor: ServicesAccessor, owner: *InstantiationService) !void {
+            _ = try accessor.get(counter_id);
+            owner.deinit();
+            try std.testing.expectError(error.ServiceDisposed, accessor.get(counter_id));
+            try std.testing.expectError(error.ServiceDisposed, accessor.getDelayed(counter_id));
+        }
+    }.run, .{&service});
+}
+
+test "nested invokeFunction expires only the inner accessor" {
+    const allocator = std.testing.allocator;
+    var collection = ServiceCollection.init(allocator);
+    defer collection.deinit();
+    var counter: Counter = .{};
+    _ = try collection.set(counter_id, &counter);
+    var service: InstantiationService = undefined;
+    try service.init(allocator, &collection);
+    defer service.deinit();
+
+    var outer_captured: ServicesAccessor = undefined;
+    var inner_captured: ServicesAccessor = undefined;
+    try service.invokeFunction(struct {
+        fn outer(accessor: ServicesAccessor, owner: *InstantiationService, out_outer: *ServicesAccessor, out_inner: *ServicesAccessor) !void {
+            out_outer.* = accessor;
+            try owner.invokeFunction(struct {
+                fn inner(inner_accessor: ServicesAccessor, out: *ServicesAccessor) !void {
+                    out.* = inner_accessor;
+                    _ = try inner_accessor.get(counter_id);
+                }
+            }.inner, .{out_inner});
+            try std.testing.expectError(error.AccessorOutsideInvocation, out_inner.get(counter_id));
+            try std.testing.expectError(error.AccessorOutsideInvocation, out_inner.getDelayed(counter_id));
+            _ = try accessor.get(counter_id);
+        }
+    }.outer, .{ &service, &outer_captured, &inner_captured });
+    try std.testing.expectError(error.AccessorOutsideInvocation, outer_captured.get(counter_id));
+}
+
+test "parent disposes live children and child destroy detaches immediately" {
+    const allocator = std.testing.allocator;
+    var parent_collection = ServiceCollection.init(allocator);
+    defer parent_collection.deinit();
+    var parent: InstantiationService = undefined;
+    try parent.init(allocator, &parent_collection);
+    defer parent.deinit();
+
+    // Creating and destroying short-lived children leaves no entries on parent.
+    var ephemeral_counter: Counter = .{};
+    var ephemeral_collection = ServiceCollection.init(allocator);
+    defer ephemeral_collection.deinit();
+    _ = try ephemeral_collection.set(counter_id, &ephemeral_counter);
+    _ = try ephemeral_collection.setDescriptor(example_id, .{ .create = Example.create, .dispose = Example.dispose });
+    const ephemeral = try parent.createChild(&ephemeral_collection);
+    _ = try ephemeral.invokeFunction(Example.get, .{});
+    try std.testing.expectEqual(@as(usize, 1), ephemeral_counter.created);
+    try std.testing.expect(parent.first_child != null);
+    ephemeral.destroy();
+    try std.testing.expect(parent.first_child == null);
+    try std.testing.expectEqual(@as(usize, 1), ephemeral_counter.disposed);
+
+    // Live children remaining at parent.deinit() are disposed and freed with their owned services.
+    var live_counter: Counter = .{};
+    var live_collection = ServiceCollection.init(allocator);
+    defer live_collection.deinit();
+    _ = try live_collection.set(counter_id, &live_counter);
+    _ = try live_collection.setDescriptor(example_id, .{ .create = Example.create, .dispose = Example.dispose });
+    const live_child = try parent.createChild(&live_collection);
+    _ = try live_child.invokeFunction(Example.get, .{});
+    try std.testing.expectEqual(@as(usize, 0), live_counter.disposed);
+    parent.deinit();
+    try std.testing.expectEqual(@as(usize, 1), live_counter.disposed);
+}
+
+test "createChildWithStore handles both store-first and parent-first disposal" {
+    const lifecycle = @import("../../../../base/common/lifecycle.zig");
+    const allocator = std.testing.allocator;
+
+    // Order A: store.dispose() runs before parent.deinit().
+    {
+        var parent_collection = ServiceCollection.init(allocator);
+        defer parent_collection.deinit();
+        var child_collection = ServiceCollection.init(allocator);
+        defer child_collection.deinit();
+        var counter: Counter = .{};
+        _ = try child_collection.set(counter_id, &counter);
+        _ = try child_collection.setDescriptor(example_id, .{ .create = Example.create, .dispose = Example.dispose });
+
+        var parent: InstantiationService = undefined;
+        try parent.init(allocator, &parent_collection);
+        defer parent.deinit();
+        var store = lifecycle.DisposableStore.init(allocator);
+        defer store.deinit();
+
+        const child = try parent.createChildWithStore(&child_collection, &store);
+        _ = try child.invokeFunction(Example.get, .{});
+        store.dispose();
+        try std.testing.expectEqual(@as(usize, 1), counter.disposed);
+        try std.testing.expect(parent.first_child == null);
+
+        // Creating a child against an already-disposed store fails cleanly.
+        try std.testing.expectError(error.ServiceDisposed, parent.createChildWithStore(&child_collection, &store));
+    }
+
+    // Order B: parent.deinit() runs before store.dispose().
+    {
+        var parent_collection = ServiceCollection.init(allocator);
+        defer parent_collection.deinit();
+        var child_collection = ServiceCollection.init(allocator);
+        defer child_collection.deinit();
+        var counter: Counter = .{};
+        _ = try child_collection.set(counter_id, &counter);
+        _ = try child_collection.setDescriptor(example_id, .{ .create = Example.create, .dispose = Example.dispose });
+
+        var parent: InstantiationService = undefined;
+        try parent.init(allocator, &parent_collection);
+        var store = lifecycle.DisposableStore.init(allocator);
+        defer store.deinit();
+
+        const child = try parent.createChildWithStore(&child_collection, &store);
+        _ = try child.invokeFunction(Example.get, .{});
+        parent.deinit();
+        try std.testing.expectEqual(@as(usize, 1), counter.disposed);
+        try std.testing.expectEqual(@as(usize, 0), store.size());
+        store.dispose();
+    }
+}
+
+test "descriptor registration, cloning, and instantiation are OOM-safe" {
+    var fail_index: usize = 0;
+    while (true) : (fail_index += 1) {
+        var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = fail_index });
+        const alloc = failing.allocator();
+        const run = struct {
+            fn exec(a: std.mem.Allocator) !void {
+                var registry = extensions.SingletonRegistry.init(a);
+                defer registry.deinit();
+                try registry.registerSingleton(example_id, .{
+                    .create = Example.create,
+                    .dispose = Example.dispose,
+                    .dependencies = &.{descriptors.dependency(counter_id)},
+                });
+                try registry.registerSingleton(consumer_id, .{
+                    .create = createConsumer,
+                    .dispose = disposeConsumer,
+                    .dependencies = &.{descriptors.dependency(example_id)},
+                });
+                var collection = ServiceCollection.init(a);
+                defer collection.deinit();
+                try registry.apply(&collection);
+                var cloned = try collection.clone();
+                defer cloned.deinit();
+                var counter: Counter = .{};
+                _ = try cloned.set(counter_id, &counter);
+                var service: InstantiationService = undefined;
+                try service.init(a, &cloned);
+                defer service.deinit();
+                _ = try service.invokeFunction(struct {
+                    fn get(accessor: ServicesAccessor) !*ConsumerService {
+                        return accessor.get(consumer_id);
+                    }
+                }.get, .{});
+            }
+        }.exec;
+        if (run(alloc)) |_| {
+            break;
+        } else |err| {
+            try std.testing.expectEqual(error.OutOfMemory, err);
+        }
+    }
+}

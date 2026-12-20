@@ -12,6 +12,8 @@ const editor_common = @import("../../../../common/editor.zig");
 const EditorInput = @import("../../../../common/editor/editorInput.zig").EditorInput;
 const TextResourceEditorInput = @import("../../../../common/editor/textResourceEditorInput.zig").TextResourceEditorInput;
 const Accessor = @import("../../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
+const ServiceCollection = @import("../../../../../platform/instantiation/common/serviceCollection.zig").ServiceCollection;
+const InstantiationService = @import("../../../../../platform/instantiation/common/instantiationService.zig").InstantiationService;
 const View = @import("../../../../../editor/browser/widget/codeEditor/terminalEditorView.zig").IEditorView;
 const Widget = @import("../../../../../editor/browser/widget/multiDiffEditor/multiDiffEditorWidget.zig").MultiDiffEditorWidget;
 const queue_mod = @import("../../../../../base/common/windowDispatch.zig");
@@ -81,12 +83,6 @@ pub fn Tests(comptime NativeView: type) type {
             target: ?editor_service.EditorTarget = null,
             valid_log: bool = false,
 
-            fn resolve(context: *anyopaque, _: usize, id: []const u8, _: []const u8) !*anyopaque {
-                const self: *Probe = @ptrCast(@alignCast(context));
-                if (std.mem.eql(u8, id, editor_service.editor_service_id.id)) return &self.editor_api;
-                if (std.mem.eql(u8, id, environment.workbench_environment_service_id.id)) return &self.environment_api;
-                return error.UnexpectedService;
-            }
             fn activePane(context: *anyopaque) ?editor_common.IVisibleEditorPane {
                 const self: *Probe = @ptrCast(@alignCast(context));
                 return .{ .context = self, .input = &self.input, .id = common.MULTI_DIFF_EDITOR_ID, .get_control_fn = control };
@@ -134,12 +130,22 @@ pub fn Tests(comptime NativeView: type) type {
                 .on_did_close_editor = undefined,
             };
             const action = try findAction("multiDiffEditor.openLayoutDebug");
-            const accessor: Accessor = .{ .context = &probe, .scope = 0, .resolve = Probe.resolve };
+            var services = ServiceCollection.init(a);
+            defer services.deinit();
+            _ = try services.set(editor_service.editor_service_id, &probe.editor_api);
+            _ = try services.set(environment.workbench_environment_service_id, &probe.environment_api);
+            var instantiation: InstantiationService = undefined;
+            try instantiation.init(a, &services);
+            defer instantiation.deinit();
             for ([_]bool{ false, true }) |is_sessions_window| {
                 probe.environment_api.isSessionsWindow = is_sessions_window;
                 probe.target = null;
                 probe.valid_log = false;
-                try action.run_fn(action.context, accessor);
+                try instantiation.invokeFunction(struct {
+                    fn run(accessor: Accessor, target_action: action_registry.Action2) !void {
+                        try target_action.run_fn(target_action.context, accessor);
+                    }
+                }.run, .{action});
                 try std.testing.expectEqual(if (is_sessions_window) editor_service.EditorTarget.auxiliary_window else .side, probe.target.?);
                 try std.testing.expect(probe.valid_log);
             }
