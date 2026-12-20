@@ -61,7 +61,7 @@ pub fn LazyObservableValue(comptime T: type, comptime TChange: type) type {
         pub fn destroy(self: *Self) void {
             if (self.destroyed) return;
             self.destroyed = true;
-            std.debug.assert(self.base.observers.items.len == 0);
+            std.debug.assert(self.base.observerCount() == 0);
             if (self.dispose_value) |dispose| dispose(self.dispose_value_context, self.allocator, self.value);
             self.deltas.deinit();
             self.base.deinit();
@@ -76,7 +76,7 @@ pub fn LazyObservableValue(comptime T: type, comptime TChange: type) type {
             return .{ .context = self, .vtable = &vtable };
         }
 
-        pub fn debugName(self: *const Self) []const u8 {
+        pub fn debugName(self: *Self) []const u8 {
             return self.base.debugName("LazyObservableValue");
         }
 
@@ -94,19 +94,19 @@ pub fn LazyObservableValue(comptime T: type, comptime TChange: type) type {
                     logging.handleObservableUpdated(self.erased());
                     var change_value = change;
                     const change_ptr: ?*const anyopaque = @ptrCast(&change_value);
-                    baseObservable.notifyChange(&self.base.observers, self.erased(), change_ptr);
+                    self.base.notifyChange(self.erased(), change_ptr);
                 }
                 self.deltas.clearRetainingCapacity();
             } else {
                 logging.handleObservableUpdated(self.erased());
-                baseObservable.notifyChange(&self.base.observers, self.erased(), null);
+                self.base.notifyChange(self.erased(), null);
             }
         }
 
         fn beginUpdate(self: *Self) void {
             self.update_counter += 1;
             if (self.update_counter == 1) {
-                baseObservable.notifyBeginUpdate(&self.base.observers, self.erased());
+                self.base.notifyBeginUpdate(self.erased());
             }
         }
 
@@ -118,13 +118,14 @@ pub fn LazyObservableValue(comptime T: type, comptime TChange: type) type {
             self.update_counter -= 1;
             if (self.update_counter == 0) {
                 self.update();
-                // End update could change the observer list.
-                const observers = self.allocator.dupe(*const IObserver, self.base.observers.items) catch |err| {
-                    deps.onUnexpectedError(err, "lazy observable observer snapshot");
-                    return;
+                const Ctx = struct {
+                    observable: ErasedObservable,
+                    fn visit(ctx: @This(), observer: *const IObserver) void {
+                        observer.endUpdate(ctx.observable);
+                    }
                 };
-                defer self.allocator.free(observers);
-                for (observers) |observer| observer.endUpdate(self.erased());
+                // End update could change the observer list.
+                self.base.forEachObserverSnapshot(Ctx{ .observable = self.erased() }, Ctx.visit);
             }
         }
 
@@ -135,8 +136,14 @@ pub fn LazyObservableValue(comptime T: type, comptime TChange: type) type {
             if (tx) |existing| {
                 self.setImpl(value, existing, change);
                 self.disposeOldValue(old_value, value);
+            } else if (!self.base.hasObservers() and logging.getLogger() == null) {
+                self.value = value;
+                self.is_up_to_date = true;
+                self.deltas.clearRetainingCapacity();
+                self.disposeOldValue(old_value, value);
             } else {
-                var local = transaction.TransactionImpl.init(self.allocator, self.debugName());
+                const tx_name = if (logging.getLogger() != null) self.debugName() else null;
+                var local = transaction.TransactionImpl.init(self.allocator, tx_name);
                 self.setImpl(value, local.interface(), change);
                 local.finish();
                 local.deinit();
@@ -154,7 +161,7 @@ pub fn LazyObservableValue(comptime T: type, comptime TChange: type) type {
             }
             tx.updateObserver(&self.tx_observer, self.erased());
             if (self.update_counter > 1) {
-                baseObservable.notifyPossibleChange(&self.base.observers, self.erased());
+                self.base.notifyPossibleChange(self.erased());
             }
         }
 
@@ -165,15 +172,23 @@ pub fn LazyObservableValue(comptime T: type, comptime TChange: type) type {
         }
 
         pub fn addObserver(self: *Self, observer: *const IObserver) void {
-            const should_call_begin_update = !hasObserver(&self.base.observers, observer) and self.update_counter > 0;
-            self.base.addObserver(observer);
-            if (should_call_begin_update) observer.beginUpdate(self.erased());
+            if (self.update_counter == 0) {
+                self.base.addObserver(observer);
+                return;
+            }
+            if (self.base.addObserverEx(observer)) {
+                observer.beginUpdate(self.erased());
+            }
         }
 
         pub fn removeObserver(self: *Self, observer: *const IObserver) void {
-            const should_call_end_update = hasObserver(&self.base.observers, observer) and self.update_counter > 0;
-            self.base.removeObserver(observer);
-            if (should_call_end_update) observer.endUpdate(self.erased());
+            if (self.update_counter == 0) {
+                self.base.removeObserver(observer);
+                return;
+            }
+            if (self.base.removeObserverEx(observer)) {
+                observer.endUpdate(self.erased());
+            }
         }
 
         const tx_observer_vtable = IObserver.VTable{
@@ -238,8 +253,8 @@ pub fn LazyObservableValue(comptime T: type, comptime TChange: type) type {
             return .lazy_observable_value;
         }
 
-        fn debugState(_: *anyopaque) []const u8 {
-            return "upToDate";
+        fn debugState(context: *anyopaque) []const u8 {
+            return if (cast(context).is_up_to_date) "upToDate" else "stale";
         }
 
         fn debugValueThunk(context: *anyopaque, allocator: Allocator) ?[]const u8 {
@@ -252,13 +267,6 @@ pub fn LazyObservableValue(comptime T: type, comptime TChange: type) type {
 
         fn destroyThunk(context: *anyopaque) void {
             cast(context).destroy();
-        }
-
-        fn hasObserver(items: *const ArrayList(*const IObserver), observer: *const IObserver) bool {
-            for (items.items) |item| {
-                if (item.sameAs(observer)) return true;
-            }
-            return false;
         }
     };
 }

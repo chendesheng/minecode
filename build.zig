@@ -2000,6 +2000,27 @@ fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTa
     const tree_bench_step = b.step("bench-tree", "Run the base/ui/tree allocation and performance benchmarks");
     tree_bench_step.dependOn(&run_tree_bench.step);
 
+    const observable_bench_module = b.createModule(.{
+        .root_source_file = b.path("src/observable_bench_tests.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    const observable_bench_options = b.addOptions();
+    observable_bench_options.addOption(bool, "bench", true);
+    observable_bench_module.addOptions("build_options", observable_bench_options);
+    applyCodegenDeep(b, observable_bench_module, codegen);
+    const observable_bench_tests = b.addTest(.{
+        .name = "observable_bench",
+        .root_module = observable_bench_module,
+        .filters = &.{b.option([]const u8, "observable-bench-filter", "Filter base/common/observable benchmarks") orelse "benchmark: Observable"},
+    });
+    applyCompileOptions(observable_bench_tests, codegen);
+    const run_observable_bench = std.Build.Step.Run.create(b, "run observable benchmarks");
+    run_observable_bench.addArtifactArg(observable_bench_tests);
+    run_observable_bench.stdio = .inherit;
+    const observable_bench_step = b.step("bench-observable", "Run the base/common/observable allocation and performance benchmarks");
+    observable_bench_step.dependOn(&run_observable_bench.step);
+
     // The base tree implementations and their workbench consumers live in
     // different layers, so the focused step runs one filtered binary per layer.
     const tree_filters = &.{

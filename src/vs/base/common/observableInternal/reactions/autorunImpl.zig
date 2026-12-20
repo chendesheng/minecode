@@ -3,17 +3,17 @@
 // The upstream autorun state machine is translated literally, including the
 // reentrancy iteration guard, dependency set swapping, change-summary
 // lifecycle and the synchronous first run. Disposal is explicit: `dispose`
-// detaches the reaction, `destroy` releases the observer object.
+// detaches the reaction, `destroy` releases the observer object (deferring
+// memory reclamation if called reentrantly while running or in `endUpdate`).
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 const base = @import("../base.zig");
+const baseObservable = @import("../observables/baseObservable.zig");
 const deps = @import("../commonFacade/deps.zig");
 const changeTracker = @import("../changeTracker.zig");
 const DebugNameData = @import("../debugName.zig").DebugNameData;
 const DebugLocation = @import("../debugLocation.zig").DebugLocation;
 const logging = @import("../logging/logging.zig");
-const transaction = @import("../transaction.zig");
 
 const Observable = base.Observable;
 const ErasedObservable = base.ErasedObservable;
@@ -21,6 +21,7 @@ const IObserver = base.IObserver;
 const IReader = base.IReader;
 const IReaderWithStore = base.IReaderWithStore;
 const DisposableStore = base.DisposableStore;
+const DependencySet = baseObservable.DependencySet;
 
 pub const AutorunState = enum(u8) {
     dependencies_might_have_changed = 1,
@@ -108,11 +109,12 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
         disposed: bool = false,
         destroyed: bool = false,
         destroy_on_idle: bool = false,
+        in_init: bool = false,
         is_running: bool = false,
         iteration: usize = 0,
 
-        dependencies: std.ArrayList(ErasedObservable),
-        dependencies_to_be_removed: std.ArrayList(ErasedObservable),
+        dependencies: DependencySet = .empty,
+        dependencies_to_be_removed: DependencySet = .empty,
         change_summary: TChangeSummary,
         has_change_summary: bool = false,
 
@@ -143,15 +145,9 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
             const self = try allocator.create(Self);
             errdefer allocator.destroy(self);
             const debug_name_data = DebugNameData.init(options.owner, options.debug_name, null);
-            const formatted = if (debug_name_data.hasOwnerPrefixAndName())
-                try debug_name_data.formatDebugName(allocator, "")
-            else
-                null;
-            errdefer if (formatted) |f| allocator.free(f);
             self.* = .{
                 .allocator = allocator,
                 .debug_name_data = debug_name_data,
-                .formatted_debug_name = formatted,
                 .location = location,
                 .run_ctx = @ptrCast(@alignCast(run_ctx)),
                 .run_fn = struct {
@@ -165,8 +161,6 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
                     }
                 }.invoke,
                 .tracker = tracker,
-                .dependencies = .empty,
-                .dependencies_to_be_removed = .empty,
                 .change_summary = undefined,
                 .reader_dispose_fn = options.reader_dispose_fn,
                 .reader_dispose_context = options.reader_dispose_context,
@@ -181,7 +175,9 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
             self.reader = .{ .context = self, .vtable = &reader_vtable };
 
             logging.handleAutorunCreated(self.erased(), location);
+            self.in_init = true;
             self.run();
+            self.in_init = false;
 
             return self;
         }
@@ -189,16 +185,17 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
         pub fn dispose(self: *Self) void {
             if (self.disposed) return;
             self.disposed = true;
-            for (self.dependencies.items) |dependency| dependency.removeObserver(&self.observer);
-            self.dependencies.clearRetainingCapacity();
+            self.dependencies.removeObserverAllAndClear(&self.observer);
             self.disposeStores();
             logging.handleAutorunDisposed(self.erased());
         }
 
-        pub fn destroy(self: *Self) void {
-            if (self.destroyed) return;
-            self.dispose();
-            self.destroyed = true;
+        fn isIdle(self: *const Self) bool {
+            return !self.is_running and self.update_count == 0 and !self.in_init;
+        }
+
+        fn finalizeDestroy(self: *Self) void {
+            self.dependencies_to_be_removed.removeObserverAllAndClear(&self.observer);
             if (self.tracker) |tracker| {
                 if (self.has_change_summary) tracker.destroyChangeSummary(&self.change_summary);
             }
@@ -209,25 +206,38 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
             self.allocator.destroy(self);
         }
 
-        /// Disposes immediately and schedules `destroy()` once any active `run`
-        /// or `endUpdate` finishes unwinding.
-        pub fn requestDestroyWhenIdle(self: *Self) void {
+        pub fn destroy(self: *Self) void {
+            if (self.destroyed) return;
             self.dispose();
-            self.destroy_on_idle = true;
-            if (!self.is_running and self.update_count == 0) {
-                self.destroy();
+            self.destroyed = true;
+            if (!self.isIdle()) {
+                self.destroy_on_idle = true;
+                return;
             }
+            self.finalizeDestroy();
         }
 
-        pub fn debugName(self: *const Self) []const u8 {
+        /// Disposes immediately and schedules destruction once any active `run`
+        /// or `endUpdate` finishes unwinding.
+        pub fn requestDestroyWhenIdle(self: *Self) void {
+            self.destroy();
+        }
+
+        pub fn debugName(self: *Self) []const u8 {
             if (self.formatted_debug_name) |formatted| return formatted;
+            if (self.debug_name_data.hasOwnerPrefixAndName()) {
+                if (self.debug_name_data.formatDebugName(self.allocator, "")) |formatted| {
+                    self.formatted_debug_name = formatted;
+                    return formatted;
+                } else |_| {}
+            }
             return self.debug_name_data.getDebugName("(anonymous)");
         }
 
         fn run(self: *Self) void {
             self.runImpl();
-            if (self.destroy_on_idle and self.update_count == 0) {
-                self.destroy();
+            if (self.destroy_on_idle and self.isIdle()) {
+                self.finalizeDestroy();
             }
         }
 
@@ -245,8 +255,7 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
 
             defer {
                 if (!self.disposed) logging.handleAutorunFinished(self.erased());
-                for (self.dependencies_to_be_removed.items) |dependency| dependency.removeObserver(&self.observer);
-                self.dependencies_to_be_removed.clearRetainingCapacity();
+                self.dependencies_to_be_removed.removeObserverAllAndClear(&self.observer);
             }
 
             if (self.disposed) return;
@@ -366,16 +375,16 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
                 while (true) {
                     if (self.checkIterations()) {
                         self.update_count -= 1;
-                        if (self.update_count == 0 and !self.is_running and self.destroy_on_idle) {
-                            self.destroy();
+                        if (self.destroy_on_idle and self.isIdle()) {
+                            self.finalizeDestroy();
                         }
                         return;
                     }
                     if (self.state == .dependencies_might_have_changed) {
                         self.state = .up_to_date;
                         var index: usize = 0;
-                        while (index < self.dependencies.items.len) : (index += 1) {
-                            const dependency = self.dependencies.items[index];
+                        while (index < self.dependencies.slotCount()) : (index += 1) {
+                            const dependency = self.dependencies.atOrNull(index) orelse continue;
                             dependency.reportChanges();
                             if (self.state == .stale) break;
                         }
@@ -388,8 +397,8 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
                 }
             }
             self.update_count -= 1;
-            if (self.update_count == 0 and !self.is_running and self.destroy_on_idle) {
-                self.destroy();
+            if (self.destroy_on_idle and self.isIdle()) {
+                self.finalizeDestroy();
             }
         }
 
@@ -422,9 +431,9 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
             }
         }
 
-        fn isDependency(self: *Self, source: ErasedObservable) bool {
-            return containsObservable(self.dependencies.items, source) and
-                !containsObservable(self.dependencies_to_be_removed.items, source);
+        fn isDependency(self: *const Self, source: ErasedObservable) bool {
+            return self.dependencies.contains(source) and
+                !self.dependencies_to_be_removed.contains(source);
         }
 
         // IReader implementation
@@ -435,14 +444,16 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
                 dependency.getInto(out);
                 return;
             }
-            dependency.addObserver(&self.observer);
-            dependency.getInto(out);
-            if (!containsObservable(self.dependencies.items, dependency)) {
-                self.dependencies.append(self.allocator, dependency) catch |err| {
-                    deps.onUnexpectedError(err, "autorun dependency list");
-                };
+            const already_subscribed = self.dependencies_to_be_removed.contains(dependency) or
+                self.dependencies.contains(dependency);
+            if (!already_subscribed) {
+                dependency.addObserver(&self.observer);
             }
-            removeObservable(&self.dependencies_to_be_removed, dependency);
+            dependency.getInto(out);
+            self.dependencies.add(self.allocator, dependency) catch |err| {
+                deps.onUnexpectedError(err, "autorun dependency list");
+            };
+            self.dependencies_to_be_removed.markRemoved(dependency);
         }
 
         fn checkIterations(self: *Self) bool {
@@ -462,8 +473,7 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
         }
 
         pub fn debugDependencies(self: *const Self, allocator: Allocator) ?[]ErasedObservable {
-            if (self.dependencies.items.len == 0) return null;
-            return allocator.dupe(ErasedObservable, self.dependencies.items) catch null;
+            return self.dependencies.dupeLive(allocator);
         }
 
         pub fn erased(self: *Self) ErasedObservable {
@@ -550,22 +560,6 @@ pub fn AutorunObserver(comptime TChangeSummary: type) type {
             cast(context).destroy();
         }
     };
-}
-
-pub fn containsObservable(items: []const ErasedObservable, observable: ErasedObservable) bool {
-    for (items) |item| {
-        if (item.sameAs(observable)) return true;
-    }
-    return false;
-}
-
-pub fn removeObservable(items: *std.ArrayList(ErasedObservable), observable: ErasedObservable) void {
-    for (items.items, 0..) |item, index| {
-        if (item.sameAs(observable)) {
-            _ = items.orderedRemove(index);
-            return;
-        }
-    }
 }
 
 test "AutorunState values match upstream" {

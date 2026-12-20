@@ -11,7 +11,6 @@
 // failure is reported and a subsequent read panics with a clear message.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 const base = @import("../base.zig");
 const baseObservable = @import("baseObservable.zig");
 const deps = @import("../commonFacade/deps.zig");
@@ -19,7 +18,6 @@ const changeTracker = @import("../changeTracker.zig");
 const DebugNameData = @import("../debugName.zig").DebugNameData;
 const DebugLocation = @import("../debugLocation.zig").DebugLocation;
 const logging = @import("../logging/logging.zig");
-const transaction = @import("../transaction.zig");
 
 const Observable = base.Observable;
 const ErasedObservable = base.ErasedObservable;
@@ -27,6 +25,7 @@ const IObserver = base.IObserver;
 const IReader = base.IReader;
 const ITransaction = base.ITransaction;
 const BaseObservable = baseObservable.BaseObservable;
+const DependencySet = baseObservable.DependencySet;
 const DisposableStore = base.DisposableStore;
 
 pub const DerivedState = enum(u8) {
@@ -99,7 +98,6 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
 
         allocator: Allocator,
         base: BaseObservable,
-        location: ?DebugLocation,
 
         compute_ctx: *anyopaque,
         compute_fn: *const fn (
@@ -122,13 +120,16 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
         update_count: usize = 0,
         is_updating: bool = false,
         is_computing: bool = false,
+        in_end_update: bool = false,
+        in_get_unobserved: bool = false,
         did_report_change: bool = false,
         is_in_before_update: bool = false,
         is_reader_valid: bool = false,
         destroyed: bool = false,
+        destroy_on_idle: bool = false,
 
-        dependencies: std.ArrayList(ErasedObservable),
-        dependencies_to_be_removed: std.ArrayList(ErasedObservable),
+        dependencies: DependencySet = .empty,
+        dependencies_to_be_removed: DependencySet = .empty,
         change_summary: TChangeSummary,
         has_change_summary: bool = false,
 
@@ -137,7 +138,7 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
         delayed_store: DisposableStore = undefined,
         delayed_store_initialized: bool = false,
 
-        removed_observer_to_call_end_update_on: ?ArrayList(*const IObserver) = null,
+        removed_observer_to_call_end_update_on: ?std.ArrayList(*const IObserver) = null,
 
         observer: IObserver = undefined,
         reader: IReader = undefined,
@@ -167,7 +168,6 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
                         .on_last_observer_removed = onLastObserverRemovedHook,
                     },
                 ),
-                .location = location,
                 .compute_ctx = @ptrCast(@alignCast(compute_ctx)),
                 .compute_fn = struct {
                     fn invoke(
@@ -187,15 +187,11 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
                 .equality = options.equality,
                 .dispose_value = options.dispose_value,
                 .dispose_value_context = options.dispose_value_context,
-                .dependencies = .empty,
-                .dependencies_to_be_removed = .empty,
                 .change_summary = undefined,
             };
             if (tracker) |t| {
                 self.change_summary = t.createChangeSummary(null);
                 self.has_change_summary = true;
-            } else {
-                self.change_summary = undefined;
             }
             self.observer = .{
                 .context = self,
@@ -210,19 +206,11 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
             return self;
         }
 
-        pub fn destroy(self: *Self) void {
-            if (self.destroyed) return;
-            self.destroyed = true;
-            std.debug.assert(self.base.observers.items.len == 0);
-            for (self.dependencies.items) |dependency| dependency.removeObserver(&self.observer);
-            self.dependencies.clearRetainingCapacity();
-            self.dependencies_to_be_removed.clearRetainingCapacity();
-            if (self.removed_observer_to_call_end_update_on) |*removed| {
-                removed.deinit();
-                self.removed_observer_to_call_end_update_on = null;
-            }
-            self.disposeCachedValue();
-            self.disposeStores();
+        fn isIdle(self: *const Self) bool {
+            return !self.is_computing and !self.is_updating and !self.in_end_update and !self.in_get_unobserved;
+        }
+
+        fn finalizeDestroy(self: *Self) void {
             if (self.tracker) |tracker| {
                 if (self.has_change_summary) tracker.destroyChangeSummary(&self.change_summary);
             }
@@ -233,6 +221,25 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
             self.allocator.destroy(self);
         }
 
+        pub fn destroy(self: *Self) void {
+            if (self.destroyed) return;
+            self.destroyed = true;
+            std.debug.assert(self.base.observerCount() == 0);
+            self.dependencies.removeObserverAllAndClear(&self.observer);
+            self.dependencies_to_be_removed.removeObserverAllAndClear(&self.observer);
+            if (self.removed_observer_to_call_end_update_on) |*removed| {
+                removed.deinit(self.allocator);
+                self.removed_observer_to_call_end_update_on = null;
+            }
+            self.disposeCachedValue();
+            self.disposeStores();
+            if (!self.isIdle()) {
+                self.destroy_on_idle = true;
+                return;
+            }
+            self.finalizeDestroy();
+        }
+
         pub fn observable(self: *Self) Observable(T) {
             return .{ .erased = self.erased() };
         }
@@ -241,18 +248,24 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
             return .{ .context = self, .vtable = &vtable };
         }
 
-        pub fn debugName(self: *const Self) []const u8 {
+        pub fn debugName(self: *Self) []const u8 {
             return self.base.debugName("(anonymous)");
         }
 
         pub fn get(self: *Self) T {
-            if (self.base.observers.items.len == 0) {
+            if (self.base.observerCount() == 0) {
                 // Without observers nothing keeps the cache coherent; compute
                 // from scratch and clean up the temporary subscriptions.
+                const was_in_unobserved = self.in_get_unobserved;
+                self.in_get_unobserved = true;
                 self.is_reader_valid = true;
                 defer {
                     self.is_reader_valid = false;
                     self.onLastObserverRemoved();
+                    self.in_get_unobserved = was_in_unobserved;
+                    if (self.destroy_on_idle and self.isIdle()) {
+                        self.finalizeDestroy();
+                    }
                 }
                 var summary: TChangeSummary = undefined;
                 var has_summary = false;
@@ -283,8 +296,8 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
             while (true) {
                 if (self.state == .dependencies_might_have_changed) {
                     var index: usize = 0;
-                    while (index < self.dependencies.items.len) : (index += 1) {
-                        const dependency = self.dependencies.items[index];
+                    while (index < self.dependencies.slotCount()) : (index += 1) {
+                        const dependency = self.dependencies.atOrNull(index) orelse continue;
                         dependency.reportChanges();
                         if (self.state == .stale) break;
                     }
@@ -293,9 +306,11 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
                     self.state = .up_to_date;
                 }
                 if (self.state != .up_to_date) {
-                    self.recompute();
+                    if (self.recompute()) |unobserved_result| {
+                        return unobserved_result;
+                    }
                 }
-                if (self.state == .up_to_date) break;
+                if (self.state == .up_to_date or self.destroyed) break;
             }
             if (!self.has_value) {
                 @panic("Derived has no value");
@@ -326,7 +341,10 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
             return cast(context).getDelayedStore();
         }
 
-        fn recompute(self: *Self) void {
+        /// Recomputes the derived value. Returns a non-null result only when
+        /// the last observer detached mid-computation so `get()` can return the
+        /// freshly computed value without caching it or looping again.
+        fn recompute(self: *Self) ?T {
             var did_change = false;
             self.is_computing = true;
             self.did_report_change = false;
@@ -336,20 +354,27 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
             self.dependencies = empty_set;
 
             var old_value: T = undefined;
-            var had_value = false;
+            var had_cached_value = false;
             var compute_succeeded = false;
 
             defer {
                 self.is_computing = false;
-                if (!self.did_report_change and did_change) {
-                    baseObservable.notifyChange(&self.base.observers, self.erased(), null);
+                if (!self.destroyed) {
+                    if (!self.did_report_change and did_change) {
+                        self.base.notifyChange(self.erased(), null);
+                    } else {
+                        self.did_report_change = false;
+                    }
+                    if (compute_succeeded and had_cached_value) {
+                        if (self.dispose_value) |dispose| {
+                            if (!deps.sameStorageValue(T, old_value, self.value)) dispose(self.dispose_value_context, self.allocator, old_value);
+                        }
+                    }
                 } else {
                     self.did_report_change = false;
                 }
-                if (compute_succeeded and had_value) {
-                    if (self.dispose_value) |dispose| {
-                        if (!deps.sameStorageValue(T, old_value, self.value)) dispose(self.dispose_value_context, self.allocator, old_value);
-                    }
+                if (self.destroy_on_idle and self.isIdle()) {
+                    self.finalizeDestroy();
                 }
             }
 
@@ -373,8 +398,9 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
                 discard_summary = true;
             }
 
-            had_value = self.has_value;
-            old_value = self.value;
+            const had_value = self.state != .initial;
+            had_cached_value = self.has_value;
+            if (had_cached_value) old_value = self.value;
             self.state = .up_to_date;
 
             const delayed_store_was_initialized = self.delayed_store_initialized;
@@ -397,13 +423,9 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
                 if (discard_summary) {
                     if (self.tracker) |tracker| tracker.destroyChangeSummary(summary_ptr);
                 }
-                return;
+                return null;
             };
             self.is_reader_valid = false;
-
-            self.value = computed;
-            self.has_value = true;
-            compute_succeeded = true;
 
             self.cleanupDependenciesAfterCompute();
             if (delayed_store_was_initialized) delayed_store_value.deinit();
@@ -411,15 +433,33 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
                 if (self.tracker) |tracker| tracker.destroyChangeSummary(summary_ptr);
             }
 
-            did_change = self.did_report_change or (had_value and !self.equality(old_value, self.value));
+            if (self.destroyed) {
+                if (self.dispose_value) |dispose| {
+                    dispose(self.dispose_value_context, self.allocator, computed);
+                }
+                return null;
+            }
+
+            if (self.base.observerCount() == 0) {
+                // Last observer detached during `compute_fn`: do not retain
+                // cache or subscriptions.
+                self.dependencies.removeObserverAllAndClear(&self.observer);
+                self.disposeStores();
+                self.state = .initial;
+                return computed;
+            }
+
+            self.value = computed;
+            self.has_value = true;
+            compute_succeeded = true;
+
+            did_change = self.did_report_change or (had_value and had_cached_value and !self.equality(old_value, self.value));
             logging.handleObservableUpdated(self.erased());
+            return null;
         }
 
         fn cleanupDependenciesAfterCompute(self: *Self) void {
-            for (self.dependencies_to_be_removed.items) |dependency| {
-                dependency.removeObserver(&self.observer);
-            }
-            self.dependencies_to_be_removed.clearRetainingCapacity();
+            self.dependencies_to_be_removed.removeObserverAllAndClear(&self.observer);
         }
 
         fn disposeCachedValue(self: *Self) void {
@@ -474,9 +514,7 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
             self.state = .initial;
             self.disposeCachedValue();
             logging.handleDerivedCleared(self.erased());
-            for (self.dependencies.items) |dependency| dependency.removeObserver(&self.observer);
-            self.dependencies.clearRetainingCapacity();
-            self.dependencies_to_be_removed.clearRetainingCapacity();
+            self.dependencies.removeObserverAllAndClear(&self.observer);
             self.disposeStores();
             if (self.handle_last_observer_removed) |callback| callback(self.handle_last_observer_context);
         }
@@ -494,17 +532,22 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
             }
             self.update_count += 1;
             self.is_updating = true;
-            defer self.is_updating = false;
+            defer {
+                self.is_updating = false;
+                if (self.destroy_on_idle and self.isIdle()) {
+                    self.finalizeDestroy();
+                }
+            }
 
             const propagate_begin_update = self.update_count == 1;
             if (self.state == .up_to_date) {
                 self.state = .dependencies_might_have_changed;
                 if (!propagate_begin_update) {
-                    baseObservable.notifyPossibleChange(&self.base.observers, self.erased());
+                    self.base.notifyPossibleChange(self.erased());
                 }
             }
             if (propagate_begin_update) {
-                baseObservable.notifyBeginUpdate(&self.base.observers, self.erased());
+                self.base.notifyBeginUpdate(self.erased());
             }
         }
 
@@ -515,40 +558,45 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
             }
             self.update_count -= 1;
             if (self.update_count == 0) {
-                // End update could change the observer list.
-                const observers = self.allocator.dupe(*const IObserver, self.base.observers.items) catch |err| {
-                    deps.onUnexpectedError(err, "derived observer snapshot");
-                    return;
+                const was_in_end_update = self.in_end_update;
+                self.in_end_update = true;
+                defer {
+                    self.in_end_update = was_in_end_update;
+                    if (self.destroy_on_idle and self.isIdle()) {
+                        self.finalizeDestroy();
+                    }
+                }
+                const Ctx = struct {
+                    observable: ErasedObservable,
+                    fn visit(ctx: @This(), observer: *const IObserver) void {
+                        observer.endUpdate(ctx.observable);
+                    }
                 };
-                defer self.allocator.free(observers);
-                for (observers) |observer| observer.endUpdate(self.erased());
+                // End update could change the observer list.
+                self.base.forEachObserverSnapshot(Ctx{ .observable = self.erased() }, Ctx.visit);
 
-                if (self.removed_observer_to_call_end_update_on) |*removed| {
-                    const removed_slice = self.allocator.dupe(*const IObserver, removed.items) catch |err| {
-                        deps.onUnexpectedError(err, "derived removed observer snapshot");
-                        return;
-                    };
-                    defer self.allocator.free(removed_slice);
-                    removed.deinit();
+                if (self.removed_observer_to_call_end_update_on) |removed_list| {
                     self.removed_observer_to_call_end_update_on = null;
-                    for (removed_slice) |observer| observer.endUpdate(self.erased());
+                    var owned = removed_list;
+                    defer owned.deinit(self.allocator);
+                    for (owned.items) |observer| observer.endUpdate(self.erased());
                 }
             }
         }
 
         pub fn handlePossibleChange(self: *Self, source: ErasedObservable) void {
             if (self.state == .up_to_date and
-                containsObservable(self.dependencies.items, source) and
-                !containsObservable(self.dependencies_to_be_removed.items, source))
+                self.dependencies.contains(source) and
+                !self.dependencies_to_be_removed.contains(source))
             {
                 self.state = .dependencies_might_have_changed;
-                baseObservable.notifyPossibleChange(&self.base.observers, self.erased());
+                self.base.notifyPossibleChange(self.erased());
             }
         }
 
         pub fn handleChange(self: *Self, source: ErasedObservable, change: ?*const anyopaque) void {
-            if ((containsObservable(self.dependencies.items, source) and
-                !containsObservable(self.dependencies_to_be_removed.items, source)) or
+            if ((self.dependencies.contains(source) and
+                !self.dependencies_to_be_removed.contains(source)) or
                 self.is_in_before_update)
             {
                 logging.handleDerivedDependencyChanged(self.erased(), source, change);
@@ -571,7 +619,7 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
                 if (should_react and (self.state == .dependencies_might_have_changed or was_up_to_date)) {
                     self.state = .stale;
                     if (was_up_to_date) {
-                        baseObservable.notifyPossibleChange(&self.base.observers, self.erased());
+                        self.base.notifyPossibleChange(self.erased());
                     }
                 }
             }
@@ -588,15 +636,18 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
         fn readObservable(self: *Self, dependency: ErasedObservable, out: *anyopaque) void {
             self.ensureReaderValid();
 
-            // Subscribe before getting the value to enable caching.
-            dependency.addObserver(&self.observer);
-            dependency.getInto(out);
-            if (!containsObservable(self.dependencies.items, dependency)) {
-                self.dependencies.append(self.allocator, dependency) catch |err| {
-                    deps.onUnexpectedError(err, "derived dependency list");
-                };
+            // Subscribe before getting the value to enable caching. Skip the
+            // virtual call when already subscribed from the previous or current run.
+            const already_subscribed = self.dependencies_to_be_removed.contains(dependency) or
+                self.dependencies.contains(dependency);
+            if (!already_subscribed) {
+                dependency.addObserver(&self.observer);
             }
-            removeObservable(&self.dependencies_to_be_removed, dependency);
+            dependency.getInto(out);
+            self.dependencies.add(self.allocator, dependency) catch |err| {
+                deps.onUnexpectedError(err, "derived dependency list");
+            };
+            self.dependencies_to_be_removed.markRemoved(dependency);
         }
 
         pub fn reportChange(self: *Self, change: ?TChange) void {
@@ -604,13 +655,16 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
             self.did_report_change = true;
             var change_value = change;
             const change_ptr: ?*const anyopaque = if (change_value) |*c| @ptrCast(c) else null;
-            baseObservable.notifyChange(&self.base.observers, self.erased(), change_ptr);
+            self.base.notifyChange(self.erased(), change_ptr);
         }
 
         pub fn addObserver(self: *Self, observer: *const IObserver) void {
-            const should_call_begin_update = !hasObserver(&self.base.observers, observer) and self.update_count > 0;
-            self.base.addObserver(observer);
-            if (should_call_begin_update) {
+            if (self.update_count == 0) {
+                self.base.addObserver(observer);
+                return;
+            }
+            const inserted = self.base.addObserverEx(observer);
+            if (inserted) {
                 var already_removed = false;
                 if (self.removed_observer_to_call_end_update_on) |*removed| {
                     for (removed.items, 0..) |existing, index| {
@@ -626,13 +680,27 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
         }
 
         pub fn removeObserver(self: *Self, observer: *const IObserver) void {
-            if (hasObserver(&self.base.observers, observer) and self.update_count > 0) {
+            if (self.update_count == 0) {
+                self.base.removeObserver(observer);
+                return;
+            }
+            if (self.base.hasObserver(observer)) {
                 if (self.removed_observer_to_call_end_update_on == null) {
-                    self.removed_observer_to_call_end_update_on = ArrayList(*const IObserver).init(self.allocator);
+                    self.removed_observer_to_call_end_update_on = .empty;
                 }
-                self.removed_observer_to_call_end_update_on.?.append(observer) catch |err| {
-                    deps.onUnexpectedError(err, "derived removed observer list");
-                };
+                const removed = &self.removed_observer_to_call_end_update_on.?;
+                var already_present = false;
+                for (removed.items) |existing| {
+                    if (existing.sameAs(observer)) {
+                        already_present = true;
+                        break;
+                    }
+                }
+                if (!already_present) {
+                    removed.append(self.allocator, observer) catch |err| {
+                        deps.onUnexpectedError(err, "derived removed observer list");
+                    };
+                }
             }
             self.base.removeObserver(observer);
         }
@@ -646,7 +714,7 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
             var change_value = change;
             const change_ptr: ?*const anyopaque = if (change_value) |*c| @ptrCast(c) else null;
             tx.updateObserver(&self.observer, self.erased());
-            baseObservable.notifyChange(&self.base.observers, self.erased(), change_ptr);
+            self.base.notifyChange(self.erased(), change_ptr);
             if (had_value) {
                 if (self.dispose_value) |dispose| {
                     if (!deps.sameStorageValue(T, old_value, self.value)) dispose(self.dispose_value_context, self.allocator, old_value);
@@ -658,7 +726,7 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
             self.beginUpdate(self.erased());
             defer self.endUpdate(self.erased());
             if (!self.is_computing) {
-                self.recompute();
+                _ = self.recompute();
             } else {
                 self.state = .stale;
             }
@@ -670,8 +738,7 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
         }
 
         pub fn debugDependencies(self: *const Self, allocator: Allocator) ?[]ErasedObservable {
-            if (self.dependencies.items.len == 0) return null;
-            return allocator.dupe(ErasedObservable, self.dependencies.items) catch null;
+            return self.dependencies.dupeLive(allocator);
         }
 
         pub fn debugObservers(self: *const Self, allocator: Allocator) ?[]*const IObserver {
@@ -780,30 +847,7 @@ pub fn Derived(comptime T: type, comptime TChangeSummary: type, comptime TChange
     };
 }
 
-pub fn containsObservable(items: []const ErasedObservable, observable: ErasedObservable) bool {
-    for (items) |item| {
-        if (item.sameAs(observable)) return true;
-    }
-    return false;
-}
-
-pub fn removeObservable(items: *std.ArrayList(ErasedObservable), observable: ErasedObservable) void {
-    for (items.items, 0..) |item, index| {
-        if (item.sameAs(observable)) {
-            _ = items.orderedRemove(index);
-            return;
-        }
-    }
-}
-
-fn hasObserver(items: *const ArrayList(*const IObserver), observer: *const IObserver) bool {
-    for (items.items) |item| {
-        if (item.sameAs(observer)) return true;
-    }
-    return false;
-}
-
 test "DerivedState values match upstream" {
-    try std.testing.expectEqual(@as(u8, 0), @backingInt(DerivedState.initial));
-    try std.testing.expectEqual(@as(u8, 3), @backingInt(DerivedState.up_to_date));
+    try std.testing.expectEqual(@as(u8, 0), @intFromEnum(DerivedState.initial));
+    try std.testing.expectEqual(@as(u8, 3), @intFromEnum(DerivedState.up_to_date));
 }

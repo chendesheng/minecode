@@ -1,4 +1,4 @@
-// Port of `src/vs/base/common/observableInternal/changeTracker.ts` (interfaces).
+// Port of `src/vs/base/common/observableInternal/changeTracker.ts`.
 //
 // Adaptation: the upstream change summary is a garbage-collected value. The
 // Zig tracker explicitly creates and destroys summaries through its vtable, so
@@ -87,27 +87,44 @@ test "IChangeContext changeAs casts non-void changes" {
     try std.testing.expectEqual(@as(u32, 42), change.*);
 }
 
+fn RecordValuesStruct(comptime Entries: type) type {
+    const info = @typeInfo(Entries).@"struct";
+    const count = info.field_names.len;
+    var field_types: [count]type = undefined;
+    var field_attrs: [count]std.builtin.Type.Struct.FieldAttributes = undefined;
+    for (info.field_types, &field_types, &field_attrs) |FieldType, *NewType, *new_attrs| {
+        const ValueType = @field(FieldType, "ValueType");
+        NewType.* = ?ValueType;
+        const default: ?ValueType = null;
+        new_attrs.* = .{ .default_value_ptr = &default };
+    }
+    return @Struct(.auto, null, info.field_names, &field_types, &field_attrs);
+}
+
 /// Summary produced by `recordChanges`.
 ///
-/// Values are stored as type-erased pointers keyed by the entry name. Callers
-/// cast them back to the observable's value type; this mirrors the dynamic
-/// property access of the upstream summary without building types at runtime.
+/// Field values are stored inline in a comptime-generated struct mirroring
+/// `Entries` (zero per-field heap allocations or string-map lookups).
 pub fn RecordChangesSummary(comptime Entries: type, comptime TChange: type) type {
-    _ = Entries;
+    const Values = RecordValuesStruct(Entries);
     return struct {
         pub const Change = struct {
             key: []const u8,
             change: if (TChange == void) void else ?TChange,
         };
         allocator: Allocator,
-        arena: std.heap.ArenaAllocator,
-        values: std.StringArrayHashMapUnmanaged(*anyopaque) = .{},
+        values: Values = .{},
         changes: std.array_list.Managed(Change),
 
         pub fn value(self: *const @This(), comptime T: type, key: []const u8) ?T {
-            const pointer = self.values.get(key) orelse return null;
-            const typed: *const T = @ptrCast(@alignCast(pointer));
-            return typed.*;
+            const info = @typeInfo(Entries).@"struct";
+            inline for (info.field_names, info.field_types) |name, FieldType| {
+                const ValueType = @field(FieldType, "ValueType");
+                if (comptime ValueType == T) {
+                    if (std.mem.eql(u8, key, name)) return @field(self.values, name);
+                }
+            }
+            return null;
         }
     };
 }
@@ -121,6 +138,7 @@ pub fn RecordChangesTracker(comptime Entries: type, comptime TChange: type) type
         allocator: Allocator,
         entries: Entries,
         tracker: Tracker = undefined,
+        recycled: ?*Summary = null,
         destroyed: bool = false,
 
         pub fn init(allocator: Allocator, entries: Entries) !*Self {
@@ -142,6 +160,11 @@ pub fn RecordChangesTracker(comptime Entries: type, comptime TChange: type) type
         pub fn destroy(self: *Self) void {
             if (self.destroyed) return;
             self.destroyed = true;
+            if (self.recycled) |summary| {
+                summary.changes.deinit();
+                summary.allocator.destroy(summary);
+                self.recycled = null;
+            }
             self.allocator.destroy(self);
         }
 
@@ -155,13 +178,16 @@ pub fn RecordChangesTracker(comptime Entries: type, comptime TChange: type) type
         fn createSummary(context: *anyopaque, previous: ?*const *Summary) *Summary {
             _ = previous;
             const self: *Self = @ptrCast(@alignCast(context));
+            if (self.recycled) |reused| {
+                self.recycled = null;
+                return reused;
+            }
             const summary = self.allocator.create(Summary) catch |err| {
                 deps.onUnexpectedError(err, "recordChanges summary");
                 @panic("recordChanges could not allocate a summary");
             };
             summary.* = .{
                 .allocator = self.allocator,
-                .arena = std.heap.ArenaAllocator.init(self.allocator),
                 .changes = std.array_list.Managed(Summary.Change).init(self.allocator),
             };
             return summary;
@@ -188,25 +214,24 @@ pub fn RecordChangesTracker(comptime Entries: type, comptime TChange: type) type
         fn beforeUpdate(context: *anyopaque, reader: *const IReader, summary_ptr: **Summary) anyerror!void {
             const self: *Self = @ptrCast(@alignCast(context));
             const summary = summary_ptr.*;
-            // Release values from the previous run.
-            _ = summary.arena.reset(.free_all);
-            summary.values.clearRetainingCapacity();
+            summary.values = .{};
             const info = @typeInfo(Entries).@"struct";
-            inline for (info.field_names, info.field_types) |name, FieldType| {
+            inline for (info.field_names) |name| {
                 if (comptime std.mem.eql(u8, name, "changes")) return error.BugIndicatingError;
                 const entry = @field(self.entries, name);
-                const ValueType = @field(FieldType, "ValueType");
-                const pointer = try summary.arena.allocator().create(ValueType);
-                pointer.* = entry.read(reader);
-                try summary.values.put(self.allocator, name, @ptrCast(pointer));
+                @field(summary.values, name) = entry.read(reader);
             }
         }
 
         fn destroySummary(context: *anyopaque, summary_ptr: **Summary) void {
-            _ = context;
+            const self: *Self = @ptrCast(@alignCast(context));
             const summary = summary_ptr.*;
-            summary.arena.deinit();
-            summary.values.deinit(summary.allocator);
+            if (!self.destroyed and self.recycled == null) {
+                summary.values = .{};
+                summary.changes.clearRetainingCapacity();
+                self.recycled = summary;
+                return;
+            }
             summary.changes.deinit();
             summary.allocator.destroy(summary);
         }
@@ -295,6 +320,7 @@ pub fn RecordChangesLazyTracker(comptime Entries: type, comptime TChange: type) 
         get_entries: *const fn (context: *anyopaque) Entries,
         entries: ?Entries = null,
         tracker: Tracker = undefined,
+        recycled: ?*Summary = null,
         destroyed: bool = false,
 
         pub fn init(
@@ -324,6 +350,11 @@ pub fn RecordChangesLazyTracker(comptime Entries: type, comptime TChange: type) 
         pub fn destroy(self: *Self) void {
             if (self.destroyed) return;
             self.destroyed = true;
+            if (self.recycled) |summary| {
+                summary.changes.deinit();
+                summary.allocator.destroy(summary);
+                self.recycled = null;
+            }
             self.allocator.destroy(self);
         }
 
@@ -342,13 +373,16 @@ pub fn RecordChangesLazyTracker(comptime Entries: type, comptime TChange: type) 
         fn createSummary(context: *anyopaque, previous: ?*const *Summary) *Summary {
             _ = previous;
             const self: *Self = @ptrCast(@alignCast(context));
+            if (self.recycled) |reused| {
+                self.recycled = null;
+                return reused;
+            }
             const summary = self.allocator.create(Summary) catch |err| {
                 deps.onUnexpectedError(err, "recordChangesLazy summary");
                 @panic("recordChangesLazy could not allocate a summary");
             };
             summary.* = .{
                 .allocator = self.allocator,
-                .arena = std.heap.ArenaAllocator.init(self.allocator),
                 .changes = std.array_list.Managed(Summary.Change).init(self.allocator),
             };
             return summary;
@@ -377,24 +411,24 @@ pub fn RecordChangesLazyTracker(comptime Entries: type, comptime TChange: type) 
             const self: *Self = @ptrCast(@alignCast(context));
             const entries = self.ensureEntries();
             const summary = summary_ptr.*;
-            _ = summary.arena.reset(.free_all);
-            summary.values.clearRetainingCapacity();
+            summary.values = .{};
             const info = @typeInfo(Entries).@"struct";
-            inline for (info.field_names, info.field_types) |name, FieldType| {
+            inline for (info.field_names) |name| {
                 if (comptime std.mem.eql(u8, name, "changes")) return error.BugIndicatingError;
                 const entry = @field(entries.*, name);
-                const ValueType = @field(FieldType, "ValueType");
-                const pointer = try summary.arena.allocator().create(ValueType);
-                pointer.* = entry.read(reader);
-                try summary.values.put(self.allocator, name, @ptrCast(pointer));
+                @field(summary.values, name) = entry.read(reader);
             }
         }
 
         fn destroySummary(context: *anyopaque, summary_ptr: **Summary) void {
-            _ = context;
+            const self: *Self = @ptrCast(@alignCast(context));
             const summary = summary_ptr.*;
-            summary.arena.deinit();
-            summary.values.deinit(summary.allocator);
+            if (!self.destroyed and self.recycled == null) {
+                summary.values = .{};
+                summary.changes.clearRetainingCapacity();
+                self.recycled = summary;
+                return;
+            }
             summary.changes.deinit();
             summary.allocator.destroy(summary);
         }

@@ -71,7 +71,7 @@ pub fn ObservableSignalFromEvent(comptime TArgs: type) type {
             return .{ .context = self, .vtable = &vtable };
         }
 
-        pub fn debugName(self: *const Self) []const u8 {
+        pub fn debugName(self: *Self) []const u8 {
             return self.base.debugName("Observable Signal From Event");
         }
 
@@ -85,23 +85,11 @@ pub fn ObservableSignalFromEvent(comptime TArgs: type) type {
         }
 
         fn handleEvent(_: TArgs, self: *Self) anyerror!void {
-            var tx = transaction.TransactionImpl.init(self.allocator, self.debugName());
+            const tx_name = if (logging.getLogger() != null) self.debugName() else null;
+            var tx = transaction.TransactionImpl.init(self.allocator, tx_name);
             defer tx.deinit();
             defer tx.finish();
-            const Ctx = struct {
-                observable: ErasedObservable,
-                tx: base.ITransaction,
-                fn visit(ctx: @This(), observer: *const IObserver) void {
-                    ctx.tx.updateObserver(observer, ctx.observable);
-                    observer.handleChange(ctx.observable, null);
-                }
-            };
-            baseObservable.forEachObserver(
-                self.allocator,
-                &self.base.observers,
-                Ctx{ .observable = self.erased(), .tx = tx.interface() },
-                Ctx.visit,
-            );
+            self.base.notifyTransactionChange(tx.interface(), self.erased(), null);
         }
 
         fn onLastObserverRemoved(self: *Self) void {

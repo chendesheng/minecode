@@ -199,31 +199,14 @@ pub fn LatestChangedValue(comptime T: type) type {
             logging.handleObservableUpdated(self.erased());
             if (!had_value) return;
 
-            const VisitCtx = struct {
-                observable: ErasedObservable,
-                tx: base.ITransaction,
-                fn visit(ctx: @This(), observer: *const IObserver) void {
-                    ctx.tx.updateObserver(observer, ctx.observable);
-                    observer.handleChange(ctx.observable, null);
-                }
-            };
             if (observableFromEvent.global_transaction) |existing| {
-                baseObservable.forEachObserver(
-                    self.allocator,
-                    &self.base.observers,
-                    VisitCtx{ .observable = self.erased(), .tx = existing },
-                    VisitCtx.visit,
-                );
+                self.base.notifyTransactionChange(existing, self.erased(), null);
             } else {
-                var tx = transactionModule.TransactionImpl.init(self.allocator, self.debugName());
+                const tx_name = if (logging.getLogger() != null) self.debugName() else null;
+                var tx = transactionModule.TransactionImpl.init(self.allocator, tx_name);
                 defer tx.deinit();
                 defer tx.finish();
-                baseObservable.forEachObserver(
-                    self.allocator,
-                    &self.base.observers,
-                    VisitCtx{ .observable = self.erased(), .tx = tx.interface() },
-                    VisitCtx.visit,
-                );
+                self.base.notifyTransactionChange(tx.interface(), self.erased(), null);
             }
         }
 
@@ -242,7 +225,7 @@ pub fn LatestChangedValue(comptime T: type) type {
             return .{ .context = self, .vtable = &vtable };
         }
 
-        pub fn debugName(self: *const Self) []const u8 {
+        pub fn debugName(self: *Self) []const u8 {
             return self.base.debugName("latestChangedValue");
         }
 

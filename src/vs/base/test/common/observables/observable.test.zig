@@ -124,7 +124,7 @@ fn LoggingObservableValue(comptime T: type) type {
         fn destroy(self: *Self) void {
             if (self.destroyed) return;
             self.destroyed = true;
-            std.debug.assert(self.base.observers.items.len == 0);
+            std.debug.assert(self.base.observerCount() == 0);
             self.base.deinit();
             self.allocator.destroy(self);
         }
@@ -174,15 +174,7 @@ fn LoggingObservableValue(comptime T: type) type {
                 self.logger.log("{s}.set (value {})", .{ self.debug_name, value });
             }
             self.value = value;
-            var index: usize = 0;
-            while (index < self.base.observers.items.len) {
-                const observer = self.base.observers.items[index];
-                tx.updateObserver(observer, self.erased());
-                observer.handleChange(self.erased(), null);
-                if (index < self.base.observers.items.len and self.base.observers.items[index].sameAs(observer)) {
-                    index += 1;
-                }
-            }
+            self.base.notifyTransactionChange(tx, self.erased(), null);
         }
 
         fn onFirstObserverAdded(context: *anyopaque) void {
@@ -3863,4 +3855,560 @@ test "observables regression: ValueWithChangeEventFromObservable Derived coalesc
     now_ms = 260; // +60ms = 100ms total
     try std.testing.expect(fwt.tick(now_ms));
     try std.testing.expectEqual(@as(usize, 1), fired_time);
+}
+
+test "regression: reentrant destroy of AutorunObserver and registerAutorunSelfDisposable" {
+    const allocator = std.testing.allocator;
+
+    // 1. Direct destroy() called from inside autorun on update.
+    {
+        const v = try ob.observableValue(i32, void, allocator, "v", 0, null);
+        defer v.destroy();
+
+        const Ctx = struct {
+            v: *ob.ObservableValue(i32, void),
+            ar: ?*ob.AutorunObserver(void) = null,
+            runs: usize = 0,
+            fn run(self: *@This(), reader: *ob.AutorunReader) !void {
+                const val = reader.read(i32, self.v.observable());
+                self.runs += 1;
+                if (val == 1) {
+                    self.ar.?.destroy();
+                    self.ar = null;
+                }
+            }
+        };
+        var ctx = Ctx{ .v = v };
+        ctx.ar = try ob.autorun(allocator, &ctx, Ctx.run, null);
+        v.set(1, null, null);
+        v.set(2, null, null);
+        try std.testing.expectEqual(@as(usize, 2), ctx.runs);
+        try std.testing.expect(ctx.ar == null);
+    }
+
+    // 2. Disposing the owning DisposableStore of registerAutorunSelfDisposable from inside its run callback.
+    {
+        const v = try ob.observableValue(i32, void, allocator, "v", 0, null);
+        defer v.destroy();
+
+        var store = lifecycle.DisposableStore.init(allocator);
+        defer store.deinit();
+
+        const Ctx = struct {
+            v: *ob.ObservableValue(i32, void),
+            store: *lifecycle.DisposableStore,
+            runs: usize = 0,
+            fn run(self: *@This(), reader: *ob.AutorunReader) !void {
+                const val = reader.read(i32, self.v.observable());
+                self.runs += 1;
+                if (val == 1) {
+                    self.store.clear();
+                }
+            }
+        };
+        var ctx = Ctx{ .v = v, .store = &store };
+        try ob.registerAutorunSelfDisposable(&store, &ctx, Ctx.run, null);
+        v.set(1, null, null);
+        v.set(2, null, null);
+        try std.testing.expectEqual(@as(usize, 2), ctx.runs);
+    }
+
+    // 3. DebouncedObservable(delay=0): downstream observer unsubscribes during deliver().
+    {
+        var now_ms: i64 = 0;
+        const ClockFn = struct {
+            fn now(ctx: ?*anyopaque) i64 {
+                const ptr: *i64 = @ptrCast(@alignCast(ctx.?));
+                return ptr.*;
+            }
+        };
+        const source = try ob.observableValue(i32, void, allocator, "source", 0, null);
+        defer source.destroy();
+        const deb = try ob.debouncedObservable(i32, allocator, std.testing.io, source.observable(), 0, .{
+            .context = &now_ms,
+            .now_fn = ClockFn.now,
+        }, null);
+        defer deb.destroy();
+
+        const Ctx = struct {
+            deb: ob.Observable(i32),
+            ar: ?*ob.AutorunObserver(void) = null,
+            seen: i32 = -1,
+            fn run(self: *@This(), reader: *ob.AutorunReader) !void {
+                self.seen = reader.read(i32, self.deb);
+                if (self.seen == 1) {
+                    self.ar.?.destroy();
+                    self.ar = null;
+                }
+            }
+        };
+        var ctx = Ctx{ .deb = deb.observable() };
+        ctx.ar = try ob.autorun(allocator, &ctx, Ctx.run, null);
+        source.set(1, null, null);
+        source.set(2, null, null);
+        try std.testing.expectEqual(@as(i32, 1), ctx.seen);
+        try std.testing.expect(ctx.ar == null);
+    }
+
+    // 4. LatestChangedValue: downstream observer unsubscribes during publishUpdate().
+    {
+        const a = try ob.observableValue(i32, void, allocator, "a", 1, null);
+        defer a.destroy();
+        const b = try ob.observableValue(i32, void, allocator, "b", 2, null);
+        defer b.destroy();
+        const latest = try ob.latestChangedValue(i32, allocator, &.{ a.observable(), b.observable() });
+        defer latest.destroy();
+
+        const Ctx = struct {
+            latest: ob.Observable(i32),
+            ar: ?*ob.AutorunObserver(void) = null,
+            seen: i32 = -1,
+            fn run(self: *@This(), reader: *ob.AutorunReader) !void {
+                self.seen = reader.read(i32, self.latest);
+                if (self.seen == 10) {
+                    self.ar.?.destroy();
+                    self.ar = null;
+                }
+            }
+        };
+        var ctx = Ctx{ .latest = latest.observable() };
+        ctx.ar = try ob.autorun(allocator, &ctx, Ctx.run, null);
+        a.set(10, null, null);
+        b.set(20, null, null);
+        try std.testing.expectEqual(@as(i32, 10), ctx.seen);
+        try std.testing.expect(ctx.ar == null);
+    }
+
+    // 5. Derived destroyed during its own endUpdate when its last observer detaches and destroys it.
+    {
+        const v = try ob.observableValue(i32, void, allocator, "v", 0, null);
+        defer v.destroy();
+
+        const DeriveCtx = struct {
+            v: *ob.ObservableValue(i32, void),
+            fn compute(self: *@This(), reader: *ob.DerivedReader(void)) !i32 {
+                return reader.read(i32, self.v.observable()) * 2;
+            }
+        };
+        var d_ctx = DeriveCtx{ .v = v };
+        const d = try ob.derived(i32, allocator, &d_ctx, DeriveCtx.compute, null);
+
+        const ArCtx = struct {
+            d: ?*ob.Derived(i32, void, void),
+            ar: ?*ob.AutorunObserver(void) = null,
+            last: i32 = 0,
+            fn run(self: *@This(), reader: *ob.AutorunReader) !void {
+                self.last = reader.read(i32, self.d.?.observable());
+                if (self.last == 2) {
+                    self.ar.?.dispose();
+                    self.d.?.destroy();
+                    self.d = null;
+                }
+            }
+        };
+        var ar_ctx = ArCtx{ .d = d };
+        ar_ctx.ar = try ob.autorun(allocator, &ar_ctx, ArCtx.run, null);
+        defer ar_ctx.ar.?.destroy();
+
+        v.set(1, null, null);
+        try std.testing.expectEqual(@as(i32, 2), ar_ctx.last);
+        try std.testing.expect(ar_ctx.d == null);
+    }
+}
+
+test "regression: BaseObservable.forEachObserver JS Set semantics across inline/overflow mutations" {
+    const allocator = std.testing.allocator;
+    var base_obs = baseObservable.BaseObservable.init(
+        allocator,
+        ob.DebugNameData.init(null, "set-semantics", null),
+        null,
+        .{ .context = undefined },
+    );
+    defer base_obs.deinit();
+
+    const Probe = struct {
+        id: usize,
+        observer: ob.IObserver = undefined,
+        fn init(self: *@This(), id: usize) void {
+            self.id = id;
+            self.observer = .{
+                .context = self,
+                .vtable = &.{
+                    .begin_update = noop,
+                    .end_update = noop,
+                    .handle_possible_change = noop,
+                    .handle_change = noopChange,
+                },
+            };
+        }
+        fn noop(_: *anyopaque, _: ErasedObservable) void {}
+        fn noopChange(_: *anyopaque, _: ErasedObservable, _: ?*const anyopaque) void {}
+    };
+
+    var probes: [8]Probe = undefined;
+    for (&probes, 0..) |*p, i| p.init(i);
+    for (0..4) |i| base_obs.addObserver(&probes[i].observer);
+
+    // During pass:
+    // - probe 0 removes itself -> probe 1 must NOT be skipped
+    // - probe 1 adds probe 4 and probe 5 (promoting inline [4] -> overflow map mid-pass!)
+    // - probe 2 removes earlier probe 1 (already visited) and removes later probe 3 (must NOT be visited)
+    // - probe 4 removes and re-adds probe 0 (JS Set semantics: probe 0 IS visited again at end)
+    const VisitCtx = struct {
+        base_obs: *baseObservable.BaseObservable,
+        probes: *[8]Probe,
+        visited: std.ArrayList(usize),
+        allocator: Allocator,
+        readded_zero: bool = false,
+        fn visit(ctx: *@This(), observer: *const ob.IObserver) void {
+            const p: *Probe = @ptrCast(@alignCast(observer.context));
+            ctx.visited.append(ctx.allocator, p.id) catch unreachable;
+            switch (p.id) {
+                0 => {
+                    if (!ctx.readded_zero) {
+                        ctx.base_obs.removeObserver(&ctx.probes[0].observer);
+                    }
+                },
+                1 => {
+                    ctx.base_obs.addObserver(&ctx.probes[4].observer);
+                    ctx.base_obs.addObserver(&ctx.probes[5].observer);
+                },
+                2 => {
+                    ctx.base_obs.removeObserver(&ctx.probes[1].observer);
+                    ctx.base_obs.removeObserver(&ctx.probes[3].observer);
+                },
+                4 => {
+                    ctx.readded_zero = true;
+                    ctx.base_obs.addObserver(&ctx.probes[0].observer);
+                },
+                else => {},
+            }
+        }
+    };
+    var vctx = VisitCtx{
+        .base_obs = &base_obs,
+        .probes = &probes,
+        .visited = .empty,
+        .allocator = allocator,
+    };
+    defer vctx.visited.deinit(allocator);
+
+    base_obs.forEachObserver(&vctx, VisitCtx.visit);
+    try std.testing.expectEqualSlices(usize, &.{ 0, 1, 2, 4, 5, 0 }, vctx.visited.items);
+
+    // Clean up remaining observers before base_obs.deinit().
+    for (&probes) |*p| base_obs.removeObserver(&p.observer);
+}
+
+test "regression: Derived.onLastObserverRemoved during recompute does not leak dangling observers" {
+    const allocator = std.testing.allocator;
+    const dep_a = try ob.observableValue(i32, void, allocator, "depA", 1, null);
+    defer dep_a.destroy();
+    const dep_b = try ob.observableValue(i32, void, allocator, "depB", 2, null);
+    defer dep_b.destroy();
+
+    const Ctx = struct {
+        dep_a: *ob.ObservableValue(i32, void),
+        dep_b: *ob.ObservableValue(i32, void),
+        keep: ?*ob.KeepAliveObserver(i32) = null,
+        fn compute(self: *@This(), reader: *ob.DerivedReader(void)) !i32 {
+            const a = reader.read(i32, self.dep_a.observable());
+            if (a == 1) {
+                return a + reader.read(i32, self.dep_b.observable());
+            }
+            // Drop the last observer mid-recompute while dep_b is still in
+            // dependencies_to_be_removed.
+            if (self.keep) |keep| {
+                keep.dispose();
+                self.keep = null;
+            }
+            return a;
+        }
+    };
+    var ctx = Ctx{ .dep_a = dep_a, .dep_b = dep_b };
+    const d = try ob.derived(i32, allocator, &ctx, Ctx.compute, null);
+    defer d.destroy();
+
+    const keep = try ob.keepObserved(i32, allocator, d.observable());
+    defer keep.destroy();
+    ctx.keep = keep;
+
+    try std.testing.expectEqual(@as(i32, 3), d.get());
+    dep_a.set(2, null, null);
+    try std.testing.expectEqual(@as(i32, 2), d.get());
+    // Both dep_a and dep_b must have 0 observers when defer destroy() runs.
+    try std.testing.expectEqual(@as(usize, 0), dep_a.base.observerCount());
+    try std.testing.expectEqual(@as(usize, 0), dep_b.base.observerCount());
+}
+
+test "regression: wide Derived (100 dependencies) preserves insertion order across dynamic updates" {
+    const allocator = std.testing.allocator;
+    const count = 100;
+    var sources: [count]*ob.ObservableValue(i32, void) = undefined;
+    for (0..count) |i| {
+        sources[i] = try ob.observableValue(i32, void, allocator, "s", @intCast(i), null);
+    }
+    defer for (sources) |s| s.destroy();
+
+    const Ctx = struct {
+        sources: []*ob.ObservableValue(i32, void),
+        even_only: bool = false,
+        fn compute(self: *@This(), reader: *ob.DerivedReader(void)) !i32 {
+            var sum: i32 = 0;
+            for (self.sources, 0..) |s, i| {
+                if (self.even_only and (i % 2 == 1)) continue;
+                sum += reader.read(i32, s.observable());
+            }
+            return sum;
+        }
+    };
+    var ctx = Ctx{ .sources = &sources };
+    const d = try ob.derived(i32, allocator, &ctx, Ctx.compute, null);
+    defer d.destroy();
+    const keep = try ob.keepObserved(i32, allocator, d.observable());
+    defer keep.destroy();
+
+    try std.testing.expectEqual(@as(i32, 4950), d.get());
+    {
+        const deps_list = d.debugDependencies(allocator).?;
+        defer allocator.free(deps_list);
+        try std.testing.expectEqual(@as(usize, count), deps_list.len);
+        for (deps_list, 0..) |dep, i| {
+            try std.testing.expect(dep.sameAs(sources[i].erased()));
+        }
+    }
+
+    // Shrink to even indices only; odd sources must be cleanly unsubscribed.
+    ctx.even_only = true;
+    sources[0].set(10, null, null);
+    try std.testing.expectEqual(@as(i32, 2460), d.get());
+    for (sources, 0..) |s, i| {
+        const expected: usize = if (i % 2 == 0) 1 else 0;
+        try std.testing.expectEqual(expected, s.base.observerCount());
+    }
+    {
+        const deps_list = d.debugDependencies(allocator).?;
+        defer allocator.free(deps_list);
+        try std.testing.expectEqual(@as(usize, 50), deps_list.len);
+        for (deps_list, 0..) |dep, idx| {
+            try std.testing.expect(dep.sameAs(sources[idx * 2].erased()));
+        }
+    }
+}
+
+test "regression: autorunIterableDelta, PerKeyedAutorun, and mapObservableArrayCached preserve insertion order on removal" {
+    const allocator = std.testing.allocator;
+
+    // 1. autorunIterableDelta removed order matches insertion order.
+    {
+        const list_obs = try ob.observableValue([]const i32, void, allocator, "items", &.{ 30, 10, 20, 40 }, null);
+        defer list_obs.destroy();
+
+        const Ctx = struct {
+            obs: *ob.ObservableValue([]const i32, void),
+            removed_log: std.ArrayList(i32) = .empty,
+            allocator: Allocator,
+            fn getValue(self: *@This(), reader: *const ob.IReader) ![]const i32 {
+                return self.obs.observable().read(reader);
+            }
+            fn keyFn(_: *@This(), item: i32) i32 {
+                return item;
+            }
+            fn onDelta(self: *@This(), _: []const i32, removed: []const i32) !void {
+                try self.removed_log.appendSlice(self.allocator, removed);
+            }
+        };
+        var ctx = Ctx{ .obs = list_obs, .allocator = allocator };
+        defer ctx.removed_log.deinit(allocator);
+        const ar = try ob.autorunIterableDelta(i32, i32, allocator, &ctx, Ctx.getValue, Ctx.keyFn, Ctx.onDelta, null);
+        defer ar.destroy();
+
+        list_obs.set(&.{10}, null, null);
+        try std.testing.expectEqualSlices(i32, &.{ 30, 20, 40 }, ctx.removed_log.items);
+    }
+
+    // 2. PerKeyedAutorun disposes removed keys in insertion order.
+    {
+        const list_obs = try ob.observableValue([]const i32, void, allocator, "items", &.{ 30, 10, 20, 40 }, null);
+        defer list_obs.destroy();
+
+        const Record = struct {
+            log: *std.ArrayList(i32),
+            allocator: Allocator,
+            key: i32,
+            fn dispose(self: *@This()) void {
+                self.log.append(self.allocator, self.key) catch unreachable;
+                self.allocator.destroy(self);
+            }
+        };
+        const Ctx = struct {
+            allocator: Allocator,
+            disposed: std.ArrayList(i32) = .empty,
+            fn keyFn(_: *@This(), item: i32) i32 {
+                return item;
+            }
+            fn setup(self: *@This(), key: i32, _: ob.Observable(i32), store: *lifecycle.DisposableStore) !void {
+                const rec = try self.allocator.create(Record);
+                rec.* = .{ .log = &self.disposed, .allocator = self.allocator, .key = key };
+                store.add(lifecycle.IDisposable.from(Record, rec, Record.dispose));
+            }
+        };
+        var ctx = Ctx{ .allocator = allocator };
+        defer ctx.disposed.deinit(allocator);
+        const keyed = try ob.autorunPerKeyedItem(i32, i32, allocator, list_obs.observable(), &ctx, Ctx.keyFn, Ctx.setup, null);
+        defer keyed.destroy();
+
+        list_obs.set(&.{10}, null, null);
+        try std.testing.expectEqualSlices(i32, &.{ 30, 20, 40 }, ctx.disposed.items);
+    }
+
+    // 3. mapObservableArrayCached disposes removed keys in insertion order.
+    {
+        const list_obs = try ob.observableValue([]const i32, void, allocator, "items", &.{ 30, 10, 20, 40 }, null);
+        defer list_obs.destroy();
+
+        const Record = struct {
+            log: *std.ArrayList(i32),
+            allocator: Allocator,
+            key: i32,
+            fn dispose(self: *@This()) void {
+                self.log.append(self.allocator, self.key) catch unreachable;
+                self.allocator.destroy(self);
+            }
+        };
+        const Ctx = struct {
+            allocator: Allocator,
+            disposed: std.ArrayList(i32) = .empty,
+            fn mapFn(self: *@This(), item: i32, store: *lifecycle.DisposableStore) !i32 {
+                const rec = try self.allocator.create(Record);
+                rec.* = .{ .log = &self.disposed, .allocator = self.allocator, .key = item };
+                store.add(lifecycle.IDisposable.from(Record, rec, Record.dispose));
+                return item * 2;
+            }
+            fn keyFn(_: *@This(), item: i32) i32 {
+                return item;
+            }
+        };
+        var ctx = Ctx{ .allocator = allocator };
+        defer ctx.disposed.deinit(allocator);
+        const mapped = try ob.mapObservableArrayCached(i32, i32, i32, allocator, null, list_obs.observable(), &ctx, Ctx.mapFn, &ctx, Ctx.keyFn, null);
+        defer mapped.destroy();
+        const keep = try ob.keepObserved([]i32, allocator, mapped.observable());
+        defer keep.destroy();
+
+        _ = mapped.get();
+        list_obs.set(&.{10}, null, null);
+        _ = mapped.get();
+        try std.testing.expectEqualSlices(i32, &.{ 30, 20, 40 }, ctx.disposed.items);
+    }
+}
+
+test "regression: zero heap allocations in steady-state hot paths" {
+    const CountingAllocator = struct {
+        child: Allocator,
+        allocs: usize = 0,
+
+        fn allocator(self: *@This()) Allocator {
+            return .{
+                .ptr = self,
+                .vtable = &.{
+                    .alloc = alloc,
+                    .resize = resize,
+                    .remap = remap,
+                    .free = free,
+                },
+            };
+        }
+
+        fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret_addr: usize) ?[*]u8 {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.allocs += 1;
+            return self.child.rawAlloc(len, alignment, ret_addr);
+        }
+
+        fn resize(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) bool {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            return self.child.rawResize(memory, alignment, new_len, ret_addr);
+        }
+
+        fn remap(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) ?[*]u8 {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            return self.child.rawRemap(memory, alignment, new_len, ret_addr);
+        }
+
+        fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret_addr: usize) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.child.rawFree(memory, alignment, ret_addr);
+        }
+    };
+
+    var counter = CountingAllocator{ .child = std.testing.allocator };
+    const a = counter.allocator();
+
+    // 1. ObservableValue -> Derived -> Autorun + RunOnChange + RecordChanges.
+    const v = try ob.observableValue(i64, i64, a, "v", 0, null);
+    defer v.destroy();
+
+    const DeriveCtx = struct {
+        v: *ob.ObservableValue(i64, i64),
+        fn compute(self: *@This(), reader: *ob.DerivedReader(void)) !i64 {
+            return reader.read(i64, self.v.observable()) + 1;
+        }
+    };
+    var d_ctx = DeriveCtx{ .v = v };
+    const d = try ob.derived(i64, a, &d_ctx, DeriveCtx.compute, null);
+    defer d.destroy();
+
+    const ArCtx = struct {
+        d: ob.Observable(i64),
+        last: i64 = 0,
+        fn run(self: *@This(), reader: *ob.AutorunReader) !void {
+            self.last = reader.read(i64, self.d);
+        }
+    };
+    var ar_ctx = ArCtx{ .d = d.observable() };
+    const ar = try ob.autorun(a, &ar_ctx, ArCtx.run, null);
+    defer ar.destroy();
+
+    const RocCtx = struct {
+        sum: i64 = 0,
+        fn cb(self: *@This(), val: i64, prev: i64, deltas: []const i64) !void {
+            self.sum += val - prev + @as(i64, @intCast(deltas.len));
+        }
+    };
+    var roc_ctx = RocCtx{};
+    const roc = try ob.runOnChange(i64, i64, a, v.observable(), &roc_ctx, RocCtx.cb);
+    defer roc.destroy();
+
+    const Entries = struct { v: ob.Observable(i64) };
+    const tracker = try ob.recordChanges(Entries, i64, a, .{ .v = v.observable() });
+    defer tracker.destroy();
+    const RecCtx = struct {
+        last: i64 = 0,
+        fn run(self: *@This(), _: *ob.AutorunReader, summary_ptr: **ob.RecordChangesSummary(Entries, i64)) !void {
+            self.last = summary_ptr.*.value(i64, "v") orelse 0;
+        }
+    };
+    var rec_ctx = RecCtx{};
+    const rec_ar = try ob.autorunHandleChanges(
+        *ob.RecordChangesSummary(Entries, i64),
+        a,
+        .{},
+        tracker.handle(),
+        &rec_ctx,
+        RecCtx.run,
+    );
+    defer rec_ar.destroy();
+
+    // Warmup one update so reusable summary/change buffers reach steady state.
+    v.set(1, null, 1);
+    v.set(2, null, 1);
+
+    const before = counter.allocs;
+    for (3..50) |i| {
+        v.set(@intCast(i), null, 1);
+    }
+    try std.testing.expectEqual(before, counter.allocs);
+    try std.testing.expectEqual(@as(i64, 50), ar_ctx.last);
+    try std.testing.expectEqual(@as(i64, 49), rec_ctx.last);
 }

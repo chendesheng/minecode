@@ -436,31 +436,14 @@ pub fn DebouncedObservable(comptime T: type) type {
             self.has_value = true;
             self.last_value = value;
             logging.handleObservableUpdated(self.erased());
-            const VisitCtx = struct {
-                observable: ErasedObservable,
-                tx: base.ITransaction,
-                fn visit(ctx: @This(), observer: *const IObserver) void {
-                    ctx.tx.updateObserver(observer, ctx.observable);
-                    observer.handleChange(ctx.observable, null);
-                }
-            };
             if (observableFromEvent.global_transaction) |existing| {
-                baseObservable.forEachObserver(
-                    self.allocator,
-                    &self.base.observers,
-                    VisitCtx{ .observable = self.erased(), .tx = existing },
-                    VisitCtx.visit,
-                );
+                self.base.notifyTransactionChange(existing, self.erased(), null);
             } else {
-                var tx = transactionModule.TransactionImpl.init(self.allocator, "debouncedObservable");
+                const tx_name: ?[]const u8 = if (logging.getLogger() != null) "debouncedObservable" else null;
+                var tx = transactionModule.TransactionImpl.init(self.allocator, tx_name);
                 defer tx.deinit();
                 defer tx.finish();
-                baseObservable.forEachObserver(
-                    self.allocator,
-                    &self.base.observers,
-                    VisitCtx{ .observable = self.erased(), .tx = tx.interface() },
-                    VisitCtx.visit,
-                );
+                self.base.notifyTransactionChange(tx.interface(), self.erased(), null);
             }
         }
 
@@ -639,31 +622,14 @@ pub fn ThrottledObservable(comptime T: type) type {
             self.has_value = true;
             self.last_value = value;
             logging.handleObservableUpdated(self.erased());
-            const VisitCtx = struct {
-                observable: ErasedObservable,
-                tx: base.ITransaction,
-                fn visit(ctx: @This(), observer: *const IObserver) void {
-                    ctx.tx.updateObserver(observer, ctx.observable);
-                    observer.handleChange(ctx.observable, null);
-                }
-            };
             if (observableFromEvent.global_transaction) |existing| {
-                baseObservable.forEachObserver(
-                    self.allocator,
-                    &self.base.observers,
-                    VisitCtx{ .observable = self.erased(), .tx = existing },
-                    VisitCtx.visit,
-                );
+                self.base.notifyTransactionChange(existing, self.erased(), null);
             } else {
-                var tx = transactionModule.TransactionImpl.init(self.allocator, "throttledObservable");
+                const tx_name: ?[]const u8 = if (logging.getLogger() != null) "throttledObservable" else null;
+                var tx = transactionModule.TransactionImpl.init(self.allocator, tx_name);
                 defer tx.deinit();
                 defer tx.finish();
-                baseObservable.forEachObserver(
-                    self.allocator,
-                    &self.base.observers,
-                    VisitCtx{ .observable = self.erased(), .tx = tx.interface() },
-                    VisitCtx.visit,
-                );
+                self.base.notifyTransactionChange(tx.interface(), self.erased(), null);
             }
         }
 
@@ -778,7 +744,7 @@ pub fn mapObservableArrayCached(
         items: Observable([]const TIn),
         map_context: @TypeOf(map_context),
         key_context: @TypeOf(key_context),
-        cache: deps.KeyMap(TKey, Entry) = .{},
+        cache: deps.OrderedKeyMap(TKey, Entry) = .{},
         derived_ptr: ?*derived.Derived([]TOut, void, void) = null,
         unobserved_result: ?[]TOut = null,
         destroyed: bool = false,
@@ -793,8 +759,7 @@ pub fn mapObservableArrayCached(
                 run_state.allocator.free(slice);
                 run_state.unobserved_result = null;
             }
-            var iterator = run_state.cache.valueIterator();
-            while (iterator.next()) |entry| entry.store.deinit();
+            for (run_state.cache.values()) |*entry| entry.store.deinit();
             run_state.cache.deinit(run_state.allocator);
         }
     };
@@ -836,7 +801,7 @@ pub fn mapObservableArrayCached(
                         return err;
                     };
                     output.append(out) catch |err| {
-                        if (run_state.cache.fetchRemove(key)) |removed| {
+                        if (run_state.cache.fetchOrderedRemove(key)) |removed| {
                             var removed_store = removed.value.store;
                             removed_store.deinit();
                         }
@@ -845,16 +810,17 @@ pub fn mapObservableArrayCached(
                 }
             }
 
-            var keys_to_remove = ArrayList(TKey).init(run_state.allocator);
-            defer keys_to_remove.deinit();
-            var iterator = run_state.cache.iterator();
-            while (iterator.next()) |entry| {
-                if (!seen.contains(entry.key_ptr.*)) try keys_to_remove.append(entry.key_ptr.*);
-            }
-            for (keys_to_remove.items) |key| {
-                if (run_state.cache.fetchRemove(key)) |removed| {
-                    var store = removed.value.store;
-                    store.deinit();
+            if (seen.count() < run_state.cache.count()) {
+                var keys_to_remove = ArrayList(TKey).init(run_state.allocator);
+                defer keys_to_remove.deinit();
+                for (run_state.cache.keys()) |key| {
+                    if (!seen.contains(key)) try keys_to_remove.append(key);
+                }
+                for (keys_to_remove.items) |key| {
+                    if (run_state.cache.fetchOrderedRemove(key)) |removed| {
+                        var store = removed.value.store;
+                        store.deinit();
+                    }
                 }
             }
 
@@ -875,8 +841,7 @@ pub fn mapObservableArrayCached(
     const LastObserverRemoved = struct {
         fn removed(run_state: *State) void {
             if (run_state.destroyed) return;
-            var iterator = run_state.cache.valueIterator();
-            while (iterator.next()) |entry| entry.store.deinit();
+            for (run_state.cache.values()) |*entry| entry.store.deinit();
             run_state.cache.clearRetainingCapacity();
         }
     };

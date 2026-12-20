@@ -48,7 +48,7 @@ pub fn ObservableSignal(comptime TChange: type) type {
         pub fn destroy(self: *Self) void {
             if (self.destroyed) return;
             self.destroyed = true;
-            std.debug.assert(self.base.observers.items.len == 0);
+            std.debug.assert(self.base.observerCount() == 0);
             self.base.deinit();
             self.allocator.destroy(self);
         }
@@ -61,13 +61,16 @@ pub fn ObservableSignal(comptime TChange: type) type {
             return .{ .context = self, .vtable = &vtable };
         }
 
-        pub fn debugName(self: *const Self) []const u8 {
+        pub fn debugName(self: *Self) []const u8 {
             return self.base.debugName("Observable Signal");
         }
 
         pub fn trigger(self: *Self, tx: ?ITransaction, change: ?TChange) void {
             if (tx == null) {
-                var local = transaction.TransactionImpl.init(self.allocator, self.debugName());
+                if (!self.base.hasObservers() and logging.getLogger() == null) return;
+                const tx_name = if (logging.getLogger() != null) self.debugName() else null;
+                var local = transaction.TransactionImpl.init(self.allocator, tx_name);
+                local.ensureAdditionalCapacity(self.base.observerCount());
                 self.trigger(local.interface(), change);
                 local.finish();
                 local.deinit();
@@ -75,21 +78,7 @@ pub fn ObservableSignal(comptime TChange: type) type {
             }
             var change_value = change;
             const change_ptr: ?*const anyopaque = if (change_value) |*c| @ptrCast(c) else null;
-            const Ctx = struct {
-                observable: ErasedObservable,
-                tx: ITransaction,
-                change_ptr: ?*const anyopaque,
-                fn visit(ctx: @This(), observer: *const IObserver) void {
-                    ctx.tx.updateObserver(observer, ctx.observable);
-                    observer.handleChange(ctx.observable, ctx.change_ptr);
-                }
-            };
-            baseObservable.forEachObserver(
-                self.allocator,
-                &self.base.observers,
-                Ctx{ .observable = self.erased(), .tx = tx.?, .change_ptr = change_ptr },
-                Ctx.visit,
-            );
+            self.base.notifyTransactionChange(tx.?, self.erased(), change_ptr);
         }
 
         const vtable = ErasedObservable.VTable{

@@ -303,7 +303,7 @@ pub fn PerKeyedAutorun(comptime TIn: type, comptime TKey: type) type {
             value: Observable(TIn),
             store: *DisposableStore,
         ) anyerror!void,
-        cells: deps.KeyMap(TKey, Cell) = .{},
+        cells: deps.OrderedKeyMap(TKey, Cell) = .{},
         destroyed: bool = false,
 
         pub fn init(
@@ -375,25 +375,28 @@ pub fn PerKeyedAutorun(comptime TIn: type, comptime TKey: type) type {
                                     const store = try ctx.self.allocator.create(DisposableStore);
                                     errdefer ctx.self.allocator.destroy(store);
                                     store.* = DisposableStore.init(ctx.self.allocator);
+                                    errdefer store.deinit();
                                     const cell = Cell{ .value = value, .store = store, .key = key };
                                     try ctx.self.cells.put(ctx.self.allocator, key, cell);
+                                    errdefer _ = ctx.self.cells.orderedRemove(key);
                                     try ctx.additions.append(.{ .key = key, .cell = cell });
                                 }
                             }
                             // Upstream disposes removed cells inside the
                             // transaction, before it notifies the remaining
                             // per-key observables.
-                            var removals = std.array_list.Managed(TKey).init(ctx.self.allocator);
-                            defer removals.deinit();
-                            var iterator = ctx.self.cells.iterator();
-                            while (iterator.next()) |entry| {
-                                if (!ctx.seen.contains(entry.key_ptr.*)) try removals.append(entry.key_ptr.*);
-                            }
-                            for (removals.items) |key| {
-                                if (ctx.self.cells.fetchRemove(key)) |removed| {
-                                    removed.value.store.deinit();
-                                    ctx.self.allocator.destroy(removed.value.store);
-                                    removed.value.value.destroy();
+                            if (ctx.seen.count() < ctx.self.cells.count()) {
+                                var removals = std.array_list.Managed(TKey).init(ctx.self.allocator);
+                                defer removals.deinit();
+                                for (ctx.self.cells.keys()) |key| {
+                                    if (!ctx.seen.contains(key)) try removals.append(key);
+                                }
+                                for (removals.items) |key| {
+                                    if (ctx.self.cells.fetchOrderedRemove(key)) |removed| {
+                                        removed.value.store.deinit();
+                                        ctx.self.allocator.destroy(removed.value.store);
+                                        removed.value.value.destroy();
+                                    }
                                 }
                             }
                         }
@@ -422,8 +425,7 @@ pub fn PerKeyedAutorun(comptime TIn: type, comptime TKey: type) type {
 
         pub fn dispose(self: *Self) void {
             self.observer.dispose();
-            var iterator = self.cells.valueIterator();
-            while (iterator.next()) |cell| {
+            for (self.cells.values()) |cell| {
                 cell.store.deinit();
                 self.allocator.destroy(cell.store);
                 cell.value.destroy();
@@ -435,8 +437,7 @@ pub fn PerKeyedAutorun(comptime TIn: type, comptime TKey: type) type {
             if (self.destroyed) return;
             self.destroyed = true;
             self.observer.destroy();
-            var iterator = self.cells.valueIterator();
-            while (iterator.next()) |cell| {
+            for (self.cells.values()) |cell| {
                 cell.store.deinit();
                 self.allocator.destroy(cell.store);
                 cell.value.destroy();
@@ -480,7 +481,7 @@ pub fn IterableDeltaAutorun(comptime T: type, comptime TKey: type) type {
             added: []const T,
             removed: []const T,
         ) anyerror!void,
-        last_values: deps.KeyMap(TKey, T) = .{},
+        last_values: deps.OrderedKeyMap(TKey, T) = .{},
         observer: *AutorunObserver(void),
         destroyed: bool = false,
 
@@ -526,8 +527,6 @@ pub fn IterableDeltaAutorun(comptime T: type, comptime TKey: type) type {
                     const current = try run_self.get_value(run_self.context, &reader.reader);
                     var new_values = deps.OrderedKeyMap(TKey, T){};
                     defer new_values.deinit(run_self.allocator);
-                    var removed_keys = std.array_list.Managed(TKey).init(run_self.allocator);
-                    defer removed_keys.deinit();
                     var removed = std.array_list.Managed(T).init(run_self.allocator);
                     defer removed.deinit();
                     var seen = deps.KeySet(TKey){};
@@ -544,15 +543,19 @@ pub fn IterableDeltaAutorun(comptime T: type, comptime TKey: type) type {
                     while (new_iter.next()) |entry| {
                         try run_self.last_values.put(run_self.allocator, entry.key_ptr.*, entry.value_ptr.*);
                     }
-                    var iterator = run_self.last_values.iterator();
-                    while (iterator.next()) |entry| {
-                        if (!seen.contains(entry.key_ptr.*)) {
-                            try removed_keys.append(entry.key_ptr.*);
-                            try removed.append(entry.value_ptr.*);
+                    if (seen.count() < run_self.last_values.count()) {
+                        var removed_keys = std.array_list.Managed(TKey).init(run_self.allocator);
+                        defer removed_keys.deinit();
+                        var iterator = run_self.last_values.iterator();
+                        while (iterator.next()) |entry| {
+                            if (!seen.contains(entry.key_ptr.*)) {
+                                try removed_keys.append(entry.key_ptr.*);
+                                try removed.append(entry.value_ptr.*);
+                            }
                         }
-                    }
-                    for (removed_keys.items) |key| {
-                        _ = run_self.last_values.remove(key);
+                        for (removed_keys.items) |key| {
+                            _ = run_self.last_values.orderedRemove(key);
+                        }
                     }
                     if (new_values.count() > 0 or removed.items.len > 0) {
                         try run_self.handler(run_self.context, new_values.values(), removed.items);

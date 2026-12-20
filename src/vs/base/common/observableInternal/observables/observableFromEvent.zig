@@ -112,11 +112,6 @@ pub fn FromEventObservable(comptime TArgs: type, comptime T: type) type {
                 .get_transaction_ctx = options.get_transaction_ctx,
                 .get_transaction_fn = options.get_transaction,
             };
-            const inner_name = self.base.debugName("");
-            if (inner_name.len > 0) {
-                self.formatted_debug_name = std.fmt.allocPrint(allocator, "From Event: {s}", .{inner_name}) catch null;
-                self.formatted_tx_name = std.fmt.allocPrint(allocator, "Event fired: {s}", .{inner_name}) catch null;
-            }
             self.base.self_handle = self.erased();
             logging.handleObservableCreated(self.erased(), location);
             return self;
@@ -153,13 +148,27 @@ pub fn FromEventObservable(comptime TArgs: type, comptime T: type) type {
             cast(context).onLastObserverRemoved();
         }
 
-        pub fn debugName(self: *const Self) []const u8 {
+        pub fn debugName(self: *Self) []const u8 {
             if (self.formatted_debug_name) |name| return name;
+            const inner_name = self.base.debugName("");
+            if (inner_name.len > 0) {
+                if (std.fmt.allocPrint(self.allocator, "From Event: {s}", .{inner_name})) |formatted| {
+                    self.formatted_debug_name = formatted;
+                    return formatted;
+                } else |_| {}
+            }
             return "From Event";
         }
 
-        fn txDebugName(self: *const Self) []const u8 {
+        fn txDebugName(self: *Self) []const u8 {
             if (self.formatted_tx_name) |name| return name;
+            const inner_name = self.base.debugName("");
+            if (inner_name.len > 0) {
+                if (std.fmt.allocPrint(self.allocator, "Event fired: {s}", .{inner_name})) |formatted| {
+                    self.formatted_tx_name = formatted;
+                    return formatted;
+                } else |_| {}
+            }
             return "Event fired";
         }
 
@@ -213,26 +222,14 @@ pub fn FromEventObservable(comptime TArgs: type, comptime T: type) type {
                     const run = struct {
                         fn call(ctx: SubCtx, tx: ITransaction) anyerror!void {
                             logging.handleObservableUpdated(ctx.self.erased());
-                            const VisitCtx = struct {
-                                observable: ErasedObservable,
-                                tx: ITransaction,
-                                fn visit(visit_ctx: @This(), observer: *const IObserver) void {
-                                    visit_ctx.tx.updateObserver(observer, visit_ctx.observable);
-                                    observer.handleChange(visit_ctx.observable, null);
-                                }
-                            };
-                            baseObservable.forEachObserver(
-                                ctx.self.allocator,
-                                &ctx.self.base.observers,
-                                VisitCtx{ .observable = ctx.self.erased(), .tx = tx },
-                                VisitCtx.visit,
-                            );
+                            ctx.self.base.notifyTransactionChange(tx, ctx.self.erased(), null);
                         }
                     };
                     if (tx_holder) |existing| {
                         try run.call(.{ .self = self }, existing);
                     } else {
-                        var local = transaction.TransactionImpl.init(self.allocator, self.txDebugName());
+                        const tx_name = if (logging.getLogger() != null) self.txDebugName() else null;
+                        var local = transaction.TransactionImpl.init(self.allocator, tx_name);
                         defer local.deinit();
                         defer local.finish();
                         try run.call(.{ .self = self }, local.interface());

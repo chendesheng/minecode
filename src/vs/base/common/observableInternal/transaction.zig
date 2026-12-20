@@ -1,7 +1,6 @@
 // Port of `src/vs/base/common/observableInternal/transaction.ts`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 const base = @import("base.zig");
 const deps = @import("commonFacade/deps.zig");
 const logging = @import("logging/logging.zig");
@@ -18,10 +17,18 @@ const UpdatingObserver = struct {
 /// immediately and `endUpdate` when the transaction finishes. `finish` may add
 /// more observers while calling `endUpdate`; they are included in the same
 /// finish pass, exactly like the upstream array-length loop.
+///
+/// Uses a 16-slot inline buffer before spilling to a heap `ArrayList` so
+/// ordinary updates perform zero heap allocations.
 pub const TransactionImpl = struct {
+    const inline_capacity = 16;
+
     allocator: Allocator,
-    /// `null` once `finish` ran, matching upstream's "already finished" state.
-    updating_observers: ?ArrayList(UpdatingObserver),
+    inline_buf: [inline_capacity]UpdatingObserver = undefined,
+    inline_len: usize = 0,
+    overflow: ?std.ArrayList(UpdatingObserver) = null,
+    /// `true` once `finish` ran, matching upstream's `_updatingObservers = null`.
+    finished: bool = false,
     debug_name: ?[]const u8,
     debug_name_fn: ?*const fn () ?[]const u8 = null,
 
@@ -29,7 +36,6 @@ pub const TransactionImpl = struct {
         logging.handleBeginTransaction(debug_name);
         return .{
             .allocator = allocator,
-            .updating_observers = ArrayList(UpdatingObserver).init(allocator),
             .debug_name = debug_name,
         };
     }
@@ -42,15 +48,16 @@ pub const TransactionImpl = struct {
         logging.handleBeginTransaction(name);
         return .{
             .allocator = allocator,
-            .updating_observers = ArrayList(UpdatingObserver).init(allocator),
             .debug_name = null,
             .debug_name_fn = debug_name_fn,
         };
     }
 
     pub fn deinit(self: *TransactionImpl) void {
-        if (self.updating_observers) |*observers| observers.deinit();
-        self.updating_observers = null;
+        if (self.overflow) |*list| list.deinit(self.allocator);
+        self.overflow = null;
+        self.inline_len = 0;
+        self.finished = true;
     }
 
     pub fn getDebugName(self: *const TransactionImpl) ?[]const u8 {
@@ -74,8 +81,50 @@ pub const TransactionImpl = struct {
         self.updateObserver(observer, observable);
     }
 
+    /// Pre-sizes the overflow list when a caller already knows how many
+    /// observers will be registered in this transaction (for example a wide
+    /// fan-out `ObservableValue.set`), avoiding repeated `16 -> 32 -> 64 -> ...`
+    /// reallocations.
+    pub fn ensureAdditionalCapacity(self: *TransactionImpl, additional: usize) void {
+        if (self.finished) return;
+        if (self.overflow) |*list| {
+            list.ensureUnusedCapacity(self.allocator, additional) catch {};
+            return;
+        }
+        const needed = self.inline_len + additional;
+        if (needed <= inline_capacity) return;
+        var list: std.ArrayList(UpdatingObserver) = .empty;
+        list.ensureTotalCapacity(self.allocator, needed) catch return;
+        list.appendSliceAssumeCapacity(self.inline_buf[0..self.inline_len]);
+        self.overflow = list;
+        self.inline_len = 0;
+    }
+
+    fn appendUpdatingObserver(self: *TransactionImpl, entry: UpdatingObserver) Allocator.Error!void {
+        if (self.overflow) |*list| {
+            try list.append(self.allocator, entry);
+            return;
+        }
+        if (self.inline_len < inline_capacity) {
+            self.inline_buf[self.inline_len] = entry;
+            self.inline_len += 1;
+            return;
+        }
+        var list: std.ArrayList(UpdatingObserver) = .empty;
+        try list.ensureTotalCapacity(self.allocator, inline_capacity * 2);
+        list.appendSliceAssumeCapacity(self.inline_buf[0..self.inline_len]);
+        list.appendAssumeCapacity(entry);
+        self.overflow = list;
+        self.inline_len = 0;
+    }
+
+    fn currentItems(self: *const TransactionImpl) []const UpdatingObserver {
+        if (self.overflow) |list| return list.items;
+        return self.inline_buf[0..self.inline_len];
+    }
+
     pub fn updateObserver(self: *TransactionImpl, observer: *const IObserver, observable: IObservable) void {
-        if (self.updating_observers == null) {
+        if (self.finished) {
             // This happens when a transaction is used in a callback or async
             // function. Recover by opening a new transaction for this update,
             // like upstream.
@@ -86,9 +135,8 @@ pub const TransactionImpl = struct {
             recovery.finish();
             return;
         }
-        const observers = &self.updating_observers.?;
 
-        observers.append(.{ .observer = observer, .observable = observable }) catch |err| {
+        self.appendUpdatingObserver(.{ .observer = observer, .observable = observable }) catch |err| {
             deps.onUnexpectedError(err, "transaction observer list");
             return;
         };
@@ -96,27 +144,33 @@ pub const TransactionImpl = struct {
     }
 
     pub fn finish(self: *TransactionImpl) void {
-        if (self.updating_observers == null) {
+        if (self.finished) {
             deps.handleBugIndicatingErrorRecovery("transaction.finish() has already been called!");
             return;
         }
-        const observers = &self.updating_observers.?;
 
         var index: usize = 0;
-        while (index < observers.items.len) : (index += 1) {
-            const entry = observers.items[index];
+        while (true) {
+            const items = self.currentItems();
+            if (index >= items.len) break;
+            const entry = items[index];
+            index += 1;
             entry.observer.endUpdate(entry.observable);
         }
-        observers.deinit();
-        self.updating_observers = null;
+        if (self.overflow) |*list| {
+            list.deinit(self.allocator);
+            self.overflow = null;
+        }
+        self.inline_len = 0;
+        self.finished = true;
         if (logging.getLogger() != null) {
             logging.handleEndTransaction(self.getDebugName());
         }
     }
 
     pub fn debugGetUpdatingObservers(self: *const TransactionImpl) ?[]const UpdatingObserver {
-        if (self.updating_observers) |observers| return observers.items;
-        return null;
+        if (self.finished) return null;
+        return self.currentItems();
     }
 };
 

@@ -325,6 +325,9 @@ pub fn derivedWithSetter(
     comptime set_fn: fn (@TypeOf(set_context), T, ?base.ITransaction, ?TChange) anyerror!void,
     location: ?DebugLocation,
 ) !*DerivedWithSetter(T, TChangeSummary, TChange) {
+    if (TChangeSummary != void) {
+        @compileError("derivedWithSetter does not accept a change tracker; pass void for TChangeSummary or use DerivedWithSetter.init");
+    }
     return DerivedWithSetter(T, TChangeSummary, TChange).init(
         allocator,
         options,

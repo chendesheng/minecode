@@ -1,7 +1,6 @@
 // Port of `src/vs/base/common/observableInternal/utils/runOnChange.ts`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.array_list.Managed;
 const base = @import("../base.zig");
 const autorun = @import("../reactions/autorun.zig");
 const changeTracker = @import("../changeTracker.zig");
@@ -10,7 +9,6 @@ const deps = @import("../commonFacade/deps.zig");
 
 const Observable = base.Observable;
 const ErasedObservable = base.ErasedObservable;
-const IReader = base.IReader;
 const DisposableStore = base.DisposableStore;
 
 pub fn RemoveUndefined(comptime T: type) type {
@@ -25,9 +23,42 @@ pub fn RunOnChange(comptime T: type, comptime TChange: type) type {
         const Self = @This();
 
         const Summary = struct {
+            const inline_capacity = 4;
+
             allocator: Allocator,
-            deltas: ArrayList(TChange),
+            inline_deltas: [inline_capacity]TChange = undefined,
+            inline_len: usize = 0,
+            overflow: ?std.ArrayList(TChange) = null,
             did_change: bool = false,
+
+            fn appendDelta(self: *@This(), delta: TChange) Allocator.Error!void {
+                if (self.overflow) |*list| {
+                    try list.append(self.allocator, delta);
+                    return;
+                }
+                if (self.inline_len < inline_capacity) {
+                    self.inline_deltas[self.inline_len] = delta;
+                    self.inline_len += 1;
+                    return;
+                }
+                var list: std.ArrayList(TChange) = .empty;
+                try list.ensureTotalCapacity(self.allocator, inline_capacity * 2);
+                list.appendSliceAssumeCapacity(self.inline_deltas[0..self.inline_len]);
+                list.appendAssumeCapacity(delta);
+                self.overflow = list;
+                self.inline_len = 0;
+            }
+
+            fn deltasSlice(self: *const @This()) []const TChange {
+                if (self.overflow) |list| return list.items;
+                return self.inline_deltas[0..self.inline_len];
+            }
+
+            fn deinit(self: *@This()) void {
+                if (self.overflow) |*list| list.deinit(self.allocator);
+                self.overflow = null;
+                self.inline_len = 0;
+            }
         };
 
         const TrackerContext = struct {
@@ -35,7 +66,7 @@ pub fn RunOnChange(comptime T: type, comptime TChange: type) type {
             observable: ErasedObservable,
         };
 
-        const Tracker = changeTracker.IChangeTracker(*Summary);
+        const Tracker = changeTracker.IChangeTracker(Summary);
 
         allocator: Allocator,
         observable: Observable(T),
@@ -51,7 +82,7 @@ pub fn RunOnChange(comptime T: type, comptime TChange: type) type {
         ) anyerror!void,
         store: DisposableStore,
         tracker_context: TrackerContext,
-        observer: *autorun.AutorunObserver(*Summary),
+        observer: *autorun.AutorunObserver(Summary),
         destroyed: bool = false,
 
         pub fn init(
@@ -95,8 +126,7 @@ pub fn RunOnChange(comptime T: type, comptime TChange: type) type {
             };
 
             const Adapter = struct {
-                fn run(run_self: *Self, reader: *autorun.AutorunReader, summary_ptr: **Summary) anyerror!void {
-                    const summary = summary_ptr.*;
+                fn run(run_self: *Self, reader: *autorun.AutorunReader, summary: *Summary) anyerror!void {
                     const value = reader.read(T, run_self.observable);
                     const previous_value = run_self.previous_value;
                     if (summary.did_change) {
@@ -106,7 +136,7 @@ pub fn RunOnChange(comptime T: type, comptime TChange: type) type {
                             run_self.callback_context,
                             value,
                             previous_value.?,
-                            summary.deltas.items,
+                            summary.deltasSlice(),
                             &run_self.store,
                         );
                     }
@@ -117,7 +147,7 @@ pub fn RunOnChange(comptime T: type, comptime TChange: type) type {
                 }
             };
             self.observer = try autorun.autorunHandleChanges(
-                *Summary,
+                Summary,
                 allocator,
                 .{},
                 tracker,
@@ -133,37 +163,26 @@ pub fn RunOnChange(comptime T: type, comptime TChange: type) type {
             .destroy_change_summary = destroySummary,
         };
 
-        fn createSummary(context: *anyopaque, previous: ?*const *Summary) *Summary {
+        fn createSummary(context: *anyopaque, previous: ?*const Summary) Summary {
             _ = previous;
             const tracker_context: *TrackerContext = @ptrCast(@alignCast(context));
-            const summary = tracker_context.allocator.create(Summary) catch |err| {
-                deps.onUnexpectedError(err, "runOnChange summary");
-                @panic("runOnChange could not allocate a change summary");
-            };
-            summary.* = .{
-                .allocator = tracker_context.allocator,
-                .deltas = ArrayList(TChange).init(tracker_context.allocator),
-            };
-            return summary;
+            return .{ .allocator = tracker_context.allocator };
         }
 
-        fn handleChange(context: *anyopaque, change_context: changeTracker.IChangeContext, summary_ptr: **Summary) anyerror!bool {
+        fn handleChange(context: *anyopaque, change_context: changeTracker.IChangeContext, summary: *Summary) anyerror!bool {
             const tracker_context: *TrackerContext = @ptrCast(@alignCast(context));
-            const summary = summary_ptr.*;
             if (change_context.didChange(tracker_context.observable)) {
                 if (change_context.changeAs(TChange)) |change| {
-                    try summary.deltas.append(change.*);
+                    try summary.appendDelta(change.*);
                 }
                 summary.did_change = true;
             }
             return true;
         }
 
-        fn destroySummary(context: *anyopaque, summary_ptr: **Summary) void {
+        fn destroySummary(context: *anyopaque, summary: *Summary) void {
             _ = context;
-            const summary = summary_ptr.*;
-            summary.deltas.deinit();
-            summary.allocator.destroy(summary);
+            summary.deinit();
         }
 
         pub fn dispose(self: *Self) void {
