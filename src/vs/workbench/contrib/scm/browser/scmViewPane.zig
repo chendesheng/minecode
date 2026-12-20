@@ -32,12 +32,15 @@ const std = @import("std");
 const support_sort = @import("../../../../../support/sort.zig");
 const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
+const themables = @import("../../../../base/common/themables.zig");
 const offsetClamped = @import("../../../../base/common/numbers.zig").offsetClamped;
 const Allocator = std.mem.Allocator;
 const menus = @import("../../../../platform/actions/common/actions.zig");
 const keys = @import("../../../../platform/contextkey/common/contextkey.zig");
 const platformObservable = @import("../../../../platform/observable/common/platformObservableUtils.zig");
 const autorunModule = @import("../../../../base/common/observableInternal/reactions/autorun.zig");
+const observableValueModule = @import("../../../../base/common/observableInternal/observables/observableValue.zig");
+const observable = @import("../../../../base/common/observable.zig");
 const OverlayContext = @import("../../../../platform/contextkey/browser/contextKeyService.zig").OverlayContext;
 const menu_service = @import("../../../../platform/actions/common/menuService.zig");
 const MenuService = menu_service.MenuService;
@@ -301,10 +304,13 @@ pub const SCMViewPane = struct {
     input_holder: ?*ui.Node = null,
     action_button: ?*ui.Node = null,
     action_button_primary: ?*ui.Node = null,
-    action_button_primary_text: ?*ui.Node = null,
+    action_button_primary_label: ?*ui.Node = null,
     action_button_dropdown: ?*ui.Node = null,
     action_button_divider: ?*ui.Node = null,
     action_button_dropdown_icon: ?*ui.Node = null,
+    /// Title used to build the retained action-button label nodes. Kept so the
+    /// side bar's per-frame render does not recreate a live spinner node.
+    action_button_label_title: ?[]u8 = null,
     /// Retained DOM row host for the virtualized list. The host owns the
     /// ScrollView and recycles row templates while the visible window moves.
     row_host: ?ui.RowHost = null,
@@ -334,6 +340,8 @@ pub const SCMViewPane = struct {
     }
 
     pub fn deinit(self: *SCMViewPane) void {
+        if (self.action_button_label_title) |title| self.allocator.free(title);
+        self.action_button_label_title = null;
         if (self.color_listener) |listener| listener.dispose();
         if (self.visible_listener) |listener| listener.dispose();
         if (self.added_listener) |listener| listener.dispose();
@@ -1881,20 +1889,70 @@ pub const SCMViewPane = struct {
         self.hovered_input_action = null;
     }
 
-    fn buttonLabel(self: *const SCMViewPane, buffer: []u8, title: []const u8) []const u8 {
-        var writer = std.Io.Writer.fixed(buffer);
-        var rest = title;
-        while (std.mem.indexOf(u8, rest, "$(")) |start| {
-            const suffix = rest[start + 2 ..];
-            const end = std.mem.indexOfScalar(u8, suffix, ')') orelse break;
-            const name = std.mem.sliceTo(suffix[0..end], '~');
-            const fallback: []const u8 = if (std.mem.eql(u8, name, "check")) "✓" else if (std.mem.eql(u8, name, "sync")) "↻" else if (std.mem.eql(u8, name, "cloud-upload")) "⇧" else if (std.mem.eql(u8, name, "arrow-up")) "↑" else if (std.mem.eql(u8, name, "arrow-down")) "↓" else "";
-            writer.writeAll(rest[0..start]) catch return title;
-            writer.writeAll(self.iconText(icon_presentation.icon(name, fallback))) catch return title;
-            rest = suffix[end + 1 ..];
+    fn buttonIconFallback(name: []const u8) []const u8 {
+        return if (std.mem.eql(u8, name, "check")) "✓" else if (std.mem.eql(u8, name, "sync")) "↻" else if (std.mem.eql(u8, name, "cloud-upload")) "⇧" else if (std.mem.eql(u8, name, "arrow-up")) "↑" else if (std.mem.eql(u8, name, "arrow-down")) "↓" else "";
+    }
+
+    fn appendActionLabelText(doc: *ui.Document, parent: *ui.Node, pending: *std.ArrayList(u8)) !void {
+        if (pending.items.len == 0) return;
+        const node = try doc.createText(pending.items);
+        _ = try parent.appendChild(node);
+        pending.clearRetainingCapacity();
+    }
+
+    fn appendActionButtonLabel(self: *SCMViewPane, doc: *ui.Document, parent: *ui.Node, title: []const u8) !void {
+        var pending: std.ArrayList(u8) = .empty;
+        defer pending.deinit(self.allocator);
+
+        var offset: usize = 0;
+        while (std.mem.indexOfPos(u8, title, offset, "$(")) |open| {
+            const close = std.mem.indexOfScalarPos(u8, title, open + 2, ')') orelse break;
+            const token = title[open + 2 .. close];
+            const parsed = themables.parseIconName(token) orelse {
+                try pending.appendSlice(self.allocator, title[offset .. open + 2]);
+                offset = open + 2;
+                continue;
+            };
+
+            const escaped = open > offset and title[open - 1] == '\\';
+            if (escaped) {
+                try pending.appendSlice(self.allocator, title[offset .. open - 1]);
+                try pending.appendSlice(self.allocator, title[open .. close + 1]);
+                offset = close + 1;
+                continue;
+            }
+
+            try pending.appendSlice(self.allocator, title[offset..open]);
+            if (parsed.modifier) |modifier| {
+                if (std.mem.eql(u8, modifier, "spin")) {
+                    try appendActionLabelText(doc, parent, &pending);
+                    const spinner = try doc.createElement(.spinner);
+                    _ = try parent.appendChild(spinner);
+                    try spinner.setSpinnerVariant(.circle);
+                    try spinner.setAnimate(true);
+                    offset = close + 1;
+                    continue;
+                }
+            }
+
+            const glyph = self.iconText(icon_presentation.icon(parsed.name, buttonIconFallback(parsed.name)));
+            try pending.appendSlice(self.allocator, glyph);
+            offset = close + 1;
         }
-        writer.writeAll(rest) catch return title;
-        return writer.buffered();
+        try pending.appendSlice(self.allocator, title[offset..]);
+        try appendActionLabelText(doc, parent, &pending);
+    }
+
+    fn updateActionButtonLabel(self: *SCMViewPane, label: *ui.Node, title: []const u8) !void {
+        if (self.action_button_label_title) |current| {
+            if (std.mem.eql(u8, current, title)) return;
+        }
+        const snapshot = try self.allocator.dupe(u8, title);
+        errdefer self.allocator.free(snapshot);
+        label.clearChildren();
+        try self.appendActionButtonLabel(label.ownerDocument(), label, title);
+        if (self.action_button_label_title) |old| self.allocator.free(old);
+        self.action_button_label_title = snapshot;
     }
 
     fn iconText(self: *const SCMViewPane, value: icon_presentation.Icon) []const u8 {
@@ -1903,6 +1961,8 @@ pub const SCMViewPane = struct {
 
     pub fn setThemeColors(self: *SCMViewPane, palette: ?*const theme_colors_mod.ThemeColors) void {
         self.theme = palette;
+        if (self.action_button_label_title) |title| self.allocator.free(title);
+        self.action_button_label_title = null;
     }
 
     // ------------------------------------------------------------------
@@ -2230,8 +2290,7 @@ pub const SCMViewPane = struct {
             const descriptor = self.providerButton();
             const enabled = if (descriptor) |button| button.enabled else self.canCommit();
             const background = if (enabled) palette.button_background else palette.button_secondary;
-            var label_buffer: [128]u8 = undefined;
-            const label = self.buttonLabel(&label_buffer, if (descriptor) |button| button.command.title else "$(check) Commit");
+            const title = if (descriptor) |button| button.command.title else "$(check) Commit";
             const nodes = try self.ensureActionButton(root);
             try nodes.split.setStyle(.{
                 .position = .absolute,
@@ -2243,7 +2302,7 @@ pub const SCMViewPane = struct {
                 .border = if (cell_borders) ui.EdgeDecl.all(1) else null,
                 .border_color = background,
             });
-            try nodes.primary_text.setTextContent(label);
+            try self.updateActionButtonLabel(nodes.primary_label, title);
             try nodes.primary.setStyle(.{
                 .pointer = if (enabled) .pointer else .default,
                 .background = if (enabled and self.hovered_input_action == .commit) palette.button_hover else null,
@@ -2266,7 +2325,7 @@ pub const SCMViewPane = struct {
     const ActionButtonNodes = struct {
         split: *ui.Node,
         primary: *ui.Node,
-        primary_text: *ui.Node,
+        primary_label: *ui.Node,
         dropdown: *ui.Node,
         divider: *ui.Node,
         dropdown_icon: *ui.Node,
@@ -2277,7 +2336,7 @@ pub const SCMViewPane = struct {
             return .{
                 .split = split,
                 .primary = self.action_button_primary.?,
-                .primary_text = self.action_button_primary_text.?,
+                .primary_label = self.action_button_primary_label.?,
                 .dropdown = self.action_button_dropdown.?,
                 .divider = self.action_button_divider.?,
                 .dropdown_icon = self.action_button_dropdown_icon.?,
@@ -2288,8 +2347,17 @@ pub const SCMViewPane = struct {
         try split.addClass(css.Class.button_container);
         const primary = try doc.createElement(.span);
         try primary.addClass(css.Class.primary_button);
-        const primary_text = try doc.createText("");
-        _ = try primary.appendChild(primary_text);
+        const primary_label = try doc.createElement(.span);
+        try primary_label.setStyle(.{
+            .display = .block,
+            .white_space = .pre,
+            .overflow = .hidden,
+            .text_overflow = .ellipsis,
+            .flex_shrink = 1,
+            .min_width = .{ .cells = 0 },
+            .height = .{ .cells = 1 },
+        });
+        _ = try primary.appendChild(primary_label);
         const dropdown = try doc.createElement(.span);
         try dropdown.addClass(css.Class.dropdown_button);
         const divider = try doc.createElement(.span);
@@ -2302,14 +2370,14 @@ pub const SCMViewPane = struct {
         _ = try root.appendChild(split);
         self.action_button = split;
         self.action_button_primary = primary;
-        self.action_button_primary_text = primary_text;
+        self.action_button_primary_label = primary_label;
         self.action_button_dropdown = dropdown;
         self.action_button_divider = divider;
         self.action_button_dropdown_icon = dropdown_icon;
         return .{
             .split = split,
             .primary = primary,
-            .primary_text = primary_text,
+            .primary_label = primary_label,
             .dropdown = dropdown,
             .divider = divider,
             .dropdown_icon = dropdown_icon,
@@ -3176,18 +3244,36 @@ const Fixture = struct {
     view: SCMViewPane = undefined,
 
     fn init(self: *Fixture, allocator: Allocator, specs: []const GroupSpec, config: Config) !void {
-        try self.initInternal(allocator, specs, config, null, false);
+        try self.initInternal(allocator, specs, config, null, false, null);
     }
 
     fn initWithMenus(self: *Fixture, allocator: Allocator, specs: []const GroupSpec, config: Config, services: ?Host.Menus) !void {
-        try self.initInternal(allocator, specs, config, services, false);
+        try self.initInternal(allocator, specs, config, services, false, null);
     }
 
     fn initWithTestIds(self: *Fixture, allocator: Allocator, specs: []const GroupSpec, config: Config) !void {
-        try self.initInternal(allocator, specs, config, null, true);
+        try self.initInternal(allocator, specs, config, null, true, null);
     }
 
-    fn initInternal(self: *Fixture, allocator: Allocator, specs: []const GroupSpec, config: Config, services: ?Host.Menus, test_ids: bool) !void {
+    fn initWithActionButton(
+        self: *Fixture,
+        allocator: Allocator,
+        specs: []const GroupSpec,
+        config: Config,
+        action_button: observable.Observable(?*const scm.ActionButton),
+    ) !void {
+        try self.initInternal(allocator, specs, config, null, false, action_button);
+    }
+
+    fn initInternal(
+        self: *Fixture,
+        allocator: Allocator,
+        specs: []const GroupSpec,
+        config: Config,
+        services: ?Host.Menus,
+        test_ids: bool,
+        action_button: ?observable.Observable(?*const scm.ActionButton),
+    ) !void {
         self.allocator = allocator;
         self.window = try ui.Window.init(allocator, .{ .cols = 120, .rows = 40, .test_ids = test_ids });
         errdefer self.window.deinit();
@@ -3200,6 +3286,7 @@ const Fixture = struct {
         self.provider.host = &self.host;
         self.provider.base.accept_input_command = .{ .id = "test.accept" };
         self.provider.base.execute_command = TestProvider.execute;
+        if (action_button) |value| self.provider.base.action_button = value;
         _ = try self.service.registerSCMProvider(&self.provider.base);
         self.provider.input = self.service.interfaces.items[0].input;
         const repositories = self.service.interfaces.items;
@@ -4338,6 +4425,64 @@ test "scmView: cell border capabilities outline the input and commit button" {
     try fixture.window.paintFrame();
     try std.testing.expect(!fixture.window.grid().borderSetAt(2, 0).isEmpty());
     try std.testing.expect(!fixture.window.grid().borderSetAt(2, 2).isEmpty());
+}
+
+test "scmView: action button animates sync spinner without resetting on rerender" {
+    const allocator = testing.allocator;
+    var button_value = try observableValueModule.observableValue(?*const scm.ActionButton, void, allocator, "test.actionButton", null, null);
+    defer button_value.destroy();
+    const spinning = scm.ActionButton{
+        .command = .{ .id = "git.sync", .title = "$(sync~spin) Sync Changes" },
+        .enabled = false,
+        .secondary = &.{},
+    };
+    button_value.set(&spinning, null, null);
+    var fixture: Fixture = undefined;
+    try fixture.initWithActionButton(allocator, &.{
+        .{ .id = "working", .label = "Changes", .resources = &.{
+            .{ .relative = "a.txt", .letter = 'M' },
+        } },
+    }, .{}, button_value.observable());
+    defer fixture.deinit();
+    const view = &fixture.view;
+    const rect = ui.Rect.fromFloats(0, 0, 40, 4);
+
+    try view.render(rect, true, .{ .show_header = false });
+    const label = view.action_button_primary_label.?;
+    const spinner = label.firstChild().?;
+    try testing.expect(spinner.isSpinner());
+    try testing.expectEqual(ui.SpinnerVariant.circle, spinner.spinnerVariant());
+    try testing.expect(spinner.isAnimated());
+    try fixture.window.paintFrame();
+    var row = try rowText(allocator, &fixture.window, 0);
+    try testing.expect(std.mem.indexOf(u8, row, "\u{25d0} Sync Changes") != null);
+
+    // A sidebar repaint renders the same title again; the retained spinner node
+    // and its phase survive, and ticking advances it.
+    fixture.window.tickAnimations();
+    try view.render(rect, true, .{ .show_header = false });
+    try fixture.window.paintFrame();
+    allocator.free(row);
+    row = try rowText(allocator, &fixture.window, 0);
+    try testing.expect(std.mem.indexOf(u8, row, "\u{25d3} Sync Changes") != null);
+    try testing.expectEqual(spinner, label.firstChild().?);
+
+    // Switching the provider title back to the static sync icon removes the
+    // spinner and stops the animation.
+    const idle = scm.ActionButton{
+        .command = .{ .id = "git.sync", .title = "$(sync) Sync Changes" },
+        .enabled = true,
+        .secondary = &.{},
+    };
+    button_value.set(&idle, null, null);
+    try view.render(rect, true, .{ .show_header = false });
+    try fixture.window.paintFrame();
+    allocator.free(row);
+    row = try rowText(allocator, &fixture.window, 0);
+    try testing.expect(std.mem.indexOf(u8, row, "\u{21bb} Sync Changes") != null);
+    try testing.expect(!label.firstChild().?.isSpinner());
+    try testing.expect(!fixture.window.document().hasActiveSpinnerAnimations());
+    allocator.free(row);
 }
 
 test "scmView: commit without changes asks the provider" {

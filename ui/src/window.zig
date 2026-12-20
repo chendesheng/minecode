@@ -20,6 +20,7 @@ const layout = @import("layout/layout.zig");
 const image_mod = @import("terminal/image.zig");
 const paint = @import("render/paint.zig");
 const pointer_mod = @import("terminal/pointer.zig");
+const spinner_mod = @import("spinner.zig");
 const style = @import("style/style.zig");
 
 pub const ColorDepth = cell.ColorDepth;
@@ -196,6 +197,10 @@ pub const Window = struct {
     /// A presentation flush clears it before painting so work queued during
     /// the paint schedules the following frame.
     presentation_pending: bool = false,
+    /// Host wake mechanism for spinner animations. The window owns the single
+    /// active animation deadline; the host only supplies one-shot scheduling.
+    animation_scheduler: ?AnimationScheduler = null,
+    animation_armed: bool = false,
     overlays: std.ArrayList(RegisteredOverlay) = .empty,
     next_overlay_id: u64 = 1,
     cursor_providers: std.ArrayList(RegisteredCursorProvider) = .empty,
@@ -204,6 +209,13 @@ pub const Window = struct {
     pub const PresentationScheduler = struct {
         context: *anyopaque,
         request: *const fn (*anyopaque) void,
+    };
+
+    pub const AnimationScheduler = struct {
+        context: *anyopaque,
+        /// Arms or replaces a single wake at `delay_ms`, or cancels it with
+        /// `null`. The host calls `Window.tickAnimations()` when it fires.
+        schedule: *const fn (*anyopaque, ?u64) void,
     };
 
     pub fn init(allocator: std.mem.Allocator, options: Options) !Window {
@@ -242,6 +254,12 @@ pub const Window = struct {
     }
 
     pub fn deinit(self: *Window) void {
+        self.doc.setSpinnerObserver(null);
+        if (self.animation_armed) {
+            if (self.animation_scheduler) |scheduler| scheduler.schedule(scheduler.context, null);
+        }
+        self.animation_armed = false;
+        self.animation_scheduler = null;
         self.doc.owner_window = null;
         self.presentation_scheduler = null;
         self.presentation_pending = false;
@@ -274,7 +292,48 @@ pub const Window = struct {
     pub fn document(self: *Window) *dom.Document {
         self.doc.owner_window = self;
         self.doc.images.setOnAnimationFrame(.{ .context = self, .notify = requestAnimationFrame });
+        self.doc.setSpinnerObserver(.{ .context = self, .changed = onSpinnerChanged });
         return &self.doc;
+    }
+
+    fn onSpinnerChanged(context: *anyopaque) void {
+        const self: *Window = @ptrCast(@alignCast(context));
+        self.syncAnimationTimer();
+        self.requestPresentation();
+    }
+
+    fn syncAnimationTimer(self: *Window) void {
+        const active = self.doc.hasActiveSpinnerAnimations();
+        if (active) {
+            if (!self.animation_armed) {
+                if (self.animation_scheduler) |scheduler| {
+                    scheduler.schedule(scheduler.context, spinner_mod.frame_interval_ms);
+                    self.animation_armed = true;
+                }
+            }
+        } else if (self.animation_armed) {
+            self.animation_armed = false;
+            if (self.animation_scheduler) |scheduler| scheduler.schedule(scheduler.context, null);
+        }
+    }
+
+    pub fn setAnimationScheduler(self: *Window, scheduler: ?AnimationScheduler) void {
+        if (self.animation_armed) {
+            if (self.animation_scheduler) |previous| previous.schedule(previous.context, null);
+            self.animation_armed = false;
+        }
+        self.animation_scheduler = scheduler;
+        if (scheduler != null) self.syncAnimationTimer();
+    }
+
+    /// Called by the host after the animation wake fires (or directly by tests
+    /// without a scheduler). Advances every connected spinner one frame,
+    /// reschedules the next wake when needed and requests a presentation.
+    pub fn tickAnimations(self: *Window) void {
+        self.animation_armed = false;
+        _ = self.doc.advanceSpinnerAnimations();
+        self.syncAnimationTimer();
+        self.requestPresentation();
     }
 
     /// The window that owns `document`, when it was exposed by a `Window`.

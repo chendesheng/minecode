@@ -20,10 +20,12 @@
 //! (`image`, `paint_delta`, `cell_border`, element decoration fragments) live
 //! in sparse `BoxTree` maps gated by 1-bit flags in `LayoutBox.bits`.
 //!
-//! `img` is the one replaced element: its principal box carries the resolved
-//! image and lays out atomically with the image's intrinsic size. Without an
-//! image it instead holds one ownerless text box for the element's `alt`
-//! attribute, mirroring a browser's alt-text fallback for a broken image.
+//! `img` and the built-in `spinner` are replaced elements laid out atomically
+//! with their intrinsic cell size. An `img` principal box carries the resolved
+//! image; without an image it instead holds one ownerless text box for the
+//! element's `alt` attribute, mirroring a browser's alt-text fallback for a
+//! broken image. A `spinner` box has no child boxes and paints its current
+//! frame glyph.
 //! List items carry generated markers outside their inline content. The
 //! terminal reserves a shared gutter in the item boxes, so a marker is
 //! hit-testable without inserting a text node into the DOM.
@@ -161,6 +163,15 @@ pub const LayoutBox = struct {
 
     pub inline fn pointer(self: *const LayoutBox) style_mod.Pointer {
         return self.bits.pointer;
+    }
+
+    /// Whether this principal box is replaced content (`img` with an image or
+    /// the built-in `<spinner>`). Replaced boxes lay out atomically, size
+    /// themselves from intrinsic cells and do not derive normal child boxes.
+    pub inline fn isReplaced(self: *const LayoutBox) bool {
+        if (self.bits.has_image) return true;
+        const owner = self.owner orelse return false;
+        return owner.isSpinner();
     }
 
     pub inline fn setPointer(self: *LayoutBox, p: style_mod.Pointer) void {
@@ -1888,8 +1899,9 @@ fn collectChildren(
 /// Creates the box children of one principal element box. An `img` is a void
 /// replaced element: with a usable image it paints its content and has no box
 /// children, and without one it holds a single synthesized text box for its
-/// `alt` attribute (a browser renders the alt text of a broken image). Every
-/// other element derives boxes from its DOM children.
+/// `alt` attribute (a browser renders the alt text of a broken image). A
+/// `spinner` is also void and has no box children. Every other element derives
+/// boxes from its DOM children.
 fn populateBox(
     tree: *BoxTree,
     box: *LayoutBox,
@@ -1905,6 +1917,7 @@ fn populateBox(
         if (alt.len > 0) try appendAltTextBox(tree, box, alt, computed, paint_delta);
         return;
     }
+    if (el_tag == .spinner) return;
     if (el_tag == .br) {
         var newline = computed.*;
         newline.white_space = .pre_wrap;

@@ -36,6 +36,7 @@ const todo = @import("todo.zig");
 const inputbox = @import("inputbox.zig");
 const context_menu = @import("context_menu.zig");
 const select = @import("select.zig");
+const spinner = @import("spinner.zig");
 
 const sidebar_width = 16;
 const items_top = 2;
@@ -74,6 +75,7 @@ const entries = [_]Entry{
     .{ .title = "inputbox", .open = inputbox.inputboxExample },
     .{ .title = "context menu", .open = context_menu.contextMenuExample },
     .{ .title = "select", .open = select.selectExample },
+    .{ .title = "spinner", .open = spinner.spinnerExample },
 };
 
 const sidebar_background = common.rgb(22, 22, 30);
@@ -106,6 +108,7 @@ pub fn main(init: std.process.Init) !void {
         .placeholder_hint = common.terminalPlaceholderHint(init.environ_map),
     };
     defer app.deinit();
+    surface.setAnimationScheduler(.{ .context = &app, .schedule = Gallery.scheduleAnimation });
 
     try app.openSelected();
     try app.present(init.io);
@@ -118,6 +121,8 @@ const Gallery = struct {
     /// wake pipe, so a download never blocks the gallery loop.
     worker_io: *ui.WorkerIo,
     wake: *common.WakePipe,
+    animation_timer: ui.WorkerIo.Timer = .{},
+    animation_due: bool = false,
     selected: usize = 0,
     scroll: usize = 0,
     hovered: ?usize = null,
@@ -139,6 +144,8 @@ const Gallery = struct {
     fn deinit(self: *Gallery) void {
         // Drop the store's runtime references while the scene runtimes are
         // still alive; the surface itself is owned by `main`.
+        self.surface.setAnimationScheduler(null);
+        _ = self.animation_timer.cancel();
         self.surface.setImageRuntime(null);
         if (self.previous) |previous| {
             if (previous.deinit) |destroy| destroy(previous.context);
@@ -147,6 +154,28 @@ const Gallery = struct {
         if (self.scene) |scene| {
             if (scene.deinit) |destroy| destroy(scene.context);
         }
+    }
+
+    fn scheduleAnimation(context: *anyopaque, delay_ms: ?u64) void {
+        const self: *Gallery = @ptrCast(@alignCast(context));
+        _ = self.animation_timer.cancel();
+        const delay = delay_ms orelse return;
+        const io = self.worker_io.io();
+        const now = std.Io.Clock.awake.now(io).toNanoseconds();
+        const deadline = now + @as(i96, @intCast(delay)) * std.time.ns_per_ms;
+        self.animation_timer.startWithNow(io, deadline, now, self, animationDeadline) catch {};
+    }
+
+    fn animationDeadline(context: *anyopaque) void {
+        const self: *Gallery = @ptrCast(@alignCast(context));
+        self.animation_due = true;
+    }
+
+    fn tickAnimation(self: *Gallery) bool {
+        if (!self.animation_due) return false;
+        self.animation_due = false;
+        self.surface.tickAnimations();
+        return true;
     }
 
     fn openSelected(self: *Gallery) !void {
@@ -559,9 +588,11 @@ const Gallery = struct {
             if (polled == 0 or (fds[2].revents & std.posix.POLL.IN) != 0) {
                 if ((fds[2].revents & std.posix.POLL.IN) != 0) self.wake.drain();
                 while (self.worker_io.dispatch()) {}
-                // Image loads complete on the window thread; rebuild the scene
-                // so captions follow the load state and repaint.
-                try self.rebuild();
+                if (!self.tickAnimation()) {
+                    // Image loads complete on the window thread; rebuild the scene
+                    // so captions follow the load state and repaint.
+                    try self.rebuild();
+                }
                 try self.presentFrame(out);
                 try out.flush();
             }

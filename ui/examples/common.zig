@@ -312,6 +312,8 @@ const Runner = struct {
     surface: ui.Window,
     worker_io: ui.WorkerIo,
     wake: WakePipe,
+    animation_timer: ui.WorkerIo.Timer = .{},
+    animation_due: bool = false,
 
     fn initInPlace(self: *Runner, allocator: std.mem.Allocator, io: Io, example: Example) !void {
         self.* = .{
@@ -330,6 +332,7 @@ const Runner = struct {
         errdefer self.worker_io.deinit();
         self.surface = try fullscreenSurface(allocator);
         errdefer self.surface.deinit();
+        self.surface.setAnimationScheduler(.{ .context = self, .schedule = scheduleAnimation });
         self.attachImages();
         self.provideIo();
     }
@@ -338,9 +341,36 @@ const Runner = struct {
         // The surface store cancels in-flight image loads, which needs the
         // worker scheduler alive. `WorkerIo.deinit` clears the wake callback
         // before `self.wake.deinit` closes the pipe.
+        self.surface.setAnimationScheduler(null);
+        _ = self.animation_timer.cancel();
         self.surface.deinit();
         self.worker_io.deinit();
         self.wake.deinit(self.io);
+    }
+
+    fn scheduleAnimation(context: *anyopaque, delay_ms: ?u64) void {
+        const self: *Runner = @ptrCast(@alignCast(context));
+        _ = self.animation_timer.cancel();
+        const delay = delay_ms orelse return;
+        const io = self.worker_io.io();
+        const now = std.Io.Clock.awake.now(io).toNanoseconds();
+        const deadline = now + @as(i96, @intCast(delay)) * std.time.ns_per_ms;
+        self.animation_timer.startWithNow(io, deadline, now, self, animationDeadline) catch {};
+    }
+
+    fn animationDeadline(context: *anyopaque) void {
+        const self: *Runner = @ptrCast(@alignCast(context));
+        self.animation_due = true;
+    }
+
+    /// Advances one UI animation frame without rebuilding the scene, so
+    /// retained `<spinner>` nodes keep their phase. Returns true when an
+    /// animation wake was handled.
+    fn tickAnimation(self: *Runner) bool {
+        if (!self.animation_due) return false;
+        self.animation_due = false;
+        self.surface.tickAnimations();
+        return true;
     }
 
     fn provideIo(self: *Runner) void {
@@ -489,9 +519,11 @@ const Runner = struct {
             if (polled == 0 or (fds[2].revents & std.posix.POLL.IN) != 0) {
                 if ((fds[2].revents & std.posix.POLL.IN) != 0) self.wake.drain();
                 self.dispatchWindow();
-                // A completed image load invalidated the box tree and may have
-                // changed the scene's status text; rebuild and repaint.
-                try self.rebuildScene();
+                if (!self.tickAnimation()) {
+                    // A completed image load invalidated the box tree and may have
+                    // changed the scene's status text; rebuild and repaint.
+                    try self.rebuildScene();
+                }
                 try self.present(out);
                 try out.flush();
             }
@@ -570,7 +602,7 @@ const Runner = struct {
             if (polled == 0 or (fds[2].revents & std.posix.POLL.IN) != 0) {
                 if ((fds[2].revents & std.posix.POLL.IN) != 0) self.wake.drain();
                 self.dispatchWindow();
-                try self.rebuildScene();
+                if (!self.tickAnimation()) try self.rebuildScene();
                 try self.present(out);
                 try out.flush();
             }

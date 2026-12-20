@@ -45,6 +45,7 @@ pub const TerminalHostLoop = struct {
     failure: ?anyerror = null,
     click_tracker: ui.ClickTracker = .{},
     frame_requested: bool = false,
+    animation_task: ui.WindowEventTask = .{},
 
     pub fn init(workbench: *Workbench, output: *std.Io.Writer, border_probe_bytes: ?[]const u8, image_probe_bytes: ?[]const u8) !TerminalHostLoop {
         var loop = try ui.HostLoop.init(workbench.allocator, border_probe_bytes);
@@ -73,6 +74,12 @@ pub const TerminalHostLoop = struct {
     /// Install only once the loop has a stable address.
     pub fn scheduleFrames(self: *TerminalHostLoop) void {
         self.workbench.ui_window.setPresentationScheduler(.{ .context = self, .request = requestFrame });
+        self.animation_task = .{
+            .queue = &self.workbench.window_events,
+            .context = self,
+            .run = animationDeadline,
+        };
+        self.workbench.ui_window.setAnimationScheduler(.{ .context = self, .schedule = scheduleAnimationWake });
     }
 
     fn requestFrame(context: *anyopaque) void {
@@ -80,10 +87,28 @@ pub const TerminalHostLoop = struct {
         self.frame_requested = true;
     }
 
+    fn scheduleAnimationWake(context: *anyopaque, delay_ms: ?u64) void {
+        const self: *TerminalHostLoop = @ptrCast(@alignCast(context));
+        if (delay_ms) |delay| {
+            const now = time_compat.milliTimestamp(self.workbench.async_io);
+            self.animation_task.schedule(now + @as(i64, @intCast(delay)));
+        } else {
+            self.animation_task.schedule(null);
+        }
+    }
+
+    fn animationDeadline(context: *anyopaque, _: i64, _: bool) bool {
+        const self: *TerminalHostLoop = @ptrCast(@alignCast(context));
+        self.workbench.ui_window.tickAnimations();
+        return true;
+    }
+
     pub fn deinit(self: *TerminalHostLoop) void {
         self.workbench.terminal_controller.detachReadinessIf(&self.loop);
         self.workbench.clipboard_service.native_io = null;
         self.workbench.clipboard_service.attachOutput(null);
+        self.workbench.ui_window.setAnimationScheduler(null);
+        self.animation_task.cancel();
         self.workbench.window_events.setWake(null);
         self.workbench.ui_window.setPresentationScheduler(null);
         self.loop.deinit();

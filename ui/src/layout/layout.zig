@@ -364,13 +364,15 @@ fn zeroBox(ctx: *LayoutContext, current: *LayoutBox) void {
     clearDecorationFragments(ctx, current);
 }
 
-/// Intrinsic content size of a replaced box in terminal cells. The kitty
-/// placeholder table addresses at most `max_grid_index + 1` rows/columns, so a
-/// larger image is capped here instead of repeating its last row/column
-/// diacritic and painting the wrong part of the image.
+/// Intrinsic content size of a replaced box in terminal cells. A spinner is
+/// one cell square. The kitty placeholder table addresses at most
+/// `max_grid_index + 1` rows/columns, so a larger image is capped here instead
+/// of repeating its last row/column diacritic and painting the wrong part of
+/// the image.
 const ImageCells = struct { width: usize, height: usize };
 
 fn replacedCells(ctx: *const LayoutContext, current: *const LayoutBox) ?ImageCells {
+    if (current.owner) |owner| if (owner.isSpinner()) return .{ .width = 1, .height = 1 };
     if (!current.bits.has_image) return null;
     const entry = ctx.images.get(current) orelse return null;
     const value = entry.image;
@@ -425,7 +427,7 @@ fn measureAtomic(
     const inner = available_width.sub(margin.horizontal()).sub(extra_width).max(Unit.zero);
     // Let layoutElement derive an auto width from a definite image height.
     // Forcing the intrinsic width here would also give the line the wrong advance.
-    const content = if (child.bits.has_image and resolveDimension(style.height(), owner_height) != null)
+    const content = if (child.isReplaced() and resolveDimension(style.height(), owner_height) != null)
         null
     else
         resolveDimension(style.width(), available_width) orelse contentMaxWidth(ctx, child).min(inner).max(Unit.zero);
@@ -491,7 +493,7 @@ fn collectInlineLeaves(
                 // content does not break across lines. This includes the
                 // `display: inline` initial value, where CSS replaces the box
                 // rather than flattening its content.
-                if (child.bits.has_image) {
+                if (child.isReplaced()) {
                     const atomic = try measureAtomic(ctx, child, available_width, owner_height);
                     try leaves.append(ctx.allocator, .{ .atomic = atomic });
                     continue;
@@ -1447,7 +1449,7 @@ fn firstBaseline(current: *const LayoutBox) Unit {
         .element, .anonymous_flex_item, .initial_containing_block => {
             // The baseline of an inline replaced box is its bottom edge, so
             // surrounding text sits on the image's last row.
-            if (current.bits.has_image) return current.rect.h;
+            if (current.isReplaced()) return current.rect.h;
             const style = current.styleConst();
             const border = style_mod.borderWidthsPtr(style);
             const padding = style.padding.nonNegative();
@@ -1674,7 +1676,7 @@ fn layoutFlex(
                 .{ .width = cross_content },
             );
             item.base_main = item.clampMainSize(row, size.height);
-            if (!child.bits.has_image) {
+            if (!child.isReplaced()) {
                 item.laid_out_pass1 = true;
                 item.pass1_height = child.contentRect().h;
             }
@@ -1738,7 +1740,7 @@ fn layoutFlex(
             else
                 item.target_main.sub(item.extra_height).max(Unit.zero);
 
-            const predetermined_cross: ?Unit = if (!needs_baseline and !item.box.bits.has_image) blk: {
+            const predetermined_cross: ?Unit = if (!needs_baseline and !item.box.isReplaced()) blk: {
                 if (row) {
                     if (resolveDimension(item_style.height(), height_defined)) |h| {
                         break :blk h.max(Unit.zero);

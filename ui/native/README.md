@@ -50,6 +50,11 @@ the 117-frame walkthrough GIF in `example-image` takes about 39 seconds;
 optimizing these pinned libraries reduces that to about 2 seconds while Zig
 sources keep their Debug checks.
 
+GIF frame parsing, LZW decoding and canvas compositing live in pure Zig in
+`src/image/gif_stream.zig`; ImageMagick only encodes each composited canvas
+as PNG. The decoder keeps only the compressed bytes and a few canvases instead
+of a decoded frame cache.
+
 ## Rebuilding
 
 ```sh

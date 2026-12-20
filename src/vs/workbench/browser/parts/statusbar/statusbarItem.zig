@@ -7,14 +7,16 @@
 // in the part because the TUI has no managed hover service.
 //
 // Terminal adaptation: progress/beak icons resolve through the terminal icon
-// presentation into a leading glyph, CSS `text-overflow: ellipsis` becomes pre-truncation
-// with `…`, and the focus outline becomes an underline. The label's padding and
-// margins are cell approximations of the upstream pixel values. Item-kind and
-// hover colors come from the terminal `Theme` resolved by the part from the
-// `statusBarItem.*` ids. Upstream paints the hover background on the padded
-// label anchor; a cell grid cannot split that 5-8px padding, so the terminal
-// hover surface is the label content only and the padding stays as layout
-// spacing (otherwise a whole inert cell highlights beside a one-cell icon).
+// presentation into a leading glyph (or a `ui` `<spinner>` element for active
+// progress), CSS `text-overflow: ellipsis` becomes the clipping line's ellipsis,
+// and the focus outline becomes an underline. `~spin` markers become retained
+// animated `<spinner>` elements rather than CSS-rotated codicon glyphs. The
+// label's padding and margins are cell approximations of the upstream pixel
+// values. Item-kind and hover colors come from the terminal `Theme` resolved by
+// the part from the `statusBarItem.*` ids. Upstream paints the hover background
+// on the padded label anchor; a cell grid cannot split that 5-8px padding, so
+// the terminal hover surface is the label content only and the padding stays as
+// layout spacing (otherwise a whole inert cell highlights beside a one-cell icon).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -118,6 +120,8 @@ pub const ItemNodes = struct {
     /// hover/compact surface here so the highlight does not include an inert
     /// padding cell next to a one-cell icon.
     content: *ui.Node,
+    /// Main entry text node (the last text run of the label). Spin markers add
+    /// sibling `<spinner>` elements inside `content`.
     text: *ui.Node,
 
     /// Command listeners live with the label. Replacing the item removes
@@ -267,7 +271,6 @@ pub const StatusbarItem = struct {
         });
 
         const padding = labelPadding(options);
-        const prefix = self.leadingGlyph();
 
         const actionable = self.command() != null and options.input == null;
         const label = try doc.createElement(if (actionable) .button else .span);
@@ -312,16 +315,27 @@ pub const StatusbarItem = struct {
                 null,
         });
 
-        if (prefix) |value| {
+        var scratch = std.heap.ArenaAllocator.init(doc.allocator);
+        defer scratch.deinit();
+        const scratch_allocator = scratch.allocator();
+        if (self.entry.show_progress != .off) {
+            const spinner = try doc.createElement(.spinner);
+            _ = try content.appendChild(spinner);
+            try spinner.setSpinnerVariant(.circle);
+            try spinner.setAnimate(true);
+            _ = try content.appendChild(try doc.createText(" "));
+        } else if (self.leadingGlyph()) |value| {
             _ = try content.appendChild(try doc.createText(value));
             _ = try content.appendChild(try doc.createText(" "));
         }
 
-        var scratch = std.heap.ArenaAllocator.init(doc.allocator);
-        defer scratch.deinit();
-        const rendered_text = try self.renderLabelText(scratch.allocator(), self.entry.text);
-        const text_node = try doc.createText(try singleLineText(scratch.allocator(), rendered_text));
-        _ = try content.appendChild(text_node);
+        var text_node: ?*ui.Node = null;
+        try self.appendLabelNodes(doc, content, scratch_allocator, &text_node);
+        const label_text_node = text_node orelse blk: {
+            const trailing = try doc.createText("");
+            _ = try content.appendChild(trailing);
+            break :blk trailing;
+        };
         _ = try label.appendChild(content);
         _ = try container.appendChild(label);
         if (options.input) |box| {
@@ -339,7 +353,63 @@ pub const StatusbarItem = struct {
             _ = try container.appendChild(field);
         }
 
-        return .{ .container = container, .label = label, .content = content, .text = text_node };
+        return .{ .container = container, .label = label, .content = content, .text = label_text_node };
+    }
+
+    fn appendLabelNodes(
+        self: *const StatusbarItem,
+        doc: *ui.Document,
+        parent: *ui.Node,
+        scratch: Allocator,
+        last_text: *?*ui.Node,
+    ) !void {
+        const raw = self.entry.text;
+        var pending: std.ArrayList(u8) = .empty;
+        defer pending.deinit(scratch);
+
+        var offset: usize = 0;
+        while (std.mem.indexOfPos(u8, raw, offset, "$(")) |open| {
+            const close = std.mem.indexOfScalarPos(u8, raw, open + 2, ')') orelse break;
+            const token = raw[open + 2 .. close];
+            const parsed = themables.parseIconName(token) orelse {
+                try pending.appendSlice(scratch, raw[offset .. open + 2]);
+                offset = open + 2;
+                continue;
+            };
+
+            const escaped = open > offset and raw[open - 1] == '\\';
+            if (escaped) {
+                try pending.appendSlice(scratch, raw[offset .. open - 1]);
+                try pending.appendSlice(scratch, raw[open .. close + 1]);
+                offset = close + 1;
+                continue;
+            }
+
+            try pending.appendSlice(scratch, raw[offset..open]);
+            if (parsed.modifier) |modifier| {
+                if (std.mem.eql(u8, modifier, "spin")) {
+                    if (pending.items.len > 0) try appendLabelText(doc, parent, scratch, &pending, last_text);
+                    const spinner = try doc.createElement(.spinner);
+                    _ = try parent.appendChild(spinner);
+                    try spinner.setSpinnerVariant(.circle);
+                    try spinner.setAnimate(true);
+                    offset = close + 1;
+                    continue;
+                }
+            }
+
+            const resolved = self.resolveInlineIcon(parsed.name);
+            if (resolved.len != 0) {
+                try pending.appendSlice(scratch, resolved);
+            } else if (close + 1 < raw.len and raw[close + 1] == ' ') {
+                offset = close + 2;
+                continue;
+            }
+            offset = close + 1;
+        }
+
+        try pending.appendSlice(scratch, raw[offset..]);
+        try appendLabelText(doc, parent, scratch, &pending, last_text);
     }
 
     /// Terminal equivalent of upstream `StatusBarCodiconLabel` ->
@@ -456,6 +526,20 @@ fn labelPadding(options: ItemOptions) struct { left: f32, right: f32 } {
     };
 }
 
+fn appendLabelText(
+    doc: *ui.Document,
+    parent: *ui.Node,
+    scratch: Allocator,
+    pending: *std.ArrayList(u8),
+    last_text: *?*ui.Node,
+) !void {
+    const rendered = try singleLineText(scratch, pending.items);
+    const node = try doc.createText(rendered);
+    _ = try parent.appendChild(node);
+    last_text.* = node;
+    pending.clearRetainingCapacity();
+}
+
 /// Turns a status entry into one line: C0 controls and DEL become spaces so a
 /// newline cannot break the item; the clipping line draws any ellipsis.
 fn singleLineText(allocator: Allocator, text: []const u8) ![]const u8 {
@@ -492,6 +576,10 @@ test "StatusbarItem: builds a label, clips and renders progress" {
     });
     const nodes = try item.build(doc, .{ .max_width_cells = 12 }, .{ .hovered = true });
     try std.testing.expectEqualStrings("\u{27F3}", item.leadingGlyph().?);
+    const leading = nodes.content.firstChild().?;
+    try std.testing.expect(leading.isSpinner());
+    try std.testing.expectEqual(ui.SpinnerVariant.circle, leading.spinnerVariant());
+    try std.testing.expect(leading.isAnimated());
     // The label keeps the full entry text; the clipping line draws the marker.
     try std.testing.expectEqualStrings("a very long language name", nodes.text.textData());
     try std.testing.expect(nodes.label.style().display == .flex);

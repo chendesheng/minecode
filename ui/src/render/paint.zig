@@ -12,9 +12,10 @@
 //! Cell proportions determine its angle and spacing.
 //!
 //! Replaced `img` content paints as kitty Unicode-placeholder cells (the image
-//! id in the foreground color, `ui/src/terminal/image.zig`). Writing those
-//! cells interns a grapheme cluster, so painting is fallible; every other paint
-//! path is allocation-free.
+//! id in the foreground color, `ui/src/terminal/image.zig`). A built-in
+//! `<spinner>` paints its current single-cell activity glyph. Writing image
+//! placeholder cells interns a grapheme cluster, so painting is fallible;
+//! every other paint path is allocation-free.
 
 const std = @import("std");
 const box = @import("../layout/box.zig");
@@ -271,7 +272,7 @@ fn paintBoxContent(
             // otherwise cull clipping boxes whose border rect misses `clip`.
             if (borders.tree.overflow_bounds_valid) {
                 if (Rect.intersect(borders.tree.subtreeRect(current), clip).isEmpty()) return;
-            } else if (style.overflow != .visible and elem.inline_fragments.len == 0 and !current.bits.has_image and Rect.intersect(rect, clip).isEmpty()) {
+            } else if (style.overflow != .visible and elem.inline_fragments.len == 0 and !current.isReplaced() and Rect.intersect(rect, clip).isEmpty()) {
                 return;
             }
 
@@ -361,6 +362,16 @@ fn paintBoxContent(
                     .y = elem.content_rect.y.add(marker.line_offset),
                     .width = marker.width,
                 }, own, true, child_clip, true);
+            };
+
+            // A spinner is a void replaced box painting its current frame
+            // glyph. Inherited paint attributes, clipping and visibility are
+            // already resolved; no children are traversed.
+            if (current.owner) |owner| if (owner.isSpinner()) {
+                if (visible and !child_clip.isEmpty()) {
+                    drawLayoutText(doc, grid, owner.spinnerGlyph(), elem.content_rect.x, elem.content_rect.y, own, true, child_clip);
+                }
+                return;
             };
 
             // A replaced box paints its image content instead of children.

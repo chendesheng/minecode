@@ -281,7 +281,10 @@ depend on terminal cells. No backend parameter or px unit is added yet.
 ## Limitations
 
 - No selectors/specificity, `!important`, custom properties, media queries,
-  animations, transitions, pseudo-elements or unit conversion.
+  animations, transitions, pseudo-elements or unit conversion. Codicon
+  `~spin` is not a CSS animation: terminal label renderers replace it with the
+  built-in `<spinner>` element (the circle glyph variant), and callers can
+  choose its braille variant or toggle `Node.setAnimate`.
 - `visibility` cascades and affects focusability; the cell painter still does
   not hide boxes with `visibility: hidden` (pre-existing behavior).
 - `display: contents` has no hover target.

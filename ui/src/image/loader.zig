@@ -553,7 +553,7 @@ pub const Store = struct {
         self.invalidateLayout();
         self.notifyAnimationFrame();
 
-        var stream = WorkerIo.workerCall(io, decodeStreamInit, .{bytes}) catch {
+        var stream = WorkerIo.workerCall(io, decodeStreamInit, .{ self.allocator, bytes }) catch {
             entry.animation_complete = true;
             self.invalidateLayout();
             return;
@@ -649,8 +649,8 @@ pub const Store = struct {
         return decode.decode(allocator, bytes);
     }
 
-    fn decodeStreamInit(bytes: []const u8) (Allocator.Error || decode.DecodeError)!decode.Stream {
-        return decode.initStream(bytes);
+    fn decodeStreamInit(allocator: Allocator, bytes: []const u8) (Allocator.Error || decode.DecodeError)!decode.Stream {
+        return decode.initStream(allocator, bytes);
     }
 
     fn decodeStreamNext(stream: *decode.Stream, allocator: Allocator) (decode.StreamError || error{Canceled})!?decode.Frame {

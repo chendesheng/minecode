@@ -24,6 +24,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const c = @import("magickwand");
+const gif = @import("gif_stream.zig");
 
 /// False for the `-Dmagickwand=false` text-only build. PNG pass-through still
 /// works; every other format reports `UnsupportedFormat`.
@@ -34,13 +35,6 @@ pub const max_pixels: usize = 16 * 1024 * 1024;
 pub const max_dimension: usize = 16384;
 pub const max_animation_frames: usize = 1024;
 pub const max_animation_pixels: usize = 128 * 1024 * 1024;
-
-/// Browsers substitute a standard delay for GIF frames that request no
-/// measurable delay (most use 100 ms; delays under 20 ms are normalized the
-/// same way). Kitty treats a zero gap as gapless, so every animation frame
-/// must get a positive gap.
-const min_frame_delay_ms: u32 = 20;
-const default_frame_delay_ms: u32 = 100;
 
 /// ImageMagick keeps a process-wide pixel cache. Reserve enough for one
 /// near-limit RGBA image plus decode overhead, but never let the cache fall
@@ -301,21 +295,29 @@ fn decodeSvg(allocator: Allocator, xml: []const u8) (Allocator.Error || DecodeEr
 
 pub const StreamError = Allocator.Error || DecodeError;
 
-/// Incremental animated-GIF decoder for the DOM image loader. `initStream`
-/// reads and coalesces the GIF once; `nextFrame` encodes one frame per call on
-/// a worker and yields its payload and display gap. The root frame is frame 0;
-/// `skipRoot` lets a loader that already rendered frame 0 stream frames 1..N.
+/// Streaming animated-GIF decoder for the DOM image loader. `initStream`
+/// scans the GIF structure and the Zig decoder keeps only the compressed
+/// bytes, the current RGBA canvas and an optional disposal snapshot; `nextFrame`
+/// decodes and composites one frame on a worker and encodes it as PNG (or
+/// RGBA when PNG encoding fails), yielding its payload and display gap.
+/// Memory use is a few canvas buffers per GIF rather than one full decoded
+/// frame per GIF frame, so several GIFs can stream at once. The root frame is
+/// frame 0; `skipRoot` lets a loader that already rendered frame 0 stream
+/// frames 1..N.
 pub const Stream = struct {
-    wand: *c.MagickWand,
+    decoder: gif.Decoder,
+    encode_wand: *c.MagickWand,
     width: usize,
     height: usize,
     frame_count: usize,
     next_index: usize = 0,
+    decoded_frames: usize = 0,
     root_delay_ms: u32,
     iterations: u32,
 
     pub fn deinit(self: *Stream) void {
-        _ = c.DestroyMagickWand(self.wand);
+        self.decoder.deinit();
+        _ = c.DestroyMagickWand(self.encode_wand);
         self.* = undefined;
     }
 
@@ -325,58 +327,72 @@ pub const Stream = struct {
 
     pub fn nextFrame(self: *Stream, allocator: Allocator) StreamError!?Frame {
         if (self.next_index >= self.frame_count) return null;
-        if (c.MagickSetIteratorIndex(self.wand, @intCast(self.next_index)) == c.MagickFalse) return error.CorruptImage;
-        const delay_ms = frameDelayMs(self.wand);
-        const payload = try encodeFrame(allocator, self.wand, self.width, self.height);
+        var delay_ms: u32 = 0;
+        while (self.decoded_frames <= self.next_index) {
+            const decoded = try self.decoder.nextFrame();
+            const next = decoded orelse return error.CorruptImage;
+            self.decoded_frames += 1;
+            if (self.decoded_frames - 1 == self.next_index) delay_ms = next.delay_ms;
+        }
         self.next_index += 1;
+        const payload = try self.encodeCanvas(allocator);
         return .{ .payload = payload, .delay_ms = delay_ms };
+    }
+
+    fn encodeCanvas(self: *Stream, allocator: Allocator) StreamError!Payload {
+        const pixels = self.decoder.pixels();
+        c.ClearMagickWand(self.encode_wand);
+        if (c.MagickConstituteImage(
+            self.encode_wand,
+            self.width,
+            self.height,
+            "RGBA",
+            c.CharPixel,
+            @ptrCast(pixels.ptr),
+        ) == c.MagickFalse) return mapException(self.encode_wand);
+        if (c.MagickSetImageFormat(self.encode_wand, "PNG") == c.MagickFalse and isResourceFailure(self.encode_wand)) {
+            return mapException(self.encode_wand);
+        }
+        var png_length: usize = 0;
+        const blob = c.MagickGetImageBlob(self.encode_wand, &png_length);
+        if (blob != null) {
+            defer _ = c.MagickRelinquishMemory(@ptrCast(blob));
+            const copy = try allocator.dupe(u8, blob[0..png_length]);
+            return .{ .png = copy };
+        }
+        if (isResourceFailure(self.encode_wand)) return mapException(self.encode_wand);
+        return .{ .rgba = try allocator.dupe(u8, pixels) };
     }
 };
 
-pub fn initStream(bytes: []const u8) StreamError!Stream {
+pub fn initStream(allocator: Allocator, bytes: []const u8) StreamError!Stream {
     if (bytes.len > max_file_bytes) return error.ImageTooLarge;
     if (bytes.len == 0) return error.CorruptImage;
     if (!isGif(bytes)) return error.UnsupportedFormat;
     if (comptime !magickwand_available) return error.UnsupportedFormat;
     ensureInitialized();
-
-    const wand = c.NewMagickWand() orelse return error.OutOfMemory;
-    var input_owned: ?*c.MagickWand = wand;
-    errdefer if (input_owned) |value| {
-        _ = c.DestroyMagickWand(value);
-    };
-    if (c.MagickReadImageBlob(wand, bytes.ptr, bytes.len) == c.MagickFalse) return mapException(wand);
-    const coalesced = c.MagickCoalesceImages(wand) orelse return mapException(wand);
-    errdefer _ = c.DestroyMagickWand(coalesced);
-    _ = c.DestroyMagickWand(wand);
-    input_owned = null;
-
-    c.MagickSetFirstIterator(coalesced);
-    const width: usize = @intCast(c.MagickGetImageWidth(coalesced));
-    const height: usize = @intCast(c.MagickGetImageHeight(coalesced));
-    try checkSize(width, height);
-    const frame_count: usize = @intCast(c.MagickGetNumberImages(coalesced));
-    if (frame_count == 0) return error.CorruptImage;
-    if (frame_count > max_animation_frames) return error.ImageTooLarge;
-    const frame_pixels = std.math.mul(usize, width, height) catch return error.ImageTooLarge;
-    const total_pixels = std.math.mul(usize, frame_pixels, frame_count) catch return error.ImageTooLarge;
-    if (total_pixels > max_animation_pixels) return error.ImageTooLarge;
-
-    c.MagickSetFirstIterator(coalesced);
-    const raw_iterations = c.MagickGetImageIterations(coalesced);
-    const iterations: u32 = @intCast(@min(raw_iterations, @as(usize, std.math.maxInt(u32))));
+    var decoder = try gif.Decoder.init(allocator, bytes, .{
+        .max_dimension = max_dimension,
+        .max_pixels = max_pixels,
+        .max_frames = max_animation_frames,
+        .max_total_pixels = max_animation_pixels,
+    });
+    errdefer decoder.deinit();
+    const encode_wand = c.NewMagickWand() orelse return error.OutOfMemory;
+    errdefer _ = c.DestroyMagickWand(encode_wand);
     return .{
-        .wand = coalesced,
-        .width = width,
-        .height = height,
-        .frame_count = frame_count,
-        .root_delay_ms = frameDelayMs(coalesced),
-        .iterations = iterations,
+        .decoder = decoder,
+        .encode_wand = encode_wand,
+        .width = decoder.width,
+        .height = decoder.height,
+        .frame_count = decoder.frame_count,
+        .root_delay_ms = decoder.root_delay_ms,
+        .iterations = decoder.iterations,
     };
 }
 
 fn decodeGifAnimated(allocator: Allocator, bytes: []const u8) StreamError!Decoded {
-    var stream = try initStream(bytes);
+    var stream = try initStream(allocator, bytes);
     defer stream.deinit();
     if (stream.frame_count <= 1) {
         const frame = (try stream.nextFrame(allocator)) orelse return error.CorruptImage;
@@ -440,15 +456,6 @@ fn decodeWithMagickWand(
     try checkSize(width, height);
     const payload = try encodeFrame(allocator, wand, width, height);
     return .{ .width = width, .height = height, .payload = payload };
-}
-
-fn frameDelayMs(wand: *c.MagickWand) u32 {
-    const delay = c.MagickGetImageDelay(wand);
-    const ticks_per_second = c.MagickGetImageTicksPerSecond(wand);
-    if (ticks_per_second == 0) return default_frame_delay_ms;
-    const milliseconds = (@as(u64, @intCast(delay)) * 1000) / @as(u64, @intCast(ticks_per_second));
-    if (milliseconds < min_frame_delay_ms) return default_frame_delay_ms;
-    return @intCast(@min(milliseconds, std.math.maxInt(u32)));
 }
 
 fn encodeFrame(allocator: Allocator, wand: *c.MagickWand, width: usize, height: usize) (Allocator.Error || DecodeError)!Payload {
