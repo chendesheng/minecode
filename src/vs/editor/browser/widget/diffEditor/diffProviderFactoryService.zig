@@ -43,31 +43,44 @@ pub const SnapshotSource = struct {
     };
 };
 
-/// Bounded result cache owned by one editor worker. Content digests replace
-/// the upstream URI/model-version key for immutable snapshot inputs. Entries
-/// are copied into each request arena so eviction cannot invalidate a reply.
+/// Bounded result cache owned by one editor worker. 128-bit Wyhash content
+/// fingerprints plus exact lengths replace the upstream URI/model-version key
+/// for immutable snapshot inputs. Entries are copied into each request arena
+/// so eviction cannot invalidate a reply.
 pub const Cache = struct {
-    const Sha256 = std.crypto.hash.sha2.Sha256;
+    const Wyhash = std.hash.Wyhash;
+    const seed_a: u64 = 0x243f6a8885a308d3;
+    const seed_b: u64 = 0x13198a2e03707344;
+    const Fingerprint = struct {
+        len: usize,
+        h1: u64,
+        h2: u64,
+
+        fn init(bytes: []const u8) Fingerprint {
+            return .{
+                .len = bytes.len,
+                .h1 = Wyhash.hash(seed_a, bytes),
+                .h2 = Wyhash.hash(seed_b, bytes),
+            };
+        }
+    };
     const Key = struct {
-        original: [Sha256.digest_length]u8,
-        modified: [Sha256.digest_length]u8,
+        original: Fingerprint,
+        modified: Fingerprint,
         algorithm: @import("diffEditorOptions.zig").DiffAlgorithmName,
         ignore_whitespace: bool,
         time_ms: i64,
         show_moves: bool,
 
         fn init(original: []const u8, modified: []const u8, options: Options) Key {
-            var key: Key = .{
-                .original = undefined,
-                .modified = undefined,
+            return .{
+                .original = Fingerprint.init(original),
+                .modified = Fingerprint.init(modified),
                 .algorithm = options.diff_algorithm,
                 .ignore_whitespace = options.ignore_trim_whitespace,
                 .time_ms = options.max_computation_time_ms,
                 .show_moves = options.show_moves,
             };
-            Sha256.hash(original, &key.original, .{});
-            Sha256.hash(modified, &key.modified, .{});
-            return key;
         }
     };
     const Entry = struct { key: Key, result: Result, arena: std.heap.ArenaAllocator };
@@ -120,11 +133,16 @@ pub const WorkerBasedDocumentDiffProvider = struct {
     };
 
     pub const Request = struct {
+        const OwnedString = @import("../../../../base/common/strings.zig").String;
         io: std.Io,
         arena: std.heap.ArenaAllocator,
         message: worker.Request = .{ .compute = compute, .reply = reply },
         original: []const u8,
         modified: []const u8,
+        /// Optional UI-thread-owned buffers transferred by `computeDiffOwned`
+        /// to avoid copying model text twice. Freed on the UI thread in `reply`.
+        owned_original: ?OwnedString = null,
+        owned_modified: ?OwnedString = null,
         original_resource: ?SnapshotSource.Resource = null,
         modified_resource: ?SnapshotSource.Resource = null,
         options: Options,
@@ -170,6 +188,10 @@ pub const WorkerBasedDocumentDiffProvider = struct {
                 self.original_resource = texts.original_resource;
                 self.modified_resource = texts.modified_resource;
             }
+            if (std.mem.eql(u8, self.original, self.modified)) {
+                self.result = document.nullDocumentDiff;
+                return;
+            }
             const key = if (self.cache != null) Cache.Key.init(self.original, self.modified, self.options) else null;
             if (self.cache) |cache| {
                 if (cache.get(allocator, key.?) catch null) |cached| {
@@ -198,6 +220,8 @@ pub const WorkerBasedDocumentDiffProvider = struct {
             const self: *Request = @fieldParentPtr("message", message);
             defer {
                 if (self.source) |source| source.destroy(source.context);
+                if (self.owned_original) |*buf| buf.deinit();
+                if (self.owned_modified) |*buf| buf.deinit();
                 self.arena.deinit();
                 std.heap.page_allocator.destroy(self);
             }
@@ -226,6 +250,36 @@ pub const WorkerBasedDocumentDiffProvider = struct {
             .listener = listener,
             .worker_stopping = service.stopFlag(),
             .source = source,
+            .cache = cache,
+        };
+        service.computeDiff(&request.message, now_ms);
+        return request;
+    }
+
+    /// Transfers ownership of `original` and `modified` to the worker request
+    /// without duplicating them on the UI thread; both buffers are freed on the
+    /// UI thread when the worker reply arrives. On error, ownership is retained
+    /// by the caller.
+    pub fn computeDiffOwned(
+        service: *worker.EditorWorkerService,
+        cache: ?*Cache,
+        original: Request.OwnedString,
+        modified: Request.OwnedString,
+        options: Options,
+        listener: Listener,
+        now_ms: i64,
+    ) !*Request {
+        const request = try std.heap.page_allocator.create(Request);
+        request.* = .{
+            .arena = std.heap.ArenaAllocator.init(std.heap.page_allocator),
+            .original = original.items,
+            .modified = modified.items,
+            .owned_original = original,
+            .owned_modified = modified,
+            .options = options.normalize(),
+            .io = service.io_state.io(),
+            .listener = listener,
+            .worker_stopping = service.stopFlag(),
             .cache = cache,
         };
         service.computeDiff(&request.message, now_ms);

@@ -250,12 +250,49 @@ pub const QuickDiffDecorator = struct {
         var decorations: std.ArrayList(ModelDeltaDecoration) = .empty;
         defer decorations.deinit(self.allocator);
 
-        const primary_id = for (self.quick_model.quickDiffs()) |quick| {
+        const quick_diffs = self.quick_model.quickDiffs();
+        const primary_id = for (quick_diffs) |quick| {
             if (quick.kind == .primary) break quick.id;
         } else null;
+        const has_non_primary = for (quick_diffs) |quick| {
+            if (quick.kind != .primary) break true;
+        } else false;
+
+        // Precompute sorted, merged primary modified ranges so secondary overlap
+        // checks run in O(log P) instead of scanning all changes in O(N * M).
+        const LineRange = @import("../../../../editor/common/core/ranges/lineRange.zig").LineRange;
+        var primary_ranges: std.ArrayList(LineRange) = .empty;
+        defer primary_ranges.deinit(self.allocator);
+        if (primary_id) |pid| {
+            if (has_non_primary) {
+                for (self.quick_model.changes.items) |change| {
+                    if (std.mem.eql(u8, change.provider_id, pid)) {
+                        try primary_ranges.append(self.allocator, change.change2.modified);
+                    }
+                }
+                if (primary_ranges.items.len > 1) {
+                    std.mem.sort(LineRange, primary_ranges.items, {}, struct {
+                        fn lessThan(_: void, a: LineRange, b: LineRange) bool {
+                            if (a.startLineNumber != b.startLineNumber) return a.startLineNumber < b.startLineNumber;
+                            return a.endLineNumberExclusive < b.endLineNumberExclusive;
+                        }
+                    }.lessThan);
+                    var write: usize = 0;
+                    for (primary_ranges.items[1..]) |r| {
+                        if (r.startLineNumber <= primary_ranges.items[write].endLineNumberExclusive) {
+                            primary_ranges.items[write].endLineNumberExclusive = @max(primary_ranges.items[write].endLineNumberExclusive, r.endLineNumberExclusive);
+                        } else {
+                            write += 1;
+                            primary_ranges.items[write] = r;
+                        }
+                    }
+                    primary_ranges.items.len = write + 1;
+                }
+            }
+        }
 
         for (self.quick_model.changes.items) |change| {
-            const quick = findQuickDiff(self.quick_model.quickDiffs(), change.provider_id) orelse continue;
+            const quick = findQuickDiff(quick_diffs, change.provider_id) orelse continue;
             if (!self.quick_diff_service.isQuickDiffProviderVisible(quick.id)) continue;
 
             // Only the primary/contributed quick diff paints a change that a
@@ -263,7 +300,7 @@ pub const QuickDiffDecorator = struct {
             // the suppressed secondary changes, this mirrors the upstream guard
             // for changes that share a modified range.
             if (primary_id != null and quick.kind != .primary and
-                secondaryOverlapsPrimary(self.quick_model.changes.items, primary_id.?, change))
+                secondaryOverlapsPrimaryRanges(primary_ranges.items, change.change2.modified))
             {
                 continue;
             }
@@ -321,16 +358,23 @@ fn findQuickDiff(quick_diffs: []const quick_diff.QuickDiff, provider_id: []const
     return null;
 }
 
-fn secondaryOverlapsPrimary(
-    changes: []const quick_diff_model_mod.QuickDiffChange,
-    primary_id: []const u8,
-    change: quick_diff_model_mod.QuickDiffChange,
+fn secondaryOverlapsPrimaryRanges(
+    merged_primary: []const @import("../../../../editor/common/core/ranges/lineRange.zig").LineRange,
+    target: @import("../../../../editor/common/core/ranges/lineRange.zig").LineRange,
 ) bool {
-    for (changes) |candidate| {
-        if (!std.mem.eql(u8, candidate.provider_id, primary_id)) continue;
-        if (candidate.change2.modified.intersectsOrTouches(change.change2.modified)) return true;
+    // Binary search for the first interval with `endLineNumberExclusive >= target.startLineNumber`.
+    var lo: usize = 0;
+    var hi: usize = merged_primary.len;
+    while (lo < hi) {
+        const mid = lo + (hi - lo) / 2;
+        if (merged_primary[mid].endLineNumberExclusive < target.startLineNumber) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
     }
-    return false;
+    if (lo == merged_primary.len) return false;
+    return merged_primary[lo].startLineNumber <= target.endLineNumberExclusive;
 }
 
 fn createDecoration(

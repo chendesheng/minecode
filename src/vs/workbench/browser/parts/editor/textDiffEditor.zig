@@ -306,7 +306,7 @@ pub const DiffView = struct {
         errdefer allocator.free(original_label);
         const modified_label = try allocator.dupe(u8, model.modified_label);
         errdefer allocator.free(modified_label);
-        const valid_computed = if (computed != null and snapshotLinesEqual(allocator, original_input.resolve().model, original_text) and snapshotLinesEqual(allocator, modified_input.resolve().model, modified_text)) computed else null;
+        const valid_computed = if (computed != null and snapshotLinesEqual(original_input.resolve().model, original_text) and snapshotLinesEqual(modified_input.resolve().model, modified_text)) computed else null;
         const widget = try DiffEditorWidget.createWithModelSources(host, allocator, io, model.original_path, model.modified_path, original_text, modified_text, model.original_label, model.modified_label, width, height, inputOptions(options, original_input, modified_input), .{ .original = original_input.resolve(), .modified = modified_input.resolve() }, valid_computed);
         errdefer widget.destroy();
         // Restored inputs defer navigation until didRestore checks the memento.
@@ -378,13 +378,17 @@ pub const DiffView = struct {
     }
 
     pub fn replaceWithDiff(self: *Self, original_text: []const u8, modified_text: []const u8, width: usize, height: usize, options: Options, computed: ?IDocumentDiff) !void {
-        if (self.original_input == .resource and self.original_input.interface().isReadonly() and !snapshotLinesEqual(self.allocator, self.widget.originalModel(), original_text)) {
+        var original_matches = snapshotLinesEqual(self.widget.originalModel(), original_text);
+        if (self.original_input == .resource and self.original_input.interface().isReadonly() and !original_matches) {
             try self.widget.original_editor.replaceGeneratedContents(original_text, false);
+            original_matches = snapshotLinesEqual(self.widget.originalModel(), original_text);
         }
-        if (self.modified_input == .resource and self.modified_input.interface().isReadonly() and !snapshotLinesEqual(self.allocator, self.widget.modifiedModel(), modified_text)) {
+        var modified_matches = snapshotLinesEqual(self.widget.modifiedModel(), modified_text);
+        if (self.modified_input == .resource and self.modified_input.interface().isReadonly() and !modified_matches) {
             try self.widget.modified_editor.replaceGeneratedContents(modified_text, false);
+            modified_matches = snapshotLinesEqual(self.widget.modifiedModel(), modified_text);
         }
-        const result_matches = snapshotLinesEqual(self.allocator, self.widget.originalModel(), original_text) and snapshotLinesEqual(self.allocator, self.widget.modifiedModel(), modified_text);
+        const result_matches = original_matches and modified_matches;
         _ = try self.widget.updateOptionsWithDiff(inputOptions(options, self.original_input, self.modified_input), if (result_matches) computed else null);
         if (!result_matches) self.widget.view_model.requestRecompute(0);
         self.widget.layout(width, height);
@@ -392,22 +396,33 @@ pub const DiffView = struct {
 
     pub fn matchesSnapshot(self: *Self, original: []const u8, modified: []const u8, options: Options) bool {
         return std.meta.eql(self.widget.currentOptions(), inputOptions(options, self.original_input, self.modified_input).normalize()) and
-            snapshotLinesEqual(self.allocator, self.widget.originalModel(), original) and
-            snapshotLinesEqual(self.allocator, self.widget.modifiedModel(), modified);
+            snapshotLinesEqual(self.widget.originalModel(), original) and
+            snapshotLinesEqual(self.widget.modifiedModel(), modified);
     }
 
-    fn snapshotLinesEqual(allocator: Allocator, model: *@import("../../../../editor/common/model/textModel.zig").TextModel, text: []const u8) bool {
+    fn snapshotLinesEqual(model: *@import("../../../../editor/common/model/textModel.zig").TextModel, text: []const u8) bool {
         const strings = @import("../../../../base/common/strings.zig");
         const source = if (strings.startsWithUTF8BOM(text)) text[strings.UTF8_BOM_CHARACTER.len..] else text;
-        var lines = strings.splitLines(allocator, source) catch return false;
-        defer lines.deinit(allocator);
-        if (lines.items.len != model.getLineCount()) return false;
-        for (lines.items, 1..) |line, number| {
-            const model_line = model.getLineContent(number) catch return false;
-            defer model_line.deinit();
-            if (!std.mem.eql(u8, line, model_line.items)) return false;
+        const line_count = model.getLineCount();
+        var start: usize = 0;
+        var number: usize = 1;
+        while (true) {
+            if (number > line_count) return false;
+            const sep = std.mem.indexOfAnyPos(u8, source, start, "\r\n");
+            const line = if (sep) |idx| source[start..idx] else source[start..];
+            if (model.getLineLength(number) != line.len) return false;
+            if (line.len > 0) {
+                const model_line = model.getLineContent(number) catch return false;
+                defer model_line.deinit();
+                if (!std.mem.eql(u8, line, model_line.items)) return false;
+            }
+            const idx = sep orelse return number == line_count;
+            start = idx + 1;
+            if (source[idx] == '\r' and start < source.len and source[start] == '\n') {
+                start += 1;
+            }
+            number += 1;
         }
-        return true;
     }
 
     /// Configuration changes update the existing diff model and views.

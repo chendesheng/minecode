@@ -505,14 +505,14 @@ pub const DiffEditorViewModel = struct {
 
     fn startWorkerComputation(self: *DiffEditorViewModel, now: i64) !void {
         var original = try self.model.original.getValue(null, true);
-        defer original.deinit();
+        errdefer original.deinit();
         var modified = try self.model.modified.getValue(null, true);
-        defer modified.deinit();
-        self.pending_request = try diff_provider.WorkerBasedDocumentDiffProvider.computeDiff(
+        errdefer modified.deinit();
+        self.pending_request = try diff_provider.WorkerBasedDocumentDiffProvider.computeDiffOwned(
             self.worker.?,
             self.cache,
-            original.items,
-            modified.items,
+            original,
+            modified,
             .{
                 .ignore_trim_whitespace = self.options().ignore_trim_whitespace,
                 .max_computation_time_ms = self.options().max_computation_time_ms,
@@ -658,12 +658,34 @@ pub const DiffEditorViewModel = struct {
         defer if (visible) |ranges| self.allocator.free(ranges);
         var restored: std.ArrayList(UnchangedRegion) = .empty;
         defer restored.deinit(self.allocator);
+        var intersecting: std.ArrayList(range_mapping.LineRangeMapping) = .empty;
+        defer intersecting.deinit(self.allocator);
+        // Both `regions` and `visible` (output of `LineRangeMapping.inverse`)
+        // are sorted in non-decreasing original/modified line order, so a
+        // monotonic scan finds all intersecting ranges in O(R + V).
+        var range_start: usize = 0;
         for (regions) |*region| {
             if (visible) |ranges| {
-                var intersecting: std.ArrayList(range_mapping.LineRangeMapping) = .empty;
-                defer intersecting.deinit(self.allocator);
-                for (ranges) |range| {
-                    if (range.original.intersectsStrict(region.originalUnchangedRange()) and range.modified.intersectsStrict(region.modifiedUnchangedRange())) try intersecting.append(self.allocator, range);
+                const orig_range = region.originalUnchangedRange();
+                const mod_range = region.modifiedUnchangedRange();
+                while (range_start < ranges.len and
+                    (ranges[range_start].original.endLineNumberExclusive <= orig_range.startLineNumber or
+                        ranges[range_start].modified.endLineNumberExclusive <= mod_range.startLineNumber))
+                {
+                    range_start += 1;
+                }
+                intersecting.clearRetainingCapacity();
+                var idx = range_start;
+                while (idx < ranges.len) : (idx += 1) {
+                    const range = ranges[idx];
+                    if (range.original.startLineNumber >= orig_range.endLineNumberExclusive or
+                        range.modified.startLineNumber >= mod_range.endLineNumberExclusive)
+                    {
+                        break;
+                    }
+                    if (range.original.intersectsStrict(orig_range) and range.modified.intersectsStrict(mod_range)) {
+                        try intersecting.append(self.allocator, range);
+                    }
                 }
                 const restored_regions = try region.setVisibleRanges(self.allocator, intersecting.items);
                 defer self.allocator.free(restored_regions);

@@ -70,12 +70,17 @@ pub const QuickDiffChange = struct {
 // The terminal equivalent of editorWorkerService.computeDiff. Workers own
 // their input and never access the editor, provider registry or decorations.
 const DiffRequest = struct {
+    const OwnedString = @import("../../../../base/common/strings.zig").String;
     io: std.Io,
     allocator: Allocator,
     arena: std.heap.ArenaAllocator,
     originals: []QuickDiff,
     original_texts: [][]const u8,
+    /// Owned snapshots from `TextModel.getValue` (allocated on the UI thread
+    /// and freed in `destroy` on the UI thread) to avoid duplicating into the arena.
+    original_owned: []OwnedString,
     modified: []const u8,
+    modified_owned: ?OwnedString = null,
     original_lines: [][][]const u8 = &.{},
     diffs: []?doc_diff.IDocumentDiff = &.{},
     options: QuickDiffModelOptions,
@@ -117,13 +122,18 @@ const DiffRequest = struct {
         const arena = self.arena.allocator();
         const modified = try splitLines(arena, self.modified);
         self.original_lines = try arena.alloc([][]const u8, self.originals.len);
+        @memset(self.original_lines, &.{});
         self.diffs = try arena.alloc(?doc_diff.IDocumentDiff, self.originals.len);
         @memset(self.diffs, null);
         var provider = doc_diff.LineDiffProvider.init(self.options.algorithm);
         for (self.original_texts, 0..) |original, i| {
             if (self.isCanceled()) return;
+            if (std.mem.eql(u8, original, self.modified)) {
+                self.diffs[i] = doc_diff.nullDocumentDiff;
+                continue;
+            }
             self.original_lines[i] = try splitLines(arena, original);
-            self.diffs[i] = provider.computeDiffFromLines(self.allocator, self.original_lines[i], modified, .{
+            self.diffs[i] = provider.computeDiffFromLines(arena, self.original_lines[i], modified, .{
                 .ignoreTrimWhitespace = self.ignore_trim_whitespace,
                 .io = self.io,
                 .maxComputationTimeMs = self.options.max_computation_time_ms orelse std.math.maxInt(i64),
@@ -135,7 +145,8 @@ const DiffRequest = struct {
     }
 
     fn destroy(self: *DiffRequest) void {
-        for (self.diffs) |*result| if (result.*) |*diff| doc_diff.deinitDiff(self.allocator, diff);
+        for (self.original_owned) |*buf| buf.deinit();
+        if (self.modified_owned) |*buf| buf.deinit();
         freeQuickDiffsArray(self.allocator, self.originals);
         self.arena.deinit();
         self.allocator.destroy(self);
@@ -736,17 +747,19 @@ pub const QuickDiffModel = struct {
         errdefer arena.deinit();
         const a = arena.allocator();
         const snapshots = try a.alloc([]const u8, originals.len);
-        for (originals, snapshots) |quick, *snapshot| {
+        const owned = try a.alloc(DiffRequest.OwnedString, originals.len);
+        var initialized: usize = 0;
+        errdefer for (owned[0..initialized]) |*buf| buf.deinit();
+        for (originals, snapshots, owned) |quick, *snapshot, *owned_slot| {
             const model = (self.original_models.get(quick.original.resource_uri) orelse return error.OriginalUnavailable).reference.object.textEditorModel;
-            var content = try model.getValue(.LF, false);
-            defer content.deinit();
-            snapshot.* = try a.dupe(u8, content.items);
+            const content = try model.getValue(.LF, false);
+            owned_slot.* = content;
+            snapshot.* = owned_slot.items;
+            initialized += 1;
         }
-        const modified_snapshot: []const u8 = if (originals.len == 0) "" else blk: {
-            const content = try self.model.getValue(.LF, false);
-            defer content.deinit();
-            break :blk try a.dupe(u8, content.items);
-        };
+        var modified_owned: ?DiffRequest.OwnedString = if (originals.len == 0) null else try self.model.getValue(.LF, false);
+        errdefer if (modified_owned) |*buf| buf.deinit();
+        const modified_snapshot: []const u8 = if (modified_owned) |buf| buf.items else "";
         request.* = .{
             .io = if (self.worker) |worker| worker.io_state.io() else self.model.clockIo(),
             .allocator = self.allocator,
@@ -755,13 +768,27 @@ pub const QuickDiffModel = struct {
             .arena = arena,
             .originals = originals,
             .original_texts = snapshots,
+            .original_owned = owned,
             .modified = modified_snapshot,
+            .modified_owned = modified_owned,
             .options = self.options,
             .ignore_trim_whitespace = self.ignore_trim_whitespace,
             .version = self.model.getVersionId(),
         };
         return request;
     }
+
+    const OverlapKey = struct {
+        mod_start: usize,
+        mod_end: usize,
+        orig_len: usize,
+    };
+
+    const OverlapEntry = struct {
+        quick_index: usize,
+        original: @import("../../../../editor/common/core/ranges/lineRange.zig").LineRange,
+        next: ?usize,
+    };
 
     fn applyDiff(self: *QuickDiffModel, request: *DiffRequest) !void {
         const new_quick_diffs = request.originals;
@@ -776,6 +803,15 @@ pub const QuickDiffModel = struct {
             visible_changes.deinit();
         }
 
+        const has_secondary = for (new_quick_diffs) |quick| {
+            if (quick.kind == .secondary) break true;
+        } else false;
+
+        var overlap_entries: std.ArrayList(OverlapEntry) = .empty;
+        defer overlap_entries.deinit(self.allocator);
+        var overlap_heads: std.AutoHashMapUnmanaged(OverlapKey, usize) = .empty;
+        defer overlap_heads.deinit(self.allocator);
+
         for (new_quick_diffs, 0..) |quick, quick_index| {
             const diff = request.diffs[quick_index] orelse continue;
             const original = try std.Uri.parse(quick.original.resource_uri);
@@ -784,9 +820,25 @@ pub const QuickDiffModel = struct {
                 try all_changes.ensureUnusedCapacity(1);
                 all_changes.appendAssumeCapacity(try self.convertMapping(quick, original, mapping));
                 if (quick.kind == .secondary and
-                    self.overlapsPrimary(visible_changes.items, new_quick_diffs, request.original_lines, quick_index, mapping)) continue;
+                    overlapsPrimaryIndexed(&overlap_heads, overlap_entries.items, request.original_lines, quick_index, mapping)) continue;
                 try visible_changes.ensureUnusedCapacity(1);
                 visible_changes.appendAssumeCapacity(try self.convertMapping(quick, original, mapping));
+                if (has_secondary) {
+                    const key = OverlapKey{
+                        .mod_start = mapping.modified.startLineNumber,
+                        .mod_end = mapping.modified.endLineNumberExclusive,
+                        .orig_len = mapping.original.length(),
+                    };
+                    const entry_idx = overlap_entries.items.len;
+                    const gop = try overlap_heads.getOrPut(self.allocator, key);
+                    const prev = if (gop.found_existing) gop.value_ptr.* else null;
+                    try overlap_entries.append(self.allocator, .{
+                        .quick_index = quick_index,
+                        .original = mapping.original,
+                        .next = prev,
+                    });
+                    gop.value_ptr.* = entry_idx;
+                }
             }
         }
 
@@ -822,32 +874,28 @@ pub const QuickDiffModel = struct {
         self.on_did_change.fire({}) catch {};
     }
 
-    fn overlapsPrimary(
-        self: *QuickDiffModel,
-        visible: []const QuickDiffChange,
-        quick_diffs: []const QuickDiff,
+    fn overlapsPrimaryIndexed(
+        heads: *const std.AutoHashMapUnmanaged(OverlapKey, usize),
+        entries: []const OverlapEntry,
         original_lines: []const [][]const u8,
         secondary_index: usize,
         mapping: DetailedLineRangeMapping,
     ) bool {
-        _ = self;
-        for (visible) |existing| {
-            if (existing.change2.modified.startLineNumber != mapping.modified.startLineNumber or
-                existing.change2.modified.endLineNumberExclusive != mapping.modified.endLineNumberExclusive or
-                existing.change2.original.length() != mapping.original.length())
-            {
-                continue;
-            }
-            // The primary original text must match the secondary original text.
-            const primary_index = for (quick_diffs, 0..) |quick, index| {
-                if (std.mem.eql(u8, quick.id, existing.provider_id)) break index;
-            } else continue;
+        const key = OverlapKey{
+            .mod_start = mapping.modified.startLineNumber,
+            .mod_end = mapping.modified.endLineNumberExclusive,
+            .orig_len = mapping.original.length(),
+        };
+        var idx_opt = heads.get(key);
+        while (idx_opt) |idx| {
+            const entry = entries[idx];
             if (lineRangeTextEquals(
-                original_lines[primary_index],
-                existing.change2.original,
+                original_lines[entry.quick_index],
+                entry.original,
                 original_lines[secondary_index],
                 mapping.original,
             )) return true;
+            idx_opt = entry.next;
         }
         return false;
     }
