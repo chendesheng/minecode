@@ -325,6 +325,102 @@ test "ExtensionEditor: mounted pane renders, scrolls, switches tabs and detaches
     }
 }
 
+test "ExtensionEditor: README fenced code highlights when the grammar arrives" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const service_mod = @import("../../browser/extensionsWorkbenchService.zig");
+    const enablement_mod = @import("../../../../services/extensionManagement/browser/extensionEnablementService.zig");
+    const extensions_input = @import("../../common/extensionsInput.zig");
+    const ExtensionEditor = @import("../../browser/extensionEditor.zig").ExtensionEditor;
+    const text_mate = @import("../../../../services/textMate/browser/textMateTokenizationFeature.zig");
+    const TokenizationRegistry = @import("../../../../../editor/common/tokenizationRegistry.zig").TokenizationRegistry;
+    const markdown = @import("../../../../../editor/common/markdown/markdownTerminalRenderer.zig");
+    const dispatch = @import("../../../../../base/common/windowDispatch.zig");
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "system");
+    try tmp.dir.createDirPath(io, "user/pub.pack-ext-1.0.0");
+    try tmp.dir.writeFile(io, .{ .sub_path = "user/pub.pack-ext-1.0.0/package.json", .data =
+        \\{"name":"pack-ext","publisher":"pub","version":"1.0.0","engines":{"vscode":"*"},"displayName":"Pack Extension","description":"Pack extension.","categories":["Extension Packs"],"extensionPack":["pub.member-ext"]}
+    });
+    try tmp.dir.writeFile(io, .{ .sub_path = "user/pub.pack-ext-1.0.0/README.md", .data = "# Code Guide\n\n```zig\nconst save = try doc.createElement(.div);\n```\n" });
+
+    var root_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const root_length = try tmp.dir.realPath(io, &root_buffer);
+    const root = root_buffer[0..root_length];
+    const system_dir = try std.fs.path.join(allocator, &.{ root, "system" });
+    defer allocator.free(system_dir);
+    const user_dir = try std.fs.path.join(allocator, &.{ root, "user" });
+    defer allocator.free(user_dir);
+
+    var enablement = try enablement_mod.ExtensionEnablementService.init(allocator, null);
+    defer enablement.deinit();
+    var service = try service_mod.ExtensionsWorkbenchService.init(allocator, io, .{
+        .system_location = system_dir,
+        .user_location = user_dir,
+        .enablement = enablement,
+    });
+    defer service.deinit();
+    const extension = service.findLocal("pub.pack-ext") orelse return error.MissingExtensionFixture;
+    const input = try extensions_input.ExtensionsInput.init(allocator, extension);
+    defer input.deinit();
+
+    text_mate.setGrammarCatalog(&.{});
+    defer text_mate.setGrammarCatalog(&.{});
+    TokenizationRegistry.instance.unregister("zig");
+    var queue: dispatch.Queue = .{ .io = io };
+    text_mate.attachAsyncLoader(io, &queue);
+    defer text_mate.detachAsyncLoader();
+
+    var window = try ui.Window.init(allocator, .{ .cols = 70, .rows = 20 });
+    defer window.deinit();
+    const document_root = try window.document().createElement(.div);
+    window.document().setRoot(document_root);
+    const pane = try ExtensionEditor.init(allocator, io, service, input, &queue, null);
+    defer pane.deinit();
+    try pane.createEditor(document_root);
+    try pane.layout(70, 20);
+
+    try std.testing.expect(text_mate.hasPendingLoads());
+    var plain_spans: usize = 0;
+    for (pane.content.?.lines) |line| {
+        if (line.block.kind != .code_block) continue;
+        plain_spans = line.spans.len;
+        break;
+    }
+    try std.testing.expectEqual(@as(usize, 2), plain_spans);
+    var pack_link_before = false;
+    for (pane.content_layout.?.links) |link| {
+        if (std.mem.eql(u8, link.href, "minecode-extension-id:pub.member-ext")) pack_link_before = true;
+    }
+    try std.testing.expect(pack_link_before);
+
+    const deadline = time_compat.milliTimestamp(io) + 5_000;
+    while (text_mate.hasPendingLoads() and time_compat.milliTimestamp(io) < deadline) {
+        _ = queue.dispatch(time_compat.milliTimestamp(io));
+        time_compat.sleepMillis(io, 2);
+    }
+    try std.testing.expect(!text_mate.hasPendingLoads());
+
+    var highlighted_line: ?markdown.Line = null;
+    for (pane.content.?.lines) |line| {
+        if (line.block.kind != .code_block) continue;
+        highlighted_line = line;
+        break;
+    }
+    const code_line = highlighted_line orelse return error.MissingCodeLine;
+    try std.testing.expect(code_line.spans.len > 2);
+    try std.testing.expectEqualStrings("const", code_line.spans[1].text);
+    try std.testing.expect(code_line.spans[1].style.color != null);
+    try std.testing.expect(!code_line.spans[1].style.color.?.eql(.{ .r = 212, .g = 212, .b = 212 }));
+    var pack_link_after = false;
+    for (pane.content_layout.?.links) |link| {
+        if (std.mem.eql(u8, link.href, "minecode-extension-id:pub.member-ext")) pack_link_after = true;
+    }
+    try std.testing.expect(pack_link_after);
+}
+
 const Io = std.Io;
 const ui = @import("ui");
 const extensions_enablement = @import("../../../../services/extensionManagement/browser/extensionEnablementService.zig");

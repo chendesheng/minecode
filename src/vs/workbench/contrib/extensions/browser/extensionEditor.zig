@@ -32,7 +32,11 @@ const app_theme = @import("../../../../platform/theme/common/theme.zig");
 const theme = @import("../../../browser/themeColors.zig");
 const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
 const RequestService = @import("../../../../platform/request/node/requestService.zig").RequestService;
+const text_mate = @import("../../../services/textMate/browser/textMateTokenizationFeature.zig");
+const TokenizationRegistry = @import("../../../../editor/common/tokenizationRegistry.zig").TokenizationRegistry;
+const TokenizationSupportChangedEvent = @import("../../../../editor/common/languages.zig").TokenizationSupportChangedEvent;
 const additionalDetailsText = renderAdditionalDetails;
+const base_code_background = ui.Color{ .r = 30, .g = 30, .b = 30 };
 
 pub const Tab = enum {
     readme,
@@ -114,6 +118,8 @@ pub const ExtensionEditor = struct {
     service: *service_mod.ExtensionsWorkbenchService,
     input: *input_mod.ExtensionsInput,
     listener: ?SignalSubscription = null,
+    tokenization_listener: ?usize = null,
+    markdown_parse_in_progress: bool = false,
     arena: std.heap.ArenaAllocator,
     template: ?Template = null,
     extension: ?model.IExtension = null,
@@ -201,12 +207,17 @@ pub const ExtensionEditor = struct {
         if (input.snapshot.state == .Uninstalled and window != null) try self.requestRemote();
         try self.update();
         self.listener = try service.on_change.listenSignal(self, onChange);
+        self.tokenization_listener = try TokenizationRegistry.instance.onDidChange(self, onTokenizationChanged);
         return self;
     }
 
     pub fn deinit(self: *ExtensionEditor) void {
         self.selection.clear();
         if (self.listener) |listener| listener.dispose();
+        if (self.tokenization_listener) |listener| {
+            TokenizationRegistry.instance.unsubscribe(listener);
+            self.tokenization_listener = null;
+        }
         self.cancelRemote();
         self.image_completion.detach();
         self.mermaid_completion.detach();
@@ -549,7 +560,7 @@ pub const ExtensionEditor = struct {
 
     fn activeMarkdownSource(self: *ExtensionEditor) ![]const u8 {
         return switch (self.active_tab) {
-            .readme => self.readme,
+            .readme => self.detailsMarkdownSource(),
             .changelog => self.changelog orelse "No changelog available.",
             .features => self.feature_tab.renderSelectedWithRuntime(self.manifest, self.service.getRuntimeStatus(self.input.identifier)),
             .dependencies => self.dependencyContent("extensionDependencies"),
@@ -560,8 +571,8 @@ pub const ExtensionEditor = struct {
     fn reloadMarkdown(self: *ExtensionEditor) !void {
         const source = try self.activeMarkdownSource();
         defer switch (self.active_tab) {
-            .features, .dependencies, .extensionPack => self.allocator.free(source),
-            else => {},
+            .changelog => {},
+            else => self.allocator.free(source),
         };
         try self.renderMarkdown(source);
     }
@@ -571,6 +582,8 @@ pub const ExtensionEditor = struct {
     /// document and row layout; `renderBody` mounts the visible rows into the
     /// active document layer.
     fn renderMarkdown(self: *ExtensionEditor, source: []const u8) !void {
+        self.markdown_parse_in_progress = true;
+        defer self.markdown_parse_in_progress = false;
         var content = try markdown.parseDocument(self.allocator, self.io, source, self.markdownOptions());
         if (self.content) |*old| content.restoreDisclosures(old);
         self.clearContent();
@@ -624,9 +637,11 @@ pub const ExtensionEditor = struct {
         return false;
     }
 
-    fn openExtensionPackReadme(self: *ExtensionEditor, extension: ?*const model.IExtension, manifest: std.json.Value, container: *ui.Node) !void {
-        _ = extension;
-        const pack = features.property(manifest, "extensionPack");
+    fn detailsMarkdownSource(self: *ExtensionEditor) ![]u8 {
+        if (self.manifest == .null or !hasItems(features.property(self.manifest, "extensionPack")) or !self.shallRenderAsExtensionPack(self.manifest)) {
+            return self.allocator.dupe(u8, self.readme);
+        }
+        const pack = features.property(self.manifest, "extensionPack");
         var source: std.Io.Writer.Allocating = .init(self.allocator);
         defer source.deinit();
         if (pack == .array) {
@@ -637,7 +652,15 @@ pub const ExtensionEditor = struct {
             try source.writer.writeAll("\n\n");
         }
         try source.writer.writeAll(self.readme);
-        try self.openMarkdown(source.written(), "No README available.", container);
+        return source.toOwnedSlice();
+    }
+
+    fn openExtensionPackReadme(self: *ExtensionEditor, extension: ?*const model.IExtension, manifest: std.json.Value, container: *ui.Node) !void {
+        _ = extension;
+        _ = manifest;
+        const source = try self.detailsMarkdownSource();
+        defer self.allocator.free(source);
+        try self.openMarkdown(source, "No README available.", container);
     }
 
     fn openChangelog(self: *ExtensionEditor, extension: ?*const model.IExtension, container: *ui.Node) !void {
@@ -812,12 +835,13 @@ pub const ExtensionEditor = struct {
     }
 
     pub fn setThemeColors(self: *ExtensionEditor, palette: ?*const theme.ThemeColors) void {
+        const palette_changed = self.palette != palette;
         self.palette = palette;
         self.selection.feedback = theme.ThemeColors.flashFeedback(palette, self.window);
         // Merman derives its Mermaid palette from dark/light; drop cached
         // diagrams and the resolved README colors when the theme changes.
         const changed = self.mermaid.setOptions(self.mermaidOptions());
-        if (changed and self.content != null and self.window != null) {
+        if ((changed or palette_changed) and self.content != null and self.window != null) {
             self.reloadMarkdown() catch {
                 self.status = "Unable to refresh extension details.";
             };
@@ -835,14 +859,38 @@ pub const ExtensionEditor = struct {
         return .{ .images = images, .theme = diagram_theme };
     }
 
+    fn codeBackground(self: *const ExtensionEditor) ui.Color {
+        return if (self.palette) |palette| palette.colorOr("textCodeBlock.background", base_code_background) else base_code_background;
+    }
+
     fn markdownOptions(self: *const ExtensionEditor) markdown.ParseOptions {
         return .{
+            .request_tokenizer = text_mate.requestTokenizer,
+            .code_background = self.codeBackground(),
             .theme_color = if (self.palette) |palette| .{
                 .context = @constCast(palette),
                 .get = resolveExtensionMarkdownColor,
             } else null,
             .mermaid = .{ .context = @constCast(&self.mermaid), .lookup = mermaid_renderer.Renderer.lookup },
         };
+    }
+
+    fn onTokenizationChanged(event: TokenizationSupportChangedEvent, self: *ExtensionEditor) anyerror!void {
+        if (self.markdown_parse_in_progress) return;
+        const content = if (self.content) |*value| value else return;
+        if (content.fence_languages.count() == 0) return;
+        if (!event.changedColorMap) {
+            for (event.changedLanguages) |language| {
+                if (content.fence_languages.contains(language)) break;
+            } else return;
+        }
+        self.reloadMarkdown() catch {
+            self.status = "Unable to refresh extension details.";
+            self.renderTemplateSafe();
+            self.renderActiveViewSafe();
+            return;
+        };
+        self.renderActiveViewSafe();
     }
 
     pub fn handleKey(self: *ExtensionEditor, event: *const ui.KeyEvent) !bool {
@@ -1651,7 +1699,7 @@ pub const ExtensionEditor = struct {
             .height = cellsDim(self.viewport),
             .overflow = .hidden,
         });
-        try renderSelectedDocumentDom(doc, layer, layout_value, self.scroll, self.viewport, 0, 0, document_width, fg, colors.dim, if (self.selection_area == .body) &self.selection else &.{}, colors.active_selection);
+        try renderSelectedDocumentDom(doc, layer, layout_value, self.scroll, self.viewport, 0, 0, document_width, fg, colors.dim, self.codeBackground(), if (self.selection_area == .body) &self.selection else &.{}, colors.active_selection);
         try self.appendImageNodes(doc, layer, layout_value, self.scroll, self.viewport, 0);
     }
 
@@ -1675,7 +1723,7 @@ pub const ExtensionEditor = struct {
         layer.clearChildren();
         for (0..self.viewport) |row| try appendGlyph(doc, layer, 0, row, '│', .{ .color = colors.dim });
         if (self.additional_layout) |*layout_value| {
-            try renderSelectedDocumentDom(doc, layer, layout_value, self.additional_scroll, self.viewport, 1, 0, additional_width, foreground, colors.dim, if (self.selection_area == .additional) &self.selection else &.{}, colors.active_selection);
+            try renderSelectedDocumentDom(doc, layer, layout_value, self.additional_scroll, self.viewport, 1, 0, additional_width, foreground, colors.dim, self.codeBackground(), if (self.selection_area == .additional) &self.selection else &.{}, colors.active_selection);
         }
     }
 
@@ -2058,10 +2106,10 @@ fn resolveExtensionMarkdownColor(context: *anyopaque, id: []const u8) ?ui.Color 
 /// Mount visible Markdown blocks using the same UI table geometry, inline
 /// formatting and selection columns as the file preview.
 pub fn renderDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const document.Document, scroll: usize, viewport: usize, left: usize, top: usize, width: usize, foreground: ui.Color, dim: ui.Color) !void {
-    return renderSelectedDocumentDom(doc, parent, layout, scroll, viewport, left, top, width, foreground, dim, &.{}, .{ .r = 38, .g = 79, .b = 120 });
+    return renderSelectedDocumentDom(doc, parent, layout, scroll, viewport, left, top, width, foreground, dim, null, &.{}, .{ .r = 38, .g = 79, .b = 120 });
 }
 
-fn renderSelectedDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const document.Document, scroll: usize, viewport: usize, left: usize, top: usize, width: usize, foreground: ui.Color, dim: ui.Color, selection: *const ui.text_selection.Projection, selection_color: ui.Color) !void {
+fn renderSelectedDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const document.Document, scroll: usize, viewport: usize, left: usize, top: usize, width: usize, foreground: ui.Color, dim: ui.Color, code_background: ?ui.Color, selection: *const ui.text_selection.Projection, selection_color: ui.Color) !void {
     std.debug.assert(parent.ownerDocument() == doc);
     if (width == 0 or viewport == 0) return;
     const start = @min(scroll, layout.rows.len);
@@ -2082,7 +2130,7 @@ fn renderSelectedDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const
             .text_overflow = .ellipsis,
             .text_align = row.text_align,
             .color = foreground,
-            .background = row.background,
+            .background = if (row.background) |background| background else if (row.block.kind == .code_block) code_background else null,
             .user_select = .text,
         }, dim);
         if (!row.rule) try selection.paintProjectedRow(mounted.outer, start + index, 0, available, selection_color, row.copy_info);

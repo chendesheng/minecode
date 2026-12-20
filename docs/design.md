@@ -3719,11 +3719,11 @@ duplicate it.
   code blocks are tokenized with the same TextMate grammars as the editor; the
   fence info string resolves through common aliases (`js`, `ts`, `py`, `sh`,
   ...), a fence without a language falls back to the editor's language, and an
-  unknown language renders as plain code. The document preview requests each
-  fence's grammar on first use and refreshes when the grammar loads or the
-  token color map changes. Code-block backgrounds resolve
-  `textCodeBlock.background` from the active theme; when the theme does not
-  define it, code spans stay transparent and the hover/preview surface shows
+  unknown language renders as plain code. The document preview and extension
+  details request each fence's grammar on first use and refresh when the
+  grammar loads or the token color map changes. Preview and extension-detail
+  code-block backgrounds resolve `textCodeBlock.background` from the active
+  theme; hover code spans stay transparent so the widget surface shows
   through. Glyph hover passes the hover foreground as the default prose color
   (`ParseOptions.text_color`); structural colors (code, links, headings) keep
   their fixed palette.
@@ -4531,7 +4531,11 @@ a palette item.
   The editor follows upstream's `createEditor`/`render`/`renderNavbar`/
   `onNavbarChange`/`open*` lifecycle on a retained DOM template, with no
   per-frame paint rebuild. The README/changelog body is a Markdown row
-  projection like the preview. Header details, status and no-content messages
+  projection like the preview. Fenced code blocks request their TextMate
+  grammar on first use, paint `textCodeBlock.background`, and re-parse when the
+  grammar loads or the token color map changes. Extension-pack member lists in
+  the Details tab are preserved across those re-parses. Header details, status
+  and no-content messages
   use retained DOM text selection; the selectable header lines declare
   `user_select = .text` (the action bar opts out), match upstream's header
   `user-select: text`, and clear the virtual body selection when a header
