@@ -530,7 +530,8 @@ construct command vtable arrays with `.interface()` instead of calling
   Windows through a shared matrix. Only system dependency installation and
   platform-specific dependency paths may differ between native jobs.
 - Provision the same test runtime assets on every platform, including the
-  pinned Node extension host, built-in extensions, and TypeScript SDK/tsserver.
+  pinned extension host runtime (Bun 1.5+ preferred, Node.js fallback),
+  built-in extensions, and TypeScript SDK/tsserver.
   Run the complete `zig build test` and
   `zig build test-e2e` suites; do not substitute an OS-specific test filter or
   silently skip tests due to missing bundles. A platform-specific test skip

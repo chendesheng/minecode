@@ -545,12 +545,12 @@ fn isDeferredOrTestExtension(name: []const u8) bool {
     return false;
 }
 
-/// The Node extension host is a runtime asset, not a Zig artifact: bundling it
-/// needs Node and the `host/` npm dependencies. Keep it behind an explicit step
-/// so `zig build` stays hermetic. CI supplies bundles built from the same
+/// The extension host is a runtime asset, not a Zig artifact: bundling it
+/// needs Bun 1.5+ and the `host/` dependencies. Keep it behind an explicit
+/// step so `zig build` stays hermetic. CI supplies bundles built from the same
 /// pinned checkout and still stages the target-specific runtime below.
 fn setupExtensionHost(b: *std.Build, gallery_extensions: bool, target: std.Build.ResolvedTarget) *std.Build.Step {
-    const host_step = b.step("host", "Bundle the Node extension host (host/dist/extensionHost.mjs)");
+    const host_step = b.step("host", "Bundle the extension host (host/dist/extensionHost.mjs)");
     const prebuilt = b.option(bool, "prebuilt-host", "Install existing host/dist bundles without rebuilding them") orelse false;
     const runtime_dir = "lib/minecode";
     const install_host = b.addInstallFile(b.path("host/dist/extensionHost.mjs"), runtime_dir ++ "/extensionHost.mjs");
@@ -565,16 +565,16 @@ fn setupExtensionHost(b: *std.Build, gallery_extensions: bool, target: std.Build
         .install_subdir = runtime_dir ++ "/extensions",
     });
     if (!prebuilt) {
-        const host_build = b.addSystemCommand(&.{ "node", "build.js" });
+        const host_build = b.addSystemCommand(&.{ "bun", "build.js" });
         host_build.setCwd(b.path("host"));
         install_host.step.dependOn(&host_build.step);
-        const extensions_build = b.addSystemCommand(&.{ "node", "build-builtin-extensions.js" });
+        const extensions_build = b.addSystemCommand(&.{ "bun", "build-builtin-extensions.js" });
         extensions_build.setCwd(b.path("host"));
         if (gallery_extensions) extensions_build.addArg("--gallery-extensions");
         install_extensions.step.dependOn(&extensions_build.step);
     }
     host_step.dependOn(&install_extensions.step);
-    const runtime = b.addSystemCommand(&.{"node"});
+    const runtime = b.addSystemCommand(&.{"bun"});
     runtime.addFileArg(b.path("host/runtime/stage.mjs"));
     runtime.addFileArg(b.path("host/runtime/package.json"));
     runtime.addFileArg(b.path("host/runtime/package-lock.json"));

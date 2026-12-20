@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 // Fetches the pinned ghostty-web npm tarball into the build output.
 //
 // The browser bundle and wasm are not checked in. Pages and local demo builds run

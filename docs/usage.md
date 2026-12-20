@@ -6,7 +6,7 @@ project overview, [design.md](design.md) is the architecture and porting
 ledger, and the porting rules are in [AGENTS.md](../AGENTS.md).
 
 The editor is usable with no extension host installed. TypeScript, JSON,
-Emmet, tasks and Copilot need the optional Node host described below.
+Emmet, tasks and Copilot need the optional extension host described below.
 
 ## Contents
 
@@ -519,19 +519,19 @@ sibling directories relative to its own location:
   (manifests, language configurations, grammars, snippets, themes, icons).
   Without it the editor still opens files with the embedded fallbacks, but the
   full built-in language/theme catalog and its contributions are missing.
-- `lib/minecode` — the optional Node extension host and retained executable
+- `lib/minecode` — the optional extension host and retained executable
   extensions. Default installs omit TypeScript, HTML, CSS and Emmet
   language-feature packages and their shared SDK; install them from Open VSX
   as user extensions. The explicit full test build retains the pinned fixtures.
-  Without the host, Node-backed features stay disabled (native JSON/JSONC/snippets
-  support remains built into the binary); Node must also be on `PATH` when this
-  directory is present.
+  Without the host, extension-backed features stay disabled (native
+  JSON/JSONC/snippets support remains built into the binary); Bun 1.5+ (preferred)
+  or Node.js must also be on `PATH` when this directory is present.
 
 `share/minecode/extensions` and `lib/minecode/extensions` are not duplicates of
 the same layer. The workbench scans `share` for declarative contributions
 (manifests, language configurations, grammars, snippets, themes and icons). For
 a built-in whose basename also exists under `lib/minecode/extensions`, the
-implementation passes that `lib` directory to the Node extension host instead,
+implementation passes that `lib` directory to the extension host instead,
 because it contains the bundled executable `main` and native assets. `share`
 therefore supplies the catalog and editor-facing metadata; `lib` supplies only
 the executable extension code. Keeping both lets a minimal install ship the
@@ -971,21 +971,22 @@ cards and the file list.
 ## Node extension host
 
 The workbench half of VS Code's extension system is ported under
-`src/vs/workbench/services/extensions/` and `src/vs/workbench/api/`. The Node
-host itself is reused from the pinned tree, bundled with esbuild. This is
-optional: the editor and workbench run without it, with the embedded grammars
-and grammar fallbacks.
+`src/vs/workbench/services/extensions/` and `src/vs/workbench/api/`. The
+upstream Node-compatible host is reused from the pinned tree, bundled with
+esbuild. At runtime a supported Bun (`bun` 1.5+ on `PATH`) is preferred and
+Node.js is the fallback. This is optional: the editor and workbench run
+without it, with the embedded grammars and grammar fallbacks.
 
 ```sh
-cd host && npm ci                          # esbuild, @vscode/ripgrep, @vscode/spdlog
+cd host && bun install --frozen-lockfile --ignore-scripts  # esbuild, @vscode/ripgrep, @vscode/spdlog
 cd .. && zig build host -Dgallery-extensions=false  # include pinned language servers and TypeScript SDK
 zig build run -- [--user-data-dir <dir>] [--extensions-dir <dir>] [--logsPath <dir>] [<file>...]
-zig build test-extension-host             # boots the Node host and runs TypeScript extension interop
+zig build test-extension-host             # boots the extension host and runs TypeScript extension interop
 ```
 
 CI uses the reusable `extension-host.yml` workflow to build the launcher and
 both extension sets once per cache miss. The key tracks the pinned VS Code commit,
-host sources, bundling scripts, npm manifest and lockfile, and gallery list.
+host sources, bundling scripts, manifest and lockfile, and gallery list.
 Editor builds and tests download only the extension data, VS Code license and search
 fixtures they need. Host consumers also restore the portable bundles, select
 the target's MSAL binaries and run `zig build host -Dprebuilt-host=true` to
@@ -1040,12 +1041,12 @@ tasks are kept in profile storage and appear as a **Recent tasks** picker entry.
 servers and TypeScript SDK under `lib/minecode` in the same prefix
 as `zig build` (including `--prefix`). Default local builds and releases omit the four optional
 language-feature packages and shared SDK. The ordinary native build requires
-no Node installation. The host receives the same enabled, deduplicated installed
+no Node or Bun installation. The host receives the same enabled, deduplicated installed
 inventory as the declarative registry, including user and declarative-only
 extensions. Bundled system extensions use the installed runtime bundle when
 present; otherwise the catalog location is used.
 
-Windows CI includes a pinned Node-host startup and extension activation/RPC
+Windows CI includes a pinned extension-host startup and extension activation/RPC
 interop test. The integrated terminal's PTY support remains a separate
 Windows gap. Host stderr is written to `<data dir>/extension-host.log`, normally
 `<user-data-dir>/logs/extension-host.log`, so it cannot corrupt the TUI frame.
@@ -1373,7 +1374,7 @@ the editor with the server executable selected. The adapter reads its executable
 from the process environment. Model content and cursor events schedule inline completion requests; changing editors or opening Suggest cancels them. [GitHub Copilot Language Server](https://github.com/github/copilot-language-server-release)
 
 ```sh
-npm --prefix host ci
+bun install --cwd host --frozen-lockfile --ignore-scripts
 zig build
 zig build host
 npm install -g @github/copilot-language-server@1.574.1

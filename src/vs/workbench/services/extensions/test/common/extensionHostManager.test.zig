@@ -1,8 +1,9 @@
-// Interop test with the pinned Node extension host. This is the S2 smoke
+// Interop test with the pinned extension host (Bun 1.5+ preferred, Node.js
+// fallback). This is the S2 smoke
 // test from docs/extensions.md: boot the host, initialize workspace and
 // configuration and start the extension host.
 //
-// It needs Node, the bundled launcher (host/dist/extensionHost.mjs) and the
+// It needs Bun or Node.js, the bundled launcher (host/dist/extensionHost.mjs) and the
 // TypeScript fixture. Only `test-extension-host` enables the host_integration
 // option for this suite. `zig build test` stays hermetic.
 const std = @import("std");
@@ -265,7 +266,7 @@ test "Host integration: transport connects a legacy socket-argument launcher" {
     try std.testing.expectError(error.Canceled, startup.expectControl(host, 1, 2_000));
 }
 
-test "Host integration: transport connects the pinned Node host and initializes" {
+test "Host integration: transport connects the pinned extension host and initializes" {
     if (!build_options.host_integration) return error.SkipZigTest;
     const a = std.testing.allocator;
     const io = std.testing.io;
@@ -305,4 +306,14 @@ test "Host integration: transport connects the pinned Node host and initializes"
     try host.sendInitData(data);
     try host.expectControl(1, manager.startup_timeout_ms);
     try std.testing.expect(!host.hasEof());
+}
+
+test "Extension host runtime: Bun minimum version gate" {
+    const minimum = manager.minimum_bun_version_parts;
+    try std.testing.expectEqual(@as(?[3]u32, .{ 1, 5, 0 }), manager.parseVersionPrefix("1.5.0\n"));
+    try std.testing.expectEqual(@as(?[3]u32, .{ 1, 5, 1 }), manager.parseVersionPrefix("1.5.1-canary.1+abc"));
+    try std.testing.expect(manager.parseVersionPrefix("not-a-version") == null);
+    try std.testing.expect(manager.versionAtLeast(manager.parseVersionPrefix("1.5.0").?, minimum));
+    try std.testing.expect(manager.versionAtLeast(manager.parseVersionPrefix("1.10.0").?, minimum));
+    try std.testing.expect(!manager.versionAtLeast(manager.parseVersionPrefix("1.4.5").?, minimum));
 }

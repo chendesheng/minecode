@@ -763,11 +763,16 @@ esbuild for the module graph reachable from `host/extensionHost.ts` and writes
 `host/dist/extensionHost.mjs`. The launcher's `../vscode/` imports resolve
 against the pinned `vscode/` submodule, so the bundle is always built from the
 tree the RPC table was generated from. `zig build host` wraps that step;
-`zig build` itself stays free of Node and npm. The bundle needs `@vscode/ripgrep` and `@vscode/spdlog`
+`zig build` itself stays free of Node, Bun and package installs. Bundling needs
+Bun 1.5+, and `host/extensionHost.ts` adapts Node's synchronous
+`module.registerHooks()` and `module._load` patches to Bun's runtime plugin
+and require APIs so the upstream host runs under Bun 1.5+ or Node.js. The
+runtime prefers Bun from `PATH` and falls back to `node`. The bundle needs `@vscode/ripgrep` and `@vscode/spdlog`
 at runtime: the first is imported by the search services, the second by
 `SpdLogLogger`. Both are declared in `host/package.json`, as is `esbuild`
-(the bundler is a dependency, not a dev-only tool, so `npm ci` is enough even
-where npm omits dev dependencies).
+(the bundler is a dependency, not a dev-only tool, so
+`bun install --frozen-lockfile --ignore-scripts` is enough even where
+production installs omit dev dependencies).
 
 ### 6.2 Order
 

@@ -10,7 +10,7 @@ test("image packing does not kill a chatty mkfs process at the default output bu
   try {
     const executable = join(dir, "mkfs.erofs");
     const image = join(dir, "alpine.erofs");
-    await writeFile(executable, '#!/usr/bin/env node\nconst fs = require("node:fs");\nfs.writeSync(1, "progress ".repeat(250000));\nfs.writeFileSync(process.argv.at(-2), "image");\n');
+    await writeFile(executable, '#!/usr/bin/env bun\nconst fs = require("node:fs");\nfs.writeSync(1, "progress ".repeat(250000));\nfs.writeFileSync(process.argv.at(-2), "image");\n');
     await chmod(executable, 0o755);
     assert.equal(runMkfsErofs(image, join(dir, "rootfs.tar"), executable), "zstd");
     assert.equal(await readFile(image, "utf8"), "image");

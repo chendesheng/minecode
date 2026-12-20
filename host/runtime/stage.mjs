@@ -4,15 +4,17 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
 const [manifest, lock, platform, arch, stage] = process.argv.slice(2);
+if (!process.versions.bun) {
+    throw new Error('host/runtime/stage.mjs must run under Bun');
+}
 mkdirSync(stage, { recursive: true });
 copyFileSync(manifest, path.join(stage, 'package.json'));
 copyFileSync(lock, path.join(stage, 'package-lock.json'));
 
-function npm(args) {
-    execFileSync('npm', args, { cwd: stage, stdio: 'inherit', shell: process.platform === 'win32' });
-}
-npm(['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund',
-    '--os=' + platform, '--cpu=' + arch]);
+// Bun migrates the npm lockfile and still enforces --frozen-lockfile.
+execFileSync(process.execPath, ['install', '--production', '--ignore-scripts', '--frozen-lockfile',
+    '--no-progress',
+    '--os=' + platform, '--cpu=' + arch], { cwd: stage, stdio: 'inherit' });
 
 // npm selects optional packages by target, but node-pty ships all targets
 // in one tarball. Swift loads it directly from the extension host's appRoot.

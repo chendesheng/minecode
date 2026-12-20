@@ -7,7 +7,7 @@
 # The executable resolves its runtime assets relative to its own directory:
 #   <prefix>/bin/minecode
 #   <prefix>/share/minecode/extensions   (built-in declarative catalog)
-#   <prefix>/lib/minecode                (optional Node extension host)
+#   <prefix>/lib/minecode                (optional extension host)
 # Keeping those directories together is required for the full editor.
 set -euo pipefail
 
@@ -90,7 +90,7 @@ if [ -d "$lib_src" ]; then
     done
     for required in extensionHost.mjs product.json extensions; do
         if [ ! -e "$stage/lib/minecode/$required" ]; then
-            echo "missing Node runtime asset: $required; run 'zig build host' first" >&2
+            echo "missing extension host runtime asset: $required; run 'zig build host' first" >&2
             exit 1
         fi
     done
@@ -102,18 +102,18 @@ if [ -d "$lib_src" ]; then
     # Install only the runtime manifest. Build-only packages stay in
     # host/package.json and never enter the archive. Select the target's
     # optional native packages even when this runs on a cross-compiling host.
-    npm_os=""
-    npm_cpu=""
+    runtime_os=""
+    runtime_cpu=""
     case "$target" in
-        linux-x86_64) npm_os=linux; npm_cpu=x64 ;;
-        linux-aarch64-musl) npm_os=linux; npm_cpu=arm64 ;;
-        macos-arm64) npm_os=darwin; npm_cpu=arm64 ;;
-        windows-x86_64) npm_os=win32; npm_cpu=x64 ;;
+        linux-x86_64) runtime_os=linux; runtime_cpu=x64 ;;
+        linux-aarch64-musl) runtime_os=linux; runtime_cpu=arm64 ;;
+        macos-arm64) runtime_os=darwin; runtime_cpu=arm64 ;;
+        windows-x86_64) runtime_os=win32; runtime_cpu=x64 ;;
     esac
     runtime_tmp=$(mktemp -d)
-    node "$root/host/runtime/stage.mjs" "$root/host/runtime/package.json" \
-        "$root/host/runtime/package-lock.json" "${npm_os:-$(node -p process.platform)}" \
-        "${npm_cpu:-$(node -p process.arch)}" "$runtime_tmp"
+    bun "$root/host/runtime/stage.mjs" "$root/host/runtime/package.json" \
+        "$root/host/runtime/package-lock.json" "${runtime_os:-$(bun -p process.platform)}" \
+        "${runtime_cpu:-$(bun -p process.arch)}" "$runtime_tmp"
     mv "$runtime_tmp/node_modules" "$stage/lib/minecode/node_modules"
     rm -rf "$runtime_tmp"
 fi

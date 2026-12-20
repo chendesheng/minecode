@@ -1,12 +1,12 @@
 {
   "name": "minecode-extension-host",
   "private": true,
-  "description": "Node launcher and build for the pinned VS Code extension host",
+  "description": "Launcher and build for the pinned VS Code extension host",
   "type": "module",
   "scripts": {
-    "build": "node build.js",
-    "test": "node test-host.cjs",
-    "build:typescript-extension": "node build-typescript-extension.js"
+    "build": "bun build.js",
+    "test": "bun test-host.cjs",
+    "build:typescript-extension": "bun build-typescript-extension.js"
   },
   "dependencies": {
     "@azure/ms-rest-azure-env": "2.0.0",

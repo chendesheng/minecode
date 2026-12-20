@@ -2,7 +2,7 @@
 settings {"npm.autoDetect": "on", "npm.packageManager": "npm", "npm.scriptRunner": "npm"}
 file task.txt "TaskFixtureText\n"
 file package.json <<JSON
-{"scripts": {"e2e-check": "node -e \"require('node:fs').writeFileSync('task-output','done')\""}}
+{"scripts": {"e2e-check": "bun -e \"require('node:fs').writeFileSync('task-output','done')\""}}
 JSON
 launch task.txt
 expect screen() "TaskFixtureText"

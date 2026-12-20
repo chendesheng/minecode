@@ -35,7 +35,7 @@ case_deadline: i64,
 pub fn run(a: Allocator, io: Io, env: *const std.process.Environ.Map, root: Str, launcher: Str, artifacts: Str, smoke_name: Str, dependencies: ?Str, native_only: bool, timeout_ms: u32, steps: []const Step, at: *dsl.Location) !void {
     const case_deadline = now(io) + @as(i64, timeout_ms);
     var f = try fixture.Fixture.init(a, io, env, root, launcher, artifacts);
-    if (native_only) try f.excludeNodeFromLauncherPath();
+    if (native_only) try f.excludeJavascriptRuntimesFromLauncherPath();
     try smoke.setup(&f, smoke_name, dependencies);
     var site: smoke.Site = undefined;
     const browser = eq(smoke_name, "simple-browser");

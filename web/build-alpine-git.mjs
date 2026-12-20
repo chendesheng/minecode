@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 // Builds an Alpine aarch64 EROFS image with Git, Node.js, Zig and ZLS.
 //
 // Boots the stock unkernel Alpine image with host networking, installs Git

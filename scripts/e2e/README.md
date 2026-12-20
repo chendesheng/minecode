@@ -21,11 +21,12 @@ expect screen() "New Hello"
 
 ## Run
 
-From the repository root, use Zig 0.17. For the full suite, run
-`npm ci --prefix host` to prepare the Node extension host and fixture packager.
+From the repository root, use Zig 0.17 and Bun 1.5+. For the full suite, run
+`bun install --cwd host --frozen-lockfile --ignore-scripts` to prepare the
+extension host and fixture packager.
 The native SCM suite only needs the Zig build and a system Git executable.
 Use a fresh prefix. The driver rejects packages containing the host entry
-point and removes directories containing Node from the application PATH.
+point and removes directories containing Node or Bun from the application PATH.
 The runner uses the repository's PTY, ConPTY, Ghostty VT and PCRE2 implementations.
 
 ```sh
@@ -304,7 +305,7 @@ implicit shutdown at the end of a script waits up to 10 seconds.
 | `expect file("path") equals "content"` | Wait for exact UTF-8 file contents. |
 | `expect file("path") contains "text" ["more"...]` | Wait for all substrings in the file. |
 | `expect file("path") matches "pattern" ["more"...]` | Wait for all regular expressions to match the file (PCRE2 syntax, JSON-escaped strings). |
-| `expect extension-host() ready` | Wait for installed Node extension-host readiness. |
+| `expect extension-host() ready` | Wait for installed extension-host readiness. |
 | `expect screen() "child" --right-of "parent"` | Wait for the first child occurrence to be indented farther right than the first parent occurrence. |
 | `expect row(:2) equals name` | Compare a single row locator with a snapshot saved by `remember-row`. |
 

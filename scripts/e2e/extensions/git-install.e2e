@@ -21,7 +21,7 @@ sh <<SETUP
       "engines": { "vscode": "^1.74.0" },
       "main": "./extension.js",
       "activationEvents": ["*"],
-      "scripts": { "package": "node build.js" }
+      "scripts": { "package": "bun build.js" }
     }
 JSON
     cat > extension.js <<'JS'

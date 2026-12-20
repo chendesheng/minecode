@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 // Deterministic stdio server for the installed editor smoke test.
 const fs = require('node:fs');
 const rpc = require('vscode-jsonrpc/node');

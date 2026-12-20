@@ -36,7 +36,7 @@ type Ctrl+P ">Run Fixture Command"
 expect screen(.picker) "Run Fixture Command" --timeout 90
 type Enter
 expect-not file("result.json") equals "" --timeout 180
-sh "node -e \"const r=require('./result.json');process.exit(r.testsPassed===1 && r.testsFailed===0 ? 0 : 1)\""
+sh "bun -e \"const r=require('./result.json');process.exit(r.testsPassed===1 && r.testsFailed===0 ? 0 : 1)\""
 click .editor, text="Failing"
 file result.json ""
 file request.json <<JSON
@@ -46,4 +46,4 @@ type Ctrl+P ">Run Fixture Command"
 expect screen(.picker) "Run Fixture Command" --timeout 90
 type Enter
 expect-not file("result.json") equals "" --timeout 180
-sh "node -e \"const r=require('./result.json');process.exit(r.testsPassed===0 && r.testsFailed===1 ? 0 : 1)\""
+sh "bun -e \"const r=require('./result.json');process.exit(r.testsPassed===0 && r.testsFailed===1 ? 0 : 1)\""

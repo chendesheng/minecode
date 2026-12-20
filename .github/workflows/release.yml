@@ -93,11 +93,14 @@ jobs:
         with:
           path: .zig-cache
           key: release-zig-v1-${{ matrix.name }}-${{ steps.toolchain.outputs.version }}-${{ hashFiles('build.zig*', 'ui/build.zig*', 'textmate/build.zig*', 'minimist/build.zig*') }}
-      - uses: actions/setup-node@v5
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: host/runtime/package-lock.json
+          bun-version: 1.5.0
+      - name: Cache Bun packages
+        uses: actions/cache@v5
+        with:
+          path: ~/.bun/install/cache
+          key: bun-runtime-${{ runner.os }}-${{ runner.arch }}-1.5.0-${{ hashFiles('host/runtime/package-lock.json') }}
       - uses: ./.github/actions/setup-host
       - name: Resolve release version
         id: version
@@ -133,7 +136,7 @@ jobs:
         shell: bash
         run: |
           zig build -Dgallery-extensions=true -Doptimize=${{ matrix.optimize }} -Dstrip=true -Donig-static=true ${{ matrix.target_arg }} -Dversion="${{ steps.version.outputs.version }}" -Dcommit="${{ steps.version.outputs.commit }}"
-      - name: Install the Node host runtime
+      - name: Install the extension host runtime
         shell: bash
         run: |
           zig build host -Dprebuilt-host=true -Dgallery-extensions=true -Doptimize=${{ matrix.optimize }} -Donig-static=true ${{ matrix.target_arg }} -Dversion="${{ steps.version.outputs.version }}" -Dcommit="${{ steps.version.outputs.commit }}"
@@ -166,7 +169,7 @@ jobs:
           test ! -e "$pty/third_party"
           test -z "$(find "$pty" -name '*.pdb' -print)"
           if [ "${{ matrix.package_target }}" != linux-aarch64-musl ]; then
-            node -e "require('node:assert/strict').equal(typeof require('./$pty').spawn, 'function')"
+            bun -e "require('node:assert/strict').equal(typeof require('./$pty').spawn, 'function')"
           fi
           for grammar in typescript-basics/syntaxes/TypeScript html/syntaxes/html css/syntaxes/css; do
             test -s "zig-out/share/minecode/extensions/$grammar.tmLanguage.json"

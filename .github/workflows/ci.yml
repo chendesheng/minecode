@@ -41,15 +41,15 @@ jobs:
         with:
           python-version: '3.13'
       - uses: ./.github/actions/setup-native
-      - uses: actions/setup-node@v5
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version: 24
-      - name: Cache Node host dependencies
-        id: host_node_cache
+          bun-version: 1.5.0
+      - name: Cache extension host dependencies
+        id: host_deps_cache
         uses: actions/cache@v5
         with:
           path: host/node_modules
-          key: host-node-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('host/package-lock.json') }}
+          key: host-bun-${{ runner.os }}-${{ runner.arch }}-1.5.0-${{ hashFiles('host/package-lock.json') }}
 
       - name: Build
         shell: pwsh
@@ -64,12 +64,12 @@ jobs:
             $out | Select-String -Pattern 'FAIL|panic:|error:|expected|Segmentation' | Select-Object -First 40 | ForEach-Object { "::error::$_" }
             exit $code
           }
-      - name: Install Node host dependencies
-        if: steps.host_node_cache.outputs.cache-hit != 'true'
+      - name: Install extension host dependencies
+        if: steps.host_deps_cache.outputs.cache-hit != 'true'
         working-directory: host
         # esbuild and the pinned node-pty prebuilds do not need native
         # install scripts; the integration-asset check loads node-pty.
-        run: npm ci --ignore-scripts
+        run: bun install --frozen-lockfile --ignore-scripts --no-progress
       - uses: ./.github/actions/setup-host
       - name: Verify required integration test assets
         id: integration_assets
@@ -93,7 +93,7 @@ jobs:
           foreach ($asset in $requiredAssets) {
             if (!(Test-Path -LiteralPath $asset -PathType Leaf)) { throw "Integration test asset missing: $asset" }
           }
-          node -e "if (typeof require('./dist/node_modules/node-pty').spawn !== 'function') process.exit(1)"
+          bun -e "if (typeof require('./dist/node_modules/node-pty').spawn !== 'function') process.exit(1)"
           if ($LASTEXITCODE -ne 0) { throw "Pinned native node-pty module failed to load" }
       - name: Test extension-host and language-server interoperability
         timeout-minutes: 20
@@ -230,6 +230,9 @@ jobs:
           fetch-depth: ${{ runner.os == 'Linux' && '0' || '1' }}
       - uses: ./.github/actions/setup-native
         id: native
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
       - name: Test
         # Includes both unit test shards and the E2E driver's own tests.
         timeout-minutes: 30

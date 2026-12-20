@@ -1,9 +1,9 @@
-#!/usr/bin/env node
-// Standalone interop harness for the Node extension host. It plays the
+#!/usr/bin/env bun
+// Standalone interop harness for the extension host. It plays the
 // workbench side of the wire protocol (docs/extensions.md §6.5) without Zig,
 // so the launcher and the pinned host can be debugged independently.
 //
-//   node host/test-host.js [extensionPath]
+//   bun host/test-host.cjs [extensionPath]
 //
 // The default extension is the extracted VSCodeVim fixture under
 // .cache-ext/vim/extension (see docs/extensions.md §15.2).

@@ -12,11 +12,11 @@ runs:
       run: |
         mkdir -p host/dist
         tar -xzf dist/ci-host/extension-host.tar.gz -C host/dist
-        node --input-type=module <<'JS'
-        import { existsSync } from 'node:fs';
-        import { linkHostModules, stageMsal } from './host/native.mjs';
-        if (existsSync('host/node_modules')) linkHostModules();
-        for (const name of ['extensions', 'gallery-release-extensions']) {
-          await stageMsal('host/dist/msal', 'host/dist/' + name);
+        bun -e '
+        import { existsSync } from "node:fs";
+        import { linkHostModules, stageMsal } from "./host/native.mjs";
+        if (existsSync("host/node_modules")) linkHostModules();
+        for (const name of ["extensions", "gallery-release-extensions"]) {
+          await stageMsal("host/dist/msal", "host/dist/" + name);
         }
-        JS
+        '

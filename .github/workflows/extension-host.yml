@@ -33,16 +33,20 @@ jobs:
       - name: Initialize pinned host sources
         if: steps.bundles.outputs.cache-hit != 'true'
         run: git submodule update --init --depth 1 vscode
-      - uses: actions/setup-node@v5
+      - uses: oven-sh/setup-bun@v2
         if: steps.bundles.outputs.cache-hit != 'true'
         with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: host/package-lock.json
+          bun-version: 1.5.0
+      - name: Cache Bun packages
+        if: steps.bundles.outputs.cache-hit != 'true'
+        uses: actions/cache@v5
+        with:
+          path: ~/.bun/install/cache
+          key: bun-cache-${{ runner.os }}-${{ runner.arch }}-1.5.0-${{ hashFiles('host/package-lock.json') }}
       - name: Build both extension sets and collect editor data
         if: steps.bundles.outputs.cache-hit != 'true'
         run: |
-          npm ci --prefix host --ignore-scripts --no-audit --no-fund
+          bun install --cwd host --frozen-lockfile --ignore-scripts --no-progress
           bash scripts/ci/package-host.sh
       # Keep an immutable copy in this run. Consumers on every OS can use it
       # even if the shared cache is evicted while their jobs are queued.

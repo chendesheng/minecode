@@ -2,7 +2,7 @@
 settings {"jake.autoDetect": "on", "npm.packageManager": "npm", "npm.scriptRunner": "npm"}
 file task.txt "TaskFixtureText\n"
 file package.json <<JSON
-{"scripts": {"e2e-check": "node -e \"require('node:fs').writeFileSync('task-output','done')\""}}
+{"scripts": {"e2e-check": "bun -e \"require('node:fs').writeFileSync('task-output','done')\""}}
 JSON
 sh "ln -s \"$MINECODE_E2E_TASK_DEPENDENCIES/node_modules\" node_modules"
 file Jakefile "desc('Check'); task('e2e-check', () => {require('node:fs').writeFileSync('task-output','done')})"

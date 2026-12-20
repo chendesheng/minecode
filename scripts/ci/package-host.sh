@@ -6,7 +6,7 @@ out=dist/ci-host
 mkdir -p "$out"
 
 # Match installBuiltinExtensions in build.zig, including the data the unit
-# tests scan directly. npm also resolves its file: keytar mock from this tree.
+# tests scan directly. Bun also resolves its file: keytar mock from this tree.
 shopt -s nullglob
 tar -czf "$out/editor-assets.tar.gz" \
     vscode/LICENSE.txt vscode/product.json \
@@ -16,9 +16,9 @@ tar -czf "$out/editor-assets.tar.gz" \
     vscode/extensions/microsoft-authentication/packageMocks/keytar \
     vscode/src/vs/workbench/services/search/test/node/{fixtures,fixtures2}
 
-node host/build.js
-node host/build-builtin-extensions.js --portable
-node host/build-builtin-extensions.js --portable --gallery-extensions
+bun host/build.js
+bun host/build-builtin-extensions.js --portable
+bun host/build-builtin-extensions.js --portable --gallery-extensions
 # Archive the SDK inside extensions, but never the host/node_modules link
 # or the producer's platform-specific development dependencies.
 mkdir -p host/dist/msal

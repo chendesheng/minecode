@@ -87,14 +87,21 @@ pub const Fixture = struct {
     shell: Str,
     proposals: std.ArrayList(Str) = .empty,
     // Keep the setup shell unchanged. The application and its Git children
-    // get a PATH without Node, including on systems that install it in /usr/bin.
-    pub fn excludeNodeFromLauncherPath(f: *Fixture) !void {
+    // get a PATH without JavaScript runtimes, including system installs.
+    pub fn excludeJavascriptRuntimesFromLauncherPath(f: *Fixture) !void {
         const search = f.env.get("PATH") orelse return error.MissingPath;
         var dirs = mem.tokenizeScalar(u8, search, path.delimiter);
         var allowed: std.ArrayList(Str) = .empty;
         while (dirs.next()) |dir| {
-            const node = try join(f.a, &.{ dir, if (windows) "node.exe" else "node" });
-            if (cwd().access(f.io, node, .{})) |_| continue else |_| {}
+            var contains_runtime = false;
+            for ([_]Str{ if (windows) "node.exe" else "node", if (windows) "bun.exe" else "bun" }) |runtime| {
+                const executable = try join(f.a, &.{ dir, runtime });
+                if (cwd().access(f.io, executable, .{})) |_| {
+                    contains_runtime = true;
+                    break;
+                } else |_| {}
+            }
+            if (contains_runtime) continue;
             try allowed.append(f.a, dir);
         }
         if (!windows) {
@@ -204,7 +211,7 @@ pub const Fixture = struct {
     pub fn package(f: *Fixture, name: Str, target: Str, timeout: f64) !void {
         try cwd().createDirPath(f.io, path.dirname(target).?);
         const builder = try cwd().realPathFileAlloc(f.io, "host/package-fixture.mjs", f.a);
-        _ = try f.command(f.a, &.{ "node", builder, name, target }, timeout);
+        _ = try f.command(f.a, &.{ "bun", builder, name, target }, timeout);
     }
     pub fn install(f: *Fixture, step: dsl.Step, remaining: f64) !void {
         const a = f.a;

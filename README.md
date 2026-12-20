@@ -170,7 +170,7 @@ choose which shortcuts run workbench commands and which reach the shell.
 | `src/extensions/` | Built-in extension ports (Git, GitHub, etc.); `src/support/` holds fallback assets. |
 | [`ui/`](ui/README.md) | Standalone terminal UI library (DOM, layout, paint/diff, input); no dependency on `src/`. |
 | [`textmate/`](textmate/README.md) | Standalone `vscode-textmate` port; no dependency on `src/`. |
-| `host/` | Unmodified Node extension host bundle and RPC table tied to VS Code 1.147.0. |
+| `host/` | Extension host bundle (Bun 1.5+ preferred, Node.js fallback) and RPC table tied to VS Code 1.147.0. |
 | `vscode/` | Read-only pinned upstream submodule (`1.147.0`); `web/` holds the browser demo. |
 
 See [docs/design.md](docs/design.md) for architecture, upstream pins and
@@ -182,8 +182,9 @@ remaining gaps, and [docs/terminal-ui.md](docs/terminal-ui.md) for UI design.
 zig build                     # Debug build
 zig build test --summary all  # Editor + UI tests
 zig build test-oracle         # Neovim/Helix conformance cassettes
-zig build host -Dgallery-extensions=false # Prepare pinned fixtures after npm ci --prefix host
-zig build test-extension-host # Node extension host integration
+bun install --cwd host --frozen-lockfile --ignore-scripts # extension-host dependencies (Bun 1.5+)
+zig build host -Dgallery-extensions=false # Prepare pinned fixtures
+zig build test-extension-host # Extension host integration (Bun preferred, Node fallback)
 zig build test-e2e-runner     # Zig driver tests and script validation
 zig build test-e2e-local --prefix /tmp/minecode-slim # Stage and exercise the app
 zig build check-workbench     # Composition and import boundaries

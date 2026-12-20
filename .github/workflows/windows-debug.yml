@@ -40,10 +40,10 @@ jobs:
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
-      - uses: actions/setup-node@v5
+      - uses: oven-sh/setup-bun@v2
         if: ${{ !inputs.build_only }}
         with:
-          node-version: 24
+          bun-version: 1.5.0
       - name: Install ripgrep
         shell: pwsh
         run: choco install ripgrep -y --no-progress
@@ -51,10 +51,10 @@ jobs:
         if: ${{ inputs.build_only }}
         shell: pwsh
         run: zig build
-      - name: Install Node host dependencies
+      - name: Install extension host dependencies
         if: ${{ !inputs.build_only }}
         working-directory: host
-        run: npm ci --ignore-scripts
+        run: bun install --frozen-lockfile --ignore-scripts --no-progress
       - uses: ./.github/actions/setup-host
         if: ${{ !inputs.build_only }}
       - name: Run selected Windows integration fixture

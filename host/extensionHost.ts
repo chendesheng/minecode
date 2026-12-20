@@ -1,4 +1,4 @@
-// Node launcher for the pinned VS Code extension host (docs/extensions.md §6).
+// Bun/Node launcher for the pinned VS Code extension host (docs/extensions.md §6).
 //
 // This replaces `src/vs/workbench/api/node/extensionHostProcess.ts`: it owns
 // the local IPC transport (with legacy fd 3/4 fallback), the handshake and the
@@ -11,6 +11,9 @@
 
 import * as fs from 'node:fs';
 import * as net from 'node:net';
+import * as path from 'node:path';
+import nodeModule from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ExtensionHostMain } from '../vscode/src/vs/workbench/api/common/extensionHostMain.js';
 import type { IMessagePassingProtocol } from '../vscode/src/vs/base/parts/ipc/common/ipc.js';
 import { ExtHostConnectionType, IPCExtHostConnection, readExtHostConnection } from '../vscode/src/vs/workbench/services/extensions/common/extensionHostEnv.js';
@@ -23,8 +26,167 @@ import { ILoggerService, type ILoggerResource } from '../vscode/src/vs/platform/
 import { registerSingleton, InstantiationType } from '../vscode/src/vs/platform/instantiation/common/extensions.js';
 import type { URI } from '../vscode/src/vs/base/common/uri.js';
 
+// VS Code's Node extension host uses synchronous `module.registerHooks()` to
+// redirect imports of `vscode` to a per-extension data URL. Bun 1.5.0 (the
+// minimum supported version) implements runtime `Bun.plugin` onResolve hooks
+// for bare specifiers but does not expose
+// `module.registerHooks()`. Adapt the synchronous resolve hook to Bun's plugin
+// API so the unmodified upstream extension host runs under Bun as well.
+function installBunModuleHooksShim(): void {
+	const bun = (globalThis as { Bun?: { plugin(plugin: unknown): unknown } }).Bun;
+	if (!bun) {
+		return;
+	}
+	const moduleApi = nodeModule as typeof nodeModule & {
+		registerHooks?: unknown;
+		_load?: unknown;
+		prototype: { require: (this: unknown, request: string) => unknown };
+	};
+
+	interface ResolveContext {
+		conditions: string[];
+		importAttributes: Record<string, string>;
+		parentURL: string;
+	}
+	interface ResolveResult {
+		url: string;
+		format?: string;
+		shortCircuit?: boolean;
+	}
+	type ResolveHook = (specifier: string, context: ResolveContext, nextResolve: (specifier: string, context?: ResolveContext) => unknown) => unknown;
+	interface Hook {
+		active: boolean;
+		resolve?: ResolveHook;
+	}
+	interface BunResolveArgs {
+		path: string;
+		importer?: string;
+		resolveDir?: string;
+		conditions?: string[];
+	}
+	interface BunOnResolveResult {
+		path: string;
+		namespace?: string;
+	}
+	interface BunBuild {
+		onResolve(options: { filter: RegExp }, callback: (args: BunResolveArgs) => BunOnResolveResult | undefined): void;
+		onLoad(options: { filter: RegExp; namespace?: string }, callback: (args: { path: string }) => { contents: string; loader: 'js' } | undefined): void;
+	}
+
+	if (typeof moduleApi.registerHooks !== 'function') {
+		const hooks: Hook[] = [];
+		const virtualSources = new Map<string, string>();
+		const defaultResolution = {};
+		const namespace = 'minecode-bun-module-hooks';
+		let nextVirtualId = 0;
+		let pluginRegistered = false;
+
+		const ensurePlugin = (): void => {
+			if (pluginRegistered) {
+				return;
+			}
+			pluginRegistered = true;
+			bun.plugin({
+				name: namespace,
+				setup(build: BunBuild) {
+					build.onResolve({ filter: /.*/ }, (args) => {
+						if (hooks.length === 0) {
+							return undefined;
+						}
+						const importer = args.importer;
+						const parentURL = importer
+							? (importer.startsWith('file:') || importer.startsWith('data:') || importer.startsWith('node:')
+								? importer
+								: pathToFileURL(path.resolve(importer)).href)
+							: pathToFileURL(path.resolve(args.resolveDir ?? process.cwd())).href;
+						const context: ResolveContext = { conditions: args.conditions ?? [], importAttributes: {}, parentURL };
+						for (let index = hooks.length - 1; index >= 0; index--) {
+							const hook = hooks[index];
+							if (!hook.active || !hook.resolve) {
+								continue;
+							}
+							const result = hook.resolve(args.path, context, () => defaultResolution) as Partial<ResolveResult> | undefined;
+							if (!result || result === defaultResolution || typeof result.url !== 'string') {
+								continue;
+							}
+							const url = result.url;
+							if (url.startsWith('data:')) {
+								const comma = url.indexOf(',');
+								if (comma >= 0) {
+									const metadata = url.slice(5, comma);
+									const payload = url.slice(comma + 1);
+									const source = /;base64/i.test(metadata)
+										? Buffer.from(payload, 'base64').toString('utf8')
+										: decodeURIComponent(payload);
+									const key = `virtual:${nextVirtualId++}`;
+									virtualSources.set(key, source);
+									return { path: key, namespace };
+								}
+							}
+							if (url.startsWith('file:')) {
+								return { path: fileURLToPath(url) };
+							}
+							return { path: url };
+						}
+						return undefined;
+					});
+					build.onLoad({ filter: /.*/, namespace }, (args) => {
+						const contents = virtualSources.get(args.path);
+						return contents === undefined ? undefined : { contents, loader: 'js' };
+					});
+				},
+			});
+		};
+
+		moduleApi.registerHooks = (options: { resolve?: ResolveHook }) => {
+			ensurePlugin();
+			const hook: Hook = { active: true, resolve: options.resolve };
+			hooks.push(hook);
+			return {
+				deregister() {
+					hook.active = false;
+				},
+			};
+		};
+	}
+
+	// Bun's module._load is a no-op, but VS Code patches it to provide
+	// `@vscode/internal-github` and module aliases to CommonJS extensions.
+	// Route Module.prototype.require through the installed override and make
+	// its captured original loader call Bun's native require.
+	const nativeRequire = moduleApi.prototype.require;
+	if (typeof nativeRequire === 'function' && typeof moduleApi._load === 'function') {
+		type LoadHook = (this: unknown, request: string, parent: unknown, isMain?: boolean) => unknown;
+		let installedLoad: LoadHook | undefined;
+		const nativeLoad: LoadHook = function(request, parent) {
+			if (parent !== null && typeof parent === 'object' && typeof (parent as { filename?: unknown }).filename === 'string') {
+				return nativeRequire.call(parent, request);
+			}
+			return nativeRequire.call(moduleApi, request);
+		};
+		Object.defineProperty(moduleApi, '_load', {
+			configurable: true,
+			enumerable: true,
+			get() {
+				return installedLoad ?? nativeLoad;
+			},
+			set(load: LoadHook) {
+				installedLoad = load;
+			},
+		});
+		moduleApi.prototype.require = function(this: unknown, request: string) {
+			if (installedLoad && this !== null && typeof this === 'object' && typeof (this as { filename?: unknown }).filename === 'string') {
+				return installedLoad.call(this, request, this, false);
+			}
+			return nativeRequire.call(this, request);
+		};
+	}
+}
+
+installBunModuleHooksShim();
+
 // The standalone distribution can omit native spdlog (including CI's
-// script-free npm install). Use the upstream RPC logger implementation in
+// script-free dependency install). Use the upstream RPC logger implementation in
 // that case, preserving the Node variant's logger registration notifications.
 // Keep the upstream Node-local logger when its native module is available.
 try {

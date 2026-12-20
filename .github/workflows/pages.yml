@@ -38,11 +38,11 @@ jobs:
       - uses: mlugg/setup-zig@v2
         with:
           version: ${{ env.ZIG_VERSION }}
-      - uses: actions/setup-node@v5
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version: 24
+          bun-version: 1.5.0
       - name: Test browser adapters and image builder
-        run: node --test web/*.test.mjs
+        run: bun test web/*.test.mjs
       - uses: actions/cache@v5
         with:
           path: |
@@ -104,17 +104,18 @@ jobs:
           cp zig-out/bin/minecode "$demo/minecode"
           tar -czf "$demo/builtin-extensions.tar.gz" -C zig-out share/minecode/extensions
           tar -czf "$demo/extension-host.tar.gz" -C zig-out lib/minecode
-          node web/fetch-ghostty-web.mjs "$demo/vendor/ghostty-web"
+          bun web/fetch-ghostty-web.mjs "$demo/vendor/ghostty-web"
           cp -R "$PWD/.cache-nerd-font" "$demo/fonts"
-          npm install --prefix /tmp/unkernel-sdk --no-save --ignore-scripts unkernel@0.2.0-261123-8f039c5
+          mkdir -p /tmp/unkernel-sdk
+          (cd /tmp/unkernel-sdk && bun add --no-save --ignore-scripts unkernel@0.2.0-261123-8f039c5)
           mkdir -p "$demo/vendor/unkernel"
           cp -R /tmp/unkernel-sdk/node_modules/unkernel/dist/. "$demo/vendor/unkernel/"
-          UNKERNEL_CACHE_DIR=/tmp/unkernel-cache node --input-type=module -e '
+          UNKERNEL_CACHE_DIR=/tmp/unkernel-cache bun -e '
             import { fetchDistro } from "/tmp/unkernel-sdk/node_modules/unkernel/dist/node.mjs";
             process.stdout.write(await fetchDistro("alpine"));
           ' > /tmp/unkernel-alpine-path
-          node web/build-alpine-git.mjs /tmp/unkernel-sdk/node_modules/unkernel/dist/node.mjs "$(cat /tmp/unkernel-alpine-path)" "$demo/alpine.erofs" /tmp/zig-guest.tar.xz "$ZIG_VERSION" /tmp/zls-guest.tar.xz "$ZLS_VERSION"
-          node web/split-distro.mjs "$demo/alpine.erofs" "$demo/alpine.json"
+          bun web/build-alpine-git.mjs /tmp/unkernel-sdk/node_modules/unkernel/dist/node.mjs "$(cat /tmp/unkernel-alpine-path)" "$demo/alpine.erofs" /tmp/zig-guest.tar.xz "$ZIG_VERSION" /tmp/zls-guest.tar.xz "$ZLS_VERSION"
+          bun web/split-distro.mjs "$demo/alpine.erofs" "$demo/alpine.json"
           rm "$demo/alpine.erofs"
           ls -lh "$demo"
       - name: Fetch Zig extension for offline LSP smoke test
@@ -125,7 +126,7 @@ jobs:
           printf '%s  %s\n' 38596cd72effd153e685cee4fa1bdf9f5d86fd27b0dee71e023d77522a429639 /tmp/zig-extension.vsix | sha256sum --check
       - name: Smoke test native workbench and Zig LSP in unkernel
         timeout-minutes: 9
-        run: node web/smoke-unkernel.mjs /tmp/unkernel-sdk/node_modules/unkernel/dist/node.mjs zig-out/pages "$ZIG_VERSION" "$ZLS_VERSION" /tmp/zig-extension.vsix
+        run: bun web/smoke-unkernel.mjs /tmp/unkernel-sdk/node_modules/unkernel/dist/node.mjs zig-out/pages "$ZIG_VERSION" "$ZLS_VERSION" /tmp/zig-extension.vsix
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
