@@ -34,15 +34,19 @@ end
 type Ctrl+P ">File: New File..."
 expect screen(.picker) "File: New File..."
 type Enter
-expect screen() "File name"
-type "created.txt" Enter
+expect screen(.sidebar) has-cursor
+type "created.txt"
+expect screen(.sidebar) "created.txt"
+type Enter
 expect file("created.txt") exists
 expect screen(.editor) "created.txt"
 type Ctrl+P ">File: New Folder..."
 expect screen(.picker) "File: New Folder..."
 type Enter
-expect screen() "Folder name"
-type "empty-dir/" Enter
+expect screen(.sidebar) has-cursor
+type "empty-dir/"
+expect screen(.sidebar) "empty-dir/"
+type Enter
 expect screen(.sidebar) "empty-dir"
 
 # Vim a/r/d keys operate on the focused Explorer item: create a file inside
@@ -52,8 +56,10 @@ type Ctrl+P ">Focus on Files Explorer"
 expect screen(.picker) "Focus on Files Explorer"
 type Enter
 type "a"
-expect screen() "File name"
-type "inside.txt" Enter
+expect screen(.sidebar) has-cursor
+type "inside.txt"
+expect screen(.sidebar) "inside.txt"
+type Enter
 expect file("empty-dir/inside.txt") exists
 expect screen(.editor) "inside.txt"
 click .sidebar, text="created.txt"
