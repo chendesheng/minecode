@@ -4,6 +4,7 @@
 const std = @import("std");
 const testing = std.testing;
 const compressed = @import("../../../../browser/ui/tree/compressedObjectTreeModel.zig");
+const tree = @import("../../../../browser/ui/tree/tree.zig");
 const Element = compressed.CompressedTreeElement(i32);
 const CompressedNode = compressed.CompressedTreeNode(i32);
 const CompressedElement = compressed.CompressedTreeElement(CompressedNode);
@@ -344,15 +345,66 @@ test "CompressedObjectTreeModel: collapse state survives child updates" {
 
 test "CompressedObjectTreeModel: root refresh retains identity lookup and removes stale descendants" {
     const a = testing.allocator;
+    const Id = struct {
+        fn get(_: *anyopaque, value: i32) []const u8 {
+            return switch (value) {
+                1 => "1",
+                2 => "2",
+                3 => "3",
+                else => "?",
+            };
+        }
+    };
+    var ctx: u8 = 0;
+    const provider = tree.IdentityProvider(i32){ .context = &ctx, .get_id = Id.get };
+
     var model = try Model.init(a, "refresh", false);
     defer model.deinit();
-    try model.setChildren(null, &.{.{ .element = 1, .collapsible = true, .children = &.{.{ .element = 2 }} }});
+    try model.setChildrenWithOptions(null, &.{.{ .element = 1, .collapsible = true, .children = &.{.{ .element = 2 }} }}, .{
+        .diff_identity_provider = provider,
+    });
     try testing.expect(model.has(2));
     const original = try model.getNode(1);
-    try model.setChildren(null, &.{.{ .element = 1, .collapsible = true, .children = &.{} }});
+    try model.setChildrenWithOptions(null, &.{.{ .element = 1, .collapsible = true, .children = &.{} }}, .{
+        .diff_identity_provider = provider,
+    });
     try testing.expect(!model.has(2));
     try testing.expectEqual(original, try model.getNode(1));
-    try model.setChildren(1, &.{.{ .element = 3 }});
+    try model.setChildrenWithOptions(1, &.{.{ .element = 3 }}, .{
+        .diff_identity_provider = provider,
+    });
     try testing.expect(model.has(3));
     try testing.expectEqual(original, try model.getNode(1));
+}
+
+test "CompressedObjectTreeModel: root null is addressable and has(null) is false" {
+    const allocator = testing.allocator;
+    var model = try Model.init(allocator, "test", true);
+    defer model.deinit();
+    const nested = [_]Element{.{ .element = 10, .incompressible = true }};
+    try model.setChildren(null, &.{
+        .{ .element = 0, .collapsible = true, .children = &nested },
+        .{ .element = 1 },
+    });
+    try testing.expect(!model.has(null));
+    try testing.expectEqual(@as(usize, 3), try model.getListRenderCount(null));
+    // collapseAll equivalent on the synthetic root.
+    _ = try model.setCollapsed(null, true, true);
+    try testing.expect(model.isCollapsed(0));
+    try testing.expectEqual(@as(usize, 2), try model.getListRenderCount(null));
+}
+
+test "CompressedObjectTreeModel: setCompressionEnabled reuses unchanged leaf nodes" {
+    const allocator = testing.allocator;
+    var model = try Model.init(allocator, "test", true);
+    defer model.deinit();
+    const leaves = [_]Element{ .{ .element = 1111 }, .{ .element = 1112 } };
+    const chain2 = [_]Element{.{ .element = 111, .children = &leaves }};
+    const chain1 = [_]Element{.{ .element = 11, .children = &chain2 }};
+    try model.setChildren(null, &.{ .{ .element = 1, .children = &chain1 }, .{ .element = 2 } });
+    const leaf = try model.getNode(2);
+    try model.setCompressionEnabled(false);
+    try testing.expectEqual(leaf, try model.getNode(2));
+    try model.setCompressionEnabled(true);
+    try testing.expectEqual(leaf, try model.getNode(2));
 }

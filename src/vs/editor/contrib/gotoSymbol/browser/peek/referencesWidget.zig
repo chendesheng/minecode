@@ -895,14 +895,11 @@ pub const ReferenceWidget = struct {
     pub fn focusedReference(self: *ReferenceWidget) ?*const OneReference {
         if (self.pending_selection) |selection| return selection;
         const tree = self.tree orelse return null;
-        if (tree.tree.view.focusedElement()) |compressed| {
-            if (compressed.elements.len > 0) {
-                const async_node = compressed.elements[compressed.elements.len - 1];
-                if (async_node.element) |element| switch (element.*) {
-                    .reference => |reference| return reference,
-                    .file => |file| if (file.children.len > 0) return &file.children[0],
-                };
-            }
+        if (tree.tree.view.focusedElement()) |async_node| {
+            if (async_node.element) |element| switch (element.*) {
+                .reference => |reference| return reference,
+                .file => |file| if (file.children.len > 0) return &file.children[0],
+            };
         }
         if (tree.selectionElement()) |element| switch (element.*) {
             .reference => |reference| return reference,
@@ -1658,9 +1655,7 @@ pub const ReferenceWidget = struct {
         const tree = self.tree orelse return;
         const NodeType = ReferencesTree.Tree.Node;
         const model_node: *const NodeType = @ptrCast(@alignCast(element));
-        const compressed = model_node.element orelse return;
-        if (compressed.elements.len == 0) return;
-        const async_node = compressed.elements[compressed.elements.len - 1];
+        const async_node = model_node.element orelse return;
         const item = async_node.element orelse return;
         const rendered = tree.renderedRow(index);
         const depth = if (rendered) |row| row.depth else 1;

@@ -82,7 +82,7 @@ test "IndexTree: right expands and left collapses" {
     const nested = [_]Element{.{ .element = 2 }};
     try tree.splice(&.{0}, 0, &.{.{ .element = 1, .children = &nested }});
     tree.setFocus(true);
-    tree.widget.view.setSelection(0);
+    tree.view.widget.view.setSelection(0);
 
     var left = ui.KeyEvent{ .key = .left };
     try testing.expect(tree.handleKey(&left));
@@ -91,4 +91,22 @@ test "IndexTree: right expands and left collapses" {
     var right = ui.KeyEvent{ .key = .right };
     try testing.expect(tree.handleKey(&right));
     try testing.expectEqual(@as(usize, 2), tree.count());
+}
+
+test "IndexTree: collapse and expand keep the selected row" {
+    const allocator = testing.allocator;
+    const tree = try Tree.init(allocator, "test", -1);
+    defer tree.deinit();
+
+    const nested = [_]Element{.{ .element = 2 }};
+    try tree.splice(&.{0}, 0, &.{ .{ .element = 0 }, .{ .element = 1, .children = &nested }, .{ .element = 3 } });
+    tree.setFocus(true);
+    tree.view.widget.view.setSelection(1);
+
+    var left = ui.KeyEvent{ .key = .left };
+    try testing.expect(tree.handleKey(&left));
+    try testing.expectEqual(@as(?usize, 1), tree.view.widget.selection());
+    var right = ui.KeyEvent{ .key = .right };
+    try testing.expect(tree.handleKey(&right));
+    try testing.expectEqual(@as(?usize, 1), tree.view.widget.selection());
 }

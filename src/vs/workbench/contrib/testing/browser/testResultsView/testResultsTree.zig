@@ -83,7 +83,7 @@ pub const Element = struct {
     }
 };
 
-pub const Tree = @import("../../../../../base/browser/ui/tree/compressibleObjectTree.zig").CompressibleObjectTree(*Element);
+pub const Tree = @import("../../../../../base/browser/ui/tree/objectTree.zig").CompressibleObjectTree(*Element);
 
 pub const OutputPeekTree = struct {
     allocator: Allocator,

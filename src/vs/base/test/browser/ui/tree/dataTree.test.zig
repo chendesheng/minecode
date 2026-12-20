@@ -207,3 +207,70 @@ test "DataTree: view state can be preserved" {
     try testing.expectEqual(@as(usize, 1), focus.len);
     try testing.expectEqual(&two, focus[0]);
 }
+
+test "DataTree: updateChildrenAt refreshes targeted subtree and preserves selection" {
+    const allocator = testing.allocator;
+    var ten = TestNode{ .label = 'A' };
+    var eleven = TestNode{ .label = 'B' };
+    var twelve = TestNode{ .label = 'C' };
+    var zero_children = [_]*const TestNode{&ten};
+    var zero = TestNode{ .label = '0', .children = &zero_children };
+    var one = TestNode{ .label = '1' };
+    var root_children = [_]*const TestNode{ &zero, &one };
+    var root = TestNode{ .label = 'r', .children = &root_children };
+
+    var context: u8 = 0;
+    const tree = try Data.init(allocator, "test", .{
+        .context = &context,
+        .get_children = getChildren,
+        .has_children = hasChildren,
+    }, false, .{});
+    defer tree.deinit();
+    tree.setIdentityProvider(.{ .context = &context, .get_id = identityGetId });
+
+    try tree.setInput(&root);
+    tree.setSelection(&.{&one});
+    try testing.expectEqual(@as(usize, 3), tree.count());
+
+    var updated_children = [_]*const TestNode{ &ten, &eleven, &twelve };
+    zero.children = &updated_children;
+    try tree.updateChildrenAt(&zero);
+    try expectNavigation(tree, &.{ &zero, &ten, &eleven, &twelve, &one });
+    const selection = tree.getSelection();
+    try testing.expectEqual(@as(usize, 1), selection.len);
+    try testing.expectEqual(&one, selection[0]);
+}
+
+test "DataTree: sorter orders children and resort updates order" {
+    const allocator = testing.allocator;
+    var a = TestNode{ .label = 'a' };
+    var b = TestNode{ .label = 'b' };
+    var c = TestNode{ .label = 'c' };
+    var root_children = [_]*const TestNode{ &c, &a, &b };
+    var root = TestNode{ .label = 'r', .children = &root_children };
+
+    const Sorter = struct {
+        descending: bool = false,
+        fn compare(ctx: *anyopaque, lhs: *const TestNode, rhs: *const TestNode) i32 {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            const cmp: i32 = @as(i32, lhs.label) - @as(i32, rhs.label);
+            return if (self.descending) -cmp else cmp;
+        }
+    };
+    var sorter = Sorter{};
+    var context: u8 = 0;
+    const tree = try Data.init(allocator, "test", .{
+        .context = &context,
+        .get_children = getChildren,
+        .has_children = hasChildren,
+    }, false, .{});
+    defer tree.deinit();
+    tree.setSorter(.{ .context = &sorter, .compare = Sorter.compare });
+
+    try tree.setInput(&root);
+    try expectNavigation(tree, &.{ &a, &b, &c });
+
+    sorter.descending = true;
+    try tree.resort(null, true);
+    try expectNavigation(tree, &.{ &c, &b, &a });
+}

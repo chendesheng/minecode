@@ -121,3 +121,43 @@ test "ObjectTreeModel: collapseByDefault" {
     defer allocator.free(rendered);
     try testing.expectEqual(@as(usize, 1), rendered.len);
 }
+
+test "ObjectTreeModel: has(null) is false like upstream" {
+    const allocator = testing.allocator;
+    var model = try ObjectTreeModel.init(allocator, "test", false);
+    defer model.deinit();
+    try testing.expect(!model.has(null));
+}
+
+test "ObjectTreeModel: collapse state keywords and sorter" {
+    const allocator = testing.allocator;
+    const Sorter = struct {
+        fn compare(_: *anyopaque, a: i32, b: i32) i32 {
+            return b - a;
+        }
+    };
+    var ctx: u8 = 0;
+    var model = try ObjectTreeModel.initWithOptions(allocator, "test", .{
+        .sorter = .{ .context = &ctx, .compare = Sorter.compare },
+    });
+    defer model.deinit();
+    const nested = [_]Element{.{ .element = 10 }};
+    try model.setChildren(null, &.{
+        .{ .element = 1, .children = &nested, .collapse_state = .preserve_or_collapsed },
+        .{ .element = 2 },
+        .{ .element = 3 },
+    });
+    const rows = try collect(&model, allocator);
+    defer allocator.free(rows);
+    try testing.expectEqual(@as(i32, 3), rows[0].element.?);
+    try testing.expectEqual(@as(i32, 1), rows[2].element.?);
+    try testing.expect(model.isCollapsed(1));
+
+    // An already-present element keeps its state for the Preserve* variants.
+    try model.setChildren(null, &.{
+        .{ .element = 1, .children = &nested, .collapse_state = .preserve_or_expanded },
+        .{ .element = 2 },
+    });
+    try testing.expect(model.isCollapsed(1));
+    try testing.expect(!model.has(3));
+}

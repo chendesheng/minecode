@@ -149,9 +149,9 @@ test "IndexTreeModel: setCollapsible" {
 
     try model.splice(&.{0}, 0, &.{.{ .element = 7 }});
     try testing.expect(!model.isCollapsible(&.{0}));
-    try testing.expect(model.setCollapsible(&.{0}, true));
+    try testing.expect(try model.setCollapsible(&.{0}, true));
     try testing.expect(model.isCollapsible(&.{0}));
-    try testing.expect(model.setCollapsible(&.{0}, false));
+    try testing.expect(try model.setCollapsible(&.{0}, false));
     try testing.expect(!model.isCollapsible(&.{0}));
 }
 
@@ -165,10 +165,10 @@ test "IndexTreeModel: collapseByDefault and first/last element" {
     try testing.expect(model.isCollapsed(&.{0}));
 
     const node = try model.getNode(&.{0});
-    try testing.expectEqual(@as(?i32, null), model.getFirstElementChild(node));
+    try testing.expectEqual(@as(?i32, 2), model.getFirstElementChild(node));
     _ = try model.setCollapsed(&.{0}, false, false);
     try testing.expectEqual(@as(?i32, 2), model.getFirstElementChild(node));
-    try testing.expectEqual(@as(?i32, -1), model.getLastElementAncestor(node));
+    try testing.expectEqual(@as(?i32, 2), model.getLastElementAncestor(node));
 }
 
 const FilterState = struct {
@@ -327,4 +327,81 @@ test "IndexTreeModel: explicit expanded element overrides collapseByDefault" {
     defer a.free(rendered);
     try testing.expectEqual(@as(usize, 3), rendered.len);
     try testing.expectEqual(@as(i32, 10), rendered[1].element);
+}
+
+const SpliceLog = struct {
+    count: usize = 0,
+    last_start: usize = 0,
+    last_delete: usize = 0,
+    last_inserted: usize = 0,
+    fn onSplice(data: Model.ListSpliceData, self: *SpliceLog) anyerror!void {
+        self.count += 1;
+        self.last_start = data.start;
+        self.last_delete = data.delete_count;
+        self.last_inserted = data.elements.len;
+    }
+};
+
+test "IndexTreeModel: emits incremental rendered-node splices" {
+    const allocator = testing.allocator;
+    var model = try Model.init(allocator, "test", -1, .{});
+    defer model.deinit();
+    var log = SpliceLog{};
+    _ = try model.on_did_splice_rendered_nodes.listen(&log, SpliceLog.onSplice);
+
+    const children = [_]Element{ .{ .element = 10 }, .{ .element = 11 } };
+    try model.splice(&.{0}, 0, &.{ .{ .element = 0, .children = &children }, .{ .element = 1 } });
+    try testing.expectEqual(@as(usize, 1), log.count);
+    try testing.expectEqual(@as(usize, 0), log.last_start);
+    try testing.expectEqual(@as(usize, 4), log.last_inserted);
+
+    // Collapsing node 0 deletes only its two descendants at index 1.
+    try testing.expect(try model.setCollapsed(&.{0}, true, false));
+    try testing.expectEqual(@as(usize, 1), log.last_start);
+    try testing.expectEqual(@as(usize, 2), log.last_delete);
+    try testing.expectEqual(@as(usize, 0), log.last_inserted);
+
+    try testing.expect(try model.setCollapsed(&.{0}, false, false));
+    try testing.expectEqual(@as(usize, 2), log.last_inserted);
+
+    // Inserting after the expanded node splices only the new tail row.
+    try model.splice(&.{2}, 0, &.{.{ .element = 2 }});
+    try testing.expectEqual(@as(usize, 4), log.last_start);
+    try testing.expectEqual(@as(usize, 0), log.last_delete);
+    try testing.expectEqual(@as(usize, 1), log.last_inserted);
+}
+
+test "IndexTreeModel: getLastElementAncestor descends and getFirstElementChild ignores collapse" {
+    const allocator = testing.allocator;
+    var model = try Model.init(allocator, "test", -1, .{});
+    defer model.deinit();
+    const deep = [_]Element{.{ .element = 21 }};
+    const second = [_]Element{.{ .element = 20, .children = &deep }};
+    try model.splice(&.{0}, 0, &.{ .{ .element = 1 }, .{ .element = 2, .children = &second } });
+    try testing.expectEqual(@as(?i32, 21), model.getLastElementAncestor(model.root));
+    const node = try model.getNode(&.{1});
+    _ = try model.setCollapsed(&.{1}, true, false);
+    try testing.expectEqual(@as(?i32, 20), model.getFirstElementChild(node));
+}
+
+test "IndexTreeModel: filter is not re-invoked by collapse and expand" {
+    const allocator = testing.allocator;
+    const Counter = struct {
+        calls: usize = 0,
+        fn filter(context: *anyopaque, _: i32, _: tree.TreeVisibility) tree.TreeVisibility {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.calls += 1;
+            return .visible;
+        }
+    };
+    var counter = Counter{};
+    var model = try Model.init(allocator, "test", -1, .{ .filter = .{ .context = &counter, .filter = Counter.filter } });
+    defer model.deinit();
+    const children = [_]Element{ .{ .element = 10 }, .{ .element = 11 } };
+    try model.splice(&.{0}, 0, &.{.{ .element = 0, .children = &children }});
+    const after_splice = counter.calls;
+    _ = try model.setCollapsed(&.{0}, true, false);
+    _ = try model.setCollapsed(&.{0}, false, false);
+    try model.expandTo(&.{ 0, 1 });
+    try testing.expectEqual(after_splice, counter.calls);
 }

@@ -3,28 +3,33 @@
 //
 // Terminal adaptation: upstream's `Iterable<T> | Promise<Iterable<T>>` data
 // source contract is represented by `Children(T)`: a synchronous borrowed slice
-// or an event-completed request. Legacy synchronous worker adapters retain
-// their explicit `Pending(T)` wait path; new window RPC sources use events. There is no DOM,
-// find controller, drag/drop, accessibility layer or sticky scroll here; the
-// tree still renders through `CompressibleObjectTree` and the terminal list.
+// or an event-completed request (with legacy `Pending(T)` polling retained for
+// existing worker adapters). `AsyncDataTree` wraps `ObjectTree(*AsyncNode(T))`
+// and `CompressibleAsyncDataTree` wraps `CompressibleObjectTree(*AsyncNode(T))`,
+// matching upstream's class hierarchy without paying compression overhead on
+// non-compressible trees.
 //
-// Lazy loading follows upstream:
-// - a node starts `stale` and is loaded when it is expanded, revealed or
-//   explicitly refreshed;
+// Lazy loading and batching follow upstream:
+// - a node starts `stale` and is loaded when expanded, revealed or refreshed;
 // - a collapsed node that is refreshed forgets its children and becomes stale
 //   again instead of calling the data source;
-// - concurrent refresh/expand requests join the node's pending request;
-// - `autoExpandSingleChildren` and `autoExpandCompressedChildren` request the
-//   single child subtree, matching the workbench options.
+// - recursive refreshes (`refreshAndRenderNode`) resolve the entire expanded
+//   subtree in memory before calling `renderNode` ONCE at the root of the
+//   refresh, avoiding O(K * V) cascading re-renders;
+// - `renderNode` splices directly via a comptime adapter into the backing
+//   `ObjectTreeModel` / `CompressedObjectTreeModel` with zero intermediate
+//   arena element trees;
+// - errors keep `node.stale = true` so subsequent expand retries.
 
 const std = @import("std");
 const ui = @import("ui");
+const event_mod = @import("../../../common/event.zig");
 const list = @import("../list/list.zig");
 const compressed_model = @import("./compressedObjectTreeModel.zig");
-const compressible_tree = @import("./compressibleObjectTree.zig");
+const object_tree = @import("./objectTree.zig");
 const abstract_tree = @import("./abstractTree.zig");
 const tree = @import("./tree.zig");
-const IDisposable = @import("../../../common/lifecycle.zig").IDisposable;
+pub const IDisposable = @import("../../../common/lifecycle.zig").IDisposable;
 
 /// Element passed to `IAsyncDataSource.getChildren`: the tree input for the
 /// root, or a plain element for a node.
@@ -47,9 +52,9 @@ pub fn Pending(comptime T: type) type {
     };
 }
 
-/// Event-driven equivalent of a Promise. start delivers at most one
+/// Event-driven equivalent of a Promise. `start` delivers at most one
 /// completion on the owning dispatcher, after returning its cancellation
-/// handle. dispose detaches the callback before the node is destroyed.
+/// handle. `dispose` detaches the callback before the node is destroyed.
 pub fn EventPending(comptime T: type) type {
     return struct {
         context: *anyopaque,
@@ -88,6 +93,7 @@ pub fn IAsyncDataSource(comptime TInput: type, comptime T: type) type {
             context: *anyopaque,
             element: DataElement(TInput, T),
         ) Children(T),
+        get_parent: ?*const fn (context: *anyopaque, element: T) ?T = null,
     };
 }
 
@@ -118,6 +124,7 @@ pub const Options = struct {
     sticky_scroll_max_node_height: ?f64 = null,
     sticky_scroll_node_source_range_provider: ?abstract_tree.StickyScrollNodeSourceRangeProvider = null,
     expand_only_on_twistie_click: bool = false,
+    disable_expand_on_spacebar: bool = false,
 };
 
 fn AsyncNode(comptime T: type) type {
@@ -128,20 +135,16 @@ fn AsyncNode(comptime T: type) type {
         parent: ?*Self = null,
         depth: usize = 0,
         children: std.ArrayList(*Self) = .empty,
-        /// `IAsyncDataTreeNode.hasChildren`: the data source's cheap answer,
-        /// not whether the children are loaded yet.
         has_children: bool = false,
-        /// Children are unknown and must be requested before they can render.
         stale: bool = true,
-        /// Set while the node's request is in the pending list.
         pending: bool = false,
+        /// O(1) index into `AsyncTree.pending` when `pending == true`.
+        pending_index: ?usize = null,
         request: ?Pending(T) = null,
         event_request: ?IDisposable = null,
         event_owner: ?*anyopaque = null,
         refresh_recursive: bool = false,
         slow: bool = false,
-        /// Default collapse state for a newly created wrapper. Preserve the
-        /// existing tree state after the node has been rendered once.
         default_collapsed: bool = true,
         initialized: bool = false,
         force_expanded: bool = false,
@@ -162,9 +165,11 @@ pub const NavigatorFor = abstract_tree.TreeNavigatorFor;
 
 fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: bool) type {
     const NodeType = AsyncNode(T);
-    const CompressedTree = compressible_tree.CompressibleObjectTree(*NodeType);
+    const BackingTree = if (compressible)
+        object_tree.CompressibleObjectTree(*NodeType)
+    else
+        object_tree.ObjectTree(*NodeType);
     const CompressedNode = compressed_model.CompressedTreeNode(*NodeType);
-    const CompressedElement = compressed_model.CompressedTreeElement(*NodeType);
     const Element = DataElement(TInput, T);
     const DataSource = IAsyncDataSource(TInput, T);
 
@@ -174,7 +179,8 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
         pub const Input = TInput;
         pub const ElementType = T;
         pub const Node = NodeType;
-        pub const Tree = CompressedTree;
+        pub const Tree = BackingTree;
+        pub const is_compressible = compressible;
 
         const children_bucket_count = 11;
         const max_pooled_children = 256;
@@ -182,10 +188,12 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
         allocator: std.mem.Allocator,
         user: []const u8,
         data_source: DataSource,
-        tree: *CompressedTree,
+        tree: *BackingTree,
         options: Options,
         compression_delegate: ?CompressionDelegate(T) = null,
         collapse_by_default: ?CollapseByDefault(T) = null,
+        identity_provider: ?tree.IdentityProvider(T) = null,
+        sorter: ?tree.TreeSorter(T) = null,
         filter: ?tree.TreeFilter(T) = null,
         activation_context: ?*anyopaque = null,
         on_activate: ?*const fn (context: ?*anyopaque, element: T) void = null,
@@ -194,9 +202,96 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
         input: ?TInput = null,
         pending: std.array_list.Managed(*NodeType),
         on_change: ?struct { context: *anyopaque, callback: *const fn (*anyopaque) void } = null,
+        on_did_change_collapse_state: event_mod.Emitter(*NodeType),
         node_pool: std.heap.MemoryPool(NodeType) = .empty,
         children_pool: [children_bucket_count]std.ArrayList([]*NodeType) = @splat(.empty),
-        render_arena: std.heap.ArenaAllocator,
+        selection_elements_buf: std.ArrayList(T) = .empty,
+        /// Active view state applied during `setInputWithViewState`.
+        active_view_state: ?*const abstract_tree.AbstractTreeViewState = null,
+
+        const CollapseResolution = struct {
+            collapsible: bool,
+            collapsed: ?bool,
+        };
+
+        /// Direct adapter for non-compressible `AsyncDataTree` -> `ObjectTreeModel`.
+        const AsyncObjectAdapter = struct {
+            owner: *Self,
+
+            pub fn getElement(_: AsyncObjectAdapter, item: *NodeType) ?*NodeType {
+                return item;
+            }
+
+            pub fn getChildren(_: AsyncObjectAdapter, item: *NodeType) []const *NodeType {
+                if (!item.stale and item.has_children) return item.children.items;
+                return &.{};
+            }
+
+            pub fn resolveCollapse(self: AsyncObjectAdapter, item: *NodeType, child_count: usize) CollapseResolution {
+                const collapsed: ?bool = self.owner.resolveAsyncNodeCollapsed(item);
+                const old: ?*BackingTree.Node = if (collapsed == null)
+                    (self.owner.tree.model.getNode(item) catch null)
+                else
+                    null;
+                const final_collapsed: ?bool = collapsed orelse if (old) |n| n.collapsed else null;
+                return .{
+                    .collapsible = item.has_children or child_count > 0,
+                    .collapsed = final_collapsed,
+                };
+            }
+        };
+
+        /// Direct reader for `CompressibleAsyncDataTree` -> `CompressedObjectTreeModel.setChildrenFrom`.
+        const AsyncCompressedReader = struct {
+            owner: *Self,
+
+            pub fn getElement(_: AsyncCompressedReader, item: *NodeType) *NodeType {
+                return item;
+            }
+
+            pub fn getChildren(_: AsyncCompressedReader, item: *NodeType) []const *NodeType {
+                if (!item.stale and item.has_children) return item.children.items;
+                return &.{};
+            }
+
+            pub fn isIncompressible(self: AsyncCompressedReader, item: *NodeType) bool {
+                return item.element != null and self.owner.isIncompressible(item.element.?);
+            }
+
+            pub fn getCollapsible(_: AsyncCompressedReader, item: *NodeType) ?bool {
+                return item.has_children;
+            }
+
+            pub fn getCollapsed(self: AsyncCompressedReader, item: *NodeType) ?bool {
+                return self.owner.resolveAsyncNodeCollapsed(item);
+            }
+        };
+
+        fn resolveAsyncNodeCollapsed(self: *Self, node: *NodeType) ?bool {
+            if (node.stale) {
+                node.initialized = true;
+                return true;
+            }
+            if (node.force_expanded) {
+                node.force_expanded = false;
+                node.initialized = true;
+                return false;
+            }
+            if (!node.initialized) {
+                node.initialized = true;
+                if (self.active_view_state) |state| {
+                    if (self.identity_provider) |id_prov| {
+                        if (node.element) |el| {
+                            if (state.expanded.get(id_prov.get_id(id_prov.context, el))) |expanded| {
+                                return !expanded;
+                            }
+                        }
+                    }
+                }
+                return node.default_collapsed;
+            }
+            return null;
+        }
 
         pub fn init(
             allocator: std.mem.Allocator,
@@ -217,7 +312,7 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                 .loaded = true,
             };
 
-            const view = try CompressedTree.init(allocator, user, compressible and options.compression_enabled, .{
+            const view_opts = abstract_tree.Options{
                 .indent = options.indent,
                 .render_indent_guides = options.render_indent_guides,
                 .enable_sticky_scroll = options.enable_sticky_scroll,
@@ -225,7 +320,13 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                 .sticky_scroll_max_node_height = options.sticky_scroll_max_node_height,
                 .sticky_scroll_node_source_range_provider = options.sticky_scroll_node_source_range_provider,
                 .expand_only_on_twistie_click = options.expand_only_on_twistie_click,
-            });
+                .disable_expand_on_spacebar = options.disable_expand_on_spacebar,
+            };
+
+            const view = if (comptime compressible)
+                try BackingTree.init(allocator, user, options.compression_enabled, view_opts)
+            else
+                try BackingTree.init(allocator, user, false, BackingTree.Options.fromViewOptions(view_opts));
             errdefer view.deinit();
 
             self.* = .{
@@ -237,20 +338,21 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                 .nodes = std.AutoHashMap(T, *NodeType).init(allocator),
                 .root = root,
                 .pending = std.array_list.Managed(*NodeType).init(allocator),
+                .on_did_change_collapse_state = event_mod.Emitter(*NodeType).init(allocator),
                 .node_pool = node_pool,
-                .render_arena = std.heap.ArenaAllocator.init(allocator),
             };
             return self;
         }
 
         pub fn deinit(self: *Self) void {
             self.cancelAllRefreshPromises(true);
+            self.on_did_change_collapse_state.deinit();
+            self.selection_elements_buf.deinit(self.allocator);
             self.freeLiveChildren(self.root);
             for (&self.children_pool) |*bucket| {
                 for (bucket.items) |buf| self.allocator.free(buf);
                 bucket.deinit(self.allocator);
             }
-            self.render_arena.deinit();
             self.nodes.deinit();
             self.pending.deinit();
             self.tree.deinit();
@@ -263,23 +365,25 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             node.children.deinit(self.allocator);
         }
 
-        fn bucketIndex(len: usize) usize {
-            if (len == 0) return 0;
-            return @min(std.math.log2_int(usize, len), children_bucket_count - 1);
+        fn bucketForCapacity(cap: usize) ?usize {
+            if (cap == 0 or cap > 1024 or !std.math.isPowerOfTwo(cap)) return null;
+            return std.math.log2_int(usize, cap);
+        }
+
+        fn bucketIndexForRequest(count_needed: usize) ?usize {
+            if (count_needed == 0 or count_needed > 1024) return null;
+            const pow2 = std.math.ceilPowerOfTwo(usize, count_needed) catch return null;
+            return std.math.log2_int(usize, pow2);
         }
 
         fn allocChildren(self: *Self, count_needed: usize) !std.ArrayList(*NodeType) {
             if (count_needed == 0) return .empty;
-            const b = bucketIndex(count_needed);
-            if (self.children_pool[b].items.len > 0) {
-                const last = self.children_pool[b].items[self.children_pool[b].items.len - 1];
-                if (last.len >= count_needed) {
-                    _ = self.children_pool[b].pop();
-                    return .initBuffer(last);
+            if (bucketIndexForRequest(count_needed)) |b| {
+                if (self.children_pool[b].pop()) |buf| {
+                    return .initBuffer(buf);
                 }
-            }
-            if (b + 1 < children_bucket_count and self.children_pool[b + 1].items.len > 0) {
-                return .initBuffer(self.children_pool[b + 1].pop().?);
+                const cap: usize = @as(usize, 1) << @intCast(b);
+                return .initBuffer(try self.allocator.alloc(*NodeType, cap));
             }
             return .initBuffer(try self.allocator.alloc(*NodeType, count_needed));
         }
@@ -288,8 +392,7 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             if (children.capacity == 0) return;
             const buf = children.allocatedSlice();
             children.* = .empty;
-            if (buf.len <= 1024) {
-                const b = bucketIndex(buf.len);
+            if (bucketForCapacity(buf.len)) |b| {
                 if (self.children_pool[b].items.len < max_pooled_children) {
                     self.children_pool[b].append(self.allocator, buf) catch {
                         self.allocator.free(buf);
@@ -308,6 +411,14 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             self.collapse_by_default = callback;
         }
 
+        pub fn setIdentityProvider(self: *Self, provider: ?tree.IdentityProvider(T)) void {
+            self.identity_provider = provider;
+        }
+
+        pub fn setSorter(self: *Self, sorter: ?tree.TreeSorter(T)) void {
+            self.sorter = sorter;
+        }
+
         pub fn setFilter(self: *Self, filter: ?tree.TreeFilter(T)) !void {
             self.filter = filter;
             if (filter == null) {
@@ -320,25 +431,136 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             }
         }
 
+        pub fn refilter(self: *Self) !void {
+            try self.tree.refilter();
+        }
+
+        pub fn rerender(self: *Self, element: ?T) void {
+            if (element) |el| {
+                const node = self.nodes.get(el) orelse return;
+                self.tree.rerender(node);
+            } else {
+                self.tree.rerender(null);
+            }
+        }
+
+        pub fn updateOptions(self: *Self, update: abstract_tree.OptionsUpdate) void {
+            if (update.indent) |v| self.options.indent = v;
+            if (update.render_indent_guides) |v| self.options.render_indent_guides = v;
+            if (update.enable_sticky_scroll) |v| self.options.enable_sticky_scroll = v;
+            if (update.sticky_scroll_max_item_count) |v| self.options.sticky_scroll_max_item_count = v;
+            if (update.sticky_scroll_max_node_height) |v| self.options.sticky_scroll_max_node_height = v;
+            if (update.expand_only_on_twistie_click) |v| self.options.expand_only_on_twistie_click = v;
+            if (update.disable_expand_on_spacebar) |v| self.options.disable_expand_on_spacebar = v;
+            self.tree.updateOptions(update);
+        }
+
+        pub fn resort(self: *Self, element: ?T, recursive: bool) !void {
+            const sorter = self.sorter orelse return;
+            const node = if (element) |el|
+                self.nodes.get(el) orelse return error.TreeNotFound
+            else
+                self.root;
+            sortAsyncChildren(node, sorter, recursive);
+            try self.renderNode(node);
+        }
+
+        fn sortAsyncChildren(parent: *NodeType, sorter: tree.TreeSorter(T), recursive: bool) void {
+            const SortCtx = struct {
+                s: tree.TreeSorter(T),
+                fn lessThan(ctx: @This(), a: *NodeType, b: *NodeType) bool {
+                    const ae = a.element orelse return false;
+                    const be = b.element orelse return false;
+                    return ctx.s.compare(ctx.s.context, ae, be) < 0;
+                }
+            };
+            if (parent.children.items.len > 1) {
+                std.mem.sort(*NodeType, parent.children.items, SortCtx{ .s = sorter }, SortCtx.lessThan);
+            }
+            if (recursive) {
+                for (parent.children.items) |child| sortAsyncChildren(child, sorter, true);
+            }
+        }
+
         pub fn getInput(self: *const Self) ?TInput {
             return self.input;
         }
 
+        /// Port of `AsyncDataTree.getViewState`.
+        pub fn getViewState(self: *Self) !abstract_tree.AbstractTreeViewState {
+            const id_prov = self.identity_provider orelse return error.TreeViewStateRequiresIdentityProvider;
+            var state = abstract_tree.AbstractTreeViewState.init(self.allocator);
+            errdefer state.deinit();
+            const a = state.arena.allocator();
+            state.scroll_top = self.scrollTop();
+            if (self.selectionElement()) |sel| {
+                state.selection = try a.dupe(u8, id_prov.get_id(id_prov.context, sel));
+            }
+            for (self.getSelection()) |sel| {
+                try state.selections.append(a, try a.dupe(u8, id_prov.get_id(id_prov.context, sel)));
+            }
+            var stack: std.ArrayList(*NodeType) = .empty;
+            defer stack.deinit(self.allocator);
+            try stack.appendSlice(self.allocator, self.root.children.items);
+            while (stack.pop()) |node| {
+                if (node.element) |el| {
+                    if (node.has_children) {
+                        const expanded = !self.nodeCollapsed(node);
+                        try state.expanded.put(a, try a.dupe(u8, id_prov.get_id(id_prov.context, el)), expanded);
+                    }
+                }
+                if (node.children.items.len > 0) {
+                    try stack.appendSlice(self.allocator, node.children.items);
+                }
+            }
+            return state;
+        }
+
         /// Starts loading `input`. Returns true when a request is still pending
-        /// after the call; the caller must poll the tree for completion.
+        /// after the call.
         pub fn setInput(self: *Self, input: ?TInput) !bool {
+            return self.setInputWithViewState(input, null);
+        }
+
+        /// Port of `AsyncDataTree.setInput(input, viewState)`.
+        pub fn setInputWithViewState(
+            self: *Self,
+            input: ?TInput,
+            view_state: ?*const abstract_tree.AbstractTreeViewState,
+        ) !bool {
+            if (view_state != null and self.identity_provider == null) {
+                return error.TreeViewStateRequiresIdentityProvider;
+            }
             self.cancelAllRefreshPromises(true);
             self.destroyChildren(self.root);
-            try self.tree.setChildren(null, &.{});
             self.input = input;
             self.root.stale = true;
             self.root.loaded = false;
             self.root.has_children = true;
             if (input == null) {
-                try self.renderNode(self.root);
+                try self.tree.setChildren(null, &.{});
                 return false;
             }
-            try self.refreshNode(self.root, true);
+            self.active_view_state = view_state;
+            defer self.active_view_state = null;
+
+            try self.refreshAndRenderNode(self.root, true);
+            if (view_state) |state| {
+                if (self.identity_provider) |id_prov| {
+                    if (state.selection) |sel_id| {
+                        var it = self.nodes.valueIterator();
+                        while (it.next()) |node_ptr| {
+                            if (node_ptr.*.element) |el| {
+                                if (std.mem.eql(u8, sel_id, id_prov.get_id(id_prov.context, el))) {
+                                    self.tree.setSelectionElementNoReveal(node_ptr.*);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    self.tree.view.widget.view.setScrollTop(state.scroll_top);
+                }
+            }
             return self.hasPending();
         }
 
@@ -348,6 +570,24 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
 
         pub fn pendingCount(self: *const Self) usize {
             return self.pending.items.len;
+        }
+
+        fn addPending(self: *Self, node: *NodeType) !void {
+            if (node.pending_index != null) return;
+            try self.pending.append(node);
+            node.pending_index = self.pending.items.len - 1;
+            node.pending = true;
+        }
+
+        fn removePending(self: *Self, node: *NodeType) void {
+            const idx = node.pending_index orelse return;
+            node.pending_index = null;
+            node.pending = false;
+            if (idx >= self.pending.items.len or self.pending.items[idx] != node) return;
+            _ = self.pending.swapRemove(idx);
+            if (idx < self.pending.items.len) {
+                self.pending.items[idx].pending_index = idx;
+            }
         }
 
         /// Drains completed requests and applies their children. Returns true
@@ -362,14 +602,12 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                         index += 1;
                         continue;
                     }
-                    _ = self.pending.swapRemove(index);
-                    node.pending = false;
+                    self.removePending(node);
                     continue;
                 };
                 if (request.poll(request.context)) |result| {
                     node.request = null;
-                    node.pending = false;
-                    _ = self.pending.swapRemove(index);
+                    self.removePending(node);
                     self.applyResult(node, result, node.refresh_recursive);
                     changed = true;
                 } else {
@@ -382,20 +620,36 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
         fn applyResult(self: *Self, node: *NodeType, result: Result(T), recursive: bool) void {
             switch (result) {
                 .items => |items| {
-                    self.setNodeChildren(node, items, recursive) catch |err| std.log.warn("Async tree child update failed: {s}", .{@errorName(err)});
+                    self.setNodeChildren(node, items, recursive) catch |err| {
+                        std.log.warn("Async tree child update failed: {s}", .{@errorName(err)});
+                        return;
+                    };
+                    self.renderNode(node) catch |err| {
+                        std.log.warn("Async tree render failed: {s}", .{@errorName(err)});
+                    };
                 },
                 .owned => |items| {
                     defer self.allocator.free(items);
-                    self.setNodeChildren(node, items, recursive) catch |err| std.log.warn("Async tree child update failed: {s}", .{@errorName(err)});
+                    self.setNodeChildren(node, items, recursive) catch |err| {
+                        std.log.warn("Async tree child update failed: {s}", .{@errorName(err)});
+                        return;
+                    };
+                    self.renderNode(node) catch |err| {
+                        std.log.warn("Async tree render failed: {s}", .{@errorName(err)});
+                    };
                 },
                 .err => {
-                    node.stale = false;
-                    node.loaded = true;
+                    // Upstream keeps `node.stale = true` on error so a later
+                    // expand retries loading instead of staying stuck empty.
                     node.pending = false;
                     if (node != self.root) {
                         _ = self.tree.setCollapsed(node, true, false) catch false;
+                        node.collapsed = true;
                     }
                     self.setNodeChildren(node, &.{}, false) catch {};
+                    node.stale = true;
+                    node.loaded = false;
+                    self.renderNode(node) catch {};
                 },
             }
         }
@@ -424,15 +678,19 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             return self.tree.view.widget.view.range_map.indexAt(position);
         }
 
-        pub fn renderedItem(self: *Self, index: usize) ?T {
+        pub fn renderedItem(self: *const Self, index: usize) ?T {
             const node = self.renderedNode(index) orelse return null;
             return node.element;
         }
 
-        pub fn renderedNode(self: *Self, index: usize) ?*NodeType {
+        pub fn renderedNode(self: *const Self, index: usize) ?*NodeType {
             const model_node = self.tree.renderedNode(index) orelse return null;
-            const compressed_node = model_node.element orelse return null;
-            return compressedLast(&compressed_node);
+            if (comptime compressible) {
+                const compressed_node = model_node.element orelse return null;
+                return compressedLast(&compressed_node);
+            } else {
+                return model_node.element;
+            }
         }
 
         pub const RenderedRow = struct {
@@ -442,28 +700,46 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
         };
 
         /// Rendered row projection for a DOM renderer: the depth/collapse
-        /// state belongs to the tree node, while the compressed path carries
-        /// every folder segment.
-        pub fn renderedRow(self: *Self, index: usize) ?RenderedRow {
+        /// state belongs to the tree node, while `elements` carries the
+        /// compressed path (or a 1-element slice for non-compressible trees).
+        pub fn renderedRow(self: *const Self, index: usize) ?RenderedRow {
             const model_node = self.tree.renderedNode(index) orelse return null;
-            const compressed_node = model_node.element orelse return null;
-            return .{
-                .depth = model_node.depth,
-                .collapsed = model_node.collapsed,
-                .elements = compressed_node.elements,
-            };
+            if (comptime compressible) {
+                const compressed_node = model_node.element orelse return null;
+                return .{
+                    .depth = model_node.depth,
+                    .collapsed = model_node.collapsed,
+                    .elements = compressed_node.elements,
+                };
+            } else {
+                if (model_node.element == null) return null;
+                return .{
+                    .depth = model_node.depth,
+                    .collapsed = model_node.collapsed,
+                    .elements = @as(*const [1]*NodeType, &model_node.element.?)[0..1],
+                };
+            }
         }
 
-        pub fn stickyRenderedRow(self: *Self, index: usize) ?RenderedRow {
+        pub fn stickyRenderedRow(self: *const Self, index: usize) ?RenderedRow {
             const sticky = self.stickyScrollNodes();
             if (index >= sticky.len) return null;
             const model_node = sticky[index].node;
-            const compressed_node = model_node.element orelse return null;
-            return .{
-                .depth = model_node.depth,
-                .collapsed = model_node.collapsed,
-                .elements = compressed_node.elements,
-            };
+            if (comptime compressible) {
+                const compressed_node = model_node.element orelse return null;
+                return .{
+                    .depth = model_node.depth,
+                    .collapsed = model_node.collapsed,
+                    .elements = compressed_node.elements,
+                };
+            } else {
+                if (model_node.element == null) return null;
+                return .{
+                    .depth = model_node.depth,
+                    .collapsed = model_node.collapsed,
+                    .elements = @as(*const [1]*NodeType, &model_node.element.?)[0..1],
+                };
+            }
         }
 
         pub fn selectionElement(self: *Self) ?T {
@@ -473,8 +749,43 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
 
         pub fn selectionNode(self: *Self) ?*NodeType {
             const model_node = self.tree.selectionNode() orelse return null;
-            const compressed_node = model_node.element orelse return null;
-            return compressedLast(&compressed_node);
+            if (comptime compressible) {
+                const compressed_node = model_node.element orelse return null;
+                return compressedLast(&compressed_node);
+            } else {
+                return model_node.element;
+            }
+        }
+
+        pub fn getSelection(self: *Self) []const T {
+            self.selection_elements_buf.clearRetainingCapacity();
+            for (self.tree.getSelection()) |node| {
+                if (node.element) |el| {
+                    self.selection_elements_buf.append(self.allocator, el) catch break;
+                }
+            }
+            return self.selection_elements_buf.items;
+        }
+
+        pub fn setSelection(self: *Self, elements: []const T) void {
+            var stack_nodes: [32]*NodeType = undefined;
+            var stack_len: usize = 0;
+            var heap_nodes: std.ArrayList(*NodeType) = .empty;
+            defer heap_nodes.deinit(self.allocator);
+            for (elements) |el| {
+                const node = self.nodes.get(el) orelse continue;
+                if (heap_nodes.items.len == 0 and stack_len < stack_nodes.len) {
+                    stack_nodes[stack_len] = node;
+                    stack_len += 1;
+                } else {
+                    if (heap_nodes.items.len == 0) {
+                        heap_nodes.appendSlice(self.allocator, stack_nodes[0..stack_len]) catch break;
+                    }
+                    heap_nodes.append(self.allocator, node) catch break;
+                }
+            }
+            const slice = if (heap_nodes.items.len > 0) heap_nodes.items else stack_nodes[0..stack_len];
+            self.tree.setSelection(slice);
         }
 
         pub fn selectionDepth(self: *Self) ?usize {
@@ -494,14 +805,11 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             }
         }
 
-        /// Reveal a loaded element without changing its selection.
+        /// Reveal a loaded element without changing its selection in O(depth).
         pub fn revealElement(self: *Self, element: T) void {
-            for (0..self.count()) |index| {
-                if (self.renderedItem(index) == element) {
-                    self.tree.view.widget.view.revealAt(index, 0);
-                    return;
-                }
-            }
+            const node = self.nodes.get(element) orelse return;
+            const index = (self.tree.getListIndex(node) catch null) orelse return;
+            self.tree.view.widget.view.revealAt(index, 0);
         }
 
         pub fn setFocus(self: *Self, focus: bool) void {
@@ -543,24 +851,31 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             const changed = self.tree.setCollapsed(node, true, recursive) catch false;
             node.collapsed = true;
             if (recursive) self.markCollapsed(node.children.items);
+            if (changed) self.on_did_change_collapse_state.fire(node) catch {};
             return changed;
         }
 
         /// Expands `element` and starts loading its children when they are
-        /// stale. Returns true once the node is expanded; loading may still be
-        /// pending.
+        /// stale. Returns true when the node transitioned from collapsed to
+        /// expanded (matching upstream `AsyncDataTree.expand`).
         pub fn expand(self: *Self, element: T, recursive: bool) bool {
             const node = self.nodes.get(element) orelse return false;
             if (!node.has_children) return false;
+            const was_collapsed = self.isCollapsed(element);
             var changed = false;
-            if (self.isCollapsed(element)) {
+            if (was_collapsed) {
                 changed = self.tree.setCollapsed(node, false, recursive) catch false;
                 node.collapsed = false;
             }
             if (node.stale) {
-                self.refreshNode(node, recursive) catch {};
+                self.refreshAndRenderNode(node, recursive) catch {};
+            } else if (recursive) {
+                for (node.children.items) |child| {
+                    if (child.element) |child_el| _ = self.expand(child_el, true);
+                }
             }
-            return changed or !self.isCollapsed(element);
+            if (changed) self.on_did_change_collapse_state.fire(node) catch {};
+            return changed;
         }
 
         pub fn expandElement(self: *Self, element: T) bool {
@@ -572,24 +887,27 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             return self.collapse(element, recursive);
         }
 
+        /// Port of `AsyncDataTree.expandTo`: expands all ancestors of `element`
+        /// (without expanding `element` itself).
         pub fn expandTo(self: *Self, element: T) void {
             var stack_buf: [64]*NodeType = undefined;
             var stack_len: usize = 0;
             var heap_chain: std.ArrayList(*NodeType) = .empty;
             defer heap_chain.deinit(self.allocator);
 
-            var current = self.nodes.get(element) orelse return;
-            while (current.parent) |parent| {
+            const target = self.nodes.get(element) orelse return;
+            var current = target.parent;
+            while (current) |ancestor| : (current = ancestor.parent) {
+                if (ancestor == self.root) break;
                 if (heap_chain.items.len == 0 and stack_len < stack_buf.len) {
-                    stack_buf[stack_len] = current;
+                    stack_buf[stack_len] = ancestor;
                     stack_len += 1;
                 } else {
                     if (heap_chain.items.len == 0) {
                         heap_chain.appendSlice(self.allocator, stack_buf[0..stack_len]) catch return;
                     }
-                    heap_chain.append(self.allocator, current) catch return;
+                    heap_chain.append(self.allocator, ancestor) catch return;
                 }
-                current = parent;
             }
             const chain = if (heap_chain.items.len > 0) heap_chain.items else stack_buf[0..stack_len];
             var index = chain.len;
@@ -601,34 +919,52 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
         }
 
         pub fn collapseAll(self: *Self) void {
+            _ = self.tree.setCollapsed(null, true, true) catch false;
+            self.markCollapsed(self.root.children.items);
+        }
+
+        pub fn expandAll(self: *Self) void {
             for (self.root.children.items) |child| {
-                if (child.element) |value| _ = self.collapse(value, true);
+                if (child.element) |value| _ = self.expand(value, true);
             }
         }
 
-        pub fn updateChildren(self: *Self, element: ?T, recursive: bool, rerender: bool) !bool {
+        pub fn updateChildren(self: *Self, element: ?T, recursive: bool, rerender_flag: bool) !bool {
             const node = if (element) |value|
                 self.nodes.get(value) orelse return error.TreeNotFound
             else
                 self.root;
-            try self.refreshNode(node, recursive);
-            if (rerender) try self.renderNode(node);
+            try self.refreshAndRenderNode(node, recursive);
+            if (rerender_flag and !node.pending) {
+                self.tree.rerender(if (node == self.root) null else node);
+            }
             return self.hasPending();
         }
 
-        fn refreshNode(self: *Self, node: *NodeType, recursive: bool) anyerror!void {
+        /// Port of upstream `refreshAndRenderNode`: refreshes `node` (and any
+        /// expanded descendants when `recursive` is true) first, then renders
+        /// `node` ONCE at the top of the refresh.
+        fn refreshAndRenderNode(self: *Self, node: *NodeType, recursive: bool) anyerror!void {
+            const did_update = try self.refreshNode(node, recursive);
+            if (did_update) {
+                try self.renderNode(node);
+            }
+        }
+
+        /// Returns `true` when `node`'s children were updated synchronously and
+        /// need a render pass (returns `false` when an async request is pending
+        /// and will render upon completion).
+        fn refreshNode(self: *Self, node: *NodeType, recursive: bool) anyerror!bool {
             if (node != self.root and !node.force_expanded and self.nodeCollapsed(node)) {
                 node.has_children = self.data_source.has_children(self.data_source.context, node.element.?);
                 node.stale = true;
                 node.loaded = false;
                 try self.setNodeChildren(node, &.{}, recursive);
-                // A collapsed refresh stays stale until it is expanded, even
-                // though setNodeChildren clears staleness for normal loads.
                 node.stale = true;
                 node.loaded = false;
-                return;
+                return true;
             }
-            if (node.pending) return;
+            if (node.pending) return false;
 
             node.has_children = if (node == self.root)
                 true
@@ -639,11 +975,11 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                 node.stale = false;
                 node.loaded = true;
                 try self.setNodeChildren(node, &.{}, recursive);
-                return;
+                return true;
             }
 
             const source_element: Element = if (node == self.root)
-                .{ .input = self.input orelse return }
+                .{ .input = self.input orelse return false }
             else
                 .{ .item = node.element.? };
             const children = self.data_source.get_children(self.data_source.context, source_element);
@@ -654,22 +990,28 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                     node.stale = false;
                     node.loaded = true;
                     try self.setNodeChildren(node, items, recursive);
+                    return true;
                 },
                 .pending => |request| {
-                    try self.pending.append(node);
+                    try self.addPending(node);
                     node.request = request;
-                    node.pending = true;
+                    return false;
                 },
                 .event_pending => |request| {
-                    try self.pending.append(node);
-                    node.pending = true;
+                    try self.addPending(node);
                     node.event_owner = self;
                     errdefer {
-                        node.pending = false;
                         node.event_owner = null;
-                        _ = self.pending.pop();
+                        self.removePending(node);
                     }
-                    node.event_request = try request.start(request.context, .{ .context = node, .complete = completeEvent });
+                    const handle = try request.start(request.context, .{ .context = node, .complete = completeEvent });
+                    // Guard synchronous re-entrant completion inside `start`.
+                    if (node.pending and node.event_owner != null) {
+                        node.event_request = handle;
+                    } else {
+                        handle.dispose();
+                    }
+                    return false;
                 },
             }
         }
@@ -677,17 +1019,9 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
         fn completeEvent(context: *anyopaque, result: Result(T)) void {
             const node: *NodeType = @ptrCast(@alignCast(context));
             const self: *Self = @ptrCast(@alignCast(node.event_owner orelse return));
-            // The provider owns its completed request. Never dispose a
-            // handle after delivery, and remove the node before reentering
-            // refresh (which may request expanded children).
             node.event_request = null;
             node.event_owner = null;
-            node.pending = false;
-            for (self.pending.items, 0..) |candidate, index| {
-                if (candidate != node) continue;
-                _ = self.pending.swapRemove(index);
-                break;
-            }
+            self.removePending(node);
             self.applyResult(node, result, node.refresh_recursive);
             if (self.on_change) |listener| listener.callback(listener.context);
         }
@@ -710,8 +1044,30 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             }
         }
 
-        fn setNodeChildren(self: *Self, node: *NodeType, items: []const T, recursive: bool) anyerror!void {
+        fn setNodeChildren(self: *Self, node: *NodeType, raw_items: []const T, recursive: bool) anyerror!void {
             self.cancelNodePending(node);
+
+            var sorted_stack: [64]T = undefined;
+            var sorted_heap: ?[]T = null;
+            defer if (sorted_heap) |buf| self.allocator.free(buf);
+            const items: []const T = if (self.sorter != null and raw_items.len > 1) blk: {
+                const buf: []T = if (raw_items.len <= sorted_stack.len)
+                    sorted_stack[0..raw_items.len]
+                else inner: {
+                    const h = try self.allocator.alloc(T, raw_items.len);
+                    sorted_heap = h;
+                    break :inner h;
+                };
+                @memcpy(buf, raw_items);
+                const SortCtx = struct {
+                    s: tree.TreeSorter(T),
+                    fn lessThan(ctx: @This(), a: T, b: T) bool {
+                        return ctx.s.compare(ctx.s.context, a, b) < 0;
+                    }
+                };
+                std.mem.sort(T, buf, SortCtx{ .s = self.sorter.? }, SortCtx.lessThan);
+                break :blk buf;
+            } else raw_items;
 
             var refresh_stack: [32]*NodeType = undefined;
             var refresh_stack_len: usize = 0;
@@ -728,7 +1084,7 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
 
             if (items.len == 0) {
                 for (node.children.items) |child| self.destroyNodeTree(child);
-                node.children.clearRetainingCapacity();
+                self.recycleChildren(&node.children);
             } else if (same_in_place) {
                 for (node.children.items, items) |child, element| {
                     child.parent = node;
@@ -747,15 +1103,81 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                     self.recycleChildren(&node.children);
                     node.children = try self.allocChildren(items.len);
                 }
+                try self.nodes.ensureUnusedCapacity(@intCast(items.len));
                 for (items) |element| {
                     const child = try self.createAsyncNode(node, element);
                     if (child.has_children and !child.default_collapsed) {
                         child.force_expanded = true;
                         try self.appendRefresh(&refresh_stack, &refresh_stack_len, &refresh_heap, child);
+                    } else if (child.has_children) {
+                        if (self.active_view_state) |state| {
+                            if (self.identity_provider) |id_prov| {
+                                if (state.expanded.get(id_prov.get_id(id_prov.context, element)) orelse false) {
+                                    child.force_expanded = true;
+                                    try self.appendRefresh(&refresh_stack, &refresh_stack_len, &refresh_heap, child);
+                                }
+                            }
+                        }
                     }
                     node.children.appendAssumeCapacity(child);
-                    try self.nodes.put(element, child);
+                    self.nodes.putAssumeCapacity(element, child);
                 }
+            } else if (self.identity_provider) |id_prov| {
+                // Identity-based reconciliation (upstream `asyncDataTree.ts:1225-1295`):
+                // preserves nodes and collapse states when new `T` instances share an ID.
+                var candidates = std.StringHashMap(*NodeType).init(self.allocator);
+                defer candidates.deinit();
+                try candidates.ensureTotalCapacity(@intCast(node.children.items.len));
+                for (node.children.items) |child| {
+                    if (child.element) |value| {
+                        candidates.putAssumeCapacity(id_prov.get_id(id_prov.context, value), child);
+                    }
+                }
+
+                var next = try self.allocChildren(items.len);
+                var next_owned = true;
+                errdefer if (next_owned) self.recycleChildren(&next);
+                try self.nodes.ensureUnusedCapacity(@intCast(items.len));
+
+                for (items) |element| {
+                    const id = id_prov.get_id(id_prov.context, element);
+                    if (candidates.fetchRemove(id)) |found| {
+                        const child = found.value;
+                        if (child.element) |old_el| {
+                            if (old_el != element) {
+                                if (self.nodes.get(old_el) == child) _ = self.nodes.remove(old_el);
+                                child.element = element;
+                                self.nodes.putAssumeCapacity(element, child);
+                            }
+                        }
+                        child.parent = node;
+                        child.depth = node.depth + 1;
+                        child.has_children = self.data_source.has_children(self.data_source.context, element);
+                        if (recursive and self.nodeCollapsed(child)) {
+                            self.destroyChildren(child);
+                            child.stale = true;
+                            child.loaded = false;
+                        } else if (recursive and child.has_children and !child.stale) {
+                            try self.appendRefresh(&refresh_stack, &refresh_stack_len, &refresh_heap, child);
+                        }
+                        next.appendAssumeCapacity(child);
+                    } else {
+                        const child = try self.createAsyncNode(node, element);
+                        if (child.has_children and !child.default_collapsed) {
+                            child.force_expanded = true;
+                            try self.appendRefresh(&refresh_stack, &refresh_stack_len, &refresh_heap, child);
+                        }
+                        self.nodes.putAssumeCapacity(element, child);
+                        next.appendAssumeCapacity(child);
+                    }
+                }
+
+                var iterator = candidates.valueIterator();
+                while (iterator.next()) |child| self.destroyNodeTree(child.*);
+
+                self.recycleChildren(&node.children);
+                node.children = next;
+                next_owned = false;
             } else {
                 var candidates = std.AutoHashMap(T, *NodeType).init(self.allocator);
                 defer candidates.deinit();
@@ -767,6 +1189,7 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                 var next = try self.allocChildren(items.len);
                 var next_owned = true;
                 errdefer if (next_owned) self.recycleChildren(&next);
+                try self.nodes.ensureUnusedCapacity(@intCast(items.len));
 
                 for (items) |element| {
                     if (candidates.fetchRemove(element)) |found| {
@@ -788,6 +1211,7 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                             child.force_expanded = true;
                             try self.appendRefresh(&refresh_stack, &refresh_stack_len, &refresh_heap, child);
                         }
+                        self.nodes.putAssumeCapacity(element, child);
                         next.appendAssumeCapacity(child);
                     }
                 }
@@ -795,9 +1219,6 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                 var iterator = candidates.valueIterator();
                 while (iterator.next()) |child| self.destroyNodeTree(child.*);
 
-                for (next.items) |child| {
-                    if (child.element) |value| try self.nodes.put(value, child);
-                }
                 self.recycleChildren(&node.children);
                 node.children = next;
                 next_owned = false;
@@ -806,11 +1227,6 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             node.stale = false;
             node.loaded = true;
             node.pending = false;
-
-            if (node.force_expanded and node != self.root and self.tree.has(node)) {
-                node.force_expanded = false;
-                _ = self.tree.setCollapsed(node, false, false) catch false;
-            }
 
             const refresh_count = if (refresh_heap.items.len > 0) refresh_heap.items.len else refresh_stack_len;
             if (node != self.root and node.children.items.len == 1 and refresh_count == 0) {
@@ -821,11 +1237,12 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                 }
             }
 
-            try self.renderNode(node);
-
+            // Recurse into expanded/auto-expanded children BEFORE the top-level
+            // `refreshAndRenderNode` / `applyResult` calls `renderNode(node)`
+            // ONCE, eliminating the O(K * V) intermediate render cascade.
             const refresh_items = if (refresh_heap.items.len > 0) refresh_heap.items else refresh_stack[0..refresh_stack_len];
             for (refresh_items) |child| {
-                try self.refreshNode(child, recursive);
+                _ = try self.refreshNode(child, recursive);
             }
         }
 
@@ -845,11 +1262,13 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
         }
 
         fn shouldAutoExpandSingleChild(self: *const Self, node: *NodeType) bool {
-            if (self.options.auto_expand_compressed_children and
-                self.tree.isCompressionEnabled() and
-                !self.isIncompressible(node.element.?))
-            {
-                return true;
+            if (comptime compressible) {
+                if (self.options.auto_expand_compressed_children and
+                    self.tree.isCompressionEnabled() and
+                    !self.isIncompressible(node.element.?))
+                {
+                    return true;
+                }
             }
             return self.options.auto_expand_single_children;
         }
@@ -878,59 +1297,50 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             }
         }
 
+        /// Projects `node`'s loaded subtree into the backing tree in ONE pass
+        /// via comptime adapter (zero intermediate arena element allocations),
+        /// updates `collapsible` (preventing stale twisties), and preserves
+        /// selection without scrolling the viewport.
         fn renderNode(self: *Self, node: *NodeType) !void {
             if (node != self.root and !self.tree.has(node)) return;
-            // The compressed model recreates its `Model.Node`s on every
-            // `setChildren`, so the list view cannot preserve selection by
-            // pointer across the refresh. Restore the selected async wrapper.
             const selected = self.selectionNode();
-            _ = self.render_arena.reset(.retain_capacity);
-            const arena_alloc = self.render_arena.allocator();
-            const elements: []CompressedElement = if (node.children.items.len == 0)
-                &.{}
-            else blk: {
-                const buf = try arena_alloc.alloc(CompressedElement, node.children.items.len);
-                for (node.children.items, 0..) |child, i| {
-                    buf[i] = try self.asTreeElement(arena_alloc, child);
+
+            if (node != self.root) {
+                _ = self.tree.setCollapsible(node, node.has_children) catch false;
+                if (node.force_expanded) {
+                    node.force_expanded = false;
+                    _ = self.tree.setCollapsed(node, false, false) catch false;
                 }
-                break :blk buf;
-            };
-            if (node == self.root) {
-                try self.tree.setChildren(null, elements);
+            }
+
+            if (comptime compressible) {
+                const reader = AsyncCompressedReader{ .owner = self };
+                const target: ?*NodeType = if (node == self.root) null else node;
+                try self.tree.setChildrenFrom(target, node.children.items, reader, .{});
             } else {
-                try self.tree.setChildren(node, elements);
+                const adapter = AsyncObjectAdapter{ .owner = self };
+                const parent_model = if (node == self.root)
+                    self.tree.model.model.root
+                else
+                    try self.tree.model.getNode(node);
+                try self.tree.model.spliceNodeFrom(
+                    parent_model,
+                    0,
+                    std.math.maxInt(usize),
+                    node.children.items,
+                    adapter,
+                    .{},
+                    true,
+                );
             }
+
+            // Preserve selected async wrapper without scrolling the viewport
+            // (matches upstream non-scrolling splice contract).
             if (selected) |value| {
-                if (self.tree.has(value) and value.element != null) self.tree.setSelectionElement(value);
-            }
-        }
-
-        fn asTreeElement(self: *Self, allocator: std.mem.Allocator, node: *NodeType) !CompressedElement {
-            const children: []CompressedElement = if (!node.stale and node.has_children and node.children.items.len > 0) blk: {
-                const buf = try allocator.alloc(CompressedElement, node.children.items.len);
-                for (node.children.items, 0..) |child, i| {
-                    buf[i] = try self.asTreeElement(allocator, child);
+                if (self.selectionNode() != value and self.tree.has(value) and value.element != null) {
+                    self.tree.setSelectionElementNoReveal(value);
                 }
-                break :blk buf;
-            } else &.{};
-
-            const collapsed: ?bool = if (node.stale)
-                true
-            else if (node.force_expanded) blk: {
-                node.force_expanded = false;
-                break :blk false;
-            } else if (!node.initialized)
-                node.default_collapsed
-            else
-                null;
-            node.initialized = true;
-            return .{
-                .element = node,
-                .children = children,
-                .collapsible = node.has_children,
-                .collapsed = collapsed,
-                .incompressible = node.element != null and self.isIncompressible(node.element.?),
-            };
+            }
         }
 
         fn compressedLast(compressed: *const CompressedNode) ?*NodeType {
@@ -938,9 +1348,8 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             return compressed.elements[compressed.elements.len - 1];
         }
 
-        fn filterNode(context: *anyopaque, model_node: ?*NodeType, parent_visibility: tree.TreeVisibility) tree.TreeVisibility {
+        fn filterNode(context: *anyopaque, node: *NodeType, parent_visibility: tree.TreeVisibility) tree.TreeVisibility {
             const self: *Self = @ptrCast(@alignCast(context));
-            const node = model_node orelse return parent_visibility;
             const value = node.element orelse return parent_visibility;
             const filter = self.filter orelse return parent_visibility;
             return filter.filter(filter.context, value, parent_visibility);
@@ -949,7 +1358,7 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
         fn destroyChildren(self: *Self, node: *NodeType) void {
             self.cancelNodePending(node);
             for (node.children.items) |child| self.destroyNodeTree(child);
-            node.children.clearRetainingCapacity();
+            self.recycleChildren(&node.children);
             node.stale = true;
             node.loaded = false;
             node.pending = false;
@@ -969,13 +1378,8 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
         }
 
         fn cancelNodePending(self: *Self, node: *NodeType) void {
-            if (!node.pending) return;
-            for (self.pending.items, 0..) |candidate, index| {
-                if (candidate == node) {
-                    _ = self.pending.swapRemove(index);
-                    break;
-                }
-            }
+            if (!node.pending and node.pending_index == null) return;
+            self.removePending(node);
             cancelDetachedRequest(node);
         }
 
@@ -986,6 +1390,7 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             node.event_owner = null;
             node.request = null;
             node.pending = false;
+            node.pending_index = null;
             if (event) |request| request.dispose();
             if (pending) |request| request.cancel(request.context);
         }
@@ -997,12 +1402,15 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
 
         pub fn handleKey(self: *Self, event: *const ui.KeyEvent) bool {
             if (!self.focused()) return false;
+            // Delegate to sticky scroll first so `.left`/`.right` navigate or
+            // collapse sticky headers rather than intercepting them here.
+            if (self.stickyScrollFocused()) return self.tree.handleKey(event);
             const selected = self.selectionNode() orelse return self.tree.handleKey(event);
             switch (event.key) {
                 .left => {
                     if (selected.element) |element| {
                         if (selected.has_children and !self.isCollapsed(element)) {
-                            _ = self.collapse(element, false);
+                            _ = self.collapse(element, event.mods.alt);
                             return true;
                         }
                     }
@@ -1017,13 +1425,19 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
                 .right => {
                     if (selected.element) |element| {
                         if (selected.has_children and self.isCollapsed(element)) {
-                            _ = self.expand(element, false);
+                            _ = self.expand(element, event.mods.alt);
                             return true;
                         }
-                        if (selected.children.items.len > 0) {
-                            const child = selected.children.items[0];
-                            if (child.element) |value| self.setSelectionElement(value);
-                            return true;
+                        if (self.tree.view.widget.selection()) |sel_idx| {
+                            if (sel_idx + 1 < self.tree.view.rendered.items.len) {
+                                const next_node = self.renderedNode(sel_idx + 1);
+                                if (next_node) |child| {
+                                    if (child.parent == selected) {
+                                        if (child.element) |value| self.setSelectionElement(value);
+                                        return true;
+                                    }
+                                }
+                            }
                         }
                     }
                     return true;
@@ -1044,7 +1458,7 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
             return self.tree.view.hasHoveredRow();
         }
 
-        pub fn stickyScrollNodes(self: *const Self) []const CompressedTree.ViewType.StickyNode {
+        pub fn stickyScrollNodes(self: *const Self) []const BackingTree.ViewType.StickyNode {
             return self.tree.stickyScrollNodes();
         }
 
@@ -1091,17 +1505,10 @@ fn AsyncTree(comptime TInput: type, comptime T: type, comptime compressible: boo
         pub fn nav(self: *Self, start: ?T) NavigatorFor(Self) {
             var index: isize = -1;
             if (start) |element| {
-                for (0..self.count()) |i| {
-                    const row = self.renderedRow(i) orelse continue;
-                    for (row.elements) |node| {
-                        if (node.element) |candidate| {
-                            if (candidate == element) {
-                                index = @intCast(i);
-                                break;
-                            }
-                        }
+                if (self.nodes.get(element)) |node| {
+                    if (self.tree.getListIndex(node) catch null) |idx| {
+                        index = @intCast(idx);
                     }
-                    if (index >= 0) break;
                 }
             }
             return .{ .tree = self, .index = index };

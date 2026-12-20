@@ -1,22 +1,25 @@
 // Port of the core view behavior of `src/vs/base/browser/ui/tree/abstractTree.ts`.
 //
 // Terminal adaptation: rows are mounted as retained DOM rows through
-// `ListWidget.renderDom`. `AbstractTreeForModel` keeps the view model-agnostic
-// so `CompressibleObjectTree` can drive it with `CompressedObjectTreeModel`,
-// the same composition as upstream's `CompressibleObjectTree extends
-// ObjectTree`. Filtering lives in the tree models; async nodes are wrapped by
-// `asyncDataTree.zig`. Drag/drop, context menus and the browser accessibility
-// layer are not ported.
+// `ListWidget.renderDom`. `AbstractTreeForModel` drives `ListWidget`
+// incrementally via the model's `on_did_splice_rendered_nodes` and
+// `on_did_splice_model` events (mirroring upstream `AbstractTree.setupModel`),
+// supporting `IndexTreeModel`, `ObjectTreeModel`, and `CompressedObjectTreeModel`.
+// `FindFilter` composes into the model's filter so `node.render_node_count` and
+// `self.rendered` stay consistent (including with sticky scroll). Drag/drop,
+// `TFilterData` generics, `TreeRenderer` / `ComposedTreeDelegate`, and the
+// browser ARIA accessibility layer are not ported in this slice.
 //
 // Sticky scroll is ported from `StickyScrollController`/`StickyScrollWidget`/
-// `StickyScrollFocus`. The terminal has no retained DOM overlay for sticky
-// nodes, so the controller recomputes the pinned ancestor rows before every
-// paint and projects them into the row host's sticky overlay. Rows are whole
-// cells, so a pinned row that upstream would clip in pixels at the viewport
-// edge is either painted whole or hidden (see `docs/terminal-ui.md`).
+// `StickyScrollFocus`, caching state across unchanged `(scroll_top,
+// viewport_height)` paints and reusing row buffers with zero per-frame
+// allocations. Rows are whole cells, so a pinned row that upstream would clip
+// in pixels at the viewport edge is either painted whole or hidden (see
+// `docs/terminal-ui.md`).
 
 const std = @import("std");
 const ui = @import("ui");
+const event_mod = @import("../../../common/event.zig");
 const list = @import("../list/list.zig");
 const list_widget = @import("../list/listWidget.zig");
 const object_tree = @import("./objectTreeModel.zig");
@@ -63,13 +66,14 @@ pub fn TreeNavigatorFor(comptime Tree: type) type {
     };
 }
 
-/// Port of IAbstractTreeViewState. The terminal ListWidget has one selected
-/// row and one focused row; the upstream focus and selection sets are
-/// adapted to a single identity each.
+/// Port of `IAbstractTreeViewState`. Preserves `focus`, primary `selection`
+/// (plus multi-selection in `selections`), `expanded` states by identity, and
+/// `scroll_top`.
 pub const AbstractTreeViewState = struct {
     arena: std.heap.ArenaAllocator,
     focus: ?[]const u8 = null,
     selection: ?[]const u8 = null,
+    selections: std.ArrayList([]const u8) = .empty,
     expanded: std.StringHashMapUnmanaged(bool) = .empty,
     scroll_top: f64 = 0,
 
@@ -102,9 +106,9 @@ pub const TreeFindMatchType = enum { fuzzy, contiguous };
 /// Type-erased controller surface registered by every AbstractTree-backed
 /// workbench owner with ListService.
 pub const TreeFindAccess = struct {
-    on_did_change_find_open_state: *@import("../../../common/event.zig").Emitter(bool),
-    on_did_change_find_pattern: *@import("../../../common/event.zig").Emitter([]const u8),
-    on_did_render_find: *@import("../../../common/event.zig").Emitter(void),
+    on_did_change_find_open_state: *event_mod.Emitter(bool),
+    on_did_change_find_pattern: *event_mod.Emitter([]const u8),
+    on_did_render_find: *event_mod.Emitter(void),
     context: *anyopaque,
     is_open: *const fn (context: *anyopaque) bool,
     open: *const fn (context: *anyopaque) void,
@@ -145,12 +149,6 @@ pub const StickyScrollNodeSourceRangeProvider = struct {
 
 /// Terminal tree options. `indent` is in cells (upstream uses pixels) and
 /// `render_indent_guides` follows `workbench.tree.renderIndentGuides`.
-///
-/// Sticky scroll mirrors upstream's `enableStickyScroll` /
-/// `stickyScrollMaxItemCount` / `stickyScrollMaxNodeHeight` options. The
-/// low-level tree defaults it off, like upstream's `AbstractTree`; the
-/// Explorer enables it from `workbench.tree.enableStickyScroll` (default
-/// true).
 pub const Options = struct {
     indent: usize = 2,
     render_indent_guides: RenderIndentGuides = .on_hover,
@@ -160,6 +158,7 @@ pub const Options = struct {
     sticky_scroll_node_source_range_provider: ?StickyScrollNodeSourceRangeProvider = null,
     multiple_selection_support: bool = true,
     expand_only_on_twistie_click: bool = false,
+    disable_expand_on_spacebar: bool = false,
 };
 
 /// Partial options accepted by `AbstractTree.updateOptions`. Zig has no
@@ -172,6 +171,7 @@ pub const OptionsUpdate = struct {
     sticky_scroll_max_node_height: ?f64 = null,
     multiple_selection_support: ?bool = null,
     expand_only_on_twistie_click: ?bool = null,
+    disable_expand_on_spacebar: ?bool = null,
 };
 
 /// Port of `StickyScrollNode` from `abstractTree.ts`. Heights and positions are
@@ -208,13 +208,28 @@ pub fn StickyScrollDelegate(comptime Node: type) type {
     };
 }
 
-/// View over any model exposing `Node`, `collectRendered` and
-/// `setCollapsedElement`. This mirrors upstream `AbstractTree`'s use of the
-/// `ITreeModel` contract instead of a concrete object model.
+/// View over any model exposing `Node`, incremental splice events,
+/// `getListIndex` / `getListIndexNode`, and `setCollapsedNode`. Mirrors
+/// upstream `AbstractTree`'s use of `ITreeModel`.
 pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
     const Node = Model.Node;
+    const ElementField = @FieldType(Node, "element");
+    const element_is_optional = @typeInfo(ElementField) == .optional;
+    const IndexModel = blk: {
+        if (@hasField(Model, "root") and @hasDecl(Model, "spliceNodeFrom")) {
+            break :blk Model;
+        }
+        const Inner = @FieldType(Model, "model");
+        if (@hasField(Inner, "root") and @hasDecl(Inner, "spliceNodeFrom")) {
+            break :blk Inner;
+        }
+        break :blk @FieldType(Inner, "model");
+    };
+    const IndexFilter = tree_mod.TreeFilter(@FieldType(IndexModel.Node, "element"));
 
     return struct {
+        const Self = @This();
+
         pub const StickyNode = StickyScrollNode(Node);
         pub const StickyDelegate = StickyScrollDelegate(Node);
 
@@ -241,32 +256,38 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         /// Upstream AbstractTree's focus/selection `Trait` identity provider,
         /// supplied by `ObjectTree` from its typed options.
         identity_provider: ?tree_mod.IdentityProvider(T) = null,
-        /// Elements of the selection and focus traits from the last
-        /// projection. Upstream traits keep node references; the model
-        /// destroys old nodes during a splice before `refresh` rebuilds the
-        /// projection, so the terminal model keeps the element values.
-        selection_traits: std.array_list.Managed(T),
-        focus_trait: ?T = null,
+        /// Retained node references for the selection, focus, and anchor traits
+        /// (upstream `Trait<T>`). Retaining `*Node` lets traits survive parent
+        /// collapse/expand and enables O(1) fast-path checks on model splices.
+        selection_nodes: std.ArrayList(*Node),
+        focus_node: ?*Node = null,
+        anchor_node: ?*Node = null,
+        /// Saved pre-splice selection/focus indices for fallback clamping when
+        /// no identity provider is installed and all trait nodes are deleted.
+        pre_splice_selected_index: ?usize = null,
+        pre_splice_focus_index: ?usize = null,
         /// Scratch projection returned by `getSelection`.
         selection_buffer: std.array_list.Managed(T),
-
-        /// Current sticky-scroll projection, top row first. Upstream keeps the
-        /// same state in `StickyScrollController`; the terminal recomputes it
-        /// before each paint because there is no retained DOM tree.
+        /// Model event subscriptions disposed in `deinit`.
+        splice_rendered_sub: ?event_mod.SignalSubscription = null,
+        splice_model_sub: ?event_mod.SignalSubscription = null,
+        /// Cached sticky-scroll projection, top row first.
         sticky_nodes: std.ArrayList(StickyNode),
         sticky_constrained: std.ArrayList(StickyNode),
+        sticky_row_buffer: std.ArrayList(ui.StickyRow),
         sticky_height: f64 = 0,
         sticky_delegate: ?StickyDelegate = null,
         sticky_focused: bool = false,
-        on_did_change_sticky_scroll_focused: @import("../../../common/event.zig").Emitter(bool),
+        on_did_change_sticky_scroll_focused: event_mod.Emitter(bool),
         sticky_focused_index: ?usize = null,
         sticky_hovered_index: ?usize = null,
+        sticky_dirty: bool = true,
+        sticky_last_scroll_top: f64 = -1,
+        sticky_last_viewport_height: f64 = -1,
         /// List rectangle used by the last sticky paint; hit testing and
         /// painting must agree on the clipped row geometry.
         sticky_rect: ui.Rect = .{},
-        /// Portable tree find state. The terminal has no find widget/input
-        /// row, so the controller state and commands live on the tree while
-        /// callers drive `find_pattern` directly.
+        /// Portable tree find state.
         find_open: bool = false,
         find_pattern: std.array_list.Managed(u8),
         find_previous_pattern: std.array_list.Managed(u8),
@@ -274,24 +295,49 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         find_match_type: TreeFindMatchType = .fuzzy,
         find_match_count: usize = 0,
         find_total_count: usize = 0,
-        /// Matching rows after the current find projection; consumed by the
-        /// terminal row decoration and next/previous navigation.
+        find_filter_installed: bool = false,
+        saved_index_filter: ?IndexFilter = null,
+        /// Matching rows (sorted ascending) after the current find projection.
         find_match_rows: std.ArrayList(usize),
         find_label_context: ?*anyopaque = null,
         find_label_provider: ?*const fn (context: *anyopaque, element: *const anyopaque) []const u8 = null,
-        on_did_change_find_open_state: @import("../../../common/event.zig").Emitter(bool),
-        on_did_change_find_pattern: @import("../../../common/event.zig").Emitter([]const u8),
-        on_did_render_find: @import("../../../common/event.zig").Emitter(void),
+        on_did_change_find_open_state: event_mod.Emitter(bool),
+        on_did_change_find_pattern: event_mod.Emitter([]const u8),
+        on_did_render_find: event_mod.Emitter(void),
+
+        fn indexModel(self: *Self) *IndexModel {
+            if (comptime Model == IndexModel) return self.model;
+            const Inner = @FieldType(Model, "model");
+            if (comptime Inner == IndexModel) return &self.model.model;
+            return &self.model.model.model;
+        }
+
+        fn indexModelConst(self: *const Self) *const IndexModel {
+            if (comptime Model == IndexModel) return self.model;
+            const Inner = @FieldType(Model, "model");
+            if (comptime Inner == IndexModel) return &self.model.model;
+            return &self.model.model.model;
+        }
+
+        fn nodeElement(node: *const Node) ?T {
+            if (comptime element_is_optional) {
+                return node.element;
+            }
+            if (node.parent == null) return null;
+            return node.element;
+        }
+
+        fn modelRoot(self: *Self) *Node {
+            return self.indexModel().root;
+        }
 
         pub fn init(
             allocator: std.mem.Allocator,
             model: *Model,
             options: Options,
-        ) !*AbstractTreeForModel(T, Model) {
-            const self = try allocator.create(AbstractTreeForModel(T, Model));
+        ) !*Self {
+            const self = try allocator.create(Self);
             errdefer allocator.destroy(self);
-            // Port of `validateStickySettings`: the sticky item count is at
-            // least one.
             var validated_options = options;
             validated_options.sticky_scroll_max_item_count =
                 @max(1, validated_options.sticky_scroll_max_item_count);
@@ -305,11 +351,12 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                 }),
                 .options = validated_options,
                 .rendered = std.array_list.Managed(*Node).init(allocator),
-                .selection_traits = std.array_list.Managed(T).init(allocator),
+                .selection_nodes = .empty,
                 .selection_buffer = std.array_list.Managed(T).init(allocator),
                 .sticky_nodes = .empty,
                 .on_did_change_sticky_scroll_focused = .init(allocator),
                 .sticky_constrained = .empty,
+                .sticky_row_buffer = .empty,
                 .find_pattern = std.array_list.Managed(u8).init(allocator),
                 .find_previous_pattern = std.array_list.Managed(u8).init(allocator),
                 .find_match_rows = .empty,
@@ -319,15 +366,26 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             };
             self.widget.view.delegate.context = @ptrCast(self);
             self.widget.multiple_selection_support = validated_options.multiple_selection_support;
-            try self.refresh();
+            errdefer self.deinit();
+
+            const im = self.indexModel();
+            self.splice_rendered_sub = try im.on_did_splice_rendered_nodes.listenDisposable(self, onModelSpliceRendered);
+            self.splice_model_sub = try im.on_did_splice_model.listenDisposable(self, onModelSpliceModel);
+
+            try self.syncInitialProjection();
             return self;
         }
 
-        pub fn deinit(self: *AbstractTreeForModel(T, Model)) void {
+        pub fn deinit(self: *Self) void {
+            if (self.find_filter_installed) {
+                self.indexModel().options.filter = self.saved_index_filter;
+                self.find_filter_installed = false;
+            }
+            if (self.splice_rendered_sub) |sub| sub.dispose();
+            if (self.splice_model_sub) |sub| sub.dispose();
             self.invalidateStickyScroll();
             self.sticky_constrained.deinit(self.allocator);
-            // Let list disposal detach the active find view before its
-            // subscriptions and the tree traits are released.
+            self.sticky_row_buffer.deinit(self.allocator);
             self.widget.deinit();
             self.on_did_change_sticky_scroll_focused.deinit();
             self.on_did_change_find_open_state.deinit();
@@ -335,7 +393,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             self.on_did_render_find.deinit();
             self.sticky_nodes.deinit(self.allocator);
             self.rendered.deinit();
-            self.selection_traits.deinit();
+            self.selection_nodes.deinit(self.allocator);
             self.selection_buffer.deinit();
             self.find_pattern.deinit();
             self.find_previous_pattern.deinit();
@@ -343,10 +401,284 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             self.allocator.destroy(self);
         }
 
+        fn syncInitialProjection(self: *Self) !void {
+            self.rendered.clearRetainingCapacity();
+            try self.indexModel().collectRendered(&self.rendered);
+            if (self.rendered.items.len == 0) {
+                self.find_total_count = 0;
+                self.find_match_count = 0;
+                return;
+            }
+            const elements: []const list.Element = @as([*]const list.Element, @ptrCast(self.rendered.items.ptr))[0..self.rendered.items.len];
+            try self.widget.splice(0, self.widget.count(), elements);
+            self.widget.selectOnly(0);
+            self.focus_index = 0;
+            self.syncTraitsFromRendered();
+            self.updateFindMatches();
+        }
+
+        /// Incremental handler for `IndexTreeModel.on_did_splice_rendered_nodes`
+        /// (mirrors upstream `AbstractTree.setupModel`). Runs in O(delta).
+        fn onModelSpliceRendered(data: IndexModel.ListSpliceData, self: *Self) anyerror!void {
+            self.sticky_dirty = true;
+            self.resetStickyState();
+
+            const old_len = self.rendered.items.len;
+            self.pre_splice_selected_index = self.widget.selection();
+            self.pre_splice_focus_index = self.focus_index;
+
+            const start = @min(data.start, old_len);
+            const delete_count = @min(data.delete_count, old_len - start);
+            const new_len = old_len - delete_count + data.elements.len;
+            const after = start + delete_count;
+            const tail_len = old_len - after;
+
+            try self.rendered.ensureTotalCapacity(new_len);
+            const buf = self.rendered.allocatedSlice();
+            if (tail_len > 0 and data.elements.len != delete_count) {
+                if (data.elements.len > delete_count) {
+                    std.mem.copyBackwards(*Node, buf[start + data.elements.len .. new_len], buf[after..old_len]);
+                } else {
+                    std.mem.copyForwards(*Node, buf[start + data.elements.len .. new_len], buf[after..old_len]);
+                }
+            }
+            if (data.elements.len > 0) {
+                @memcpy(buf[start .. start + data.elements.len], data.elements);
+            }
+            self.rendered.items.len = new_len;
+
+            const elements: []const list.Element = if (data.elements.len == 0)
+                &.{}
+            else
+                @as([*]const list.Element, @ptrCast(data.elements.ptr))[0..data.elements.len];
+
+            try self.widget.splice(start, delete_count, elements);
+
+            // Shift focus index across the splice range.
+            if (self.focus_index) |fi| {
+                if (fi >= after) {
+                    const delta: isize = @as(isize, @intCast(data.elements.len)) - @as(isize, @intCast(delete_count));
+                    self.focus_index = @intCast(@as(isize, @intCast(fi)) + delta);
+                } else if (fi >= start) {
+                    self.focus_index = null;
+                }
+            }
+
+            // Re-project retained traits that became visible again (e.g., when
+            // a collapsed parent of a previously selected/focused node expands).
+            if (data.elements.len > 0) {
+                if (self.selection_nodes.items.len > self.widget.getSelection().len) {
+                    self.reprojectSelectionToWidget();
+                }
+                if (self.focus_index == null) {
+                    if (self.focus_node) |fn_node| {
+                        if (self.getNodeIndex(fn_node)) |idx| {
+                            self.focus_index = idx;
+                        }
+                    }
+                }
+            }
+
+            // Initial population from empty: auto-select row 0 (matches
+            // existing terminal tree startup contract).
+            if (old_len == 0 and new_len > 0 and self.selection_nodes.items.len == 0 and self.focus_node == null) {
+                self.widget.selectOnly(0);
+                self.focus_index = 0;
+                self.syncTraitsFromRendered();
+            } else {
+                self.syncWidgetFocusIndices();
+            }
+
+            self.updateFindMatches();
+        }
+
+        /// Incremental handler for `IndexTreeModel.on_did_splice_model`
+        /// (mirrors upstream `Trait.onDidModelSplice`). Exits in O(1) when no
+        /// retained trait node was deleted.
+        fn onModelSpliceModel(ev: IndexModel.ModelSpliceEvent, self: *Self) anyerror!void {
+            if (ev.deleted_nodes.len == 0) return;
+            if (self.selection_nodes.items.len == 0 and self.focus_node == null and self.anchor_node == null) return;
+
+            var any_selection_deleted = false;
+            for (self.selection_nodes.items) |node| {
+                if (isNodeInSubtrees(node, ev.deleted_nodes)) {
+                    any_selection_deleted = true;
+                    break;
+                }
+            }
+            const focus_deleted = if (self.focus_node) |n| isNodeInSubtrees(n, ev.deleted_nodes) else false;
+            const anchor_deleted = if (self.anchor_node) |n| isNodeInSubtrees(n, ev.deleted_nodes) else false;
+            if (!any_selection_deleted and !focus_deleted and !anchor_deleted) return;
+
+            if (self.identity_provider) |identity| {
+                // Collect identity strings of only the deleted trait nodes,
+                // then scan only `ev.inserted_nodes` subtrees to remap them.
+                if (any_selection_deleted) {
+                    var write: usize = 0;
+                    for (self.selection_nodes.items) |node| {
+                        if (!isNodeInSubtrees(node, ev.deleted_nodes)) {
+                            self.selection_nodes.items[write] = node;
+                            write += 1;
+                        } else if (nodeElement(node)) |el| {
+                            const id = identity.get_id(identity.context, el);
+                            if (findNodeByIdInSubtrees(ev.inserted_nodes, identity, id)) |replacement| {
+                                if (std.mem.indexOfScalar(*Node, self.selection_nodes.items[0..write], replacement) == null) {
+                                    self.selection_nodes.items[write] = replacement;
+                                    write += 1;
+                                }
+                            }
+                        }
+                    }
+                    self.selection_nodes.items.len = write;
+                }
+
+                if (focus_deleted) {
+                    const old = self.focus_node.?;
+                    self.focus_node = null;
+                    if (nodeElement(old)) |el| {
+                        const id = identity.get_id(identity.context, el);
+                        self.focus_node = findNodeByIdInSubtrees(ev.inserted_nodes, identity, id);
+                    }
+                }
+
+                if (anchor_deleted) {
+                    const old = self.anchor_node.?;
+                    self.anchor_node = null;
+                    if (nodeElement(old)) |el| {
+                        const id = identity.get_id(identity.context, el);
+                        self.anchor_node = findNodeByIdInSubtrees(ev.inserted_nodes, identity, id);
+                    }
+                }
+            } else {
+                if (any_selection_deleted) {
+                    var write: usize = 0;
+                    for (self.selection_nodes.items) |node| {
+                        if (!isNodeInSubtrees(node, ev.deleted_nodes)) {
+                            self.selection_nodes.items[write] = node;
+                            write += 1;
+                        }
+                    }
+                    self.selection_nodes.items.len = write;
+                }
+                if (focus_deleted) self.focus_node = null;
+                if (anchor_deleted) self.anchor_node = null;
+            }
+
+            // Re-project surviving/remapped traits to the list widget.
+            const new_count = self.rendered.items.len;
+            if (any_selection_deleted) {
+                self.reprojectSelectionToWidget();
+                if (self.widget.getSelection().len == 0 and new_count > 0) {
+                    if (self.pre_splice_selected_index) |prev| {
+                        const clamped = @min(prev, new_count - 1);
+                        self.widget.selectOnly(clamped);
+                        self.selection_nodes.clearRetainingCapacity();
+                        self.selection_nodes.append(self.allocator, self.rendered.items[clamped]) catch {};
+                    }
+                }
+            }
+
+            if (focus_deleted) {
+                if (self.focus_node) |fn_node| {
+                    self.focus_index = self.getNodeIndex(fn_node);
+                } else if (new_count == 0) {
+                    self.focus_index = null;
+                } else if (self.pre_splice_focus_index) |prev| {
+                    if (self.pre_splice_selected_index != null and self.pre_splice_selected_index.? == prev) {
+                        self.focus_index = self.widget.selection();
+                    } else {
+                        self.focus_index = @min(prev, new_count - 1);
+                    }
+                    if (self.focus_index) |idx| {
+                        self.focus_node = if (idx < new_count) self.rendered.items[idx] else null;
+                    }
+                } else {
+                    self.focus_index = null;
+                }
+            } else if (self.focus_node) |fn_node| {
+                self.focus_index = self.getNodeIndex(fn_node);
+            }
+
+            self.syncWidgetFocusIndices();
+            self.syncFindDecorations();
+        }
+
+        /// Checks whether `target` is equal to or a descendant of any root in
+        /// `roots` by walking up `target.parent` (O(depth * roots.len), or
+        /// fast O(depth) since `roots` is checked at each ancestor).
+        fn isNodeInSubtrees(target: *const Node, roots: []const *Node) bool {
+            var cur: ?*const Node = target;
+            while (cur) |node| : (cur = node.parent) {
+                for (roots) |root| {
+                    if (node == root) return true;
+                }
+            }
+            return false;
+        }
+
+        fn findNodeByIdInSubtrees(
+            roots: []const *Node,
+            identity: tree_mod.IdentityProvider(T),
+            wanted_id: []const u8,
+        ) ?*Node {
+            for (roots) |root| {
+                if (findNodeByIdRecursive(root, identity, wanted_id)) |found| return found;
+            }
+            return null;
+        }
+
+        fn findNodeByIdRecursive(
+            node: *Node,
+            identity: tree_mod.IdentityProvider(T),
+            wanted_id: []const u8,
+        ) ?*Node {
+            if (nodeElement(node)) |el| {
+                if (std.mem.eql(u8, wanted_id, identity.get_id(identity.context, el))) return node;
+            }
+            for (node.children.items) |child| {
+                if (findNodeByIdRecursive(child, identity, wanted_id)) |found| return found;
+            }
+            return null;
+        }
+
+        fn reprojectSelectionToWidget(self: *Self) void {
+            var stack_buf: [32]usize = undefined;
+            var heap_buf: std.ArrayList(usize) = .empty;
+            defer heap_buf.deinit(self.allocator);
+            var stack_len: usize = 0;
+
+            for (self.selection_nodes.items) |node| {
+                const idx = self.getNodeIndex(node) orelse continue;
+                if (heap_buf.items.len == 0 and stack_len < stack_buf.len) {
+                    if (std.mem.indexOfScalar(usize, stack_buf[0..stack_len], idx) == null) {
+                        stack_buf[stack_len] = idx;
+                        stack_len += 1;
+                    }
+                } else {
+                    if (heap_buf.items.len == 0) {
+                        heap_buf.appendSlice(self.allocator, stack_buf[0..stack_len]) catch return;
+                    }
+                    if (std.mem.indexOfScalar(usize, heap_buf.items, idx) == null) {
+                        heap_buf.append(self.allocator, idx) catch return;
+                    }
+                }
+            }
+            const indices = if (heap_buf.items.len > 0) heap_buf.items else stack_buf[0..stack_len];
+            self.widget.selectOnlyArray(indices);
+        }
+
+        fn syncWidgetFocusIndices(self: *Self) void {
+            if (self.focus_index) |index| {
+                self.widget.setFocusIndices(&.{index});
+            } else {
+                self.widget.setFocusIndices(&.{});
+            }
+        }
+
         /// Port of `AbstractTree.updateOptions`: apply the supplied options
         /// and invalidate the sticky projection so the next paint reflects
         /// the new enablement and maximum.
-        pub fn updateOptions(self: *AbstractTreeForModel(T, Model), update: OptionsUpdate) void {
+        pub fn updateOptions(self: *Self, update: OptionsUpdate) void {
             if (update.indent) |value| self.options.indent = value;
             if (update.render_indent_guides) |value| self.options.render_indent_guides = value;
             if (update.enable_sticky_scroll) |value| self.options.enable_sticky_scroll = value;
@@ -359,6 +691,9 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             if (update.expand_only_on_twistie_click) |value| {
                 self.options.expand_only_on_twistie_click = value;
             }
+            if (update.disable_expand_on_spacebar) |value| {
+                self.options.disable_expand_on_spacebar = value;
+            }
             self.invalidateStickyScroll();
         }
 
@@ -368,52 +703,61 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         }
 
         fn getTemplateId(context: *anyopaque, _: list.Element) usize {
-            const self: *AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            const self: *Self = @ptrCast(@alignCast(context));
             return if (self.dom_renderer) |renderer| renderer.template_id else 0;
         }
 
         /// Installs the sticky-scroll delegate. `CompressibleObjectTree` sets
         /// the compressible delegate after construction because `Options` is
         /// not generic over the node type.
-        pub fn setStickyScrollDelegate(self: *AbstractTreeForModel(T, Model), delegate: ?StickyDelegate) void {
+        pub fn setStickyScrollDelegate(self: *Self, delegate: ?StickyDelegate) void {
             self.sticky_delegate = delegate;
             self.invalidateStickyScroll();
         }
 
-        pub fn stickyScrollNodes(self: *const AbstractTreeForModel(T, Model)) []const StickyNode {
+        pub fn stickyScrollNodes(self: *const Self) []const StickyNode {
             return self.sticky_nodes.items;
         }
 
-        pub fn stickyScrollHeight(self: *const AbstractTreeForModel(T, Model)) f64 {
+        pub fn stickyScrollHeight(self: *const Self) f64 {
             return self.sticky_height;
         }
 
-        pub fn stickyScrollFocused(self: *const AbstractTreeForModel(T, Model)) bool {
+        pub fn stickyScrollFocused(self: *const Self) bool {
             return self.sticky_focused;
         }
 
         /// Port of `StickyScrollFocus.getFocus`.
-        pub fn stickyScrollFocus(self: *const AbstractTreeForModel(T, Model)) ?*const Node {
+        pub fn stickyScrollFocus(self: *const Self) ?*const Node {
             if (!self.sticky_focused) return null;
             const index = self.sticky_focused_index orelse return null;
             if (index >= self.sticky_nodes.items.len) return null;
             return self.sticky_nodes.items[index].node;
         }
 
-        pub fn stickyScrollHovered(self: *const AbstractTreeForModel(T, Model)) ?usize {
+        pub fn stickyScrollHovered(self: *const Self) ?usize {
             return self.sticky_hovered_index;
+        }
+
+        fn resolveStickyNodeIndex(self: *const Self, sticky: StickyNode) ?usize {
+            if (self.getNodeIndex(sticky.node)) |idx| return idx;
+            // Synthesized compressed overflow sticky nodes are not in the model
+            // tree; fall back to the first covered rendered row index.
+            if (sticky.start_index < self.rendered.items.len) return sticky.start_index;
+            return null;
         }
 
         /// Port of `AbstractTree.handleStickyScrollMouseEvent`: a click on a
         /// pinned row reveals and selects the original node in the tree, so
         /// the row jumps back into the list under the remaining sticky rows.
-        fn activateStickyNode(self: *AbstractTreeForModel(T, Model), sticky_index: usize) void {
+        fn activateStickyNode(self: *Self, sticky_index: usize) void {
             if (sticky_index >= self.sticky_nodes.items.len) return;
             const sticky = self.sticky_nodes.items[sticky_index];
-            const node_index = self.getNodeIndex(sticky.node) orelse return;
+            const node_index = self.resolveStickyNodeIndex(sticky) orelse return;
+            const target_node = self.rendered.items[node_index];
 
             const element_scroll_top = self.widget.view.range_map.positionAt(@intCast(node_index));
-            const element_target_view_top = self.nodePositionTopBelowWidget(sticky.node);
+            const element_target_view_top = self.nodePositionTopBelowWidget(target_node);
             self.widget.view.setScrollTop(element_scroll_top - element_target_view_top);
             self.clearStickyScrollFocus();
             self.widget.setFocus(true);
@@ -422,9 +766,8 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             self.syncTraitsFromRendered();
         }
 
-        /// Port of `StickyScrollFocus.domFocus`. The terminal has no DOM focus,
-        /// so this only moves the tree's focus marker to the sticky widget.
-        pub fn focusStickyScroll(self: *AbstractTreeForModel(T, Model)) bool {
+        /// Port of `StickyScrollFocus.domFocus`.
+        pub fn focusStickyScroll(self: *Self) bool {
             if (self.sticky_nodes.items.len == 0) return false;
             if (!self.sticky_focused) {
                 self.sticky_focused_index = @min(self.sticky_focused_index orelse 0, self.sticky_nodes.items.len - 1);
@@ -434,29 +777,22 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             return true;
         }
 
-        /// StickyScrollFocus.onDidChangeHasFocus. Terminal listeners also
-        /// query the focused row synchronously, so publish the marker first.
-        fn setStickyScrollFocused(self: *AbstractTreeForModel(T, Model), has_focus: bool) void {
+        fn setStickyScrollFocused(self: *Self, has_focus: bool) void {
             if (self.sticky_focused == has_focus) return;
             self.sticky_focused = has_focus;
             self.on_did_change_sticky_scroll_focused.fire(has_focus) catch {};
         }
 
-        /// Leaves the sticky widget and returns the focus marker to the list.
-        /// Upstream does this from `view.onDidFocus` and `onBlur`; it keeps the
-        /// passive sticky index so Tab returns to the same pinned row.
-        pub fn clearStickyScrollFocus(self: *AbstractTreeForModel(T, Model)) void {
+        pub fn clearStickyScrollFocus(self: *Self) void {
             self.setStickyScrollFocused(false);
         }
 
-        /// True while the pointer is over a list row (including the sticky
-        /// widget's pinned rows). Used for the clickable-row pointer shape.
-        pub fn hasHoveredRow(self: *const AbstractTreeForModel(T, Model)) bool {
+        pub fn hasHoveredRow(self: *const Self) bool {
             return self.sticky_hovered_index != null or self.widget.hasHoveredRow();
         }
 
         /// Row of the sticky widget under viewport cell `(x, y)`, if any.
-        pub fn stickyRowAt(self: *const AbstractTreeForModel(T, Model), x: usize, y: usize) ?usize {
+        pub fn stickyRowAt(self: *const Self, x: usize, y: usize) ?usize {
             if (self.sticky_nodes.items.len == 0) return null;
             const left = self.sticky_rect.x.snap();
             const top = self.sticky_rect.y.snap();
@@ -471,17 +807,32 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             return null;
         }
 
-        /// Port of `StickyScrollController.update`. Returns nothing and keeps
-        /// the previous (empty) state on allocation failure, like a paint-time
-        /// widget that simply does not appear.
-        fn updateStickyScroll(self: *AbstractTreeForModel(T, Model)) void {
+        /// Port of `StickyScrollController.update`: caches the sticky state for
+        /// unchanged `(scroll_top, viewport_height)` so steady-state paints do
+        /// not re-walk ancestors or re-invoke source-range providers.
+        fn updateStickyScroll(self: *Self) void {
             if (!self.options.enable_sticky_scroll) {
-                self.invalidateStickyScroll();
+                if (self.sticky_nodes.items.len > 0 or self.sticky_focused or !self.sticky_dirty) {
+                    self.invalidateStickyScroll();
+                }
                 return;
             }
 
+            const scroll_top = self.widget.view.scroll_top;
+            const viewport_height = self.widget.view.viewport_height;
+            if (!self.sticky_dirty and
+                self.sticky_last_scroll_top == scroll_top and
+                self.sticky_last_viewport_height == viewport_height)
+            {
+                return;
+            }
+
+            self.sticky_last_scroll_top = scroll_top;
+            self.sticky_last_viewport_height = viewport_height;
+            self.sticky_dirty = false;
+
             self.resetStickyState();
-            if (self.widget.view.viewport_height <= 0 or self.widget.view.scroll_top <= 0) {
+            if (viewport_height <= 0 or scroll_top <= 0) {
                 self.clampStickyScrollFocus();
                 return;
             }
@@ -497,21 +848,22 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             self.clampStickyScrollFocus();
         }
 
-        fn resetStickyState(self: *AbstractTreeForModel(T, Model)) void {
+        fn resetStickyState(self: *Self) void {
             if (self.sticky_delegate) |delegate| delegate.reset(delegate.context);
             self.sticky_nodes.clearRetainingCapacity();
             self.sticky_constrained.clearRetainingCapacity();
             self.sticky_height = 0;
         }
 
-        fn invalidateStickyScroll(self: *AbstractTreeForModel(T, Model)) void {
+        fn invalidateStickyScroll(self: *Self) void {
+            self.sticky_dirty = true;
             self.resetStickyState();
             self.setStickyScrollFocused(false);
             self.sticky_focused_index = null;
             self.sticky_hovered_index = null;
         }
 
-        fn clampStickyScrollFocus(self: *AbstractTreeForModel(T, Model)) void {
+        fn clampStickyScrollFocus(self: *Self) void {
             if (self.sticky_nodes.items.len == 0) {
                 self.setStickyScrollFocused(false);
                 self.sticky_focused_index = null;
@@ -528,7 +880,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             }
         }
 
-        fn getNodeAtHeight(self: *AbstractTreeForModel(T, Model), height: f64) ?*Node {
+        fn getNodeAtHeight(self: *Self, height: f64) ?*Node {
             const position = if (height == 0)
                 self.widget.view.scroll_top
             else
@@ -540,7 +892,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             return self.rendered.items[value];
         }
 
-        fn findStickyState(self: *AbstractTreeForModel(T, Model), first_visible: *Node) !void {
+        fn findStickyState(self: *Self, first_visible: *Node) !void {
             var first_under: *Node = first_visible;
             var sticky_nodes_height: f64 = 0;
             var previous: ?*const Node = null;
@@ -565,12 +917,12 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             }
         }
 
-        fn getNextVisibleNode(self: *AbstractTreeForModel(T, Model), previous: StickyNode) ?*Node {
+        fn getNextVisibleNode(self: *Self, previous: StickyNode) ?*Node {
             return self.getNodeAtHeight(previous.position + previous.height);
         }
 
         fn getNextStickyNode(
-            self: *AbstractTreeForModel(T, Model),
+            self: *Self,
             first_visible_under: *Node,
             previous: ?*const Node,
             sticky_nodes_height: f64,
@@ -599,7 +951,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                 sticky_viewport_bottom + height < source_node_top + source_range.end;
 
             const render_count = next_node.render_node_count;
-            if (render_count == 0) return null;
+            if (render_count == 0 or index + render_count > self.rendered.items.len) return null;
             const range = NodeRange{
                 .start_index = index,
                 .end_index = index + render_count - 1,
@@ -616,7 +968,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         }
 
         fn getStickyScrollNodeSourceRange(
-            self: *AbstractTreeForModel(T, Model),
+            self: *Self,
             node: *const Node,
         ) ?StickyScrollNodeSourceRange {
             const default_range = StickyScrollNodeSourceRange{
@@ -624,13 +976,13 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                 .end = self.getNodeHeight(node),
             };
             const provider = self.options.sticky_scroll_node_source_range_provider orelse return default_range;
-            const element = node.element orelse return default_range;
+            const element = nodeElement(node) orelse return default_range;
             var value = element;
             return provider.get(provider.context, @ptrCast(&value), default_range);
         }
 
         fn getStickyScrollNodeHeight(
-            self: *AbstractTreeForModel(T, Model),
+            self: *Self,
             source_range: StickyScrollNodeSourceRange,
             current_sticky_nodes_height: f64,
         ) f64 {
@@ -646,17 +998,17 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             return @min(height, available);
         }
 
-        fn getNodeHeight(self: *AbstractTreeForModel(T, Model), node: *const Node) f64 {
+        fn getNodeHeight(self: *Self, node: *const Node) f64 {
             return self.widget.view.delegate.height(@ptrCast(node));
         }
 
-        fn clampNodeHeight(self: *AbstractTreeForModel(T, Model), height: f64) f64 {
+        fn clampNodeHeight(self: *Self, height: f64) f64 {
             const max = self.options.sticky_scroll_max_node_height orelse return height;
             return @min(height, max);
         }
 
         fn createStickyScrollNode(
-            self: *AbstractTreeForModel(T, Model),
+            self: *Self,
             node: *Node,
             range: NodeRange,
             current_sticky_nodes_height: f64,
@@ -677,17 +1029,18 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             };
         }
 
-        fn getNodeIndex(self: *const AbstractTreeForModel(T, Model), node: *const Node) ?usize {
-            for (self.rendered.items, 0..) |candidate, index| {
-                if (candidate == node) return index;
-            }
+        /// O(depth + preceding siblings) lookup via `IndexTreeModel.getListIndex`,
+        /// replacing the previous O(N) linear scan over `self.rendered`.
+        fn getNodeIndex(self: *const Self, node: *const Node) ?usize {
+            const idx = self.indexModelConst().getListIndex(node) orelse return null;
+            if (idx < self.rendered.items.len and self.rendered.items[idx] == node) return idx;
             return null;
         }
 
-        fn getNodeRange(self: *const AbstractTreeForModel(T, Model), node: *const Node) ?NodeRange {
+        fn getNodeRange(self: *const Self, node: *const Node) ?NodeRange {
             const start_index = self.getNodeIndex(node) orelse return null;
             const render_count = node.render_node_count;
-            if (render_count == 0) return null;
+            if (render_count == 0 or start_index + render_count > self.rendered.items.len) return null;
             return .{
                 .start_index = start_index,
                 .end_index = start_index + render_count - 1,
@@ -695,7 +1048,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         }
 
         fn getAncestorUnderPrevious(
-            self: *const AbstractTreeForModel(T, Model),
+            self: *const Self,
             node: *const Node,
             previous: ?*const Node,
         ) ?*Node {
@@ -712,22 +1065,20 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             return null;
         }
 
-        fn getParentNode(self: *const AbstractTreeForModel(T, Model), node: *Node) ?*Node {
+        fn getParentNode(self: *const Self, node: *Node) ?*Node {
             _ = self;
             const parent = node.parent orelse return null;
-            // The virtual model root has no element and is never a sticky row.
-            // Upstream's object model exposes it as the null element.
             if (parent.parent == null) return null;
             return parent;
         }
 
-        fn nodeIsUncollapsedParent(self: *const AbstractTreeForModel(T, Model), node: *const Node) bool {
+        fn nodeIsUncollapsedParent(self: *const Self, node: *const Node) bool {
             _ = self;
             return node.render_node_count > 1;
         }
 
         fn calculateStickyNodePosition(
-            self: *AbstractTreeForModel(T, Model),
+            self: *Self,
             last_descendant_index: usize,
             sticky_row_position_top: f64,
             sticky_node_height: f64,
@@ -746,7 +1097,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             return sticky_row_position_top;
         }
 
-        fn constrainStickyNodes(self: *AbstractTreeForModel(T, Model)) !void {
+        fn constrainStickyNodes(self: *Self) !void {
             if (self.sticky_nodes.items.len == 0) return;
 
             const maximum_sticky_widget_height = self.widget.view.viewport_height * 0.4;
@@ -770,7 +1121,6 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                 self.sticky_nodes.clearRetainingCapacity();
                 try self.sticky_nodes.appendSlice(self.allocator, self.sticky_constrained.items);
             } else {
-                // Port of `DefaultStickyScrollDelegate`.
                 var keep: usize = self.sticky_nodes.items.len;
                 for (self.sticky_nodes.items, 0..) |sticky, index| {
                     const bottom = sticky.position + sticky.height;
@@ -789,15 +1139,12 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             if (self.sticky_nodes.items.len > self.options.sticky_scroll_max_item_count or
                 constrained_last.position + constrained_last.height > maximum_sticky_widget_height)
             {
-                // Upstream throws when a delegate violates the sticky
-                // constraints; keep the failure typed and hide the widget.
                 return error.StickyScrollDelegateViolation;
             }
         }
 
-        /// Port of `StickyScrollController.nodePositionTopBelowWidget`: the
-        /// number of rows hidden by the sticky widget above `node`.
-        pub fn nodePositionTopBelowWidget(self: *AbstractTreeForModel(T, Model), node: *const Node) f64 {
+        /// Port of `StickyScrollController.nodePositionTopBelowWidget`.
+        pub fn nodePositionTopBelowWidget(self: *Self, node: *const Node) f64 {
             var widget_height: f64 = 0;
             var ancestor_count: usize = 0;
             var current = self.getParentNode(@constCast(node));
@@ -812,7 +1159,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             return widget_height;
         }
 
-        fn lastStickyNodePartiallyVisible(self: *const AbstractTreeForModel(T, Model)) bool {
+        fn lastStickyNodePartiallyVisible(self: *const Self) bool {
             const sticky_count = self.sticky_nodes.items.len;
             if (sticky_count == 0) return false;
             const last = self.sticky_nodes.items[sticky_count - 1];
@@ -821,7 +1168,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             return second_last.position + second_last.height != last.position;
         }
 
-        fn setStickyFocusedElement(self: *AbstractTreeForModel(T, Model), sticky_index: usize) void {
+        fn setStickyFocusedElement(self: *Self, sticky_index: usize) void {
             if (sticky_index >= self.sticky_nodes.items.len) return;
             self.sticky_focused_index = sticky_index;
             self.setStickyScrollFocused(true);
@@ -832,7 +1179,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             }
         }
 
-        fn scrollNodeUnderWidget(self: *AbstractTreeForModel(T, Model), node_index: usize) void {
+        fn scrollNodeUnderWidget(self: *Self, node_index: usize) void {
             const sticky_count = self.sticky_nodes.items.len;
             if (sticky_count == 0) return;
             if (node_index >= self.rendered.items.len) return;
@@ -847,12 +1194,10 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             self.widget.view.setScrollTop(element_scroll_top - element_target_view_top);
         }
 
-        fn moveStickyFocusIntoTree(self: *AbstractTreeForModel(T, Model)) void {
+        fn moveStickyFocusIntoTree(self: *Self) void {
             const sticky_count = self.sticky_nodes.items.len;
             if (sticky_count == 0) return;
             const last = self.sticky_nodes.items[sticky_count - 1];
-            // Upstream `onKeyDown`: move into the first child of the last
-            // sticky node (startIndex + 1), not past its whole subtree.
             const node_index = last.start_index + 1;
             if (node_index >= self.rendered.items.len) return;
             self.clearStickyScrollFocus();
@@ -862,53 +1207,56 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             self.scrollNodeUnderWidget(node_index);
         }
 
-        /// Port of `revealFocusedStickyScroll`: focus/select the sticky node in
-        /// the tree, optionally collapsing it (`list.stickyScroll.collapse`).
-        fn revealFocusedSticky(self: *AbstractTreeForModel(T, Model), collapse: bool) void {
-            const node = self.stickyScrollFocus() orelse return;
-            self.setSelectionNode(@constCast(node));
+        const StickyScrollAction = enum { focus, collapse, select, reveal_and_select, reveal_and_collapse };
+
+        fn revealFocusedStickyScroll(self: *Self, action: StickyScrollAction) void {
+            if (!self.sticky_focused) return;
+            const sticky_index = self.sticky_focused_index orelse return;
+            if (sticky_index >= self.sticky_nodes.items.len) return;
+            const sticky = self.sticky_nodes.items[sticky_index];
+            const index = self.resolveStickyNodeIndex(sticky) orelse return;
+            const target_node = self.rendered.items[index];
+
             self.widget.setFocus(true);
             self.clearStickyScrollFocus();
-            if (!collapse) return;
 
-            const element = node.element orelse return;
-            _ = self.model.setCollapsedElement(element, true, false) catch return;
-            self.refresh() catch {};
-        }
-
-        const StickyScrollAction = enum { focus, collapse, select };
-
-        fn revealFocusedStickyScroll(self: *AbstractTreeForModel(T, Model), action: StickyScrollAction) void {
-            const node = self.stickyScrollFocus() orelse return;
-            const index = self.getNodeIndex(node) orelse return;
-            self.focus_index = index;
-            self.widget.setFocus(true);
-            self.clearStickyScrollFocus();
-            self.syncTraitsFromRendered();
             switch (action) {
-                .focus => {},
-                .select => self.setSelectionIndices(&.{index}),
+                .focus => {
+                    self.focus_index = index;
+                    self.syncTraitsFromRendered();
+                },
+                .select => {
+                    self.focus_index = index;
+                    self.setSelectionIndices(&.{index});
+                },
                 .collapse => {
-                    const element = node.element orelse return;
-                    _ = self.model.setCollapsedElement(element, true, false) catch return;
-                    self.refresh() catch {};
+                    self.focus_index = index;
+                    self.syncTraitsFromRendered();
+                    _ = self.indexModel().setCollapsedNode(target_node, true, false) catch {};
+                },
+                .reveal_and_select => {
+                    self.setSelectionNode(target_node);
+                },
+                .reveal_and_collapse => {
+                    self.setSelectionNode(target_node);
+                    _ = self.indexModel().setCollapsedNode(target_node, true, false) catch {};
                 },
             }
         }
 
-        pub fn stickyScrollCollapseFocused(self: *AbstractTreeForModel(T, Model)) void {
+        pub fn stickyScrollCollapseFocused(self: *Self) void {
             self.revealFocusedStickyScroll(.collapse);
         }
 
-        pub fn stickyScrollSelectFocused(self: *AbstractTreeForModel(T, Model)) void {
+        pub fn stickyScrollSelectFocused(self: *Self) void {
             self.revealFocusedStickyScroll(.select);
         }
 
-        pub fn stickyScrollToggleExpandFocused(self: *AbstractTreeForModel(T, Model)) void {
+        pub fn stickyScrollToggleExpandFocused(self: *Self) void {
             self.revealFocusedStickyScroll(.focus);
         }
 
-        fn onStickyScrollKey(self: *AbstractTreeForModel(T, Model), event: *const ui.KeyEvent) bool {
+        fn onStickyScrollKey(self: *Self, event: *const ui.KeyEvent) bool {
             self.updateStickyScroll();
             if (self.sticky_nodes.items.len == 0) {
                 self.clearStickyScrollFocus();
@@ -930,25 +1278,20 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                     }
                     return true;
                 },
-                // `list.stickyScroll.collapse` (higher priority than
-                // list.collapse while the sticky widget is focused).
                 .left => {
-                    self.revealFocusedSticky(true);
+                    self.revealFocusedStickyScroll(.reveal_and_collapse);
                     return true;
                 },
-                // `list.stickyScrollselect` / `list.stickyScrolltoggleExpand`:
-                // reveal the sticky node in the tree.
                 .enter => {
-                    self.revealFocusedSticky(false);
+                    self.revealFocusedStickyScroll(.reveal_and_select);
                     return true;
                 },
                 .char => |ch| {
                     if (ch == ' ') {
-                        self.revealFocusedSticky(false);
+                        self.revealFocusedStickyScroll(.reveal_and_select);
                         return true;
                     }
                 },
-                // Terminal adaptation: upstream leaves the widget with Tab.
                 .tab, .backtab, .escape => {
                     self.clearStickyScrollFocus();
                     return true;
@@ -958,20 +1301,20 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             return false;
         }
 
-        pub fn setFocus(self: *AbstractTreeForModel(T, Model), focus: bool) void {
+        pub fn setFocus(self: *Self, focus: bool) void {
             if (!focus) self.clearStickyScrollFocus();
             self.widget.setFocus(focus);
         }
 
-        pub fn focused(self: *const AbstractTreeForModel(T, Model)) bool {
+        pub fn focused(self: *const Self) bool {
             return self.widget.focused;
         }
 
-        pub fn count(self: *const AbstractTreeForModel(T, Model)) usize {
+        pub fn count(self: *const Self) usize {
             return self.widget.count();
         }
 
-        pub fn selection(self: *AbstractTreeForModel(T, Model)) ?*Node {
+        pub fn selection(self: *Self) ?*Node {
             const index = self.widget.selection() orelse return null;
             if (index >= self.rendered.items.len) return null;
             return self.rendered.items[index];
@@ -980,34 +1323,46 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         /// Port of `AbstractTree.getSelection`: the selected elements in
         /// trait order. The slice is owned by the view and replaced by the
         /// next call.
-        pub fn getSelection(self: *AbstractTreeForModel(T, Model)) []const T {
+        pub fn getSelection(self: *Self) []const T {
             self.selection_buffer.clearRetainingCapacity();
             for (self.widget.getSelection()) |index| {
                 if (index >= self.rendered.items.len) continue;
-                const element = self.rendered.items[index].element orelse continue;
+                const element = nodeElement(self.rendered.items[index]) orelse continue;
                 self.selection_buffer.append(element) catch break;
             }
             return self.selection_buffer.items;
         }
 
-        /// Terminal focus/selection snapshot for listSelectionNavigation's
-        /// `updateFocus`. The port tracks a single focus row.
-        pub fn focusIndex(self: *const AbstractTreeForModel(T, Model)) ?usize {
+        pub fn getAnchor(self: *const Self) ?T {
+            const node = self.anchor_node orelse return null;
+            return nodeElement(node);
+        }
+
+        pub fn setAnchor(self: *Self, element: ?T) void {
+            if (element) |el| {
+                if (self.lookupNodeByElement(el)) |node| {
+                    self.anchor_node = node;
+                    self.widget.anchor = self.getNodeIndex(node);
+                    return;
+                }
+            }
+            self.anchor_node = null;
+            self.widget.anchor = null;
+        }
+
+        pub fn focusIndex(self: *const Self) ?usize {
             return self.focus_index;
         }
 
-        /// Upstream `updateFocus` copies the new focus indices into selection.
-        /// Tree owners use the same index-based path as WorkbenchList.
-        pub fn setSelectionIndices(self: *AbstractTreeForModel(T, Model), indexes: []const usize) void {
+        pub fn setSelectionIndices(self: *Self, indexes: []const usize) void {
             self.widget.selectOnlyArray(indexes);
             self.syncTraitsFromRendered();
         }
 
-        /// Port of the tree branch of upstream `list.selectAll`: select the
-        /// visible subtree of the focused/selected scope, then include the
-        /// scope itself when the old selection already covered exactly that
-        /// subtree.
-        pub fn selectAll(self: *AbstractTreeForModel(T, Model)) void {
+        /// Port of the tree branch of upstream `list.selectAll`: runs in O(K)
+        /// by slicing the contiguous rendered range `[start..start + count]`
+        /// instead of O(N^2) per-child linear lookups.
+        pub fn selectAll(self: *Self) void {
             const selected = self.widget.getSelection();
             const selection_len = selected.len;
             var start_node: ?*Node = null;
@@ -1030,36 +1385,39 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                     if (parent.parent != null) scope = parent;
                 }
             }
-            const root = traversal_root orelse self.model.getNode(null) catch return;
-            var next: std.array_list.Managed(usize) = .init(self.allocator);
-            defer next.deinit();
-            self.appendSelectAllNodes(root, &next);
-            if (scope) |parent| {
-                if (selection_len == next.items.len) {
-                    if (self.getNodeIndex(parent)) |index| {
-                        next.insert(0, index) catch {};
-                    }
+            const root = traversal_root orelse self.modelRoot();
+            var range_start: usize = 0;
+            var range_len: usize = 0;
+            if (root == self.modelRoot()) {
+                range_start = 0;
+                range_len = self.rendered.items.len;
+            } else if (self.getNodeIndex(root)) |root_idx| {
+                range_start = root_idx + 1;
+                range_len = @min(root.render_node_count -| 1, self.rendered.items.len -| range_start);
+            } else {
+                return;
+            }
+
+            const include_scope = if (scope != null and selection_len == range_len) true else false;
+            const total = range_len + @as(usize, if (include_scope) 1 else 0);
+            var next: std.ArrayList(usize) = .empty;
+            defer next.deinit(self.allocator);
+            next.ensureTotalCapacity(self.allocator, total) catch return;
+
+            if (include_scope) {
+                if (self.getNodeIndex(scope.?)) |scope_idx| {
+                    next.appendAssumeCapacity(scope_idx);
                 }
+            }
+            for (0..range_len) |offset| {
+                next.appendAssumeCapacity(range_start + offset);
             }
             self.setSelectionIndices(next.items);
         }
 
-        fn appendSelectAllNodes(
-            self: *AbstractTreeForModel(T, Model),
-            node: *Node,
-            out: *std.array_list.Managed(usize),
-        ) void {
-            for (node.children.items) |child| {
-                if (!child.visible) continue;
-                const index = self.getNodeIndex(child) orelse continue;
-                out.append(index) catch continue;
-                if (!child.collapsed) self.appendSelectAllNodes(child, out);
-            }
-        }
-
         /// Port of `list.focusParent`: move the single focus trait to the
         /// current row's parent without changing selection.
-        pub fn focusParent(self: *AbstractTreeForModel(T, Model)) void {
+        pub fn focusParent(self: *Self) void {
             const node = self.focusedNode() orelse return;
             const parent = node.parent orelse return;
             if (parent.parent == null) return;
@@ -1068,110 +1426,93 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             self.syncTraitsFromRendered();
         }
 
-        pub fn collapseAll(self: *AbstractTreeForModel(T, Model)) void {
-            const root = self.model.getNode(null) catch return;
-            for (root.children.items) |child| {
-                const element = child.element orelse continue;
-                if (@hasDecl(Model, "setCollapsedElement")) {
-                    _ = self.model.setCollapsedElement(element, true, true) catch {};
-                } else {
-                    _ = self.model.setCollapsed(element, true, true) catch {};
-                }
-            }
-            self.refresh() catch {};
+        pub fn collapseAll(self: *Self) void {
+            _ = self.indexModel().setCollapsedNode(self.modelRoot(), true, true) catch {};
         }
 
-        pub fn collapseAllToFocus(self: *AbstractTreeForModel(T, Model)) void {
+        pub fn collapseAllToFocus(self: *Self) void {
             const focus_index = self.focus_index orelse return;
             if (focus_index >= self.rendered.items.len) return;
             const node = self.rendered.items[focus_index];
-            if (node.element) |element| {
-                if (@hasDecl(Model, "setCollapsedElement")) {
-                    _ = self.model.setCollapsedElement(element, true, true) catch {};
-                } else {
-                    _ = self.model.setCollapsed(element, true, true) catch {};
-                }
-                self.refresh() catch {};
-            }
+            _ = self.indexModel().setCollapsedNode(node, true, true) catch {};
             const index = self.getNodeIndex(node) orelse return;
             self.focus_index = index;
             self.setSelectionIndices(&.{index});
             self.widget.anchor = index;
+            self.anchor_node = node;
         }
 
-        /// Port of `AbstractTree.setSelection(elements)`. Elements that are
-        /// not in the rendered projection are ignored instead of throwing a
-        /// model error, matching the terminal tree's forgiving lookups.
-        pub fn setSelection(self: *AbstractTreeForModel(T, Model), elements: []const T) void {
-            var indexes: std.array_list.Managed(usize) = .init(self.allocator);
-            defer indexes.deinit();
-            indexes.ensureTotalCapacity(elements.len) catch return;
-            for (elements) |element| {
-                for (self.rendered.items, 0..) |node, index| {
-                    if (node.element) |candidate| {
-                        if (std.meta.eql(candidate, element)) {
-                            indexes.appendAssumeCapacity(index);
-                            break;
-                        }
-                    }
+        fn lookupNodeByElement(self: *Self, element: T) ?*Node {
+            if (@hasDecl(Model, "getNode") and comptime Model != IndexModel) {
+                return self.model.getNode(element) catch null;
+            }
+            for (self.rendered.items) |node| {
+                if (nodeElement(node)) |candidate| {
+                    if (std.meta.eql(candidate, element)) return node;
                 }
             }
-            self.widget.selectOnlyArray(indexes.items);
-            self.syncTraitsFromRendered();
+            return null;
         }
 
-        /// Port of the `list.clear` selection/focus behavior for the tree
-        /// widget's separate selection and focus rows.
-        pub fn clearSelection(self: *AbstractTreeForModel(T, Model), use_selection_navigation: bool) void {
+        /// Port of `AbstractTree.setSelection(elements)` in O(S * depth).
+        pub fn setSelection(self: *Self, elements: []const T) void {
+            self.selection_nodes.clearRetainingCapacity();
+            var stack_idx: [32]usize = undefined;
+            var stack_len: usize = 0;
+            var heap_idx: std.ArrayList(usize) = .empty;
+            defer heap_idx.deinit(self.allocator);
+
+            for (elements) |element| {
+                const node = self.lookupNodeByElement(element) orelse continue;
+                self.selection_nodes.append(self.allocator, node) catch break;
+                const index = self.getNodeIndex(node) orelse continue;
+                if (heap_idx.items.len == 0 and stack_len < stack_idx.len) {
+                    stack_idx[stack_len] = index;
+                    stack_len += 1;
+                } else {
+                    if (heap_idx.items.len == 0) {
+                        heap_idx.appendSlice(self.allocator, stack_idx[0..stack_len]) catch break;
+                    }
+                    heap_idx.append(self.allocator, index) catch break;
+                }
+            }
+            const indices = if (heap_idx.items.len > 0) heap_idx.items else stack_idx[0..stack_len];
+            self.widget.selectOnlyArray(indices);
+            self.syncFindDecorations();
+        }
+
+        pub fn clearSelection(self: *Self, use_selection_navigation: bool) void {
             const had_multiple = self.widget.getSelection().len > 1;
             self.widget.clearSelectionWithFocus(use_selection_navigation, self.focus_index);
             if (!had_multiple) self.focus_index = null;
             self.syncTraitsFromRendered();
         }
 
-        /// Records the elements currently carrying the selection and focus
-        /// traits, the terminal counterpart of the node references kept by
-        /// upstream's `Trait`.
-        fn syncTraitsFromRendered(self: *AbstractTreeForModel(T, Model)) void {
-            self.selection_traits.clearRetainingCapacity();
+        /// Records the `*Node`s currently carrying the selection and focus
+        /// traits from the rendered list widget state.
+        fn syncTraitsFromRendered(self: *Self) void {
+            self.selection_nodes.clearRetainingCapacity();
             for (self.widget.getSelection()) |index| {
                 if (index >= self.rendered.items.len) continue;
-                const element = self.rendered.items[index].element orelse continue;
-                self.selection_traits.append(element) catch break;
+                self.selection_nodes.append(self.allocator, self.rendered.items[index]) catch break;
             }
             if (self.focus_index) |index| {
-                self.focus_trait = if (index < self.rendered.items.len) self.rendered.items[index].element else null;
+                self.focus_node = if (index < self.rendered.items.len) self.rendered.items[index] else null;
                 self.widget.setFocusIndices(&.{index});
             } else {
-                self.focus_trait = null;
+                self.focus_node = null;
                 self.widget.setFocusIndices(&.{});
             }
             self.syncFindDecorations();
         }
 
-        /// Port of the identity lookup used by upstream `Trait.onDidModelSplice`.
-        fn traitRenderedIndex(
-            self: *const AbstractTreeForModel(T, Model),
-            identity: tree_mod.IdentityProvider(T),
-            element: T,
-        ) ?usize {
-            const id = identity.get_id(identity.context, element);
-            for (self.rendered.items, 0..) |node, index| {
-                const candidate = node.element orelse continue;
-                if (std.mem.eql(u8, id, identity.get_id(identity.context, candidate))) return index;
-            }
-            return null;
-        }
-
-        pub fn setSelectionNode(self: *AbstractTreeForModel(T, Model), node: ?*Node) void {
+        pub fn setSelectionNode(self: *Self, node: ?*Node) void {
             if (node) |value| {
-                for (self.rendered.items, 0..) |candidate, index| {
-                    if (candidate == value) {
-                        self.focus_index = index;
-                        self.widget.setSelectionWithPadding(index, self.selectionPadding(value));
-                        self.syncTraitsFromRendered();
-                        return;
-                    }
+                if (self.getNodeIndex(value)) |index| {
+                    self.focus_index = index;
+                    self.widget.setSelectionWithPadding(index, self.selectionPadding(value));
+                    self.syncTraitsFromRendered();
+                    return;
                 }
             }
             self.focus_index = null;
@@ -1179,18 +1520,13 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             self.syncTraitsFromRendered();
         }
 
-        /// Restores a selection without revealing it, used by model splices
-        /// (`refresh`) and Explorer child updates. Upstream splices preserve
-        /// the viewport; only explicit reveal/selection calls scroll.
-        pub fn setSelectionNodeNoReveal(self: *AbstractTreeForModel(T, Model), node: ?*Node) void {
+        pub fn setSelectionNodeNoReveal(self: *Self, node: ?*Node) void {
             if (node) |value| {
-                for (self.rendered.items, 0..) |candidate, index| {
-                    if (candidate == value) {
-                        self.focus_index = index;
-                        self.widget.selectOnly(index);
-                        self.syncTraitsFromRendered();
-                        return;
-                    }
+                if (self.getNodeIndex(value)) |index| {
+                    self.focus_index = index;
+                    self.widget.selectOnly(index);
+                    self.syncTraitsFromRendered();
+                    return;
                 }
             }
             self.focus_index = null;
@@ -1198,35 +1534,34 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             self.syncTraitsFromRendered();
         }
 
-        pub fn focusedNode(self: *AbstractTreeForModel(T, Model)) ?*Node {
+        pub fn focusedNode(self: *Self) ?*Node {
             const index = self.focus_index orelse return null;
             if (index >= self.rendered.items.len) return null;
             return self.rendered.items[index];
         }
 
-        pub fn focusedElement(self: *AbstractTreeForModel(T, Model)) ?T {
+        pub fn focusedElement(self: *Self) ?T {
             const node = self.focusedNode() orelse return null;
-            return node.element;
+            return nodeElement(node);
         }
 
-        /// Port of the single-element case of upstream `setFocus(elements)`.
-        /// Selection and focus are separate single rows; this does not modify
-        /// the selection.
-        pub fn setFocusNode(self: *AbstractTreeForModel(T, Model), node: ?*Node) void {
+        pub fn setFocusNode(self: *Self, node: ?*Node) void {
             if (node) |value| {
-                for (self.rendered.items, 0..) |candidate, index| {
-                    if (candidate == value) {
-                        self.focus_index = index;
-                        self.syncTraitsFromRendered();
-                        return;
-                    }
+                if (self.getNodeIndex(value)) |index| {
+                    self.focus_index = index;
+                    self.focus_node = value;
+                    self.syncWidgetFocusIndices();
+                    self.syncFindDecorations();
+                    return;
                 }
             }
             self.focus_index = null;
-            self.syncTraitsFromRendered();
+            self.focus_node = null;
+            self.syncWidgetFocusIndices();
+            self.syncFindDecorations();
         }
 
-        pub fn getViewState(self: *AbstractTreeForModel(T, Model), identity: @import("tree.zig").IdentityProvider(T)) !AbstractTreeViewState {
+        pub fn getViewState(self: *Self, identity: tree_mod.IdentityProvider(T)) !AbstractTreeViewState {
             var state = AbstractTreeViewState.init(self.allocator);
             errdefer state.deinit();
             const a = state.arena.allocator();
@@ -1234,100 +1569,174 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             if (self.selectedElement()) |selected| {
                 state.selection = try a.dupe(u8, identity.get_id(identity.context, selected));
             }
+            for (self.getSelection()) |sel| {
+                try state.selections.append(a, try a.dupe(u8, identity.get_id(identity.context, sel)));
+            }
             if (self.focusedElement()) |focused_element| {
                 state.focus = try a.dupe(u8, identity.get_id(identity.context, focused_element));
             }
-            const root = try self.model.getNode(null);
-            for (root.children.items) |child| {
-                try collectViewStateNode(child, identity, a, &state);
+
+            // Iterative DFS (matching upstream `abstractTree.ts:3364-3374`).
+            var stack: std.ArrayList(*Node) = .empty;
+            defer stack.deinit(self.allocator);
+            const root = self.modelRoot();
+            try stack.appendSlice(self.allocator, root.children.items);
+            while (stack.pop()) |node| {
+                if (node.collapsible) {
+                    if (nodeElement(node)) |element| {
+                        try state.expanded.put(a, try a.dupe(u8, identity.get_id(identity.context, element)), !node.collapsed);
+                    }
+                }
+                if (node.children.items.len > 0) {
+                    try stack.appendSlice(self.allocator, node.children.items);
+                }
             }
             return state;
         }
 
-        fn collectViewStateNode(
-            node: *Node,
-            identity: @import("tree.zig").IdentityProvider(T),
-            a: std.mem.Allocator,
-            state: *AbstractTreeViewState,
-        ) !void {
-            if (node.collapsible) if (node.element) |element| {
-                try state.expanded.put(a, try a.dupe(u8, identity.get_id(identity.context, element)), !node.collapsed);
-            };
-            for (node.children.items) |child| {
-                try collectViewStateNode(child, identity, a, state);
-            }
-        }
-
-        /// Restore a state after replacing the tree input. The identity map
-        /// refers to elements rather than stale list indexes/node addresses.
-        pub fn restoreViewState(self: *AbstractTreeForModel(T, Model), identity: @import("tree.zig").IdentityProvider(T), state: *const AbstractTreeViewState) !void {
-            const root = try self.model.getNode(null);
+        /// Restore a state after replacing the tree input.
+        pub fn restoreViewState(self: *Self, identity: tree_mod.IdentityProvider(T), state: *const AbstractTreeViewState) !void {
+            const im = self.indexModel();
+            const root = self.modelRoot();
             for (root.children.items) |child| {
-                try self.restoreViewStateNode(child, identity, state);
+                try self.restoreViewStateNode(im, child, identity, state);
             }
-            try self.refresh();
-            self.setSelectionNodeNoReveal(self.findRenderedById(identity, state.selection));
+            if (state.selections.items.len > 1) {
+                var selected_nodes: std.ArrayList(usize) = .empty;
+                defer selected_nodes.deinit(self.allocator);
+                for (state.selections.items) |id| {
+                    if (self.findRenderedIndexById(identity, id)) |idx| {
+                        try selected_nodes.append(self.allocator, idx);
+                    }
+                }
+                self.setSelectionIndices(selected_nodes.items);
+            } else {
+                self.setSelectionNodeNoReveal(self.findRenderedById(identity, state.selection));
+            }
             self.setFocusNode(self.findRenderedById(identity, state.focus));
             self.widget.view.setScrollTop(state.scroll_top);
         }
 
-        fn findRenderedById(
-            self: *AbstractTreeForModel(T, Model),
-            identity: @import("tree.zig").IdentityProvider(T),
-            id: ?[]const u8,
-        ) ?*Node {
-            const wanted = id orelse return null;
-            for (self.rendered.items) |node| {
-                if (node.element) |element| {
-                    if (std.mem.eql(u8, wanted, identity.get_id(identity.context, element))) return node;
+        fn findRenderedIndexById(
+            self: *Self,
+            identity: tree_mod.IdentityProvider(T),
+            wanted: []const u8,
+        ) ?usize {
+            for (self.rendered.items, 0..) |node, idx| {
+                if (nodeElement(node)) |element| {
+                    if (std.mem.eql(u8, wanted, identity.get_id(identity.context, element))) return idx;
                 }
             }
             return null;
         }
 
+        fn findRenderedById(
+            self: *Self,
+            identity: tree_mod.IdentityProvider(T),
+            id: ?[]const u8,
+        ) ?*Node {
+            const wanted = id orelse return null;
+            const idx = self.findRenderedIndexById(identity, wanted) orelse return null;
+            return self.rendered.items[idx];
+        }
+
         fn restoreViewStateNode(
-            self: *AbstractTreeForModel(T, Model),
+            self: *Self,
+            im: *IndexModel,
             node: *Node,
-            identity: @import("tree.zig").IdentityProvider(T),
+            identity: tree_mod.IdentityProvider(T),
             state: *const AbstractTreeViewState,
         ) !void {
-            if (node.collapsible) if (node.element) |element| {
+            if (node.collapsible) if (nodeElement(node)) |element| {
                 if (state.expanded.get(identity.get_id(identity.context, element))) |expanded| {
-                    if (node.collapsed == expanded) _ = try self.model.setCollapsedElement(element, !expanded, false);
+                    if (node.collapsed == expanded) _ = try im.setCollapsedNode(node, !expanded, false);
                 }
             };
             for (node.children.items) |child| {
-                try self.restoreViewStateNode(child, identity, state);
+                try self.restoreViewStateNode(im, child, identity, state);
             }
         }
 
-        /// Rows hidden by the sticky widget above `node`, applied when
-        /// revealing a selection so the revealed row is not pinned underneath
-        /// the sticky headers (upstream `view.reveal(index, top, paddingTop)`).
-        fn selectionPadding(self: *AbstractTreeForModel(T, Model), node: *const Node) f64 {
+        fn selectionPadding(self: *Self, node: *const Node) f64 {
             if (!self.options.enable_sticky_scroll) return 0;
             return self.nodePositionTopBelowWidget(node);
         }
 
+        /// Composed model filter used when `find_mode == .filter` is active so
+        /// `node.render_node_count` and `self.rendered` always agree.
+        fn composedFindFilter(
+            context: *anyopaque,
+            raw_element: @FieldType(IndexModel.Node, "element"),
+            parent_visibility: tree_mod.TreeVisibility,
+        ) tree_mod.TreeVisibility {
+            const self: *Self = @ptrCast(@alignCast(context));
+            var user_vis = tree_mod.TreeVisibility.visible;
+            if (self.saved_index_filter) |saved| {
+                user_vis = saved.filter(saved.context, raw_element, parent_visibility);
+                if (user_vis == .hidden) return .hidden;
+            }
+            if (self.find_pattern.items.len == 0 or self.find_label_provider == null) return user_vis;
+            if (self.findElementMatches(raw_element)) {
+                return if (user_vis == .recurse) .recurse else .visible;
+            }
+            return .recurse;
+        }
+
+        /// Updates the model filter while preserving an active find filter wrapper.
+        pub fn setModelFilter(self: *Self, filter: ?IndexFilter) !void {
+            const im = self.indexModel();
+            if (self.find_filter_installed) {
+                self.saved_index_filter = filter;
+                try im.refilter();
+            } else {
+                try im.setFilter(filter);
+            }
+        }
+
+        fn syncFindModelFilter(self: *Self) !void {
+            const want_filter = self.find_mode == .filter and
+                self.find_label_provider != null and
+                self.find_pattern.items.len > 0;
+            const im = self.indexModel();
+            if (want_filter) {
+                if (!self.find_filter_installed) {
+                    self.saved_index_filter = im.options.filter;
+                    self.find_filter_installed = true;
+                }
+                im.options.filter = .{
+                    .context = @ptrCast(self),
+                    .filter = composedFindFilter,
+                };
+                try im.refilter();
+            } else if (self.find_filter_installed) {
+                im.options.filter = self.saved_index_filter;
+                self.saved_index_filter = null;
+                self.find_filter_installed = false;
+                try im.refilter();
+            } else {
+                self.updateFindMatches();
+            }
+        }
+
         pub fn setFindLabelProvider(
-            self: *AbstractTreeForModel(T, Model),
+            self: *Self,
             context: *anyopaque,
             provider: *const fn (context: *anyopaque, element: *const anyopaque) []const u8,
         ) void {
             self.find_label_context = context;
             self.find_label_provider = provider;
-            self.refresh() catch {};
+            self.syncFindModelFilter() catch {};
         }
 
-        pub fn findWidgetEnabled(self: *const AbstractTreeForModel(T, Model)) bool {
+        pub fn findWidgetEnabled(self: *const Self) bool {
             return self.find_label_provider != null;
         }
 
-        pub fn isFindOpen(self: *const AbstractTreeForModel(T, Model)) bool {
+        pub fn isFindOpen(self: *const Self) bool {
             return self.find_open;
         }
 
-        fn findLabelMatches(self: *const AbstractTreeForModel(T, Model), label: []const u8) bool {
+        fn findLabelMatches(self: *const Self, label: []const u8) bool {
             const pattern = self.find_pattern.items;
             if (pattern.len == 0) return true;
             if (pattern.len > label.len) return false;
@@ -1354,12 +1763,12 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             return pattern_index == pattern.len;
         }
 
-        fn findNodeMatches(self: *const AbstractTreeForModel(T, Model), node: *const Node) bool {
-            const element = node.element orelse return false;
+        fn findNodeMatches(self: *const Self, node: *const Node) bool {
+            const element = nodeElement(node) orelse return false;
             return self.findElementMatches(element);
         }
 
-        fn findElementMatches(self: *const AbstractTreeForModel(T, Model), value: anytype) bool {
+        fn findElementMatches(self: *const Self, value: anytype) bool {
             switch (@typeInfo(@TypeOf(value))) {
                 .optional => {
                     if (value) |inner| return self.findElementMatches(inner);
@@ -1385,96 +1794,82 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                         for (value.elements) |segment| {
                             if (self.findElementMatches(segment)) return true;
                         }
+                        return false;
                     }
-                    return false;
+                    const provider = self.find_label_provider orelse return false;
+                    return self.findLabelMatches(provider(self.find_label_context.?, @ptrCast(&value)));
                 },
-                else => return false,
+                else => {
+                    const provider = self.find_label_provider orelse return false;
+                    return self.findLabelMatches(provider(self.find_label_context.?, @ptrCast(&value)));
+                },
             }
         }
 
-        fn applyFindProjection(self: *AbstractTreeForModel(T, Model)) !void {
+        /// Single-pass match scan over `self.rendered` (reusing
+        /// `self.find_match_rows` with zero extra HashMap allocations).
+        fn updateFindMatches(self: *Self) void {
             self.find_match_rows.clearRetainingCapacity();
             self.find_match_count = 0;
             self.find_total_count = self.rendered.items.len;
-            if (self.find_label_provider == null) return;
+            if (self.find_label_provider == null) {
+                self.syncFindDecorations();
+                return;
+            }
             if (self.find_pattern.items.len == 0) {
                 self.find_match_count = self.find_total_count;
+                self.syncFindDecorations();
                 return;
             }
-
-            var matches: std.ArrayList(usize) = .empty;
-            defer matches.deinit(self.allocator);
             for (self.rendered.items, 0..) |node, index| {
-                if (self.findNodeMatches(node)) try matches.append(self.allocator, index);
-            }
-            self.find_match_count = matches.items.len;
-            if (self.find_mode != .filter) {
-                for (matches.items) |index| try self.find_match_rows.append(self.allocator, index);
-                return;
-            }
-
-            var keep = std.AutoHashMap(*const Node, void).init(self.allocator);
-            defer keep.deinit();
-            for (matches.items) |index| {
-                var current: *const Node = self.rendered.items[index];
-                while (true) {
-                    try keep.put(current, {});
-                    current = current.parent orelse break;
+                if (self.findNodeMatches(node)) {
+                    self.find_match_rows.append(self.allocator, index) catch break;
                 }
             }
-            var write: usize = 0;
-            for (self.rendered.items) |node| {
-                if (!keep.contains(node)) continue;
-                self.rendered.items[write] = node;
-                write += 1;
-            }
-            self.rendered.items.len = write;
-            self.find_match_rows.clearRetainingCapacity();
-            for (self.rendered.items, 0..) |node, index| {
-                if (self.findNodeMatches(node)) try self.find_match_rows.append(self.allocator, index);
-            }
+            self.find_match_count = self.find_match_rows.items.len;
+            self.syncFindDecorations();
         }
 
-        fn syncFindDecorations(self: *AbstractTreeForModel(T, Model)) void {
+        fn syncFindDecorations(self: *Self) void {
             const highlight = self.find_mode == .highlight and self.find_pattern.items.len > 0;
             self.widget.view.find_matches = if (highlight) self.find_match_rows.items else &.{};
             self.widget.view.find_current = if (highlight) self.focus_index else null;
-            // FindController.render follows projection and focus changes.
-            // The terminal also shows the focused match ordinal.
             if (self.find_open) self.on_did_render_find.fire({}) catch {};
         }
 
-        fn focusFirstFindMatch(self: *AbstractTreeForModel(T, Model)) void {
-            if (self.find_pattern.items.len == 0) return;
-            for (self.rendered.items) |node| {
-                if (!self.findNodeMatches(node)) continue;
-                self.setSelectionNode(node);
-                return;
+        fn focusFirstFindMatch(self: *Self) void {
+            if (self.find_pattern.items.len == 0 or self.find_match_rows.items.len == 0) return;
+            const first_row = self.find_match_rows.items[0];
+            if (first_row < self.rendered.items.len) {
+                self.setSelectionNode(self.rendered.items[first_row]);
             }
         }
 
-        /// Moves the focus to the next (or previous) match in the current
-        /// find projection, wrapping once. Mirrors `FindController` calling
-        /// the tree's focusNext with a filter-data predicate.
-        pub fn findNext(self: *AbstractTreeForModel(T, Model), reverse: bool) bool {
+        /// Moves focus to the next (or previous) match using O(log M) binary
+        /// search on sorted `find_match_rows`.
+        pub fn findNext(self: *Self, reverse: bool) bool {
             if (self.find_pattern.items.len == 0 or self.find_match_rows.items.len == 0) return false;
             const rows = self.find_match_rows.items;
             var target = rows[0];
             if (self.focus_index) |focus| {
                 if (reverse) {
-                    target = rows[rows.len - 1];
-                    for (rows) |row| {
-                        if (row >= focus) break;
-                        target = row;
+                    // Find largest row < focus (lower_bound - 1), wrapping to last.
+                    var lo: usize = 0;
+                    var hi: usize = rows.len;
+                    while (lo < hi) {
+                        const mid = lo + (hi - lo) / 2;
+                        if (rows[mid] < focus) lo = mid + 1 else hi = mid;
                     }
+                    target = if (lo > 0) rows[lo - 1] else rows[rows.len - 1];
                 } else {
-                    target = rows[0];
-                    for (rows) |row| {
-                        if (row > focus) {
-                            target = row;
-                            break;
-                        }
+                    // Find smallest row > focus (upper_bound), wrapping to first.
+                    var lo: usize = 0;
+                    var hi: usize = rows.len;
+                    while (lo < hi) {
+                        const mid = lo + (hi - lo) / 2;
+                        if (rows[mid] <= focus) lo = mid + 1 else hi = mid;
                     }
+                    target = if (lo < rows.len) rows[lo] else rows[0];
                 }
             } else if (reverse) {
                 target = rows[rows.len - 1];
@@ -1484,47 +1879,49 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             return true;
         }
 
-        /// 1-based position of the focused match, or zero when focus is not
-        /// on a match. Used by the terminal find input status.
-        pub fn currentFindMatch(self: *const AbstractTreeForModel(T, Model)) usize {
+        /// 1-based position of the focused match via O(log M) binary search.
+        pub fn currentFindMatch(self: *const Self) usize {
             const focus = self.focus_index orelse return 0;
-            for (self.find_match_rows.items, 0..) |row, index| {
-                if (row == focus) return index + 1;
+            const rows = self.find_match_rows.items;
+            var lo: usize = 0;
+            var hi: usize = rows.len;
+            while (lo < hi) {
+                const mid = lo + (hi - lo) / 2;
+                if (rows[mid] == focus) return mid + 1;
+                if (rows[mid] < focus) lo = mid + 1 else hi = mid;
             }
             return 0;
         }
 
-        pub fn setFindPattern(self: *AbstractTreeForModel(T, Model), pattern: []const u8) !void {
+        pub fn setFindPattern(self: *Self, pattern: []const u8) !void {
             self.find_pattern.clearRetainingCapacity();
             try self.find_pattern.appendSlice(pattern);
-            // AbstractFindController.onDidChangeValue publishes the new
-            // value before the filter is applied and focus moves.
             try self.on_did_change_find_pattern.fire(self.find_pattern.items);
-            try self.refresh();
+            try self.syncFindModelFilter();
             self.focusFirstFindMatch();
         }
 
-        pub fn setFindMode(self: *AbstractTreeForModel(T, Model), mode: TreeFindMode) void {
+        pub fn setFindMode(self: *Self, mode: TreeFindMode) void {
             if (self.find_mode == mode) return;
             self.find_mode = mode;
-            self.refresh() catch {};
+            self.syncFindModelFilter() catch {};
         }
 
-        pub fn setFindMatchType(self: *AbstractTreeForModel(T, Model), match_type: TreeFindMatchType) void {
+        pub fn setFindMatchType(self: *Self, match_type: TreeFindMatchType) void {
             if (self.find_match_type == match_type) return;
             self.find_match_type = match_type;
-            self.refresh() catch {};
+            self.syncFindModelFilter() catch {};
         }
 
-        pub fn toggleFindMode(self: *AbstractTreeForModel(T, Model)) void {
+        pub fn toggleFindMode(self: *Self) void {
             self.setFindMode(if (self.find_mode == .filter) .highlight else .filter);
         }
 
-        pub fn toggleFindMatchType(self: *AbstractTreeForModel(T, Model)) void {
+        pub fn toggleFindMatchType(self: *Self) void {
             self.setFindMatchType(if (self.find_match_type == .contiguous) .fuzzy else .contiguous);
         }
 
-        pub fn openFind(self: *AbstractTreeForModel(T, Model)) void {
+        pub fn openFind(self: *Self) void {
             if (self.find_open or !self.findWidgetEnabled()) return;
             self.find_open = true;
             if (self.find_previous_pattern.items.len > 0) {
@@ -1533,7 +1930,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             self.on_did_change_find_open_state.fire(self.find_open) catch {};
         }
 
-        pub fn closeFind(self: *AbstractTreeForModel(T, Model)) void {
+        pub fn closeFind(self: *Self) void {
             if (!self.find_open) return;
             self.find_previous_pattern.clearRetainingCapacity();
             self.find_previous_pattern.appendSlice(self.find_pattern.items) catch {};
@@ -1543,81 +1940,81 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         }
 
         fn findAccessIsOpen(context: *anyopaque) bool {
-            const self: *AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            const self: *Self = @ptrCast(@alignCast(context));
             return self.isFindOpen();
         }
 
         fn findAccessOpen(context: *anyopaque) void {
-            const self: *AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            const self: *Self = @ptrCast(@alignCast(context));
             self.openFind();
         }
 
         fn findAccessClose(context: *anyopaque) void {
-            const self: *AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            const self: *Self = @ptrCast(@alignCast(context));
             self.closeFind();
         }
 
         fn findAccessToggleMode(context: *anyopaque) void {
-            const self: *AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            const self: *Self = @ptrCast(@alignCast(context));
             self.toggleFindMode();
         }
 
         fn findAccessToggleMatchType(context: *anyopaque) void {
-            const self: *AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            const self: *Self = @ptrCast(@alignCast(context));
             self.toggleFindMatchType();
         }
 
         fn findAccessSetMode(context: *anyopaque, mode: TreeFindMode) void {
-            const self: *AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            const self: *Self = @ptrCast(@alignCast(context));
             self.setFindMode(mode);
         }
 
         fn findAccessSetMatchType(context: *anyopaque, match_type: TreeFindMatchType) void {
-            const self: *AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            const self: *Self = @ptrCast(@alignCast(context));
             self.setFindMatchType(match_type);
         }
 
         fn findAccessGetMode(context: *anyopaque) TreeFindMode {
-            const self: *const AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            const self: *const Self = @ptrCast(@alignCast(context));
             return self.find_mode;
         }
 
         fn findAccessGetMatchType(context: *anyopaque) TreeFindMatchType {
-            const self: *const AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            const self: *const Self = @ptrCast(@alignCast(context));
             return self.find_match_type;
         }
 
         fn findAccessGetPattern(context: *anyopaque) []const u8 {
-            const self: *const AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            const self: *const Self = @ptrCast(@alignCast(context));
             return self.find_pattern.items;
         }
 
         fn findAccessSetPattern(context: *anyopaque, pattern: []const u8) anyerror!void {
-            const self: *AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            const self: *Self = @ptrCast(@alignCast(context));
             try self.setFindPattern(pattern);
         }
 
         fn findAccessFindNext(context: *anyopaque, reverse: bool) bool {
-            const self: *AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            const self: *Self = @ptrCast(@alignCast(context));
             return self.findNext(reverse);
         }
 
         fn findAccessGetMatchCount(context: *anyopaque) usize {
-            const self: *const AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            const self: *const Self = @ptrCast(@alignCast(context));
             return self.find_match_count;
         }
 
         fn findAccessGetTotalCount(context: *anyopaque) usize {
-            const self: *const AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            const self: *const Self = @ptrCast(@alignCast(context));
             return self.find_total_count;
         }
 
         fn findAccessGetCurrentMatch(context: *anyopaque) usize {
-            const self: *const AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context));
+            const self: *const Self = @ptrCast(@alignCast(context));
             return self.currentFindMatch();
         }
 
-        pub fn treeFindAccess(self: *AbstractTreeForModel(T, Model)) TreeFindAccess {
+        pub fn treeFindAccess(self: *Self) TreeFindAccess {
             return .{
                 .context = self,
                 .is_open = findAccessIsOpen,
@@ -1641,107 +2038,63 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             };
         }
 
-        /// Rebuilds the rendered row projection after a model mutation.
-        ///
-        /// With an identity provider the focus and selection traits follow
-        /// their elements by `getId`, like upstream `Trait.onDidModelSplice`;
-        /// otherwise the selected row index is preserved. The compressible
-        /// model rebuilds its nodes, so a node pointer captured before the
-        /// splice may dangle; upstream lists preserve their selection across a
-        /// splice and never scroll because of one.
-        pub fn refresh(self: *AbstractTreeForModel(T, Model)) !void {
-            self.invalidateStickyScroll();
-            var selected_indexes: std.array_list.Managed(usize) = .init(self.allocator);
-            defer selected_indexes.deinit();
-            try selected_indexes.appendSlice(self.widget.getSelection());
-            const focused_index = self.focus_index;
-            const previous_focus_trait = self.focus_trait;
-            self.rendered.clearRetainingCapacity();
-            try self.model.collectRendered(&self.rendered);
-            try self.applyFindProjection();
-
-            // `*Node` and `list.Element` (`*const anyopaque`) share pointer size
-            // and alignment, so pass the rendered slice directly without copying.
-            const elements: []const list.Element = @as([*]const list.Element, @ptrCast(self.rendered.items.ptr))[0..self.rendered.items.len];
-
-            const old_count = self.widget.count();
-            if (old_count == elements.len) {
-                try self.widget.replaceAll(elements);
-            } else {
-                try self.widget.splice(0, old_count, elements);
-            }
-
-            const new_count = self.widget.count();
-            var next_selection: std.array_list.Managed(usize) = .init(self.allocator);
-            defer next_selection.deinit();
-            if (self.identity_provider) |identity| {
-                for (self.selection_traits.items) |element| {
-                    if (self.traitRenderedIndex(identity, element)) |index| {
-                        if (std.mem.indexOfScalar(usize, next_selection.items, index) == null) {
-                            try next_selection.append(index);
-                        }
-                    }
-                }
-            }
-            if (next_selection.items.len == 0) {
-                if (selected_indexes.items.len > 0) {
-                    if (new_count > 0) {
-                        for (selected_indexes.items) |index| {
-                            const mapped = @min(index, new_count - 1);
-                            if (std.mem.indexOfScalar(usize, next_selection.items, mapped) == null) {
-                                try next_selection.append(mapped);
-                            }
-                        }
-                    }
-                } else if (new_count > 0) {
-                    try next_selection.append(0);
-                }
-            }
-            self.widget.selectOnlyArray(next_selection.items);
-
-            const new_selection = self.widget.selection();
-            var focus_from_trait = false;
-            if (self.identity_provider) |identity| {
-                if (previous_focus_trait) |element| {
-                    if (self.traitRenderedIndex(identity, element)) |index| {
-                        self.focus_index = index;
-                        focus_from_trait = true;
-                    }
-                }
-            }
-            if (!focus_from_trait) {
-                if (new_count == 0) {
-                    self.focus_index = null;
-                } else if (focused_index) |index| {
-                    if (std.mem.indexOfScalar(usize, selected_indexes.items, index) != null) {
-                        self.focus_index = new_selection;
-                    } else {
-                        self.focus_index = @min(index, new_count - 1);
-                    }
-                } else if (selected_indexes.items.len == 0) {
-                    self.focus_index = new_selection;
+        /// Compatibility sync point for legacy callers that still invoke
+        /// `view.refresh()` after model mutations. Because model splices now
+        /// keep `self.rendered` and `self.widget` synchronized incrementally,
+        /// this is a cheap O(1) check unless an out-of-band mutation occurred.
+        pub fn refresh(self: *Self) !void {
+            self.sticky_dirty = true;
+            const root_count = self.modelRoot().render_node_count;
+            if (self.rendered.items.len != root_count or self.widget.count() != root_count) {
+                self.rendered.clearRetainingCapacity();
+                try self.indexModel().collectRendered(&self.rendered);
+                const elements: []const list.Element = if (self.rendered.items.len == 0)
+                    &.{}
+                else
+                    @as([*]const list.Element, @ptrCast(self.rendered.items.ptr))[0..self.rendered.items.len];
+                const old_count = self.widget.count();
+                if (old_count == elements.len) {
+                    try self.widget.replaceAll(elements);
                 } else {
-                    self.focus_index = null;
+                    try self.widget.splice(0, old_count, elements);
                 }
+                self.reprojectSelectionToWidget();
+                if (self.focus_node) |fn_node| {
+                    self.focus_index = self.getNodeIndex(fn_node);
+                }
+                self.syncWidgetFocusIndices();
             }
-            self.syncTraitsFromRendered();
+            if (self.find_pattern.items.len > 0) {
+                self.updateFindMatches();
+            }
         }
 
-        pub fn setDomRenderer(self: *AbstractTreeForModel(T, Model), renderer: ?list.DomRenderer) void {
+        pub fn setDomRenderer(self: *Self, renderer: ?list.DomRenderer) void {
             self.dom_renderer = renderer;
         }
 
-        /// Mounts the visible rows as reusable DOM templates through the list
-        /// view's row host. The sticky overlay is updated from the same
-        /// prepared sticky projection and participates in normal painting.
+        fn sameDomRenderer(a: ?list.DomRenderer, b: list.DomRenderer) bool {
+            const cur = a orelse return false;
+            return cur.context == b.context and
+                cur.template_id == b.template_id and
+                cur.render_template == b.render_template and
+                cur.render_element == b.render_element and
+                cur.dispose_element == b.dispose_element and
+                cur.dispose_template == b.dispose_template and
+                cur.row_class == b.row_class;
+        }
+
         pub fn renderDom(
-            self: *AbstractTreeForModel(T, Model),
+            self: *Self,
             doc: *ui.Document,
             parent: *ui.Node,
             rect: ui.Rect,
             background: ?ui.Color,
         ) !void {
-            self.widget.view.setDomRenderer(self.dom_renderer orelse return error.MissingDomRenderer);
+            const renderer = self.dom_renderer orelse return error.MissingDomRenderer;
+            if (!sameDomRenderer(self.widget.view.dom_renderer, renderer)) {
+                self.widget.view.setDomRenderer(renderer);
+            }
             self.prepareRender(rect);
             self.widget.view.render_indent_guides = switch (self.options.render_indent_guides) {
                 .none => false,
@@ -1752,20 +2105,17 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             try self.renderStickyScrollDom(rect);
         }
 
-        /// Updates viewport geometry and the sticky-scroll projection without
-        /// painting rows. DOM-backed hosts call this before building their own
-        /// row elements.
-        pub fn prepareRender(self: *AbstractTreeForModel(T, Model), rect: ui.Rect) void {
+        pub fn prepareRender(self: *Self, rect: ui.Rect) void {
             self.widget.prepareRender(rect);
             self.sticky_rect = rect;
             self.updateStickyScroll();
         }
 
-        fn renderStickyScrollDom(self: *AbstractTreeForModel(T, Model), rect: ui.Rect) !void {
+        fn renderStickyScrollDom(self: *Self, rect: ui.Rect) !void {
             const host = if (self.widget.view.dom_host) |*mounted| mounted else return;
             const height = rect.h.snap();
             if (height == 0 or self.sticky_nodes.items.len == 0) {
-                try host.renderSticky(&.{});
+                if (host.sticky_root != null) try host.renderSticky(&.{});
                 return;
             }
 
@@ -1777,17 +2127,17 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                 last_painted = index;
             }
             if (last_painted == null) {
-                try host.renderSticky(&.{});
+                if (host.sticky_root != null) try host.renderSticky(&.{});
                 return;
             }
 
-            var rows: std.ArrayList(ui.StickyRow) = .empty;
-            defer rows.deinit(self.allocator);
+            self.sticky_row_buffer.clearRetainingCapacity();
             const guides = switch (self.options.render_indent_guides) {
                 .none => false,
                 .always => true,
                 .on_hover => self.sticky_hovered_index != null,
             };
+            const template_id = if (self.dom_renderer) |renderer| renderer.template_id else 0;
             for (self.sticky_nodes.items, 0..) |sticky, index| {
                 const visible_top = @ceil(sticky.position);
                 const visible_bottom = @floor(sticky.position + sticky.height);
@@ -1795,12 +2145,12 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                 const clipped_top = @max(visible_top, 0);
                 const clipped_bottom = @min(visible_bottom, @as(f64, @floatFromInt(height)));
                 if (clipped_bottom <= clipped_top) continue;
-                try rows.append(self.allocator, .{
+                try self.sticky_row_buffer.append(self.allocator, .{
                     .index = sticky.start_index,
                     .element = @ptrCast(sticky.node),
                     .top = clipped_top,
                     .height = clipped_bottom - clipped_top,
-                    .template_id = if (self.dom_renderer) |renderer| renderer.template_id else 0,
+                    .template_id = template_id,
                     .focused = self.sticky_focused and self.sticky_focused_index == index,
                     .hovered = self.sticky_hovered_index != null and self.sticky_hovered_index.? == index,
                     .list_hovered = self.sticky_hovered_index != null,
@@ -1808,69 +2158,98 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                     .last = last_painted.? == index,
                 });
             }
-            try host.renderSticky(rows.items);
+            try host.renderSticky(self.sticky_row_buffer.items);
         }
 
-        pub fn handleKey(self: *AbstractTreeForModel(T, Model), event: *const ui.KeyEvent) bool {
-            var previous_selection: std.array_list.Managed(usize) = .init(self.allocator);
-            defer previous_selection.deinit();
-            previous_selection.appendSlice(self.widget.getSelection()) catch {};
+        const SelectionSnapshot = struct {
+            stack: [16]usize = undefined,
+            heap: ?[]usize = null,
+            len: usize = 0,
+
+            fn capture(allocator: std.mem.Allocator, current: []const usize) SelectionSnapshot {
+                var snap = SelectionSnapshot{ .len = current.len };
+                if (current.len <= snap.stack.len) {
+                    @memcpy(snap.stack[0..current.len], current);
+                } else {
+                    snap.heap = allocator.dupe(usize, current) catch null;
+                }
+                return snap;
+            }
+
+            fn deinit(self: *SelectionSnapshot, allocator: std.mem.Allocator) void {
+                if (self.heap) |buf| allocator.free(buf);
+            }
+
+            fn eql(self: *const SelectionSnapshot, current: []const usize) bool {
+                if (self.len != current.len) return false;
+                if (self.len <= self.stack.len) {
+                    return std.mem.eql(usize, self.stack[0..self.len], current);
+                }
+                const buf = self.heap orelse return false;
+                return std.mem.eql(usize, buf, current);
+            }
+        };
+
+        pub fn handleKey(self: *Self, event: *const ui.KeyEvent) bool {
+            var prev = SelectionSnapshot.capture(self.allocator, self.widget.getSelection());
+            defer prev.deinit(self.allocator);
             const handled = self.handleKeyInner(event);
             if (handled) {
-                if (!std.mem.eql(usize, previous_selection.items, self.widget.getSelection())) {
+                if (!prev.eql(self.widget.getSelection())) {
                     self.focus_index = self.widget.selection();
+                    self.syncTraitsFromRendered();
                 }
-                self.syncTraitsFromRendered();
             }
             return handled;
         }
 
-        fn handleKeyInner(self: *AbstractTreeForModel(T, Model), event: *const ui.KeyEvent) bool {
+        fn handleKeyInner(self: *Self, event: *const ui.KeyEvent) bool {
             if (self.sticky_focused) {
                 if (self.onStickyScrollKey(event)) return true;
             }
             if (self.options.enable_sticky_scroll and event.key == .page_up) {
-                // Upstream `focusPreviousPage` reserves the sticky widget
-                // height, so page-up does not land a row underneath it.
                 return self.widget.handleKeyWithPadding(event, self.sticky_height);
             }
             if (!self.widget.focused) return false;
             switch (event.key) {
                 .left => {
                     const node = self.selection() orelse return true;
-                    const element = node.element orelse return true;
                     if (node.collapsible and !node.collapsed) {
-                        if (@hasDecl(Model, "setCollapsedElement")) {
-                            _ = self.model.setCollapsedElement(element, true, false) catch {};
-                        } else {
-                            _ = self.model.setCollapsed(element, true, false) catch {};
-                        }
-                        self.refresh() catch {};
+                        _ = self.indexModel().setCollapsedNode(node, true, event.mods.alt) catch {};
                     } else if (node.parent) |parent| {
-                        if (parent.element != null) self.setSelectionNode(parent);
+                        if (parent.parent != null) self.setSelectionNode(parent);
                     }
                     return true;
                 },
                 .right => {
                     const node = self.selection() orelse return true;
-                    const element = node.element orelse return true;
                     if (node.collapsible and node.collapsed) {
-                        if (@hasDecl(Model, "setCollapsedElement")) {
-                            _ = self.model.setCollapsedElement(element, false, false) catch {};
-                        } else {
-                            _ = self.model.setCollapsed(element, false, false) catch {};
+                        _ = self.indexModel().setCollapsedNode(node, false, event.mods.alt) catch {};
+                    } else if (self.widget.selection()) |sel_idx| {
+                        // Upstream checks whether a visible child is rendered
+                        // right after `node` (`sel_idx + 1`), preventing
+                        // selection loss when `children[0]` is filtered out.
+                        if (sel_idx + 1 < self.rendered.items.len and self.rendered.items[sel_idx + 1].parent == node) {
+                            self.setSelectionNode(self.rendered.items[sel_idx + 1]);
                         }
-                        self.refresh() catch {};
-                    } else if (node.children.items.len > 0) {
-                        self.setSelectionNode(node.children.items[0]);
                     }
                     return true;
+                },
+                .char => |ch| {
+                    if (ch == ' ' and !self.options.disable_expand_on_spacebar) {
+                        const node = self.selection() orelse return true;
+                        if (node.collapsible) {
+                            _ = self.indexModel().setCollapsedNode(node, !node.collapsed, event.mods.alt) catch {};
+                        }
+                        return true;
+                    }
+                    return self.widget.handleKey(event);
                 },
                 else => return self.widget.handleKey(event),
             }
         }
 
-        pub fn stickyRowForEvent(self: *const AbstractTreeForModel(T, Model), event: *const ui.MouseEvent) ?usize {
+        pub fn stickyRowForEvent(self: *const Self, event: *const ui.MouseEvent) ?usize {
             if (event.target == null) return self.stickyRowAt(event.x, event.y);
             if (self.sticky_nodes.items.len == 0) return null;
             var current = event.target;
@@ -1884,25 +2263,22 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             return null;
         }
 
-        pub fn handleMouse(self: *AbstractTreeForModel(T, Model), event: *const ui.MouseEvent) bool {
-            var previous_selection: std.array_list.Managed(usize) = .init(self.allocator);
-            defer previous_selection.deinit();
-            previous_selection.appendSlice(self.widget.getSelection()) catch {};
+        pub fn handleMouse(self: *Self, event: *const ui.MouseEvent) bool {
+            var prev = SelectionSnapshot.capture(self.allocator, self.widget.getSelection());
+            defer prev.deinit(self.allocator);
             const handled = self.handleMouseInner(event);
-            if (handled) {
-                if (!std.mem.eql(usize, previous_selection.items, self.widget.getSelection())) {
-                    if (event.kind == .down and event.button == .left and self.stickyRowForEvent(event) == null) {
-                        self.focus_index = self.widget.eventIndex(event) orelse self.widget.selection();
-                    } else {
-                        self.focus_index = self.widget.selection();
-                    }
+            if (handled and !prev.eql(self.widget.getSelection())) {
+                if (event.kind == .down and event.button == .left and self.stickyRowForEvent(event) == null) {
+                    self.focus_index = self.widget.eventIndex(event) orelse self.widget.selection();
+                } else {
+                    self.focus_index = self.widget.selection();
                 }
                 self.syncTraitsFromRendered();
             }
             return handled;
         }
 
-        fn handleMouseInner(self: *AbstractTreeForModel(T, Model), event: *const ui.MouseEvent) bool {
+        fn handleMouseInner(self: *Self, event: *const ui.MouseEvent) bool {
             if (self.stickyRowForEvent(event)) |index| {
                 switch (event.kind) {
                     .move => {
@@ -1915,8 +2291,6 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
                             return true;
                         }
                     },
-                    // The sticky widget overlays the scrollable list; a wheel
-                    // event over it still scrolls the tree, like upstream.
                     .wheel => {},
                     else => {},
                 }
@@ -1928,14 +2302,12 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             return self.widget.handleMouse(event);
         }
 
-        pub fn clearHover(self: *AbstractTreeForModel(T, Model)) void {
+        pub fn clearHover(self: *Self) void {
             self.sticky_hovered_index = null;
             self.widget.clearHover();
         }
 
-        /// Context menu selection uses the list's hit-test contract, as
-        /// upstream AbstractTree translates the list context-menu event.
-        pub fn selectElementAt(self: *AbstractTreeForModel(T, Model), event: *const ui.MouseEvent) ?T {
+        pub fn selectElementAt(self: *Self, event: *const ui.MouseEvent) ?T {
             if (self.stickyRowForEvent(event)) |index| {
                 self.activateStickyNode(index);
                 return self.selectedElement();
@@ -1947,8 +2319,7 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             return self.selectedElement();
         }
 
-        /// Position of the selected row for keyboard context-menu invocation.
-        pub fn selectionAnchor(self: *AbstractTreeForModel(T, Model)) ?struct { x: usize, y: usize } {
+        pub fn selectionAnchor(self: *Self) ?struct { x: usize, y: usize } {
             const node = self.selection() orelse return null;
             self.setSelectionNode(node);
             const index = self.widget.selection() orelse return null;
@@ -1961,13 +2332,13 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
             };
         }
 
-        pub fn selectedElement(self: *AbstractTreeForModel(T, Model)) ?T {
+        pub fn selectedElement(self: *Self) ?T {
             const node = self.selection() orelse return null;
-            return node.element;
+            return nodeElement(node);
         }
 
         pub fn setActivateHandler(
-            self: *AbstractTreeForModel(T, Model),
+            self: *Self,
             context: ?*anyopaque,
             handler: *const fn (context: ?*anyopaque, element: T) void,
         ) void {
@@ -1978,9 +2349,9 @@ pub fn AbstractTreeForModel(comptime T: type, comptime Model: type) type {
         }
 
         fn activateCallback(context: ?*anyopaque, _: usize) void {
-            const self: *AbstractTreeForModel(T, Model) = @ptrCast(@alignCast(context orelse return));
+            const self: *Self = @ptrCast(@alignCast(context orelse return));
             const node = self.selection() orelse return;
-            if (node.element) |element| {
+            if (nodeElement(node)) |element| {
                 if (self.on_activate) |handler| handler(self.selection_context, element);
             }
         }

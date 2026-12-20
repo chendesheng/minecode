@@ -21,7 +21,7 @@ const object_tree_model = @import("../../../../browser/ui/tree/objectTreeModel.z
 const compressed_model = @import("../../../../browser/ui/tree/compressedObjectTreeModel.zig");
 const abstract_tree = @import("../../../../browser/ui/tree/abstractTree.zig");
 const object_tree = @import("../../../../browser/ui/tree/objectTree.zig");
-const compressible_tree = @import("../../../../browser/ui/tree/compressibleObjectTree.zig");
+const compressible_tree = @import("../../../../browser/ui/tree/objectTree.zig");
 const index_tree = @import("../../../../browser/ui/tree/indexTree.zig");
 const data_tree = @import("../../../../browser/ui/tree/dataTree.zig");
 const async_tree = @import("../../../../browser/ui/tree/asyncDataTree.zig");
@@ -506,6 +506,21 @@ test "benchmark: Tree IndexTreeModel" {
         const after_rf = env.counter.snapshot();
         reportMetric("IndexTreeModel.refilter(1120)", refilter_ops, elapsed_rf, before_rf, after_rf, sink);
 
+        // Filtered collapse/expand pair (must NOT refilter the whole tree)
+        const filt_col_ops: usize = 500;
+        sink = 0;
+        const before_fc = env.counter.snapshot();
+        const t_fc = nowNs(std.testing.io);
+        for (0..filt_col_ops) |i| {
+            const loc = [_]usize{ i % 20, (i / 20) % 5 };
+            _ = try model.setCollapsed(&loc, true, false);
+            _ = try model.setCollapsed(&loc, false, false);
+            sink +%= model.root.render_node_count;
+        }
+        const elapsed_fc = nowNs(std.testing.io) - t_fc;
+        const after_fc = env.counter.snapshot();
+        reportMetric("IndexTreeModel.setCollapsed(filtered pair)", filt_col_ops, elapsed_fc, before_fc, after_fc, sink);
+
         try model.setFilter(null);
         var rendered = std.array_list.Managed(*Model.Node).init(env.allocator());
         defer rendered.deinit();
@@ -899,6 +914,48 @@ test "benchmark: Tree Views (ObjectTree, CompressibleObjectTree, AbstractTree, I
             const elapsed = nowNs(std.testing.io) - t0;
             const after = env.counter.snapshot();
             reportMetric("AbstractTree.getViewState+restoreViewState", ops, elapsed, before, after, sink);
+        }
+
+        // selectAll across 1120 rows
+        {
+            const ops: usize = 200;
+            var sink: usize = 0;
+            const before = env.counter.snapshot();
+            const t0 = nowNs(std.testing.io);
+            for (0..ops) |_| {
+                tree_view.view.selectAll();
+                sink +%= tree_view.getSelection().len;
+            }
+            const elapsed = nowNs(std.testing.io) - t0;
+            const after = env.counter.snapshot();
+            reportMetric("AbstractTree.selectAll(1120)", ops, elapsed, before, after, sink);
+        }
+
+        // find filter mode toggle
+        {
+            const FindLabel = struct {
+                buf: [16]u8 = undefined,
+                fn get(ctx: *anyopaque, raw: *const anyopaque) []const u8 {
+                    const self: *@This() = @ptrCast(@alignCast(ctx));
+                    const val: *const i32 = @ptrCast(@alignCast(raw));
+                    return std.fmt.bufPrint(&self.buf, "n{d}", .{val.*}) catch "";
+                }
+            };
+            var fl = FindLabel{};
+            tree_view.view.setFindLabelProvider(&fl, FindLabel.get);
+            tree_view.view.setFindMode(.filter);
+            const ops: usize = 40;
+            var sink: usize = 0;
+            const before = env.counter.snapshot();
+            const t0 = nowNs(std.testing.io);
+            for (0..ops) |i| {
+                try tree_view.view.setFindPattern(if (i % 2 == 0) "10" else "25");
+                sink +%= tree_view.count();
+            }
+            const elapsed = nowNs(std.testing.io) - t0;
+            const after = env.counter.snapshot();
+            reportMetric("AbstractTree.setFindPattern(filter 1120)", ops, elapsed, before, after, sink);
+            try tree_view.view.setFindPattern("");
         }
     }
 

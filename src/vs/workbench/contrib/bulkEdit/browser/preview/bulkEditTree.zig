@@ -267,8 +267,10 @@ pub const BulkEditTree = struct {
     }
     fn initialExpansion(children: []Tree.Element, expanded: bool) void {
         for (children) |*child| {
-            child.collapsed = !expanded;
-            initialExpansion(@constCast(child.children), expanded);
+            if (child.children.len > 0) {
+                child.collapsed = !expanded;
+                initialExpansion(@constCast(child.children), expanded);
+            }
         }
     }
     pub fn rebuild(self: *BulkEditTree, state: ?*const ViewState) !void {

@@ -69,12 +69,14 @@ fn hasChildren(_: *anyopaque, element: *const Element) bool {
 
 const Job = struct {
     done: bool = false,
+    failed: bool = false,
     items: []const *const Element = &.{},
     cancelled: bool = false,
 
     fn poll(context: *anyopaque) ?async_tree.Result(*const Element) {
         const job: *Job = @ptrCast(@alignCast(context));
         if (!job.done) return null;
+        if (job.failed) return .{ .err = error.LoadFailed };
         return .{ .items = job.items };
     }
 
@@ -122,8 +124,28 @@ fn domElement(
     template: *anyopaque,
     _: list.DomRowDetails,
 ) anyerror!void {
-    const AsyncNodeType = async_tree.AsyncDataTree(*const Element, *const Element).Node;
     const model_node: *const async_tree.AsyncDataTree(*const Element, *const Element).Tree.Node = @ptrCast(@alignCast(element));
+    const async_node = model_node.element orelse return;
+    const value = async_node.element orelse return;
+
+    var buffer: [128]u8 = undefined;
+    if (value.id.len + value.suffix.len > buffer.len) return error.LabelTooLong;
+    @memcpy(buffer[0..value.id.len], value.id);
+    @memcpy(buffer[value.id.len .. value.id.len + value.suffix.len], value.suffix);
+
+    const text: *ui.Node = @ptrCast(@alignCast(template));
+    try text.setTextContent(buffer[0 .. value.id.len + value.suffix.len]);
+}
+
+fn compressedDomElement(
+    _: *anyopaque,
+    element: list.Element,
+    _: usize,
+    template: *anyopaque,
+    _: list.DomRowDetails,
+) anyerror!void {
+    const AsyncNodeType = async_tree.CompressibleAsyncDataTree(*const Element, *const Element).Node;
+    const model_node: *const async_tree.CompressibleAsyncDataTree(*const Element, *const Element).Tree.Node = @ptrCast(@alignCast(element));
     const compressed = model_node.element orelse return;
     if (compressed.elements.len == 0) return;
 
@@ -148,12 +170,12 @@ fn domElement(
     try text.setTextContent(buffer[0..len]);
 }
 
-fn domRenderer() list.DomRenderer {
+fn domRenderer(comptime compressible: bool) list.DomRenderer {
     return .{
         .context = @ptrCast(&renderer_context),
         .template_id = 1,
         .render_template = domTemplate,
-        .render_element = domElement,
+        .render_element = if (compressible) compressedDomElement else domElement,
     };
 }
 
@@ -182,7 +204,7 @@ const WindowFixture = struct {
 };
 
 fn paintTree(tree: anytype, fixture: *WindowFixture, cols: usize, rows: usize) !void {
-    tree.setDomRenderer(domRenderer());
+    tree.setDomRenderer(domRenderer(@TypeOf(tree.*).is_compressible));
     try tree.renderDom(
         fixture.window.document(),
         fixture.root,
@@ -1263,4 +1285,235 @@ test "AsyncDataTree: Test Navigation: CompressibleAsyncDataTree" {
     try testing.expectEqualStrings("aa", nav_aa_txt.previous().?.id);
     nav_aa_txt = tree.nav(find(&root, "aa.txt").?);
     try testing.expectEqualStrings("ba", nav_aa_txt.next().?.id);
+}
+
+test "AsyncDataTree: expandTo expands ancestors without expanding target" {
+    const allocator = testing.allocator;
+    var leaf = Element{ .id = "leaf" };
+    var target_children = [_]*const Element{&leaf};
+    var target = Element{ .id = "target", .children = &target_children };
+    var parent_children = [_]*const Element{&target};
+    var parent = Element{ .id = "parent", .children = &parent_children };
+    var root_children = [_]*const Element{&parent};
+    var root = Element{ .id = "root", .children = &root_children };
+
+    var context = Ctx{};
+    const Tree = async_tree.AsyncDataTree(*const Element, *const Element);
+    const tree = try Tree.init(allocator, "test", .{
+        .context = &context,
+        .has_children = hasChildren,
+        .get_children = getChildren,
+    }, .{});
+    defer tree.deinit();
+
+    _ = try tree.setInput(&root);
+    _ = tree.expand(&parent, false);
+    _ = tree.collapse(&parent, false);
+    try testing.expect(tree.isCollapsed(&parent));
+    try testing.expect(tree.isCollapsed(&target));
+
+    tree.expandTo(&target);
+    try testing.expect(!tree.isCollapsed(&parent));
+    try testing.expect(tree.isCollapsed(&target));
+}
+
+test "AsyncDataTree: failed async load keeps node stale for retry" {
+    const allocator = testing.allocator;
+    var leaf = Element{ .id = "leaf" };
+    var folder_children = [_]*const Element{&leaf};
+    var folder = Element{ .id = "folder", .children = &folder_children };
+    var root_children = [_]*const Element{&folder};
+    var root = Element{ .id = "root", .children = &root_children };
+
+    const FailOnce = struct {
+        folder_calls: usize = 0,
+        fail_job: Job = .{},
+        ok_job: Job = .{},
+
+        fn get(ctx: *anyopaque, el: ElementData) ElementChildren {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            return switch (el) {
+                .input => |r| .{ .items = r.children },
+                .item => |item| {
+                    self.folder_calls += 1;
+                    if (self.folder_calls == 1) {
+                        self.fail_job = .{ .done = true, .failed = true };
+                        return self.fail_job.pending();
+                    }
+                    self.ok_job = .{ .done = true, .items = item.children };
+                    return self.ok_job.pending();
+                },
+            };
+        }
+    };
+    var state = FailOnce{};
+    const Tree = async_tree.AsyncDataTree(*const Element, *const Element);
+    const tree = try Tree.init(allocator, "test", .{
+        .context = &state,
+        .has_children = hasChildren,
+        .get_children = FailOnce.get,
+    }, .{});
+    defer tree.deinit();
+
+    _ = try tree.setInput(&root);
+    _ = tree.expand(&folder, false);
+    try testing.expect(tree.poll());
+    try testing.expect(tree.isCollapsed(&folder));
+    try testing.expect((try tree.getNode(&folder)).stale);
+
+    // Retrying expand reloads the folder because `stale` stayed true.
+    _ = tree.expand(&folder, false);
+    try testing.expect(tree.poll());
+    try testing.expect(!tree.isCollapsed(&folder));
+    try testing.expectEqual(@as(usize, 2), tree.count());
+    try testing.expectEqual(@as(usize, 2), state.folder_calls);
+}
+
+test "AsyncDataTree: synchronous event_pending completion inside start leaves no dangling pending state" {
+    const allocator = testing.allocator;
+    var child = Element{ .id = "child" };
+    var root_children = [_]*const Element{&child};
+    var root = Element{ .id = "root", .children = &root_children };
+
+    const SyncEvent = struct {
+        disposed: usize = 0,
+        items: []const *const Element,
+
+        fn dispose(ctx: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.disposed += 1;
+        }
+
+        fn start(ctx: *anyopaque, completion: async_tree.Completion(*const Element)) anyerror!async_tree.IDisposable {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            // Complete synchronously before returning the disposable handle.
+            completion.complete(completion.context, .{ .items = self.items });
+            return .{ .context = ctx, .disposeFn = dispose };
+        }
+
+        fn get(ctx: *anyopaque, el: ElementData) ElementChildren {
+            return switch (el) {
+                .input => .{ .event_pending = .{ .context = ctx, .start = start } },
+                .item => .{ .items = &.{} },
+            };
+        }
+    };
+
+    var sync_event = SyncEvent{ .items = &root_children };
+    const Tree = async_tree.AsyncDataTree(*const Element, *const Element);
+    const tree = try Tree.init(allocator, "test", .{
+        .context = &sync_event,
+        .has_children = hasChildren,
+        .get_children = SyncEvent.get,
+    }, .{});
+    defer tree.deinit();
+
+    const pending = try tree.setInput(&root);
+    try testing.expect(!pending);
+    try testing.expect(!tree.hasPending());
+    try testing.expectEqual(@as(usize, 1), tree.count());
+    try testing.expectEqual(@as(usize, 1), sync_event.disposed);
+}
+
+test "AsyncDataTree: handleKey delegates to sticky scroll when focused and preserves scroll on updateChildren" {
+    const allocator = testing.allocator;
+    var items: [8]Element = undefined;
+    var children: [8]*const Element = undefined;
+    const names = [_][]const u8{ "c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7" };
+    for (0..8) |i| {
+        items[i] = .{ .id = names[i] };
+        children[i] = &items[i];
+    }
+    var folder = Element{ .id = "folder", .children = &children };
+    var root_children = [_]*const Element{&folder};
+    var root = Element{ .id = "root", .children = &root_children };
+
+    var context = Ctx{};
+    const Tree = async_tree.AsyncDataTree(*const Element, *const Element);
+    const tree = try Tree.init(allocator, "test", .{
+        .context = &context,
+        .has_children = hasChildren,
+        .get_children = getChildren,
+    }, .{
+        .enable_sticky_scroll = true,
+        .sticky_scroll_max_item_count = 1,
+    });
+    tree.setFocus(true);
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 16, 4);
+    defer fixture.deinit();
+    defer tree.deinit();
+
+    _ = try tree.setInput(&root);
+    _ = tree.expand(&folder, false);
+    tree.setSelectionElement(&items[0]);
+    tree.tree.view.widget.view.setScrollTop(3);
+    try paintTree(tree, &fixture, 16, 4);
+
+    // Refreshing children must preserve selection without scrolling back to row 0.
+    _ = try tree.updateChildren(&folder, false, false);
+    try testing.expectEqual(@as(f64, 3), tree.scrollTop());
+    try testing.expectEqual(&items[0], tree.selectionElement().?);
+
+    // Sticky scroll keyboard handling delegates Enter from `AsyncDataTree.handleKey`.
+    try paintTree(tree, &fixture, 16, 4);
+    try testing.expect(tree.tree.view.focusStickyScroll());
+    var enter = ui.KeyEvent{ .key = .enter };
+    try testing.expect(tree.handleKey(&enter));
+    try testing.expect(!tree.tree.view.stickyScrollFocused());
+    try testing.expectEqual(&folder, tree.selectionElement().?);
+}
+
+test "AsyncDataTree: sorter, getViewState, and setInputWithViewState" {
+    const allocator = testing.allocator;
+    var ca = Element{ .id = "ca" };
+    var b_children = [_]*const Element{&ca};
+    var b = Element{ .id = "b", .children = &b_children };
+    var a = Element{ .id = "a" };
+    var c = Element{ .id = "c" };
+    var root_children = [_]*const Element{ &c, &b, &a };
+    var root = Element{ .id = "root", .children = &root_children };
+
+    const Id = struct {
+        fn get(_: *anyopaque, el: *const Element) []const u8 {
+            return el.id;
+        }
+    };
+    const Sorter = struct {
+        fn compare(_: *anyopaque, lhs: *const Element, rhs: *const Element) i32 {
+            return switch (std.mem.order(u8, lhs.id, rhs.id)) {
+                .lt => -1,
+                .eq => 0,
+                .gt => 1,
+            };
+        }
+    };
+    var context = Ctx{};
+    const Tree = async_tree.AsyncDataTree(*const Element, *const Element);
+    const tree = try Tree.init(allocator, "test", .{
+        .context = &context,
+        .has_children = hasChildren,
+        .get_children = getChildren,
+    }, .{});
+    defer tree.deinit();
+    tree.setIdentityProvider(.{ .context = &context, .get_id = Id.get });
+    tree.setSorter(.{ .context = &context, .compare = Sorter.compare });
+
+    _ = try tree.setInput(&root);
+    try testing.expectEqualStrings("a", tree.renderedItem(0).?.id);
+    try testing.expectEqualStrings("b", tree.renderedItem(1).?.id);
+    try testing.expectEqualStrings("c", tree.renderedItem(2).?.id);
+
+    _ = tree.expand(&b, false);
+    tree.setSelectionElement(&ca);
+    var state = try tree.getViewState();
+    defer state.deinit();
+
+    _ = try tree.setInput(null);
+    try testing.expectEqual(@as(usize, 0), tree.count());
+
+    _ = try tree.setInputWithViewState(&root, &state);
+    try testing.expect(!tree.isCollapsed(&b));
+    try testing.expectEqual(&ca, tree.selectionElement().?);
 }

@@ -7,6 +7,7 @@ const ui = @import("ui");
 const list = @import("../../../../browser/ui/list/list.zig");
 const object_tree = @import("../../../../browser/ui/tree/objectTree.zig");
 const tree_contract = @import("../../../../browser/ui/tree/tree.zig");
+const tree_defaults = @import("../../../../browser/ui/tree/treeDefaults.zig");
 const tree_css = @import("../../../../browser/ui/tree/media/tree_css.zig");
 const list_css = @import("../../../../browser/ui/list/media/list_css.zig");
 
@@ -591,7 +592,7 @@ test "ObjectTree: updateOptions preserves wrapped identity provider in view opti
 // instead of DOM text, and upstream `updateOptions({ compressionEnabled })` is
 // `setCompressionEnabled`.
 
-const compressible_tree = @import("../../../../browser/ui/tree/compressibleObjectTree.zig");
+const compressible_tree = @import("../../../../browser/ui/tree/objectTree.zig");
 
 const CompressibleTree = compressible_tree.CompressibleObjectTree(i32);
 const CompressedElement = CompressibleTree.Element;
@@ -1169,4 +1170,191 @@ test "CompressibleObjectTree: sticky compression merges overflowing ancestors" {
     // compressed group; its ancestor row count is used as reveal padding.
     const node = try tree.model.getNode(2);
     try testing.expectEqual(@as(f64, 0), tree.view.nodePositionTopBelowWidget(node));
+}
+
+test "ObjectTree: sticky scroll with find filter mode stays in sync without panicking" {
+    const allocator = testing.allocator;
+    const tree = try initStickyTree(allocator, .{
+        .enable_sticky_scroll = true,
+        .sticky_scroll_max_item_count = 2,
+    });
+
+    const LabelProvider = struct {
+        buf: [16]u8 = undefined,
+        fn label(ctx: *anyopaque, raw: *const anyopaque) []const u8 {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            const value: *const i32 = @ptrCast(@alignCast(raw));
+            return std.fmt.bufPrint(&self.buf, "item-{d}", .{value.*}) catch "";
+        }
+    };
+    var provider = LabelProvider{};
+    tree.view.setFindLabelProvider(&provider, LabelProvider.label);
+
+    const children = [_]Element{
+        .{ .element = 10 },
+        .{ .element = 11 },
+        .{ .element = 20 },
+        .{ .element = 21 },
+        .{ .element = 22 },
+        .{ .element = 23 },
+    };
+    try tree.setChildren(null, &.{
+        .{ .element = 0, .children = &children },
+        .{ .element = 1 },
+        .{ .element = 2 },
+    });
+
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 16, 4);
+    defer fixture.deinit();
+    defer tree.deinit();
+
+    tree.view.setFindMode(.filter);
+    try tree.view.setFindPattern("item-2");
+    try testing.expectEqual(@as(usize, 6), tree.count());
+
+    tree.view.widget.view.setScrollTop(2);
+    try renderTreeRows(tree, &fixture, 4);
+    try testing.expectEqual(@as(usize, 1), tree.view.stickyScrollNodes().len);
+    try testing.expectEqual(@as(i32, 0), tree.view.stickyScrollNodes()[0].node.element.?);
+
+    // Clearing pattern restores all 9 rows and keeps sticky scroll valid.
+    try tree.view.setFindPattern("");
+    try testing.expectEqual(@as(usize, 9), tree.count());
+    try renderTreeRows(tree, &fixture, 4);
+}
+
+test "CompressibleObjectTree: clicking compressed overflow sticky row activates its source row" {
+    const allocator = testing.allocator;
+    const tree = try CompressibleTree.init(allocator, "test", true, .{
+        .enable_sticky_scroll = true,
+        .sticky_scroll_max_item_count = 1,
+    });
+    tree.setDomRenderer(compressedDomRenderer());
+    tree.setFocus(true);
+
+    try tree.setChildren(null, &.{
+        .{ .element = 1, .children = &.{
+            .{ .element = 2, .children = &.{
+                .{ .element = 3, .children = &.{
+                    .{ .element = 4, .children = &.{
+                        .{ .element = 5 },
+                        .{ .element = 6 },
+                    } },
+                } },
+                .{ .element = 7 },
+            } },
+        } },
+        .{ .element = 8 },
+        .{ .element = 9 },
+    });
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 24, 5);
+    defer fixture.deinit();
+    defer tree.deinit();
+
+    tree.view.widget.view.setScrollTop(2);
+    try paintTree(&fixture, tree, ui.Rect.fromFloats(0, 0, 24, 5));
+    try testing.expectEqual(@as(usize, 1), tree.view.stickyScrollNodes().len);
+
+    // Clicking the synthesized compressed overflow sticky row (1/2/3/4)
+    // must select row 0 (`1/2`) via `sticky.start_index` rather than failing.
+    const click = ui.MouseEvent{ .kind = .down, .x = 2, .y = 0, .button = .left };
+    try testing.expect(tree.handleMouse(&click));
+    try testing.expectEqual(@as(i32, 2), tree.selectionElement().?);
+}
+
+test "CompressibleObjectTree: enabling sticky scroll dynamically merges overflow ancestors" {
+    const allocator = testing.allocator;
+    const tree = try CompressibleTree.init(allocator, "test", true, .{
+        .enable_sticky_scroll = false,
+        .sticky_scroll_max_item_count = 1,
+    });
+    tree.setDomRenderer(compressedDomRenderer());
+
+    try tree.setChildren(null, &.{
+        .{ .element = 1, .children = &.{
+            .{ .element = 2, .children = &.{
+                .{ .element = 3, .children = &.{
+                    .{ .element = 4, .children = &.{
+                        .{ .element = 5 },
+                        .{ .element = 6 },
+                    } },
+                } },
+                .{ .element = 7 },
+            } },
+        } },
+        .{ .element = 8 },
+        .{ .element = 9 },
+    });
+    var fixture: WindowFixture = undefined;
+    try fixture.init(allocator, 24, 5);
+    defer fixture.deinit();
+    defer tree.deinit();
+
+    tree.view.widget.view.setScrollTop(2);
+    try paintTree(&fixture, tree, ui.Rect.fromFloats(0, 0, 24, 5));
+    try testing.expectEqual(@as(usize, 0), tree.view.stickyScrollNodes().len);
+
+    tree.updateOptions(.{ .enable_sticky_scroll = true });
+    try paintTree(&fixture, tree, ui.Rect.fromFloats(0, 0, 24, 5));
+    try testing.expectEqual(@as(usize, 1), tree.view.stickyScrollNodes().len);
+    try expectRowStartsWith(&fixture, allocator, 0, "1/2/3/4");
+}
+
+test "ObjectTree: right arrow skips hidden first child and selectAll selects all visible rows" {
+    const allocator = testing.allocator;
+    const tree = try Tree.init(allocator, "test", false, .{});
+    defer tree.deinit();
+    tree.setFocus(true);
+
+    const Filter = struct {
+        fn filter(_: *anyopaque, value: i32, _: tree_contract.TreeVisibility) tree_contract.TreeVisibility {
+            if (value == 10) return .hidden;
+            return .visible;
+        }
+    };
+    var ctx: u8 = 0;
+    try tree.setFilter(.{ .context = &ctx, .filter = Filter.filter });
+
+    const children = [_]Element{
+        .{ .element = 10 },
+        .{ .element = 11 },
+        .{ .element = 12 },
+    };
+    try tree.setChildren(null, &.{
+        .{ .element = 0, .children = &children },
+        .{ .element = 1 },
+    });
+    try testing.expectEqual(@as(usize, 4), tree.count());
+
+    tree.setSelectionElement(0);
+    var right = ui.KeyEvent{ .key = .right };
+    try testing.expect(tree.handleKey(&right));
+    try testing.expectEqual(@as(i32, 11), tree.selectionElement().?);
+
+    // Selection trait survives collapsing and re-expanding ancestor.
+    _ = try tree.setCollapsed(0, true, false);
+    try testing.expectEqual(@as(usize, 2), tree.count());
+    _ = try tree.setCollapsed(0, false, false);
+    try testing.expectEqual(@as(usize, 4), tree.count());
+    try testing.expectEqual(@as(i32, 11), tree.selectionElement().?);
+
+    // Progressive scoped selectAll (matching upstream `list.selectAll`):
+    // 1st: visible children under parent 0 ({11, 12}) -> 2
+    // 2nd: include parent scope 0 ({0, 11, 12}) -> 3
+    // 3rd: expand to root ({0, 11, 12, 1}) -> 4
+    tree.view.selectAll();
+    try testing.expectEqual(@as(usize, 2), tree.getSelection().len);
+    tree.view.selectAll();
+    try testing.expectEqual(@as(usize, 3), tree.getSelection().len);
+    tree.view.selectAll();
+    try testing.expectEqual(@as(usize, 4), tree.getSelection().len);
+
+    // CollapseAllAction collapses every node and clears selection/focus.
+    var collapse_all = tree_defaults.CollapseAllAction(Tree).init(tree, true);
+    collapse_all.run();
+    try testing.expect(tree.isCollapsed(0));
+    try testing.expectEqual(@as(usize, 0), tree.getSelection().len);
+    try testing.expectEqual(@as(usize, 2), tree.count());
 }

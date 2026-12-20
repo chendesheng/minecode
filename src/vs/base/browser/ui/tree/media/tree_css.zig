@@ -29,7 +29,7 @@ const styles = [_]ui.Style{
         .overflow = .hidden,
     },
     .{ .flex_shrink = 0, .width = .{ .cells = 1 }, .text_align = .center, .white_space = .pre },
-    .{ .flex_shrink = 1, .min_width = .{ .cells = 0 }, .white_space = .pre, .overflow = .hidden },
+    .{ .flex_grow = 1, .flex_shrink = 1, .min_width = .{ .cells = 0 }, .height = .{ .percent = 100 }, .white_space = .pre, .overflow = .hidden },
 };
 
 pub const sheet = ui.css.Sheet{ .base = base, .styles = &styles };
