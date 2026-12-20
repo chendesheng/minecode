@@ -380,6 +380,8 @@ pub const LcsDiff = struct {
     ownedHashes: [2]?[]i32 = .{ null, null },
     forwardHistory: HistoryPool = .{},
     reverseHistory: HistoryPool = .{},
+    forwardPointsBuf: std.ArrayList(i32) = .empty,
+    reversePointsBuf: std.ArrayList(i32) = .empty,
 
     /// Constructs the diff finder.
     pub fn init(
@@ -427,6 +429,8 @@ pub const LcsDiff = struct {
         self.ownedHashes = .{ null, null };
         self.forwardHistory.deinit(self.allocator);
         self.reverseHistory.deinit(self.allocator);
+        self.forwardPointsBuf.deinit(self.allocator);
+        self.reversePointsBuf.deinit(self.allocator);
     }
 
     fn elementsAreEqual(self: *const LcsDiff, original_index: isize, new_index: isize) bool {
@@ -493,6 +497,8 @@ pub const LcsDiff = struct {
     pub const Scratch = struct {
         forwardHistory: HistoryPool = .{},
         reverseHistory: HistoryPool = .{},
+        forwardPointsBuf: std.ArrayList(i32) = .empty,
+        reversePointsBuf: std.ArrayList(i32) = .empty,
         arena: std.heap.ArenaAllocator,
         changes: std.ArrayList(DiffChange) = .empty,
 
@@ -503,6 +509,8 @@ pub const LcsDiff = struct {
         pub fn deinit(self: *Scratch, allocator: Allocator) void {
             self.forwardHistory.deinit(allocator);
             self.reverseHistory.deinit(allocator);
+            self.forwardPointsBuf.deinit(allocator);
+            self.reversePointsBuf.deinit(allocator);
             self.arena.deinit();
             self.changes.deinit(allocator);
         }
@@ -536,9 +544,13 @@ pub const LcsDiff = struct {
         // then swap them back so their capacity is retained for the next call.
         std.mem.swap(HistoryPool, &self.forwardHistory, &scratch.forwardHistory);
         std.mem.swap(HistoryPool, &self.reverseHistory, &scratch.reverseHistory);
+        std.mem.swap(std.ArrayList(i32), &self.forwardPointsBuf, &scratch.forwardPointsBuf);
+        std.mem.swap(std.ArrayList(i32), &self.reversePointsBuf, &scratch.reversePointsBuf);
         defer {
             std.mem.swap(HistoryPool, &self.forwardHistory, &scratch.forwardHistory);
             std.mem.swap(HistoryPool, &self.reverseHistory, &scratch.reverseHistory);
+            std.mem.swap(std.ArrayList(i32), &self.forwardPointsBuf, &scratch.forwardPointsBuf);
+            std.mem.swap(std.ArrayList(i32), &self.reversePointsBuf, &scratch.reversePointsBuf);
         }
 
         const result = try self.computeDiffRange(
@@ -860,6 +872,36 @@ pub const LcsDiff = struct {
         mid_modified: *isize,
         quit_early: *bool,
     ) !?Changes {
+        if (self.hasStrings) {
+            return self.computeRecursionPointImpl(true, allocator, original_start_in, original_end, modified_start_in, modified_end, mid_original, mid_modified, quit_early);
+        }
+        return self.computeRecursionPointImpl(false, allocator, original_start_in, original_end, modified_start_in, modified_end, mid_original, mid_modified, quit_early);
+    }
+
+    inline fn elementsAreEqualComptime(self: *const LcsDiff, comptime has_strings: bool, original_index: isize, new_index: isize) bool {
+        const oi: usize = @intCast(original_index);
+        const ni: usize = @intCast(new_index);
+        if (self.originalElementsOrHash[oi] != self.modifiedElementsOrHash[ni]) {
+            return false;
+        }
+        if (comptime has_strings) {
+            return std.mem.eql(u8, self.originalStringElements[oi], self.modifiedStringElements[ni]);
+        }
+        return true;
+    }
+
+    fn computeRecursionPointImpl(
+        self: *LcsDiff,
+        comptime has_strings: bool,
+        allocator: Allocator,
+        original_start_in: isize,
+        original_end: isize,
+        modified_start_in: isize,
+        modified_end: isize,
+        mid_original: *isize,
+        mid_modified: *isize,
+        quit_early: *bool,
+    ) !?Changes {
         var original_index: isize = 0;
         var modified_index: isize = 0;
         var diagonal_forward_start: isize = 0;
@@ -888,8 +930,11 @@ pub const LcsDiff = struct {
         // originalIndex and the diagonal number.
         const max_differences = (original_end - original_start) + (modified_end - modified_start);
         const num_diagonals = max_differences + 1;
-        const forward_points = try allocator.alloc(i32, @intCast(num_diagonals));
-        const reverse_points = try allocator.alloc(i32, @intCast(num_diagonals));
+        const diag_len: usize = @intCast(num_diagonals);
+        try self.forwardPointsBuf.resize(self.allocator, diag_len);
+        try self.reversePointsBuf.resize(self.allocator, diag_len);
+        const forward_points = self.forwardPointsBuf.items;
+        const reverse_points = self.reversePointsBuf.items;
         // diagonalForwardBase: index into forwardPoints of the diagonal which
         // passes through (originalStart, modifiedStart).
         // diagonalReverseBase: index into reversePoints of the diagonal which
@@ -961,7 +1006,7 @@ pub const LcsDiff = struct {
                 // STEP 2: We can continue to extend the furthest reaching
                 // point in the present diagonal as long as the elements are
                 // equal.
-                while (original_index < original_end and modified_index < modified_end and self.elementsAreEqual(original_index + 1, modified_index + 1)) {
+                while (original_index < original_end and modified_index < modified_end and self.elementsAreEqualComptime(has_strings, original_index + 1, modified_index + 1)) {
                     original_index += 1;
                     modified_index += 1;
                 }
@@ -1109,7 +1154,7 @@ pub const LcsDiff = struct {
                 // STEP 2: We can continue to extend the furthest reaching
                 // point in the present diagonal as long as the elements are
                 // equal.
-                while (original_index > original_start and modified_index > modified_start and self.elementsAreEqual(original_index, modified_index)) {
+                while (original_index > original_start and modified_index > modified_start and self.elementsAreEqualComptime(has_strings, original_index, modified_index)) {
                     original_index -= 1;
                     modified_index -= 1;
                 }
@@ -1214,39 +1259,47 @@ pub const LcsDiff = struct {
         const original_length: isize = @intCast(self.originalElementsOrHash.len);
         const modified_length: isize = @intCast(self.modifiedElementsOrHash.len);
 
-        // Shift all the changes down first
-        var i: usize = 0;
-        while (i < changes.items.len) {
-            var change = changes.items[i];
-            const original_stop = if (i + 1 < changes.items.len) changes.items[i + 1].originalStart else original_length;
-            const modified_stop = if (i + 1 < changes.items.len) changes.items[i + 1].modifiedStart else modified_length;
-            const check_original = change.originalLength > 0;
-            const check_modified = change.modifiedLength > 0;
+        // Shift all the changes down first (single-pass compaction without O(K^2) orderedRemove)
+        if (changes.items.len > 0) {
+            var write: usize = 0;
+            var read: usize = 1;
+            var change = changes.items[0];
+            while (true) {
+                const has_next = read < changes.items.len;
+                const original_stop = if (has_next) changes.items[read].originalStart else original_length;
+                const modified_stop = if (has_next) changes.items[read].modifiedStart else modified_length;
+                const check_original = change.originalLength > 0;
+                const check_modified = change.modifiedLength > 0;
 
-            while (change.originalStart + change.originalLength < original_stop and
-                change.modifiedStart + change.modifiedLength < modified_stop and
-                (!check_original or self.originalElementsAreEqual(change.originalStart, change.originalStart + change.originalLength)) and
-                (!check_modified or self.modifiedElementsAreEqual(change.modifiedStart, change.modifiedStart + change.modifiedLength)))
-            {
-                const start_strict_equal = self.elementsAreStrictEqual(change.originalStart, change.modifiedStart);
-                const end_strict_equal = self.elementsAreStrictEqual(change.originalStart + change.originalLength, change.modifiedStart + change.modifiedLength);
-                if (end_strict_equal and !start_strict_equal) {
-                    // moving the change down would create an equal change, but
-                    // the elements are not strict equal
-                    break;
+                while (change.originalStart + change.originalLength < original_stop and
+                    change.modifiedStart + change.modifiedLength < modified_stop and
+                    (!check_original or self.originalElementsAreEqual(change.originalStart, change.originalStart + change.originalLength)) and
+                    (!check_modified or self.modifiedElementsAreEqual(change.modifiedStart, change.modifiedStart + change.modifiedLength)))
+                {
+                    const start_strict_equal = self.elementsAreStrictEqual(change.originalStart, change.modifiedStart);
+                    const end_strict_equal = self.elementsAreStrictEqual(change.originalStart + change.originalLength, change.modifiedStart + change.modifiedLength);
+                    if (end_strict_equal and !start_strict_equal) {
+                        // moving the change down would create an equal change, but
+                        // the elements are not strict equal
+                        break;
+                    }
+                    change.originalStart += 1;
+                    change.modifiedStart += 1;
                 }
-                change.originalStart += 1;
-                change.modifiedStart += 1;
-            }
-            changes.items[i] = change;
 
-            var merged_change: ?DiffChange = null;
-            if (i + 1 < changes.items.len and self.changesOverlap(changes.items[i], changes.items[i + 1], &merged_change)) {
-                changes.items[i] = merged_change.?;
-                _ = changes.orderedRemove(i + 1);
-            } else {
-                i += 1;
+                var merged_change: ?DiffChange = null;
+                if (has_next and self.changesOverlap(change, changes.items[read], &merged_change)) {
+                    change = merged_change.?;
+                    read += 1;
+                } else {
+                    changes.items[write] = change;
+                    write += 1;
+                    if (!has_next) break;
+                    change = changes.items[read];
+                    read += 1;
+                }
             }
+            changes.items.len = write;
         }
 
         // Shift changes back up until we hit empty or whitespace-only lines

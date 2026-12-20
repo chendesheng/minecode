@@ -513,6 +513,29 @@ test "benchmark: Diff Algorithms (Myers, DynamicProgramming, SequenceDiff)" {
         reportMetric("Myers.compute(1000 elems, 20% diff)", ops, elapsed, before, after, sink);
     }
 
+    // 3b. Myers: asymmetric 10000 vs 50 (e.g., large deleted/inserted block next to edited line)
+    {
+        const orig = try fa.alloc(u64, 10000);
+        const mod = try fa.alloc(u64, 50);
+        for (0..10000) |i| orig[i] = i % 97;
+        for (0..50) |i| mod[i] = (i + 7) % 97;
+        var s1 = U64Sequence{ .items = orig };
+        var s2 = U64Sequence{ .items = mod };
+
+        const ops: usize = 5;
+        var sink: usize = 0;
+        const before = env.counter.snapshot();
+        const t0 = nowNs(std.testing.io);
+        for (0..ops) |_| {
+            var res = try MyersDiffAlgorithm.compute(.{}, env.allocator(), s1.sequence(), s2.sequence(), null);
+            sink +%= res.diffs.len;
+            res.deinit(env.allocator());
+        }
+        const elapsed = nowNs(std.testing.io) - t0;
+        const after = env.counter.snapshot();
+        reportMetric("Myers.compute(asymmetric 10000x50)", ops, elapsed, before, after, sink);
+    }
+
     // 4. DynamicProgrammingDiffing: 120x120 char-sized (typical refineDiff)
     {
         const orig = try fa.alloc(u64, 120);
@@ -753,6 +776,24 @@ test "benchmark: Diff DefaultLinesDiffComputer" {
         const elapsed = nowNs(std.testing.io) - t0;
         const after = env.counter.snapshot();
         reportMetric("DefaultDiff(600 lines, DP, ws=on)", ops, elapsed, before, after, sink);
+    }
+
+    // 2b. Medium file with realistic production timeout (5000ms)
+    {
+        var opts = base_opts;
+        opts.maxComputationTimeMs = 5000;
+        const ops: usize = 10;
+        var sink: usize = 0;
+        const before = env.counter.snapshot();
+        const t0 = nowNs(std.testing.io);
+        for (0..ops) |_| {
+            var res = try computer.computeDiff(env.allocator(), medium_fix.original, medium_fix.modified, opts);
+            sink +%= res.changes.len;
+            res.deinit();
+        }
+        const elapsed = nowNs(std.testing.io) - t0;
+        const after = env.counter.snapshot();
+        reportMetric("DefaultDiff(600 lines, DP, timeout=5000ms)", ops, elapsed, before, after, sink);
     }
 
     // 3. Large file (2000 lines -> Myers line diff, ignoreTrimWhitespace=true)

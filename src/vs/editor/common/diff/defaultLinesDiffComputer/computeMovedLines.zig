@@ -575,7 +575,7 @@ fn areLinesSimilar(
     try scratch.seq2.reset(&lines2, Range.init(1, 1, 1, line2.len), false);
 
     const algorithm = MyersDiffAlgorithm{};
-    _ = try algorithm.computeInto(allocator, &scratch.myers, scratch.seq1.sequence(), scratch.seq2.sequence(), timeout, &scratch.diffs);
+    _ = try algorithm.computeSliceInto(u8, allocator, &scratch.myers, scratch.seq1.elements.items, scratch.seq2.elements.items, timeout, &scratch.diffs);
 
     // Count non-space chars in the inverted (equal) ranges of `line1` directly
     // without allocating an inverted slice.

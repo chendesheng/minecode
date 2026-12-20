@@ -174,11 +174,9 @@ pub const LinesSliceCharSequence = struct {
         return self.elements.items.len;
     }
 
-    pub fn getBoundaryScore(self: *const Self, sequence_length: usize) isize {
-        //   a   b   c   ,           d   e   f
-        // 11  0   0   12  15  6   13  0   0   11
-        const prev_category = getCategory(if (sequence_length > 0) @intCast(self.elements.items[sequence_length - 1]) else -1);
-        const next_category = getCategory(if (sequence_length < self.elements.items.len) @intCast(self.elements.items[sequence_length]) else -1);
+    pub fn boundaryScorePair(prev_char: ?u8, next_char: ?u8) isize {
+        const prev_category = getCategory(if (prev_char) |c| @intCast(c) else -1);
+        const next_category = getCategory(if (next_char) |c| @intCast(c) else -1);
 
         if (prev_category == .LineBreakCR and next_category == .LineBreakLF) {
             // Don't break between \r and \n.
@@ -200,6 +198,14 @@ pub const LinesSliceCharSequence = struct {
         score += categoryBoundaryScore(prev_category);
         score += categoryBoundaryScore(next_category);
         return score;
+    }
+
+    pub fn getBoundaryScore(self: *const Self, sequence_length: usize) isize {
+        //   a   b   c   ,           d   e   f
+        // 11  0   0   12  15  6   13  0   0   11
+        const prev_char: ?u8 = if (sequence_length > 0) self.elements.items[sequence_length - 1] else null;
+        const next_char: ?u8 = if (sequence_length < self.elements.items.len) self.elements.items[sequence_length] else null;
+        return boundaryScorePair(prev_char, next_char);
     }
 
     pub const Preference = enum { left, right };

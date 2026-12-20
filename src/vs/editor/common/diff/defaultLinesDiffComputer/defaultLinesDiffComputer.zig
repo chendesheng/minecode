@@ -1,9 +1,12 @@
 // Port of `src/vs/editor/common/diff/defaultLinesDiffComputer/defaultLinesDiffComputer.ts`.
 //
-// Zig allocation adaptation: reuses scratch buffers (character sequences, DP /
-// Myers work arrays, and heuristic diff lists) across all character-level
-// refinements within a `computeDiff` call, pre-sizes the line-hash table, and
-// runs sequence heuristics in place without changing upstream diff semantics.
+// Zig allocation and performance adaptation: reuses scratch buffers (character
+// sequences, DP / Myers work arrays, precomputed line scores, and heuristic
+// diff lists) across all character-level refinements within a `computeDiff`
+// call, pre-sizes the line-hash table, runs sequence heuristics in place, uses
+// direct slice-specialized DP/Myers entry points to avoid vtable dispatch, and
+// uses a provably equivalent O(L) fast path for single-sided homogeneous
+// whitespace-only line differences without changing upstream diff semantics.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.array_list.Managed;
@@ -28,7 +31,7 @@ const InfiniteTimeout = diff.InfiniteTimeout;
 const ITimeout = diff.ITimeout;
 const SequenceDiff = diff.SequenceDiff;
 const DynamicProgrammingDiffing = @import("algorithms/dynamicProgrammingDiffing.zig").DynamicProgrammingDiffing;
-const EqualityScore = @import("algorithms/dynamicProgrammingDiffing.zig").EqualityScore;
+const LineMatchScore = @import("algorithms/dynamicProgrammingDiffing.zig").LineMatchScore;
 const MyersDiffAlgorithm = @import("algorithms/myersDiffAlgorithm.zig").MyersDiffAlgorithm;
 const computeMovedLines = @import("computeMovedLines.zig").computeMovedLines;
 const heuristics = @import("heuristicSequenceOptimizations.zig");
@@ -43,6 +46,7 @@ const RefineScratch = struct {
     diffs: std.ArrayList(SequenceDiff) = .empty,
     raw_diffs: std.ArrayList(SequenceDiff) = .empty,
     heuristics_scratch: heuristics.Scratch = .{},
+    mod_scores: std.ArrayList(isize) = .empty,
 
     fn init(allocator: Allocator) RefineScratch {
         return .{
@@ -59,6 +63,7 @@ const RefineScratch = struct {
         self.diffs.deinit(allocator);
         self.raw_diffs.deinit(allocator);
         self.heuristics_scratch.deinit(allocator);
+        self.mod_scores.deinit(allocator);
     }
 };
 
@@ -110,7 +115,7 @@ pub const DefaultLinesDiffComputer = struct {
         options: ILinesDiffComputerOptions,
         raw_changes: ?*std.ArrayList(RangeMapping),
     ) !LinesDiff {
-        if (original_lines.len <= 1 and linesEqual(original_lines, modified_lines)) {
+        if (linesEqual(original_lines, modified_lines)) {
             return emptyDiff(allocator);
         }
 
@@ -184,10 +189,14 @@ pub const DefaultLinesDiffComputer = struct {
         const modified_lines_hashes = all_hashes[original_lines.len..];
 
         for (original_lines, 0..) |line, i| {
-            original_lines_hashes[i] = try getOrCreateHash(allocator, &perfect_hashes, std.mem.trim(u8, line, " \t\r\n"));
+            original_lines_hashes[i] = try getOrCreateHash(allocator, &perfect_hashes, trimAsciiWhitespace(line));
         }
         for (modified_lines, 0..) |line, i| {
-            modified_lines_hashes[i] = try getOrCreateHash(allocator, &perfect_hashes, std.mem.trim(u8, line, " \t\r\n"));
+            if (i < original_lines.len and std.mem.eql(u8, original_lines[i], line)) {
+                modified_lines_hashes[i] = original_lines_hashes[i];
+            } else {
+                modified_lines_hashes[i] = try getOrCreateHash(allocator, &perfect_hashes, trimAsciiWhitespace(line));
+            }
         }
 
         var sequence1 = LineSequence.init(original_lines_hashes, original_lines);
@@ -205,25 +214,31 @@ pub const DefaultLinesDiffComputer = struct {
         var hit_timeout: bool = false;
         if (sequence1.length() + sequence2.length() < 1700) {
             // Use the improved algorithm for small files
-            var score_context = ScoreContext{
+            try scratch.mod_scores.resize(allocator, modified_lines.len);
+            for (modified_lines, 0..) |line, i| {
+                scratch.mod_scores.items[i] = exactLineScore(line.len);
+            }
+            const score_provider = LineMatchScore{
                 .original_lines = original_lines,
                 .modified_lines = modified_lines,
+                .modified_exact_scores = scratch.mod_scores.items,
             };
-            hit_timeout = try dynamic_programming.computeInto(
+            hit_timeout = try dynamic_programming.computeLinesInto(
                 allocator,
                 &scratch.dp,
-                sequence1.sequence(),
-                sequence2.sequence(),
+                original_lines_hashes,
+                modified_lines_hashes,
                 opt_timeout,
-                EqualityScore{ .context = &score_context, .score = ScoreContext.score },
+                score_provider,
                 &line_alignments,
             );
         } else {
-            hit_timeout = try myers.computeInto(
+            hit_timeout = try myers.computeSliceInto(
+                u64,
                 allocator,
                 &scratch.myers,
-                sequence1.sequence(),
-                sequence2.sequence(),
+                original_lines_hashes,
+                modified_lines_hashes,
                 opt_timeout,
                 &line_alignments,
             );
@@ -442,7 +457,19 @@ pub const DefaultLinesDiffComputer = struct {
         while (i < equal_lines_count) : (i += 1) {
             const seq1_offset = seq1_last_start + i;
             const seq2_offset = seq2_last_start + i;
-            if (!std.mem.eql(u8, original_lines[seq1_offset], modified_lines[seq2_offset])) {
+            const orig_line = original_lines[seq1_offset];
+            const mod_line = modified_lines[seq2_offset];
+            if (!std.mem.eql(u8, orig_line, mod_line)) {
+                if (raw_changes == null and !options.isCanceled()) {
+                    const timeout_valid = if (timeout) |t| t.isValid() else true;
+                    if (timeout_valid) {
+                        const has_newline = (seq1_offset + 1 < original_lines.len) and (seq2_offset + 1 < modified_lines.len);
+                        if (tryFastWhitespaceDiff(orig_line, mod_line, seq1_offset + 1, seq2_offset + 1, has_newline)) |mapping| {
+                            try alignments.append(allocator, mapping);
+                            continue;
+                        }
+                    }
+                }
                 // This is because of whitespace changes, diff these lines
                 if (try self.refineDiffInto(
                     allocator,
@@ -490,15 +517,18 @@ pub const DefaultLinesDiffComputer = struct {
         var dynamic_programming = DynamicProgrammingDiffing{};
         var myers = MyersDiffAlgorithm{};
 
+        const elems1 = scratch.slice1.elements.items;
+        const elems2 = scratch.slice2.elements.items;
+
         var hit_timeout = if (use_dynamic_programming)
-            try dynamic_programming.computeInto(allocator, &scratch.dp, scratch.slice1.sequence(), scratch.slice2.sequence(), timeout, null, &scratch.diffs)
+            try dynamic_programming.computeSliceInto(u8, allocator, &scratch.dp, elems1, elems2, timeout, &scratch.diffs)
         else
-            try myers.computeInto(allocator, &scratch.myers, scratch.slice1.sequence(), scratch.slice2.sequence(), timeout, &scratch.diffs);
+            try myers.computeSliceInto(u8, allocator, &scratch.myers, elems1, elems2, timeout, &scratch.diffs);
 
         if (raw_changes) |raw| {
             // The small-slice display algorithm favors consecutive matches over the longest common subsequence.
             const raw_slice = if (use_dynamic_programming and !hit_timeout) blk: {
-                if (try myers.computeInto(allocator, &scratch.myers, scratch.slice1.sequence(), scratch.slice2.sequence(), timeout, &scratch.raw_diffs)) {
+                if (try myers.computeSliceInto(u8, allocator, &scratch.myers, elems1, elems2, timeout, &scratch.raw_diffs)) {
                     hit_timeout = true;
                 }
                 break :blk scratch.raw_diffs.items;
@@ -577,25 +607,118 @@ pub const DefaultLinesDiffComputer = struct {
     }
 };
 
-const ScoreContext = struct {
-    original_lines: []const []const u8,
-    modified_lines: []const []const u8,
-
-    /// The upstream implementation uses fractional scores. Scale them to
-    /// integers to preserve their ordering with the integer-based DP port.
-    fn score(context: *anyopaque, offset1: usize, offset2: usize) isize {
-        const self: *ScoreContext = @ptrCast(@alignCast(context));
-        const original = self.original_lines[offset1];
-        const modified = self.modified_lines[offset2];
-        if (std.mem.eql(u8, original, modified)) {
-            if (modified.len == 0) {
-                return 100; // 0.1
-            }
-            return 1000 + @as(isize, @intFromFloat(@round(1000.0 * @log(1.0 + @as(f64, @floatFromInt(modified.len))))));
-        }
-        return 990; // 0.99
+/// The upstream implementation uses fractional scores (`0.1` for empty lines,
+/// `1 + Math.log(1 + len)` for exact matches, `0.99` for trim-equal lines).
+/// Scale them to integers to preserve ordering with the integer-based DP port.
+inline fn exactLineScore(line_len: usize) isize {
+    if (line_len == 0) {
+        return 100; // 0.1
     }
-};
+    return 1000 + @as(isize, @intFromFloat(@round(1000.0 * @log(1.0 + @as(f64, @floatFromInt(line_len))))));
+}
+
+inline fn isTrimWs(b: u8) bool {
+    return b == ' ' or b == '\t' or b == '\r' or b == '\n';
+}
+
+inline fn trimAsciiWhitespaceBounds(line: []const u8) struct { start: usize, end: usize } {
+    var start: usize = 0;
+    while (start < line.len and isTrimWs(line[start])) : (start += 1) {}
+    var end: usize = line.len;
+    while (end > start and isTrimWs(line[end - 1])) : (end -= 1) {}
+    return .{ .start = start, .end = end };
+}
+
+inline fn trimAsciiWhitespace(line: []const u8) []const u8 {
+    const bounds = trimAsciiWhitespaceBounds(line);
+    return line[bounds.start..bounds.end];
+}
+
+inline fn isHomogeneousSpaceOrTab(slice: []const u8, ch: u8) bool {
+    for (slice) |b| {
+        if (b != ch) return false;
+    }
+    return true;
+}
+
+/// Fast path for `scanForWhitespaceChanges` when two trim-equal lines differ
+/// solely in leading OR solely in trailing homogeneous `' '` / `'\t'` runs.
+/// Reproduces `refineDiffInto` (DP/Myers + `shiftDiffToBetterPosition` + word
+/// heuristics) identically in O(L) without allocating or running character DP.
+fn tryFastWhitespaceDiff(
+    orig: []const u8,
+    mod: []const u8,
+    orig_line_num: usize,
+    mod_line_num: usize,
+    has_newline: bool,
+) ?RangeMapping {
+    const ob = trimAsciiWhitespaceBounds(orig);
+    const mb = trimAsciiWhitespaceBounds(mod);
+    const core_len = ob.end - ob.start;
+    if (core_len == 0) return null;
+
+    const orig_lead = orig[0..ob.start];
+    const mod_lead = mod[0..mb.start];
+    const orig_trail = orig[ob.end..];
+    const mod_trail = mod[mb.end..];
+
+    const lead_eq = std.mem.eql(u8, orig_lead, mod_lead);
+    const trail_eq = std.mem.eql(u8, orig_trail, mod_trail);
+    if (lead_eq == trail_eq) return null; // both equal (impossible) or both differ (fallback)
+
+    if (!lead_eq) {
+        const longer = if (orig_lead.len > mod_lead.len) orig_lead else mod_lead;
+        const shorter = if (orig_lead.len > mod_lead.len) mod_lead else orig_lead;
+        const ch = longer[0];
+        if (ch != ' ' and ch != '\t') return null;
+        if (shorter.len >= 100) return null; // respect max_shift_limit = 100 in shiftDiffToBetterPosition
+        if (!isHomogeneousSpaceOrTab(longer, ch) or !isHomogeneousSpaceOrTab(shorter, ch)) return null;
+
+        const common = shorter.len;
+        const pos: usize = if (common == 0) 0 else blk: {
+            const core_first = orig[ob.start];
+            const bp_cc = LinesSliceCharSequence.boundaryScorePair(ch, ch);
+            const score_start = 2 * LinesSliceCharSequence.boundaryScorePair(null, ch) + bp_cc;
+            const score_end = 2 * LinesSliceCharSequence.boundaryScorePair(ch, core_first) + bp_cc;
+            break :blk if (score_end > score_start) common else 0;
+        };
+
+        const orig_start = pos;
+        const orig_end = pos + (orig_lead.len - common);
+        const mod_start = pos;
+        const mod_end = pos + (mod_lead.len - common);
+        return RangeMapping.init(
+            Range.init(orig_line_num, orig_start + 1, orig_line_num, orig_end + 1),
+            Range.init(mod_line_num, mod_start + 1, mod_line_num, mod_end + 1),
+        );
+    } else {
+        const longer = if (orig_trail.len > mod_trail.len) orig_trail else mod_trail;
+        const shorter = if (orig_trail.len > mod_trail.len) mod_trail else orig_trail;
+        const ch = longer[0];
+        if (ch != ' ' and ch != '\t') return null;
+        if (shorter.len >= 100) return null;
+        if (!isHomogeneousSpaceOrTab(longer, ch) or !isHomogeneousSpaceOrTab(shorter, ch)) return null;
+
+        const common = shorter.len;
+        const pos: usize = if (common == 0) 0 else blk: {
+            const core_last = orig[ob.end - 1];
+            const after_char: ?u8 = if (has_newline) '\n' else null;
+            const bp_cc = LinesSliceCharSequence.boundaryScorePair(ch, ch);
+            const score_start = 2 * LinesSliceCharSequence.boundaryScorePair(core_last, ch) + bp_cc;
+            const score_end = 2 * LinesSliceCharSequence.boundaryScorePair(ch, after_char) + bp_cc;
+            break :blk if (score_end > score_start) common else 0;
+        };
+
+        const orig_start = ob.end + pos;
+        const orig_end = orig_start + (orig_trail.len - common);
+        const mod_start = mb.end + pos;
+        const mod_end = mod_start + (mod_trail.len - common);
+        return RangeMapping.init(
+            Range.init(orig_line_num, orig_start + 1, orig_line_num, orig_end + 1),
+            Range.init(mod_line_num, mod_start + 1, mod_line_num, mod_end + 1),
+        );
+    }
+}
 
 fn emptyDiff(allocator: Allocator) !LinesDiff {
     const changes = try allocator.alloc(DetailedLineRangeMapping, 0);
@@ -759,4 +882,98 @@ test "DefaultLinesDiffComputer: interface adapter" {
     var result = try computer_interface.computeDiff(allocator, &original, &modified, options);
     defer result.deinit();
     try std.testing.expectEqual(@as(usize, 1), result.changes.len);
+}
+
+test "DefaultLinesDiffComputer: fast whitespace path matches refineDiffInto across boundary categories" {
+    const allocator = std.testing.allocator;
+    const computer = DefaultLinesDiffComputer.init();
+    const options = ILinesDiffComputerOptions{
+        .ignoreTrimWhitespace = false,
+        .io = std.testing.io,
+        .maxComputationTimeMs = 0,
+        .computeMoves = false,
+        .extendToSubwords = true,
+    };
+
+    const cores = [_][]const u8{
+        "x",
+        "fooBar",
+        ";semiStart",
+        ",commaStart",
+        "const value = 42;",
+        "item, other,",
+        "(paren)",
+        "a b c d e f",
+        "veryLongIdentifierNameWithSubWordsAndNumbers12345;",
+    };
+    const ws_variants = [_][]const u8{ "", " ", "  ", "    ", "\t", "\t\t" };
+
+    var scratch = RefineScratch.init(allocator);
+    defer scratch.deinit(allocator);
+    var ref_alignments: std.ArrayList(RangeMapping) = .empty;
+    defer ref_alignments.deinit(allocator);
+
+    for (cores) |core| {
+        for (ws_variants) |w1| {
+            for (ws_variants) |w2| {
+                if (std.mem.eql(u8, w1, w2)) continue;
+
+                // Test leading whitespace difference (both non-last line and last line)
+                const orig_lead = try std.fmt.allocPrint(allocator, "{s}{s}", .{ w1, core });
+                defer allocator.free(orig_lead);
+                const mod_lead = try std.fmt.allocPrint(allocator, "{s}{s}", .{ w2, core });
+                defer allocator.free(mod_lead);
+
+                for ([_]bool{ false, true }) |has_nl| {
+                    const orig_lines: []const []const u8 = if (has_nl) &.{ orig_lead, "tail" } else &.{orig_lead};
+                    const mod_lines: []const []const u8 = if (has_nl) &.{ mod_lead, "tail" } else &.{mod_lead};
+                    if (tryFastWhitespaceDiff(orig_lead, mod_lead, 1, 1, has_nl)) |fast_mapping| {
+                        ref_alignments.clearRetainingCapacity();
+                        _ = try computer.refineDiffInto(
+                            allocator,
+                            &scratch,
+                            orig_lines,
+                            mod_lines,
+                            SequenceDiff.init(OffsetRange.init(0, 1), OffsetRange.init(0, 1)),
+                            null,
+                            true,
+                            options,
+                            &ref_alignments,
+                            null,
+                        );
+                        try std.testing.expectEqual(@as(usize, 1), ref_alignments.items.len);
+                        try std.testing.expectEqual(ref_alignments.items[0], fast_mapping);
+                    }
+                }
+
+                // Test trailing whitespace difference (both non-last line and last line)
+                const orig_trail = try std.fmt.allocPrint(allocator, "{s}{s}", .{ core, w1 });
+                defer allocator.free(orig_trail);
+                const mod_trail = try std.fmt.allocPrint(allocator, "{s}{s}", .{ core, w2 });
+                defer allocator.free(mod_trail);
+
+                for ([_]bool{ false, true }) |has_nl| {
+                    const orig_lines: []const []const u8 = if (has_nl) &.{ orig_trail, "tail" } else &.{orig_trail};
+                    const mod_lines: []const []const u8 = if (has_nl) &.{ mod_trail, "tail" } else &.{mod_trail};
+                    if (tryFastWhitespaceDiff(orig_trail, mod_trail, 1, 1, has_nl)) |fast_mapping| {
+                        ref_alignments.clearRetainingCapacity();
+                        _ = try computer.refineDiffInto(
+                            allocator,
+                            &scratch,
+                            orig_lines,
+                            mod_lines,
+                            SequenceDiff.init(OffsetRange.init(0, 1), OffsetRange.init(0, 1)),
+                            null,
+                            true,
+                            options,
+                            &ref_alignments,
+                            null,
+                        );
+                        try std.testing.expectEqual(@as(usize, 1), ref_alignments.items.len);
+                        try std.testing.expectEqual(ref_alignments.items[0], fast_mapping);
+                    }
+                }
+            }
+        }
+    }
 }

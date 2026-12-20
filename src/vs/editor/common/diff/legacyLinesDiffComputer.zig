@@ -639,8 +639,8 @@ pub const DiffComputer = struct {
 
                     // Check the leading whitespace
                     {
-                        var original_start_column = getFirstNonBlankColumn(original_line, 1);
-                        var modified_start_column = getFirstNonBlankColumn(modified_line, 1);
+                        var original_start_column = self.original.startColumns[original_line_index];
+                        var modified_start_column = self.modified.startColumns[modified_line_index];
                         while (original_start_column > 1 and modified_start_column > 1) {
                             const original_char = original_line[original_start_column - 2];
                             const modified_char = modified_line[modified_start_column - 2];
@@ -666,8 +666,8 @@ pub const DiffComputer = struct {
 
                     // Check the trailing whitespace
                     {
-                        var original_end_column = getLastNonBlankColumn(original_line, 1);
-                        var modified_end_column = getLastNonBlankColumn(modified_line, 1);
+                        var original_end_column = self.original.endColumns[original_line_index];
+                        var modified_end_column = self.modified.endColumns[modified_line_index];
                         const original_max_column = original_line.len + 1;
                         const modified_max_column = modified_line.len + 1;
                         while (original_end_column < original_max_column and modified_end_column < modified_max_column) {
