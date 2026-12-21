@@ -2972,7 +2972,7 @@ pub const Editor = struct {
 
     pub fn ensureTokensVisible(self: *Editor) void {
         const line_count = self.model.getLineCount();
-        if (self.view_lines.projections.items.len != line_count) {
+        if (self.view_lines.isStale(line_count)) {
             // A failed or interrupted undo/redo can leave the wrapping model
             // out of step with the text model. Rebuild before asking for
             // tokens so an out-of-range line never reaches forceTokenization.
@@ -4240,7 +4240,7 @@ pub const Editor = struct {
         // Forcing a refresh of the whole visible range here re-tokenizes every
         // visible line on every keystroke; `ensureTokensVisible` can continue
         // from the first invalid line instead.
-        if (self.view_lines.projections.items.len != self.model.getLineCount()) {
+        if (self.view_lines.isStale(self.model.getLineCount())) {
             try self.view_lines.rebuildAll();
             self.tokens_need_refresh = true;
         }
@@ -4829,7 +4829,7 @@ pub const Editor = struct {
         // knows heuristically. Refresh the visible range before the next paint
         // so token colors cannot lag behind the restored buffer.
         self.ensureTokensVisible();
-        if (self.view_lines.projections.items.len != self.model.getLineCount()) {
+        if (self.view_lines.isStale(self.model.getLineCount())) {
             try self.view_lines.rebuildAll();
         }
         if (self.pending_selection_count > 0) {

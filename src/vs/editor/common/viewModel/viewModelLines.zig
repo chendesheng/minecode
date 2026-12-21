@@ -60,6 +60,10 @@ pub const ViewLineInfo = struct {
 pub const ProjectedViewModelLines = struct {
     allocator: Allocator,
     model: *TextModel,
+    /// Upstream `ViewModelImpl` (`USE_IDENTITY_LINES_COLLECTION &&
+    /// model.isTooLargeForTokenization()`): uses a 1:1 identity view over the
+    /// model (`ViewModelLinesFromModelAsIs`) with no projections or prefix sum.
+    identity: bool = false,
     classifier: WrappingCharacterClassifier,
     projections: std.ArrayList(ModelLineProjection),
     prefix: ConstantTimePrefixSumComputer,
@@ -84,6 +88,8 @@ pub const ProjectedViewModelLines = struct {
     cursor_line_content: std.ArrayList(u8),
     view_line_content: std.ArrayList(u8),
     view_line_tokens: ?LineTokens,
+    viewport_render_active: bool = false,
+    viewport_tokens_model_line: usize = 0,
     view_line_inline_decorations: std.ArrayList(InlineDecoration),
 
     pub fn init(
@@ -113,6 +119,7 @@ pub const ProjectedViewModelLines = struct {
         var result = ProjectedViewModelLines{
             .allocator = allocator,
             .model = model,
+            .identity = model.isTooLargeForTokenization(),
             .classifier = classifier,
             .projections = projections,
             .prefix = prefix,
@@ -130,8 +137,13 @@ pub const ProjectedViewModelLines = struct {
         projections_owned = false;
         prefix_owned = false;
         errdefer result.deinit();
-        try result.rebuildAll();
+        if (!result.identity) try result.rebuildAll();
         return result;
+    }
+
+    pub fn isStale(self: *const ProjectedViewModelLines, model_line_count: usize) bool {
+        if (self.identity) return false;
+        return self.projections.items.len != model_line_count;
     }
 
     pub fn deinit(self: *ProjectedViewModelLines) void {
@@ -163,6 +175,11 @@ pub const ProjectedViewModelLines = struct {
     }
 
     fn computeProjection(self: *ProjectedViewModelLines, line_number: usize, previous: ?ModelLineProjectionData, injected: []const LineInjectedText) !ModelLineProjection {
+        if (injected.len == 0 and self.wrapping_column == 0) {
+            var projection = ModelLineProjection.init(self.allocator, null);
+            projection.visible = !self.isModelLineHidden(line_number);
+            return projection;
+        }
         const line = try self.model.getLineContent(line_number);
         defer line.deinit();
         const data = if (injected.len > 0)
@@ -185,6 +202,7 @@ pub const ProjectedViewModelLines = struct {
 
     /// First model line hidden by the current hidden ranges, in O(ranges).
     pub fn isModelLineHidden(self: *const ProjectedViewModelLines, line_number: usize) bool {
+        if (self.identity) return false;
         for (self.hidden_ranges.items) |range| {
             if (line_number < range.startLineNumber) return false;
             if (line_number <= range.endLineNumber) return true;
@@ -193,10 +211,12 @@ pub const ProjectedViewModelLines = struct {
     }
 
     pub fn getHiddenAreas(self: *const ProjectedViewModelLines) []const Range {
+        if (self.identity) return &.{};
         return self.hidden_ranges.items;
     }
 
     pub fn isModelLineVisible(self: *const ProjectedViewModelLines, line_number: usize) bool {
+        if (self.identity) return line_number >= 1 and line_number <= self.model.getLineCount();
         if (line_number < 1 or line_number > self.projections.items.len) return false;
         return self.projections.items[line_number - 1].isVisible();
     }
@@ -207,6 +227,7 @@ pub const ProjectedViewModelLines = struct {
     /// toggled and the prefix sum updated. If every line would be hidden the
     /// ranges are dropped again, as upstream does.
     pub fn setHiddenAreas(self: *ProjectedViewModelLines, ranges: []const Range) !bool {
+        if (self.identity) return false;
         var validated: std.ArrayList(Range) = .empty;
         defer validated.deinit(self.allocator);
         for (ranges) |range| {
@@ -244,6 +265,7 @@ pub const ProjectedViewModelLines = struct {
     }
 
     pub fn rebuildAll(self: *ProjectedViewModelLines) !void {
+        if (self.identity) return;
         try self.constructLines(false);
     }
 
@@ -298,6 +320,7 @@ pub const ProjectedViewModelLines = struct {
     /// Updates the wrapping column (0 means no soft wrap) and continuation
     /// indentation together. Rebuilds only when either value changes.
     pub fn setWrappingOptions(self: *ProjectedViewModelLines, column: usize, indent: WrappingIndent) !bool {
+        if (self.identity) return false;
         if (self.wrapping_column == column and self.wrapping_indent == indent) return false;
         const old_column = self.wrapping_column;
         const old_indent = self.wrapping_indent;
@@ -312,6 +335,7 @@ pub const ProjectedViewModelLines = struct {
     }
 
     pub fn setTabSize(self: *ProjectedViewModelLines, tab_size: usize) !bool {
+        if (self.identity) return false;
         const new_tab_size = @max(tab_size, 1);
         if (self.tab_size == new_tab_size) return false;
         self.tab_size = new_tab_size;
@@ -320,6 +344,7 @@ pub const ProjectedViewModelLines = struct {
     }
 
     pub fn applyRawChanges(self: *ProjectedViewModelLines, event: *const ModelRawContentChangedEvent) !void {
+        if (self.identity) return;
         var last_replaced_line: ?usize = null;
         for (event.changes.items) |change| {
             switch (change) {
@@ -419,6 +444,7 @@ pub const ProjectedViewModelLines = struct {
     }
 
     pub fn replaceLine(self: *ProjectedViewModelLines, line_number: usize) !void {
+        if (self.identity) return;
         var projection = try self.computeProjectionForLine(line_number);
         errdefer projection.deinit();
         const index = line_number - 1;
@@ -428,6 +454,7 @@ pub const ProjectedViewModelLines = struct {
     }
 
     pub fn getViewLineCount(self: *ProjectedViewModelLines) usize {
+        if (self.identity) return self.model.getLineCount();
         return self.prefix.getTotalSum();
     }
 
@@ -446,6 +473,7 @@ pub const ProjectedViewModelLines = struct {
 
     pub fn getViewLineInfo(self: *ProjectedViewModelLines, view_line_number: usize) ViewLineInfo {
         const view_line = self.toValidViewLineNumber(view_line_number);
+        if (self.identity) return .{ .model_line = view_line, .output_index = 0 };
         const result = self.prefix.getIndexOf(view_line - 1);
         return .{ .model_line = result.index + 1, .output_index = result.remainder };
     }
@@ -465,6 +493,7 @@ pub const ProjectedViewModelLines = struct {
         view_line_number: usize,
         view_column: usize,
     ) usize {
+        if (self.identity) return view_column;
         const info = self.getViewLineInfo(view_line_number);
         return self.projections.items[info.model_line - 1].getModelColumnOfViewPosition(
             info.output_index,
@@ -473,29 +502,65 @@ pub const ProjectedViewModelLines = struct {
     }
 
     pub fn getModelLineViewLineCount(self: *ProjectedViewModelLines, model_line_number: usize) usize {
+        if (self.identity) return 1;
         if (model_line_number < 1 or model_line_number > self.projections.items.len) return 1;
         return self.projections.items[model_line_number - 1].getViewLineCount();
     }
 
     pub fn getViewLineNumber(self: *ProjectedViewModelLines, model_line_number: usize, output_index: usize) usize {
+        if (self.identity) return model_line_number;
         return self.prefix.getPrefixSum(model_line_number - 1) + output_index + 1;
     }
 
     pub fn getViewLineNumberOfModelPosition(self: *ProjectedViewModelLines, model_line_number: usize, model_column: usize) usize {
+        if (self.identity) return self.toValidViewLineNumber(model_line_number);
         if (model_line_number < 1 or model_line_number > self.projections.items.len) return 1;
         const delta = 1 + self.prefix.getPrefixSum(model_line_number - 1);
         return self.projections.items[model_line_number - 1].getViewLineNumberOfModelPosition(delta, model_column);
     }
 
+    pub fn beginViewportRender(self: *ProjectedViewModelLines) void {
+        self.viewport_render_active = true;
+        self.viewport_tokens_model_line = 0;
+    }
+
+    pub fn endViewportRender(self: *ProjectedViewModelLines) void {
+        self.viewport_render_active = false;
+        self.viewport_tokens_model_line = 0;
+    }
+
     pub fn getViewLineData(self: *ProjectedViewModelLines, view_line_number: usize) !ViewLineData {
+        if (self.identity) {
+            const line_number = self.toValidViewLineNumber(view_line_number);
+            if (self.view_line_tokens) |*old| {
+                old.deinit();
+                self.view_line_tokens = null;
+            }
+            self.view_line_tokens = try self.model.tokenization().getLineTokens(line_number);
+            const stored = &self.view_line_tokens.?;
+            self.view_line_content.clearRetainingCapacity();
+            try self.view_line_content.appendSlice(self.allocator, stored.getLineContent());
+            return ViewLineData.init(
+                self.view_line_content.items,
+                false,
+                1,
+                self.view_line_content.items.len + 1,
+                0,
+                @import("../tokens/lineTokens.zig").IViewLineTokens.init(stored),
+                null,
+            );
+        }
         const info = self.getViewLineInfo(view_line_number);
-        var result = try self.projections.items[info.model_line - 1].getViewLineData(
+        const reuse = self.viewport_render_active and self.viewport_tokens_model_line == info.model_line and self.view_line_tokens != null;
+        var result = try self.projections.items[info.model_line - 1].getViewLineDataCached(
             self.model,
             info.model_line,
             info.output_index,
             &self.view_line_tokens,
             &self.view_line_content,
+            reuse,
         );
+        self.viewport_tokens_model_line = if (self.viewport_render_active) info.model_line else 0;
         self.view_line_inline_decorations.clearRetainingCapacity();
         if (self.projections.items[info.model_line - 1].data) |data| {
             if (data.injectionOffsets != null) {
@@ -541,6 +606,14 @@ pub const ProjectedViewModelLines = struct {
     };
 
     pub fn getLineContent(self: *ProjectedViewModelLines, view_line_number: usize) []const u8 {
+        if (self.identity) {
+            const line_number = self.toValidViewLineNumber(view_line_number);
+            self.cursor_line_content.clearRetainingCapacity();
+            const line = self.model.getLineContent(line_number) catch return "";
+            defer line.deinit();
+            self.cursor_line_content.appendSlice(self.allocator, line.items) catch return "";
+            return self.cursor_line_content.items;
+        }
         const info = self.getViewLineInfo(view_line_number);
         self.projections.items[info.model_line - 1].fillViewLineContent(
             self.allocator,
@@ -556,12 +629,26 @@ pub const ProjectedViewModelLines = struct {
         return self.getViewLineCount();
     }
 
+    pub fn getLineLength(self: *ProjectedViewModelLines, view_line_number: usize) usize {
+        if (self.identity) return self.model.getLineLength(self.toValidViewLineNumber(view_line_number));
+        const info = self.getViewLineInfo(view_line_number);
+        return self.projections.items[info.model_line - 1].getViewLineLength(self.model, info.model_line, info.output_index);
+    }
+
+    pub fn getViewLineContinuesWithWrappedLine(self: *ProjectedViewModelLines, view_line_number: usize) bool {
+        if (self.identity) return false;
+        const info = self.getViewLineInfo(view_line_number);
+        return self.projections.items[info.model_line - 1].getViewLineContinuesWithWrappedLine(info.output_index);
+    }
+
     pub fn getLineMinColumn(self: *ProjectedViewModelLines, view_line_number: usize) usize {
+        if (self.identity) return self.model.getLineMinColumn(self.toValidViewLineNumber(view_line_number));
         const info = self.getViewLineInfo(view_line_number);
         return self.projections.items[info.model_line - 1].getViewLineMinColumn(self.model, info.model_line, info.output_index);
     }
 
     pub fn getLineMaxColumn(self: *ProjectedViewModelLines, view_line_number: usize) usize {
+        if (self.identity) return self.model.getLineMaxColumn(self.toValidViewLineNumber(view_line_number));
         const info = self.getViewLineInfo(view_line_number);
         return self.projections.items[info.model_line - 1].getViewLineMaxColumn(self.model, info.model_line, info.output_index);
     }
@@ -620,6 +707,7 @@ pub const ProjectedViewModelLines = struct {
     }
 
     pub fn getInjectedTextAt(self: *ProjectedViewModelLines, view_line: usize, view_column: usize) ?@import("../modelLineProjectionData.zig").InjectedText {
+        if (self.identity) return null;
         const info = self.getViewLineInfo(view_line);
         return self.projections.items[info.model_line - 1].getInjectedTextAt(info.output_index, view_column);
     }
@@ -630,6 +718,7 @@ pub const ProjectedViewModelLines = struct {
         view_line_number: usize,
         view_column: usize,
     ) Position {
+        if (self.identity) return self.model.validatePosition(Position.init(view_line_number, view_column));
         const info = self.getViewLineInfo(view_line_number);
         const projection = &self.projections.items[info.model_line - 1];
         const column = projection.getModelColumnOfViewPosition(info.output_index, view_column);
@@ -643,6 +732,7 @@ pub const ProjectedViewModelLines = struct {
         model_column: usize,
         affinity: PositionAffinity,
     ) Position {
+        if (self.identity) return self.model.validatePosition(Position.init(model_line_number, model_column));
         const projection = &self.projections.items[model_line_number - 1];
         const delta = 1 + self.prefix.getPrefixSum(model_line_number - 1);
         return projection.getViewPositionOfModelPosition(delta, model_column, affinity);
@@ -746,7 +836,6 @@ pub const ProjectedViewModelLines = struct {
         const start_line_number = self.toValidViewLineNumber(view_start_line_number);
         const end_line_number = self.toValidViewLineNumber(view_end_line_number);
         if (end_line_number < start_line_number) return error.IllegalValueForEndLineNumber;
-
         const result = try allocator.alloc(LineGuides, end_line_number - start_line_number + 1);
         var initialized: usize = 0;
         errdefer {
@@ -757,6 +846,7 @@ pub const ProjectedViewModelLines = struct {
             guides.* = .empty;
             initialized += 1;
         }
+        if (self.identity) return result;
 
         const model_active_position: ?Position = if (active_view_position) |position|
             self.convertViewPositionToModelPosition(position.lineNumber, position.column)
@@ -899,6 +989,11 @@ pub const ProjectedViewModelLines = struct {
         const start_line_number = self.toValidViewLineNumber(view_start_line_number);
         const end_line_number = self.toValidViewLineNumber(view_end_line_number);
         if (end_line_number < start_line_number) return error.IllegalValueForEndLineNumber;
+        if (self.identity) {
+            const view_indents = try allocator.alloc(usize, end_line_number - start_line_number + 1);
+            @memset(view_indents, 0);
+            return view_indents;
+        }
 
         const model_start = self.convertViewPositionToModelPosition(
             start_line_number,
@@ -999,6 +1094,13 @@ pub const ProjectedViewModelLines = struct {
         max_view_line_number: usize,
     ) !IActiveIndentGuideInfo {
         const line_number = self.toValidViewLineNumber(view_line_number);
+        if (self.identity) {
+            return .{
+                .startLineNumber = line_number,
+                .endLineNumber = line_number,
+                .indent = 0,
+            };
+        }
         const min_line_number = self.toValidViewLineNumber(min_view_line_number);
         const max_line_number = self.toValidViewLineNumber(max_view_line_number);
 
@@ -1047,6 +1149,7 @@ pub const ProjectedViewModelLines = struct {
     // #endregion
 
     pub fn normalizePosition(self: *ProjectedViewModelLines, position: Position, affinity: PositionAffinity) Position {
+        if (self.identity) return self.model.validatePosition(position);
         const info = self.getViewLineInfo(position.lineNumber);
         return self.projections.items[info.model_line - 1].normalizePosition(info.output_index, position, affinity);
     }
@@ -1111,6 +1214,7 @@ pub const CoordinatesConverter = struct {
 
     fn convertViewPositionToModelPosition(context: *anyopaque, view_position: Position) Position {
         const self = fromContext(context);
+        if (self.lines.identity) return self.lines.model.validatePosition(view_position);
         const info = self.lines.getViewLineInfo(view_position.lineNumber);
         const projection = &self.lines.projections.items[info.model_line - 1];
         const model_column = projection.getModelColumnOfViewPosition(info.output_index, view_position.column);
@@ -1125,6 +1229,7 @@ pub const CoordinatesConverter = struct {
 
     fn validateViewPosition(context: *anyopaque, view_position: Position, expected_model_position: Position) Position {
         const self = fromContext(context);
+        if (self.lines.identity) return self.lines.model.validatePosition(expected_model_position);
         const info = self.lines.getViewLineInfo(view_position.lineNumber);
         const projection = &self.lines.projections.items[info.model_line - 1];
         var view_column = view_position.column;
@@ -1150,6 +1255,7 @@ pub const CoordinatesConverter = struct {
     fn convertModelPositionToViewPosition(context: *anyopaque, model_position: Position, affinity: PositionAffinity, _: bool, _: bool) Position {
         const self = fromContext(context);
         const valid = self.lines.model.validatePosition(model_position);
+        if (self.lines.identity) return valid;
         var line_index = valid.lineNumber - 1;
         var line_index_changed = false;
         while (line_index > 0 and !self.lines.projections.items[line_index].isVisible()) {
@@ -1180,6 +1286,7 @@ pub const CoordinatesConverter = struct {
 
     fn modelPositionIsVisible(context: *anyopaque, model_position: Position) bool {
         const self = fromContext(context);
+        if (self.lines.identity) return model_position.lineNumber >= 1 and model_position.lineNumber <= self.lines.model.getLineCount();
         if (model_position.lineNumber < 1 or model_position.lineNumber > self.lines.projections.items.len) return false;
         return self.lines.projections.items[model_position.lineNumber - 1].isVisible();
     }
@@ -1191,6 +1298,7 @@ pub const CoordinatesConverter = struct {
     fn getViewLineNumberOfModelPosition(context: *anyopaque, model_line_number: usize, model_column: usize) usize {
         const self = fromContext(context);
         const lines = self.lines;
+        if (lines.identity) return lines.toValidViewLineNumber(model_line_number);
         if (model_line_number < 1 or model_line_number > lines.projections.items.len) return 1;
         var line_index = model_line_number - 1;
         if (lines.projections.items[line_index].isVisible()) {
@@ -1438,4 +1546,67 @@ test "ProjectedViewModelLines: applies raw change events" {
 
     try ctx.applyEdit(Range.init(2, 1, 2, 1), "Y\nZ");
     try std.testing.expectEqual(@as(usize, 5), lines.getViewLineCount());
+}
+
+test "ProjectedViewModelLines: identity mode for models too large for tokenization" {
+    const TestModel = @import("../../test/common/port/testSupport.zig").TestModel;
+
+    var ctx = try TestModel.init(std.testing.allocator, "abcdefghij\nkl\n    mnop", "nullLanguage");
+    defer ctx.deinit();
+    // Simulate a large file (>20 MiB or >300k lines) that triggers
+    // upstream `ViewModelLinesFromModelAsIs` identity projection.
+    ctx.model._isTooLargeForTokenization = true;
+
+    var lines = try ProjectedViewModelLines.init(std.testing.allocator, ctx.model, 4, 4, .None, .normal);
+    defer lines.deinit();
+
+    try std.testing.expect(lines.identity);
+    try std.testing.expectEqual(@as(usize, 0), lines.projections.items.len);
+    try std.testing.expect(!lines.isStale(ctx.model.getLineCount()));
+    try std.testing.expectEqual(@as(usize, 3), lines.getViewLineCount());
+    try std.testing.expectEqual(@as(usize, 1), lines.getModelLineNumber(1));
+    try std.testing.expectEqual(@as(usize, 0), lines.getOutputLineIndex(1));
+    try std.testing.expectEqual(@as(usize, 1), lines.getModelLineViewLineCount(1));
+    try std.testing.expectEqualStrings("abcdefghij", lines.getLineContent(1));
+    try std.testing.expectEqual(@as(usize, 11), lines.getLineMaxColumn(1));
+    try std.testing.expectEqual(@as(usize, 1), lines.getLineMinColumn(3));
+    try std.testing.expectEqual(@as(usize, 5), lines.getLineFirstNonWhitespaceColumn(3));
+
+    const data = try lines.getViewLineData(1);
+    try std.testing.expectEqualStrings("abcdefghij", data.content);
+    try std.testing.expect(!data.continuesWithWrappedLine);
+    try std.testing.expectEqual(@as(usize, 1), data.minColumn);
+    try std.testing.expectEqual(@as(usize, 11), data.maxColumn);
+
+    // Wrapping changes and hidden areas are no-ops in identity mode, matching
+    // upstream `ViewModelLinesFromModelAsIs`.
+    try std.testing.expect(!try lines.setWrappingOptions(2, .Indent));
+    try std.testing.expect(!try lines.setHiddenAreas(&.{Range.init(2, 1, 2, 1)}));
+    try std.testing.expect(!lines.isModelLineHidden(2));
+    try std.testing.expectEqual(@as(usize, 3), lines.getViewLineCount());
+
+    var converter = CoordinatesConverter.init(&lines);
+    const iface = converter.interface();
+    try std.testing.expectEqual(Position.init(1, 7), iface.convertModelPositionToViewPosition(iface.context, Position.init(1, 7), .None, false, false));
+    try std.testing.expectEqual(Position.init(1, 7), iface.convertViewPositionToModelPosition(iface.context, Position.init(1, 7)));
+    try std.testing.expect(iface.modelPositionIsVisible(iface.context, Position.init(2, 1)));
+    try std.testing.expectEqual(@as(usize, 2), iface.getViewLineNumberOfModelPosition(iface.context, 2, 1));
+
+    const indents = try lines.getViewLinesIndentGuides(std.testing.allocator, 1, 3);
+    defer std.testing.allocator.free(indents);
+    try std.testing.expectEqualSlices(usize, &.{ 0, 0, 0 }, indents);
+
+    const brackets = try lines.getViewLinesBracketGuides(std.testing.allocator, 1, 3, null, .{
+        .includeInactive = true,
+        .horizontalGuides = .Disabled,
+        .highlightActive = true,
+    });
+    defer {
+        for (brackets) |*b| b.deinit(std.testing.allocator);
+        std.testing.allocator.free(brackets);
+    }
+    try std.testing.expectEqual(@as(usize, 3), brackets.len);
+
+    const active = try lines.getActiveIndentGuide(2, 1, 3);
+    try std.testing.expectEqual(@as(usize, 0), active.indent);
 }

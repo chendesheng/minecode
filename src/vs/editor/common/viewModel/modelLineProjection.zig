@@ -118,21 +118,35 @@ pub const ModelLineProjection = struct {
         tokens: *?LineTokens,
         content: *std.ArrayList(u8),
     ) !ViewLineData {
-        if (tokens.*) |*old| {
-            old.deinit();
-            tokens.* = null;
-        }
+        return self.getViewLineDataCached(model, model_line, output_index, tokens, content, false);
+    }
 
-        const line_tokens = try model.tokenization().getLineTokens(model_line);
-        tokens.* = line_tokens;
-        if (self.data) |data| {
-            if (data.injectionOffsets) |offsets| {
-                const injections = try self.allocator.alloc(LineTokens.InsertedToken, offsets.len);
-                defer self.allocator.free(injections);
-                for (offsets, data.injectionOptions.?, injections) |offset, options, *token| token.* = .{ .offset = offset, .text = options.content, .tokenMetadata = @import("../encodedTokenAttributes.zig").TokenMetadata.default };
-                const result = try tokens.*.?.withInserted(injections);
-                tokens.*.?.deinit();
-                tokens.* = result;
+    pub fn getViewLineDataCached(
+        self: *const ModelLineProjection,
+        model: *TextModel,
+        model_line: usize,
+        output_index: usize,
+        tokens: *?LineTokens,
+        content: *std.ArrayList(u8),
+        reuse_tokens: bool,
+    ) !ViewLineData {
+        if (!reuse_tokens or tokens.* == null) {
+            if (tokens.*) |*old| {
+                old.deinit();
+                tokens.* = null;
+            }
+
+            const line_tokens = try model.tokenization().getLineTokens(model_line);
+            tokens.* = line_tokens;
+            if (self.data) |data| {
+                if (data.injectionOffsets) |offsets| {
+                    const injections = try self.allocator.alloc(LineTokens.InsertedToken, offsets.len);
+                    defer self.allocator.free(injections);
+                    for (offsets, data.injectionOptions.?, injections) |offset, options, *token| token.* = .{ .offset = offset, .text = options.content, .tokenMetadata = @import("../encodedTokenAttributes.zig").TokenMetadata.default };
+                    const result = try tokens.*.?.withInserted(injections);
+                    tokens.*.?.deinit();
+                    tokens.* = result;
+                }
             }
         }
 

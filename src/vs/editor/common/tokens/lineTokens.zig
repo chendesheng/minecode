@@ -477,6 +477,39 @@ pub const SliceLineTokens = struct {
     pub fn forEach(self: *const SliceLineTokens, context: anytype, callback: fn (tokenIndex: usize, ctx: @TypeOf(context)) void) void {
         for (0..self.getCount()) |tokenIndex| callback(tokenIndex, context);
     }
+
+    /// Materializes a compact standalone `LineTokens` containing only this
+    /// wrapped row's tokens (rebased to `0..row_content.len`) and borrowing
+    /// `row_content` (which is owned by the retaining `RenderedViewLine`).
+    /// Avoids cloning a multi-megabyte parent line's full text and token array
+    /// for each visible wrapped row.
+    pub fn materializeForView(self: *const SliceLineTokens, allocator: Allocator, row_content: []const u8) !LineTokens {
+        const text = String.initBorrowed(row_content);
+        if (self._tokensCount == 1) {
+            return .{
+                .allocator = allocator,
+                ._storage = .{ .inline_one = .{
+                    .endOffset = @intCast(self.getEndOffset(0)),
+                    .metadata = self.getMetadata(0),
+                } },
+                ._text = text,
+                .languageIdCodec = self.languageIdCodec,
+            };
+        }
+        var tokens = try std.ArrayList(TokenPacked).initCapacity(allocator, self._tokensCount);
+        for (0..self._tokensCount) |i| {
+            tokens.appendAssumeCapacity(.{
+                .endOffset = @intCast(self.getEndOffset(i)),
+                .metadata = self.getMetadata(i),
+            });
+        }
+        return .{
+            .allocator = allocator,
+            ._storage = .{ .owned = tokens },
+            ._text = text,
+            .languageIdCodec = self.languageIdCodec,
+        };
+    }
 };
 
 /// A read-only view over a line's tokens. Upstream declares this as the

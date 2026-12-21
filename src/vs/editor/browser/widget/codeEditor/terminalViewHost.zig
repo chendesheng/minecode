@@ -1419,6 +1419,8 @@ pub const TerminalViewHost = struct {
             .get_selections = getSelections,
             .set_focus = setViewFocus,
             .set_viewport = setViewportHint,
+            .begin_viewport_render = beginViewportRender,
+            .end_viewport_render = endViewportRender,
             .getLineMinColumn = getLineMinColumn,
             .getLineMaxColumn = getLineMaxColumn,
             .getLineCount = getLineCount,
@@ -1579,9 +1581,14 @@ pub const TerminalViewHost = struct {
     fn getLineCount(context: *anyopaque) usize {
         return host(context).editor.viewLineCount();
     }
+    fn beginViewportRender(context: *anyopaque) void {
+        host(context).editor.view_lines.beginViewportRender();
+    }
+    fn endViewportRender(context: *anyopaque) void {
+        host(context).editor.view_lines.endViewportRender();
+    }
     fn getLineLength(context: *anyopaque, line_number: usize) usize {
-        const data = host(context).editor.viewLineData(line_number) catch return 0;
-        return data.content.len;
+        return host(context).editor.view_lines.getLineLength(line_number);
     }
     fn getViewportViewLineRenderingData(context: *anyopaque, visible_range: Range, line_number: usize) anyerror!view_model.ViewLineRenderingData {
         const self = host(context);
@@ -1627,8 +1634,7 @@ pub const TerminalViewHost = struct {
         );
     }
     fn getViewLineContinuesWithWrappedLine(context: *anyopaque, line_number: usize) bool {
-        const data = host(context).editor.viewLineData(line_number) catch return false;
-        return data.continuesWithWrappedLine;
+        return host(context).editor.view_lines.getViewLineContinuesWithWrappedLine(line_number);
     }
     fn getIndentSize(context: *anyopaque) usize {
         return host(context).editor.model.getOptions().indentSize;

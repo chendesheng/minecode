@@ -236,6 +236,21 @@ pub fn computeLineBreaksWithInjections(allocator: Allocator, classifier: *const 
     return data;
 }
 
+fn isShortPrintableAscii(text: []const u8) bool {
+    var i: usize = 0;
+    const Vec = @Vector(16, u8);
+    const lo: Vec = @splat(0x20);
+    const hi: Vec = @splat(0x7E);
+    while (i + 16 <= text.len) : (i += 16) {
+        const chunk: Vec = text[i..][0..16].*;
+        if (!@reduce(.And, (chunk >= lo) & (chunk <= hi))) return false;
+    }
+    while (i < text.len) : (i += 1) {
+        if (text[i] < 0x20 or text[i] > 0x7E) return false;
+    }
+    return true;
+}
+
 pub fn computeLineBreaks(
     allocator: Allocator,
     classifier: *const WrappingCharacterClassifier,
@@ -247,6 +262,10 @@ pub fn computeLineBreaks(
 ) !?ModelLineProjectionData {
     if (wrapping_column == 0) return null;
     if (line_text.len <= 1) return null;
+    // Printable ASCII characters are each 1 cell wide (no tabs, control chars,
+    // or full-width/combining codepoints), so a line within `wrapping_column`
+    // bytes cannot wrap.
+    if (line_text.len <= wrapping_column and isShortPrintableAscii(line_text)) return null;
 
     const keep_all = word_break == .keepAll;
     const wrapped_text_indent_length = computeWrappedTextIndentLength(line_text, tab_size, wrapping_column, wrapping_indent);
@@ -396,4 +415,31 @@ test "width-only rewrapping matches fresh byte offsets and visible columns" {
             }
         }
     }
+}
+
+test "computeLineBreaks: SIMD printable ASCII fast path preserves boundaries" {
+    const allocator = std.testing.allocator;
+    const Projection = @import("./modelLineProjection.zig").ModelLineProjection;
+    var classifier = try WrappingCharacterClassifier.init(allocator, default_break_before_characters, default_break_after_characters);
+    defer classifier.deinit();
+
+    // 40 printable ASCII bytes: fits at width 40, wraps at width 39.
+    const ascii_line = "0123456789abcdefghijklmnopqrstuvwxyzABCD";
+    try std.testing.expectEqual(@as(?ModelLineProjectionData, null), try computeLineBreaks(allocator, &classifier, ascii_line, 4, 40, .None, .normal));
+    var wrapped = Projection.init(allocator, try computeLineBreaks(allocator, &classifier, ascii_line, 4, 39, .None, .normal));
+    defer wrapped.deinit();
+    try std.testing.expectEqual(@as(usize, 2), wrapped.data.?.breakOffsets.len);
+
+    // Tab expansion can exceed wrapping column even when byte length <= wrapping column.
+    const tabbed = "\t\tabcdef";
+    var tabbed_wrapped = Projection.init(allocator, try computeLineBreaks(allocator, &classifier, tabbed, 4, 10, .None, .normal));
+    defer tabbed_wrapped.deinit();
+    try std.testing.expectEqual(@as(usize, 2), tabbed_wrapped.data.?.breakOffsets.len);
+
+    // Wide CJK characters can exceed wrapping column even when byte length <= wrapping column.
+    const cjk = "中文中文中文";
+    try std.testing.expect(try computeLineBreaks(allocator, &classifier, cjk, 4, 18, .None, .normal) == null);
+    var cjk_wrapped = Projection.init(allocator, try computeLineBreaks(allocator, &classifier, cjk, 4, 6, .None, .normal));
+    defer cjk_wrapped.deinit();
+    try std.testing.expect(cjk_wrapped.data.?.breakOffsets.len >= 2);
 }

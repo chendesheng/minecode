@@ -31,26 +31,18 @@ const OffsetRange = @import("../../../common/core/ranges/offsetRange.zig").Offse
 const ViewLineOptions = view_line_options.ViewLineOptions;
 const RenderingContext = view_context.ViewContext;
 
-fn cloneLineTokens(allocator: Allocator, tokens: IViewLineTokens) !*LineTokens {
+fn cloneLineTokens(allocator: Allocator, tokens: IViewLineTokens, owned_content: []const u8) !*LineTokens {
     const owned = try allocator.create(LineTokens);
     errdefer allocator.destroy(owned);
     switch (tokens) {
         .tokens => |line| owned.* = try line.retainForView(allocator),
-        .slice => |slice| owned.* = try slice._source.retainForView(allocator),
+        .slice => |slice| owned.* = try slice.materializeForView(allocator, owned_content),
     }
     return owned;
 }
 
-fn tokenView(original: IViewLineTokens, owned: *LineTokens) IViewLineTokens {
-    return switch (original) {
-        .tokens => IViewLineTokens.init(owned),
-        .slice => |slice| IViewLineTokens.initSlice(SliceLineTokens.init(
-            owned,
-            slice._startOffset,
-            slice._endOffset,
-            slice._deltaOffset,
-        )),
-    };
+fn tokenView(owned: *LineTokens) IViewLineTokens {
+    return IViewLineTokens.init(owned);
 }
 
 /// Port of `ViewLine` (the `IVisibleLine` implementation used by
@@ -221,7 +213,7 @@ pub const ViewLine = struct {
             return false;
         };
         errdefer self.allocator.free(owned_content);
-        const owned_tokens = cloneLineTokens(self.allocator, line_data.tokens) catch {
+        const owned_tokens = cloneLineTokens(self.allocator, line_data.tokens, owned_content) catch {
             self.allocator.free(owned_content);
             self.allocator.free(owned_decorations);
             self.allocator.free(owned_selections);
@@ -234,7 +226,7 @@ pub const ViewLine = struct {
 
         const input = view_line_renderer.Input{
             .content = owned_content,
-            .tokens = tokenView(line_data.tokens, owned_tokens),
+            .tokens = tokenView(owned_tokens),
             .tab_size = line_data.tabSize,
             .start_visible_column = line_data.startVisibleColumn,
             .render_whitespace = render_whitespace,
@@ -1050,4 +1042,34 @@ test "view line: width is measured in terminal cells" {
     defer sb.deinit();
     try testing.expect(line.renderLine(1, 0, 19, &fixture.viewport, &sb));
     try testing.expectEqual(@as(usize, 4), line.getWidth());
+}
+
+test "view line: SliceLineTokens materializeForView retains only sliced tokens" {
+    const allocator = testing.allocator;
+    var codec = try @import("../../../common/languages.zig").LanguageIdCodec.init(allocator);
+    defer codec.deinit();
+
+    var text: std.ArrayList(u8) = .empty;
+    var toks: std.ArrayList(line_tokens_mod.TokenPacked) = .empty;
+    var meta = @import("../../../common/encodedTokenAttributes.zig").TokenMetadata.default;
+    for (0..100) |i| {
+        try text.appendSlice(allocator, "abcd");
+        meta.foreground = @intCast((i % 7) + 1);
+        try toks.append(allocator, LineTokens.initTokenPacked((i + 1) * 4, meta));
+    }
+    var full = LineTokens.init(allocator, toks, text, &codec);
+    defer full.deinit();
+
+    // Slice covering only tokens 10..12 (bytes 40..48) with a 2-space wrapped indent.
+    const slice = full.sliceAndInflate(40, 48, 2);
+    const row_content = "  abcdabcd";
+    var materialized = try slice.materializeForView(allocator, row_content);
+    defer materialized.deinit();
+
+    try testing.expectEqual(@as(usize, 2), materialized.getCount());
+    try testing.expectEqual(@as(usize, 6), materialized.getEndOffset(0));
+    try testing.expectEqual(@as(usize, 10), materialized.getEndOffset(1));
+    try testing.expectEqual(slice.getForeground(0), materialized.getForeground(0));
+    try testing.expectEqual(slice.getForeground(1), materialized.getForeground(1));
+    try testing.expectEqualStrings(row_content, materialized.getLineContent());
 }

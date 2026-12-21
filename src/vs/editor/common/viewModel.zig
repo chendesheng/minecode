@@ -276,6 +276,10 @@ pub const IViewModel = struct {
     /// visible-line hint before the view parts render so the model can keep
     /// its viewport-start anchor across changes.
     set_viewport: ?*const fn (context: *anyopaque, startLineNumber: usize, endLineNumber: usize, centeredLineNumber: usize) void = null,
+    /// Optional viewport-pass hooks mirroring upstream `getViewLinesData`'s
+    /// single-fetch-per-model-line batching across wrapped rows of one line.
+    begin_viewport_render: ?*const fn (context: *anyopaque) void = null,
+    end_viewport_render: ?*const fn (context: *anyopaque) void = null,
     getLineMinColumn: *const fn (context: *anyopaque, lineNumber: usize) usize,
     getLineMaxColumn: *const fn (context: *anyopaque, lineNumber: usize) usize,
     /// Upstream `IViewModel.getLineCount`.

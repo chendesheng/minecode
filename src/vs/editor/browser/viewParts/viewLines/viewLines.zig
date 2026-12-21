@@ -491,6 +491,8 @@ pub const ViewLines = struct {
 
     pub fn renderLines(self: *ViewLines, viewport: *const ViewportData) !void {
         self.setViewportData(viewport);
+        if (viewport._model.begin_viewport_render) |begin| begin(viewport._model.context);
+        defer if (viewport._model.end_viewport_render) |end_fn| end_fn(viewport._model.context);
 
         try self.visible_lines.syncWindow(viewport);
         const start = viewport.startLineNumber;
