@@ -7,6 +7,8 @@
 //    `vscode-oniguruma`). This package has no host to inject one into, so
 //    `OnigLib` is a concrete libonig binding and `IOnigLib` remains available
 //    for callers that provide their own scanner.
+//  * Use Oniguruma's default syntax as in vscode-oniguruma. Ruby syntax
+//    rejects variable-length lookbehind used by grammars such as C#.
 //  * vscode-oniguruma converts between the JS UTF-16 string and the UTF-8
 //    bytes Oniguruma matches. `OnigString` performs the same conversion and
 //    returns UTF-16 capture offsets, keeping all tokenizer indices identical
@@ -324,7 +326,7 @@ fn combineAlt(a: AsciiFilter, b: AsciiFilter) AsciiFilter {
 }
 
 /// Conservative compile-time analyzer deriving required ASCII byte bitmasks
-/// for an Oniguruma Ruby-syntax regular expression. Never produces a false
+/// for an Oniguruma regular expression. Never produces a false
 /// negative: bails out to `{ .must_all = 0, .must_any = 0 }` whenever a
 /// construct could make requirements case-insensitive, non-ASCII, or ambiguous
 /// (such as `(?i)`, mid-pattern flag toggles, nested char classes, or
@@ -831,7 +833,7 @@ pub const CompiledRegex = struct {
             source.ptr + source.len,
             c.ONIG_OPTION_CAPTURE_GROUP,
             @ptrCast(@alignCast(c.ONIG_ENCODING_UTF8())),
-            @ptrCast(@alignCast(c.ONIG_SYNTAX_RUBY())),
+            c.ONIG_SYNTAX_DEFAULT(),
             &error_info,
         );
         if (status != c.ONIG_NORMAL) {
@@ -848,7 +850,7 @@ pub const CompiledRegex = struct {
                 placeholder.ptr + placeholder.len,
                 c.ONIG_OPTION_CAPTURE_GROUP,
                 @ptrCast(@alignCast(c.ONIG_ENCODING_UTF8())),
-                @ptrCast(@alignCast(c.ONIG_SYNTAX_RUBY())),
+                c.ONIG_SYNTAX_DEFAULT(),
                 &placeholder_error,
             );
             if (placeholder_status != c.ONIG_NORMAL) return error.OnigCompileError;
@@ -1241,6 +1243,20 @@ test "onig scanner returns utf16 captures" {
     try std.testing.expectEqual(@as(usize, 4), found.capture_indices[0].end);
     try std.testing.expectEqual(@as(usize, 3), found.capture_indices[1].start);
     try std.testing.expectEqual(@as(usize, 4), found.capture_indices[1].end);
+}
+
+test "onig scanner supports variable-length lookbehind in the C# await rule" {
+    var lib = OnigLib.init(std.testing.allocator);
+    const onig = lib.interface();
+    const scanner = try onig.createOnigScanner(&.{"(?<!\\.\\s*)\\b(await)\\b"});
+    defer scanner.deinit();
+    const string = try onig.createOnigString("obj.await; obj.  await; await foo();");
+    defer string.deinit();
+
+    const found = try scanner.findNextMatchSync(string, 0, FindOption.none) orelse return error.TestExpectedMatch;
+    defer found.deinit(std.testing.allocator);
+    try std.testing.expectEqual(24, found.capture_indices[1].start);
+    try std.testing.expectEqual(29, found.capture_indices[1].end);
 }
 
 test "onig scanner allocates captures only for the earliest match" {
