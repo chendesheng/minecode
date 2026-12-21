@@ -468,6 +468,80 @@ test "TextFileEditorModel supports soft and hard revert" {
     try testing.expectEqualStrings("on disk", line.items);
 }
 
+// Port of "orphaned tracking" in workingCopy/test/browser/resourceWorkingCopy.test.ts,
+// with the same validation for text files and a deterministic window clock.
+test "TextFileEditorModel: orphaned tracking preserves edits and ignores false deletes" {
+    const a = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "note.txt", .data = "old" });
+    const path = try tmp.dir.realPathFileAlloc(io, "note.txt", a);
+    defer a.free(path);
+    const service = @import("../../../../../platform/files/common/fileService.zig");
+    var registry = service.ProviderFileService.init(a);
+    defer registry.deinit();
+    var disk = @import("../../../../../platform/files/node/diskFileSystemProvider.zig").DiskFileSystemProvider.init(a, io);
+    defer disk.deinit();
+    const files = registry.interface();
+    const registration = try files.registerProvider("file", disk.interface());
+    defer registration.dispose();
+    var text_files = TextFileService.init(a, &disk.files);
+    defer text_files.deinit();
+    var queue = dispatch.Queue{ .io = io };
+    defer queue.deinitWindowEvents();
+    const document = try editor_mod.EditorDocument.createFromText(a, io, path, "local edits", null);
+    defer document.release();
+    const model = try TextFileEditorModel.attach(a, &text_files, document, &queue);
+    try model.bindFileService(files);
+    document.setFileDirty(true);
+    var changes: usize = 0;
+    _ = try model.on_did_change_orphaned.listen(&changes, struct {
+        fn changed(_: *TextFileEditorModel, count: *usize) !void {
+            count.* += 1;
+        }
+    }.changed);
+    const parent = std.fs.path.dirname(path).?;
+    disk.emitFileChanges(&.{.{ .type = .DELETED, .resource = parent }});
+    const at = model.orphan_check.at.?;
+    _ = queue.dispatch(at - 1);
+    try testing.expect(model.orphan_check.at != null);
+    _ = queue.dispatch(at);
+    try testing.expect(!model.isOrphaned());
+    try testing.expectEqual(0, changes);
+
+    try tmp.dir.deleteFile(io, "note.txt");
+    disk.emitFileChanges(&.{.{ .type = .DELETED, .resource = parent }});
+    _ = queue.dispatch(model.orphan_check.at.?);
+    try testing.expect(model.isOrphaned());
+    try testing.expect(model.isDirty());
+    try testing.expectEqual(1, changes);
+    const backup = try model.interface().backup(a);
+    defer backup.deinit(a);
+    try testing.expectEqualStrings("local edits", backup.content);
+
+    try model.save();
+    try testing.expect(!model.isOrphaned());
+    try testing.expect(!model.isDirty());
+    try testing.expectEqual(2, changes);
+    const saved = try tmp.dir.readFileAlloc(io, "note.txt", a, .unlimited);
+    defer a.free(saved);
+    try testing.expectEqualStrings("local edits", saved);
+
+    try model.interface().restoreBackup(.{ .content = backup.content, .meta = backup.meta });
+    try testing.expect(model.isOrphaned());
+    disk.emitFileChanges(&.{.{ .type = .ADDED, .resource = path }});
+    try testing.expect(!model.isOrphaned());
+    try testing.expect(model.isDirty());
+    try testing.expectEqual(4, changes);
+
+    disk.emitFileChanges(&.{.{ .type = .DELETED, .resource = path }});
+    const pending = model.orphan_check.at.?;
+    model.destroy();
+    _ = queue.dispatch(pending);
+    try testing.expectEqual(4, changes);
+}
+
 test "TextFileEditorModel detaches and frees itself when its document is disposed" {
     const allocator = testing.allocator;
     var disk = DiskFileService.init(allocator, testing.io);

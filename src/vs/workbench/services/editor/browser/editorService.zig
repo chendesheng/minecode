@@ -2090,7 +2090,13 @@ pub const EditorOpening = struct {
         const index = std.mem.indexOfScalar(*TextFileRead, self.reload_jobs.items, job).?;
         _ = self.reload_jobs.swapRemove(index);
         defer job.destroy();
-        var content = job.awaitResult() catch return false;
+        var content = job.awaitResult() catch |err| {
+            const input = self.findOpenInput(job.path) orelse return false;
+            if (input.document.isDirty()) return false;
+            const model = text_file_model.TextFileEditorModel.fromDocument(input.document) orelse return false;
+            model.setOrphaned(err == error.FileNotFound);
+            return false;
+        };
         defer content.deinit(self.allocator);
         const input = self.findOpenInput(job.path) orelse return false;
         var saved_uri = input.document.model.uri();
@@ -2103,8 +2109,7 @@ pub const EditorOpening = struct {
         if (input.document.isDirty()) {
             input.document.markConflict();
         } else {
-            const TextFileEditorModel = @import("../../textfile/common/textFileEditorModel.zig").TextFileEditorModel;
-            if (TextFileEditorModel.fromDocument(input.document)) |model| {
+            if (text_file_model.TextFileEditorModel.fromDocument(input.document)) |model| {
                 model.resolveFromContent(content.text, content.encoding, content.disk_version, false) catch {};
             }
         }

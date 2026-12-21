@@ -840,6 +840,7 @@ pub const TextModelResolverService = struct {
                     return std.meta.stringToEnum(encoding.Encoding, doc(context).encodingName()) orelse .utf8;
                 }
                 fn update(context: *anyopaque, text: []const u8, charset: encoding.Encoding, dirty_value: bool) !void {
+                    if (text_file_model.TextFileEditorModel.fromDocument(doc(context))) |model| model.setOrphaned(false);
                     doc(context).setEncoding(@tagName(charset));
                     try doc(context).applyFileOperationContents(text, dirty_value);
                 }

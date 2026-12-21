@@ -142,6 +142,9 @@ pub const EditorDocument = struct {
     disk_version: ?FileVersion = null,
     /// True when the file changed on disk while it had unsaved edits.
     conflict: bool = false,
+    /// File backup metadata can arrive before the workbench attaches the
+    /// file lifecycle. TextFileEditorModel owns changes and notifications.
+    orphaned: bool = false,
     refs: usize,
     views: std.ArrayList(DocumentViewObserver),
 

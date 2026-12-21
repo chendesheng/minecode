@@ -7,6 +7,10 @@ const std = @import("std");
 const files = @import("../../../../platform/files/common/files.zig");
 const working = @import("../../workingCopy/common/workingCopyFileService.zig");
 const Disposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
+const IModelService = @import("../../../../editor/common/services/modelService.zig").IModelService;
+const ResolvedModel = @import("../../../../editor/common/services/resolverService.zig").IResolvedTextEditorModel;
+const TextFileEditorModel = @import("textFileEditorModel.zig").TextFileEditorModel;
+const Emitter = @import("../../../../base/common/event.zig").Emitter;
 const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
 const TextModel = @import("../../../../editor/common/model/textModel.zig").TextModel;
 const uri_util = @import("../../../../base/common/stdUri.zig");
@@ -68,12 +72,59 @@ pub const TextFileEditorModelManager = struct {
     allocator: Allocator,
     file_service: files.IFileService,
     models: ITextFileModelAccess,
+    model_service: ?IModelService = null,
+    model_added: ?SignalSubscription = null,
+    model_removed: ?SignalSubscription = null,
+    model_listeners: std.AutoHashMapUnmanaged(*TextModel, SignalSubscription) = .empty,
+    on_did_change_orphaned: Emitter(Uri),
+    on_did_resolve: Emitter(*TextFileEditorModel),
+    on_did_remove: Emitter(Uri),
     operations: std.AutoHashMapUnmanaged(u64, OperationState) = .empty,
     subscriptions: [3]?SignalSubscription = .{ null, null, null },
 
     pub fn init(a: Allocator, service: files.IFileService, models: ITextFileModelAccess) TextFileEditorModelManager {
-        return .{ .allocator = a, .file_service = service, .models = models };
+        return .{
+            .allocator = a,
+            .file_service = service,
+            .models = models,
+            .on_did_change_orphaned = .init(a),
+            .on_did_resolve = .init(a),
+            .on_did_remove = .init(a),
+        };
     }
+
+    /// The resolver owns the shared models. Observe registration once for
+    /// each file, even if it is displayed in multiple editor groups.
+    pub fn bindModels(self: *TextFileEditorModelManager, service: IModelService) !void {
+        self.model_service = service;
+        self.model_removed = try service.on_model_removed.listenDisposable(self, onModelRemoved);
+        self.model_added = try service.observeModels(self.allocator, self, onModelAdded);
+    }
+
+    pub fn get(self: *TextFileEditorModelManager, resource: Uri) ?*TextFileEditorModel {
+        const resolved = (self.model_service orelse return null).getModel(resource) orelse return null;
+        return TextFileEditorModel.fromDocument(resolved.document orelse return null);
+    }
+
+    fn onModelAdded(resolved: ResolvedModel, self: *TextFileEditorModelManager) !void {
+        const model = TextFileEditorModel.fromDocument(resolved.document orelse return) orelse return;
+        try model.bindFileService(self.file_service);
+        const listener = try model.on_did_change_orphaned.listenDisposable(self, onDidChangeOrphaned);
+        errdefer listener.dispose();
+        try self.model_listeners.put(self.allocator, resolved.textEditorModel, listener);
+        self.on_did_resolve.fire(model) catch {};
+    }
+
+    fn onDidChangeOrphaned(model: *TextFileEditorModel, self: *TextFileEditorModelManager) !void {
+        try self.on_did_change_orphaned.fire(model.document.model.uri());
+    }
+
+    fn onModelRemoved(resolved: ResolvedModel, self: *TextFileEditorModelManager) !void {
+        // Document disposal has already disposed the file model's emitter.
+        if (self.model_listeners.remove(resolved.textEditorModel))
+            try self.on_did_remove.fire(resolved.textEditorModel.uri());
+    }
+
     pub fn bind(self: *TextFileEditorModelManager, service: working.IWorkingCopyFileService) !void {
         self.subscriptions[0] = try service.on_will_run.listenDisposable(self, onWillRun);
         errdefer self.subscriptions[0].?.dispose();
@@ -82,6 +133,14 @@ pub const TextFileEditorModelManager = struct {
         self.subscriptions[2] = try service.on_did_run.listenDisposable(self, onDidRun);
     }
     pub fn deinit(self: *TextFileEditorModelManager) void {
+        if (self.model_added) |listener| listener.dispose();
+        if (self.model_removed) |listener| listener.dispose();
+        var listeners = self.model_listeners.valueIterator();
+        while (listeners.next()) |listener| listener.dispose();
+        self.model_listeners.deinit(self.allocator);
+        self.on_did_change_orphaned.deinit();
+        self.on_did_resolve.deinit();
+        self.on_did_remove.deinit();
         for (self.subscriptions) |maybe| if (maybe) |subscription| subscription.dispose();
         var iterator = self.operations.valueIterator();
         while (iterator.next()) |state| {

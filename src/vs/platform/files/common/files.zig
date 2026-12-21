@@ -574,6 +574,11 @@ pub const IFileService = struct {
         return self.capture_read(self.context, resource);
     }
 
+    pub fn exists(self: IFileService, resource: std.Uri) bool {
+        _ = self.stat(resource) catch return false;
+        return true;
+    }
+
     pub fn stat(self: IFileService, resource: std.Uri) !IStat {
         return self.stat_uri(self.context, resource);
     }

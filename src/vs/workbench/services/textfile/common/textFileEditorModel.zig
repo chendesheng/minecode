@@ -9,6 +9,10 @@
 // asynchronous save queue, reload and the `IWorkingCopy` projection. The
 // editor never imports this module; the workbench attaches the lifecycle when
 // it registers a file-backed document.
+// The window deadline queue replaces timeout(100). The registered provider
+// runs stat on the worker and resumes on the window before notifying labels.
+const files = @import("../../../../platform/files/common/files.zig");
+const event = @import("../../../../base/common/event.zig");
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
@@ -37,6 +41,10 @@ pub const TextFileEditorModel = struct {
     queued_save: ?QueuedSave = null,
     saving: bool = false,
     saving_participants: bool = false,
+    on_did_change_orphaned: event.Emitter(*TextFileEditorModel),
+    file_service: ?files.IFileService = null,
+    file_listener: ?event.SignalSubscription = null,
+    orphan_check: window_dispatch.Task = .{},
     dispose_listener: ?usize = null,
     lifecycle: editor_mod.FileLifecycle = undefined,
 
@@ -57,7 +65,9 @@ pub const TextFileEditorModel = struct {
             .text_files = text_files,
             .document = document,
             .window = window,
+            .on_did_change_orphaned = .init(allocator),
         };
+        errdefer self.on_did_change_orphaned.deinit();
         self.lifecycle = .{
             .context = self,
             .request_save = requestSaveCallback,
@@ -92,15 +102,58 @@ pub const TextFileEditorModel = struct {
         if (self.document.file_lifecycle) |lifecycle| {
             if (lifecycle.context == @as(*anyopaque, @ptrCast(self))) self.document.file_lifecycle = null;
         }
+        if (self.file_listener) |listener| listener.dispose();
+        self.orphan_check.detach();
+        self.on_did_change_orphaned.deinit();
         self.cancelPendingSave();
         self.allocator.destroy(self);
     }
 
     fn onDocumentDispose(_: void, self: *TextFileEditorModel) !void {
         self.dispose_listener = null;
-        self.document.file_lifecycle = null;
-        self.cancelPendingSave();
-        self.allocator.destroy(self);
+        self.destroy();
+    }
+
+    pub fn bindFileService(self: *TextFileEditorModel, service: files.IFileService) !void {
+        if (self.file_listener != null) return;
+        self.file_listener = try service.on_did_files_change.listenDisposable(self, onDidFilesChange);
+        self.file_service = service;
+        self.orphan_check = .{ .queue = self.window, .context = self, .run = validateDeletion };
+    }
+
+    fn onDidFilesChange(change: files.FileChangesEvent, self: *TextFileEditorModel) !void {
+        const relevant = if (self.isOrphaned()) change.gotAdded() else change.gotDeleted();
+        if (!relevant) return;
+        const resource = try @import("../../../../base/common/stdUri.zig").encodedResource(self.allocator, self.document.model.uri());
+        defer self.allocator.free(resource);
+        if (self.isOrphaned()) {
+            if (change.contains(resource, &.{.ADDED})) self.setOrphaned(false);
+        } else if (change.contains(resource, &.{.DELETED})) {
+            // A replace or a spurious network share event can look like a delete.
+            const queue = self.window orelse return;
+            self.orphan_check.schedule(@import("../../../../base/common/timeCompat.zig").milliTimestamp(queue.workerIo()) + 100);
+        }
+    }
+
+    fn validateDeletion(context: *anyopaque, _: i64, _: bool) bool {
+        const self: *TextFileEditorModel = @ptrCast(@alignCast(context));
+        const document = self.document;
+        // stat can suspend. The resolver may detach the lifecycle meanwhile.
+        document.retain();
+        defer document.release();
+        const exists = self.file_service.?.exists(document.model.uri());
+        if (fromDocument(document) == self) self.setOrphaned(!exists);
+        return false;
+    }
+
+    pub fn isOrphaned(self: *const TextFileEditorModel) bool {
+        return self.document.orphaned;
+    }
+
+    pub fn setOrphaned(self: *TextFileEditorModel, orphaned: bool) void {
+        if (self.document.orphaned == orphaned) return;
+        self.document.orphaned = orphaned;
+        self.on_did_change_orphaned.fire(self) catch {};
     }
 
     pub fn currentEncoding(self: *const TextFileEditorModel) encoding_mod.Encoding {
@@ -157,6 +210,7 @@ pub const TextFileEditorModel = struct {
         };
 
         self.document.markSaved(version);
+        self.setOrphaned(false);
         self.document.didSave();
     }
 
@@ -353,7 +407,10 @@ pub const TextFileEditorModel = struct {
     /// decoded content. The async watcher delivers it to resolveFromContent
     /// through its existing window completion.
     fn forceResolveFromFile(self: *TextFileEditorModel) !void {
-        var content = try self.text_files.readWithEncoding(self.document.path, self.allocator);
+        var content = self.text_files.readWithEncoding(self.document.path, self.allocator) catch |err| {
+            self.setOrphaned(err == error.FileNotFound);
+            return err;
+        };
         defer content.deinit(self.allocator);
         try self.resolveFromContent(content.text, content.encoding, content.disk_version, false);
     }
@@ -362,6 +419,7 @@ pub const TextFileEditorModel = struct {
     /// exists. Apply encoding, update it through ModelService, then set dirty
     /// independently, including when the content update is a no-op.
     pub fn resolveFromContent(self: *TextFileEditorModel, text: []const u8, encoding: encoding_mod.Encoding, disk_version: FileVersion, dirty: bool) !void {
+        self.setOrphaned(false);
         self.document.setEncoding(@tagName(encoding));
         try self.doUpdateTextModel(text);
         self.document.disk_version = disk_version;
@@ -470,6 +528,7 @@ pub const BackupMeta = struct {
     language: []const u8 = "plaintext",
     disk_version: ?FileVersion = null,
     conflict: bool = false,
+    orphaned: bool = false,
 };
 
 pub const UNTITLED_BACKUP_TYPE = "untitled";
@@ -489,6 +548,7 @@ fn wcBackup(context: *anyopaque, a: Allocator) !working_copy.BackupContent {
         .language = document.model.getLanguageId(),
         .disk_version = document.disk_version,
         .conflict = document.conflict,
+        .orphaned = document.orphaned,
     }, .{});
     return .{ .content = content, .meta = meta };
 }
@@ -507,6 +567,14 @@ pub fn restoreBackup(document: *EditorDocument, backup: @import("../../workingCo
         try document.setLanguage(value.language);
         document.disk_version = value.disk_version;
         if (value.conflict) document.markConflict();
+        if (value.orphaned) {
+            if (TextFileEditorModel.fromDocument(document)) |model| {
+                model.setOrphaned(true);
+            } else {
+                // FileEditorSerializer restores the document before registration.
+                document.orphaned = true;
+            }
+        }
     }
     document.setFileDirty(true);
 }

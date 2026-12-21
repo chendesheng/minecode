@@ -560,6 +560,7 @@ pub const TerminalWorkbench = struct {
         self.text_file_model_manager = .init(allocator, self.file_service_api, (FileModelAccessAdapter{ .service = &self.text_model_resolver }).interface());
         errdefer self.text_file_model_manager.deinit();
         try self.text_file_model_manager.bind(self.working_copy_file_api);
+        try self.text_file_model_manager.bindModels(self.text_model_resolver.modelService());
         self.bulk_edit_service = .{ .allocator = allocator, .window = &self.window_events, .resolver_service = self.text_model_api, .working_copy_service = &self.working_copy_service, .undo_redo_service = &self.text_model_resolver.undo_store.?.service, .file_services = .{ .files = self.file_service_api, .working_copies = self.working_copy_file_api, .undo_redo = &self.text_model_resolver.undo_store.?.service } };
         self.bulk_edit_api = self.bulk_edit_service.interface();
         self.model_service_api = self.text_model_resolver.modelService();
