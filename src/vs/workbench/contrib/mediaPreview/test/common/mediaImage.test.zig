@@ -259,11 +259,14 @@ test "mediaImage: Windows 3.x 24-bit BMP row order" {
     }, image.rgba);
 }
 
-test "mediaImage: animated GIF selects the first frame" {
+test "mediaImage: animated GIF keeps the source and displays the first frame" {
     try requireMagickWand();
     const fixture = @embedFile("fixtures/two-frame.gif");
     var decoded = try decode(std.testing.allocator, fixture);
     defer decoded.deinit(std.testing.allocator);
+    const animation = decoded.animation orelse return error.MissingAnimation;
+    try std.testing.expectEqual(2, animation.frame_count);
+    try std.testing.expectEqualSlices(u8, fixture, animation.source);
     try std.testing.expectEqual(@as(usize, 2), decoded.width);
     try std.testing.expectEqual(@as(usize, 2), decoded.height);
     var image = try pngPixels(std.testing.allocator, &decoded);

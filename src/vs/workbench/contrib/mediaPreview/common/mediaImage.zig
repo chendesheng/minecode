@@ -23,4 +23,6 @@ pub const Size = impl.Size;
 pub const isPng = impl.isPng;
 pub const pngSize = impl.pngSize;
 pub const unsupportedFormat = impl.unsupportedFormat;
-pub const decode = impl.decode;
+/// Like ImageViewer.setSource, retain the animated source for the lifetime
+/// of the displayed image. The shared loader advances it while visible.
+pub const decode = impl.decodeForDisplay;

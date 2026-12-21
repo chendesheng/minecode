@@ -12,7 +12,9 @@
 //! Async terminal adaptation: `initAsync` starts the read/decode on the
 //! window worker pool. Completion applies the result and uploads the terminal
 //! image on the TUI thread. The synchronous `init`/`reload` path remains for
-//! startup and tests.
+//! startup and tests. Both startup and interactive previews use the
+//! window's WorkerIo for GIF playback and request a presentation on each
+//! ready frame, without rebuilding the viewer or changing zoom.
 //!
 //! A decoded image is placed as a `cols x rows` virtual grid. When it is larger
 //! than the pane, only the visible sub-rect is written: the placeholder's
@@ -71,7 +73,6 @@ pub const ImagePreviewPane = struct {
     window: ?*dispatch.Queue = null,
     load_job: ?*ImageLoadJob = null,
     runtime: *ui.image.Runtime,
-    runtime_listener: ui.image.RuntimeListener = .{ .changed = onImageRuntimeChanged },
     editor: *ImagePreviewEditor,
     binding: ?struct { input: *BaseInput, editors: IEditorService } = null,
     terminal_image: ?*TerminalImage = null,
@@ -94,13 +95,13 @@ pub const ImagePreviewPane = struct {
         const self = try allocator.create(ImagePreviewPane);
         errdefer allocator.destroy(self);
         self.* = .{ .allocator = allocator, .io = io, .runtime = runtime, .editor = undefined };
-        self.editor = try ImagePreviewEditor.init(allocator, .{
+        self.editor = try ImagePreviewEditor.initDeferred(allocator, .{
             .context = self,
             .read = hostRead,
             .show = hostShow,
             .clear = hostClear,
         }, path);
-        self.runtime_listener.attach(runtime);
+        self.editor.load(false);
         return self;
     }
 
@@ -123,13 +124,11 @@ pub const ImagePreviewPane = struct {
             .show = hostShow,
             .clear = hostClear,
         }, path);
-        self.runtime_listener.attach(runtime);
         self.requestLoad(false);
         return self;
     }
 
     pub fn deinit(self: *ImagePreviewPane) void {
-        self.runtime_listener.attach(null);
         self.cancelLoad();
         self.editor.deinit();
         self.body.deinit();
@@ -225,12 +224,10 @@ pub const ImagePreviewPane = struct {
         self.dirty = true;
     }
 
-    /// Drops the terminal-side image data and placement while keeping the
-    /// decoded payload; the next paint re-uploads it. Used after a protocol or
-    /// terminal-size change cleared the screen.
-    fn onImageRuntimeChanged(listener: *ui.image.RuntimeListener) void {
-        const self: *ImagePreviewPane = @fieldParentPtr("runtime_listener", listener);
-        if (self.terminal_image) |image| image.invalidate();
+    /// The store invalidates the upload. Rebuild the placement with the
+    /// new protocol and physical cell size on the next paint.
+    fn onImageRuntimeChanged(context: *anyopaque) void {
+        const self: *ImagePreviewPane = @ptrCast(@alignCast(context));
         self.dirty = true;
     }
 
@@ -317,7 +314,7 @@ pub const ImagePreviewPane = struct {
             .width = .{ .cells = @floatFromInt(rendered.cols) },
             .height = .{ .cells = @floatFromInt(rendered.rows) },
         });
-        try node.setImage(.{ .image_id = image.id, .width = rendered.cols, .height = rendered.rows });
+        try node.setImage(.{ .image_id = image.entry.image_id, .width = rendered.cols, .height = rendered.rows });
         _ = try root.appendChild(node);
     }
 
@@ -526,12 +523,22 @@ pub const ImagePreviewPane = struct {
             image.deinit();
             self.terminal_image = null;
         }
-        self.terminal_image = TerminalImage.init(self.allocator, self.runtime, decoded) catch |err| {
+        const io = if (self.window) |window| window.io else self.io;
+        const image = TerminalImage.init(self.allocator, self.runtime, io, self.editor.path, decoded) catch |err| {
             var owned = decoded;
             owned.deinit(self.allocator);
             return err;
         };
+        image.store.on_runtime_change = .{ .context = self, .notify = onImageRuntimeChanged };
+        image.store.setOnAnimationFrame(.{ .context = self, .notify = onAnimationFrame });
+        self.terminal_image = image;
         self.dirty = true;
+    }
+
+    fn onAnimationFrame(context: *anyopaque) void {
+        const self: *ImagePreviewPane = @ptrCast(@alignCast(context));
+        const body = self.body.element orelse return;
+        if (body.ownerDocument().defaultView()) |window| window.requestPresentation();
     }
 
     fn hostClear(context: *anyopaque) void {
@@ -837,7 +844,7 @@ fn createPaneAt(context: *anyopaque, base: *BaseInput, placement: pane_registry.
     const pane = if (placement.window) |events|
         try ImagePreviewPane.initAsync(opening.allocator, opening.io, events, opening.images, input.path)
     else
-        try ImagePreviewPane.init(opening.allocator, opening.io, opening.images, input.path);
+        try ImagePreviewPane.init(opening.allocator, opening.window_events.io, opening.images, input.path);
     errdefer pane.deinit();
     pane.binding = .{ .input = base, .editors = factory.editors };
     const tab = try editor_pane.Tab.initRegisteredPane(opening.view_factory, opening.allocator, opening.io, base, placement.width, placement.height, input.path, false, .{
@@ -919,7 +926,9 @@ fn reloadControl(context: *anyopaque) void {
     control(context).reload();
 }
 fn cancelControl(context: *anyopaque) void {
-    control(context).cancelLoad();
+    const pane = control(context);
+    pane.cancelLoad();
+    if (pane.terminal_image) |image| image.store.cancelPending();
 }
 fn destroyControl(context: *anyopaque) void {
     control(context).deinit();

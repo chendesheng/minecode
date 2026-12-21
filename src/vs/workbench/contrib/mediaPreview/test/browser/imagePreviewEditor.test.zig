@@ -258,6 +258,70 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
             try std.testing.expect(other.activeTab().?.isImage());
         }
 
+        test "Workbench: image preview plays GIFs on startup, reload and interactive open" {
+            if (!mediaImage.magickwand_available) return error.SkipZigTest;
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedBinary(allocator, io, &tmp, "movie.gif", @embedFile("../common/fixtures/two-frame.gif"));
+            defer allocator.free(path);
+            const window = try TestWindow.init(allocator, io, &.{path}, 40, 12);
+            defer window.deinit();
+            const wb = window.workbench;
+            Desktop.setImageProtocol(wb, .unicode_placeholders);
+            const preview = @import("../../browser/imagePreviewPane.zig");
+            const time = @import("../../../../../base/common/timeCompat.zig");
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            var requested = false;
+            wb.ui_window.setPresentationScheduler(.{ .context = &requested, .request = struct {
+                fn request(context: *anyopaque) void {
+                    const flag: *bool = @ptrCast(context);
+                    flag.* = true;
+                }
+            }.request });
+            defer wb.ui_window.setPresentationScheduler(null);
+
+            const other = try seedBinary(allocator, io, &tmp, "other.gif", @embedFile("../common/fixtures/two-frame.gif"));
+            defer allocator.free(other);
+            const Open = enum { startup, reload, interactive };
+            for ([_]Open{ .startup, .reload, .interactive }) |mode| {
+                if (mode == .interactive) try wb.editor_api.requestOpenEditor(other, .{}, .active);
+                const pane = preview.fromTab(wb.activeTab().?).?;
+                if (mode == .reload) pane.reload();
+                if (mode == .interactive) {
+                    try std.testing.expect(pane.usesPath(other));
+                    try std.testing.expect(pane.hasPendingLoad());
+                    const limit = time.milliTimestamp(io) + 2000;
+                    while (pane.hasPendingLoad() and time.milliTimestamp(io) < limit) {
+                        _ = wb.window_events.dispatch(time.milliTimestamp(io));
+                        try io.sleep(.fromMilliseconds(1), .awake);
+                    }
+                    try std.testing.expect(!pane.hasPendingLoad());
+                }
+                out.clearRetainingCapacity();
+                try renderFrame(wb, &out.writer);
+                try std.testing.expectEqual(1, std.mem.count(u8, out.written(), "a=t,f=100,"));
+                try std.testing.expectEqual(0, std.mem.count(u8, out.written(), "a=f,"));
+                pane.zoomIn();
+                try renderFrame(wb, &out.writer);
+                requested = false;
+                const deadline = time.milliTimestamp(io) + 2000;
+                while (time.milliTimestamp(io) < deadline) {
+                    _ = wb.window_events.dispatch(time.milliTimestamp(io));
+                    if (requested) {
+                        requested = false;
+                        try renderFrame(wb, &out.writer);
+                        if (std.mem.indexOf(u8, out.written(), "a=f,") != null) break;
+                    }
+                    try io.sleep(.fromMilliseconds(1), .awake);
+                }
+                try std.testing.expectEqual(1, std.mem.count(u8, out.written(), "a=f,f=100,r=1,"));
+                try std.testing.expectEqual(1, std.mem.count(u8, out.written(), "a=t,f=100,"));
+            }
+        }
+
         test "Workbench: image preview opens the bound text input on button click" {
             const allocator = std.testing.allocator;
             var tmp = std.testing.tmpDir(.{});
