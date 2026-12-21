@@ -301,3 +301,44 @@ test "bracket matching: a query does not force syntax tokens outside the viewpor
     _ = try fixture.controller.updateBrackets(&selections);
     try std.testing.expect(!model.hasAccurateTokensForLine(last_line));
 }
+
+test "bracket matching: fallback matcher on >5 MiB model reads tokens without forcing tokenization" {
+    const allocator = std.testing.allocator;
+    // Exceeds BracketPairsTextModelPart's 5,000,000-byte AST limit so all
+    // bracket queries take the fallback matcher path.
+    const filler = "export function row(value) { return value + 1; } // padding padding padding\n";
+    const line_count = (5_000_100 / filler.len) + 2;
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(allocator);
+    try text.ensureTotalCapacity(allocator, line_count * filler.len);
+    for (0..line_count) |_| text.appendSliceAssumeCapacity(filler);
+
+    var fixture = try Fixture.init(allocator, text.items);
+    defer fixture.deinit();
+    const model = fixture.ctx.model;
+    try std.testing.expect(model.bracketPairs().useFallbackMatcher());
+
+    const target_line = model.getLineCount() - 1;
+    try std.testing.expect(!model.hasAccurateTokensForLine(target_line));
+
+    // Cursor on `{` at column 28 matches `}` at column 48 without tokenizing.
+    const pair = model.bracketPairs().matchBracket(Position.init(target_line, 28), 20) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(target_line, pair[0].startLineNumber);
+    try std.testing.expectEqual(@as(usize, 28), pair[0].startColumn);
+    try std.testing.expectEqual(target_line, pair[1].startLineNumber);
+    try std.testing.expectEqual(@as(usize, 48), pair[1].startColumn);
+    try std.testing.expect(!model.hasAccurateTokensForLine(target_line));
+
+    const enclosing = model.bracketPairs().findEnclosingBrackets(Position.init(target_line, 35), 20) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(usize, 28), enclosing[0].startColumn);
+    try std.testing.expectEqual(@as(usize, 48), enclosing[1].startColumn);
+    try std.testing.expect(!model.hasAccurateTokensForLine(target_line));
+
+    const next = model.bracketPairs().findNextBracket(Position.init(target_line, 1)) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(target_line, next.range.startLineNumber);
+    try std.testing.expect(!model.hasAccurateTokensForLine(target_line));
+
+    const prev = model.bracketPairs().findPrevBracket(Position.init(target_line, 50)) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(target_line, prev.range.startLineNumber);
+    try std.testing.expect(!model.hasAccurateTokensForLine(target_line));
+}

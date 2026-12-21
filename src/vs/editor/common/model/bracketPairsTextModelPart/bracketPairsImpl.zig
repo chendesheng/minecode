@@ -852,10 +852,11 @@ pub const BracketPairsTextModelPart = struct {
 
     // #region Upstream fallback bracket matcher
     //
-    // Port of the non-AST branch of `bracketPairsImpl.ts`. The terminal uses
-    // it when bracket-pair colorization is disabled (no AST consumer) or the
-    // document exceeds the AST size limit. Unlike the AST parser it tokenizes
-    // only the lines it actually scans.
+    // Port of the non-AST branch of `bracketPairsImpl.ts`. Used when the
+    // document exceeds the AST size limit. Like pinned upstream, it reads the
+    // available `getLineTokens(line_number)` directly without calling
+    // `forceTokenization`, so jumping deep into a large file never blocks the
+    // main thread on synchronous tokenization.
 
     const BracketRangeResult = union(enum) {
         range: Range,
@@ -885,12 +886,6 @@ pub const BracketPairsTextModelPart = struct {
             return time_compat.milliTimestamp(self.io) < self.deadline_ms;
         }
     };
-
-    fn ensureLineTokenized(self: *Self, line_number: usize) void {
-        if (!self.textModel.hasAccurateTokensForLine(line_number)) {
-            self.textModel.forceTokenization(line_number);
-        }
-    }
 
     /// The TextMate adapter in this port leaves token language ids at
     /// `nullLanguage`; the bracket AST parser falls back to the model
@@ -966,7 +961,6 @@ pub const BracketPairsTextModelPart = struct {
         predicate: *ContinueSearchPredicate,
     ) BracketMatchResult {
         const line_number = position.lineNumber;
-        self.ensureLineTokenized(line_number);
         var line_text = self.textModel.getLineContent(line_number) catch return .none;
         defer line_text.deinit();
         var line_tokens = self.textModel.tokenization().getLineTokens(line_number) catch return .none;
@@ -1062,7 +1056,6 @@ pub const BracketPairsTextModelPart = struct {
         var count: isize = -1;
         var line_number = position.lineNumber;
         while (line_number >= 1) : (line_number -= 1) {
-            self.ensureLineTokenized(line_number);
             var line_text = self.textModel.getLineContent(line_number) catch return .none;
             defer line_text.deinit();
             var line_tokens = self.textModel.tokenization().getLineTokens(line_number) catch return .none;
@@ -1172,7 +1165,6 @@ pub const BracketPairsTextModelPart = struct {
         const line_count = self.textModel.getLineCount();
         var line_number = position.lineNumber;
         while (line_number <= line_count) : (line_number += 1) {
-            self.ensureLineTokenized(line_number);
             var line_text = self.textModel.getLineContent(line_number) catch return .none;
             defer line_text.deinit();
             var line_tokens = self.textModel.tokenization().getLineTokens(line_number) catch return .none;
@@ -1356,7 +1348,6 @@ pub const BracketPairsTextModelPart = struct {
 
         var line_number = position.lineNumber;
         while (line_number <= line_count) : (line_number += 1) {
-            self.ensureLineTokenized(line_number);
             var line_text = self.textModel.getLineContent(line_number) catch return null;
             defer line_text.deinit();
             var line_tokens = self.textModel.tokenization().getLineTokens(line_number) catch return null;
@@ -1476,7 +1467,6 @@ pub const BracketPairsTextModelPart = struct {
 
         var line_number = position.lineNumber;
         while (line_number <= line_count) : (line_number += 1) {
-            self.ensureLineTokenized(line_number);
             var line_text = self.textModel.getLineContent(line_number) catch return null;
             defer line_text.deinit();
             var line_tokens = self.textModel.tokenization().getLineTokens(line_number) catch return null;
@@ -1568,7 +1558,6 @@ pub const BracketPairsTextModelPart = struct {
 
         var line_number = position.lineNumber;
         while (line_number >= 1) : (line_number -= 1) {
-            self.ensureLineTokenized(line_number);
             var line_text = self.textModel.getLineContent(line_number) catch return null;
             defer line_text.deinit();
             var line_tokens = self.textModel.tokenization().getLineTokens(line_number) catch return null;
