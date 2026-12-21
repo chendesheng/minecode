@@ -1354,7 +1354,14 @@ pub const PieceTreeBase = struct {
         const end = self.offsetInBuffer(piece.bufferIndex, endCursor);
 
         if (!captureMatches) {
-            if (searchData.simpleSearch) |searchString| {
+            const literal: ?struct { needle: []const u8, ignore_case: bool } = if (searchData.simpleSearch) |s|
+                .{ .needle = s, .ignore_case = false }
+            else if (searchData.asciiCaseInsensitiveSearch) |s|
+                .{ .needle = s, .ignore_case = true }
+            else
+                null;
+            if (literal) |lit| {
+                const searchString = lit.needle;
                 if (searchString.len > 0 and std.mem.findAny(u8, searchString, "\r\n") == null) {
                     const slice = buffer.substring(start, end);
                     const searchStringLen = searchString.len;
@@ -1363,7 +1370,10 @@ pub const PieceTreeBase = struct {
                     var pos: usize = 0;
 
                     while (pos < slice.len) {
-                        const rel = std.mem.find(u8, slice[pos..], searchString) orelse break;
+                        const rel = (if (lit.ignore_case)
+                            strings.findAsciiCaseInsensitive(slice[pos..], searchString)
+                        else
+                            std.mem.find(u8, slice[pos..], searchString)) orelse break;
                         const match_rel = pos + rel;
                         pos = match_rel + searchStringLen;
 
@@ -1435,6 +1445,14 @@ pub const PieceTreeBase = struct {
     }
 
     pub fn findMatchesLineByLine(self: *PieceTreeBase, searchRange: Range, searchData: SearchData, captureMatches: bool, limitResultCount: usize) !std.ArrayList(FindMatch) {
+        // Direct callers on `PieceTreeBase` do not track `mightContainNonBasicASCII`;
+        // conservatively disable ASCII case-insensitive literal matching here.
+        var conservative = searchData;
+        conservative.asciiCaseInsensitiveSearch = null;
+        return self.findMatchesLineByLineWithAsciiHint(searchRange, conservative, captureMatches, limitResultCount);
+    }
+
+    pub fn findMatchesLineByLineWithAsciiHint(self: *PieceTreeBase, searchRange: Range, searchData: SearchData, captureMatches: bool, limitResultCount: usize) !std.ArrayList(FindMatch) {
         var result: std.ArrayList(FindMatch) = .empty;
         errdefer FindMatch.freeList(&result, self.allocator);
 
@@ -1524,17 +1542,24 @@ pub const PieceTreeBase = struct {
 
     fn _findMatchesInLine(allocator: Allocator, searchData: SearchData, text: []const u8, lineNumber: usize, deltaOffset: usize, result: *std.ArrayList(FindMatch), captureMatches: bool, limitResultCount: usize) !void {
         if (!captureMatches) {
-            if (searchData.simpleSearch) |searchString| {
+            const literal: ?struct { needle: []const u8, ignore_case: bool } = if (searchData.simpleSearch) |s|
+                .{ .needle = s, .ignore_case = false }
+            else if (searchData.asciiCaseInsensitiveSearch) |s|
+                .{ .needle = s, .ignore_case = true }
+            else
+                null;
+            if (literal) |lit| {
+                const searchString = lit.needle;
                 const searchStringLen = searchString.len;
                 const textLength = text.len;
 
                 var lastMatchIndex: usize = 0;
                 while (true) {
-                    if (std.mem.find(u8, text[lastMatchIndex..], searchString)) |index| {
-                        lastMatchIndex = lastMatchIndex + index + searchStringLen;
-                    } else {
-                        break;
-                    }
+                    const index = (if (lit.ignore_case)
+                        strings.findAsciiCaseInsensitive(text[lastMatchIndex..], searchString)
+                    else
+                        std.mem.find(u8, text[lastMatchIndex..], searchString)) orelse break;
+                    lastMatchIndex = lastMatchIndex + index + searchStringLen;
 
                     if (searchData.wordSeparators == null or isValidMatch(searchData.wordSeparators.?, text, textLength, lastMatchIndex - searchStringLen, searchStringLen)) {
                         try result.append(allocator, FindMatch.init(Range.init(lineNumber, lastMatchIndex - searchStringLen + 1 + deltaOffset, lineNumber, lastMatchIndex + 1 + deltaOffset), null));

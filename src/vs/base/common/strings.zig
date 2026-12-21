@@ -1264,3 +1264,76 @@ pub fn removeAnsiEscapeCodes(a: Allocator, text: []const u8) ![]u8 {
     try decoder.finish(a, &out);
     return out.toOwnedSlice(a);
 }
+
+/// Pure-ASCII case-insensitive literal substring search using 16-byte SIMD
+/// first/last byte filtering. Callers must gate on basic-ASCII haystack and
+/// needle so Unicode case-folding (e.g. `ß`↔`SS`, `ﬁ`↔`fi`, `K`↔`k`, `ſ`↔`s`)
+/// stays on the regex engine.
+pub fn findAsciiCaseInsensitive(haystack: []const u8, needle: []const u8) ?usize {
+    if (needle.len == 0) return 0;
+    if (needle.len > haystack.len) return null;
+    const last_start = haystack.len - needle.len;
+    const first = needle[0];
+    const last = needle[needle.len - 1];
+    const first_is_alpha = std.ascii.isAlphabetic(first);
+    const last_is_alpha = std.ascii.isAlphabetic(last);
+    const first_lower = first | 0x20;
+    const last_lower = last | 0x20;
+    const Vec = @Vector(16, u8);
+    const bit5: Vec = @splat(0x20);
+    const first_vec: Vec = @splat(if (first_is_alpha) first_lower else first);
+    const last_vec: Vec = @splat(if (last_is_alpha) last_lower else last);
+
+    var i: usize = 0;
+    while (i + 16 <= last_start + 1) : (i += 16) {
+        const chunk_first: Vec = haystack[i..][0..16].*;
+        const m_first = if (first_is_alpha) (chunk_first | bit5) == first_vec else chunk_first == first_vec;
+        var bits: u16 = @bitCast(m_first);
+        if (bits != 0 and needle.len > 1) {
+            const chunk_last: Vec = haystack[i + needle.len - 1 ..][0..16].*;
+            const m_last = if (last_is_alpha) (chunk_last | bit5) == last_vec else chunk_last == last_vec;
+            bits &= @as(u16, @bitCast(m_last));
+        }
+        while (bits != 0) {
+            const bit = @ctz(bits);
+            const pos = i + bit;
+            if (needle.len <= 2 or std.ascii.eqlIgnoreCase(haystack[pos + 1 .. pos + needle.len - 1], needle[1 .. needle.len - 1])) {
+                return pos;
+            }
+            bits &= bits - 1;
+        }
+    }
+
+    while (i <= last_start) : (i += 1) {
+        const b0 = haystack[i];
+        if (if (first_is_alpha) (b0 | 0x20) == first_lower else b0 == first) {
+            if (needle.len == 1 or std.ascii.eqlIgnoreCase(haystack[i + 1 .. i + needle.len], needle[1..])) {
+                return i;
+            }
+        }
+    }
+    return null;
+}
+
+test "findAsciiCaseInsensitive: SIMD lanes, punctuation, and edge cases" {
+    try std.testing.expectEqual(@as(?usize, 0), findAsciiCaseInsensitive("abc", ""));
+    try std.testing.expectEqual(@as(?usize, null), findAsciiCaseInsensitive("ab", "abc"));
+    try std.testing.expectEqual(@as(?usize, 0), findAsciiCaseInsensitive("Info", "INFO"));
+    try std.testing.expectEqual(@as(?usize, 4), findAsciiCaseInsensitive("xxxxzXrArEyyyy", "ZXRARE"));
+    try std.testing.expectEqual(@as(?usize, null), findAsciiCaseInsensitive("012345678901234567890123456789", "ZXRARE"));
+
+    // Verify every SIMD lane (0..15) plus tail offsets.
+    var buf: [48]u8 = @splat('.');
+    for (0..36) |offset| {
+        @memset(&buf, '.');
+        @memcpy(buf[offset .. offset + 6], "zXrArE");
+        try std.testing.expectEqual(@as(?usize, offset), findAsciiCaseInsensitive(&buf, "ZXRARE"));
+        try std.testing.expectEqual(@as(?usize, offset), findAsciiCaseInsensitive(&buf, "zxrare"));
+    }
+
+    // Non-alphabetic first/last bytes must match exact byte (e.g. '[' != '{').
+    try std.testing.expectEqual(@as(?usize, null), findAsciiCaseInsensitive("{info}", "[INFO]"));
+    try std.testing.expectEqual(@as(?usize, 20), findAsciiCaseInsensitive("....................[iNfO]....", "[INFO]"));
+    // Single-character needle.
+    try std.testing.expectEqual(@as(?usize, 19), findAsciiCaseInsensitive("...................Z...", "z"));
+}

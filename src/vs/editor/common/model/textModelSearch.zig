@@ -60,18 +60,27 @@ pub const SearchParams = struct {
         errdefer regex.?.deinit();
 
         var canUseSimpleSearch = (!self.isRegex and !multiline);
+        var asciiCaseInsensitiveSearch: ?[]const u8 = null;
         if (canUseSimpleSearch and
             (strings.containsEnglishLetter(self.searchString) or !strings.isBasicASCII(self.searchString)))
         {
             // Casing might make a difference. Upstream disables simple search
             // for every cased character; non-ASCII text conservatively takes
-            // the regex path so Unicode case folding matches.
+            // the regex path so Unicode case folding matches. When the needle
+            // itself is basic ASCII and case-insensitive, record it so
+            // basic-ASCII buffers can use the SIMD ASCII literal matcher while
+            // non-ASCII buffers still run Oniguruma.
             canUseSimpleSearch = self.matchCase;
+            if (!self.matchCase and strings.isBasicASCII(self.searchString)) {
+                asciiCaseInsensitiveSearch = self.searchString;
+            }
         }
 
         const classifier = if (self.wordSeparators) |wordSeparators| try getMapForWordSeparators(allocator, wordSeparators) else null;
         const simpleSearch = if (canUseSimpleSearch) self.searchString else null;
-        return SearchData.init(regex.?, classifier, simpleSearch, multiline);
+        var data = SearchData.init(regex.?, classifier, simpleSearch, multiline);
+        data.asciiCaseInsensitiveSearch = asciiCaseInsensitiveSearch;
+        return data;
     }
 };
 
@@ -306,6 +315,7 @@ pub const TextModelSearch = struct {
 
     fn _doFindMatchesLineByLine(model: *TextModel, searchRange: Range, searchData: SearchData, captureMatches: bool, limitResultCount: usize) !std.ArrayList(FindMatch) {
         const allocator = model.getAllocator();
+        const is_basic_ascii = !model.mightContainNonBasicASCII();
         var result: std.ArrayList(FindMatch) = .empty;
         errdefer FindMatch.freeList(&result, allocator);
 
@@ -314,7 +324,7 @@ pub const TextModelSearch = struct {
             const lineContent = try model.getLineContent(searchRange.startLineNumber);
             defer lineContent.deinit();
             const text = sliceClamped(lineContent.items, searchRange.startColumn - 1, searchRange.endColumn - 1);
-            try _findMatchesInLine(allocator, searchData, text, searchRange.startLineNumber, searchRange.startColumn - 1, &result, captureMatches, limitResultCount);
+            try _findMatchesInLine(allocator, searchData, is_basic_ascii, text, searchRange.startLineNumber, searchRange.startColumn - 1, &result, captureMatches, limitResultCount);
             return result;
         }
 
@@ -322,14 +332,14 @@ pub const TextModelSearch = struct {
         const lineContent = try model.getLineContent(searchRange.startLineNumber);
         defer lineContent.deinit();
         const text = sliceClamped(lineContent.items, searchRange.startColumn - 1, lineContent.items.len);
-        try _findMatchesInLine(allocator, searchData, text, searchRange.startLineNumber, searchRange.startColumn - 1, &result, captureMatches, limitResultCount);
+        try _findMatchesInLine(allocator, searchData, is_basic_ascii, text, searchRange.startLineNumber, searchRange.startColumn - 1, &result, captureMatches, limitResultCount);
 
         // Collect results from middle lines
         for (searchRange.startLineNumber + 1..searchRange.endLineNumber) |lineNumber| {
             if (result.items.len >= limitResultCount) break;
             const text2 = try model.getLineContent(lineNumber);
             defer text2.deinit();
-            try _findMatchesInLine(allocator, searchData, text2.items, lineNumber, 0, &result, captureMatches, limitResultCount);
+            try _findMatchesInLine(allocator, searchData, is_basic_ascii, text2.items, lineNumber, 0, &result, captureMatches, limitResultCount);
         }
 
         // Collect results from last line
@@ -337,13 +347,13 @@ pub const TextModelSearch = struct {
             const lineContent2 = try model.getLineContent(searchRange.endLineNumber);
             defer lineContent2.deinit();
             const text2 = lineContent2.items[0 .. searchRange.endColumn - 1];
-            try _findMatchesInLine(allocator, searchData, text2, searchRange.endLineNumber, 0, &result, captureMatches, limitResultCount);
+            try _findMatchesInLine(allocator, searchData, is_basic_ascii, text2, searchRange.endLineNumber, 0, &result, captureMatches, limitResultCount);
         }
 
         return result;
     }
 
-    fn _findMatchesInLine(allocator: Allocator, searchData: SearchData, text: []const u8, lineNumber: usize, deltaOffset: usize, result: *std.ArrayList(FindMatch), captureMatches: bool, limitResultCount: usize) !void {
+    fn _findMatchesInLine(allocator: Allocator, searchData: SearchData, is_basic_ascii: bool, text: []const u8, lineNumber: usize, deltaOffset: usize, result: *std.ArrayList(FindMatch), captureMatches: bool, limitResultCount: usize) !void {
         const wordSeparators = searchData.wordSeparators;
         if (!captureMatches and searchData.simpleSearch != null) {
             const searchString = searchData.simpleSearch.?;
@@ -353,6 +363,26 @@ pub const TextModelSearch = struct {
             var lastMatchIndex: usize = 0;
             while (true) {
                 const match_index = std.mem.find(u8, text[lastMatchIndex..], searchString) orelse break;
+                const absolute_match_index = lastMatchIndex + match_index;
+                lastMatchIndex = absolute_match_index + searchStringLen;
+
+                if (wordSeparators == null or isValidMatch(wordSeparators.?, text, textLength, absolute_match_index, searchStringLen)) {
+                    try result.append(allocator, FindMatch.init(Range.init(lineNumber, absolute_match_index + 1 + deltaOffset, lineNumber, absolute_match_index + searchStringLen + 1 + deltaOffset), null));
+                    if (result.items.len >= limitResultCount) {
+                        return;
+                    }
+                }
+            }
+            return;
+        }
+        if (!captureMatches and is_basic_ascii and searchData.asciiCaseInsensitiveSearch != null) {
+            const searchString = searchData.asciiCaseInsensitiveSearch.?;
+            const searchStringLen = searchString.len;
+            const textLength = text.len;
+
+            var lastMatchIndex: usize = 0;
+            while (true) {
+                const match_index = strings.findAsciiCaseInsensitive(text[lastMatchIndex..], searchString) orelse break;
                 const absolute_match_index = lastMatchIndex + match_index;
                 lastMatchIndex = absolute_match_index + searchStringLen;
 
@@ -466,12 +496,12 @@ pub const TextModelSearch = struct {
         var params = searchParams;
         if (try params.parseSearchRequest(model.getAllocator())) |searchData| {
             defer searchData.regex.deinit();
-            const searcher = Searcher.init(searchData.wordSeparators, &searchData.regex, "", 0);
 
             if (searchData.multiline) {
+                const searcher = Searcher.init(searchData.wordSeparators, &searchData.regex, "", 0);
                 return _doFindPreviousMatchMultiline(model, searchStart, searcher, captureMatches);
             }
-            return _doFindPreviousMatchLineByLine(model, searchStart, searcher, captureMatches);
+            return _doFindPreviousMatchLineByLine(model, searchStart, searchData, captureMatches);
         } else {
             return null;
         }
@@ -497,16 +527,17 @@ pub const TextModelSearch = struct {
         return null;
     }
 
-    fn _doFindPreviousMatchLineByLine(model: *TextModel, searchStart: Position, searcher: Searcher, captureMatches: bool) !?FindMatch {
+    fn _doFindPreviousMatchLineByLine(model: *TextModel, searchStart: Position, searchData: SearchData, captureMatches: bool) !?FindMatch {
         const allocator = model.getAllocator();
         const lineCount = model.getLineCount();
         const startLineNumber = searchStart.lineNumber;
+        const is_basic_ascii = !model.mightContainNonBasicASCII();
 
         // Look in first line
         const text_content = try model.getLineContent(startLineNumber);
         defer text_content.deinit();
         const text = text_content.items[0..@min(searchStart.column - 1, text_content.items.len)];
-        const r = try _findLastMatchInLine(allocator, searcher, text, startLineNumber, captureMatches);
+        const r = try _findLastMatchInLine(allocator, searchData, is_basic_ascii, text, startLineNumber, captureMatches);
         if (r != null) {
             return r;
         }
@@ -515,7 +546,7 @@ pub const TextModelSearch = struct {
             const lineIndex = (lineCount + startLineNumber - i - 1) % lineCount;
             const text2 = try model.getLineContent(lineIndex + 1);
             defer text2.deinit();
-            const r2 = try _findLastMatchInLine(allocator, searcher, text2.items, lineIndex + 1, captureMatches);
+            const r2 = try _findLastMatchInLine(allocator, searchData, is_basic_ascii, text2.items, lineIndex + 1, captureMatches);
             if (r2 != null) {
                 return r2;
             }
@@ -524,9 +555,19 @@ pub const TextModelSearch = struct {
         return null;
     }
 
-    fn _findLastMatchInLine(allocator: Allocator, searcher: Searcher, text: []const u8, lineNumber: usize, captureMatches: bool) !?FindMatch {
-        var local_searcher = searcher;
-        local_searcher.reset(text, 0);
+    fn _findLastMatchInLine(allocator: Allocator, searchData: SearchData, is_basic_ascii: bool, text: []const u8, lineNumber: usize, captureMatches: bool) !?FindMatch {
+        if (!captureMatches) {
+            if (searchData.simpleSearch) |needle| {
+                return findLastLiteralInLine(text, needle, false, searchData.wordSeparators, lineNumber);
+            }
+            if (is_basic_ascii) {
+                if (searchData.asciiCaseInsensitiveSearch) |needle| {
+                    return findLastLiteralInLine(text, needle, true, searchData.wordSeparators, lineNumber);
+                }
+            }
+        }
+
+        var local_searcher = Searcher.init(searchData.wordSeparators, &searchData.regex, text, 0);
 
         var lastMatch: ?SearchResult = null;
         while (local_searcher.next()) |m| {
@@ -540,6 +581,25 @@ pub const TextModelSearch = struct {
         }
 
         return null;
+    }
+
+    fn findLastLiteralInLine(text: []const u8, needle: []const u8, ignore_case: bool, wordSeparators: ?*const WordCharacterClassifier, lineNumber: usize) ?FindMatch {
+        if (needle.len == 0 or needle.len > text.len) return null;
+        var pos: usize = 0;
+        var last_found: ?usize = null;
+        while (pos + needle.len <= text.len) {
+            const rel = (if (ignore_case)
+                strings.findAsciiCaseInsensitive(text[pos..], needle)
+            else
+                std.mem.find(u8, text[pos..], needle)) orelse break;
+            const abs = pos + rel;
+            pos = abs + needle.len;
+            if (wordSeparators == null or isValidMatch(wordSeparators.?, text, text.len, abs, needle.len)) {
+                last_found = abs;
+            }
+        }
+        const match_index = last_found orelse return null;
+        return FindMatch.init(Range.init(lineNumber, match_index + 1, lineNumber, match_index + 1 + needle.len), null);
     }
 };
 
@@ -769,4 +829,58 @@ test "findMatchesLineByLine: reversed and oversized ranges do not panic" {
     defer oversized.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 1), oversized.items.len);
     try std.testing.expectEqualDeep(Range.init(1, 3, 1, 5), oversized.items[0].range);
+}
+
+test "findMatches: ASCII case-insensitive fast path matches regex and preserves Unicode folding" {
+    const allocator = std.testing.allocator;
+    const TestModel = @import("../../test/common/port/testSupport.zig").TestModel;
+
+    // Pure-ASCII model: verify exact parity between literal case-insensitive
+    // fast path and regex search across whole-word and multi-line inputs.
+    var ascii_model = try TestModel.init(allocator, "info INFO InFo infox\nxINFO [info]\nzXrArE", "plaintext");
+    defer ascii_model.deinit();
+    try std.testing.expect(!ascii_model.model.mightContainNonBasicASCII());
+
+    var literal_matches = try ascii_model.model.findMatches("info", null, false, false, null, false, 100);
+    defer FindMatch.freeList(&literal_matches, allocator);
+    var regex_matches = try ascii_model.model.findMatches("info", null, true, false, null, false, 100);
+    defer FindMatch.freeList(&regex_matches, allocator);
+    try std.testing.expectEqual(regex_matches.items.len, literal_matches.items.len);
+    for (regex_matches.items, literal_matches.items) |expected, actual| {
+        try std.testing.expectEqualDeep(expected.range, actual.range);
+    }
+
+    // Whole-word parity on ASCII model.
+    const separators = try allocator.dupe(u8, DefaultWordSeparators);
+    defer allocator.free(separators);
+    var ww_literal = try ascii_model.model.findMatches("info", null, false, false, separators, false, 100);
+    defer FindMatch.freeList(&ww_literal, allocator);
+    var ww_regex = try ascii_model.model.findMatches("info", null, true, false, separators, false, 100);
+    defer FindMatch.freeList(&ww_regex, allocator);
+    try std.testing.expectEqual(ww_regex.items.len, ww_literal.items.len);
+    for (ww_regex.items, ww_literal.items) |expected, actual| {
+        try std.testing.expectEqualDeep(expected.range, actual.range);
+    }
+
+    // Previous match on ASCII model.
+    const prev = (try ascii_model.model.findPreviousMatch("INFO", Position.init(2, 12), false, false, null, false)).?;
+    defer prev.free(allocator);
+    try std.testing.expectEqualDeep(Range.init(2, 8, 2, 12), prev.range);
+
+    // Non-ASCII model: Unicode case folding must still fall back to Oniguruma
+    // (ß ↔ ss, ſ ↔ s, K ↔ k, ﬁ ↔ fi).
+    var unicode_model = try TestModel.init(allocator, "straße \u{017F} \u{212A} \u{FB01}le", "plaintext");
+    defer unicode_model.deinit();
+    try std.testing.expect(unicode_model.model.mightContainNonBasicASCII());
+
+    for ([_][]const u8{ "SS", "s", "k", "fi" }) |needle| {
+        var u_literal = try unicode_model.model.findMatches(needle, null, false, false, null, false, 100);
+        defer FindMatch.freeList(&u_literal, allocator);
+        var u_regex = try unicode_model.model.findMatches(needle, null, true, false, null, false, 100);
+        defer FindMatch.freeList(&u_regex, allocator);
+        try std.testing.expectEqual(u_regex.items.len, u_literal.items.len);
+        for (u_regex.items, u_literal.items) |expected, actual| {
+            try std.testing.expectEqualDeep(expected.range, actual.range);
+        }
+    }
 }

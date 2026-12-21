@@ -688,7 +688,11 @@ pub const PieceTreeTextBuffer = struct {
     }
 
     pub fn findMatchesLineByLine(self: *PieceTreeTextBuffer, searchRange: Range, searchData: SearchData, captureMatches: bool, limitResultCount: usize) !std.ArrayList(FindMatch) {
-        return self._pieceTree.findMatchesLineByLine(searchRange, searchData, captureMatches, limitResultCount);
+        var effective_data = searchData;
+        if (self._mightContainNonBasicASCII) {
+            effective_data.asciiCaseInsensitiveSearch = null;
+        }
+        return self._pieceTree.findMatchesLineByLineWithAsciiHint(searchRange, effective_data, captureMatches, limitResultCount);
     }
 
     pub fn getPieceTree(self: *PieceTreeTextBuffer) *PieceTreeBase {

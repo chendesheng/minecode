@@ -2253,11 +2253,23 @@ pub const TextModel = struct {
     }
 
     /// Public single-decoration option update used by contributions that keep
-    /// their own decoration handles (the snippet session placeholder groups).
+    /// their own decoration handles (the snippet session placeholder groups and
+    /// `FindDecorations`).
     pub fn changeDecorationOptionsById(self: *TextModel, decorationId: u64, options: *ModelDecorationOptions) void {
         self._onDidChangeDecorations.beginDeferredEmit();
         defer self._onDidChangeDecorations.endDeferredEmit();
         self._changeDecorationOptionsImpl(0, decorationId, options);
+    }
+
+    /// Batches multiple `deltaDecorations` / `changeDecorationOptionsById` calls
+    /// into one decoration-change notification, matching upstream
+    /// `changeDecorations`.
+    pub fn beginDeferredDecorationsEmit(self: *TextModel) void {
+        self._onDidChangeDecorations.beginDeferredEmit();
+    }
+
+    pub fn endDeferredDecorationsEmit(self: *TextModel) void {
+        self._onDidChangeDecorations.endDeferredEmit();
     }
 
     pub fn getDecorationOptions(self: *TextModel, decorationId: u64) ?ModelDecorationOptions {

@@ -25,9 +25,36 @@ pub const DecorationOwner = struct {
     pub const find_match_preview: usize = 8;
 };
 
-const find_options = makeDecorationOptions("findMatch", .Left, overview_find_color, 10, "editorOverviewRuler.findMatchForeground");
-const current_find_options = makeDecorationOptions("currentFindMatch", .Full, overview_current_find_color, 13, "editorOverviewRuler.findMatchForeground");
-const find_scope_options = makeDecorationOptions("findScope", null, null, 0, null);
+pub const find_options = blk: {
+    var options = makeDecorationOptions("findMatch", .Left, overview_find_color, 10, "editorOverviewRuler.findMatchForeground");
+    options.showIfCollapsed = true;
+    break :blk options;
+};
+pub const current_find_options = blk: {
+    var options = makeDecorationOptions("currentFindMatch", .Full, overview_current_find_color, 13, "editorOverviewRuler.findMatchForeground");
+    options.showIfCollapsed = true;
+    break :blk options;
+};
+/// Port of `FindDecorations._FIND_MATCH_NO_OVERVIEW_DECORATION`: used when
+/// match count exceeds 1000 so individual matches stay out of the overview
+/// ruler tree (`_decorationsTree1`).
+pub const find_no_overview_options = blk: {
+    var options = makeDecorationOptions("findMatch", null, null, 10, null);
+    options.showIfCollapsed = true;
+    break :blk options;
+};
+/// Port of `FindDecorations._FIND_MATCH_ONLY_OVERVIEW_DECORATION`: merged
+/// overview-ruler spans painted when match count exceeds 1000.
+pub const find_only_overview_options = blk: {
+    var options = ModelDecorationOptions.init("find-match-only-overview", .NeverGrowsWhenTypingAtEdges);
+    options.overviewRuler = .{
+        .position = .Left,
+        .color = overview_find_color,
+        .theme_id = "editorOverviewRuler.findMatchForeground",
+    };
+    break :blk options;
+};
+pub const find_scope_options = makeDecorationOptions("findScope", null, null, 0, null);
 const bracket_options = makeDecorationOptions("bracket-match", .Right, overview_bracket_color, 0, "editorOverviewRuler.bracketMatchForeground");
 const bracket_inline_options = makeDecorationOptions("bracket-match", null, null, 0, null);
 const definition_options = scoped(makeDecorationOptions("goto-definition-link", null, null, 0, null));

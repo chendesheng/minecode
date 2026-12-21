@@ -118,6 +118,10 @@ pub const SearchData = struct {
     wordSeparators: ?*const WordCharacterClassifier,
     // The simple string to search for (if possible).
     simpleSearch: ?[]const u8,
+    /// Pure-ASCII case-insensitive literal needle. Only valid to execute on
+    /// buffers where `!mightContainNonBasicASCII()`; buffers containing
+    /// non-ASCII bytes fall back to `regex` so Unicode case-folding stays exact.
+    asciiCaseInsensitiveSearch: ?[]const u8 = null,
     /// JS `m` flag for the compiled regex (not an Oniguruma option: JS `m`
     /// makes `^`/`$` line anchors, while Oniguruma's SINGLELINE does the
     /// opposite).

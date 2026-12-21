@@ -69,14 +69,19 @@ pub const FindModel = struct {
             .allocator = allocator,
             .editor = editor,
             .state = state,
-            .decorations = FindDecorations.init(allocator, editor.modelCursorPosition()),
+            .decorations = if (on_decorations_changed == null)
+                FindDecorations.initWithModel(allocator, editor.model, editor.modelCursorPosition())
+            else
+                FindDecorations.init(allocator, editor.modelCursorPosition()),
             .update_decorations_scheduler = async_mod.RunOnceScheduler(*FindModel).init(self, onUpdateDecorations, 100),
             .decorations_context = decorations_context,
             .on_decorations_changed = on_decorations_changed,
         };
         errdefer self.decorations.deinit();
-        self.decorations.listener_context = self;
-        self.decorations.on_change = notifyDecorations;
+        if (on_decorations_changed != null) {
+            self.decorations.listener_context = self;
+            self.decorations.on_change = notifyDecorations;
+        }
 
         self.state_listener_id = try state.on_find_replace_state_change.listen(self, onStateChanged);
         errdefer state.on_find_replace_state_change.unlisten(self.state_listener_id);
@@ -178,7 +183,7 @@ pub const FindModel = struct {
         var matches = try self.findMatches(scopes, false, MATCHES_LIMIT);
         defer self.freeMatches(&matches);
 
-        try self.decorations.set(matches.items, scopes);
+        try self.decorations.setWithViewportHeight(matches.items, scopes, self.editor.textHeight());
 
         const selection = self.editor.modelSelection();
         const selection_range = Range.init(

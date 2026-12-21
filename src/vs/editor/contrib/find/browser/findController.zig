@@ -77,7 +77,9 @@ pub const FindController = struct {
         };
 
         self.model_attached = editor.hasModel();
-        if (self.model_attached) self.model = try FindModel.init(allocator, editor, state, onDecorationsChanged, self);
+        const notify_fn: ?*const fn (context: ?*anyopaque, decorations: []const editorBrowser.Decoration) void =
+            if (sink.set != null) onDecorationsChanged else null;
+        if (self.model_attached) self.model = try FindModel.init(allocator, editor, state, notify_fn, self);
         errdefer if (self.model_attached) self.model.deinit();
         self.find_widget = try FindWidget.init(allocator, state, if (self.model_attached) self.model else null);
         errdefer self.find_widget.deinit();
@@ -94,7 +96,9 @@ pub const FindController = struct {
     }
 
     pub fn create(editor: *Editor) !*FindController {
-        const self = try init(editor.allocator, editor, .{ .context = editor, .set = setModelDecorations });
+        // Default controller lets `FindDecorations` own its `TextModel`
+        // decorations directly via `deltaDecorations` and O(1) option updates.
+        const self = try init(editor.allocator, editor, .{});
         errdefer self.deinit();
         self.view_listener = try (try ViewBinding.ensure(editor)).changed.listen(self, onView);
         self.window_listener = try editor.on_did_change_window.listen(self, onWindow);
@@ -152,12 +156,6 @@ pub const FindController = struct {
         if (self.mounted_view != null) self.setTheme(@import("findWidget.zig").resolveTheme(theme));
     }
 
-    fn setModelDecorations(context: ?*anyopaque, decorations: []const editorBrowser.Decoration) void {
-        const editor: *Editor = @ptrCast(@alignCast(context orelse return));
-        const model = editor.getModel() orelse return;
-        @import("../../../browser/widget/codeEditor/terminalModelDecorations.zig").replaceModelDecorationsFor(model, 1, decorations) catch {};
-    }
-
     fn disposeModel(self: *FindController) void {
         self.hideMatchPicker();
         if (!self.model_attached) return;
@@ -179,7 +177,9 @@ pub const FindController = struct {
         self.state.change(.{ .search_scope = .none }, false, false);
         self.state.changeMatchInfo(0, 0, null, true);
         if (!self.editor.hasModel()) return;
-        self.model = try FindModel.init(self.allocator, self.editor, self.state, onDecorationsChanged, self);
+        const notify_fn: ?*const fn (context: ?*anyopaque, decorations: []const editorBrowser.Decoration) void =
+            if (self.sink.set != null) onDecorationsChanged else null;
+        self.model = try FindModel.init(self.allocator, self.editor, self.state, notify_fn, self);
         self.model_attached = true;
         self.model.cursor_move_on_type = self.cursor_move_on_type;
         self.find_widget.model = self.model;
@@ -405,7 +405,11 @@ pub const FindController = struct {
 
     fn onClose(context: ?*anyopaque) void {
         const self: *FindController = @ptrCast(@alignCast(context orelse return));
-        if (self.sink.set) |set| set(self.sink.context, &.{});
+        if (self.sink.set) |set| {
+            set(self.sink.context, &.{});
+        } else if (self.model_attached) {
+            self.model.getDecorations().clearDecorations();
+        }
         if (self.mounted_view) |view| view.focusEditor();
     }
 
