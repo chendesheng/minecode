@@ -260,6 +260,22 @@ fn spawnHost(allocator: Allocator, io: std.Io, options: Options, endpoint: []con
     defer allocator.free(stderr_path);
     if (std.fs.path.dirname(stderr_path)) |directory| try std.Io.Dir.cwd().createDirPath(io, directory);
 
+    // POSIX needs shell redirection because posix_spawn with .file/.pipe
+    // returned EBADF in the live TUI. Pass the log as $0 and forward the
+    // runtime command unchanged through "$@".
+    const launcher = if (builtin.os.tag == .windows) [_][]const u8{} else [_][]const u8{
+        "/bin/sh", "-c", "exec \"$@\" </dev/null >>\"$0\" 2>&1", stderr_path,
+    };
+    // Older installed bundles still need --socket alongside the IPC hook.
+    const host_args = [_][]const u8{ options.host_script, "--socket", endpoint };
+    // Bun would otherwise load the working directory's .env into the host.
+    const name = std.fs.path.basename(runtime.path);
+    const is_bun = std.mem.eql(u8, name, "bun") or std.ascii.eqlIgnoreCase(name, "bun.exe");
+    const argv: []const []const u8 = if (is_bun)
+        &(launcher ++ [_][]const u8{ runtime.path, "--no-env-file" } ++ host_args)
+    else
+        &(launcher ++ [_][]const u8{runtime.path} ++ host_args);
+
     if (builtin.os.tag == .windows) {
         // Keep both output streams off the terminal and separate from IPC.
         // Separate files avoid two independently opened file offsets writing
@@ -271,10 +287,7 @@ fn spawnHost(allocator: Allocator, io: std.Io, options: Options, endpoint: []con
         const stdout = try std.Io.Dir.cwd().createFile(io, stdout_path, .{});
         defer stdout.close(io);
         return processes.spawn(io, .{
-            // Keep the launcher's legacy argument while installed bundles can
-            // predate the upstream IPC environment contract. Both designate
-            // the same random endpoint, not a second transport.
-            .argv = &.{ runtime.path, options.host_script, "--socket", endpoint },
+            .argv = argv,
             .environ_map = &env,
             .stdin = .ignore,
             .stdout = .{ .file = stdout },
@@ -283,11 +296,8 @@ fn spawnHost(allocator: Allocator, io: std.Io, options: Options, endpoint: []con
         });
     }
 
-    // Retain the existing POSIX launcher workaround: posix_spawn with
-    // .file/.pipe returned EBADF in the live TUI's shared fd table. Only the
-    // shell handles stdout/stderr redirection; IPC is independent of it.
     return processes.spawn(io, .{
-        .argv = &.{ "/bin/sh", "-c", "exec \"$0\" \"$1\" --socket \"$3\" </dev/null >>\"$2\" 2>&1", runtime.path, options.host_script, stderr_path, endpoint },
+        .argv = argv,
         .environ_map = &env,
         .stdin = .inherit,
         .stdout = .inherit,

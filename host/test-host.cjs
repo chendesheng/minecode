@@ -223,7 +223,11 @@ const workspaceData = {
 	folders: [{ uri: extensionUri(repoRoot), name: 'test-workspace', index: 0 }]
 };
 
-const child = spawn(process.execPath, [path.join(__dirname, 'dist/extensionHost.mjs')], {
+const hostArgs = [path.join(__dirname, 'dist/extensionHost.mjs')];
+if (process.versions.bun) {
+	hostArgs.unshift('--no-env-file');
+}
+const child = spawn(process.execPath, hostArgs, {
 	stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'pipe'],
 	env: { ...process.env, VSCODE_EXTENSION_HOST_IN_FD: '3', VSCODE_EXTENSION_HOST_OUT_FD: '4' }
 });

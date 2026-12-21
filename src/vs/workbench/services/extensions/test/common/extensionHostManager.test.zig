@@ -230,6 +230,7 @@ test "Host integration: transport connects a legacy socket-argument launcher" {
     // VS Code IPC hook. Exercise that transport without depending on a bundle.
     try temp.dir.writeFile(io, .{ .sub_path = "legacy.mjs", .data =
         \\import { createConnection } from 'node:net';
+        \\if (process.execArgv.includes('--no-env-file') !== Boolean(process.versions.bun)) process.exit(1);
         \\const arg = process.argv.indexOf('--socket');
         \\if (arg < 0 || process.argv[arg + 1] !== process.env.VSCODE_EXTHOST_IPC_HOOK) process.exit(1);
         \\const socket = createConnection(process.argv[arg + 1]);
