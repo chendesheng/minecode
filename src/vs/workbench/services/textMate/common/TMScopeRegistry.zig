@@ -3,6 +3,8 @@
 // registries resolve includes by scope even when a grammar has no language.
 const std = @import("std");
 
+pub const default_balanced_bracket_selectors: []const []const u8 = &.{"*"};
+
 pub const Grammar = struct {
     root: []const u8,
     language: []const u8,
@@ -11,6 +13,8 @@ pub const Grammar = struct {
     location: []const u8,
     inject_to: []const []const u8,
     injections: []const []const u8 = &.{},
+    balanced_bracket_selectors: []const []const u8 = default_balanced_bracket_selectors,
+    unbalanced_bracket_selectors: []const []const u8 = &.{},
 };
 
 pub fn forScope(grammars: []const Grammar, scope: []const u8) ?Grammar {

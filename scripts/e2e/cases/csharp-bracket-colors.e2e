@@ -1,0 +1,25 @@
+# C# excludes operators from bracket matching while retaining generic pairs.
+file Example.cs <<CS
+class Example
+{
+    private static string RequiredSetting(string name) =>
+        Environment.GetEnvironmentVariable(name) is { Length: > 0 } value
+            ? value
+            : throw new Exception($"Set {name}");
+    List<string> names;
+}
+]
+CS
+settings {"workbench.colorCustomizations":{"editorBracketHighlight.unexpectedBracket.foreground":"#07abef","editorBracketHighlight.foreground2":"#bc34ad"}}
+launch Example.cs --cols 165
+expect screen(.status) "C#"
+# The final stray bracket proves the unexpected-bracket color is active.
+expect-all
+expect screen(.editor) "]" --fg "#07abef"
+expect screen(.editor,on-row="List<string>") "<" --fg "#bc34ad"
+expect screen(.editor,on-row="List<string>") ">" --fg "#bc34ad"
+expect screen(.editor,on-row="RequiredSetting") "=>"
+expect screen(.editor,on-row="Length") "> 0"
+expect-not screen(.editor,on-row="RequiredSetting") ">" --fg "#07abef"
+expect-not screen(.editor,on-row="Length") ">" --fg "#07abef"
+end

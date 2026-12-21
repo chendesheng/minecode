@@ -9,8 +9,8 @@
 // metadata produced by `vscode_textmate`'s own `Theme`. The host theme is
 // installed through `setTheme(rawTheme, colorMap)` (upstream
 // `TMGrammarFactory.setTheme` from `TextMateTokenizationFeature._updateTheme`)
-// and forwarded to the background worker (`acceptTheme`). Grammars are loaded
-// with upstream's default `balancedBracketSelectors: ['*']`.
+// and forwarded to the background worker (`acceptTheme`). Foreground and
+// worker registries use the selected grammar's bracket scope selectors.
 //
 // Deliberate native UTF-8 / terminal adaptations:
 //  * The editor configures `vscode_textmate` with `.offset_encoding = .utf8`
@@ -257,12 +257,15 @@ fn ensureInitialized() !void {
     }
 }
 
-/// Upstream `TMGrammarFactory.createGrammar` passes each grammar
-/// definition's `balancedBracketSelectors`, which default to `['*']`.
-const default_balanced_bracket_selectors = [_][]const u8{"*"};
-
-fn grammarConfiguration() tm_main.IGrammarConfiguration {
-    return .{ .balanced_bracket_selectors = &default_balanced_bracket_selectors };
+/// TMGrammarFactory.createGrammar resolves the definition by scope after
+/// mapping the language. Embedded fallbacks have no extension contribution.
+fn grammarConfiguration(grammars: []const scopes.Grammar, scope: []const u8) tm_main.IGrammarConfiguration {
+    const definition = scopes.forScope(grammars, scope) orelse
+        return .{ .balanced_bracket_selectors = scopes.default_balanced_bracket_selectors };
+    return .{
+        .balanced_bracket_selectors = definition.balanced_bracket_selectors,
+        .unbalanced_bracket_selectors = definition.unbalanced_bracket_selectors,
+    };
 }
 
 /// Whether a registry has received a host theme through `setTheme`. Until
@@ -606,6 +609,7 @@ const TextMateSupport = struct {
                 line,
                 result.tokens,
                 active_theme,
+                self.grammar.balanced_bracket_selectors,
             ),
             .endState = end_state,
         };
@@ -683,7 +687,8 @@ pub fn isTextMate(support: ITokenizationSupport) bool {
 pub fn create(allocator: Allocator, io: std.Io, languageId: []const u8) !?ITokenizationSupport {
     const scope = grammarScope(io, languageId) orelse return null;
     try ensureInitialized();
-    const grammar = (try registry.?.loadGrammarWithConfiguration(io, scope, 0, grammarConfiguration())) orelse return null;
+    const config = grammarConfiguration(loader_context.grammars, scope);
+    const grammar = (try registry.?.loadGrammarWithConfiguration(io, scope, 0, config)) orelse return null;
     return try createFromGrammarWithTheme(allocator, languageId, grammar, &main_theme_target);
 }
 
@@ -762,7 +767,12 @@ pub const WorkerRegistry = struct {
 
     pub fn loadGrammarForLanguage(self: *WorkerRegistry, io: std.Io, languageId: []const u8, encodedLanguageId: u32) !?*tm_main.IGrammar {
         const scope = grammarScopeForCatalog(io, self.loader.grammars, languageId) orelse return null;
-        return self.registry.loadGrammarWithConfiguration(io, scope, encodedLanguageId, grammarConfiguration());
+        return self.loadGrammarForScope(io, scope, encodedLanguageId);
+    }
+
+    fn loadGrammarForScope(self: *WorkerRegistry, io: std.Io, scope: []const u8, encodedLanguageId: u32) !?*tm_main.IGrammar {
+        const config = grammarConfiguration(self.loader.grammars, scope);
+        return self.registry.loadGrammarWithConfiguration(io, scope, encodedLanguageId, config);
     }
 };
 
@@ -972,21 +982,25 @@ pub fn requestTokenizer(io: std.Io, languageId: []const u8) void {
     job.future = loader_io.async(runGrammarLoadJob, .{job});
 }
 
+fn cloneStrings(arena: Allocator, strings: []const []const u8) ![]const []const u8 {
+    const copy = try arena.alloc([]const u8, strings.len);
+    for (strings, copy) |entry, *out| out.* = try arena.dupe(u8, entry);
+    return copy;
+}
+
 fn cloneGrammars(arena: Allocator, grammars: []const scopes.Grammar) ![]const scopes.Grammar {
     const copy = try arena.alloc(scopes.Grammar, grammars.len);
     for (grammars, copy) |grammar, *out| {
-        const inject_to = try arena.alloc([]const u8, grammar.inject_to.len);
-        for (grammar.inject_to, inject_to) |entry, *entry_out| entry_out.* = try arena.dupe(u8, entry);
-        const injections = try arena.alloc([]const u8, grammar.injections.len);
-        for (grammar.injections, injections) |entry, *entry_out| entry_out.* = try arena.dupe(u8, entry);
         out.* = .{
             .root = try arena.dupe(u8, grammar.root),
             .language = try arena.dupe(u8, grammar.language),
             .scope = try arena.dupe(u8, grammar.scope),
             .path = try arena.dupe(u8, grammar.path),
             .location = try arena.dupe(u8, grammar.location),
-            .inject_to = inject_to,
-            .injections = injections,
+            .inject_to = try cloneStrings(arena, grammar.inject_to),
+            .injections = try cloneStrings(arena, grammar.injections),
+            .balanced_bracket_selectors = try cloneStrings(arena, grammar.balanced_bracket_selectors),
+            .unbalanced_bracket_selectors = try cloneStrings(arena, grammar.unbalanced_bracket_selectors),
         };
     }
     return copy;
@@ -1039,7 +1053,7 @@ fn runGrammarLoadJob(job: *AsyncGrammarJob) AsyncLoadResult {
             worker_reg.theme_target.has_theme = false;
         };
     }
-    const grammar = (worker_reg.registry.loadGrammarWithConfiguration(backing, job.scope, 0, grammarConfiguration()) catch |err| {
+    const grammar = (worker_reg.loadGrammarForScope(backing, job.scope, 0) catch |err| {
         worker_reg.deinit();
         registry_allocator.destroy(worker_reg);
         return .{ .err = err };
@@ -1166,6 +1180,7 @@ fn tokensFromScopes(
     line: []const u8,
     tokens: []const tm_main.IToken,
     theme: ?*tokenization.TokenTheme,
+    selectors: ?*const tm.grammar.BalancedBracketSelectors,
 ) ![]TokenPacked {
     var result: std.ArrayList(TokenPacked) = .empty;
     errdefer result.deinit(allocator);
@@ -1177,6 +1192,7 @@ fn tokensFromScopes(
         // indices are already UTF-8 byte offsets into `line`.
         const start = @min(token.start_index, line.len);
         var metadata = defaultMetadata();
+        metadata.balancedBrackets = if (selectors) |matcher| matcher.match(token.scopes) else false;
         for (token.scopes) |scope| {
             const token_type = toStandardTokenType(scope);
             if (token_type != .Other) metadata.tokenType = token_type;
@@ -1344,7 +1360,7 @@ test "textmate tokenizer: markdown inline raw scopes use the string color" {
         .{ .start_index = 2, .end_index = 8, .scopes = &raw_scopes },
         .{ .start_index = 8, .end_index = 13, .scopes = &root_scopes },
     };
-    const tokens = try tokensFromScopes(std.testing.allocator, line, &segments, null);
+    const tokens = try tokensFromScopes(std.testing.allocator, line, &segments, null, null);
     defer std.testing.allocator.free(tokens);
 
     try std.testing.expectEqual(@as(usize, 3), tokens.len);
@@ -1409,6 +1425,48 @@ test "textmate tokenizer: token cache shifts after inserting a line above" {
         if (tokens.getStandardTokenType(i) == .Comment) found_comment = true;
     }
     try std.testing.expect(found_comment);
+}
+
+test "TextMate bracket scope exclusions override inclusions in foreground and worker tokens" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "grammar.json", .data =
+        \\{"scopeName":"source.brackets","patterns":[
+        \\  {"match":"<","name":"punctuation.generic"},
+        \\  {"match":"=>","name":"keyword.operator.arrow"}
+        \\]}
+    });
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const items = try std.json.parseFromSliceLeaky(std.json.Value, a,
+        \\[{"language":"brackets","scopeName":"source.brackets","path":"grammar.json",
+        \\  "balancedBracketScopes":["punctuation","keyword"],
+        \\  "unbalancedBracketScopes":["keyword.operator.arrow"]}]
+    , .{});
+    const catalog = try extension_points.collectGrammars(a, root, items);
+    setGrammarCatalog(catalog);
+    defer setGrammarCatalog(&.{});
+    const line = "x<=>";
+    const support = (try create(a, io, "brackets")) orelse return error.NoSupport;
+    defer support.dispose();
+    const state = try support.getInitialState(a);
+    const foreground = try support.tokenizeEncoded(io, a, line, true, state);
+
+    var worker = try WorkerRegistry.initWithGrammars(std.testing.allocator, try cloneGrammars(a, catalog));
+    defer worker.deinit();
+    const grammar = (try worker.loadGrammarForLanguage(io, "brackets", 1)) orelse return error.NoSupport;
+    const binary = try grammar.tokenizeLine2(io, line, null, 500);
+    for ([_][]const TokenPacked{ foreground.tokens, try tokensFromBinary(a, line, binary.tokens) }) |tokens| {
+        try std.testing.expectEqual(3, tokens.len);
+        try std.testing.expect(!tokens[0].metadata.balancedBrackets);
+        try std.testing.expectEqual(1, tokens[1].endOffset);
+        try std.testing.expect(tokens[1].metadata.balancedBrackets);
+        try std.testing.expectEqual(2, tokens[2].endOffset);
+        try std.testing.expect(!tokens[2].metadata.balancedBrackets);
+    }
 }
 
 test "textmate tokenizer: a new installed catalog replaces cached scope definitions" {

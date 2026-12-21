@@ -572,6 +572,15 @@ pub fn collectLanguages(a: Allocator, root: []const u8, items: std.json.Value) !
     return languages.toOwnedSlice(a);
 }
 
+// TextMateTokenizationFeatureImpl's asStringArray accepts an explicit empty
+// list, but falls back for the entire field if any selector is invalid.
+fn bracketSelectors(a: Allocator, grammar: std.json.ObjectMap, name: []const u8, fallback: []const []const u8) ![]const []const u8 {
+    const value = grammar.get(name) orelse return fallback;
+    if (value != .array) return fallback;
+    for (value.array.items) |item| if (item != .string) return fallback;
+    return stringArray(a, grammar, name);
+}
+
 pub fn collectGrammars(a: Allocator, root: []const u8, items: std.json.Value) ![]const Grammar {
     var grammars: std.ArrayList(Grammar) = .empty;
     if (items == .array) {
@@ -587,6 +596,8 @@ pub fn collectGrammars(a: Allocator, root: []const u8, items: std.json.Value) ![
                 .scope = try a.dupe(u8, scope),
                 .location = try std.fs.path.join(a, &.{ root, path }),
                 .inject_to = try stringArray(a, grammar, "injectTo"),
+                .balanced_bracket_selectors = try bracketSelectors(a, grammar, "balancedBracketScopes", scopes.default_balanced_bracket_selectors),
+                .unbalanced_bracket_selectors = try bracketSelectors(a, grammar, "unbalancedBracketScopes", &.{}),
                 .path = try a.dupe(u8, path),
             });
         }
@@ -729,6 +740,31 @@ fn stringArray(allocator: Allocator, object: std.json.ObjectMap, name: []const u
         try result.append(allocator, try allocator.dupe(u8, item.string));
     }
     return result.toOwnedSlice(allocator);
+}
+
+test "TextMate bracket scope defaults distinguish empty and invalid arrays" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const items = try std.json.parseFromSliceLeaky(std.json.Value, a,
+        \\[
+        \\  {"scopeName":"source.a","path":"a.json"},
+        \\  {"scopeName":"source.b","path":"b.json","balancedBracketScopes":[]},
+        \\  {"scopeName":"source.c","path":"c.json","balancedBracketScopes":["a",1],"unbalancedBracketScopes":["b",null]},
+        \\  {"scopeName":"source.d","path":"d.json","balancedBracketScopes":"a","unbalancedBracketScopes":true}
+        \\]
+    , .{});
+    const grammars = try collectGrammars(a, "", items);
+    try std.testing.expectEqual(4, grammars.len);
+    for (grammars, 0..) |grammar, index| {
+        try std.testing.expectEqual(0, grammar.unbalanced_bracket_selectors.len);
+        if (index == 1) {
+            try std.testing.expectEqual(0, grammar.balanced_bracket_selectors.len);
+        } else {
+            try std.testing.expectEqual(1, grammar.balanced_bracket_selectors.len);
+            try std.testing.expectEqualStrings("*", grammar.balanced_bracket_selectors[0]);
+        }
+    }
 }
 
 test "declarative scanner reads markdown-basics and theme-defaults" {
