@@ -1328,8 +1328,10 @@ pub const MainThreadLanguageFeatures = struct {
         if (reply != .object) return null;
         const items = reply.object.get("ranges") orelse return null;
         if (items != .array) return null;
+        var positions = ModelPositionBatch.init(a, model);
+        defer positions.deinit();
         var ranges: std.ArrayList(Range) = .empty;
-        for (items.array.items) |v| try ranges.append(a, rangeFromJson(model, v) orelse continue);
+        for (items.array.items) |v| try ranges.append(a, positions.rangeFromJson(v) orelse continue);
         var result = languages.LinkedEditingRanges{ .ranges = ranges.items };
         if (reply.object.get("wordPattern")) |pattern| if (pattern == .object) {
             if (pattern.object.get("pattern") orelse pattern.object.get("source")) |source| if (source == .string) {
@@ -1357,10 +1359,12 @@ pub const MainThreadLanguageFeatures = struct {
         const args = [_]rpc.Arg{ .{ .json = .{ .integer = reg.handle } }, .{ .json = try std_uri.jsonComponents(a, model.uri()) } };
         const reply = try reg.owner.call(a, "$provideDocumentColors", &args, token, timeout_default_ms);
         if (reply != .array) return null;
+        var positions = ModelPositionBatch.init(a, model);
+        defer positions.deinit();
         var colors: std.ArrayList(languages.IColorInformation) = .empty;
         outer: for (reply.array.items) |item| {
             if (item != .object) continue;
-            const range = rangeFromJson(model, item.object.get("range") orelse continue) orelse continue;
+            const range = positions.rangeFromJson(item.object.get("range") orelse continue) orelse continue;
             const color = item.object.get("color") orelse continue;
             if (color != .array or color.array.items.len != 4) continue;
             var channels: [4]f32 = undefined;
@@ -1605,10 +1609,12 @@ pub const MainThreadLanguageFeatures = struct {
         const items_value = object.get("b") orelse return .{ .disposable = disposable };
         if (items_value != .array) return .{ .disposable = disposable };
         const default_range = object.get("a");
+        var positions = ModelPositionBatch.init(allocator, model);
+        defer positions.deinit();
         var items: std.ArrayList(completion.CompletionItem) = .empty;
         for (items_value.array.items) |item_value| {
             if (item_value != .object) continue;
-            try items.append(allocator, try parseCompletionItem(allocator, item_value.object, default_range, model));
+            try items.append(allocator, try parseCompletionItem(allocator, item_value.object, default_range, &positions));
         }
         const owned = try items.toOwnedSlice(allocator);
         return .{
@@ -1626,7 +1632,9 @@ pub const MainThreadLanguageFeatures = struct {
 
     fn inflateResolvedCompletion(a: Allocator, model: ITextModel, original: completion.CompletionItem, reply: std.json.Value) !completion.CompletionItem {
         if (reply != .object) return original;
-        var result = try parseCompletionItem(a, reply.object, null, model);
+        var positions = ModelPositionBatch.init(a, model);
+        defer positions.deinit();
+        var result = try parseCompletionItem(a, reply.object, null, &positions);
         // CompletionItem computes editStart and both edit ends when the
         // list is created, before the user continues typing.
         result.range = original.range;
@@ -1756,22 +1764,24 @@ pub const MainThreadLanguageFeatures = struct {
         try args.append(scratch, .{ .json = try positionJson(scratch, model, position) });
         const reply = self.call(scratch, method, args.items, token, timeout_default_ms) catch return &.{};
         if (reply != .array) return &.{};
+        var positions = ModelPositionBatch.init(scratch, model);
+        defer positions.deinit();
         var result: std.ArrayList(languages.LocationLink) = .empty;
         for (reply.array.items) |item| {
             if (item != .object) continue;
             const object = item.object;
             const uri_value = object.get("uri") orelse continue;
             const range_value = object.get("range") orelse continue;
-            const range_fallback = rangeFromJson(model, range_value) orelse continue;
+            const range_fallback = positions.rangeFromJson(range_value) orelse continue;
             const raw_range = rawRangeFromJson(range_value) orelse range_fallback;
             const selection_value = object.get("targetSelectionRange") orelse range_value;
-            const selection_fallback = rangeFromJson(model, selection_value) orelse range_fallback;
+            const selection_fallback = positions.rangeFromJson(selection_value) orelse range_fallback;
             const raw_selection = rawRangeFromJson(selection_value) orelse raw_range;
             const uri = try resourceKeyFromComponentsJson(allocator, uri_value);
             const range = self.resolveTargetRange(model, uri, raw_range, range_fallback);
             const selection_range = self.resolveTargetRange(model, uri, raw_selection, selection_fallback);
             try result.append(allocator, .{
-                .origin_selection_range = if (object.get("originSelectionRange")) |value| rangeFromJson(model, value) else null,
+                .origin_selection_range = if (object.get("originSelectionRange")) |value| positions.rangeFromJson(value) else null,
                 .uri = uri,
                 .range = range,
                 .target_selection_range = selection_range,
@@ -1798,13 +1808,15 @@ pub const MainThreadLanguageFeatures = struct {
         try args.append(scratch, .{ .json = .{ .object = context_json } });
         const reply = self.call(scratch, "$provideReferences", args.items, token, timeout_default_ms) catch return &.{};
         if (reply != .array) return &.{};
+        var positions = ModelPositionBatch.init(scratch, model);
+        defer positions.deinit();
         var result: std.ArrayList(languages.Location) = .empty;
         for (reply.array.items) |item| {
             if (item != .object) continue;
             const object = item.object;
             const uri_value = object.get("uri") orelse continue;
             const range_value = object.get("range") orelse continue;
-            const range_fallback = rangeFromJson(model, range_value) orelse continue;
+            const range_fallback = positions.rangeFromJson(range_value) orelse continue;
             const raw_range = rawRangeFromJson(range_value) orelse range_fallback;
             const uri = try resourceKeyFromComponentsJson(allocator, uri_value);
             const range = self.resolveTargetRange(model, uri, raw_range, range_fallback);
@@ -1832,10 +1844,12 @@ pub const MainThreadLanguageFeatures = struct {
 
     fn parseDocumentSymbolsReply(allocator: Allocator, model: ITextModel, reply: std.json.Value) ![]languages.DocumentSymbol {
         if (reply != .array) return &.{};
+        var positions = ModelPositionBatch.init(allocator, model);
+        defer positions.deinit();
         var result: std.ArrayList(languages.DocumentSymbol) = .empty;
         for (reply.array.items) |item| {
             if (item != .object) continue;
-            try result.append(allocator, try parseDocumentSymbol(allocator, item.object, model));
+            try result.append(allocator, try parseDocumentSymbol(allocator, item.object, &positions));
         }
         return result.toOwnedSlice(allocator);
     }
@@ -1880,9 +1894,9 @@ pub const MainThreadLanguageFeatures = struct {
         }
     };
 
-    fn parseCodeLens(allocator: Allocator, model: ITextModel, value: std.json.Value) !?languages.CodeLens {
+    fn parseCodeLens(allocator: Allocator, positions: *ModelPositionBatch, value: std.json.Value) !?languages.CodeLens {
         if (value != .object) return null;
-        const range = rangeFromJson(model, value.object.get("range") orelse return null) orelse return null;
+        const range = positions.rangeFromJson(value.object.get("range") orelse return null) orelse return null;
         var command: ?languages.Command = null;
         if (value.object.get("command")) |cmd| if (cmd == .object) {
             command = .{
@@ -1903,10 +1917,12 @@ pub const MainThreadLanguageFeatures = struct {
             release = .{ .context = context, .disposeFn = CodeLensRelease.dispose };
         };
         errdefer if (release) |disposable| disposable.dispose();
+        var positions = ModelPositionBatch.init(allocator, model);
+        defer positions.deinit();
         var result: std.ArrayList(languages.CodeLens) = .empty;
         const lenses = value.object.get("lenses") orelse return .{ .disposable = release };
         if (lenses != .array) return .{ .disposable = release };
-        for (lenses.array.items) |item| if (try parseCodeLens(allocator, model, item)) |lens| try result.append(allocator, lens);
+        for (lenses.array.items) |item| if (try parseCodeLens(allocator, &positions, item)) |lens| try result.append(allocator, lens);
         return .{ .lenses = try result.toOwnedSlice(allocator), .disposable = release };
     }
 
@@ -1925,11 +1941,13 @@ pub const MainThreadLanguageFeatures = struct {
 
     fn parseDocumentHighlights(allocator: Allocator, model: ITextModel, value: std.json.Value) !?[]const languages.DocumentHighlight {
         if (value != .array) return null;
+        var positions = ModelPositionBatch.init(allocator, model);
+        defer positions.deinit();
         var highlights: std.ArrayList(languages.DocumentHighlight) = .empty;
         errdefer highlights.deinit(allocator);
         for (value.array.items) |item| {
             if (item != .object) continue;
-            const range = rangeFromJson(model, item.object.get("range") orelse continue) orelse continue;
+            const range = positions.rangeFromJson(item.object.get("range") orelse continue) orelse continue;
             const kind = intField(item.object, "kind");
             try highlights.append(allocator, .{ .range = range, .kind = if (kind) |k| std.enums.fromInt(languages.DocumentHighlightKind, k) else null });
         }
@@ -2063,7 +2081,11 @@ pub const MainThreadLanguageFeatures = struct {
             const self: *CodeLensRequest = @ptrCast(@alignCast(context));
             switch (self.callback) {
                 .provide => |cb| cb.complete(cb.context, if (reply == .json) parseCodeLensList(self.state, self.allocator, self.model, reply.json) catch null else null),
-                .resolve => |cb| cb.complete(cb.context, if (reply == .json) parseCodeLens(self.allocator, self.model, reply.json) catch null else null),
+                .resolve => |cb| {
+                    var positions = ModelPositionBatch.init(self.allocator, self.model);
+                    defer positions.deinit();
+                    cb.complete(cb.context, if (reply == .json) parseCodeLens(self.allocator, &positions, reply.json) catch null else null);
+                },
             }
         }
     };
@@ -2098,7 +2120,9 @@ pub const MainThreadLanguageFeatures = struct {
         const a = scratch.allocator();
         const args = try resolveArgs(a, state, model, symbol);
         const value = try self.call(a, "$resolveCodeLens", &args, token, timeout_format_ms);
-        return parseCodeLens(allocator, model, value);
+        var positions = ModelPositionBatch.init(a, model);
+        defer positions.deinit();
+        return parseCodeLens(allocator, &positions, value);
     }
 
     fn requestResolveCodeLens(context: *anyopaque, allocator: Allocator, model: ITextModel, symbol: languages.CodeLens, callback: languages.CodeLensResolveCallback) !?IDisposable {
@@ -2512,6 +2536,8 @@ pub const MainThreadLanguageFeatures = struct {
         try args.append(scratch, .{ .json = .{ .object = options_json } });
         const reply = self.call(scratch, method, args.items, token, timeout_format_ms) catch return &.{};
         if (reply != .array) return &.{};
+        var positions = ModelPositionBatch.init(scratch, model);
+        defer positions.deinit();
         var result: std.ArrayList(languages.TextEdit) = .empty;
         for (reply.array.items) |item| {
             if (item != .object) continue;
@@ -2520,7 +2546,7 @@ pub const MainThreadLanguageFeatures = struct {
             const text_value = object.get("text") orelse continue;
             if (text_value != .string) continue;
             try result.append(allocator, .{
-                .range = rangeFromJson(model, range_value) orelse continue,
+                .range = positions.rangeFromJson(range_value) orelse continue,
                 .text = try allocator.dupe(u8, text_value.string),
             });
         }
@@ -2651,8 +2677,71 @@ pub fn rangeFromJson(model: ITextModel, value: std.json.Value) ?Range {
     );
 }
 
+/// Batch UTF-16 -> UTF-8 position converter for one extension RPC reply.
+/// Pure-ASCII models convert in O(1) without fetching line content; models
+/// with non-ASCII bytes cache one `LineIndex` per referenced line number.
+const ModelPositionBatch = struct {
+    allocator: Allocator,
+    model: ITextModel,
+    line_count: usize,
+    is_basic_ascii: bool,
+    indices: std.AutoHashMap(usize, position_converter.LineIndex),
+
+    fn init(allocator: Allocator, model: ITextModel) ModelPositionBatch {
+        return .{
+            .allocator = allocator,
+            .model = model,
+            .line_count = model.getLineCount(),
+            .is_basic_ascii = !model.mightContainNonBasicASCII(),
+            .indices = std.AutoHashMap(usize, position_converter.LineIndex).init(allocator),
+        };
+    }
+
+    fn deinit(self: *ModelPositionBatch) void {
+        var it = self.indices.valueIterator();
+        while (it.next()) |index| index.deinit(self.allocator);
+        self.indices.deinit();
+    }
+
+    fn column(self: *ModelPositionBatch, line_number: usize, offset: usize) usize {
+        if (line_number < 1 or line_number > self.line_count) return offset;
+        if (offset <= 1) return 1;
+        if (self.is_basic_ascii) return @min(self.model.getLineMaxColumn(line_number), offset);
+        if (self.indices.get(line_number)) |index| return index.columnFromOneBased(offset);
+        var line = self.model.getLineContent(line_number) catch return offset;
+        defer line.deinit();
+        const index = position_converter.LineIndex.init(self.allocator, line.items) catch {
+            return position_converter.columnForUtf16Offset(line.items, offset);
+        };
+        self.indices.put(line_number, index) catch {
+            var tmp = index;
+            const col = tmp.columnFromOneBased(offset);
+            tmp.deinit(self.allocator);
+            return col;
+        };
+        return index.columnFromOneBased(offset);
+    }
+
+    fn rangeFromJson(self: *ModelPositionBatch, value: std.json.Value) ?Range {
+        if (value != .object) return null;
+        const object = value.object;
+        const start_line = intField(object, "startLineNumber") orelse return null;
+        const start_column = intField(object, "startColumn") orelse return null;
+        const end_line = intField(object, "endLineNumber") orelse return null;
+        const end_column = intField(object, "endColumn") orelse return null;
+        return Range.init(
+            start_line,
+            self.column(start_line, start_column),
+            end_line,
+            self.column(end_line, end_column),
+        );
+    }
+};
+
 fn utf16ColumnForModel(model: ITextModel, line_number: usize, column: usize) usize {
     if (line_number < 1 or line_number > model.getLineCount()) return column;
+    if (column <= 1) return 1;
+    if (!model.mightContainNonBasicASCII()) return @min(model.getLineMaxColumn(line_number), column);
     var line = model.getLineContent(line_number) catch return column;
     defer line.deinit();
     return position_converter.utf16OffsetForColumn(line.items, column);
@@ -2660,6 +2749,8 @@ fn utf16ColumnForModel(model: ITextModel, line_number: usize, column: usize) usi
 
 fn columnForModel(model: ITextModel, line_number: usize, offset: usize) usize {
     if (line_number < 1 or line_number > model.getLineCount()) return offset;
+    if (offset <= 1) return 1;
+    if (!model.mightContainNonBasicASCII()) return @min(model.getLineMaxColumn(line_number), offset);
     var line = model.getLineContent(line_number) catch return offset;
     defer line.deinit();
     return position_converter.columnForUtf16Offset(line.items, offset);
@@ -2712,7 +2803,7 @@ fn appendHoverContents(result: *std.ArrayList(languages.IMarkdownString), alloca
     }
 }
 
-fn parseCompletionItem(allocator: Allocator, object: std.json.ObjectMap, default_range: ?std.json.Value, model: ITextModel) !completion.CompletionItem {
+fn parseCompletionItem(allocator: Allocator, object: std.json.ObjectMap, default_range: ?std.json.Value, positions: *ModelPositionBatch) !completion.CompletionItem {
     const label_value = object.get("a") orelse std.json.Value{ .string = "" };
     var label: []const u8 = "";
     var detail: ?[]const u8 = null;
@@ -2738,7 +2829,7 @@ fn parseCompletionItem(allocator: Allocator, object: std.json.ObjectMap, default
                 const text_value = edit.object.get("text") orelse continue;
                 if (text_value != .string) continue;
                 try additional.append(allocator, .{
-                    .range = rangeFromJson(model, range_value) orelse continue,
+                    .range = positions.rangeFromJson(range_value) orelse continue,
                     .new_text = try allocator.dupe(u8, text_value.string),
                 });
             }
@@ -2766,8 +2857,8 @@ fn parseCompletionItem(allocator: Allocator, object: std.json.ObjectMap, default
     }
 
     const edit = object.get("j") orelse default_range;
-    const range = if (edit) |value| completionRange(value, model, "replace") else null;
-    const insert_range = if (edit) |value| completionRange(value, model, "insert") else null;
+    const range = if (edit) |value| completionRange(value, positions, "replace") else null;
+    const insert_range = if (edit) |value| completionRange(value, positions, "insert") else null;
     return .{
         .label = label,
         .structured_label = label_value == .object,
@@ -2802,18 +2893,18 @@ fn documentationText(allocator: Allocator, value: ?std.json.Value) !?[]const u8 
     return null;
 }
 
-fn completionRange(value: std.json.Value, model: ITextModel, part: []const u8) ?Range {
+fn completionRange(value: std.json.Value, positions: *ModelPositionBatch, part: []const u8) ?Range {
     if (value != .object) return null;
-    if (value.object.get(part)) |range| return rangeFromJson(model, range);
-    return rangeFromJson(model, value);
+    if (value.object.get(part)) |range| return positions.rangeFromJson(range);
+    return positions.rangeFromJson(value);
 }
 
-fn parseDocumentSymbol(allocator: Allocator, object: std.json.ObjectMap, model: ITextModel) !languages.DocumentSymbol {
+fn parseDocumentSymbol(allocator: Allocator, object: std.json.ObjectMap, positions: *ModelPositionBatch) !languages.DocumentSymbol {
     var children: std.ArrayList(languages.DocumentSymbol) = .empty;
     if (object.get("children")) |value| {
         if (value == .array) {
             for (value.array.items) |child| {
-                if (child == .object) try children.append(allocator, try parseDocumentSymbol(allocator, child.object, model));
+                if (child == .object) try children.append(allocator, try parseDocumentSymbol(allocator, child.object, positions));
             }
         }
     }
@@ -2829,8 +2920,8 @@ fn parseDocumentSymbol(allocator: Allocator, object: std.json.ObjectMap, model: 
         .kind = if (object.get("kind")) |value| if (value == .integer) @intCast(value.integer) else 0 else 0,
         .tags = try tags.toOwnedSlice(allocator),
         .container_name = try optionalJsonString(allocator, object.get("containerName")),
-        .range = if (object.get("range")) |value| rangeFromJson(model, value) orelse Range.init(1, 1, 1, 1) else Range.init(1, 1, 1, 1),
-        .selection_range = if (object.get("selectionRange")) |value| rangeFromJson(model, value) orelse Range.init(1, 1, 1, 1) else Range.init(1, 1, 1, 1),
+        .range = if (object.get("range")) |value| positions.rangeFromJson(value) orelse Range.init(1, 1, 1, 1) else Range.init(1, 1, 1, 1),
+        .selection_range = if (object.get("selectionRange")) |value| positions.rangeFromJson(value) orelse Range.init(1, 1, 1, 1) else Range.init(1, 1, 1, 1),
         .children = try children.toOwnedSlice(allocator),
     };
 }
@@ -3070,12 +3161,12 @@ const InlayState = struct {
         };
         return part;
     }
-    fn parseHint(a: Allocator, model: ITextModel, value: std.json.Value) !?languages.InlayHint {
+    fn parseHint(a: Allocator, positions: *ModelPositionBatch, value: std.json.Value) !?languages.InlayHint {
         if (value != .object) return null;
         const pos = value.object.get("position") orelse return null;
         if (pos != .object) return null;
         const line = intField(pos.object, "lineNumber") orelse return null;
-        if (line == 0 or line > model.getLineCount()) return null;
+        if (line == 0 or line > positions.line_count) return null;
         const column = intField(pos.object, "column") orelse return null;
         const label = value.object.get("label") orelse return null;
         var parts: std.ArrayList(languages.InlayHintLabelPart) = .empty;
@@ -3087,12 +3178,12 @@ const InlayState = struct {
         if (value.object.get("textEdits")) |text_edits| if (text_edits == .array) {
             for (text_edits.array.items) |item| {
                 if (item != .object) continue;
-                const range = rangeFromJson(model, item.object.get("range") orelse continue) orelse continue;
+                const range = positions.rangeFromJson(item.object.get("range") orelse continue) orelse continue;
                 try edits.append(a, .{ .range = range, .text = try dupJsonString(a, item.object.get("text")) });
             }
         };
         var hint: languages.InlayHint = .{
-            .position = Position.init(line, columnForModel(model, line, column)),
+            .position = Position.init(line, positions.column(line, column)),
             .label = parts.items,
             .kind = if (intField(value.object, "kind")) |kind| switch (kind) {
                 1 => .Type,
@@ -3121,8 +3212,10 @@ const InlayState = struct {
         errdefer release.dispose();
         const hints = value.object.get("hints") orelse return error.InvalidResult;
         if (hints != .array) return error.InvalidResult;
+        var positions = ModelPositionBatch.init(a, model);
+        defer positions.deinit();
         var result: std.ArrayList(languages.InlayHint) = .empty;
-        for (hints.array.items) |item| if (try parseHint(a, model, item)) |hint| try result.append(a, hint);
+        for (hints.array.items) |item| if (try parseHint(a, &positions, item)) |hint| try result.append(a, hint);
         return .{ .hints = result.items, .release = release };
     }
     const ListPending = struct {
@@ -3150,7 +3243,9 @@ const InlayState = struct {
             if (reply == .err) return self.callback.complete(self.callback.context, error.RequestFailed);
             var hint = self.hint;
             if (reply == .json) {
-                const resolved = parseHint(self.allocator, self.model, reply.json) catch |err| return self.callback.complete(self.callback.context, err);
+                var positions = ModelPositionBatch.init(self.allocator, self.model);
+                defer positions.deinit();
+                const resolved = parseHint(self.allocator, &positions, reply.json) catch |err| return self.callback.complete(self.callback.context, err);
                 if (resolved) |value| {
                     hint.label = value.label;
                     hint.tooltip = value.tooltip orelse hint.tooltip;

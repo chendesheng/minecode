@@ -46,7 +46,18 @@ pub const LineIndex = struct {
         errdefer entries.deinit(allocator);
         var bytes: usize = 0;
         var units: usize = 0;
+        const Vec = @Vector(16, u8);
+        const mask: Vec = @splat(0x80);
+        const zero: Vec = @splat(0);
         while (bytes < line.len) {
+            if (bytes + 16 <= line.len) {
+                const chunk: Vec = line[bytes..][0..16].*;
+                if (@reduce(.And, (chunk & mask) == zero)) {
+                    bytes += 16;
+                    units += 16;
+                    continue;
+                }
+            }
             if (line[bytes] < 128) {
                 bytes += 1;
                 units += 1;
@@ -80,6 +91,14 @@ pub const LineIndex = struct {
         }
         return @min(self.byte_len, zero_based_units + delta) + 1;
     }
+
+    /// Converts a 1-based UTF-16 code-unit column to a 1-based UTF-8 byte
+    /// column, matching `columnForUtf16Offset` on all valid and surrogate
+    /// boundary offsets.
+    pub fn columnFromOneBased(self: LineIndex, offset: usize) usize {
+        if (offset <= 1) return 1;
+        return self.column(offset - 1);
+    }
 };
 
 const Sequence = struct { len: usize, units: usize };
@@ -89,4 +108,28 @@ fn nextSequence(line: []const u8, index: usize) Sequence {
     if (index + len > line.len) return .{ .len = 1, .units = 1 };
     const codepoint = std.unicode.utf8Decode(line[index .. index + len]) catch return .{ .len = 1, .units = 1 };
     return .{ .len = len, .units = if (codepoint > 0xFFFF) 2 else 1 };
+}
+
+test "LineIndex.columnFromOneBased matches columnForUtf16Offset across ASCII, multibyte and surrogates" {
+    const allocator = std.testing.allocator;
+    const cases = [_][]const u8{
+        "",
+        "plain ascii line with more than sixteen characters for SIMD scanning",
+        "éa",
+        "中😀a",
+        "prefix0123456789😀middle0123456789café0123456789中文😀",
+        "😀😀",
+        "invalid\xffbyte\x80tail",
+    };
+    for (cases) |line| {
+        var index = try LineIndex.init(allocator, line);
+        defer index.deinit(allocator);
+        var offset: usize = 0;
+        while (offset <= line.len + 4) : (offset += 1) {
+            try std.testing.expectEqual(
+                columnForUtf16Offset(line, offset),
+                index.columnFromOneBased(offset),
+            );
+        }
+    }
 }

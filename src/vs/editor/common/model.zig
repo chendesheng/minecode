@@ -780,6 +780,7 @@ pub const ITextModel = struct {
     pub const VTable = struct {
         isTooLargeForSyncing: *const fn (*anyopaque) bool,
         isTooLargeForTokenization: *const fn (*anyopaque) bool,
+        mightContainNonBasicASCII: *const fn (*anyopaque) bool,
         hasAccurateTokensForLine: *const fn (*anyopaque, lineNumber: usize) bool,
         getAllocator: *const fn (*anyopaque) Allocator,
         findMatches: *const fn (*anyopaque, searchString: []const u8, rawSearchScope: ?[]Range, isRegex: bool, matchCase: bool, wordSeparators: ?[]u8, captureMatches: bool, limitResultCount: usize) anyerror!std.ArrayList(FindMatch),
@@ -824,6 +825,10 @@ pub const ITextModel = struct {
 
     pub fn isTooLargeForTokenization(self: ITextModel) bool {
         return self.vtable.isTooLargeForTokenization(self.context);
+    }
+
+    pub fn mightContainNonBasicASCII(self: ITextModel) bool {
+        return self.vtable.mightContainNonBasicASCII(self.context);
     }
 
     pub fn hasAccurateTokensForLine(self: ITextModel, lineNumber: usize) bool {

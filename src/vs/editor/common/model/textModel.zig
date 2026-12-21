@@ -181,6 +181,12 @@ pub const TextModel = struct {
                 return model.isTooLargeForTokenization();
             }
         }.call,
+        .mightContainNonBasicASCII = struct {
+            fn call(context: *anyopaque) bool {
+                const model: *TextModel = @ptrCast(@alignCast(context));
+                return model.mightContainNonBasicASCII();
+            }
+        }.call,
         .hasAccurateTokensForLine = struct {
             fn call(context: *anyopaque, lineNumber: usize) bool {
                 const model: *TextModel = @ptrCast(@alignCast(context));
