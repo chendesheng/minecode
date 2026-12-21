@@ -1,9 +1,10 @@
 // Port of `src/vs/editor/contrib/hover/browser/contentHoverStatusBar.ts`.
 //
-// Terminal adaptation: the status bar is a single row of `[Label]` actions at
-// the bottom of the hover, wrapping at cell boundaries when its width is
-// constrained. Actions are native focusable pointer/keyboard controls; a
-// status message represents the upstream transient placeholder element.
+// Terminal adaptation: the status bar is a row of link-styled action buttons
+// at the bottom of the hover, wrapping at cell boundaries when its width is
+// constrained. Each action is a native focusable `<button>` carrying upstream's
+// `Label (keybinding)` text and text-link underline. A status message
+// represents the upstream transient placeholder element.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.ArrayList;
@@ -175,8 +176,16 @@ pub const EditorHoverStatusBar = struct {
         if (!self.hasContent()) return 0;
         var width: usize = 1;
         if (self.message) |message| width += textWidth(message) + 1;
-        for (self.actions.items) |action| width += textWidth(action.label) + 3 + if (action.keybinding.len > 0) textWidth(action.keybinding) + 1 else 0;
+        for (self.actions.items) |action| width += actionLabelWidth(action) + 1;
         return width;
+    }
+
+    /// Upstream `HoverAction.actionRenderedLabel`: the keybinding is part of
+    /// the action label, separated by a space in parentheses.
+    fn actionLabelWidth(action: Action) usize {
+        const label_width = textWidth(action.label);
+        if (action.keybinding.len == 0) return label_width;
+        return label_width + 3 + textWidth(action.keybinding);
     }
 
     fn advance(width: usize, length: usize, column: *usize, row: *usize) usize {
@@ -194,7 +203,7 @@ pub const EditorHoverStatusBar = struct {
         var column: usize = 0;
         var row: usize = 0;
         if (self.message) |message| _ = advance(width, textWidth(message), &column, &row);
-        for (self.actions.items) |action| _ = advance(width, textWidth(action.label) + 2, &column, &row);
+        for (self.actions.items) |action| _ = advance(width, actionLabelWidth(action), &column, &row);
         return row + 1;
     }
 
@@ -232,14 +241,18 @@ pub const EditorHoverStatusBar = struct {
         }
         for (self.actions.items, 0..) |action, index| {
             const label = if (action.keybinding.len > 0)
-                try std.fmt.allocPrint(doc.allocator, "[{s}] {s}", .{ action.label, action.keybinding })
+                try std.fmt.allocPrint(doc.allocator, "{s} ({s})", .{ action.label, action.keybinding })
             else
-                try std.fmt.allocPrint(doc.allocator, "[{s}]", .{action.label});
+                try doc.allocator.dupe(u8, action.label);
             defer doc.allocator.free(label);
             const label_width = doc.measureText(label);
             const left = advance(width, label_width, &column, &row_offset);
 
-            const action_node = try doc.createElement(.div);
+            const action_node = try doc.createElement(.button);
+            try action_node.setAttribute("type", "button");
+            try action_node.setAttribute("role", "button");
+            try action_node.setAttribute("aria-label", label);
+            if (!action.enabled) try action_node.setAttribute("aria-disabled", "true");
             action_node.setFocusable(action.enabled);
             var index_buffer: [32]u8 = undefined;
             try action_node.setAttribute("data-hover-status-action", try std.fmt.bufPrint(&index_buffer, "{d}", .{index}));
@@ -253,7 +266,9 @@ pub const EditorHoverStatusBar = struct {
                 .white_space = .pre,
                 .flex_shrink = 0,
                 .color = if (action.enabled) self.theme.status_action else self.theme.status_disabled,
-                .pointer = .pointer,
+                .underline = true,
+                .dim = !action.enabled,
+                .pointer = if (action.enabled) .pointer else .default,
             });
             const text = try doc.createText(label);
             _ = try action_node.appendChild(text);
@@ -334,7 +349,10 @@ test "status bar: renders action labels in one row" {
     try window.paintFrame();
     const painted = try window.grid().rowText(allocator, 1);
     defer allocator.free(painted);
-    try testing.expect(std.mem.indexOf(u8, painted, "[Copy]") != null);
+    try testing.expect(std.mem.indexOf(u8, painted, "Copy") != null);
+    const action = bar.node.?.firstChild() orelse return error.MissingAction;
+    try testing.expect(action.isElement() and action.tag() == .button);
+    try testing.expect(action.computedStyle().underline() == true);
 }
 
 test "status bar: transient message and distinct focusable actions retain their indices at narrow widths" {
@@ -370,7 +388,7 @@ test "status bar: transient message and distinct focusable actions retain their 
     try window.paintFrame();
     const painted = try window.grid().rowText(a, 0);
     defer a.free(painted);
-    try std.testing.expect(std.mem.indexOf(u8, painted, "[Quick Fix...]") != null);
+    try std.testing.expect(std.mem.indexOf(u8, painted, "Quick Fix...") != null);
     try std.testing.expect(doc.moveFocusWithin(root, .forward));
     _ = doc.dispatchKey(.enter, .{});
     try std.testing.expect(doc.moveFocusWithin(root, .forward));
@@ -382,6 +400,60 @@ test "status bar: transient message and distinct focusable actions retain their 
     var click: ui.MouseEvent = .{ .kind = .click, .x = 0, .y = 0 };
     doc.dispatchMouse(node, &click);
     try std.testing.expectEqual(@as(usize, 1), probe.first);
+}
+
+test "status bar: keybinding labels wrap and actions activate as native buttons" {
+    const testing = std.testing;
+    const a = testing.allocator;
+    const Resolver = struct {
+        fn resolve(_: ?*anyopaque, command_id: []const u8) ?[]const u8 {
+            if (std.mem.eql(u8, command_id, "test.a")) return "Ctrl+A";
+            if (std.mem.eql(u8, command_id, "test.b")) return "Ctrl+B";
+            return null;
+        }
+    };
+    const Probe = struct {
+        a: usize = 0,
+        b: usize = 0,
+        fn activate(context: ?*anyopaque, target: *ui.Node) void {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            const index = target.getAttribute("data-hover-status-action") orelse return;
+            if (std.mem.eql(u8, index, "0")) self.a += 1 else self.b += 1;
+        }
+    };
+    var probe: Probe = .{};
+    var bar = EditorHoverStatusBar.init(a);
+    defer bar.deinit();
+    bar.setKeybindingResolver(null, Resolver.resolve);
+    const iface = bar.interface();
+    _ = iface.add_action(iface.context, .{ .label = "A", .command_id = "test.a", .run_at = Probe.activate, .run_context = &probe });
+    _ = iface.add_action(iface.context, .{ .label = "B", .command_id = "test.b", .run_at = Probe.activate, .run_context = &probe });
+    try testing.expectEqual(@as(usize, 2), bar.heightAt(12));
+
+    var window = try ui.Window.init(a, .{ .cols = 16, .rows = 3 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{ .position = .absolute, .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
+    doc.setRoot(root);
+    _ = try bar.build(doc, root, 12, 0);
+    try window.paintFrame();
+    const first_row = try window.grid().rowText(a, 0);
+    defer a.free(first_row);
+    const second_row = try window.grid().rowText(a, 1);
+    defer a.free(second_row);
+    try testing.expect(std.mem.indexOf(u8, first_row, "A (Ctrl+A)") != null);
+    try testing.expect(std.mem.indexOf(u8, second_row, "B (Ctrl+B)") != null);
+
+    const second = bar.node.?.lastChild() orelse return error.MissingAction;
+    try testing.expect(second.isElement() and second.tag() == .button);
+    const rect = second.boundingRect();
+    var down: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = rect.x.snap(), .y = rect.y.snap() };
+    _ = try window.dispatchMouseAt(&down);
+    var up: ui.MouseEvent = .{ .kind = .up, .button = .left, .x = rect.x.snap(), .y = rect.y.snap() };
+    _ = try window.dispatchMouseAt(&up);
+    try testing.expectEqual(@as(usize, 0), probe.a);
+    try testing.expectEqual(@as(usize, 1), probe.b);
 }
 
 test "contentHoverStatusBar: accessible description lists actions" {

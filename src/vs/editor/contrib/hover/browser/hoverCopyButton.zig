@@ -10,7 +10,9 @@ pub const HoverCopyButton = struct {
     pub const width: usize = 2;
 
     pub fn build(doc: *ui.Document, part: *ui.Node, left: usize, focused: bool, clipboard: ?IClipboardService, content: []const u8) !void {
-        const button = try doc.createElement(.div);
+        const button = try doc.createElement(.button);
+        try button.setAttribute("type", "button");
+        try button.setAttribute("role", "button");
         try button.addClass(hover_css.Class.hover_copy_button);
         try button.setAttribute("data-hover-copy", "true");
         try button.setAttribute("aria-label", "Copy");

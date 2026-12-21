@@ -244,7 +244,9 @@ pub const RenderedContentHover = struct {
                 _ = try element.appendChild(actions);
                 try actions.setStyle(.{ .left = .{ .cells = 0 }, .top = .{ .cells = 0 }, .width = .{ .cells = 2 }, .height = .{ .cells = 2 } });
                 for ([_]bool{ part.can_increase_verbosity, part.can_decrease_verbosity }, 0..) |enabled, action_index| {
-                    const button = try doc.createElement(.div);
+                    const button = try doc.createElement(.button);
+                    try button.setAttribute("type", "button");
+                    try button.setAttribute("role", "button");
                     try button.addClass(hover_css.Class.verbosity_action);
                     if (!enabled) try button.addClass(hover_css.Class.verbosity_action_disabled);
                     _ = try actions.appendChild(button);
