@@ -49,7 +49,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: host/node_modules
-          key: host-bun-${{ runner.os }}-${{ runner.arch }}-1.5.0-${{ hashFiles('host/package-lock.json') }}
+          key: host-bun-${{ runner.os }}-${{ runner.arch }}-1.5.0-${{ hashFiles('host/bun.lock') }}
 
       - name: Build
         shell: pwsh

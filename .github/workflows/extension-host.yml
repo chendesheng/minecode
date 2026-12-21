@@ -21,7 +21,7 @@ jobs:
           digest=$(git ls-tree -r HEAD -- vscode \
             host/build.js host/build-builtin-extensions.js host/native.mjs \
             host/git-api.cjs host/git-base-api.cjs \
-            host/extensionHost.ts host/copilot-inline host/package{,-lock}.json \
+            host/extensionHost.ts host/copilot-inline host/package.json host/bun.lock \
             src/vs/platform/product/common/galleryExtensions.txt \
             .github/workflows/extension-host.yml scripts/ci/package-host.sh | sha256sum)
           echo "key=host-bundles-${digest%% *}" >> "$GITHUB_OUTPUT"
@@ -42,7 +42,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ~/.bun/install/cache
-          key: bun-cache-${{ runner.os }}-${{ runner.arch }}-1.5.0-${{ hashFiles('host/package-lock.json') }}
+          key: bun-cache-${{ runner.os }}-${{ runner.arch }}-1.5.0-${{ hashFiles('host/bun.lock') }}
       - name: Build both extension sets and collect editor data
         if: steps.bundles.outputs.cache-hit != 'true'
         run: |

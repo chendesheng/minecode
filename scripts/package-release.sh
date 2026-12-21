@@ -112,7 +112,7 @@ if [ -d "$lib_src" ]; then
     esac
     runtime_tmp=$(mktemp -d)
     bun "$root/host/runtime/stage.mjs" "$root/host/runtime/package.json" \
-        "$root/host/runtime/package-lock.json" "${runtime_os:-$(bun -p process.platform)}" \
+        "$root/host/runtime/bun.lock" "${runtime_os:-$(bun -p process.platform)}" \
         "${runtime_cpu:-$(bun -p process.arch)}" "$runtime_tmp"
     mv "$runtime_tmp/node_modules" "$stage/lib/minecode/node_modules"
     rm -rf "$runtime_tmp"

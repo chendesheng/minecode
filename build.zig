@@ -577,7 +577,7 @@ fn setupExtensionHost(b: *std.Build, gallery_extensions: bool, target: std.Build
     const runtime = b.addSystemCommand(&.{"bun"});
     runtime.addFileArg(b.path("host/runtime/stage.mjs"));
     runtime.addFileArg(b.path("host/runtime/package.json"));
-    runtime.addFileArg(b.path("host/runtime/package-lock.json"));
+    runtime.addFileArg(b.path("host/runtime/bun.lock"));
     runtime.addArg(switch (target.result.os.tag) {
         .macos => "darwin",
         .windows => "win32",

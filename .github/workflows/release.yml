@@ -100,7 +100,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ~/.bun/install/cache
-          key: bun-runtime-${{ runner.os }}-${{ runner.arch }}-1.5.0-${{ hashFiles('host/runtime/package-lock.json') }}
+          key: bun-runtime-${{ runner.os }}-${{ runner.arch }}-1.5.0-${{ hashFiles('host/runtime/bun.lock') }}
       - uses: ./.github/actions/setup-host
       - name: Resolve release version
         id: version

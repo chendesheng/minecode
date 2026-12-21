@@ -1,7 +1,7 @@
 // Install the locked runtime for the requested package target in a fresh stage.
 import { copyFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 
 const [manifest, lock, platform, arch, stage] = process.argv.slice(2);
 if (!process.versions.bun) {
@@ -9,12 +9,24 @@ if (!process.versions.bun) {
 }
 mkdirSync(stage, { recursive: true });
 copyFileSync(manifest, path.join(stage, 'package.json'));
-copyFileSync(lock, path.join(stage, 'package-lock.json'));
+copyFileSync(lock, path.join(stage, 'bun.lock'));
 
-// Bun migrates the npm lockfile and still enforces --frozen-lockfile.
-execFileSync(process.execPath, ['install', '--production', '--ignore-scripts', '--frozen-lockfile',
-    '--no-progress',
-    '--os=' + platform, '--cpu=' + arch], { cwd: stage, stdio: 'inherit' });
+// Capture stderr so the Zig build runner does not report benign warnings from
+// a successful install as a failed command. Surface it only on failure.
+const install = spawnSync(process.execPath, ['install', '--production', '--ignore-scripts',
+    '--frozen-lockfile', '--no-progress',
+    '--os=' + platform, '--cpu=' + arch], {
+    cwd: stage,
+    stdio: ['inherit', 'inherit', 'pipe'],
+    encoding: 'utf8',
+});
+if (install.error) throw install.error;
+if (install.status !== 0) {
+    if (install.stderr) process.stderr.write(install.stderr);
+    throw new Error(install.signal
+        ? `bun install terminated with signal ${install.signal}`
+        : `bun install failed with exit code ${install.status}`);
+}
 
 // npm selects optional packages by target, but node-pty ships all targets
 // in one tarball. Swift loads it directly from the extension host's appRoot.
