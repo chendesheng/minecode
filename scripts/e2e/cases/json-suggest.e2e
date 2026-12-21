@@ -1,0 +1,21 @@
+# Wait for the schema warning on the invalid value before triggering completion.
+settings {"helix.enabled":true,"json.schemas":[{"fileMatch":["**/choices.json"],"schema":{"type":"object","properties":{"mode":{"enum":["alpha","bravo","charlie"]}}}}],"workbench.colorCustomizations":{"editorSuggestWidget.selectedBackground":"#234567"}}
+file choices.json "{\n  \"mode\": 0\n}\n"
+launch choices.json
+expect screen(.status) " NOR "
+expect screen(.status) "⚠ 1" --timeout 30
+type "jA" Backspace "\""
+expect screen(.editor) "alpha" --bg "#234567"
+type Down
+expect screen(.editor) "bravo" --bg "#234567"
+type Down
+expect screen(.editor) "charlie" --bg "#234567"
+type Up
+expect screen(.editor) "bravo" --bg "#234567"
+type Enter
+expect screen(.editor) "\"mode\": \"bravo\""
+expect-not screen(.editor) "alpha"
+type Escape
+expect screen(.status) " NOR "
+type ":w" Enter
+expect file("choices.json") equals "{\n  \"mode\": \"bravo\"\n}\n"

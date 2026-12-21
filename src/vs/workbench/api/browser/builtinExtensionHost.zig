@@ -15,11 +15,10 @@ fn tabDispatchEditorKey(context: *anyopaque, event: *const KeyInputEvent, fallba
     const tab: *Tab = @ptrCast(@alignCast(context));
     var key = event.*;
     const editor = textControl(tab) orelse return;
-    // The original key has already reached the editor contributions and
-    // ViewController. Apply its editing default without a second keydown.
-    if (event.document != null) {
-        return @import("../../../editor/browser/widget/codeEditor/codeEditorWidgetTerminalInput.zig").dispatch(editor, fallback orelse event.*);
-    }
+    // Modal extensions receive the DOM keydown before the editor's default
+    // action. Run that action (including suggest and snippet handling) without
+    // dispatching the same keydown again. Synthetic commands still need it.
+    if (event.document != null) key.in_default_action = true;
     tab.handleEditorKey(&key, time_compat.milliTimestamp(editor.clockIo()), fallback) catch |err| {
         editor.setMessage("edit failed: {s}", .{@errorName(err)});
     };
