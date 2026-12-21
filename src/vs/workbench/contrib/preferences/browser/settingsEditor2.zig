@@ -2104,7 +2104,7 @@ fn addSpans(parent: *ui.Node, x: usize, y: usize, width: usize, spans: []const m
     for (spans) |span| {
         if (column >= width) break;
         const cells = doc.measureText(span.text);
-        var style = span.style;
+        var style = span.style.toUiStyle();
         style.color = style.color orelse fg;
         try addTextWithClass(parent, x + column, y, @min(width - column, cells), span, style, class);
         column += cells;

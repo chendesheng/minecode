@@ -197,9 +197,18 @@ pub fn build(
     }
     const allocator = arena.allocator();
 
+    // Reuse a per-line scratch arena for `ui.text_layout.layoutRun` and
+    // temporary wrapping buffers so `Document.arena` keeps only the final
+    // projected rows, elements, links, and images.
+    var scratch_arena = std.heap.ArenaAllocator.init(parent);
+    defer scratch_arena.deinit();
+
     var rows: std.ArrayList(Row) = .empty;
+    defer rows.deinit(parent);
     var links: std.ArrayList(LinkHit) = .empty;
+    defer links.deinit(parent);
     var images: std.ArrayList(ImagePlacement) = .empty;
+    defer images.deinit(parent);
     const layout_width = @max(width, 1);
     var line_index: usize = 0;
     var table_index: usize = 0;
@@ -217,18 +226,21 @@ pub fn build(
             var table_lines: std.ArrayList(Line) = .empty;
             try markdown.appendTableLines(allocator, parent, &table_lines, table, layout_width);
             for (table_lines.items) |table_line| {
-                try appendLineRows(allocator, &rows, &links, &images, table_line, layout_width, options);
+                _ = scratch_arena.reset(.retain_capacity);
+                try appendLineRows(allocator, parent, scratch_arena.allocator(), &rows, &links, &images, table_line, layout_width, options);
             }
             line_index += table.line_count;
             table_index += 1;
             continue;
         }
-        try appendLineRows(allocator, &rows, &links, &images, content.lines[line_index], layout_width, options);
+        _ = scratch_arena.reset(.retain_capacity);
+        try appendLineRows(allocator, parent, scratch_arena.allocator(), &rows, &links, &images, content.lines[line_index], layout_width, options);
         line_index += 1;
     }
 
     var elements: std.ArrayList(Element) = .empty;
-    try elements.append(allocator, .{
+    defer elements.deinit(parent);
+    try elements.append(parent, .{
         .line = -1,
         .top = 0,
         .height = 0,
@@ -250,7 +262,7 @@ pub fn build(
         const end = index;
         const source_line: f64 = @floatFromInt(block.source_line);
         const source_end: f64 = @floatFromInt(block.source_end_line orelse block.source_line);
-        try elements.append(allocator, .{
+        try elements.append(parent, .{
             .line = source_line,
             .top = @floatFromInt(start),
             .height = @floatFromInt(end - start),
@@ -264,7 +276,7 @@ pub fn build(
         });
     }
 
-    const owned_elements = try elements.toOwnedSlice(allocator);
+    const owned_elements = try allocator.dupe(Element, elements.items);
     var anchors = std.StringHashMap(usize).init(allocator);
     for (owned_elements, 0..) |element, element_index| {
         if (element.anchor) |anchor| {
@@ -275,10 +287,10 @@ pub fn build(
 
     return .{
         .arena = arena,
-        .rows = try rows.toOwnedSlice(allocator),
+        .rows = try allocator.dupe(Row, rows.items),
         .elements = owned_elements,
-        .links = try links.toOwnedSlice(allocator),
-        .images = try images.toOwnedSlice(allocator),
+        .links = try allocator.dupe(LinkHit, links.items),
+        .images = try allocator.dupe(ImagePlacement, images.items),
         .anchors = anchors,
         .source_map = SourceLineMap(Element).init(owned_elements),
         .width = @max(width, 1),
@@ -287,6 +299,8 @@ pub fn build(
 
 fn appendLineRows(
     allocator: Allocator,
+    list_allocator: Allocator,
+    scratch: Allocator,
     rows: *std.ArrayList(Row),
     links: *std.ArrayList(LinkHit),
     images: *std.ArrayList(ImagePlacement),
@@ -297,12 +311,12 @@ fn appendLineRows(
     const inset = if (options.indent_prefixes) line.indent else 0;
     const width = @max(total_width -| inset, 1);
     if (!line.rule and !line.no_wrap and hasDisplayableImage(line, options.images)) {
-        try appendInlineRows(allocator, rows, links, images, line, width, inset, options);
+        try appendInlineRows(allocator, list_allocator, scratch, rows, links, images, line, width, inset, options);
         return;
     }
     if (line.rule) {
         const row_index = rows.items.len;
-        try rows.append(allocator, .{
+        try rows.append(list_allocator, .{
             .spans = line.spans,
             .continuation = line.continuation,
             .indent = line.indent,
@@ -315,7 +329,7 @@ fn appendLineRows(
             .text_align = line.text_align,
             .background = line.background,
         });
-        try collectLinks(allocator, links, row_index, inset, line.spans);
+        try collectLinks(list_allocator, links, row_index, inset, line.spans);
         return;
     }
     if (line.no_wrap) {
@@ -325,7 +339,7 @@ fn appendLineRows(
             .top, .middle, .bottom => true,
             else => false,
         };
-        try rows.append(allocator, .{
+        try rows.append(list_allocator, .{
             .spans = line.spans,
             .continuation = line.continuation,
             .indent = inset,
@@ -340,19 +354,38 @@ fn appendLineRows(
             .background = line.background,
             .copy_info = copy_info,
         });
-        try collectLinks(allocator, links, row_index, inset, line.spans);
+        try collectLinks(list_allocator, links, row_index, inset, line.spans);
+        return;
+    }
+
+    if (markdown.canBorrowSingleRow(line, width)) {
+        const row_index = rows.items.len;
+        try rows.append(list_allocator, .{
+            .spans = line.spans,
+            .copy_info = .{ .join = .newline, .synthetic_prefix = 0 },
+            .continuation = line.continuation,
+            .indent = inset,
+            .block = line.block,
+            .list_item = line.list_item,
+            .tag = line.tag,
+            .alignments = line.alignments,
+            .details = line.details,
+            .text_align = line.text_align,
+            .background = line.background,
+        });
+        try collectLinks(list_allocator, links, row_index, inset, line.spans);
         return;
     }
 
     var joins: std.ArrayList(ui.text_selection.Join) = .empty;
-    const wrapped = try markdown.wrapLineWithJoins(allocator, line, width, &joins);
+    const wrapped = try markdown.wrapLineWithJoinsScratch(allocator, scratch, line, width, &joins);
     for (wrapped, 0..) |spans, row_index_in_line| {
         const row_spans = if (row_index_in_line == 0)
             spans
         else
             try continuationRow(allocator, line, spans);
         const row_index = rows.items.len;
-        try rows.append(allocator, .{
+        try rows.append(list_allocator, .{
             .spans = row_spans,
             .copy_info = .{ .join = joins.items[row_index_in_line], .synthetic_prefix = if (row_index_in_line == 0) 0 else continuationWidth(line) },
             .continuation = line.continuation,
@@ -365,7 +398,7 @@ fn appendLineRows(
             .text_align = line.text_align,
             .background = line.background,
         });
-        try collectLinks(allocator, links, row_index, inset, row_spans);
+        try collectLinks(list_allocator, links, row_index, inset, row_spans);
     }
 }
 
@@ -388,6 +421,8 @@ fn findSpec(specs: []const ImageSpec, url: []const u8) ?*const ImageSpec {
 /// line and continuation forms occupy the same columns on the text baseline.
 fn appendInlineRows(
     allocator: Allocator,
+    list_allocator: Allocator,
+    scratch: Allocator,
     rows: *std.ArrayList(Row),
     links: *std.ArrayList(LinkHit),
     images: *std.ArrayList(ImagePlacement),
@@ -401,7 +436,7 @@ fn appendInlineRows(
     const available = @max(1, width -| indent);
     const Unit = ui.LayoutUnit;
     const prose = ui.TextStyle{ .overflow_wrap = .break_word };
-    const leaves = try allocator.alloc(ui.text_layout.Leaf, spans.len);
+    const leaves = try scratch.alloc(ui.text_layout.Leaf, spans.len);
     for (spans, leaves) |span, *leaf| {
         if (span.image) |image| {
             if (findSpec(options.images, image.url)) |spec| {
@@ -417,7 +452,7 @@ fn appendInlineRows(
         leaf.* = span.inlineLeaf(prose);
     }
     const wrapped = try ui.text_layout.layoutRun(.{
-        .allocator = allocator,
+        .allocator = scratch,
         .tables = &ui.linebreak.LineBreakTables.value(),
         .text_style = prose,
         .text_align = line.text_align,
@@ -432,7 +467,7 @@ fn appendInlineRows(
     for (wrapped.lines, 0..) |box, index| {
         const baseline = start + box.y.snap() + box.text_top.snap();
         var projected: std.ArrayList(Span) = .empty;
-        if (index == 0) try line.appendPrefix(allocator, &projected) else try projected.appendSlice(allocator, line.continuation);
+        if (index == 0) try line.appendPrefix(scratch, &projected) else try projected.appendSlice(scratch, line.continuation);
         // Text and image placeholders share one cell coordinate system for
         // painting, selection, hit testing and scroll synchronization.
         var col = indent;
@@ -440,22 +475,22 @@ fn appendInlineRows(
             const span = spans[segment.leaf_index];
             const x = segment.x.snap();
             const cells = segment.width.snap();
-            if (x > col) try appendGap(allocator, &projected, x - col);
+            if (x > col) try appendGap(allocator, scratch, &projected, x - col);
             switch (segment.kind) {
                 .text => {
                     if (segment.text.len != 0) {
                         var part = span;
-                        part.text = segment.text;
+                        part.text = try allocator.dupe(u8, segment.text);
                         part.image = null;
-                        try projected.append(allocator, part);
+                        try projected.append(scratch, part);
                         if (span.link) |href| {
-                            if (href.len != 0) try links.append(allocator, .{ .row = baseline, .start = inset + x, .end = inset + x + cells, .href = href });
+                            if (href.len != 0) try links.append(list_allocator, .{ .row = baseline, .start = inset + x, .end = inset + x + cells, .href = href });
                         }
                     }
                 },
                 .atomic => {
                     const image = span.image.?;
-                    try images.append(allocator, .{
+                    try images.append(list_allocator, .{
                         .row = start + segment.y.snap(),
                         .col = inset + x,
                         .cols = cells,
@@ -464,16 +499,17 @@ fn appendInlineRows(
                         .alt = image.alt,
                         .href = span.link,
                     });
-                    try appendGap(allocator, &projected, cells);
+                    try appendGap(allocator, scratch, &projected, cells);
                 },
-                .edge => try projected.append(allocator, span),
+                .edge => try projected.append(scratch, span),
             }
             col = x + cells;
         }
+        const owned_projected = if (projected.items.len > 0) try allocator.dupe(Span, projected.items) else &[_]Span{};
         for (0..box.height.snap()) |_| {
             const is_baseline = rows.items.len == baseline;
-            try rows.append(allocator, .{
-                .spans = if (is_baseline) projected.items else &.{},
+            try rows.append(list_allocator, .{
+                .spans = if (is_baseline) owned_projected else &.{},
                 .block = line.block,
                 .list_item = line.list_item,
                 .tag = line.tag,
@@ -492,10 +528,10 @@ fn appendInlineRows(
     }
 }
 
-fn appendGap(allocator: Allocator, spans: *std.ArrayList(Span), cells: usize) !void {
+fn appendGap(allocator: Allocator, scratch: Allocator, spans: *std.ArrayList(Span), cells: usize) !void {
     const spaces = try allocator.alloc(u8, cells);
     @memset(spaces, ' ');
-    try spans.append(allocator, .{ .text = spaces });
+    try spans.append(scratch, .{ .text = spaces });
 }
 
 fn continuationWidth(line: Line) usize {
@@ -505,22 +541,26 @@ fn continuationWidth(line: Line) usize {
 }
 
 fn continuationRow(allocator: Allocator, line: Line, spans: []const Span) ![]const Span {
-    var result: std.ArrayList(Span) = .empty;
-    try result.appendSlice(allocator, line.continuation);
     var continuation_width: usize = 0;
     for (line.continuation) |span| continuation_width += markdown.textWidth(span.text);
     const padding = line.indent -| continuation_width;
+    const total = line.continuation.len + (if (padding > 0) @as(usize, 1) else 0) + spans.len;
+    const result = try allocator.alloc(Span, total);
+    var offset: usize = 0;
+    @memcpy(result[offset .. offset + line.continuation.len], line.continuation);
+    offset += line.continuation.len;
     if (padding > 0) {
         const spaces = try allocator.alloc(u8, padding);
         @memset(spaces, ' ');
-        try result.append(allocator, .{ .text = spaces });
+        result[offset] = .{ .text = spaces };
+        offset += 1;
     }
-    try result.appendSlice(allocator, spans);
-    return try result.toOwnedSlice(allocator);
+    @memcpy(result[offset .. offset + spans.len], spans);
+    return result;
 }
 
 fn collectLinks(
-    allocator: Allocator,
+    list_allocator: Allocator,
     links: *std.ArrayList(LinkHit),
     row: usize,
     inset: usize,
@@ -531,11 +571,11 @@ fn collectLinks(
         const width = markdown.textWidth(span.text);
         if (span.link) |href| {
             if (href.len > 0) {
-                try links.append(allocator, .{
+                try links.append(list_allocator, .{
                     .row = row,
                     .start = column,
                     .end = column + width,
-                    .href = try allocator.dupe(u8, href),
+                    .href = href,
                 });
             }
         }
@@ -1135,4 +1175,23 @@ test "markdownPreviewDocument: a wrapped summary has one marker and both rows to
     try t.expect(doc.rowCount() > 2);
     try t.expect(try doc.toggleDisclosure(&content, .{}, 0, 0));
     try t.expectEqual(2, doc.rowCount());
+}
+
+test "markdownPreviewDocument: compact Span layout and zero-leak scratch arena on large document" {
+    const t = std.testing;
+    // Guard against regressing `Span` back to embedding 360-byte `ui.Style` + 80-byte `Image`.
+    try t.expect(@sizeOf(markdown.Span) <= 104);
+
+    var src: std.ArrayList(u8) = .empty;
+    defer src.deinit(t.allocator);
+    for (0..64) |i| {
+        try src.print(t.allocator, "## Heading {d}\n\nShort line.\n\nA longer paragraph with [a link](https://example.org/{d}) and `inline code` that wraps across sixty-five columns cleanly.\n\n```zig\nconst x: usize = {d};\n```\n\n", .{ i, i, i });
+    }
+    var content = try markdown.parseDocument(t.allocator, t.io, src.items, .{});
+    defer content.deinit();
+    var doc = try build(t.allocator, &content, 65, .{});
+    defer doc.deinit();
+
+    try t.expect(doc.rowCount() > 200);
+    try t.expectEqual(@as(usize, 64), doc.links.len);
 }

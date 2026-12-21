@@ -138,10 +138,50 @@ const InlineContainer = struct {
     background: ?ui.Color,
 };
 
+/// Compact paint-only subset of `ui.Style` stored on every `Span`.
+/// `ui.Style` is 360 bytes; `SpanStyle` is 16 bytes and covers every visual
+/// attribute Markdown spans emit, converting to `ui.Style` only when mounted.
+pub const SpanStyle = struct {
+    color: ?ui.Color = null,
+    background: ?ui.Color = null,
+    bold: ?bool = null,
+    italic: ?bool = null,
+    underline: ?bool = null,
+    strikethrough: ?bool = null,
+    dim: ?bool = null,
+    reverse: ?bool = null,
+
+    pub fn merge(self: SpanStyle, other: SpanStyle) SpanStyle {
+        return .{
+            .color = other.color orelse self.color,
+            .background = other.background orelse self.background,
+            .bold = other.bold orelse self.bold,
+            .italic = other.italic orelse self.italic,
+            .underline = other.underline orelse self.underline,
+            .strikethrough = other.strikethrough orelse self.strikethrough,
+            .dim = other.dim orelse self.dim,
+            .reverse = other.reverse orelse self.reverse,
+        };
+    }
+
+    pub fn toUiStyle(self: SpanStyle) ui.Style {
+        return .{
+            .color = self.color,
+            .background = self.background,
+            .bold = self.bold,
+            .italic = self.italic,
+            .underline = self.underline,
+            .strikethrough = self.strikethrough,
+            .dim = self.dim,
+            .reverse = self.reverse,
+        };
+    }
+};
+
 pub const Span = struct {
     container: ?*const InlineContainer = null,
     text: []const u8,
-    style: ui.Style = .{},
+    style: SpanStyle = .{},
     /// Fenced/indented code. Wrapping keeps leading spaces for code spans even
     /// when the theme leaves their background transparent.
     is_code: bool = false,
@@ -151,9 +191,9 @@ pub const Span = struct {
     role: enum { text, marker, indent, quote, padding_start, padding_end, opening_quote, closing_quote, disclosure, break_ } = .text,
     /// Destination metadata for document and interactive hover links.
     link: ?[]const u8 = null,
-    /// Present on document-mode image spans. The preview document layout
-    /// replaces the alt text with an atomic inline when the file is displayable.
-    image: ?Image = null,
+    /// Present on document-mode image spans. Stored out-of-line in the content
+    /// arena so non-image spans do not pay for `Image` (80 bytes).
+    image: ?*const Image = null,
     /// Only parsed task markers and HTML checkbox inputs carry this state.
     checkbox: ?bool = null,
 
@@ -170,7 +210,7 @@ pub const Span = struct {
         };
     }
 
-    fn checkboxInput(checked: bool, style: ui.Style) Span {
+    fn checkboxInput(checked: bool, style: SpanStyle) Span {
         const glyphs = ui.dom.CheckboxGlyphs{};
         return .{ .text = if (checked) glyphs.checked else glyphs.unchecked, .style = style, .checkbox = checked };
     }
@@ -194,11 +234,11 @@ pub const Span = struct {
             try input.setAttribute("type", "checkbox");
             if (checked) try input.setAttribute("checked", "");
             try input.setDisabled(true);
-            try input.setStyle(self.style.merge(.{ .display = .inline_, .user_select = .none, .pointer = .default }));
+            try input.setStyle(self.style.toUiStyle().merge(.{ .display = .inline_, .user_select = .none, .pointer = .default }));
             return input;
         }
         const text = try doc.createText(self.text);
-        try text.setStyle(self.style);
+        try text.setStyle(self.style.toUiStyle());
         var node = text;
         if (self.tag) |tag| {
             const inline_node = try doc.createElement(tag);
@@ -624,6 +664,52 @@ pub const Content = struct {
         self.arena.deinit();
     }
 
+    pub const SavedDisclosure = struct {
+        label: []u8,
+        initially_open: bool,
+        open: bool,
+    };
+
+    pub const SavedDisclosures = struct {
+        items: std.ArrayList(SavedDisclosure) = .empty,
+
+        pub fn deinit(self: *SavedDisclosures, allocator: Allocator) void {
+            for (self.items.items) |entry| allocator.free(entry.label);
+            self.items.deinit(allocator);
+        }
+    };
+
+    /// Captures disclosure toggle states into a compact standalone snapshot so
+    /// the caller can release the old `Content` before parsing its replacement.
+    pub fn captureDisclosures(self: *const Content, allocator: Allocator) !SavedDisclosures {
+        var saved: SavedDisclosures = .{};
+        errdefer saved.deinit(allocator);
+        for (self.lines) |line| {
+            if (line.tag != .summary) continue;
+            const details = line.details orelse continue;
+            try saved.items.append(allocator, .{
+                .label = try allocator.dupe(u8, details.label),
+                .initially_open = details.initially_open,
+                .open = details.open,
+            });
+        }
+        return saved;
+    }
+
+    pub fn restoreCapturedDisclosures(self: *Content, saved: *const SavedDisclosures) void {
+        var start: usize = 0;
+        for (self.lines) |line| {
+            if (line.tag != .summary) continue;
+            const next = line.details orelse continue;
+            for (saved.items.items[start..], start..) |old, i| {
+                if (!std.mem.eql(u8, old.label, next.label)) continue;
+                if (old.initially_open == next.initially_open) next.open = old.open;
+                start = i + 1;
+                break;
+            }
+        }
+    }
+
     /// Like the preview's DOM reconciliation, retain toggled state across
     /// rendering updates while respecting a changed source open attribute.
     pub fn restoreDisclosures(self: *Content, previous: *const Content) void {
@@ -720,7 +806,7 @@ const Context = struct {
     mermaid: ?MermaidRenderer = null,
     math: ?TextRenderer = null,
     prefix: []const u8 = "",
-    prefix_style: ui.Style = .{},
+    prefix_style: SpanStyle = .{},
     /// Language used for a fenced code block without an info string.
     code_fence_fallback_language: []const u8 = "plaintext",
     /// Theme-resolved `textCodeBlock.background`; null keeps the surface
@@ -751,7 +837,7 @@ const Context = struct {
         return result;
     }
 
-    fn withPrefix(self: Context, prefix: []const u8, style: ui.Style) Context {
+    fn withPrefix(self: Context, prefix: []const u8, style: SpanStyle) Context {
         var result = self;
         result.prefix = prefix;
         result.prefix_style = style;
@@ -811,7 +897,14 @@ pub fn parseWithOptions(parent: Allocator, io: std.Io, source: []const u8, optio
     errdefer arena.deinit();
     const allocator = arena.allocator();
 
-    const root = markdown.parse(allocator, source, .{ .gfm = true, .math = options.mode == .document and options.math != null }) catch |err| switch (err) {
+    // Parse the CommonMark/GFM AST and reference definitions into a temporary
+    // arena so `Content` retains only projected lines/spans/tables, never the
+    // full `mdast` tree.
+    var ast_arena = std.heap.ArenaAllocator.init(parent);
+    defer ast_arena.deinit();
+    const ast_allocator = ast_arena.allocator();
+
+    const root = markdown.parse(ast_allocator, source, .{ .gfm = true, .math = options.mode == .document and options.math != null }) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         // Invalid UTF-8 and pathological nesting are not worth failing a
         // hover over; keep the text readable instead.
@@ -821,10 +914,11 @@ pub fn parseWithOptions(parent: Allocator, io: std.Io, source: []const u8, optio
         },
     };
 
-    var definitions = std.StringHashMap(Definition).init(allocator);
+    var definitions = std.StringHashMap(Definition).init(ast_allocator);
     try collectDefinitions(&definitions, root);
 
     var state = ParseState{ .scratch_allocator = parent, .slugs = slugify.SlugBuilder.init(allocator) };
+    defer state.html_blocks.deinit(parent);
     var lines: std.ArrayList(Line) = .empty;
     try renderBlocks(allocator, &lines, &definitions, root, .{
         .request_tokenizer = options.request_tokenizer,
@@ -963,8 +1057,8 @@ fn headingKind(depth: u8) BlockKind {
     };
 }
 
-fn headingStyle(kind: BlockKind) ui.Style {
-    var style = ui.Style{ .bold = true, .color = heading_color };
+fn headingStyle(kind: BlockKind) SpanStyle {
+    var style = SpanStyle{ .bold = true, .color = heading_color };
     if (kind == .heading1) style.underline = true;
     if (kind == .heading5 or kind == .heading6) style.dim = true;
     return style;
@@ -1211,9 +1305,15 @@ fn renderCode(
     }
     const support_opt = TokenizationRegistry.instance.get(language);
 
+    const scratch_parent = if (ctx.state) |st| st.scratch_allocator else allocator;
+    var state_arena = std.heap.ArenaAllocator.init(scratch_parent);
+    defer state_arena.deinit();
+    var token_arena = std.heap.ArenaAllocator.init(scratch_parent);
+    defer token_arena.deinit();
+
     var state: ?IState = null;
     if (support_opt) |support| {
-        state = support.getInitialState(allocator) catch |err| switch (err) {
+        state = support.getInitialState(state_arena.allocator()) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             else => null,
         };
@@ -1225,8 +1325,16 @@ fn renderCode(
         const line = std.mem.trimEnd(u8, raw, "\r");
         const expanded = try expandTabs(allocator, line);
         if (use_highlight) {
+            _ = token_arena.reset(.retain_capacity);
             const support = support_opt.?;
-            const result = support.tokenizeEncoded(ctx.io, allocator, expanded, true, state.?) catch {
+            const result = support.tokenizeEncodedWithStateAllocator(
+                ctx.io,
+                token_arena.allocator(),
+                state_arena.allocator(),
+                expanded,
+                true,
+                state.?,
+            ) catch {
                 use_highlight = false;
                 try appendPlainCodeLine(allocator, out, block_ctx, expanded);
                 continue;
@@ -1265,10 +1373,12 @@ fn appendMermaidImage(
 ) !void {
     const alt = "Mermaid diagram";
     const copy = try allocator.dupe(u8, url);
+    const owned_image = try allocator.create(Image);
+    owned_image.* = .{ .url = copy, .alt = alt };
     const spans = try allocator.alloc(Span, 1);
     spans[0] = .{
         .text = alt,
-        .image = .{ .url = copy, .alt = alt },
+        .image = owned_image,
     };
     try out.append(allocator, try makeLine(allocator, ctx, spans, 0, false, false));
 }
@@ -1280,14 +1390,14 @@ fn appendHighlightedCodeLine(
     expanded: []const u8,
     tokens: []const TokenPacked,
 ) !void {
-    var spans: std.ArrayList(Span) = .empty;
-    try spans.append(allocator, .{ .text = "  ", .role = .indent, .style = codeBlockStyle(ctx), .is_code = true });
+    var spans = try std.ArrayList(Span).initCapacity(allocator, tokens.len + 2);
+    spans.appendAssumeCapacity(.{ .text = "  ", .role = .indent, .style = codeBlockStyle(ctx), .is_code = true });
 
     var start: usize = 0;
     for (tokens) |token| {
         const end = @min(@max(start, token.endOffset), expanded.len);
         if (end > start) {
-            try spans.append(allocator, .{
+            spans.appendAssumeCapacity(.{
                 .text = expanded[start..end],
                 .style = tokenStyle(ctx, token.metadata),
                 .is_code = true,
@@ -1296,17 +1406,17 @@ fn appendHighlightedCodeLine(
         start = end;
     }
     if (start < expanded.len) {
-        try spans.append(allocator, .{ .text = expanded[start..], .style = codeBlockStyle(ctx), .is_code = true });
+        spans.appendAssumeCapacity(.{ .text = expanded[start..], .style = codeBlockStyle(ctx), .is_code = true });
     }
 
-    try out.append(allocator, try makeLine(allocator, ctx, try spans.toOwnedSlice(allocator), 0, false, false));
+    try out.append(allocator, try makeLine(allocator, ctx, spans.items, 0, false, false));
 }
 
-fn codeBlockStyle(ctx: Context) ui.Style {
+fn codeBlockStyle(ctx: Context) SpanStyle {
     return .{ .color = code_block_color, .background = ctx.code_background };
 }
 
-fn tokenStyle(ctx: Context, metadata: TokenMetadata) ui.Style {
+fn tokenStyle(ctx: Context, metadata: TokenMetadata) SpanStyle {
     return .{
         .color = tokenColor(metadata.foreground) orelse code_block_color,
         .background = ctx.code_background,
@@ -1485,7 +1595,7 @@ fn appendListItem(
     first_is_list: bool,
 ) RenderError!void {
     const item = ctx.list_item.?;
-    const style = ui.Style{ .color = text_color };
+    const style = SpanStyle{ .color = text_color };
     const gap = Span{ .text = " " };
     const marker: []const Span = if (checked) |state|
         &.{ Span.checkboxInput(state, style), gap }
@@ -1569,7 +1679,7 @@ fn renderTable(
     ctx: Context,
     depth: usize,
 ) RenderError!void {
-    const alignments = node.data.table.align_;
+    const alignments = try allocator.dupe(Align, node.data.table.align_);
 
     var rows: std.ArrayList([]const []const Span) = .empty;
     var row_nodes: std.ArrayList(*const Node) = .empty;
@@ -1708,7 +1818,7 @@ fn spansWidth(spans: []const Span) usize {
 const HtmlInlineFrame = struct {
     tag: html.Tag,
     name: []const u8,
-    style: ui.Style = .{},
+    style: SpanStyle = .{},
     previous_link: ?[]const u8 = null,
     link: ?[]const u8 = null,
     /// Index into the builder's spans where this element started, used to
@@ -1752,7 +1862,7 @@ const InlineBuilder = struct {
         };
     }
 
-    fn appendText(self: *InlineBuilder, text: []const u8, style: ui.Style) !void {
+    fn appendText(self: *InlineBuilder, text: []const u8, style: SpanStyle) !void {
         var index: usize = 0;
         while (index < text.len) {
             if (std.mem.indexOfScalarPos(u8, text, index, '\n')) |line_end| {
@@ -1766,7 +1876,7 @@ const InlineBuilder = struct {
         }
     }
 
-    fn appendChunk(self: *InlineBuilder, chunk: []const u8, style: ui.Style) !void {
+    fn appendChunk(self: *InlineBuilder, chunk: []const u8, style: SpanStyle) !void {
         if (self.hiddenDepth() > 0) return;
         var text = chunk;
         if (text.len > 0 and text[0] == ' ' and (self.suppress_space or self.spans.items.len == 0)) {
@@ -1821,8 +1931,8 @@ const InlineBuilder = struct {
         return null;
     }
 
-    fn htmlStyle(self: *const InlineBuilder) ui.Style {
-        var style = ui.Style{};
+    fn htmlStyle(self: *const InlineBuilder) SpanStyle {
+        var style = SpanStyle{};
         for (self.html_frames.items) |frame| style = style.merge(frame.style);
         return style;
     }
@@ -1830,7 +1940,7 @@ const InlineBuilder = struct {
     /// Appends text that came from a raw HTML fragment: whitespace runs in
     /// normal flow collapse to one cell, matching the browser's `white-space:
     /// normal`. `<pre>` content bypasses this and keeps its whitespace.
-    fn appendHtmlText(self: *InlineBuilder, text: []const u8, style: ui.Style) !void {
+    fn appendHtmlText(self: *InlineBuilder, text: []const u8, style: SpanStyle) !void {
         if (self.hiddenDepth() > 0) return;
         if (self.preservesWhitespace()) {
             var rows = std.mem.splitScalar(u8, text, '\n');
@@ -1950,17 +2060,22 @@ const InlineBuilder = struct {
     fn appendImage(self: *InlineBuilder, image: Image) !void {
         if (self.hiddenDepth() > 0) return;
         self.suppress_space = false;
-        var expanded = image;
-        expanded.alt = try expandTabs(self.allocator, image.alt);
+        const owned = try self.allocator.create(Image);
+        owned.* = .{
+            .url = try self.allocator.dupe(u8, image.url),
+            .alt = try expandTabs(self.allocator, image.alt),
+            .title = if (image.title) |t| try self.allocator.dupe(u8, t) else null,
+            .size = image.size,
+        };
         try self.spans.append(self.allocator, .{
-            .text = expanded.alt,
+            .text = owned.alt,
             .style = .{ .dim = true, .color = text_color },
             .link = self.link,
-            .image = expanded,
+            .image = owned,
         });
     }
 
-    fn softBreak(self: *InlineBuilder, style: ui.Style) !void {
+    fn softBreak(self: *InlineBuilder, style: SpanStyle) !void {
         if (self.replace_newline or (self.ctx.mode == .document and !self.ctx.preview_breaks)) {
             try self.spans.append(self.allocator, .{ .text = " ", .style = style, .link = self.link });
             return;
@@ -2115,7 +2230,7 @@ fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
     return false;
 }
 
-fn toUiStyle(parsed: ParsedStyle) ui.Style {
+fn toSpanStyle(parsed: ParsedStyle) SpanStyle {
     return .{
         .color = parsed.color,
         .background = parsed.background,
@@ -2144,8 +2259,8 @@ fn isCheckboxInput(element: *const html.Element) bool {
     return std.ascii.eqlIgnoreCase(kind, "checkbox");
 }
 
-fn inlineHtmlStyleFromParsed(ctx: Context, element: *const html.Element, parsed: ParsedStyle) ui.Style {
-    var style = toUiStyle(parsed);
+fn inlineHtmlStyleFromParsed(ctx: Context, element: *const html.Element, parsed: ParsedStyle) SpanStyle {
+    var style = toSpanStyle(parsed);
     switch (element.tag) {
         .b, .strong => style.bold = true,
         .i, .em, .cite, .dfn, .@"var" => style.italic = true,
@@ -2204,7 +2319,7 @@ fn renderHtmlInlineFragment(
     allocator: Allocator,
     builder: *InlineBuilder,
     raw: []const u8,
-    style: ui.Style,
+    style: SpanStyle,
     depth: usize,
 ) RenderError!void {
     if (depth > max_inline_depth) return;
@@ -2217,7 +2332,7 @@ fn renderHtmlInlineNode(
     allocator: Allocator,
     builder: *InlineBuilder,
     node: html.Node,
-    style: ui.Style,
+    style: SpanStyle,
     depth: usize,
 ) RenderError!void {
     if (depth > max_inline_depth) return;
@@ -2239,7 +2354,7 @@ fn renderHtmlInlineElement(
     allocator: Allocator,
     builder: *InlineBuilder,
     element: *const html.Element,
-    style: ui.Style,
+    style: SpanStyle,
     depth: usize,
 ) RenderError!void {
     if (depth > max_inline_depth) return;
@@ -2308,7 +2423,9 @@ fn renderHtmlInlineElement(
     };
     if (element.tag == .a) {
         if (element.attribute("href")) |href| {
-            if (!builder.ctx.hover_link_labels_only or isActionableHoverLink(href, builder.ctx.is_trusted)) frame.link = href;
+            if (!builder.ctx.hover_link_labels_only or isActionableHoverLink(href, builder.ctx.is_trusted)) {
+                frame.link = try allocator.dupe(u8, href);
+            }
         }
     }
 
@@ -2330,13 +2447,13 @@ fn renderHtmlInlineChildren(
     allocator: Allocator,
     builder: *InlineBuilder,
     element: *const html.Element,
-    style: ui.Style,
+    style: SpanStyle,
     depth: usize,
 ) RenderError!void {
     for (element.children.items) |child| try renderHtmlInlineNode(allocator, builder, child, style, depth + 1);
 }
 
-fn htmlTextStyle(ctx: Context) ui.Style {
+fn htmlTextStyle(ctx: Context) SpanStyle {
     return .{ .color = ctx.html_block.color orelse text_color };
 }
 
@@ -2495,7 +2612,7 @@ fn renderHtmlBlock(
                 const style = htmlContainerStyle(ctx, element);
                 if (std.meta.eql(style, ctx.html_block)) continue;
                 if (state.html_blocks.items.len >= max_block_depth) continue;
-                try state.html_blocks.append(allocator, .{ .name = element.name, .style = style });
+                try state.html_blocks.append(state.scratch_allocator, .{ .name = element.name, .style = style });
             }
             block_ctx.html_block = state.effectiveHtmlBlock(ctx.html_block);
         }
@@ -2641,7 +2758,7 @@ fn renderHtmlHeading(
 ) RenderError!void {
     const level = htmlHeadingDepth(element.tag);
     const kind = headingKind(level);
-    const anchor = element.attribute("id");
+    const anchor = if (element.attribute("id")) |id| try allocator.dupe(u8, id) else null;
     const block = htmlBlockInfo(ctx, node, raw, element, kind, anchor, depth);
     const heading_ctx = ctx.withBlock(block).withHtmlBlock(htmlContainerStyle(ctx, element));
     var lines: std.ArrayList(Line) = .empty;
@@ -2833,7 +2950,7 @@ fn renderHtmlSummary(
     var lines: std.ArrayList(Line) = .empty;
     var builder = InlineBuilder.init(allocator, ctx.withBlock(block), &lines);
     builder.ctx.tag = if (marker) .summary else .p;
-    const style = ui.Style{ .bold = true, .color = text_color };
+    const style = SpanStyle{ .bold = true, .color = text_color };
     if (marker) try builder.spans.append(allocator, .{ .text = ui.dom.disclosure(ctx.details.?.open), .role = .disclosure, .style = style });
     if (element.tag == .details) {
         try builder.appendText("Details", style);
@@ -3039,7 +3156,7 @@ fn renderInlineChildren(
     allocator: Allocator,
     builder: *InlineBuilder,
     node: *const Node,
-    style: ui.Style,
+    style: SpanStyle,
     definitions: *const std.StringHashMap(Definition),
     depth: usize,
 ) RenderError!void {
@@ -3054,7 +3171,7 @@ fn renderInline(
     allocator: Allocator,
     builder: *InlineBuilder,
     node: *const Node,
-    style: ui.Style,
+    style: SpanStyle,
     definitions: *const std.StringHashMap(Definition),
     depth: usize,
 ) RenderError!void {
@@ -3095,7 +3212,7 @@ fn renderInline(
                 link_style.underline = true;
             }
             const previous = builder.link;
-            if (actionable) builder.link = link.url;
+            if (actionable) builder.link = try allocator.dupe(u8, link.url);
             try renderInlineChildren(allocator, builder, node, link_style, definitions, depth);
             builder.link = previous;
             if (showLinkUrl(builder.ctx)) try appendLinkUrl(allocator, builder, node, link.url);
@@ -3109,7 +3226,7 @@ fn renderInline(
                     link_style.underline = true;
                 }
                 const previous = builder.link;
-                if (actionable) builder.link = definition.url;
+                if (actionable) builder.link = try allocator.dupe(u8, definition.url);
                 try renderInlineChildren(allocator, builder, node, link_style, definitions, depth);
                 builder.link = previous;
                 if (showLinkUrl(builder.ctx)) try appendLinkUrl(allocator, builder, node, definition.url);
@@ -3153,7 +3270,7 @@ fn renderInline(
     }
 }
 
-fn withColor(style: ui.Style, color: ui.Color) ui.Style {
+fn withColor(style: SpanStyle, color: ui.Color) SpanStyle {
     var result = style;
     result.color = color;
     return result;
@@ -3240,15 +3357,69 @@ pub fn wrapLine(allocator: Allocator, line: Line, width: usize) ![]const []const
     return wrapLineWithJoins(allocator, line, width, null);
 }
 
+/// Returns true when `line` is guaranteed to lay out into a single unwrapped
+/// row identical to `line.spans` under `layoutRun` (no wrapping, no whitespace
+/// collapsing, no disclosure/padding/break/image spans). Allows `documentRenderer`
+/// to borrow `line.spans` directly without invoking `layoutRun`.
+pub fn canBorrowSingleRow(line: Line, width: usize) bool {
+    const prefix_len = @min(line.continuation.len, line.spans.len);
+    for (line.spans[0..prefix_len]) |prefix| {
+        if (prefix.role == .disclosure) return false;
+    }
+    const spans = line.spans[prefix_len..];
+    if (spans.len == 0) return true;
+    const max_width = @max(1, width -| line.indent);
+    var total: usize = 0;
+    var prev_space = true;
+    for (spans) |span| {
+        if (span.image != null) return false;
+        if (span.role == .padding_start or span.role == .padding_end or span.role == .break_) return false;
+        if (span.text.len == 0) return false;
+        if (span.is_code) {
+            for (span.text) |byte| {
+                if (byte < 0x20 or byte > 0x7e) return false;
+            }
+            prev_space = span.text[span.text.len - 1] == ' ';
+        } else {
+            for (span.text) |byte| {
+                if (byte < 0x20 or byte > 0x7e) return false;
+                if (byte == ' ') {
+                    if (prev_space) return false;
+                    prev_space = true;
+                } else {
+                    prev_space = false;
+                }
+            }
+        }
+        total += span.text.len;
+        if (total > max_width) return false;
+    }
+    if (prev_space and !spans[spans.len - 1].is_code) return false;
+    return true;
+}
+
 /// Exposes the discarded soft-wrap separators to native text selection
 /// without changing the renderer's row geometry.
 pub fn wrapLineWithJoins(allocator: Allocator, line: Line, width: usize, joins: ?*std.ArrayList(ui.text_selection.Join)) ![]const []const Span {
+    return wrapLineWithJoinsScratch(allocator, allocator, line, width, joins);
+}
+
+/// Same as `wrapLineWithJoins`, but allocates all transient `layoutRun`
+/// buffers, leaf arrays, and row-building scratch in `scratch` (which callers
+/// can reset per line) while placing only the final row slices in `allocator`.
+pub fn wrapLineWithJoinsScratch(
+    allocator: Allocator,
+    scratch: Allocator,
+    line: Line,
+    width: usize,
+    joins: ?*std.ArrayList(ui.text_selection.Join),
+) ![]const []const Span {
     const spans = line.spans[@min(line.continuation.len, line.spans.len)..];
-    const leaves = try allocator.alloc(ui.text_layout.Leaf, spans.len);
+    const leaves = try scratch.alloc(ui.text_layout.Leaf, spans.len);
     const prose = ui.TextStyle{ .overflow_wrap = .break_word };
     for (leaves, spans) |*leaf, span| leaf.* = span.inlineLeaf(prose);
     const wrapped = try ui.text_layout.layoutRun(.{
-        .allocator = allocator,
+        .allocator = scratch,
         .tables = &ui.linebreak.LineBreakTables.value(),
         .text_style = prose,
         .text_align = .left,
@@ -3257,26 +3428,26 @@ pub fn wrapLineWithJoins(allocator: Allocator, line: Line, width: usize, joins: 
         .origin_x = .zero,
         .origin_y = .zero,
     }, leaves);
-    const rows = try allocator.alloc([]const Span, @max(1, wrapped.lines.len));
+    const rows = try scratch.alloc([]const Span, @max(1, wrapped.lines.len));
     var join: ui.text_selection.Join = .newline;
     for (rows, 0..) |*result, index| {
         var row: std.ArrayList(Span) = .empty;
-        if (joins) |list| try list.append(allocator, join);
-        if (index == 0) try line.appendPrefix(allocator, &row);
+        if (joins) |list| try list.append(scratch, join);
+        if (index == 0) try line.appendPrefix(scratch, &row);
         if (index < wrapped.lines.len) {
             const visual = wrapped.lines[index];
             for (visual.segments) |fragment| {
                 if (fragment.kind == .text and fragment.text.len == 0) continue;
                 var span = spans[fragment.leaf_index];
-                if (fragment.kind == .text) span.text = fragment.text;
+                if (fragment.kind == .text) span.text = try allocator.dupe(u8, fragment.text);
                 span.image = null;
-                try row.append(allocator, span);
+                try row.append(scratch, span);
             }
             join = if (visual.trailing_space) .space else .contiguous;
         }
         if (index + 1 == rows.len and spans.len > 0 and spans[spans.len - 1].role == .break_)
-            try row.append(allocator, spans[spans.len - 1]);
-        result.* = row.items;
+            try row.append(scratch, spans[spans.len - 1]);
+        result.* = try allocator.dupe(Span, row.items);
     }
     return rows;
 }

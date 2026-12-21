@@ -157,7 +157,10 @@ pub const MarkdownPreview = struct {
     document: ?preview_doc.Document = null,
     width: usize = 0,
     height: usize = 0,
-    content_width: usize = 1,
+    /// Zero until `resize` supplies a real pane size; `open()` defers document
+    /// wrapping until then so a 1-column throwaway layout is never built.
+    content_width: usize = 0,
+    pending_start_line: ?f64 = null,
     scroll: usize = 0,
     visible: bool = false,
     dirty: bool = true,
@@ -998,14 +1001,25 @@ pub const MarkdownPreview = struct {
             self.dirty = true;
             return;
         }
-        self.content_width = @max(width -| 2, 1);
+        const next_content_width = @max(width -| 2, 1);
+        const width_changed = self.content_width != next_content_width;
+        self.content_width = next_content_width;
         self.invalidateImages();
         if (self.content) |*content| {
-            const replacement = try self.buildDocument(content);
-            if (self.document) |*document| document.deinit();
-            self.document = replacement;
-            self.selection.clear();
-            self.recomputeFindAfterLayout();
+            if (self.document == null or width_changed) {
+                if (self.document) |*document| {
+                    document.deinit();
+                    self.document = null;
+                }
+                self.document = try self.buildDocument(content);
+                self.selection.clear();
+                self.recomputeFindAfterLayout();
+                if (self.pending_start_line) |line| {
+                    self.pending_start_line = null;
+                    self.scrollToSourceLine(line);
+                }
+                self.updateActiveBlock();
+            }
             self.clampScroll();
         }
         if (self.find_widget) |widget| widget.layout(width);
@@ -1023,8 +1037,11 @@ pub const MarkdownPreview = struct {
             self.force_next_update = false;
         }
         self.first_update = false;
-        if (start_line) |line| {
-            self.scrollToSourceLine(line);
+        if (self.document != null) {
+            self.pending_start_line = null;
+            if (start_line) |line| self.scrollToSourceLine(line);
+        } else {
+            self.pending_start_line = start_line;
         }
         self.dirty = true;
     }
@@ -1095,6 +1112,7 @@ pub const MarkdownPreview = struct {
 
     pub fn paint(self: *MarkdownPreview, x: usize, y: usize, w: usize, h: usize) !void {
         if (!self.visible or w == 0 or h == 0) return;
+        if (self.content_width == 0) try self.resize(w, h);
         _ = try self.body.layout(x, y, w, h, null);
         if (self.dirty) try self.buildNodes();
     }
@@ -1232,10 +1250,27 @@ pub const MarkdownPreview = struct {
 
     fn updatePreview(self: *MarkdownPreview, force: bool) !void {
         _ = force;
-        if (self.content_width == 0) return;
         self.stopFindOnContentChange();
+        const previous_line = self.currentTopLine();
+        var saved_disclosures = if (self.content) |*old|
+            try old.captureDisclosures(self.allocator)
+        else
+            markdown.Content.SavedDisclosures{};
+        defer saved_disclosures.deinit(self.allocator);
+
         var value = try self.source_document.model.getValue(.TextDefined, false);
         defer value.deinit();
+
+        // Release old layout and parsed content before rebuilding so peak
+        // memory stays at 1x instead of 2x during refreshes.
+        if (self.document) |*old| {
+            old.deinit();
+            self.document = null;
+        }
+        if (self.content) |*old| {
+            old.deinit();
+            self.content = null;
+        }
 
         _ = self.mermaid.setOptions(self.mermaidOptions());
         self.mermaid.reset(self.source_document.model.getVersionId());
@@ -1252,28 +1287,26 @@ pub const MarkdownPreview = struct {
         });
         errdefer content.deinit();
 
-        if (self.content) |*old| content.restoreDisclosures(old);
-        var document = try self.buildDocument(&content);
-        errdefer document.deinit();
-
-        const previous_line = self.currentTopLine();
-        if (self.document) |*old| old.deinit();
-        if (self.content) |*old| old.deinit();
+        content.restoreCapturedDisclosures(&saved_disclosures);
         self.content = content;
-        self.document = document;
         self.selection.clear();
         self.last_version = self.source_document.model.getVersionId();
         self.last_error = null;
 
-        if (previous_line) |line| {
-            if (self.document) |*doc| {
-                if (scroll_sync.scrollToRevealSourceLine(doc, line, 0)) |target| {
-                    self.scroll = @intFromFloat(@floor(@max(target, 0)));
+        if (self.content_width > 0) {
+            self.document = try self.buildDocument(&self.content.?);
+            const target_line = previous_line orelse self.pending_start_line;
+            self.pending_start_line = null;
+            if (target_line) |line| {
+                if (self.document) |*doc| {
+                    if (scroll_sync.scrollToRevealSourceLine(doc, line, 0)) |target| {
+                        self.scroll = @intFromFloat(@floor(@max(target, 0)));
+                    }
                 }
             }
+            self.clampScroll();
+            self.updateActiveBlock();
         }
-        self.clampScroll();
-        self.updateActiveBlock();
         self.first_update = false;
         self.dirty = true;
     }
@@ -1363,14 +1396,17 @@ pub const MarkdownPreview = struct {
     }
 
     fn rebuildDocumentAfterImages(self: *MarkdownPreview) void {
+        if (self.content_width == 0) return;
         const content = if (self.content) |*value| value else return;
         self.stopFindOnContentChange();
-        const replacement = self.buildDocument(content) catch |err| {
+        if (self.document) |*document| {
+            document.deinit();
+            self.document = null;
+        }
+        self.document = self.buildDocument(content) catch |err| {
             self.last_error = err;
             return;
         };
-        if (self.document) |*document| document.deinit();
-        self.document = replacement;
         self.selection.clear();
         self.clampScroll();
         self.dirty = true;
@@ -2290,4 +2326,42 @@ test "markdownPreview: table border stays unhighlighted while cells select" {
     }
     try t.expect(saw_border);
     try t.expect(saw_selected_text);
+}
+
+test "markdownPreview: opening at 0x0 defers layout until resize and avoids duplicate same-width layout" {
+    const t = std.testing;
+    var body: std.ArrayList(u8) = .empty;
+    defer body.deinit(t.allocator);
+    for (0..30) |i| {
+        try body.print(t.allocator, "## Section {d}\n\nParagraph {d} with words that wrap across columns.\n\n", .{ i, i });
+    }
+    const editor = try Editor.createFromText(t.allocator, t.io, body.items, "/tmp/docs/deferred.md", 80, 20);
+    defer {
+        editor.deinit();
+        t.allocator.destroy(editor);
+    }
+
+    const preview = try MarkdownPreview.init(t.allocator, editor, null);
+    defer preview.deinit();
+
+    // Opening before the pane assigns real dimensions parses `content` (so
+    // async grammar loads start) but defers building `document` instead of
+    // laying out at width 1.
+    try preview.resize(0, 0);
+    try preview.open(40.0);
+    try t.expect(preview.content != null);
+    try t.expect(preview.document == null);
+    try t.expectEqual(@as(?f64, 40.0), preview.pending_start_line);
+
+    // First real resize lays out once at `width - 2` and applies pending_start_line.
+    try preview.resize(65, 20);
+    try t.expect(preview.document != null);
+    try t.expectEqual(@as(usize, 63), preview.document.?.width);
+    try t.expectEqual(@as(?f64, null), preview.pending_start_line);
+    try t.expect(preview.scroll > 0);
+    const first_arena = preview.document.?.arena;
+
+    // A height-only resize keeps the same `content_width` and reuses `document`.
+    try preview.resize(65, 25);
+    try t.expectEqual(first_arena, preview.document.?.arena);
 }
