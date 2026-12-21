@@ -361,6 +361,8 @@ pub const BulkEditTree = struct {
         const background = self.color("editor.background", .{ 30, 30, 33 });
         const root = try self.body.layout(x, y, width, height, background);
         self.dom_width = width;
+        const scrollbar = @import("../../../../browser/themeColors.zig").scrollbarStyle(self.theme);
+        self.tree.view.widget.view.setScrollbarStyle(scrollbar.track, scrollbar.thumb, scrollbar.hover, scrollbar.active);
         try self.tree.renderDom(root.ownerDocument(), root, rect, background);
     }
 

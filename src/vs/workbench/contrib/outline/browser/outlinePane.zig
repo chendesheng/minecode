@@ -774,6 +774,8 @@ pub const OutlinePane = struct {
         }
         try self.setTreeDomHidden(false);
         self.clearMessageNode();
+        const scrollbar = theme_colors_mod.scrollbarStyle(self.theme);
+        self.tree.tree.view.widget.view.setScrollbarStyle(scrollbar.track, scrollbar.thumb, scrollbar.hover, scrollbar.active);
         try self.tree.renderDom(root.ownerDocument(), root, rect, background_color);
     }
 

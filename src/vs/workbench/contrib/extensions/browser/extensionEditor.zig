@@ -14,7 +14,9 @@
 // helpers. Local or gallery manifest/README/changelog data is displayed without
 // executing HTML. README images are published as replaced `img` elements over
 // the row layout through a pane-owned image store; as in the details webview's
-// `renderBody`, only `https:` and `data:` sources are displayable.
+// `renderBody`, only `https:` and `data:` sources are displayable. The
+// body and additional-details panes scroll inside retained `ui.ScrollView`s;
+// their ScrollbarElement colors come from the active theme.
 const std = @import("std");
 const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
@@ -166,6 +168,10 @@ pub const ExtensionEditor = struct {
     image_changed: bool = false,
     image_completion: dispatch.Task = .{},
     opener: ?*@import("../../../../platform/opener/common/opener.zig").ExternalOpener = null,
+    body_scroll: ?*ui.ScrollView = null,
+    body_scroll_root: ?*ui.Node = null,
+    additional_scroll_view: ?*ui.ScrollView = null,
+    additional_scroll_view_root: ?*ui.Node = null,
 
     pub fn init(allocator: std.mem.Allocator, io: std.Io, service: *service_mod.ExtensionsWorkbenchService, input: *input_mod.ExtensionsInput, window: ?*dispatch.Queue, runtime: ?*ui.image.Runtime) !*ExtensionEditor {
         const self = try allocator.create(ExtensionEditor);
@@ -237,7 +243,16 @@ pub const ExtensionEditor = struct {
         if (self.body) |body| {
             body.remove();
             body.release();
+            self.body = null;
         }
+        if (self.body_scroll) |view| self.allocator.destroy(view);
+        if (self.body_scroll_root) |root| root.release();
+        if (self.additional_scroll_view) |view| self.allocator.destroy(view);
+        if (self.additional_scroll_view_root) |root| root.release();
+        self.body_scroll = null;
+        self.body_scroll_root = null;
+        self.additional_scroll_view = null;
+        self.additional_scroll_view_root = null;
         if (self.remote_assets) |*assets| assets.deinit();
         self.clearContent();
         self.clearAdditionalDetails();
@@ -1696,12 +1711,93 @@ pub const ExtensionEditor = struct {
         self.requestPresentation();
     }
 
+    fn configureDocumentScroll(
+        self: *ExtensionEditor,
+        view_slot: *?*ui.ScrollView,
+        root_slot: *?*ui.Node,
+        doc: *ui.Document,
+        parent: *ui.Node,
+        left: usize,
+        width: usize,
+        viewport: usize,
+        content_rows: usize,
+        initial_scroll: usize,
+        colors: list.Colors,
+        on_scroll: ui.ScrollCallback,
+    ) !*ui.ScrollView {
+        const theme_colors = @import("../../../browser/themeColors.zig");
+        const style = theme_colors.scrollbarStyle(self.palette);
+        const options: ui.ScrollViewOptions = .{
+            .left = @floatFromInt(left),
+            .top = 0,
+            .width = width,
+            .height = viewport,
+            .content_height = content_rows,
+            .initial_scroll = initial_scroll,
+            .scrollbar = true,
+            .vertical_visibility = .visible,
+            .track_color = style.track,
+            .thumb_color = style.thumb,
+            .thumb_hover_color = style.hover,
+            .thumb_active_color = style.active,
+            .background = colors.background,
+            .handle_mouse_wheel = true,
+            .always_consume_mouse_wheel = true,
+            .wheel_scroll_scale = 1,
+            .on_scroll = on_scroll,
+        };
+        if (view_slot.*) |view| {
+            if (view.doc == doc) {
+                if (root_slot.*) |root| {
+                    if (root.parent != parent) _ = try parent.appendChild(root);
+                }
+                view.contentNode().clearChildren();
+                try view.reconfigure(options);
+                return view;
+            }
+            self.allocator.destroy(view);
+            if (root_slot.*) |root| root.release();
+            view_slot.* = null;
+            root_slot.* = null;
+        }
+        const view = try self.allocator.create(ui.ScrollView);
+        errdefer self.allocator.destroy(view);
+        try view.init(doc, parent, options);
+        view_slot.* = view;
+        root_slot.* = view.root.retain();
+        return view;
+    }
+
+    fn onBodyScroll(context: ?*anyopaque, _: usize, top: usize) void {
+        const self: *ExtensionEditor = @ptrCast(@alignCast(context orelse return));
+        const max = if (self.content_layout) |*layout_value| layout_value.maxScroll(self.viewport, false) else 0;
+        const next = @min(top, max);
+        if (next == self.scroll) return;
+        self.scroll = next;
+        self.renderBody() catch {};
+        self.requestPresentation();
+    }
+
+    fn onAdditionalScroll(context: ?*anyopaque, _: usize, top: usize) void {
+        const self: *ExtensionEditor = @ptrCast(@alignCast(context orelse return));
+        const max = if (self.additional_layout) |*layout_value| layout_value.maxScroll(self.viewport, false) else 0;
+        const next = @min(top, max);
+        if (next == self.additional_scroll) return;
+        self.additional_scroll = next;
+        const colors = list.colors(self.palette);
+        const fg = if (self.palette) |palette| palette.colorOr("editor.foreground", colors.foreground) else colors.foreground;
+        self.renderAdditionalBody(colors, fg) catch {};
+        self.requestPresentation();
+    }
+
     fn renderBody(self: *ExtensionEditor) !void {
         const template = if (self.template) |*value| value else return;
         const layer = template.document_layer orelse return;
         const doc = layer.ownerDocument();
-        layer.clearChildren();
-        if (self.viewport == 0) return;
+        if (self.viewport == 0) {
+            layer.clearChildren();
+            return;
+        }
         const layout_value = if (self.content_layout) |*value| value else return;
         const feature_width = self.featureListWidth();
         const document_x = if (feature_width > 0) feature_width + 1 else 0;
@@ -1717,8 +1813,23 @@ pub const ExtensionEditor = struct {
             .height = cellsDim(self.viewport),
             .overflow = .hidden,
         });
-        try renderSelectedDocumentDom(doc, layer, layout_value, self.scroll, self.viewport, 0, 0, document_width, fg, colors.dim, self.codeBackground(), if (self.selection_area == .body) &self.selection else &.{}, colors.active_selection);
-        try self.appendImageNodes(doc, layer, layout_value, self.scroll, self.viewport, 0);
+        const scroll = try self.configureDocumentScroll(
+            &self.body_scroll,
+            &self.body_scroll_root,
+            doc,
+            layer,
+            0,
+            document_width,
+            self.viewport,
+            layout_value.rows.len,
+            self.scroll,
+            colors,
+            .{ .context = self, .callback = onBodyScroll },
+        );
+        const content = scroll.contentNode();
+        const start = @min(self.scroll, layout_value.rows.len);
+        try renderSelectedDocumentDom(doc, content, layout_value, start, self.viewport, 0, start, document_width, fg, colors.dim, self.codeBackground(), if (self.selection_area == .body) &self.selection else &.{}, colors.active_selection);
+        try self.appendImageNodes(doc, content, layout_value, start, self.viewport, 0);
     }
 
     fn renderAdditionalBody(self: *ExtensionEditor, colors: list.Colors, foreground: ui.Color) !void {
@@ -1738,11 +1849,30 @@ pub const ExtensionEditor = struct {
             .height = cellsDim(self.viewport),
             .overflow = .hidden,
         });
-        layer.clearChildren();
-        for (0..self.viewport) |row| try appendGlyph(doc, layer, 0, row, '│', .{ .color = colors.dim });
-        if (self.additional_layout) |*layout_value| {
-            try renderSelectedDocumentDom(doc, layer, layout_value, self.additional_scroll, self.viewport, 1, 0, additional_width, foreground, colors.dim, self.codeBackground(), if (self.selection_area == .additional) &self.selection else &.{}, colors.active_selection);
+        const layout_value = &self.additional_layout.?;
+        const scroll = try self.configureDocumentScroll(
+            &self.additional_scroll_view,
+            &self.additional_scroll_view_root,
+            doc,
+            layer,
+            1,
+            additional_width,
+            self.viewport,
+            layout_value.rows.len,
+            self.additional_scroll,
+            colors,
+            .{ .context = self, .callback = onAdditionalScroll },
+        );
+        const scroll_root = self.additional_scroll_view_root;
+        var child = layer.firstChild();
+        while (child) |node| {
+            child = node.next;
+            if (node != scroll_root) node.remove();
         }
+        for (0..self.viewport) |row| try appendGlyph(doc, layer, 0, row, '│', .{ .color = colors.dim });
+        const content = scroll.contentNode();
+        const start = @min(self.additional_scroll, layout_value.rows.len);
+        try renderSelectedDocumentDom(doc, content, layout_value, start, self.viewport, 0, start, additional_width, foreground, colors.dim, self.codeBackground(), if (self.selection_area == .additional) &self.selection else &.{}, colors.active_selection);
     }
 
     fn renderFeatureRows(self: *ExtensionEditor, colors: list.Colors, foreground: ui.Color, background: ui.Color, feature_width: usize) !void {
@@ -1861,7 +1991,7 @@ pub const ExtensionEditor = struct {
                 .position = .absolute,
                 .display = .block,
                 .left = .{ .cells = @floatFromInt(left + 1 + placement.col) },
-                .top = .{ .cells = @floatCast(@as(f64, @floatFromInt(placement.row)) - @as(f64, @floatFromInt(scroll))) },
+                .top = .{ .cells = @floatFromInt(placement.row) },
                 .width = .{ .cells = @floatFromInt(placement.cols) },
                 .height = .{ .cells = @floatFromInt(placement.rows) },
                 .pointer = if (placement.href != null) .pointer else null,

@@ -327,8 +327,8 @@ test "SCM history view pane: the scrollbar thumb follows wheel scrolling" {
         allocator.destroy(view);
     }
     const rect = ui.Rect.fromFloats(0, 0, 40, 2);
-    const track = ui.cell.packColor(.{ .r = 30, .g = 32, .b = 40 });
-    const thumb = ui.cell.packColor(.{ .r = 105, .g = 108, .b = 122 });
+    const track = ui.cell.packColor(.{ .r = 30, .g = 30, .b = 33 });
+    const thumb = ui.cell.packColor(.{ .r = 96, .g = 102, .b = 128 });
     try view.body.mount(parent);
     try view.render(rect, false);
     try ui_window.paintFrame();
@@ -427,7 +427,7 @@ test "SCM history view pane: pagination keeps the scrolled viewport independent 
     const top_row = try ui_window.grid().rowText(allocator, 0);
     defer allocator.free(top_row);
     try testing.expect(std.mem.indexOf(u8, top_row, "subject 3") != null);
-    try testing.expectEqual(ui.cell.packColor(.{ .r = 105, .g = 108, .b = 122 }), ui_window.grid().bg[ui_window.grid().index(39, 1)]);
+    try testing.expectEqual(ui.cell.packColor(.{ .r = 96, .g = 102, .b = 128 }), ui_window.grid().bg[ui_window.grid().index(39, 1)]);
 
     // An explicit refresh still starts at the top, as upstream does.
     try view.refreshAction();

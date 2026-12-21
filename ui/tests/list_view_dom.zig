@@ -391,3 +391,50 @@ test "RowHost: geometry changes retain visible rows and scrollbar toggles keep t
     try testing.expectEqual(row1.node, rowIdentity(&host, 1).?.node);
     try testing.expectEqual(row1.template, rowIdentity(&host, 1).?.template);
 }
+
+test "RowHost: scrollbar drag updates the host after init returns by value" {
+    const allocator = testing.allocator;
+    var window = try ui.Window.init(allocator, .{ .cols = 10, .rows = 3 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .top = .{ .cells = 0 }, .width = .{ .cells = 10 }, .height = .{ .cells = 3 } });
+    doc.setRoot(root);
+
+    var counter = Counter{};
+    const ScrollCounter = struct {
+        calls: usize = 0,
+        fn changed(context: ?*anyopaque, _: usize, top: usize) void {
+            const self: *@This() = @ptrCast(@alignCast(context orelse return));
+            if (top > 0) self.calls += 1;
+        }
+    };
+    var scroll_counter = ScrollCounter{};
+    var host = try ui.RowHost.init(allocator, doc, root, makeRenderer(&counter), .{
+        .width = 10,
+        .height = 3,
+        .content_height = 10,
+        .on_scroll = .{ .context = &scroll_counter, .callback = ScrollCounter.changed },
+    });
+    defer host.deinit();
+    defer host.destroy();
+
+    var elements: [10]*const anyopaque = undefined;
+    for (&elements) |*element| element.* = @ptrCast(&element_sentinel);
+    var placements: [3]ui.RowPlacement = undefined;
+    for (&placements, 0..) |*entry, index| entry.* = placement(index, elements[index]);
+    try host.render(10, 0, &placements, .{});
+    try window.paintFrame();
+
+    try testing.expect(host.scroll_view.hasVerticalScrollbar());
+    var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = 9, .y = 0 };
+    _ = try window.dispatchMouseAt(&down);
+    try testing.expect(doc.pointer_capture != null);
+    var move = ui.MouseEvent{ .kind = .move, .button = .left, .x = 9, .y = 2 };
+    _ = try window.dispatchMouseAt(&move);
+    try testing.expect(host.scrollTop() > 0);
+    try testing.expect(scroll_counter.calls > 0);
+    var up = ui.MouseEvent{ .kind = .up, .button = .left, .x = 9, .y = 2 };
+    _ = try window.dispatchMouseAt(&up);
+    try testing.expect(doc.pointer_capture == null);
+}

@@ -1435,20 +1435,25 @@ pub const SCMHistoryViewPane = struct {
         if (event.y < y or event.y >= y + height) return false;
         if (event.kind == .wheel) {
             self.clearHover();
-            if (event.delta_y < 0) {
-                self.scroll = self.scroll -| @as(usize, @intCast(-event.delta_y));
-            } else {
-                self.scroll += @intCast(event.delta_y);
-            }
-            self.clampScroll();
-            self.list_focus.notifyScrollChanged();
-            if (self.config.page_on_scroll and self.scroll + self.visible_rows >= self.rows.items.len and
-                self.rows.items.len > 0 and std.meta.activeTag(self.rows.items[self.rows.items.len - 1]) == .load_more)
-            {
-                try self.loadMore();
-            }
-            self.revision += 1;
-            return true;
+            const changed = if (self.row_host) |*host|
+                host.scroll_view.handleWheel(event)
+            else blk: {
+                if (event.delta_y < 0) {
+                    self.scroll = self.scroll -| @as(usize, @intCast(-event.delta_y));
+                } else {
+                    self.scroll += @intCast(event.delta_y);
+                }
+                self.clampScroll();
+                self.list_focus.notifyScrollChanged();
+                if (self.config.page_on_scroll and self.scroll + self.visible_rows >= self.rows.items.len and
+                    self.rows.items.len > 0 and std.meta.activeTag(self.rows.items[self.rows.items.len - 1]) == .load_more)
+                {
+                    try self.loadMore();
+                }
+                break :blk true;
+            };
+            if (changed) self.revision += 1;
+            return changed;
         }
         const list_width = ui.ScrollView.contentWidth(width, height, self.rows.items.len);
         const col = event.x - x;
@@ -1510,6 +1515,13 @@ pub const SCMHistoryViewPane = struct {
         if (top == self.scroll) return;
         self.scroll = top;
         self.list_focus.notifyScrollChanged();
+        if (self.config.page_on_scroll and self.scroll + self.visible_rows >= self.rows.items.len and
+            self.rows.items.len > 0 and std.meta.activeTag(self.rows.items[self.rows.items.len - 1]) == .load_more)
+        {
+            self.loadMore() catch {};
+        }
+        self.revision += 1;
+        if (self.ui_window) |window| window.requestPresentation();
     }
 
     // A host without a command registry can present a picker. Its copies
@@ -1699,6 +1711,7 @@ pub const SCMHistoryViewPane = struct {
         if (resized) self.list_focus.notifyScrollChanged();
 
         const colors = self.viewColors();
+        const scrollbar = theme_colors_mod.scrollbarStyle(self.theme);
         const holder = try self.body.layout(x, y, width, height, colors.background);
         const doc = holder.ownerDocument();
         const window = doc.defaultView();
@@ -1747,10 +1760,14 @@ pub const SCMHistoryViewPane = struct {
                 .content_height = total_f,
                 .initial_scroll = @min(self.scroll, content_rows),
                 .scrollbar = true,
+                .round_thumb = true,
                 .background = colors.background,
-                .track_color = ui.ScrollView.default_bar_colors.track,
-                .thumb_color = ui.ScrollView.default_bar_colors.thumb,
-                .handle_mouse_wheel = false,
+                .track_color = scrollbar.track,
+                .thumb_color = scrollbar.thumb,
+                .thumb_hover_color = scrollbar.hover,
+                .thumb_active_color = scrollbar.active,
+                .handle_mouse_wheel = true,
+                .wheel_scroll_scale = 1,
                 .on_scroll = .{ .context = self, .callback = onRowHostScroll },
             });
         }
@@ -1760,6 +1777,12 @@ pub const SCMHistoryViewPane = struct {
         host.options.width = width;
         host.options.height = height;
         host.options.background = colors.background;
+        host.options.track_color = scrollbar.track;
+        host.options.thumb_color = scrollbar.thumb;
+        host.options.thumb_hover_color = scrollbar.hover;
+        host.options.thumb_active_color = scrollbar.active;
+        host.options.handle_mouse_wheel = true;
+        host.options.wheel_scroll_scale = 1;
         host.options.initial_scroll = @min(self.scroll, content_rows);
 
         var placements: std.ArrayList(ui.RowPlacement) = .empty;
@@ -1789,10 +1812,6 @@ pub const SCMHistoryViewPane = struct {
             .hovered = self.hovered_row,
             .list_hovered = self.hovered_row != null,
         });
-        if (!host.scroll_view.round_thumb) {
-            host.scroll_view.round_thumb = true;
-            host.scroll_view.setContentSize(host.scroll_view.viewport_width, host.scroll_view.content_height);
-        }
         if (total > 0) {
             for (host.rows.items) |row| try dom_list.setRowIndex(row.node, row.index);
         }

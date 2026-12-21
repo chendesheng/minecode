@@ -136,6 +136,56 @@ pub fn Tests(comptime Window: type, comptime factory: @import("../../browser/par
             try std.testing.expect(doc.focusedElement() == other);
         }
 
+        test "Workbench: notification center ScrollView clips, themes and drags overflowing items" {
+            const allocator = std.testing.allocator;
+            const window = try TestWindow.init(allocator, std.testing.io, &.{}, 80, 12);
+            defer window.deinit();
+            const wb = window.workbench;
+            const controller = wb.core.notification_controller.?;
+            var handles: [14]@import("../../../platform/notification/common/notification.zig").INotificationHandle = undefined;
+            var added: usize = 0;
+            defer {
+                for (handles[0..added]) |handle| handle.close();
+                for (handles[0..added]) |handle| handle.release();
+            }
+            var messages: [14][24]u8 = undefined;
+            for (&handles, 0..) |*slot, index| {
+                const text = try std.fmt.bufPrint(&messages[index], "Notice {d}", .{index});
+                slot.* = try wb.notification_service.model.addNotification(.{ .severity = .Info, .message = .{ .text = text } });
+                added += 1;
+            }
+            try wb.commands.execute("notifications.showList");
+            try std.testing.expect(controller.center.is_visible);
+            var output: std.Io.Writer.Allocating = .init(allocator);
+            defer output.deinit();
+            try wb.ui_window.render(&output.writer, .{});
+            const view = controller.list.center_scroll orelse return error.MissingCenterScrollView;
+            try std.testing.expect(view.hasVerticalScrollbar());
+            const scrollbar_color = ui.cell.packColor(view.thumb_color);
+            const center_x: usize = if (controller.position == .bottom_left) 1 else 80 - controller.toasts.max_width - 1;
+            const scrollbar_x = center_x + controller.toasts.max_width - 1;
+            var found_thumb = false;
+            for (0..12) |y| {
+                for (0..80) |x| {
+                    if (wb.ui_window.grid().bg[wb.ui_window.grid().index(x, y)] == scrollbar_color) found_thumb = true;
+                }
+            }
+            try std.testing.expect(found_thumb);
+            const root_y: usize = if (controller.position == .top_right) 1 else 12 - (1 + view.viewport_height) - 1;
+            const start_y = root_y + 1;
+            const before = view.scroll_top;
+            var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = scrollbar_x, .y = start_y };
+            try std.testing.expect(try TestWindow.dispatchOverlayPointer(wb, &down));
+            try std.testing.expect(wb.ui_window.document().pointer_capture != null);
+            var move = ui.MouseEvent{ .kind = .move, .button = .left, .x = scrollbar_x, .y = start_y + view.viewport_height - 1 };
+            _ = try wb.ui_window.dispatchMouseAt(&move);
+            try std.testing.expect(view.scroll_top > before);
+            var up = ui.MouseEvent{ .kind = .up, .button = .left, .x = scrollbar_x, .y = start_y + view.viewport_height - 1 };
+            _ = try wb.ui_window.dispatchMouseAt(&up);
+            try std.testing.expect(wb.ui_window.document().pointer_capture == null);
+            try wb.ui_window.render(&output.writer, .{});
+        }
+
         test "Workbench: notification center commands render an actionable notification and close it" {
             const allocator = std.testing.allocator;
             const window = try TestWindow.init(allocator, std.testing.io, &.{}, 80, 24);

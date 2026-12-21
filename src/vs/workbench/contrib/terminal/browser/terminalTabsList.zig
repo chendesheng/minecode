@@ -220,6 +220,43 @@ pub fn renderDom(
     }
 }
 
+/// Renders the visible tab window into a ScrollView content node. Rows use
+/// content coordinates (their absolute tab index) so the ScrollView's
+/// translated content shows `first_visible` at the top.
+pub fn renderRows(
+    doc: *ui.Document,
+    content: *ui.Node,
+    service: *const TerminalService,
+    list: *const TerminalTabList,
+    width: usize,
+    height: usize,
+    palette: ?*const ThemeColors,
+) !void {
+    const first = @min(list.first_visible, service.count() -| height);
+    const end = @min(first + height, service.count());
+    const selected: ?usize = list.selection_index orelse if (list.last_active_index == null) service.group.active else null;
+    const focused = list.focus_index orelse selected;
+    var index = first;
+    while (index < end) : (index += 1) {
+        const instance = service.at(index).?;
+        const group = service.group.groupRange(index);
+        const in_group = group.end - group.first > 1;
+        try appendRow(doc, content, 0, index, width, .{
+            .index = index,
+            .title = instance.displayTitle(),
+            .description = instance.labels.description,
+            .running = instance.isRunning(),
+            .active = (selected != null and selected.? == index) or instance.tab_selected,
+            .focused = list.focused and focused != null and focused.? == index,
+            .hovered = list.hovered == index,
+            .drag_target = list.drag_target == index and list.dragged_instance != instance.id,
+            .group_first = in_group and index == group.first,
+            .group_last = in_group and index + 1 == group.end,
+            .in_group = in_group,
+        }, palette);
+    }
+}
+
 /// Appends one tab row at (left, top). The row background covers the whole tab
 /// strip width, matching the former full-row cell fill, so the action strip
 /// shares the active/hover background.

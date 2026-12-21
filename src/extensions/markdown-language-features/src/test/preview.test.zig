@@ -369,7 +369,7 @@ pub fn Tests(comptime terminal_workbench: type, comptime createView: anytype) ty
             const placement = preview.document.?.images[0];
             try std.testing.expectEqualStrings("shot.png", placement.url);
             try std.testing.expect(preview.images.entryForSrc("shot.png") != null);
-            const preview_tree = preview.body.element.?.firstChild().?;
+            const preview_tree = preview.content_root.?;
             var image_nodes: usize = 0;
             var child = preview_tree.firstChild();
             while (child) |node| : (child = node.next) {

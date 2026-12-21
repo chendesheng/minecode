@@ -282,7 +282,7 @@ test "breadcrumbsPicker: scrollByPage controls scrollbar track clicks" {
     try file_picker.renderDom(surface.document().root.?, false);
 
     const view = &file_picker.tree.tree.view.widget.view;
-    const scroll = &file_picker.dom.scroll_view.?;
+    const scroll = file_picker.dom.scroll_view.?;
     try std.testing.expect(scroll.hasVerticalScrollbar());
     try std.testing.expect(!view.scroll_by_page);
     const top = file_picker.rect.y.snap() + 1;

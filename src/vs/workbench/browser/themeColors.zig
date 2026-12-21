@@ -74,6 +74,27 @@ pub fn treeTwistie(palette: ?*const ThemeColors, expanded: bool) []const u8 {
     return icon_presentation.disclosureGlyph(if (palette) |colors| colors.icons else null, expanded);
 }
 
+/// Shared ScrollableElement scrollbar style resolved from the theme roles in
+/// `platform/theme/common/colors/miscColors.ts`. The track is transparent by
+/// default (`scrollbar.background` defaults to null), and the slider uses the
+/// background/hover/active colors from `scrollbars.css`.
+pub const ScrollbarStyle = struct {
+    track: ?ui.Color = null,
+    thumb: ui.Color = ui.scroll_view.default_thumb_color,
+    hover: ?ui.Color = null,
+    active: ?ui.Color = null,
+};
+
+pub fn scrollbarStyle(palette: ?*const ThemeColors) ScrollbarStyle {
+    const colors = palette orelse return .{};
+    return .{
+        .track = null,
+        .thumb = colors.colorOr("scrollbarSlider.background", ui.scroll_view.default_thumb_color),
+        .hover = colors.colorOr("scrollbarSlider.hoverBackground", ui.scroll_view.default_hover_color),
+        .active = colors.colorOr("scrollbarSlider.activeBackground", ui.scroll_view.default_active_color),
+    };
+}
+
 pub const ThemeColors = struct {
     theme: *color_theme.ColorThemeData,
     background: ui.Color,

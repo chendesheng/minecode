@@ -575,8 +575,10 @@ pub const CustomTreeView = struct {
                 .row_class = @backingInt(tree_css.Class.monaco_tl_row),
                 .background = tree_row_background,
                 .track_color = null,
-                .handle_mouse_wheel = false,
-                .scrollbar = false,
+                .handle_mouse_wheel = true,
+                .wheel_scroll_scale = 3,
+                .scrollbar = true,
+                .on_scroll = .{ .context = self, .callback = onRowHostScroll },
             });
         }
         var host = &self.row_host.?;
@@ -587,8 +589,9 @@ pub const CustomTreeView = struct {
         host.options.background = tree_row_background;
         host.options.initial_scroll = scroll_top;
         host.options.track_color = null;
-        host.options.handle_mouse_wheel = false;
-        host.options.scrollbar = false;
+        host.options.handle_mouse_wheel = true;
+        host.options.wheel_scroll_scale = 3;
+        host.options.scrollbar = true;
 
         var placements: std.ArrayList(ui.RowPlacement) = .empty;
         defer placements.deinit(self.allocator);
@@ -608,6 +611,14 @@ pub const CustomTreeView = struct {
         try host.render(@floatFromInt(total), scroll_top, placements.items, selection);
         for (host.rows.items) |row| try dom_list.setRowIndex(row.node, row.index);
         try self.renderSticky(host, rows, selection.render_indent_guides);
+    }
+
+    fn onRowHostScroll(context: ?*anyopaque, _: usize, top: usize) void {
+        const self: *CustomTreeView = @ptrCast(@alignCast(context orelse return));
+        const view = &self.tree.tree.view.widget.view;
+        if (@as(usize, @intFromFloat(@max(0, @round(view.scroll_top)))) == top) return;
+        view.setScrollTop(@floatFromInt(top));
+        self.host.changed(self.host.context);
     }
 
     fn renderSticky(self: *CustomTreeView, host: *ui.RowHost, list_height: usize, guides_enabled: bool) !void {

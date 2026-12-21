@@ -20,6 +20,7 @@ const views = @import("../../../common/views.zig");
 const list_renderer = @import("extensionsList.zig");
 const list_service = @import("../../../../platform/list/browser/listService.zig");
 const extensions_css = @import("./media/extensionsViewlet_css.zig");
+const theme_colors = @import("../../../browser/themeColors.zig");
 const widgets = @import("extensionsWidgets.zig");
 const ListView = @import("../../../../base/browser/ui/list/listView.zig").ListView;
 const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
@@ -171,6 +172,7 @@ pub const ExtensionsListView = struct {
         );
         self.paged_list = paged_list;
         self.list = paged_list.paged.widget();
+        self.list.view.setSecondaryScrollObserver(.{ .context = self, .callback = onListViewScroll });
         self.search_delayer = .{ .queue = self.host.window, .context = self, .run = startGallery };
         try self.subscribe();
         if (options.lists) |lists| {
@@ -817,6 +819,12 @@ pub const ExtensionsListView = struct {
     // Input
     // ------------------------------------------------------------------
 
+    fn onListViewScroll(context: ?*anyopaque) void {
+        const self: *ExtensionsListView = @ptrCast(@alignCast(context orelse return));
+        self.resolveVisiblePage();
+        self.requestFrame();
+    }
+
     /// PagedList resolves a page when the visible range approaches its end.
     /// Terminal input/scroll events trigger that resolution, never paint.
     fn resolveVisiblePage(self: *ExtensionsListView) void {
@@ -868,6 +876,7 @@ pub const ExtensionsListView = struct {
         const list_width = ui.ScrollView.contentWidth(width, list_height, content_rows);
         if (event.x >= x + list_width) {
             self.list.clearHover();
+            if (event.kind == .wheel) return self.list.handleMouse(event);
             return true;
         }
 
@@ -1068,6 +1077,8 @@ pub const ExtensionsListView = struct {
     ) !void {
         const root = try self.list_body.layout(x, y, width, height, palette.background);
         const doc = root.ownerDocument();
+        const style = theme_colors.scrollbarStyle(self.theme());
+        self.list.setScrollbarStyle(style.track, style.thumb, style.hover, style.active);
         try self.list.renderDom(doc, root, ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height)), palette.background);
     }
 

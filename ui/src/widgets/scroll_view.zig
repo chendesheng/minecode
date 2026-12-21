@@ -4,10 +4,15 @@
 //! The terminal layout has no CSS `overflow: scroll`/`auto`: `overflow` is
 //! only visible/hidden/clip, so views that can overflow use this helper. The
 //! caller appends content to `contentNode()` in whole cells, sets the content
-//! extents, and calls `init` again after a document rebuild. The scrollbar
-//! width is owned by `ScrollView`'s scrollbar API: `fitWidth` reserves it for an
-//! auto-sized box, `contentWidth`/`optimalWidth`/`paintBar` serve cell-grid
-//! lists, and callers never add or subtract the bar themselves.
+//! extents with `init`/`reconfigure`, and keeps the struct at a stable address
+//! because the track/wheel listeners capture `self`. Retained owners
+//! reconfigure in place so scrollbar nodes, theme colors and an active thumb
+//! pointer capture survive rebuilds; theme selection follows upstream
+//! `ScrollableElement` (`ScrollbarVisibility`, track/thumb/hover/active colors,
+//! track paging and thumb dragging). The scrollbar width is owned by
+//! `ScrollView`'s scrollbar API: `fitWidth` reserves it for an auto-sized box,
+//! `contentWidth`/`optimalWidth`/`paintBar` serve cell-grid lists, and callers
+//! never add or subtract the bar themselves.
 //!
 //! A `ScrollView` owns no heap memory. The wheel listener stores `self` as its
 //! context, so the `ScrollView` storage must outlive the nodes it creates.
@@ -40,6 +45,15 @@ const ScrollWindow = scroll.ScrollWindow;
 
 pub const default_track_color = Color{ .r = 34, .g = 36, .b = 46 };
 pub const default_thumb_color = Color{ .r = 96, .g = 102, .b = 128 };
+pub const default_hover_color = Color{ .r = 160, .g = 160, .b = 160 };
+pub const default_active_color = Color{ .r = 200, .g = 200, .b = 200 };
+
+/// Port of `ScrollbarVisibility` from `src/vs/base/common/scrollable.ts`.
+pub const ScrollbarVisibility = enum {
+    auto,
+    hidden,
+    visible,
+};
 
 /// The UI-owned width of a terminal scrollbar. Views ask `ScrollView` for
 /// content/optimal widths and painting; they never compute this themselves.
@@ -76,12 +90,24 @@ pub const Options = struct {
     /// presses, like upstream `ScrollableElement`. Owners with their own
     /// pointer stream can disable the built-in listener.
     handle_scrollbar: bool = true,
+    always_consume_mouse_wheel: bool = false,
     /// Upstream `ScrollableElement.options.scrollByPage`: a track press pages
     /// by the viewport height instead of centering the slider.
     scroll_by_page: bool = false,
+    /// Port of `ScrollableElement.options.vertical` / `horizontal`.
+    vertical_visibility: ScrollbarVisibility = .visible,
+    horizontal_visibility: ScrollbarVisibility = .visible,
+    /// Upstream `ScrollableElement` wheel options. `wheel_scroll_scale`
+    /// converts terminal wheel notches to rows (lists use 3).
+    wheel_scroll_sensitivity: f64 = 1,
+    fast_scroll_sensitivity: f64 = 5,
+    wheel_scroll_scale: f64 = 1,
+    scroll_predominant_axis: bool = false,
     background: ?Color = null,
-    track_color: ?Color = default_track_color,
+    track_color: ?Color = null,
     thumb_color: Color = default_thumb_color,
+    thumb_hover_color: ?Color = null,
+    thumb_active_color: ?Color = null,
     /// Called after user-driven wheel scrolling; programmatic `scrollTo*`
     /// calls do not fire it, so a host can mirror the position without a loop.
     on_scroll: ?ScrollCallback = null,
@@ -133,7 +159,21 @@ pub const ScrollView = struct {
     on_scroll: ?ScrollCallback = null,
     handle_scrollbar: bool = true,
     scroll_by_page: bool = false,
+    always_consume_mouse_wheel: bool = false,
     scrollbar_drag: ?ScrollbarDrag = null,
+    vertical_visibility: ScrollbarVisibility = .visible,
+    horizontal_visibility: ScrollbarVisibility = .visible,
+    scrollbar_raw_visible: bool = true,
+    scrollbar_mouse_over: bool = false,
+    scrollbar_hovered: bool = false,
+    track_color: ?Color = null,
+    thumb_color: Color = default_thumb_color,
+    thumb_hover_color: ?Color = null,
+    thumb_active_color: ?Color = null,
+    wheel_scroll_sensitivity: f64 = 1,
+    fast_scroll_sensitivity: f64 = 5,
+    wheel_scroll_scale: f64 = 1,
+    scroll_predominant_axis: bool = false,
 
     const ScrollbarDrag = struct {
         capture: *Node,
@@ -219,6 +259,7 @@ pub const ScrollView = struct {
                 .width = .{ .cells = @floatFromInt(options.scrollbar_width) },
                 .height = .{ .cells = @floatFromInt(viewport_height) },
                 .background = options.track_color,
+                .pointer = .default,
             });
             if (options.handle_scrollbar) try track_node.addEventListener(.{
                 .context = self,
@@ -227,6 +268,8 @@ pub const ScrollView = struct {
                 .mouse_up = onScrollbarMouse,
                 .click = onScrollbarMouse,
                 .pointer_cancel = onScrollbarMouse,
+                .mouse_enter = onScrollbarMouse,
+                .mouse_leave = onScrollbarMouse,
             });
             _ = try root.appendChild(track_node);
             track = track_node;
@@ -240,6 +283,7 @@ pub const ScrollView = struct {
                 .width = .{ .cells = @floatFromInt(options.scrollbar_width) },
                 .height = .{ .cells = @floatFromInt(thumb_height) },
                 .background = options.thumb_color,
+                .pointer = .default,
             });
             _ = try track_node.appendChild(thumb_node);
             thumb = thumb_node;
@@ -305,7 +349,24 @@ pub const ScrollView = struct {
             .on_scroll = options.on_scroll,
             .handle_scrollbar = options.handle_scrollbar,
             .scroll_by_page = options.scroll_by_page,
+            .always_consume_mouse_wheel = options.always_consume_mouse_wheel,
+            .vertical_visibility = options.vertical_visibility,
+            .horizontal_visibility = options.horizontal_visibility,
+            .scrollbar_raw_visible = options.vertical_visibility != .hidden,
+            .track_color = options.track_color,
+            .thumb_color = options.thumb_color,
+            .thumb_hover_color = options.thumb_hover_color,
+            .thumb_active_color = options.thumb_active_color,
+            .wheel_scroll_sensitivity = options.wheel_scroll_sensitivity,
+            .fast_scroll_sensitivity = options.fast_scroll_sensitivity,
+            .wheel_scroll_scale = options.wheel_scroll_scale,
+            .scroll_predominant_axis = options.scroll_predominant_axis,
         };
+        if (has_vertical or has_horizontal) try root.addEventListener(.{
+            .context = self,
+            .mouse_enter = onRootMouse,
+            .mouse_leave = onRootMouse,
+        });
         if (options.handle_mouse_wheel) try root.addEventListener(.{ .context = self, .wheel = onWheel });
         self.apply();
     }
@@ -328,6 +389,14 @@ pub const ScrollView = struct {
 
     pub fn hasVerticalScrollbar(self: *const ScrollView) bool {
         return self.has_scrollbar;
+    }
+
+    pub fn isScrollbarDragging(self: *const ScrollView) bool {
+        return self.scrollbar_drag != null;
+    }
+
+    pub fn isScrollbarHovered(self: *const ScrollView) bool {
+        return self.scrollbar_hovered;
     }
 
     /// Width of the horizontal viewport (excludes the vertical scrollbar).
@@ -508,6 +577,7 @@ pub const ScrollView = struct {
     ) !void {
         if (self.has_scrollbar == visible) {
             try self.applyScrollbarColors(track_color, thumb_color);
+            self.applyScrollbarVisibility();
             return;
         }
         if (visible) {
@@ -520,6 +590,7 @@ pub const ScrollView = struct {
                 .width = .{ .cells = @floatFromInt(self.scrollbar_width) },
                 .height = .{ .cells = @floatFromInt(self.viewport_height) },
                 .background = track_color,
+                .pointer = .default,
             });
             if (self.handle_scrollbar) try track_node.addEventListener(.{
                 .context = self,
@@ -528,6 +599,8 @@ pub const ScrollView = struct {
                 .mouse_up = onScrollbarMouse,
                 .click = onScrollbarMouse,
                 .pointer_cancel = onScrollbarMouse,
+                .mouse_enter = onScrollbarMouse,
+                .mouse_leave = onScrollbarMouse,
             });
             _ = try self.root.appendChild(track_node);
             const thumb_height = verticalThumbHeight(self.viewport_height, self.scroll_y.content, self.round_thumb);
@@ -540,6 +613,7 @@ pub const ScrollView = struct {
                 .width = .{ .cells = @floatFromInt(self.scrollbar_width) },
                 .height = .{ .cells = @floatFromInt(thumb_height) },
                 .background = thumb_color,
+                .pointer = .default,
             });
             _ = try track_node.appendChild(thumb_node);
             self.track = track_node;
@@ -624,16 +698,64 @@ pub const ScrollView = struct {
     }
 
     fn applyScrollbarColors(self: *ScrollView, track_color: ?Color, thumb_color: Color) !void {
+        self.track_color = track_color;
+        self.thumb_color = thumb_color;
+        try self.applyCurrentScrollbarColors();
+    }
+
+    fn applyCurrentScrollbarColors(self: *ScrollView) !void {
         if (self.track) |track| {
             var track_style = track.style();
-            track_style.background = track_color;
+            track_style.background = self.track_color;
             try track.setStyle(track_style);
         }
         if (self.thumb) |thumb| {
             var thumb_style = thumb.style();
-            thumb_style.background = thumb_color;
+            thumb_style.background = self.currentThumbColor();
             try thumb.setStyle(thumb_style);
         }
+    }
+
+    fn currentThumbColor(self: *const ScrollView) Color {
+        if (self.scrollbar_drag != null) {
+            return self.thumb_active_color orelse self.thumb_hover_color orelse self.thumb_color;
+        }
+        if (self.scrollbar_hovered) {
+            return self.thumb_hover_color orelse self.thumb_color;
+        }
+        return self.thumb_color;
+    }
+
+    /// Updates the vertical/horizontal scrollbar colors without rebuilding
+    /// the scrollbar nodes, so pointer capture and focus survive theme changes.
+    pub fn setScrollbarColors(self: *ScrollView, track_color: ?Color, thumb_color: Color, hover_color: ?Color, active_color: ?Color) void {
+        self.track_color = track_color;
+        self.thumb_color = thumb_color;
+        self.thumb_hover_color = hover_color;
+        self.thumb_active_color = active_color;
+        self.applyCurrentScrollbarColors() catch {};
+        self.applyHorizontalScrollbarColors(track_color, thumb_color) catch {};
+        self.applyScrollbarVisibility();
+    }
+
+    /// Shows or hides the bar while keeping its column reserved and its nodes
+    /// intact, matching ScrollableElement's visible/invisible classes.
+    pub fn setScrollbarVisible(self: *ScrollView, visible: bool) void {
+        self.scrollbar_raw_visible = visible;
+        self.applyScrollbarVisibility();
+    }
+
+    pub fn setScrollbarHovered(self: *ScrollView, hovered: bool) void {
+        if (self.scrollbar_hovered == hovered) return;
+        self.scrollbar_hovered = hovered;
+        self.applyCurrentScrollbarColors() catch {};
+    }
+
+    pub fn setVisibility(self: *ScrollView, vertical_visibility: ScrollbarVisibility, horizontal_visibility: ScrollbarVisibility) void {
+        self.vertical_visibility = vertical_visibility;
+        self.horizontal_visibility = horizontal_visibility;
+        if (vertical_visibility == .hidden) self.scrollbar_raw_visible = false;
+        self.applyScrollbarVisibility();
     }
 
     /// Updates both content extents. Scrollbars are created at `init`; a view
@@ -654,9 +776,75 @@ pub const ScrollView = struct {
         self.apply();
     }
 
+    /// Reconfigures an existing ScrollView in place, keeping its viewport,
+    /// scrollbar nodes and pointer capture alive. Used by retained owners such
+    /// as the Settings editor and QuickPick.
+    pub fn reconfigure(self: *ScrollView, options: Options) !void {
+        self.scrollbar_width = options.scrollbar_width;
+        self.horizontal_scrollbar_height = options.horizontal_scrollbar_height;
+        self.round_thumb = options.round_thumb;
+        self.handle_scrollbar = options.handle_scrollbar;
+        self.scroll_by_page = options.scroll_by_page;
+        self.always_consume_mouse_wheel = options.always_consume_mouse_wheel;
+        self.vertical_visibility = options.vertical_visibility;
+        self.horizontal_visibility = options.horizontal_visibility;
+        self.wheel_scroll_sensitivity = options.wheel_scroll_sensitivity;
+        self.fast_scroll_sensitivity = options.fast_scroll_sensitivity;
+        self.wheel_scroll_scale = options.wheel_scroll_scale;
+        self.scroll_predominant_axis = options.scroll_predominant_axis;
+        self.on_scroll = options.on_scroll;
+
+        const requested_width = if (options.content_width == 0)
+            options.width
+        else
+            options.content_width;
+        var has_vertical = options.scrollbar and options.content_height > options.height;
+        var has_horizontal = options.horizontal_scrollbar and requested_width > options.width;
+        var viewport_width: usize = 0;
+        var viewport_height: usize = 0;
+        for (0..2) |_| {
+            viewport_width = options.width -|
+                (if (has_vertical) options.scrollbar_width else 0);
+            viewport_height = options.height -|
+                (if (has_horizontal) options.horizontal_scrollbar_height else 0);
+            has_vertical = options.scrollbar and options.content_height > viewport_height;
+            has_horizontal = options.horizontal_scrollbar and requested_width > viewport_width;
+        }
+
+        if (self.has_scrollbar != has_vertical) {
+            try self.setVerticalScrollbar(has_vertical, options.track_color, options.thumb_color);
+        } else {
+            try self.applyScrollbarColors(options.track_color, options.thumb_color);
+        }
+        if (self.has_horizontal_scrollbar != has_horizontal) {
+            try self.setHorizontalScrollbar(has_horizontal, options.track_color, options.thumb_color);
+        } else {
+            try self.applyHorizontalScrollbarColors(options.track_color, options.thumb_color);
+        }
+        self.setViewportRect(options.left, options.top, options.width, options.height);
+        var root_style = self.root.style();
+        root_style.background = options.background;
+        root_style.display = .block;
+        self.root.setStyle(root_style) catch {};
+        const content_width = @max(requested_width, self.viewport_width);
+        self.setContentSize(content_width, options.content_height);
+        self.setScrollbarColors(options.track_color, options.thumb_color, options.thumb_hover_color, options.thumb_active_color);
+        self.setVisibility(options.vertical_visibility, options.horizontal_visibility);
+        _ = self.scrollTo(options.initial_scroll);
+        _ = self.scrollToX(options.initial_scroll_left);
+    }
+
+    /// Hides a retained scroll view without removing its nodes.
+    pub fn setHidden(self: *ScrollView, hidden: bool) void {
+        var root_style = self.root.style();
+        root_style.display = if (hidden) .none else .block;
+        self.root.setStyle(root_style) catch {};
+    }
+
     pub fn verticalThumbTop(self: *const ScrollView) usize {
         const travel = self.viewport_height -| self.thumb_height;
-        return if (self.maxScroll() == 0) 0 else (self.scroll_top * travel + (if (self.round_thumb) self.maxScroll() / 2 else 0)) / self.maxScroll();
+        const bias = if (self.round_thumb) self.maxScroll() / 2 else 0;
+        return if (self.maxScroll() == 0) 0 else (self.scroll_top * travel + bias) / self.maxScroll();
     }
 
     /// Positions the thumb from a pointer row relative to the start of the track.
@@ -682,6 +870,7 @@ pub const ScrollView = struct {
             var thumb_style = thumb.style();
             thumb_style.top = .{ .cells = @floatFromInt(thumb_top) };
             thumb_style.height = .{ .cells = @floatFromInt(self.thumb_height) };
+            thumb_style.background = self.currentThumbColor();
             thumb.setStyle(thumb_style) catch {};
         }
 
@@ -697,6 +886,61 @@ pub const ScrollView = struct {
             thumb_style.width = .{ .cells = @floatFromInt(self.thumb_width) };
             thumb.setStyle(thumb_style) catch {};
         }
+        self.applyScrollbarVisibility();
+        self.applyCurrentScrollbarColors() catch {};
+    }
+
+    fn scrollbarVisibleFor(self: *const ScrollView, visibility: ScrollbarVisibility, needed: bool) bool {
+        return switch (visibility) {
+            .hidden => false,
+            .visible => needed,
+            .auto => needed and self.scrollbar_raw_visible,
+        };
+    }
+
+    fn applyScrollbarVisibility(self: *ScrollView) void {
+        if (self.track) |track| {
+            var style_value = track.style();
+            const visible = self.scrollbarVisibleFor(self.vertical_visibility, self.has_scrollbar);
+            style_value.display = if (visible) .block else .none;
+            track.setStyle(style_value) catch {};
+        }
+        if (self.horizontal_track) |track| {
+            var style_value = track.style();
+            const visible = self.scrollbarVisibleFor(self.horizontal_visibility, self.has_horizontal_scrollbar);
+            style_value.display = if (visible) .block else .none;
+            track.setStyle(style_value) catch {};
+        }
+    }
+
+    fn reveal(self: *ScrollView) void {
+        if (self.vertical_visibility == .auto) {
+            self.scrollbar_raw_visible = true;
+        }
+        self.applyScrollbarVisibility();
+    }
+
+    fn hideIfAuto(self: *ScrollView) void {
+        if (self.vertical_visibility == .auto and !self.scrollbar_mouse_over and self.scrollbar_drag == null) {
+            self.scrollbar_raw_visible = false;
+            self.applyScrollbarVisibility();
+        }
+    }
+
+    fn onRootMouse(context: ?*anyopaque, event: *dom.MouseEvent) void {
+        const self: *ScrollView = @ptrCast(@alignCast(context orelse return));
+        switch (event.kind) {
+            .move => {
+                if (event.boundary == .enter) {
+                    self.scrollbar_mouse_over = true;
+                    self.reveal();
+                } else if (event.boundary == .leave) {
+                    self.scrollbar_mouse_over = false;
+                    self.hideIfAuto();
+                }
+            },
+            else => {},
+        }
     }
 
     fn notify(self: *ScrollView) void {
@@ -704,22 +948,46 @@ pub const ScrollView = struct {
         callback.callback(callback.context, self.scroll_left, self.scroll_top);
     }
 
-    fn onWheel(context: ?*anyopaque, event: *dom.MouseEvent) void {
-        const self: *ScrollView = @ptrCast(@alignCast(context orelse return));
+    fn wheelCells(self: *const ScrollView, delta: i32, event: *const dom.MouseEvent) i32 {
+        if (delta == 0) return 0;
+        const fast: f64 = if (event.mods.alt) self.fast_scroll_sensitivity else 1;
+        const value = @as(f64, @floatFromInt(delta)) * self.wheel_scroll_scale * self.wheel_scroll_sensitivity * fast;
+        const rounded = if (value > 0) @ceil(value) else @floor(value);
+        if (rounded > std.math.maxInt(i32)) return std.math.maxInt(i32);
+        if (rounded < std.math.minInt(i32)) return std.math.minInt(i32);
+        return @intFromFloat(rounded);
+    }
+
+    pub fn handleWheel(self: *ScrollView, event: *const dom.MouseEvent) bool {
         var changed = false;
-        if (event.delta_x != 0 and self.scroll_x.scrollBy(event.delta_x)) {
+        var delta_x = event.delta_x;
+        var delta_y = event.delta_y;
+        if (self.scroll_predominant_axis and delta_x != 0 and delta_y != 0) {
+            if (@abs(delta_y) >= @abs(delta_x)) delta_x = 0 else delta_y = 0;
+        }
+        if (delta_x != 0 and self.scroll_x.scrollBy(self.wheelCells(delta_x, event))) {
             self.scroll_left = self.scroll_x.offset;
             changed = true;
         }
-        if (event.delta_y != 0 and self.scroll_y.scrollBy(event.delta_y)) {
+        if (delta_y != 0 and self.scroll_y.scrollBy(self.wheelCells(delta_y, event))) {
             self.scroll_top = self.scroll_y.offset;
             changed = true;
         }
-        if (!changed) return;
-        event.preventDefault();
-        event.stopPropagation();
-        self.apply();
-        self.notify();
+        if (changed) {
+            self.reveal();
+            self.apply();
+            self.notify();
+        }
+        return changed;
+    }
+
+    fn onWheel(context: ?*anyopaque, event: *dom.MouseEvent) void {
+        const self: *ScrollView = @ptrCast(@alignCast(context orelse return));
+        const changed = self.handleWheel(event);
+        if (changed or self.always_consume_mouse_wheel) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
     }
 
     /// Vertical scrollbar pointer handling: clicks on the track center or page
@@ -730,6 +998,27 @@ pub const ScrollView = struct {
         const track = self.track orelse return;
         if (event.current_target != track) return;
 
+        if (event.kind == .move and event.boundary == .leave) {
+            self.scrollbar_hovered = false;
+            self.applyCurrentScrollbarColors() catch {};
+            return;
+        }
+        if (event.kind == .move and event.boundary == .enter) {
+            self.scrollbar_hovered = false;
+            return;
+        }
+        if (event.kind == .move and self.scrollbar_drag == null) {
+            const track_rect = track.boundingRect();
+            const track_top = track_rect.y.snap();
+            const row = event.y -| track_top;
+            const thumb_top = self.verticalThumbTop();
+            const hovered = row >= thumb_top and row < thumb_top + self.thumb_height;
+            if (hovered != self.scrollbar_hovered) {
+                self.scrollbar_hovered = hovered;
+                self.applyCurrentScrollbarColors() catch {};
+            }
+        }
+
         if (self.scrollbar_drag) |drag| {
             if (drag.capture != track) {
                 self.scrollbar_drag = null;
@@ -739,10 +1028,14 @@ pub const ScrollView = struct {
                         self.scrollbar_drag = null;
                     } else {
                         const delta: i64 = @as(i64, @intCast(event.y)) - @as(i64, @intCast(drag.start_pointer_y));
-                        const travel: i64 = @intCast(self.viewport_height -| self.thumb_height);
-                        const target = std.math.clamp(@as(i64, @intCast(drag.start_thumb_top)) + delta, 0, travel);
+                        const ratio = self.verticalSliderRatio();
+                        const desired: i64 = if (ratio == 0)
+                            @intCast(drag.start_thumb_top)
+                        else
+                            @intFromFloat(@round((@as(f64, @floatFromInt(drag.start_thumb_top)) + @as(f64, @floatFromInt(delta))) / ratio));
+                        const target_scroll = std.math.clamp(desired, 0, @as(i64, @intCast(self.maxScroll())));
                         const before = self.scroll_top;
-                        self.scrollThumbTo(@intCast(target), 0);
+                        _ = self.scrollTo(@intCast(target_scroll));
                         if (self.scroll_top != before) self.notify();
                         event.preventDefault();
                         event.stopPropagation();
@@ -752,6 +1045,9 @@ pub const ScrollView = struct {
                 .up, .click, .cancel => {
                     track.releasePointerCapture();
                     self.scrollbar_drag = null;
+                    self.scrollbar_hovered = false;
+                    self.applyCurrentScrollbarColors() catch {};
+                    self.hideIfAuto();
                     event.preventDefault();
                     event.stopPropagation();
                     return;
@@ -759,6 +1055,8 @@ pub const ScrollView = struct {
                 .down => {
                     track.releasePointerCapture();
                     self.scrollbar_drag = null;
+                    self.scrollbar_hovered = false;
+                    self.applyCurrentScrollbarColors() catch {};
                 },
                 else => return,
             }
@@ -775,6 +1073,8 @@ pub const ScrollView = struct {
         const on_thumb = row >= thumb_top and row < thumb_top + self.thumb_height;
         event.preventDefault();
         event.stopPropagation();
+        self.scrollbar_mouse_over = true;
+        self.reveal();
         const before = self.scroll_top;
         if (!on_thumb) {
             if (self.scroll_by_page) {
@@ -787,7 +1087,14 @@ pub const ScrollView = struct {
                 );
                 _ = self.scrollTo(@intCast(next));
             } else {
-                self.scrollThumbTo(row, self.thumb_height / 2);
+                const ratio = self.verticalSliderRatio();
+                if (ratio != 0) {
+                    const offset = @as(f64, @floatFromInt(row)) + 0.5;
+                    const desired_slider = offset - @as(f64, @floatFromInt(self.thumb_height)) / 2.0;
+                    const desired = @round(desired_slider / ratio);
+                    const next: i64 = std.math.clamp(@as(i64, @intFromFloat(desired)), 0, @as(i64, @intCast(self.maxScroll())));
+                    _ = self.scrollTo(@intCast(next));
+                }
             }
         }
         track.setPointerCapture() catch {};
@@ -798,7 +1105,101 @@ pub const ScrollView = struct {
                 .start_thumb_top = self.verticalThumbTop(),
             };
         }
+        self.scrollbar_hovered = on_thumb;
+        self.applyCurrentScrollbarColors() catch {};
         if (self.scroll_top != before) self.notify();
+    }
+
+    /// Coordinate-driven scrollbar pointer handling for owners/tests that
+    /// call handleMouse directly instead of dispatching to the track node.
+    pub fn handleScrollbarPointer(self: *ScrollView, row: usize, pointer_y: usize, event: *dom.MouseEvent) bool {
+        if (!self.has_scrollbar) return false;
+        if (self.scrollbar_drag) |drag| {
+            if (event.kind == .move) {
+                const delta: i64 = @as(i64, @intCast(pointer_y)) - @as(i64, @intCast(drag.start_pointer_y));
+                const ratio = self.verticalSliderRatio();
+                const desired: i64 = if (ratio == 0)
+                    @intCast(drag.start_thumb_top)
+                else
+                    @intFromFloat(@round((@as(f64, @floatFromInt(drag.start_thumb_top)) + @as(f64, @floatFromInt(delta))) / ratio));
+                const target_scroll = std.math.clamp(desired, 0, @as(i64, @intCast(self.maxScroll())));
+                const before = self.scroll_top;
+                _ = self.scrollTo(@intCast(target_scroll));
+                if (self.scroll_top != before) self.notify();
+                return true;
+            }
+            if (event.kind == .up or event.kind == .click or event.kind == .cancel) {
+                if (drag.capture.hasPointerCapture()) drag.capture.releasePointerCapture();
+                self.scrollbar_drag = null;
+                self.scrollbar_hovered = false;
+                self.applyCurrentScrollbarColors() catch {};
+                self.hideIfAuto();
+                return true;
+            }
+        }
+        if (event.kind == .move) {
+            const thumb_top = self.verticalThumbTop();
+            const hovered = row >= thumb_top and row < thumb_top + self.thumb_height;
+            if (hovered != self.scrollbar_hovered) {
+                self.scrollbar_hovered = hovered;
+                self.applyCurrentScrollbarColors() catch {};
+            }
+            return true;
+        }
+        if (event.kind != .down) return event.kind == .up or event.kind == .click or event.kind == .cancel;
+        if (event.button != .left and event.button != .none) return false;
+        const thumb_top = self.verticalThumbTop();
+        const on_thumb = row >= thumb_top and row < thumb_top + self.thumb_height;
+        self.scrollbar_mouse_over = true;
+        self.reveal();
+        const before = self.scroll_top;
+        if (!on_thumb) {
+            if (self.scroll_by_page) {
+                const page: i64 = @intCast(self.viewport_height);
+                const current: i64 = @intCast(self.scroll_top);
+                const next = std.math.clamp(
+                    if (row < thumb_top) current - page else current + page,
+                    0,
+                    @as(i64, @intCast(self.maxScroll())),
+                );
+                _ = self.scrollTo(@intCast(next));
+            } else {
+                const ratio = self.verticalSliderRatio();
+                if (ratio != 0) {
+                    const offset = @as(f64, @floatFromInt(row)) + 0.5;
+                    const desired_slider = offset - @as(f64, @floatFromInt(self.thumb_height)) / 2.0;
+                    const desired = @round(desired_slider / ratio);
+                    const next: i64 = std.math.clamp(@as(i64, @intFromFloat(desired)), 0, @as(i64, @intCast(self.maxScroll())));
+                    _ = self.scrollTo(@intCast(next));
+                }
+            }
+        }
+        if (self.track) |track| {
+            track.setPointerCapture() catch {};
+            if (track.hasPointerCapture()) {
+                self.scrollbar_drag = .{
+                    .capture = track,
+                    .start_pointer_y = pointer_y,
+                    .start_thumb_top = self.verticalThumbTop(),
+                };
+            }
+        }
+        self.scrollbar_hovered = on_thumb;
+        self.applyCurrentScrollbarColors() catch {};
+        if (self.scroll_top != before) self.notify();
+        return true;
+    }
+
+    fn verticalSliderRatio(self: *const ScrollView) f64 {
+        const area: f64 = @floatFromInt(self.viewport_height);
+        const content: f64 = @floatFromInt(self.scroll_y.content);
+        const visible: f64 = @floatFromInt(self.scroll_y.viewport);
+        if (content <= visible) return 0;
+        const representable = @max(@as(f64, 0), area);
+        const slider_size: f64 = @floatFromInt(self.thumb_height);
+        const travel = representable - slider_size;
+        if (travel <= 0) return 0;
+        return travel / (content - visible);
     }
 };
 

@@ -139,12 +139,23 @@ pub const Options = struct {
     /// Class applied to every row node (`monaco-list-row` in the workbench).
     row_class: ?u16 = null,
     background: ?style.Color = null,
-    track_color: ?style.Color = scroll_view.default_track_color,
+    track_color: ?style.Color = null,
     thumb_color: style.Color = scroll_view.default_thumb_color,
+    thumb_hover_color: ?style.Color = null,
+    thumb_active_color: ?style.Color = null,
     scrollbar: bool = true,
+    round_thumb: bool = false,
+    vertical_visibility: scroll_view.ScrollbarVisibility = .auto,
+    horizontal_visibility: scroll_view.ScrollbarVisibility = .auto,
+    handle_scrollbar: bool = true,
     /// Lists whose owning widget routes wheel input turn this off to avoid a
     /// second, unmirrored scroll offset inside the row host.
     handle_mouse_wheel: bool = true,
+    always_consume_mouse_wheel: bool = false,
+    wheel_scroll_sensitivity: f64 = 1,
+    fast_scroll_sensitivity: f64 = 5,
+    wheel_scroll_scale: f64 = 3,
+    scroll_predominant_axis: bool = false,
     /// Upstream `ScrollableElement.options.scrollByPage` for scrollbar track
     /// presses.
     scroll_by_page: bool = false,
@@ -199,7 +210,9 @@ pub const RowHost = struct {
     content_height: f64 = 0,
     options: Options,
 
-    /// Creates the host and its scroll view under `parent`. The host must not
+    /// Creates the host. Its DOM subtree and `ScrollView` are built on the
+    /// first render, once the host lives at its caller-owned address, so the
+    /// scroll view's captured `self` pointer stays valid. The host must not
     /// outlive the document; call `deinit` (after `destroy` when the document
     /// is still alive) before dropping it.
     pub fn init(
@@ -228,7 +241,10 @@ pub const RowHost = struct {
             host.sticky_rows.deinit(host.allocator);
         }
         try host.renderers.append(host.allocator, renderer);
-        try host.rebuild();
+        // The scroll view listeners capture `&host.scroll_view`; build the
+        // DOM subtree on the first render after the host has reached its
+        // caller-owned address so those listeners never reference the
+        // temporary return value.
         return host;
     }
 
@@ -372,12 +388,23 @@ pub const RowHost = struct {
             .initial_scroll = options.initial_scroll,
             .initial_scroll_left = options.initial_scroll_left,
             .scrollbar = options.scrollbar,
+            .round_thumb = options.round_thumb,
             .horizontal_scrollbar = options.horizontal_scrolling,
             .background = options.background,
             .track_color = options.track_color,
             .thumb_color = options.thumb_color,
+            .thumb_hover_color = options.thumb_hover_color,
+            .thumb_active_color = options.thumb_active_color,
+            .vertical_visibility = options.vertical_visibility,
+            .horizontal_visibility = options.horizontal_visibility,
+            .handle_scrollbar = options.handle_scrollbar,
             .handle_mouse_wheel = options.handle_mouse_wheel,
+            .always_consume_mouse_wheel = options.always_consume_mouse_wheel,
             .scroll_by_page = options.scroll_by_page,
+            .wheel_scroll_sensitivity = options.wheel_scroll_sensitivity,
+            .fast_scroll_sensitivity = options.fast_scroll_sensitivity,
+            .wheel_scroll_scale = options.wheel_scroll_scale,
+            .scroll_predominant_axis = options.scroll_predominant_axis,
             .on_scroll = options.on_scroll,
         });
         self.build_width = options.width;
@@ -440,6 +467,15 @@ pub const RowHost = struct {
         }
         try self.scroll_view.setVerticalScrollbar(want_vertical, options.track_color, options.thumb_color);
         try self.scroll_view.setHorizontalScrollbar(want_horizontal, options.track_color, options.thumb_color);
+        self.scroll_view.setScrollbarColors(options.track_color, options.thumb_color, options.thumb_hover_color, options.thumb_active_color);
+        self.scroll_view.setVisibility(options.vertical_visibility, options.horizontal_visibility);
+        self.scroll_view.round_thumb = options.round_thumb;
+        self.scroll_view.wheel_scroll_sensitivity = options.wheel_scroll_sensitivity;
+        self.scroll_view.fast_scroll_sensitivity = options.fast_scroll_sensitivity;
+        self.scroll_view.wheel_scroll_scale = options.wheel_scroll_scale;
+        self.scroll_view.scroll_predominant_axis = options.scroll_predominant_axis;
+        self.scroll_view.handle_scrollbar = options.handle_scrollbar;
+        self.scroll_view.always_consume_mouse_wheel = options.always_consume_mouse_wheel;
         if (!std.meta.eql(options.background, self.build_background)) {
             var root_style = self.root.?.style();
             root_style.background = options.background;

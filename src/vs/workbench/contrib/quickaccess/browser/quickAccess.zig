@@ -341,6 +341,11 @@ pub const QuickAccessService = struct {
     fn onMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
         const self: *QuickAccessService = @ptrCast(@alignCast(context.?));
         if (event.default_prevented or !self.isOpen()) return;
+        // Scrollbar drag/track/wheel events belong to the list ScrollView.
+        if (self.widget.handlesScrollbarEvent(event)) {
+            if (event.kind == .move) self.widget.over_list = true;
+            return;
+        }
         if (self.handleMouse(event)) {
             event.stopImmediatePropagation();
             event.preventDefault();

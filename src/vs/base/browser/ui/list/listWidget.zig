@@ -167,6 +167,14 @@ pub const ListWidget = struct {
         self.view.setScrollTop(value);
     }
 
+    pub fn setScrollbarColors(self: *ListWidget, track_color: ?ui.Color, thumb_color: ui.Color) void {
+        self.view.setScrollbarColors(track_color, thumb_color);
+    }
+
+    pub fn setScrollbarStyle(self: *ListWidget, track_color: ?ui.Color, thumb_color: ui.Color, hover_color: ?ui.Color, active_color: ?ui.Color) void {
+        self.view.setScrollbarStyle(track_color, thumb_color, hover_color, active_color);
+    }
+
     pub fn setScrollLeft(self: *ListWidget, value: usize) void {
         self.view.setScrollLeft(value);
     }

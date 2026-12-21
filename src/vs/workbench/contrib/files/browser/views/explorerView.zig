@@ -1393,11 +1393,8 @@ pub const Sidebar = struct {
         const background = sidebarBackgroundColor(self.theme);
         const root = try self.list_body.layout(x, y, width, rows, background);
         const doc = root.ownerDocument();
-        const thumb_color = if (self.theme) |palette|
-            palette.color("scrollbarSlider.background", .{ 96, 102, 128 })
-        else
-            ui.scroll_view.default_thumb_color;
-        self.tree.tree.view.widget.view.setScrollbarColors(null, thumb_color);
+        const scrollbar = theme_colors_mod.scrollbarStyle(self.theme);
+        self.tree.tree.view.widget.view.setScrollbarStyle(scrollbar.track, scrollbar.thumb, scrollbar.hover, scrollbar.active);
         try self.tree.renderDom(doc, root, ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(rows)), background);
         try self.renderEditMessage(root, width, rows);
     }

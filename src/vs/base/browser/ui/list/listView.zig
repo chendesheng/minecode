@@ -116,6 +116,8 @@ pub const Options = struct {
     smooth_scrolling: bool = false,
     mouse_wheel_scroll_sensitivity: f64 = 1,
     fast_scroll_sensitivity: f64 = 5,
+    vertical_scroll_mode: ui.scroll_view.ScrollbarVisibility = .auto,
+    always_consume_mouse_wheel: bool = true,
 };
 
 /// Inclusive range of list rows carrying the browser-native user selection.
@@ -145,6 +147,8 @@ pub const ListView = struct {
     padding_bottom: f64 = 0,
     scroll_observer: ?ScrollObserver = null,
     last_scroll_observation: ?ScrollObservation = null,
+    secondary_scroll_observer: ?ScrollObserver = null,
+    last_secondary_scroll_observation: ?ScrollObservation = null,
     /// Mirrors upstream `supportDynamicHeights`. When enabled, rendered rows
     /// are measured and `get_dynamic_height` results update row geometry.
     support_dynamic_heights: bool = false,
@@ -162,6 +166,10 @@ pub const ListView = struct {
     /// from theme CSS variables; terminal views pass resolved colors here.
     scrollbar_track_color: ?ui.Color = null,
     scrollbar_thumb_color: ui.Color = ui.scroll_view.default_thumb_color,
+    scrollbar_thumb_hover_color: ?ui.Color = null,
+    scrollbar_thumb_active_color: ?ui.Color = null,
+    vertical_scroll_mode: ui.scroll_view.ScrollbarVisibility = .auto,
+    always_consume_mouse_wheel: bool = true,
     /// Stored upstream `smoothScrolling` option. The terminal list currently
     /// applies every scroll immediately; no animation host exists here.
     smooth_scrolling: bool = false,
@@ -246,6 +254,8 @@ pub const ListView = struct {
         view.smooth_scrolling = options.smooth_scrolling;
         view.mouse_wheel_scroll_sensitivity = options.mouse_wheel_scroll_sensitivity;
         view.fast_scroll_sensitivity = options.fast_scroll_sensitivity;
+        view.vertical_scroll_mode = options.vertical_scroll_mode;
+        view.always_consume_mouse_wheel = options.always_consume_mouse_wheel;
         return view;
     }
 
@@ -273,20 +283,44 @@ pub const ListView = struct {
         if (observer != null) self.notifyScrollChanged();
     }
 
+    /// Additional observer for views that need to react to viewport changes
+    /// while the workbench ListService owns the primary observer.
+    pub fn setSecondaryScrollObserver(self: *ListView, observer: ?ScrollObserver) void {
+        self.secondary_scroll_observer = observer;
+        self.last_secondary_scroll_observation = null;
+        if (observer != null) self.notifyScrollChanged();
+    }
+
     fn notifyScrollChanged(self: *ListView) void {
-        const observer = self.scroll_observer orelse return;
         const observation = ScrollObservation{
             .scroll_top = self.scroll_top,
             .scroll_height = self.scrollHeight(),
             .render_height = self.viewport_height,
         };
-        if (self.last_scroll_observation) |last| {
-            if (last.scroll_top == observation.scroll_top and
-                last.scroll_height == observation.scroll_height and
-                last.render_height == observation.render_height) return;
+        if (self.scroll_observer) |observer| {
+            const changed = if (self.last_scroll_observation) |last|
+                !(last.scroll_top == observation.scroll_top and
+                    last.scroll_height == observation.scroll_height and
+                    last.render_height == observation.render_height)
+            else
+                true;
+            if (changed) {
+                self.last_scroll_observation = observation;
+                observer.callback(observer.context);
+            }
         }
-        self.last_scroll_observation = observation;
-        observer.callback(observer.context);
+        if (self.secondary_scroll_observer) |observer| {
+            const changed = if (self.last_secondary_scroll_observation) |last|
+                !(last.scroll_top == observation.scroll_top and
+                    last.scroll_height == observation.scroll_height and
+                    last.render_height == observation.render_height)
+            else
+                true;
+            if (changed) {
+                self.last_secondary_scroll_observation = observation;
+                observer.callback(observer.context);
+            }
+        }
     }
 
     /// Number of materialized DOM row nodes.
@@ -638,6 +672,22 @@ pub const ListView = struct {
         if (self.dom_host) |*host| {
             host.options.track_color = track_color;
             host.options.thumb_color = thumb_color;
+        }
+    }
+
+    /// Full ScrollableElement-style scrollbar style, including hover and
+    /// active slider colors.
+    pub fn setScrollbarStyle(self: *ListView, track_color: ?ui.Color, thumb_color: ui.Color, hover_color: ?ui.Color, active_color: ?ui.Color) void {
+        self.scrollbar_track_color = track_color;
+        self.scrollbar_thumb_color = thumb_color;
+        self.scrollbar_thumb_hover_color = hover_color;
+        self.scrollbar_thumb_active_color = active_color;
+        if (self.dom_host) |*host| {
+            host.options.track_color = track_color;
+            host.options.thumb_color = thumb_color;
+            host.options.thumb_hover_color = hover_color;
+            host.options.thumb_active_color = active_color;
+            host.scroll_view.setScrollbarColors(track_color, thumb_color, hover_color, active_color);
         }
     }
 
@@ -1026,7 +1076,14 @@ pub const ListView = struct {
                 .background = background,
                 .track_color = self.scrollbar_track_color,
                 .thumb_color = self.scrollbar_thumb_color,
-                .handle_mouse_wheel = false,
+                .thumb_hover_color = self.scrollbar_thumb_hover_color,
+                .thumb_active_color = self.scrollbar_thumb_active_color,
+                .vertical_visibility = self.vertical_scroll_mode,
+                .handle_mouse_wheel = true,
+                .always_consume_mouse_wheel = self.always_consume_mouse_wheel,
+                .wheel_scroll_sensitivity = self.mouse_wheel_scroll_sensitivity,
+                .fast_scroll_sensitivity = self.fast_scroll_sensitivity,
+                .wheel_scroll_scale = 3,
                 .scroll_by_page = self.scroll_by_page,
                 .on_scroll = .{ .context = self, .callback = onScrollViewUserScroll },
                 .row_cache_limit = measurement_pool_limit,
@@ -1049,6 +1106,14 @@ pub const ListView = struct {
         host.options.background = background;
         host.options.track_color = self.scrollbar_track_color;
         host.options.thumb_color = self.scrollbar_thumb_color;
+        host.options.thumb_hover_color = self.scrollbar_thumb_hover_color;
+        host.options.thumb_active_color = self.scrollbar_thumb_active_color;
+        host.options.vertical_visibility = self.vertical_scroll_mode;
+        host.options.handle_mouse_wheel = true;
+        host.options.always_consume_mouse_wheel = self.always_consume_mouse_wheel;
+        host.options.wheel_scroll_sensitivity = self.mouse_wheel_scroll_sensitivity;
+        host.options.fast_scroll_sensitivity = self.fast_scroll_sensitivity;
+        host.options.wheel_scroll_scale = 3;
         host.options.scroll_by_page = self.scroll_by_page;
         host.options.row_cache_limit = measurement_pool_limit;
         host.options.horizontal_scrolling = self.horizontal_scrolling;
@@ -1145,6 +1210,7 @@ pub const ListView = struct {
         self.scroll_left = left;
         self.scroll_top = @floatFromInt(top);
         self.notifyScrollChanged();
+        self.refreshDom() catch {};
     }
 
     /// Port of the protected `ListView.render` path for a caller that supplies

@@ -296,3 +296,69 @@ test "Extension list row measures CJK text in terminal cells" {
     defer allocator.free(description_row);
     try testing.expect(std.mem.indexOf(u8, description_row, "\u{2026}") != null);
 }
+
+test "Extension list scrollbar uses theme colors and drags through the DOM" {
+    const allocator = testing.allocator;
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 30, .rows = 5 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
+    const view = try initTestView(allocator);
+    defer view.deinit();
+
+    const color_utils = @import("../../../../../platform/theme/common/colorUtils.zig");
+    const color_theme = @import("../../../../services/themes/common/colorThemeData.zig");
+    var registry = color_utils.ColorRegistry.init(allocator);
+    defer registry.deinit();
+    const theme = try color_theme.ColorThemeData.createUnloadedTheme(allocator, &registry, "extensions-scrollbar", &.{
+        .{ "editor.background", "#000000" },
+        .{ "scrollbarSlider.background", "#ff0000" },
+    });
+    defer theme.deinit();
+    const palette = theme_colors.ThemeColors.init(theme);
+    var palette_ptr: ?*const theme_colors.ThemeColors = &palette;
+    const ThemeCtx = struct {
+        fn get(ctx: *anyopaque) ?*const theme_colors.ThemeColors {
+            return @as(*const ?*const theme_colors.ThemeColors, @ptrCast(@alignCast(ctx))).*;
+        }
+    };
+    view.host.theme = .{ .context = @ptrCast(&palette_ptr), .get = ThemeCtx.get };
+
+    var entries = [_]IExtension{
+        extension("pub.one", "First extension", &no_categories, true, false),
+        extension("pub.two", "Second extension", &no_categories, true, false),
+        extension("pub.three", "Third extension", &no_categories, true, false),
+    };
+    const rows = try allocator.alloc(*const IExtension, entries.len);
+    for (&entries, 0..) |*entry, index| rows[index] = entry;
+    if (view.rows.len > 0) allocator.free(view.rows);
+    view.rows = rows;
+    var elements: [entries.len]list_mod.Element = undefined;
+    for (rows, 0..) |entry, index| elements[index] = @ptrCast(entry);
+    try view.list.replaceAll(&elements);
+    view.list.setSelection(0);
+    try view.mountList(parent);
+    try view.render(ui.Rect.fromFloats(0, 0, 30, 5), true);
+    try ui_window.paintFrame();
+
+    const host = view.list.view.dom_host orelse return error.MissingDomHost;
+    try testing.expect(host.scroll_view.hasVerticalScrollbar());
+    const grid = ui_window.grid();
+    const scrollbar_x = 30 - 1;
+    try testing.expectEqual(
+        ui.cell.packColor(.{ .r = 255, .g = 0, .b = 0 }),
+        grid.bg[grid.index(scrollbar_x, 0)],
+    );
+    try testing.expectEqual(@as(f64, 0), view.list.view.scroll_top);
+
+    // Press the thumb, drag past the bottom of the viewport and release.
+    var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = scrollbar_x, .y = 0 };
+    _ = try ui_window.dispatchMouseAt(&down);
+    try testing.expect(ui_window.document().pointer_capture != null);
+    var move = ui.MouseEvent{ .kind = .move, .button = .left, .x = scrollbar_x, .y = 4 };
+    _ = try ui_window.dispatchMouseAt(&move);
+    try testing.expect(view.list.view.scroll_top > 0);
+    var up = ui.MouseEvent{ .kind = .up, .button = .left, .x = scrollbar_x, .y = 4 };
+    _ = try ui_window.dispatchMouseAt(&up);
+    try testing.expect(ui_window.document().pointer_capture == null);
+}

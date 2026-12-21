@@ -110,10 +110,13 @@ into one frame and writes the ANSI diff.
   text flow and wrap at UAX #14 opportunities. See the limitations below.
 - A reusable two-axis `ScrollView` for content that can overflow: a clipped
   viewport, whole-cell translated content, optional vertical and horizontal
-  proportional scrollbars and wheel handling. It is built on the shared
-  `ScrollWindow` state, which also backs the single-line `InputBox` horizontal
-  window. There is no CSS `overflow: scroll`; list-style windowing and editor
-  vertical scrolling keep their own view-model state.
+  proportional scrollbars with themed track/thumb/hover/active colors, track
+  click paging/centering, pointer-captured thumb dragging, visibility modes
+  and wheel handling. Retained lists and panes reconfigure it in place instead
+  of using native browser scrollbars. It is built on the shared `ScrollWindow`
+  state, which also backs the single-line `InputBox` horizontal window. There
+  is no CSS `overflow: scroll`; editor area vertical scrolling keeps its own
+  view-model state.
 - A reusable modal `Dialog` for confirmations: a warning icon, wrapped message
   and detail, up to three focusable buttons, keyboard wrapping and mouse
   press/release activation. It composites into a host `CellGrid` and dims the
@@ -710,6 +713,18 @@ a larger `content_width` and `horizontal_scrollbar`. There is no layout-level
 `overflow: scroll`/`auto` on every element yet; that would move scroll state
 into the box tree, clip automatically, paint scrollbars and add a wheel default
 action.
+
+A retained view that rebuilds its children can call `reconfigure(options)` on
+the same `ScrollView` instead of re-running `init`, preserving the viewport,
+scrollbar nodes and an active thumb drag. `vertical_visibility` /
+`horizontal_visibility` mirror upstream `ScrollbarVisibility`
+(`visible`/`auto`/`hidden`); `auto` bars can be shown with
+`setScrollbarVisible(bool)`. `setScrollbarColors(track, thumb, hover, active)`
+updates scrollbar paint without rebuilding nodes, and `handleWheel(event)`
+lets an owner route a wheel event through the same clamp/notify path used by
+the built-in listener. The scrollbar track owns pointer capture while dragging,
+so keep the `ScrollView` struct at a stable address (heap-allocated or a
+caller-owned field) for as long as its nodes are alive.
 
 ## Text wrapping and white space
 

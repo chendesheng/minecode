@@ -10,7 +10,9 @@
 //! `vscode/extensions/markdown-language-features/src/preview/preview.ts`,
 //! `preview-src/index.ts` and `preview-src/scroll-sync.ts`. The webview/DOM
 //! layer delegates pointer input on the mounted body. Virtual rows use
-//! cells relative to that body for selection, scrolling and links. The
+//! cells relative to that body for selection, scrolling and links. The body
+//! scrolls through a retained `ui.ScrollView` (the terminal counterpart of the
+//! browser webview's native document scrollbar). The
 //! renderer and scroll model live under
 //! `src/vs/editor/common/markdown` and
 //! `src/extensions/markdown-language-features`. Displayable images are published as
@@ -93,8 +95,6 @@ const base_preview_background = ui.Color{ .r = 30, .g = 30, .b = 33 };
 const base_preview_foreground = ui.Color{ .r = 204, .g = 204, .b = 204 };
 const base_code_background = ui.Color{ .r = 30, .g = 30, .b = 30 };
 const base_active_line_background = ui.Color{ .r = 70, .g = 76, .b = 84 };
-const base_scrollbar_track = ui.Color{ .r = 30, .g = 32, .b = 40 };
-const base_scrollbar_thumb = ui.Color{ .r = 105, .g = 108, .b = 122 };
 const base_divider_color = ui.Color{ .r = 70, .g = 70, .b = 70 };
 
 const EditorDocument = @import("../../../../vs/editor/common/services/editorDocument.zig").EditorDocument;
@@ -194,6 +194,7 @@ pub const MarkdownPreview = struct {
     find_selection_owned: bool = false,
     find_state_callback: ?FindStateCallback = null,
     content_root: ?*ui.Node = null,
+    scroll_view: ?*ui.ScrollView = null,
     view_handler: ViewEventHandler = .{},
     content_listener: usize,
     tokenization_listener: usize,
@@ -962,6 +963,8 @@ pub const MarkdownPreview = struct {
         self.find_arena.deinit();
         if (self.document) |*document| document.deinit();
         if (self.content) |*content| content.deinit();
+        if (self.scroll_view) |view| self.allocator.destroy(view);
+        self.scroll_view = null;
         self.body.deinit();
         self.images.deinit();
         self.allocator.destroy(self);
@@ -1185,13 +1188,10 @@ pub const MarkdownPreview = struct {
     pub fn handleMouse(self: *MarkdownPreview, event: *ui.MouseEvent) ?Click {
         if (!self.visible) return null;
         if (event.kind == .wheel) {
+            if (self.scroll_view) |view| {
+                if (view.handleWheel(event)) return null;
+            }
             self.scrollBy(event.delta_y);
-            return null;
-        }
-        if (event.kind == .down and event.button == .left and event.x >= self.width -| 1) {
-            const max_scroll = self.maxScroll();
-            const target = if (self.height == 0) 0 else (event.y * max_scroll) / self.height;
-            self.setScroll(target, .preview);
             return null;
         }
         const document = if (self.document) |*doc| doc else return null;
@@ -1470,91 +1470,78 @@ pub const MarkdownPreview = struct {
         var preview_foreground = base_preview_foreground;
         var code_background = base_code_background;
         var active_line_background = base_active_line_background;
-        var scrollbar_track = base_scrollbar_track;
-        var scrollbar_thumb = base_scrollbar_thumb;
         var divider_color = base_divider_color;
         if (self.theme) |palette| {
             preview_background = palette.colorOr("editor.background", base_preview_background);
             preview_foreground = palette.colorOr("editor.foreground", base_preview_foreground);
             code_background = palette.colorOr("textCodeBlock.background", base_code_background);
             active_line_background = palette.colorOr("editor.lineHighlightBackground", base_active_line_background);
-            scrollbar_track = palette.colorOr("editor.background", base_scrollbar_track);
-            scrollbar_thumb = palette.colorOr("scrollbarSlider.background", base_scrollbar_thumb);
             divider_color = palette.colorOr("editorWidget.border", base_divider_color);
         }
         const holder = self.body.element orelse return;
-        const document = &(self.document orelse {
-            const doc = holder.ownerDocument();
-            if (self.content_root) |old| {
-                self.content_root = null;
-                old.remove();
-            }
-            const root = try doc.createElement(.div);
-            try root.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = 0 },
-                .top = .{ .cells = 0 },
-                .width = .{ .cells = @floatFromInt(self.width) },
-                .height = .{ .cells = @floatFromInt(self.height) },
-                .background = preview_background,
-            });
-            self.content_root = root;
-            if (self.find_widget) |widget| {
-                if (widget.rootNode()) |widget_root| {
-                    if (widget_root.parent == holder) {
-                        _ = try holder.insertBefore(root, widget_root);
-                    } else {
-                        _ = try holder.appendChild(root);
-                    }
-                } else {
-                    _ = try holder.appendChild(root);
-                }
+        const doc = holder.ownerDocument();
+        const rows_total: usize = if (self.document) |*value| value.rows.len else 0;
+        const scrollbar = theme_colors_mod.scrollbarStyle(self.theme);
+        const options: ui.ScrollViewOptions = .{
+            .left = 0,
+            .top = 0,
+            .width = self.width,
+            .height = self.height,
+            .content_height = rows_total,
+            .initial_scroll = self.scroll,
+            .scrollbar = true,
+            .vertical_visibility = .auto,
+            .handle_mouse_wheel = true,
+            .wheel_scroll_scale = 1,
+            .always_consume_mouse_wheel = true,
+            .scroll_by_page = false,
+            .background = preview_background,
+            .track_color = scrollbar.track,
+            .thumb_color = scrollbar.thumb,
+            .thumb_hover_color = scrollbar.hover,
+            .thumb_active_color = scrollbar.active,
+            .on_scroll = .{ .context = self, .callback = onPreviewScroll },
+        };
+        if (self.scroll_view) |view| {
+            if (view.doc == doc) {
+                if (view.root.parent != holder) _ = try holder.appendChild(view.root);
+                view.contentNode().clearChildren();
+                try view.reconfigure(options);
+                var root_style = view.root.style();
+                root_style.pointer = .text;
+                root_style.user_select = .text;
+                view.root.setStyle(root_style) catch {};
+                self.placeScrollRoot(holder, view.root);
             } else {
-                _ = try holder.appendChild(root);
+                self.allocator.destroy(view);
+                self.scroll_view = null;
             }
+        }
+        if (self.scroll_view == null) {
+            const view = try self.allocator.create(ui.ScrollView);
+            errdefer self.allocator.destroy(view);
+            try view.init(doc, holder, options);
+            self.scroll_view = view;
+            var root_style = view.root.style();
+            root_style.pointer = .text;
+            root_style.user_select = .text;
+            view.root.setStyle(root_style) catch {};
+            self.placeScrollRoot(holder, view.root);
+        }
+        const scroll = self.scroll_view.?;
+        const root = scroll.contentNode();
+        self.content_root = root;
+        const document = &(self.document orelse {
             self.dirty = false;
             return;
         });
-
-        const doc = holder.ownerDocument();
-        if (self.content_root) |old| {
-            self.content_root = null;
-            old.remove();
-        }
-        const root = try doc.createElement(.div);
-        try root.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = @floatFromInt(self.width) },
-            .height = .{ .cells = @floatFromInt(self.height) },
-            .background = preview_background,
-            // Markdown body text uses the browser's I-beam; link spans and
-            // the scrollbar override it.
-            .pointer = .text,
-            .user_select = .text,
-        });
-        self.content_root = root;
-        if (self.find_widget) |widget| {
-            if (widget.rootNode()) |widget_root| {
-                if (widget_root.parent == holder) {
-                    _ = try holder.insertBefore(root, widget_root);
-                } else {
-                    _ = try holder.appendChild(root);
-                }
-            } else {
-                _ = try holder.appendChild(root);
-            }
-        } else {
-            _ = try holder.appendChild(root);
-        }
 
         const end = @min(document.rows.len, self.scroll + self.height);
         var renderer: markdown.Dom = .{};
         var row_index = self.scroll;
         while (row_index < end) : (row_index += 1) {
             const row = document.rows[row_index];
-            const top = row_index - self.scroll;
+            const top = row_index;
             const is_code = row.block.kind == .code_block;
             const mounted = try renderer.mount(root, row, row.spans, .{
                 .position = .absolute,
@@ -1586,35 +1573,28 @@ pub const MarkdownPreview = struct {
 
         try self.appendImageNodes(doc, root);
 
-        if (document.rows.len > self.height) {
-            const track = try doc.createElement(.div);
-            try track.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = @floatFromInt(self.width -| 1) },
-                .top = .{ .cells = 0 },
-                .width = .{ .cells = 1 },
-                .height = .{ .cells = @floatFromInt(self.height) },
-                .background = scrollbar_track,
-                .pointer = .default,
-            });
-            _ = try root.appendChild(track);
-            const thumb_height = @max(@as(usize, 1), (self.height * self.height) / document.rows.len);
-            const travel = self.height -| thumb_height;
-            const max_scroll = self.maxScroll();
-            const thumb_top = if (max_scroll == 0) 0 else (self.scroll * travel) / max_scroll;
-            const thumb = try doc.createElement(.div);
-            try thumb.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = 0 },
-                .top = .{ .cells = @floatFromInt(thumb_top) },
-                .width = .{ .cells = 1 },
-                .height = .{ .cells = @floatFromInt(thumb_height) },
-                .background = scrollbar_thumb,
-            });
-            _ = try track.appendChild(thumb);
-        }
-
         self.dirty = false;
+    }
+
+    fn placeScrollRoot(self: *MarkdownPreview, holder: *ui.Node, root: *ui.Node) void {
+        if (self.find_widget) |widget| {
+            if (widget.rootNode()) |widget_root| {
+                if (widget_root.parent == holder and root.nextSibling() != widget_root) {
+                    _ = holder.insertBefore(root, widget_root) catch {};
+                }
+            }
+        }
+    }
+
+    fn onPreviewScroll(context: ?*anyopaque, _: usize, top: usize) void {
+        const self: *MarkdownPreview = @ptrCast(@alignCast(context orelse return));
+        const clamped = @min(top, self.maxScroll());
+        if (clamped != self.scroll) {
+            self.setScroll(clamped, .preview);
+        } else {
+            self.dirty = true;
+        }
+        if (self.body.element) |body| if (body.ownerDocument().defaultView()) |window| window.requestPresentation();
     }
 
     /// Publishes every displayable image intersecting the viewport as the ui
@@ -1637,7 +1617,7 @@ pub const MarkdownPreview = struct {
                 // Absolute positioning lets the viewport clip its top rows.
                 .display = .block,
                 .left = .{ .cells = @floatFromInt(1 + placement.col) },
-                .top = .{ .cells = @floatCast(@as(f64, @floatFromInt(placement.row)) - @as(f64, @floatFromInt(self.scroll))) },
+                .top = .{ .cells = @floatFromInt(placement.row) },
                 .width = .{ .cells = @floatFromInt(placement.cols) },
                 .height = .{ .cells = @floatFromInt(placement.rows) },
                 .pointer = if (placement.href != null) .pointer else null,

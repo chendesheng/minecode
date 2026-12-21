@@ -1597,7 +1597,11 @@ pub const SCMViewPane = struct {
                 return changed;
             },
             .wheel => {
-                if (!self.scrollBy(event.delta_y, list_height)) return false;
+                const changed = if (self.row_host) |*host|
+                    host.scroll_view.handleWheel(event)
+                else
+                    self.scrollBy(event.delta_y, list_height);
+                if (!changed) return false;
                 self.list_hovered = true;
                 self.hovered_row = if (col < list_width) self.resourceRowAt(self.scroll + offset) else null;
                 self.hovered_col = col;
@@ -1871,6 +1875,7 @@ pub const SCMViewPane = struct {
         if (top == self.scroll) return;
         self.scroll = top;
         self.list_focus.notifyScrollChanged();
+        if (self.list_body.element) |element| if (element.ownerDocument().defaultView()) |window| window.requestPresentation();
     }
 
     pub fn clearHover(self: *SCMViewPane) void {
@@ -2399,6 +2404,7 @@ pub const SCMViewPane = struct {
             return;
         }
         const palette = self.colors();
+        const scrollbar = theme_colors_mod.scrollbarStyle(self.theme);
         const root = try self.list_body.layout(x, list_top, width, list_height, palette.background);
         const doc = root.ownerDocument();
         if (self.row_host) |*host| {
@@ -2417,10 +2423,14 @@ pub const SCMViewPane = struct {
                 .content_height = @floatFromInt(total_rows),
                 .initial_scroll = @min(self.scroll, total_rows),
                 .scrollbar = true,
+                .round_thumb = true,
                 .background = palette.background,
-                .track_color = ui.ScrollView.default_bar_colors.track,
-                .thumb_color = ui.ScrollView.default_bar_colors.thumb,
-                .handle_mouse_wheel = false,
+                .track_color = scrollbar.track,
+                .thumb_color = scrollbar.thumb,
+                .thumb_hover_color = scrollbar.hover,
+                .thumb_active_color = scrollbar.active,
+                .handle_mouse_wheel = true,
+                .wheel_scroll_scale = 1,
                 .on_scroll = .{ .context = self, .callback = onRowHostScroll },
             });
         }
@@ -2430,6 +2440,12 @@ pub const SCMViewPane = struct {
         host.options.width = width;
         host.options.height = list_height;
         host.options.background = palette.background;
+        host.options.track_color = scrollbar.track;
+        host.options.thumb_color = scrollbar.thumb;
+        host.options.thumb_hover_color = scrollbar.hover;
+        host.options.thumb_active_color = scrollbar.active;
+        host.options.handle_mouse_wheel = true;
+        host.options.wheel_scroll_scale = 1;
         host.options.initial_scroll = @min(self.scroll, total_rows);
 
         var placements: std.ArrayList(ui.RowPlacement) = .empty;
@@ -2452,13 +2468,6 @@ pub const SCMViewPane = struct {
             .list_hovered = self.list_hovered,
             .render_indent_guides = self.config.indent_guides == .always or (self.config.indent_guides == .on_hover and self.list_hovered),
         });
-        // RowHost's shared view does not expose ScrollView.round_thumb; SCM's
-        // scrollbar keeps the rounded thumb geometry it had before the DOM
-        // host migration.
-        if (!host.scroll_view.round_thumb) {
-            host.scroll_view.round_thumb = true;
-            host.scroll_view.setContentSize(host.scroll_view.viewport_width, host.scroll_view.content_height);
-        }
         for (host.rows.items) |row| try dom_list.setRowIndex(row.node, row.index + self.input_rows);
     }
 
@@ -3994,8 +4003,8 @@ test "scmView: hover, selection colors, wheel scrolling and paging" {
     try view.render(rect, true, .{ .show_header = false });
     try fixture.window.paintFrame();
     try testing.expectEqual(@as(usize, 4), view.visible_rows);
-    const scrollbar_thumb = ui.cell.packColor(.{ .r = 105, .g = 108, .b = 122 });
-    const scrollbar_track = ui.cell.packColor(.{ .r = 30, .g = 32, .b = 40 });
+    const scrollbar_thumb = ui.cell.packColor(.{ .r = 96, .g = 102, .b = 128 });
+    const scrollbar_track = ui.cell.packColor(.{ .r = 30, .g = 30, .b = 33 });
     try testing.expectEqual(scrollbar_thumb, fixture.window.grid().bg[fixture.window.grid().index(29, 0)]);
     try testing.expectEqual(scrollbar_track, fixture.window.grid().bg[fixture.window.grid().index(29, 3)]);
     try testing.expectEqual(@as(u32, ' '), fixture.window.grid().cluster[fixture.window.grid().index(29, 3)]);
@@ -4132,8 +4141,8 @@ test "scmView: the message and commit rows are part of the scroll range" {
     const rect = ui.Rect.fromFloats(0, 0, 30, 4);
     try view.render(rect, true, .{ .show_header = false });
     try fixture.window.paintFrame();
-    const scrollbar_thumb = ui.cell.packColor(.{ .r = 105, .g = 108, .b = 122 });
-    const scrollbar_track = ui.cell.packColor(.{ .r = 30, .g = 32, .b = 40 });
+    const scrollbar_thumb = ui.cell.packColor(.{ .r = 96, .g = 102, .b = 128 });
+    const scrollbar_track = ui.cell.packColor(.{ .r = 30, .g = 30, .b = 33 });
     try testing.expectEqual(scrollbar_thumb, fixture.window.grid().bg[fixture.window.grid().index(29, 0)]);
     try testing.expectEqual(scrollbar_track, fixture.window.grid().bg[fixture.window.grid().index(29, 3)]);
 

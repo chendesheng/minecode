@@ -365,4 +365,8 @@ pub const MarkersTable = struct {
     pub fn scrollTop(self: *const MarkersTable) f64 {
         return self.table.scrollTop();
     }
+
+    pub fn setScrollbarStyle(self: *MarkersTable, track_color: ?ui.Color, thumb_color: ui.Color, hover_color: ?ui.Color, active_color: ?ui.Color) void {
+        self.table.setScrollbarStyle(track_color, thumb_color, hover_color, active_color);
+    }
 };

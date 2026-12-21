@@ -15,6 +15,8 @@ pub const NotificationsCenter = struct {
     is_visible: bool = false,
     focus_index: usize = 0,
     scroll_index: usize = 0,
+    scroll_offset: usize = 0,
+    scroll_free: bool = false,
     on_did_change_visibility: Emitter(void),
     on_did_change: Emitter(void),
 
@@ -38,6 +40,8 @@ pub const NotificationsCenter = struct {
     pub fn show(self: *NotificationsCenter) void {
         self.focus_index = 0;
         self.scroll_index = 0;
+        self.scroll_offset = 0;
+        self.scroll_free = false;
         if (self.is_visible) {
             self.on_did_change.fire({}) catch {};
             return;
@@ -93,11 +97,13 @@ pub const NotificationsCenter = struct {
     }
     pub fn focusNext(self: *NotificationsCenter) void {
         self.focus_index = @min(self.focus_index + 1, self.model.notifications.items.len -| 1);
+        self.scroll_free = false;
         self.on_did_change.fire({}) catch {};
     }
     pub fn focusPrevious(self: *NotificationsCenter) void {
         self.focus_index -|= 1;
         self.scroll_index = @min(self.scroll_index, self.focus_index);
+        self.scroll_free = false;
         self.on_did_change.fire({}) catch {};
     }
 };

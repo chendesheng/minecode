@@ -78,8 +78,6 @@ const base_replace_background = ui.Color{ .r = 50, .g = 79, .b = 49 };
 const base_removed_background = ui.Color{ .r = 92, .g = 50, .b = 52 };
 const base_badge_background = ui.Color{ .r = 74, .g = 74, .b = 80 };
 const base_hover_background = ui.Color{ .r = 42, .g = 42, .b = 46 };
-const base_scrollbar_track_color = ui.Color{ .r = 30, .g = 32, .b = 40 };
-const base_scrollbar_thumb_color = ui.Color{ .r = 105, .g = 108, .b = 122 };
 
 pub const Action = enum { unhandled, handled, focus_editor };
 
@@ -193,7 +191,6 @@ pub const SearchView = struct {
     open_in_editor_hovered: bool = false,
     scroll: usize = 0,
     visible_rows: usize = 0,
-    scrollbar_drag: bool = false,
     last_rect: ui.Rect = .{},
     part_bounds: ui.Rect = .{},
     /// Rows above the search widget: one while the view paints its own
@@ -297,6 +294,7 @@ pub const SearchView = struct {
         const search_tree = try initSearchTree(self);
         errdefer search_tree.deinit();
         self.tree = search_tree;
+        self.tree.tree.view.widget.view.setSecondaryScrollObserver(.{ .context = self, .callback = onListScroll });
 
         widget.callbacks = .{
             .context = self,
@@ -543,7 +541,10 @@ pub const SearchView = struct {
 
     fn onListScroll(context: *anyopaque) void {
         const self: *SearchView = @ptrCast(@alignCast(context));
+        const view = &self.tree.tree.view.widget.view;
+        self.scroll = @intFromFloat(@max(0, @round(view.scroll_top)));
         self.list_focus.notifyScrollChanged();
+        if (self.body.element) |body| if (body.ownerDocument().defaultView()) |window| window.requestPresentation();
     }
 
     fn treeElementState(context: *anyopaque) ?list_service.TreeElementState {
@@ -1223,64 +1224,16 @@ pub const SearchView = struct {
             }
             return true;
         }
-        const has_scrollbar = width > 1 and self.rows.items.len > self.visible_rows and self.visible_rows > 0;
-        if (has_scrollbar and local_x == width - 1) {
-            const track_y = local_y - results_top;
-            const max_scroll = self.maxScroll();
-            const thumb_height = @min(
-                self.visible_rows,
-                @max(@as(usize, 1), (self.visible_rows * self.visible_rows) / self.rows.items.len),
-            );
-            if (self.visible_rows > thumb_height) {
-                const thumb_top = if (max_scroll == 0)
-                    0
-                else
-                    (self.scroll * (self.visible_rows - thumb_height)) / max_scroll;
-                if (self.tree.tree.view.widget.view.scroll_by_page and
-                    (event.kind == .down or event.kind == .click) and
-                    event.button == .left and
-                    track_y < self.visible_rows and
-                    (track_y < thumb_top or track_y >= thumb_top + thumb_height))
-                {
-                    if (track_y < thumb_top) {
-                        self.scroll -|= self.visible_rows;
-                    } else {
-                        self.scroll = @min(max_scroll, self.scroll + self.visible_rows);
-                    }
-                    self.scrollbar_drag = false;
-                    self.list_focus.notifyScrollChanged();
-                    return true;
-                }
-            }
-            switch (event.kind) {
-                .down, .click => self.scrollbar_drag = true,
-                .up => {
-                    self.scrollbar_drag = false;
-                    return true;
-                },
-                .move => if (!self.scrollbar_drag) return true,
-                else => {},
-            }
-            if (track_y < self.visible_rows) {
-                if (self.visible_rows > thumb_height) {
-                    self.scroll = @min(
-                        max_scroll,
-                        (track_y * max_scroll) / (self.visible_rows - thumb_height),
-                    );
-                    self.list_focus.notifyScrollChanged();
-                }
-            }
-            return true;
-        }
-        if (event.kind == .down or event.kind == .click) self.scrollbar_drag = false;
         if (event.kind == .wheel) {
-            if (event.delta_y > 0) {
-                self.scroll = @min(self.maxScroll(), self.scroll + 3);
-            } else if (event.delta_y < 0) {
-                self.scroll -|= 3;
+            if (self.tree.tree.view.widget.view.dom_host) |*host| {
+                _ = host.scroll_view.handleWheel(event);
+                return true;
             }
-            self.list_focus.notifyScrollChanged();
-            return true;
+            return false;
+        }
+        if (event.kind == .down or event.kind == .click) {
+            // Pointer events on the scrollbar column are handled by the
+            // ScrollView track listener before they reach the view.
         }
         const row = if (event.target != null) dom_list.getRowIndexFromEventTarget(event) orelse self.rows.items.len else local_y - results_top + self.scroll;
         if (row >= self.rows.items.len) {
@@ -1561,11 +1514,12 @@ pub const SearchView = struct {
                 @floatFromInt(rows),
             );
             const tree_view = self.tree.tree.view;
+            const scrollbar = theme_colors_mod.scrollbarStyle(self.theme);
+            tree_view.widget.view.setScrollbarStyle(scrollbar.track, scrollbar.thumb, scrollbar.hover, scrollbar.active);
             tree_view.widget.prepareRender(results_rect);
             self.syncTreeViewState();
             tree_view.widget.view.setScrollTop(@floatFromInt(self.scroll));
             try self.tree.renderDom(doc, root, results_rect, background);
-            self.scroll = @intFromFloat(@max(0, @round(tree_view.widget.view.scroll_top)));
         } else {
             self.detachTreeDom();
         }

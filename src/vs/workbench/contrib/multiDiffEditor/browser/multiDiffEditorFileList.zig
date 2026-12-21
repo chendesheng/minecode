@@ -516,6 +516,8 @@ pub const MultiDiffEditorFileList = struct {
         if (width == 0 or height == 0) return;
         try self.dom_body.mount(self.widget.impl.host.parent);
         const root = try self.dom_body.layout(x, y, width, height, background);
+        const scrollbar = @import("../../../browser/themeColors.zig").scrollbarStyle(self.theme);
+        self.tree.view.widget.view.setScrollbarStyle(scrollbar.track, scrollbar.thumb, scrollbar.hover, scrollbar.active);
         try self.tree.renderDom(root.ownerDocument(), root, rect, background);
     }
 

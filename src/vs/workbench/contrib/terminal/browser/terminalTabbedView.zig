@@ -3,7 +3,8 @@
 // The tab list, toolbar and vertical dividers share the window document
 // with the emulator text runs. Mouse reporting to the PTY uses coordinates
 // relative to the targeted pane. The active emulator publishes its caret
-// in cells relative to the focused terminal container.
+// in cells relative to the focused terminal container. The tab strip scrolls
+// through a retained `ui.ScrollView` below the terminal toolbar.
 
 const std = @import("std");
 const ui = @import("ui");
@@ -36,6 +37,8 @@ pub const TerminalTabbedView = struct {
     terminals: @import("../../../../base/browser/ui/viewBody.zig").ViewBody = .{},
     body: @import("../../../../base/browser/ui/viewBody.zig").ViewBody = .{},
     dom_signature: ?u64 = null,
+    tabs_scroll: ?*ui.ScrollView = null,
+    tabs_scroll_allocator: ?std.mem.Allocator = null,
 
     pub fn mount(self: *TerminalTabbedView, parent: *ui.Node) !void {
         try self.terminals.mountWithListener(parent, self.inputListener());
@@ -215,6 +218,9 @@ pub const TerminalTabbedView = struct {
     pub fn unmount(self: *TerminalTabbedView) void {
         self.cancelDrag();
         self.service = null;
+        if (self.tabs_scroll) |view| if (self.tabs_scroll_allocator) |allocator| allocator.destroy(view);
+        self.tabs_scroll = null;
+        self.tabs_scroll_allocator = null;
         self.terminals.deinit();
         self.body.deinit();
         self.dom_signature = null;
@@ -451,6 +457,9 @@ pub const TerminalTabbedView = struct {
             };
         }
         if (event.kind == .wheel and (hit == .tab or hit == .empty_tabs or hit == .split or hit == .kill) and event.y != rect.y.snap()) {
+            if (self.tabs_scroll) |view| {
+                if (view.handleWheel(event)) return true;
+            }
             list.scroll(event.delta_y, service.count(), geometry.tabs.h.snap());
             if (self.list_focus) |*focus| focus.notifyScrollChanged();
             return true;
@@ -717,6 +726,71 @@ pub const TerminalTabbedView = struct {
         if (tabs_resized) if (self.list_focus) |*focus| focus.notifyScrollChanged();
     }
 
+    fn configureTabsScroll(
+        self: *TerminalTabbedView,
+        doc: *ui.Document,
+        parent: *ui.Node,
+        service: *const TerminalService,
+        left: usize,
+        top: usize,
+        width: usize,
+        height: usize,
+        palette: ?*const ThemeColors,
+    ) !*ui.ScrollView {
+        const style = @import("../../../browser/themeColors.zig").scrollbarStyle(palette);
+        const panel_bg = tabs.color(palette, "panel.background", .{ 30, 30, 33 });
+        const options: ui.ScrollViewOptions = .{
+            .left = @floatFromInt(left),
+            .top = @floatFromInt(top),
+            .width = width,
+            .height = height,
+            .content_height = service.count(),
+            .initial_scroll = @min(self.tab_list.first_visible, service.count() -| height),
+            .scrollbar = true,
+            .track_color = style.track,
+            .thumb_color = style.thumb,
+            .thumb_hover_color = style.hover,
+            .thumb_active_color = style.active,
+            .always_consume_mouse_wheel = true,
+            .wheel_scroll_scale = 1,
+            .background = panel_bg,
+            .on_scroll = .{ .context = self, .callback = onTabsScroll },
+        };
+        if (self.tabs_scroll) |view| {
+            if (view.doc == doc) {
+                if (view.root.parent != parent) _ = try parent.appendChild(view.root);
+                view.contentNode().clearChildren();
+                try view.reconfigure(options);
+                try view.root.setAttribute("role", "listbox");
+                try view.root.setAttribute("data-terminal", "empty_tabs");
+                return view;
+            }
+            if (self.tabs_scroll_allocator) |allocator| allocator.destroy(view);
+            self.tabs_scroll = null;
+            self.tabs_scroll_allocator = null;
+        }
+        const allocator = doc.allocator;
+        const view = try allocator.create(ui.ScrollView);
+        errdefer allocator.destroy(view);
+        try view.init(doc, parent, options);
+        try view.root.setAttribute("role", "listbox");
+        try view.root.setAttribute("data-terminal", "empty_tabs");
+        self.tabs_scroll = view;
+        self.tabs_scroll_allocator = allocator;
+        return view;
+    }
+
+    fn onTabsScroll(context: ?*anyopaque, _: usize, top: usize) void {
+        const self: *TerminalTabbedView = @ptrCast(@alignCast(context orelse return));
+        const service = self.service orelse return;
+        const height = self.visible_tabs;
+        const next = @min(top, service.count() -| height);
+        if (self.tab_list.first_visible == next) return;
+        self.tab_list.first_visible = next;
+        if (self.list_focus) |*focus| focus.notifyScrollChanged();
+        if (self.body.element) |element| if (element.ownerDocument().defaultView()) |window| window.requestPresentation();
+    }
+
     fn renderChromeDom(
         self: *TerminalTabbedView,
         service: *const TerminalService,
@@ -739,17 +813,27 @@ pub const TerminalTabbedView = struct {
         const root = try self.body.layout(rect.x.snap(), rect.y.snap(), width, height, null);
         root.setPointerEvents(false);
         if (self.dom_signature != signature or root.firstChild() == null) {
-            root.clearChildren();
             const doc = root.ownerDocument();
             const origin_x = rect.x.snap();
             const origin_y = rect.y.snap();
+            const tabs_scroll_root: ?*ui.Node = if (self.tabs_scroll) |view| view.root else null;
+            var existing = root.firstChild();
+            while (existing) |node| {
+                existing = node.next;
+                if (node != tabs_scroll_root) node.remove();
+            }
             if (l.sash_x) |sash| {
                 const tabs_left = l.tabs.x.snap() -| origin_x;
                 const tabs_top = l.tabs.y.snap() -| origin_y;
                 const tabs_width = l.tabs.w.snap();
                 const tabs_height = l.tabs.h.snap();
-                try tabs.renderDom(doc, root, service, &self.tab_list, tabs_left, tabs_top, tabs_width, tabs_height, palette);
+                const tabs_view = try self.configureTabsScroll(doc, root, service, tabs_left, tabs_top, tabs_width, tabs_height, palette);
+                try tabs.renderRows(doc, tabs_view.contentNode(), service, &self.tab_list, tabs_view.viewportWidth(), tabs_height, palette);
                 try appendDivider(doc, root, sash -| origin_x, tabs_top, tabs_height, panel_bg, palette, null, tabSashState(l, config));
+            } else if (tabs_scroll_root) |scroll_root| {
+                var style_value = scroll_root.style();
+                style_value.display = .none;
+                try scroll_root.setStyle(style_value);
             }
             if (chrome_toolbar) |t| {
                 try appendToolbarDom(doc, root, t, active_title, rect, palette);

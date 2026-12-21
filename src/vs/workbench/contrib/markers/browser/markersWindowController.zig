@@ -133,6 +133,7 @@ pub const Controller = struct {
             .view_id = @import("../common/markers.zig").Markers.MARKERS_VIEW_ID,
         };
         self.view.?.icon_listener = try self.factory.icons.bindIcons(&self.view.?);
+        self.view.?.setThemePalette(self.factory.icons.palette);
         try self.view.?.bindConfiguration(workspace, configuration_api);
         self.view.?.layout_service = (try accessor.get(@import("../../../services/layout/browser/layoutService.zig").layout_service_id)).*;
         self.view.?.labels = (try accessor.get(@import("../../../../platform/label/common/label.zig").label_service_id)).*;

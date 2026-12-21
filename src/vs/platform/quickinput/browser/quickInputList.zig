@@ -12,7 +12,8 @@
 //         entry > separator, entry > action bar
 //
 // `renderDom` rebuilds that subtree only when a state/theme/size fingerprint
-// changes. The input element survives those updates.
+// changes. The input element and the retained `ui.ScrollView` that owns the
+// list viewport and themed scrollbar survive those updates.
 //
 // Terminal adaptations: a terminal row is one cell high, so upstream's second
 // text row (detail) follows the description on the same row. `text-overflow:
@@ -143,6 +144,7 @@ pub const QuickPickWidget = struct {
     over_list: bool = false,
     over_thumb: bool = false,
     drag: ?struct { state: ScrollbarState, start_y: usize } = null,
+    list_scroll_view: ?*ui.ScrollView = null,
     action_context: ?*anyopaque = null,
     on_action: ?*const fn (*anyopaque, *QuickPick, usize, model.ItemAction) void = null,
     input: ui.InputBox,
@@ -264,6 +266,8 @@ pub const QuickPickWidget = struct {
     }
 
     pub fn deinit(self: *QuickPickWidget) void {
+        if (self.list_scroll_view) |view| self.allocator.destroy(view);
+        self.list_scroll_view = null;
         self.description_hover.hide();
         if (self.list_focus) |*focus| focus.deinit();
         self.list_focus = null;
@@ -344,10 +348,11 @@ pub const QuickPickWidget = struct {
                 .height = .{ .cells = @floatFromInt(layout.height) },
                 .background = self.colors.background,
             });
+            const scroll_root: ?*ui.Node = if (self.list_scroll_view) |view| view.root else null;
             var child = root.firstChild();
             while (child) |node| {
                 child = node.next;
-                if (node != self.input_row) node.remove();
+                if (node != self.input_row and node != scroll_root) node.remove();
             }
             try self.buildDom(doc, root, picker, layout);
             if (!defer_focus) self.updateFocus(picker, opening);
@@ -432,8 +437,8 @@ pub const QuickPickWidget = struct {
             _ = try root.appendChild(focus);
         }
 
-        try self.buildList(doc, root, picker, layout, inner_y);
-        try self.buildScrollbar(doc, root, layout, inner_x, inner_y, inner.width);
+        const list_view = try self.configureListScrollView(doc, root, picker, layout, inner_y);
+        try self.buildList(doc, root, picker, layout, inner_y, list_view);
         try self.buildProgress(doc, root, layout);
         // Full-width list rows would otherwise paint over the frame edges.
         try self.buildFrame(doc, root, layout);
@@ -598,6 +603,72 @@ pub const QuickPickWidget = struct {
         }
     }
 
+    fn configureListScrollView(
+        self: *QuickPickWidget,
+        doc: *ui.Document,
+        root: *ui.Node,
+        picker: *QuickPick,
+        layout: Layout,
+        inner_y: usize,
+    ) !*ui.ScrollView {
+        const overflowing = picker.rows.items.len > layout.list_rows;
+        const list_width = layout.width -| (if (overflowing) layout.inset else 0);
+        const options: ui.ScrollViewOptions = .{
+            .left = 0,
+            .top = @floatFromInt(inner_y + 1),
+            .width = list_width,
+            .height = layout.list_rows,
+            .content_height = picker.rows.items.len,
+            .initial_scroll = picker.scroll_top,
+            .scrollbar = true,
+            .vertical_visibility = .auto,
+            .handle_mouse_wheel = true,
+            .wheel_scroll_scale = 3,
+            .always_consume_mouse_wheel = true,
+            .scroll_by_page = self.scroll_by_page,
+            .background = self.colors.background,
+            .track_color = null,
+            .thumb_color = self.styles.scrollbar_background,
+            .thumb_hover_color = self.styles.scrollbar_hover_background,
+            .thumb_active_color = self.styles.scrollbar_active_background,
+            .on_scroll = .{ .context = self, .callback = onListScroll },
+        };
+        if (self.list_scroll_view) |view| {
+            if (view.doc == doc) {
+                if (view.root.parent != root) _ = try root.appendChild(view.root);
+                view.contentNode().clearChildren();
+                try view.reconfigure(options);
+                try self.finishListScrollView(view);
+                return view;
+            }
+            self.allocator.destroy(view);
+            self.list_scroll_view = null;
+        }
+        const view = try self.allocator.create(ui.ScrollView);
+        errdefer self.allocator.destroy(view);
+        try view.init(doc, root, options);
+        self.list_scroll_view = view;
+        try self.finishListScrollView(view);
+        return view;
+    }
+
+    fn finishListScrollView(self: *QuickPickWidget, view: *ui.ScrollView) !void {
+        if (view.track) |track| try track.setAttribute("data-part", "scrollbar");
+        view.setScrollbarVisible(self.scrollbar_visible and self.scrollbar != null);
+    }
+
+    fn onListScroll(context: ?*anyopaque, _: usize, top: usize) void {
+        const self: *QuickPickWidget = @ptrCast(@alignCast(context orelse return));
+        const picker = self.active_picker orelse return;
+        const max_scroll = picker.rows.items.len -| self.layout.list_rows;
+        const next = @min(top, max_scroll);
+        if (picker.scroll_top == next) return;
+        picker.scroll_top = next;
+        self.dom_dirty = true;
+        if (self.list_focus) |*focus| focus.notifyScrollChanged();
+        if (self.controller.container) |container| if (container.ownerDocument().defaultView()) |window| window.requestPresentation();
+    }
+
     fn buildList(
         self: *QuickPickWidget,
         doc: *ui.Document,
@@ -605,14 +676,31 @@ pub const QuickPickWidget = struct {
         picker: *QuickPick,
         layout: Layout,
         inner_y: usize,
+        scroll: *ui.ScrollView,
     ) !void {
+        _ = root;
+        _ = inner_y;
         if (layout.list_rows == 0 or layout.list_rows > picker.rows.items.len) return;
+        const content = scroll.contentNode();
         const top = picker.scroll_top;
-        for (picker.rows.items[top..][0..layout.list_rows], 0..) |index, visible| {
+        const row_width = scroll.viewportWidth();
+        for (picker.rows.items[top..][0..layout.list_rows], 0..) |index, offset| {
             if (index >= picker.items.items.len) continue;
             const entry = picker.items.items[index].item;
-            try self.buildRow(doc, root, picker, entry, index, inner_y + 1 + visible, layout.width);
+            try self.buildRow(doc, content, picker, entry, index, top + offset, row_width);
         }
+    }
+
+    pub fn handlesScrollbarEvent(self: *const QuickPickWidget, event: *const ui.MouseEvent) bool {
+        const view = if (self.list_scroll_view) |value| value else return false;
+        if (view.isScrollbarDragging()) return true;
+        if (event.kind == .wheel) {
+            const target = event.target orelse return false;
+            return view.root.contains(target);
+        }
+        const target = event.target orelse return false;
+        if (view.track) |track| if (track.contains(target)) return true;
+        return false;
     }
 
     fn buildRow(
@@ -806,34 +894,6 @@ pub const QuickPickWidget = struct {
                 }
             }
         }
-    }
-
-    fn buildScrollbar(
-        self: *QuickPickWidget,
-        doc: *ui.Document,
-        root: *ui.Node,
-        layout: Layout,
-        inner_x: usize,
-        inner_y: usize,
-        inner_width: usize,
-    ) !void {
-        const state = self.scrollbar orelse return;
-        if (!self.scrollbar_visible or inner_width < 2 or layout.list_rows == 0) return;
-        const y = @as(f64, @floatFromInt(inner_y + 1)) + state.getSliderPosition();
-        const top = ui.cell.snap(y);
-        const bottom = ui.cell.snap(y + state.getSliderSize());
-        const height = @max(bottom -| top, @as(usize, 1));
-        const bar = try doc.createElement(.div);
-        try bar.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = @floatFromInt(inner_x + inner_width - 1) },
-            .top = .{ .cells = @floatFromInt(top) },
-            .width = .{ .cells = 1 },
-            .height = .{ .cells = @floatFromInt(height) },
-            .background = self.scrollbarColor(),
-        });
-        try bar.setAttribute("data-part", "scrollbar");
-        _ = try root.appendChild(bar);
     }
 
     fn buildProgress(self: *QuickPickWidget, doc: *ui.Document, root: *ui.Node, layout: Layout) !void {
@@ -1033,13 +1093,15 @@ pub const QuickPickWidget = struct {
             const elapsed = now - picker.busy_since_ms - busy_delay_ms;
             timeout = @min(timeout, if (elapsed < 0) -elapsed else progress_frame_ms - @mod(elapsed, progress_frame_ms));
         }
-        if (self.scrollbar_visible and !self.over_list and self.drag == null)
+        const dragging = self.drag != null or (if (self.list_scroll_view) |view| view.isScrollbarDragging() else false);
+        if (self.scrollbar_visible and !self.over_list and !dragging)
             timeout = @min(timeout, @max(0, self.scrollbar_hide_at - now));
         return @intCast(timeout);
     }
 
     fn showScrollbar(self: *const QuickPickWidget, now: i64) bool {
-        return self.scrollbar != null and (self.over_list or self.drag != null or now < self.scrollbar_hide_at);
+        const dragging = self.drag != null or (if (self.list_scroll_view) |view| view.isScrollbarDragging() else false);
+        return self.scrollbar != null and (self.over_list or dragging or now < self.scrollbar_hide_at);
     }
 
     fn updateScrollbar(self: *QuickPickWidget, picker: *QuickPick, layout: Layout, now: i64) void {
@@ -1063,6 +1125,7 @@ pub const QuickPickWidget = struct {
         self.drag = null;
         self.scrollbar = null;
         self.scrollbar_visible = false;
+        if (self.list_scroll_view) |view| view.setScrollbarVisible(false);
         self.focused_action = null;
         self.ok_focused = false;
         self.setListFocused(false);
@@ -1292,6 +1355,7 @@ pub const QuickPickWidget = struct {
                 const delta = @as(f64, @floatFromInt(event.y)) - @as(f64, @floatFromInt(drag.start_y));
                 const desired = drag.state.getDesiredScrollPositionFromDelta(delta);
                 picker.scroll_top = @min(picker.rows.items.len -| inner.list_rows, ui.cell.snap(@max(0, desired)));
+                if (self.list_scroll_view) |view| _ = view.scrollTo(picker.scroll_top);
                 if (event.kind == .up) self.drag = null;
                 self.over_list = event.x >= inner.x and event.x < inner.x + inner.width and event.y > inner.y and event.y < inner.y + inner.height;
                 return true;
@@ -1333,21 +1397,24 @@ pub const QuickPickWidget = struct {
                 self.over_thumb = offset >= state.getSliderPosition() and offset < state.getSliderPosition() + state.getSliderSize();
                 self.hover_index = null;
                 self.description_hover.hide();
-                if ((event.kind == .down or event.kind == .click) and event.button == .left) {
-                    var initial = state;
-                    if (!self.over_thumb) {
-                        const desired = if (self.scroll_by_page)
-                            state.getDesiredScrollPositionFromOffsetPaged(offset)
-                        else
-                            state.getDesiredScrollPositionFromOffset(offset);
-                        picker.scroll_top = @min(picker.rows.items.len -| inner.list_rows, ui.cell.snap(@max(0, desired)));
-                        _ = initial.setScrollPosition(@floatFromInt(picker.scroll_top));
-                    }
-                    if (event.kind == .down) self.drag = .{ .state = initial, .start_y = event.y };
+                var initial = state;
+                if ((event.kind == .down or event.kind == .click) and event.button == .left and !self.over_thumb) {
+                    const desired = if (self.scroll_by_page)
+                        state.getDesiredScrollPositionFromOffsetPaged(offset)
+                    else
+                        state.getDesiredScrollPositionFromOffset(offset);
+                    picker.scroll_top = @min(picker.rows.items.len -| inner.list_rows, ui.cell.snap(@max(0, desired)));
+                    _ = initial.setScrollPosition(@floatFromInt(picker.scroll_top));
+                }
+                if (event.kind == .down and event.button == .left) self.drag = .{ .state = initial, .start_y = event.y };
+                if (self.list_scroll_view) |view| {
+                    view.setScrollbarHovered(self.over_thumb);
+                    _ = view.scrollTo(picker.scroll_top);
                 }
                 return true;
             }
         }
+        if (self.list_scroll_view) |view| view.setScrollbarHovered(false);
         const index = self.layoutIndex(picker, row);
         if (event.kind == .move) {
             self.hover_index = index;
@@ -1401,6 +1468,7 @@ pub const QuickPickWidget = struct {
             } else if (event.delta_y < 0) {
                 picker.scroll_top = picker.scroll_top -| 3;
             }
+            if (self.list_scroll_view) |view| _ = view.scrollTo(picker.scroll_top);
             return true;
         }
         return true;
@@ -2044,6 +2112,41 @@ test "QuickPickWidget: overflow scrollbar reveals on hover, pages by track and d
     try picker.setItems(items[0..2]);
     _ = try renderTestWidget(widget, &window, &picker, 1100);
     try std.testing.expect(widget.scrollbar == null);
+}
+
+test "QuickPickWidget: DOM scrollbar drags and wheel scrolls through the retained ScrollView" {
+    const allocator = std.testing.allocator;
+    var window = try ui.Window.init(allocator, .{ .cols = 80, .rows = 26 });
+    defer window.deinit();
+    window.document().setRoot(try window.document().createElement(.div));
+    const widget = try QuickPickWidget.init(allocator);
+    defer widget.deinit();
+    var picker = try QuickPick.init(allocator, std.testing.io);
+    defer picker.deinit();
+    const items: [60]model.QuickPickItem = @splat(.{ .item = .{ .label = "file" } });
+    try picker.setItems(&items);
+    picker.show();
+    const layout = try renderTestWidget(widget, &window, &picker, 0);
+    const inner = layout.content();
+    const x = inner.x + inner.width - 1;
+    const y = inner.y + 1;
+    const doc = window.document();
+
+    var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = x, .y = y };
+    _ = try window.dispatchMouseAt(&down);
+    try std.testing.expect(doc.pointer_capture != null);
+    var move = ui.MouseEvent{ .kind = .move, .button = .left, .x = x, .y = inner.y + inner.height + 4 };
+    _ = try window.dispatchMouseAt(&move);
+    try std.testing.expect(picker.scroll_top > 0);
+    var up = ui.MouseEvent{ .kind = .up, .button = .left, .x = x, .y = inner.y + inner.height + 4 };
+    _ = try window.dispatchMouseAt(&up);
+    try std.testing.expect(doc.pointer_capture == null);
+
+    picker.scroll_top = 0;
+    _ = try renderTestWidget(widget, &window, &picker, 10);
+    var wheel = ui.MouseEvent{ .kind = .wheel, .x = inner.x + 2, .y = y, .delta_y = 1 };
+    _ = try window.dispatchMouseAt(&wheel);
+    try std.testing.expect(picker.scroll_top > 0);
 }
 
 test "QuickPickWidget: session title, password and validation render without exposing value" {

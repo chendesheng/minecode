@@ -52,9 +52,8 @@ pub const SettingsEditor2 = struct {
     hide_search_toc: bool = false,
     origin_x: usize = 0,
     origin_y: usize = 0,
-    results_view: ?ui.ScrollView = null,
-    toc_view: ?ui.ScrollView = null,
-    drag: ?struct { toc: bool, grab: usize } = null,
+    results_view: ?*ui.ScrollView = null,
+    toc_view: ?*ui.ScrollView = null,
     enum_controls: std.AutoHashMapUnmanaged(usize, *ui.Select) = .empty,
     checkboxes: std.AutoHashMapUnmanaged(usize, *Toggle) = .empty,
     open_enum_on_paint: bool = false,
@@ -146,10 +145,13 @@ pub const SettingsEditor2 = struct {
 
     fn deinitFields(self: *SettingsEditor2) void {
         if (self.configuration_listener) |listener| listener.dispose();
-        if (self.window) |window| window.releasePointer(self);
         self.checkboxes.deinit(self.allocator);
         self.enum_controls.deinit(self.allocator);
         self.toc.deinit();
+        if (self.toc_view) |view| self.allocator.destroy(view);
+        if (self.results_view) |view| self.allocator.destroy(view);
+        self.toc_view = null;
+        self.results_view = null;
         self.row_arena.deinit();
         self.rows.deinit(self.allocator);
         self.query.deinit(self.allocator);
@@ -587,8 +589,6 @@ pub const SettingsEditor2 = struct {
         }
         self.enum_controls.clearRetainingCapacity();
         self.checkboxes.clearRetainingCapacity();
-        self.results_view = null;
-        self.toc_view = null;
         const resized = self.width != w;
         self.width = w;
         self.height = h;
@@ -620,10 +620,12 @@ pub const SettingsEditor2 = struct {
         // so preserve that focus across replacement of its DOM node.
         const restore_select = if (doc.focusedElement()) |target| target.isSelect() and body.contains(target) else false;
         self.disposeRenderedControls();
+        const toc_root: ?*ui.Node = if (self.toc_view) |view| view.root else null;
+        const results_root: ?*ui.Node = if (self.results_view) |view| view.root else null;
         var child = body.firstChild();
         while (child) |node| {
             child = node.next;
-            if (node != self.search_container and node != field) node.remove();
+            if (node != self.search_container and node != field and node != toc_root and node != results_root) node.remove();
         }
         _ = self.render_arena.reset(.retain_capacity);
         try body.setStyle(.{
@@ -642,10 +644,14 @@ pub const SettingsEditor2 = struct {
         self.search_box.focus_background = input_bg;
         self.search_box.placeholder_color = if (palette) |p| p.colorOr("input.placeholderForeground", dim) else dim;
         if (self.show_defaults) {
+            if (self.toc_view) |view| view.setHidden(true);
+            if (self.results_view) |view| view.setHidden(true);
             try self.renderDefaultSettings(doc, fg, dim, selection, border);
             if (self.search_container) |container| try container.setStyle(.{ .display = .none });
             return;
         }
+        if (self.toc_view) |view| view.setHidden(true);
+        if (self.results_view) |view| view.setHidden(true);
         try self.renderHeader(doc, fg, dim);
         try self.renderBody(doc, fg, selection, accent);
         if (restore_select and doc.focusedElement() == null) {
@@ -709,8 +715,8 @@ pub const SettingsEditor2 = struct {
         while (count.next()) |_| total += 1;
         const visible = self.height -| 3;
         if (visible == 0) return;
-        self.results_view = try self.createScrollView(doc, 0, 2, self.width, visible, total, self.defaults_scroll);
-        const view = &self.results_view.?;
+        if (self.toc_view) |view| view.setHidden(true);
+        const view = try self.configureScrollView(&self.results_view, doc, false, 0, 2, self.width, visible, total, self.defaults_scroll);
         self.defaults_scroll = view.scrollTop();
         var lines = std.mem.splitScalar(u8, text, '\n');
         var index: usize = 0;
@@ -836,25 +842,69 @@ pub const SettingsEditor2 = struct {
         if (self.status_message) |message| try addText(self.body.?, 1, 2, width -| 2, message, .{ .color = dim });
     }
 
-    fn createScrollView(self: *SettingsEditor2, doc: *ui.Document, x: usize, y: usize, w: usize, h: usize, content: usize, offset: usize) !ui.ScrollView {
-        var view: ui.ScrollView = undefined;
-        const thumb = ui.scroll_view.default_thumb_color;
-        try view.init(doc, self.body.?, .{
+    fn configureScrollView(
+        self: *SettingsEditor2,
+        slot: *?*ui.ScrollView,
+        doc: *ui.Document,
+        toc: bool,
+        x: usize,
+        y: usize,
+        w: usize,
+        h: usize,
+        content: usize,
+        offset: usize,
+    ) !*ui.ScrollView {
+        const style = theme_colors.scrollbarStyle(self.palette);
+        const options: ui.ScrollViewOptions = .{
             .left = @floatFromInt(x),
             .top = @floatFromInt(y),
             .width = w,
             .height = h,
             .content_height = content,
             .initial_scroll = offset,
-            .handle_mouse_wheel = false,
-            .handle_scrollbar = false,
-            .track_color = null,
-            .thumb_color = if (self.palette) |palette| palette.colorOr("scrollbarSlider.background", thumb) else thumb,
-        });
+            .handle_mouse_wheel = true,
+            .handle_scrollbar = true,
+            .wheel_scroll_scale = 1,
+            .track_color = style.track,
+            .thumb_color = style.thumb,
+            .thumb_hover_color = style.hover,
+            .thumb_active_color = style.active,
+            .on_scroll = .{ .context = self, .callback = if (toc) onTocScroll else onResultsScroll },
+        };
+        if (slot.*) |view| {
+            if (view.doc == doc) {
+                if (self.body) |body| {
+                    if (view.root.parent != body) _ = try body.appendChild(view.root);
+                }
+                view.contentNode().clearChildren();
+                try view.reconfigure(options);
+                return view;
+            }
+            self.allocator.destroy(view);
+            slot.* = null;
+        }
+        const view = try self.allocator.create(ui.ScrollView);
+        errdefer self.allocator.destroy(view);
+        try view.init(doc, self.body.?, options);
+        slot.* = view;
         return view;
     }
 
+    fn onTocScroll(context: ?*anyopaque, _: usize, top: usize) void {
+        const self: *SettingsEditor2 = @ptrCast(@alignCast(context orelse return));
+        self.toc.scroll = top;
+        if (self.body) |body| if (body.ownerDocument().defaultView()) |window| window.requestPresentation();
+    }
+
+    fn onResultsScroll(context: ?*anyopaque, _: usize, top: usize) void {
+        const self: *SettingsEditor2 = @ptrCast(@alignCast(context orelse return));
+        if (self.show_defaults) self.defaults_scroll = top else self.scroll_top = top;
+        if (self.body) |body| if (body.ownerDocument().defaultView()) |window| window.requestPresentation();
+    }
+
     fn renderBody(self: *SettingsEditor2, doc: *ui.Document, fg: ui.Color, selection: ui.Color, accent: ui.Color) !void {
+        if (self.toc_view) |view| view.setHidden(true);
+        if (self.results_view) |view| view.setHidden(true);
         const start = self.bodyTop();
         if (self.query.items.len != 0 and self.settings_count == 0) {
             const link = self.clearFiltersRect();
@@ -869,8 +919,7 @@ pub const SettingsEditor2 = struct {
         if (self.listHeight() == 0) return;
         const toc_width = self.tocWidth();
         if (toc_width > 0) {
-            self.toc_view = try self.createScrollView(doc, 0, start, toc_width, self.listHeight(), self.toc.rows.items.len, self.toc.scroll);
-            const view = &self.toc_view.?;
+            const view = try self.configureScrollView(&self.toc_view, doc, true, 0, start, toc_width, self.listHeight(), self.toc.rows.items.len, self.toc.scroll);
             self.toc.scroll = view.scrollTop();
             for (self.toc.rows.items[@min(self.toc.scroll, self.toc.rows.items.len)..], 0..) |entry, index| {
                 if (index >= view.viewport_height) break;
@@ -885,10 +934,11 @@ pub const SettingsEditor2 = struct {
                 try addText(view.contentNode(), label_x, y, label_width, entry.group.label, .{ .color = fg, .bold = selected, .text_overflow = .ellipsis });
                 try addText(view.contentNode(), label_x + label_width, y, count.len, count, .{ .color = fg });
             }
+        } else if (self.toc_view) |view| {
+            view.setHidden(true);
         }
         const list_width = self.width -| self.listX();
-        self.results_view = try self.createScrollView(doc, self.listX(), start, list_width, self.listHeight(), self.content_height, self.scroll_top);
-        const view = &self.results_view.?;
+        const view = try self.configureScrollView(&self.results_view, doc, false, self.listX(), start, list_width, self.listHeight(), self.content_height, self.scroll_top);
         self.scroll_top = view.scrollTop();
         const x = 1;
         const width = list_width -| 2;
@@ -1840,70 +1890,11 @@ pub const SettingsEditor2 = struct {
     }
 
     fn scrollView(self: *SettingsEditor2, toc: bool) ?*ui.ScrollView {
-        const view = if (toc) &self.toc_view else &self.results_view;
-        return if (view.*) |*v| v else null;
+        return if (toc) self.toc_view else self.results_view;
     }
 
     fn saveScroll(self: *SettingsEditor2, toc: bool, view: *const ui.ScrollView) void {
         if (toc) self.toc.scroll = view.scrollTop() else if (self.show_defaults) self.defaults_scroll = view.scrollTop() else self.scroll_top = view.scrollTop();
-    }
-
-    fn dragScroll(self: *SettingsEditor2, y: usize) void {
-        const drag = self.drag orelse return;
-        const view = self.scrollView(drag.toc) orelse return;
-        view.scrollThumbTo((y + self.origin_y) -| ui.cell.snap(view.root.boundingRect().floatY()), drag.grab);
-        self.saveScroll(drag.toc, view);
-    }
-
-    fn capturedScroll(ctx: *anyopaque, input: windowDispatch.PointerInput) bool {
-        const self: *SettingsEditor2 = @ptrCast(@alignCast(ctx));
-        self.dragScroll(input.y -| self.origin_y);
-        if (input.kind != .move) self.drag = null;
-        return true;
-    }
-
-    fn cancelScroll(ctx: *anyopaque) void {
-        const self: *SettingsEditor2 = @ptrCast(@alignCast(ctx));
-        self.drag = null;
-    }
-
-    fn handleScrollMouse(self: *SettingsEditor2, event: *const ui.MouseEvent) bool {
-        if (self.drag != null and (event.kind == .move or event.kind == .up)) {
-            self.dragScroll(event.y);
-            if (event.kind == .up) {
-                self.drag = null;
-                if (self.window) |window| window.releasePointer(self);
-            }
-            return true;
-        }
-        const toc = !self.show_defaults and event.x < self.tocWidth();
-        const view = self.scrollView(toc) orelse return false;
-        var rect = view.root.boundingRect();
-        rect.x = rect.x.sub(ui.LayoutUnit.fromUsize(self.origin_x));
-        rect.y = rect.y.sub(ui.LayoutUnit.fromUsize(self.origin_y));
-        if (event.x < rect.x.snap() or event.x >= rect.right().snap() or event.y < rect.y.snap() or event.y >= rect.bottom().snap()) return false;
-        if (event.kind == .wheel) {
-            _ = view.scrollBy(event.delta_y);
-            self.saveScroll(toc, view);
-            return true;
-        }
-        if (!view.hasVerticalScrollbar() or event.x < rect.x.snap() + view.viewportWidth()) return false;
-        if (event.kind == .down and event.button == .left) {
-            const row = event.y - rect.y.snap();
-            const thumb = view.verticalThumbTop();
-            const on_thumb = row >= thumb and row < thumb + view.thumb_height;
-            if (!on_thumb and self.input.configuration.getBool("workbench.list.scrollByPage", false)) {
-                const page: i32 = @intCast(view.viewport_height);
-                _ = view.scrollBy(if (row < thumb) -page else page);
-                self.saveScroll(toc, view);
-                return true;
-            }
-            const grab = if (on_thumb) row - thumb else view.thumb_height / 2;
-            self.drag = .{ .toc = toc, .grab = grab };
-            self.dragScroll(event.y);
-            if (self.window) |window| window.capturePointer(.{ .context = self, .dispatch = capturedScroll, .cancel = cancelScroll });
-        }
-        return true;
     }
 
     // Controls receive the original window event. Only uncanceled presses
@@ -1931,7 +1922,6 @@ pub const SettingsEditor2 = struct {
 
     fn handleMouseDefault(self: *SettingsEditor2, event: *const ui.MouseEvent) !bool {
         const toc_width = self.tocWidth();
-        if (self.handleScrollMouse(event)) return true;
         if (self.show_defaults) return false;
         if (event.kind != .down) return false;
         // The window activates buttons and checkboxes on matching release.

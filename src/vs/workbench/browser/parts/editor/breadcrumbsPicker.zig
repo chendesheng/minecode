@@ -228,16 +228,20 @@ const DomLayer = struct {
     cols: usize = 0,
     rows: usize = 0,
     cell_borders: bool = false,
-    scroll_view: ?ui.ScrollView = null,
-    scrollbar_grab: ?usize = null,
+    scroll_view: ?*ui.ScrollView = null,
+    scroll_root: ?*ui.Node = null,
 
     const Prepared = struct { node: *ui.Node, rebuild: bool };
 
-    fn deinit(self: *DomLayer) void {
+    fn deinit(self: *DomLayer, allocator: std.mem.Allocator) void {
         if (self.node) |node| {
             node.remove();
             node.release();
         }
+        if (self.scroll_root) |root| root.release();
+        if (self.scroll_view) |view| allocator.destroy(view);
+        self.scroll_root = null;
+        self.scroll_view = null;
         self.node = null;
         self.document = null;
         self.visible = false;
@@ -260,6 +264,7 @@ const DomLayer = struct {
     /// Returns the layer node and whether the caller must rebuild its content.
     fn prepare(
         self: *DomLayer,
+        allocator: std.mem.Allocator,
         parent: *ui.Node,
         cols: usize,
         rows: usize,
@@ -271,10 +276,15 @@ const DomLayer = struct {
                 node.remove();
                 node.release();
             }
+            if (self.scroll_root) |root| root.release();
+            if (self.scroll_view) |view| allocator.destroy(view);
+            self.scroll_root = null;
+            self.scroll_view = null;
             self.node = null;
             self.document = document;
             self.visible = false;
             self.dirty = true;
+            self.scroll_view = null;
         }
         if (self.node == null) {
             const node = try document.createElement(.div);
@@ -289,7 +299,6 @@ const DomLayer = struct {
             self.rows != rows or
             self.cell_borders != cell_borders;
         if (rebuild) {
-            self.scroll_view = null;
             node.clearChildren();
             self.dirty = false;
             self.cols = cols;
@@ -370,7 +379,7 @@ pub const FilePicker = struct {
     }
 
     pub fn deinit(self: *FilePicker) void {
-        self.dom.deinit();
+        self.dom.deinit(self.allocator);
         self.tree.deinit();
         self.allocator.destroy(self);
     }
@@ -467,7 +476,7 @@ pub const FilePicker = struct {
             self.dom.hide(doc);
             return;
         }
-        const prepared = try self.dom.prepare(parent, doc.cols, doc.rows, cell_borders);
+        const prepared = try self.dom.prepare(self.allocator, parent, doc.cols, doc.rows, cell_borders);
         if (prepared.rebuild) try self.buildDom(doc, prepared.node, width, height, cell_borders);
         self.dom.show(prepared.node);
     }
@@ -501,23 +510,49 @@ pub const FilePicker = struct {
         self.tree.tree.view.prepareRender(ui.Rect.fromFloats(@floatFromInt(x + 1), @floatFromInt(y + 1), @floatFromInt(inner_width), @floatFromInt(inner_height)));
         const view = &self.tree.tree.view.widget.view;
         const scroll_top = view.scroll_top;
-        const start: usize = @intCast(@max(0, view.range_map.indexAt(scroll_top)));
         const total = self.tree.count();
-        self.dom.scroll_view = @as(ui.ScrollView, undefined);
-        try self.dom.scroll_view.?.init(doc, frame, .{
+        const scrollbar = theme_colors_mod.scrollbarStyle(self.theme);
+        const options: ui.ScrollViewOptions = .{
             .left = 1,
             .top = 1,
             .width = body_width,
             .height = inner_height,
             .content_height = total,
             .initial_scroll = ui.cell.snap(scroll_top),
-            .handle_mouse_wheel = false,
-            .handle_scrollbar = false,
+            .handle_mouse_wheel = true,
+            .handle_scrollbar = true,
+            .wheel_scroll_scale = 3,
+            .scroll_by_page = view.scroll_by_page,
             .background = colors.background,
-            .track_color = colors.background,
-            .thumb_color = themeColor(self.theme, "scrollbarSlider.background", .{ 96, 102, 128 }),
-        });
-        const content = self.dom.scroll_view.?.contentNode();
+            .track_color = scrollbar.track,
+            .thumb_color = scrollbar.thumb,
+            .thumb_hover_color = scrollbar.hover,
+            .thumb_active_color = scrollbar.active,
+            .on_scroll = .{ .context = self, .callback = onScroll },
+        };
+        if (self.dom.scroll_view) |sv| {
+            if (sv.doc == doc and self.dom.scroll_root != null) {
+                _ = try frame.appendChild(self.dom.scroll_root.?);
+                sv.contentNode().clearChildren();
+                try sv.reconfigure(options);
+                try self.renderScrollRows(sv.contentNode(), inner_width, inner_height);
+                return;
+            }
+        }
+        const scroll_view = try self.allocator.create(ui.ScrollView);
+        errdefer self.allocator.destroy(scroll_view);
+        try scroll_view.init(doc, frame, options);
+        self.dom.scroll_view = scroll_view;
+        self.dom.scroll_root = scroll_view.root.retain();
+        try self.renderScrollRows(scroll_view.contentNode(), inner_width, inner_height);
+    }
+
+    fn renderScrollRows(self: *FilePicker, content: *ui.Node, inner_width: usize, inner_height: usize) !void {
+        const doc = content.ownerDocument();
+        const view = &self.tree.tree.view.widget.view;
+        const scroll_top = view.scroll_top;
+        const start: usize = @intCast(@max(0, view.range_map.indexAt(scroll_top)));
+        const total = self.tree.count();
         const guides = switch (self.tree.tree.view.options.render_indent_guides) {
             .none => false,
             .always => true,
@@ -538,6 +573,15 @@ pub const FilePicker = struct {
                 .find_current = view.find_current != null and view.find_current.? == index,
             });
         }
+    }
+
+    fn onScroll(context: ?*anyopaque, _: usize, top: usize) void {
+        const self: *FilePicker = @ptrCast(@alignCast(context orelse return));
+        self.tree.tree.view.widget.view.setScrollTop(@floatFromInt(top));
+        const sv = self.dom.scroll_view orelse return;
+        sv.contentNode().clearChildren();
+        self.renderScrollRows(sv.contentNode(), sv.viewportWidth(), sv.viewport_height) catch {};
+        if (self.dom.node) |node| if (node.ownerDocument().defaultView()) |window| window.requestPresentation();
     }
 
     fn buildRow(
@@ -619,9 +663,22 @@ pub const FilePicker = struct {
 
     pub fn handleMouse(self: *FilePicker, event: *const ui.MouseEvent) bool {
         if (!self.visible) return false;
+        if (event.target == null) {
+            if (self.dom.scroll_view) |scroll| {
+                const bar_x = self.rect.right().snap() -| 2;
+                const inner_y = self.rect.y.snap() + 1;
+                const inner_h = self.rect.h.snap() -| 2;
+                if (event.kind == .wheel) {
+                    if (scroll.handleWheel(event)) return true;
+                } else if (event.x == bar_x and event.y >= inner_y and event.y < inner_y + inner_h) {
+                    scroll.scroll_by_page = self.tree.tree.view.widget.view.scroll_by_page;
+                    var copy = event.*;
+                    if (scroll.handleScrollbarPointer(@intCast(event.y - inner_y), event.y, &copy)) return true;
+                }
+            }
+        }
         self.dom.dirty = true;
         const widget = &self.tree.tree.view.widget;
-        if (handleScrollbar(&self.dom, self.rect, &widget.view, event)) return true;
         const x = self.rect.x.snap();
         const y = self.rect.y.snap();
         const width = self.rect.w.snap();
@@ -686,7 +743,7 @@ pub const OutlinePicker = struct {
     }
 
     pub fn deinit(self: *OutlinePicker) void {
-        self.dom.deinit();
+        self.dom.deinit(self.allocator);
         self.tree.deinit();
         if (self.owned_input) |input| input.dispose();
         self.allocator.destroy(self);
@@ -787,7 +844,7 @@ pub const OutlinePicker = struct {
             self.dom.hide(doc);
             return;
         }
-        const prepared = try self.dom.prepare(parent, doc.cols, doc.rows, cell_borders);
+        const prepared = try self.dom.prepare(self.allocator, parent, doc.cols, doc.rows, cell_borders);
         if (prepared.rebuild) try self.buildDom(doc, prepared.node, width, height, cell_borders);
         self.dom.show(prepared.node);
     }
@@ -821,23 +878,49 @@ pub const OutlinePicker = struct {
         self.tree.tree.view.prepareRender(ui.Rect.fromFloats(@floatFromInt(x + 1), @floatFromInt(y + 1), @floatFromInt(inner_width), @floatFromInt(inner_height)));
         const view = &self.tree.tree.view.widget.view;
         const scroll_top = view.scroll_top;
-        const start: usize = @intCast(@max(0, view.range_map.indexAt(scroll_top)));
         const total = self.tree.count();
-        self.dom.scroll_view = @as(ui.ScrollView, undefined);
-        try self.dom.scroll_view.?.init(doc, frame, .{
+        const scrollbar = theme_colors_mod.scrollbarStyle(self.theme);
+        const options: ui.ScrollViewOptions = .{
             .left = 1,
             .top = 1,
             .width = body_width,
             .height = inner_height,
             .content_height = total,
             .initial_scroll = ui.cell.snap(scroll_top),
-            .handle_mouse_wheel = false,
-            .handle_scrollbar = false,
+            .handle_mouse_wheel = true,
+            .handle_scrollbar = true,
+            .wheel_scroll_scale = 3,
+            .scroll_by_page = view.scroll_by_page,
             .background = colors.background,
-            .track_color = colors.background,
-            .thumb_color = themeColor(self.theme, "scrollbarSlider.background", .{ 96, 102, 128 }),
-        });
-        const content = self.dom.scroll_view.?.contentNode();
+            .track_color = scrollbar.track,
+            .thumb_color = scrollbar.thumb,
+            .thumb_hover_color = scrollbar.hover,
+            .thumb_active_color = scrollbar.active,
+            .on_scroll = .{ .context = self, .callback = onScroll },
+        };
+        if (self.dom.scroll_view) |sv| {
+            if (sv.doc == doc and self.dom.scroll_root != null) {
+                _ = try frame.appendChild(self.dom.scroll_root.?);
+                sv.contentNode().clearChildren();
+                try sv.reconfigure(options);
+                try self.renderScrollRows(sv.contentNode(), inner_width, inner_height);
+                return;
+            }
+        }
+        const scroll_view = try self.allocator.create(ui.ScrollView);
+        errdefer self.allocator.destroy(scroll_view);
+        try scroll_view.init(doc, frame, options);
+        self.dom.scroll_view = scroll_view;
+        self.dom.scroll_root = scroll_view.root.retain();
+        try self.renderScrollRows(scroll_view.contentNode(), inner_width, inner_height);
+    }
+
+    fn renderScrollRows(self: *OutlinePicker, content: *ui.Node, inner_width: usize, inner_height: usize) !void {
+        const doc = content.ownerDocument();
+        const view = &self.tree.tree.view.widget.view;
+        const scroll_top = view.scroll_top;
+        const start: usize = @intCast(@max(0, view.range_map.indexAt(scroll_top)));
+        const total = self.tree.count();
         const guides = switch (self.tree.tree.view.options.render_indent_guides) {
             .none => false,
             .always => true,
@@ -858,6 +941,15 @@ pub const OutlinePicker = struct {
                 .find_current = view.find_current != null and view.find_current.? == index,
             });
         }
+    }
+
+    fn onScroll(context: ?*anyopaque, _: usize, top: usize) void {
+        const self: *OutlinePicker = @ptrCast(@alignCast(context orelse return));
+        self.tree.tree.view.widget.view.setScrollTop(@floatFromInt(top));
+        const sv = self.dom.scroll_view orelse return;
+        sv.contentNode().clearChildren();
+        self.renderScrollRows(sv.contentNode(), sv.viewportWidth(), sv.viewport_height) catch {};
+        if (self.dom.node) |node| if (node.ownerDocument().defaultView()) |window| window.requestPresentation();
     }
 
     fn buildRow(
@@ -953,9 +1045,22 @@ pub const OutlinePicker = struct {
 
     pub fn handleMouse(self: *OutlinePicker, event: *const ui.MouseEvent) bool {
         if (!self.visible) return false;
+        if (event.target == null) {
+            if (self.dom.scroll_view) |scroll| {
+                const bar_x = self.rect.right().snap() -| 2;
+                const inner_y = self.rect.y.snap() + 1;
+                const inner_h = self.rect.h.snap() -| 2;
+                if (event.kind == .wheel) {
+                    if (scroll.handleWheel(event)) return true;
+                } else if (event.x == bar_x and event.y >= inner_y and event.y < inner_y + inner_h) {
+                    scroll.scroll_by_page = self.tree.tree.view.widget.view.scroll_by_page;
+                    var copy = event.*;
+                    if (scroll.handleScrollbarPointer(@intCast(event.y - inner_y), event.y, &copy)) return true;
+                }
+            }
+        }
         self.dom.dirty = true;
         const widget = &self.tree.tree.view.widget;
-        if (handleScrollbar(&self.dom, self.rect, &widget.view, event)) return true;
         const x = self.rect.x.snap();
         const y = self.rect.y.snap();
         const width = self.rect.w.snap();
@@ -1903,41 +2008,6 @@ fn clippedText(allocator: Allocator, text: []const u8, max_width: usize) ![]u8 {
     }
     if (offset < text.len and column < max_width) try out.appendSlice(allocator, "…");
     return out.toOwnedSlice(allocator);
-}
-
-/// The tree owns its scroll position; ScrollView owns the scrollbar geometry.
-fn handleScrollbar(dom: *DomLayer, rect: ui.Rect, view: *list_view_mod.ListView, event: *const ui.MouseEvent) bool {
-    const scroll = if (dom.scroll_view) |*value| value else return false;
-    if (dom.scrollbar_grab) |grab| {
-        if (event.kind == .up) {
-            dom.scrollbar_grab = null;
-        } else if (event.kind == .move) {
-            scroll.scrollThumbTo(event.y -| (rect.y.snap() + 1), grab);
-            view.setScrollTop(@floatFromInt(scroll.scrollTop()));
-        }
-        return true;
-    }
-    if (!scroll.hasVerticalScrollbar()) return false;
-    const top = rect.y.snap() + 1;
-    const bar_x = rect.right().snap() -| 2;
-    if (event.x != bar_x or event.y < top or event.y >= top + scroll.viewport_height) return false;
-    if (event.kind == .wheel) {
-        view.scrollBy(@as(f64, @floatFromInt(event.delta_y)) * 3);
-    } else if (event.kind == .down and event.button == .left) {
-        const row = event.y - top;
-        const thumb_top = scroll.verticalThumbTop();
-        if (row >= thumb_top and row < thumb_top + scroll.thumb_height) {
-            dom.scrollbar_grab = row - thumb_top;
-        } else if (view.scroll_by_page) {
-            const page: f64 = @floatFromInt(scroll.viewport_height);
-            view.scrollBy(if (row < thumb_top) -page else page);
-        } else {
-            scroll.scrollThumbTo(row, scroll.thumb_height / 2);
-            view.setScrollTop(@floatFromInt(scroll.scrollTop()));
-            dom.scrollbar_grab = scroll.thumb_height / 2;
-        }
-    }
-    return true;
 }
 
 /// Port of the context-view anchor math. Keep the anchor column within the

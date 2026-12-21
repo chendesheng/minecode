@@ -730,6 +730,14 @@ pub const Table = struct {
         self.list.view.setScrollTop(value);
     }
 
+    pub fn setScrollbarColors(self: *Table, track_color: ?ui.Color, thumb_color: ui.Color) void {
+        self.list.view.setScrollbarColors(track_color, thumb_color);
+    }
+
+    pub fn setScrollbarStyle(self: *Table, track_color: ?ui.Color, thumb_color: ui.Color, hover_color: ?ui.Color, active_color: ?ui.Color) void {
+        self.list.view.setScrollbarStyle(track_color, thumb_color, hover_color, active_color);
+    }
+
     pub fn scrollLeft(self: *const Table) usize {
         return self.list.scrollLeft();
     }

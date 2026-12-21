@@ -403,6 +403,8 @@ pub const NotificationsController = struct {
             .home, .page_up => if (self.center.is_visible) {
                 self.center.focus_index = 0;
                 self.center.scroll_index = 0;
+                self.center.scroll_offset = 0;
+                self.center.scroll_free = false;
             } else {
                 _ = self.toasts.focusFirst();
             },
@@ -445,25 +447,63 @@ pub const NotificationsController = struct {
         const x: usize = if (self.position == .bottom_left) 1 else parent.ownerDocument().cols -| width -| 1;
         if (self.center.is_visible) {
             const items = self.service.model.notifications.items;
-            var height: usize = 1;
-            for (items) |item| height = @min(max_height, height +| List.rowHeight(item, width, 2));
-            height = @max(height, 1);
-            self.center.scroll_index = @min(self.center.scroll_index, self.center.focus_index);
-            var to_focus: usize = 1;
-            for (items[self.center.scroll_index..@min(items.len, self.center.focus_index + 1)]) |item| to_focus += List.rowHeight(item, width, 2);
-            while (to_focus > height and self.center.scroll_index < self.center.focus_index) {
-                to_focus -= List.rowHeight(items[self.center.scroll_index], width, 2);
-                self.center.scroll_index += 1;
+            var total: usize = 0;
+            for (items) |item| total += List.rowHeight(item, width, 2);
+            const height = @max(@min(max_height, 1 + total), 1);
+            const list_height = height -| 1;
+            const max_scroll = total -| list_height;
+            if (!self.center.scroll_free) {
+                if (self.center.focus_index < items.len) {
+                    var focus_top: usize = 0;
+                    for (items[0..self.center.focus_index]) |item| focus_top += List.rowHeight(item, width, 2);
+                    const focus_height = List.rowHeight(items[self.center.focus_index], width, 2);
+                    if (focus_top < self.center.scroll_offset) self.center.scroll_offset = focus_top;
+                    if (focus_top + focus_height > self.center.scroll_offset + list_height)
+                        self.center.scroll_offset = focus_top + focus_height -| list_height;
+                } else self.center.scroll_offset = 0;
             }
+            self.center.scroll_offset = @min(self.center.scroll_offset, max_scroll);
+            var content_top: usize = 0;
+            var top_index: usize = items.len;
+            for (items, 0..) |item, index| {
+                const row_height = List.rowHeight(item, width, 2);
+                if (top_index == items.len and content_top + row_height > self.center.scroll_offset) top_index = index;
+                content_top += row_height;
+            }
+            self.center.scroll_index = top_index;
             const y = if (self.position == .top_right) 0 else parent.ownerDocument().rows -| height -| 1;
-            try self.list.beginFrame(parent, x, 0, width, parent.ownerDocument().rows);
-            try self.list.renderHeader(&self.service.model, rectangle(x, y, width, 1), theme);
-            var row = y + 1;
-            for (items[self.center.scroll_index..], self.center.scroll_index..) |item, index| {
-                if (row >= y + height) break;
-                const row_height = @min(y + height - row, List.rowHeight(item, width, 2));
-                try self.list.renderItem(item, rectangle(x, row, width, row_height), theme, self.center_focus and self.center.focus_index == index);
-                row += row_height;
+            if (list_height > 0) {
+                const scroll = try self.list.beginCenterFrame(
+                    parent,
+                    x,
+                    0,
+                    width,
+                    parent.ownerDocument().rows,
+                    y + 1,
+                    list_height,
+                    total,
+                    self.center.scroll_offset,
+                    theme,
+                    .{ .context = self, .callback = onCenterScroll },
+                );
+                try self.list.renderHeader(&self.service.model, rectangle(x, y, width, 1), theme);
+                self.list.center_scroll_active = true;
+                self.list.center_scroll_offset = self.center.scroll_offset;
+                self.list.center_scroll_top = y + 1;
+                content_top = 0;
+                for (items, 0..) |item, index| {
+                    const row_height = List.rowHeight(item, width, 2);
+                    if (content_top + row_height > self.center.scroll_offset and content_top < self.center.scroll_offset + list_height) {
+                        const screen_y = y + 1 + content_top - self.center.scroll_offset;
+                        try self.list.renderItem(item, rectangle(x, screen_y, width, row_height), theme, self.center_focus and self.center.focus_index == index);
+                    }
+                    content_top += row_height;
+                }
+                self.list.center_scroll_active = false;
+                _ = scroll;
+            } else {
+                try self.list.beginFrame(parent, x, 0, width, parent.ownerDocument().rows);
+                try self.list.renderHeader(&self.service.model, rectangle(x, y, width, 1), theme);
             }
         } else {
             try self.list.beginFrame(parent, x, 0, width, parent.ownerDocument().rows);
@@ -478,6 +518,13 @@ pub const NotificationsController = struct {
         }
         try self.list.endFrame();
     }
+    fn onCenterScroll(context: ?*anyopaque, _: usize, top: usize) void {
+        const self: *NotificationsController = @ptrCast(@alignCast(context orelse return));
+        self.center.scroll_offset = top;
+        self.center.scroll_free = true;
+        self.scheduleRender();
+    }
+
     fn rectangle(x: usize, y: usize, width: usize, height: usize) ui.Rect {
         return ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height));
     }

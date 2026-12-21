@@ -36,6 +36,7 @@ const MarkersFilters = @import("markersViewActions.zig").MarkersFilters;
 const filter_mod = @import("./markersFilterOptions.zig");
 const table_mod = @import("./markersTable.zig");
 const common_markers = @import("../common/markers.zig");
+const theme_colors_mod = @import("../../../browser/themeColors.zig");
 const MarkersViewMode = common_markers.MarkersViewMode;
 
 pub const RowKind = enum { resource, marker };
@@ -119,6 +120,8 @@ pub const MarkersView = struct {
     /// Terminal icon resolver supplied by the workbench theme palette.
     icons: ?icon_presentation.IIconPresenter = null,
     icon_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
+    /// Live palette pointer from the workbench theme controller.
+    theme_palette: ?*const ?*theme_colors_mod.ThemeColors = null,
     list_focus: ?list_service.ListFocus = null,
     widget_mode: MarkersViewMode = .tree,
     tree_visibility: contextkey.IContextKey,
@@ -133,6 +136,15 @@ pub const MarkersView = struct {
 
     pub fn setIconPresenter(self: *MarkersView, icons: ?icon_presentation.IIconPresenter) void {
         self.icons = icons;
+    }
+
+    pub fn setThemePalette(self: *MarkersView, palette: *const ?*theme_colors_mod.ThemeColors) void {
+        self.theme_palette = palette;
+    }
+
+    fn scrollbarStyle(self: *const MarkersView) theme_colors_mod.ScrollbarStyle {
+        const palette: ?*const theme_colors_mod.ThemeColors = if (self.theme_palette) |holder| holder.* else null;
+        return theme_colors_mod.scrollbarStyle(palette);
     }
 
     pub fn setViewMode(self: *MarkersView, mode: MarkersViewMode) void {
@@ -864,6 +876,7 @@ pub const MarkersView = struct {
         if (next == self.scroll) return;
         self.scroll = next;
         self.notifyScrollChanged();
+        if (self.body.element) |body| if (body.ownerDocument().defaultView()) |window| window.requestPresentation();
     }
 
     pub fn scrollBy(self: *MarkersView, delta: isize, height: usize) void {
@@ -1007,9 +1020,13 @@ pub const MarkersView = struct {
         if (event.kind == .wheel) {
             const table_header = if (self.widget_mode == .table) table_mod.header_row_height else 0;
             const height = rect.h.snap() -| options.headerRows() -| table_header;
-            const delta: isize = if (event.delta_y > 0) 3 else if (event.delta_y < 0) -3 else 0;
-            self.scrollBy(delta, height);
-            return true;
+            if (self.widget_mode == .table) {
+                const delta: isize = if (event.delta_y > 0) 3 else if (event.delta_y < 0) -3 else 0;
+                self.scrollBy(delta, height);
+                return true;
+            }
+            if (self.row_host) |*host| return host.scroll_view.handleWheel(event);
+            return false;
         }
         if (event.kind != .down and event.kind != .click) return false;
         const x = rect.x.snap();
@@ -1255,9 +1272,12 @@ pub const MarkersView = struct {
                 .content_height = @floatFromInt(self.rowCount()),
                 .initial_scroll = @min(self.scroll, self.rowCount()),
                 .background = background,
-                .track_color = null,
-                .thumb_color = .{ .r = 108, .g = 108, .b = 108 },
-                .handle_mouse_wheel = false,
+                .track_color = self.scrollbarStyle().track,
+                .thumb_color = self.scrollbarStyle().thumb,
+                .thumb_hover_color = self.scrollbarStyle().hover,
+                .thumb_active_color = self.scrollbarStyle().active,
+                .handle_mouse_wheel = true,
+                .wheel_scroll_scale = 3,
                 .on_scroll = .{ .context = self, .callback = onRowHostScroll },
             });
         }
@@ -1374,6 +1394,8 @@ pub const MarkersView = struct {
         }
 
         const table = self.table orelse return;
+        const scrollbar = self.scrollbarStyle();
+        table.setScrollbarStyle(scrollbar.track, scrollbar.thumb, scrollbar.hover, scrollbar.active);
         table.setFocused(focused);
         table.setScrollTop(@floatFromInt(self.scroll));
         try table.render(doc, root, ui.Rect.fromFloats(
@@ -1418,9 +1440,13 @@ pub const MarkersView = struct {
         host.options.height = list_height;
         host.options.background = background;
         host.options.scrollbar = true;
-        host.options.track_color = null;
-        host.options.thumb_color = .{ .r = 108, .g = 108, .b = 108 };
-        host.options.handle_mouse_wheel = false;
+        const scrollbar = self.scrollbarStyle();
+        host.options.track_color = scrollbar.track;
+        host.options.thumb_color = scrollbar.thumb;
+        host.options.thumb_hover_color = scrollbar.hover;
+        host.options.thumb_active_color = scrollbar.active;
+        host.options.handle_mouse_wheel = true;
+        host.options.wheel_scroll_scale = 3;
 
         self.updateScroll(list_height);
         const scroll = @min(self.scroll, self.rowCount() -| list_height);

@@ -8,6 +8,8 @@
 // text uses the UI library inline layout, matching the upstream notification
 // offset helper and message renderer; link hit regions come from the resulting
 // text fragments. ARIA labels and browser pixel measurements are not used.
+// The notification center scrolls in a retained `ui.ScrollView` with themed
+// slider colors; the fixed header stays outside the scrollable content.
 const std = @import("std");
 const ui = @import("ui");
 const codicons = @import("../../../../base/common/codicons.zig");
@@ -27,6 +29,11 @@ pub const NotificationsList = struct {
     frame_origin_y: usize = 0,
     dom_root: ?*ui.Node = null,
     links: std.ArrayList(LinkHit) = .empty,
+    center_scroll: ?*ui.ScrollView = null,
+    center_scroll_allocator: ?std.mem.Allocator = null,
+    center_scroll_active: bool = false,
+    center_scroll_offset: usize = 0,
+    center_scroll_top: usize = 0,
 
     const LinkHit = struct {
         node: *ui.Node,
@@ -106,6 +113,10 @@ pub const NotificationsList = struct {
     }
 
     pub fn unmount(self: *NotificationsList) void {
+        self.center_scroll_active = false;
+        if (self.center_scroll) |view| if (self.center_scroll_allocator) |allocator| allocator.destroy(view);
+        self.center_scroll = null;
+        self.center_scroll_allocator = null;
         if (self.dom_root) |root| {
             root.blur();
             if (self.listener) |listener| _ = root.removeEventListener(listener);
@@ -135,9 +146,20 @@ pub const NotificationsList = struct {
     pub fn beginFrame(self: *NotificationsList, parent: *ui.Node, origin_x: usize, origin_y: usize, width: usize, height: usize) !void {
         self.frame_origin_x = origin_x;
         self.frame_origin_y = origin_y;
+        self.center_scroll_active = false;
         self.links.clearRetainingCapacity();
         const root = try self.mount(parent);
-        root.clearChildren();
+        const preserved: ?*ui.Node = if (self.center_scroll) |view| view.root else null;
+        var child = root.firstChild();
+        while (child) |node| {
+            child = node.next;
+            if (node != preserved) node.remove();
+        }
+        if (preserved) |scroll_root| {
+            var style_value = scroll_root.style();
+            style_value.display = .none;
+            scroll_root.setStyle(style_value) catch {};
+        }
         const origin = parent.boundingRect();
         try root.setStyle(.{
             .position = .absolute,
@@ -147,6 +169,70 @@ pub const NotificationsList = struct {
             .height = .{ .cells = @floatFromInt(height) },
             .z_index = 2545,
         });
+    }
+
+    /// Mounts the center's persistent ScrollView below the fixed header row.
+    pub fn beginCenterFrame(
+        self: *NotificationsList,
+        parent: *ui.Node,
+        origin_x: usize,
+        origin_y: usize,
+        width: usize,
+        height: usize,
+        scroll_top: usize,
+        viewport_height: usize,
+        content_height: usize,
+        initial_scroll: usize,
+        theme: ?*const ThemeColors,
+        on_scroll: ?ui.ScrollCallback,
+    ) !*ui.ScrollView {
+        try self.beginFrame(parent, origin_x, origin_y, width, height);
+        const theme_colors = @import("../../themeColors.zig");
+        const style = theme_colors.scrollbarStyle(theme);
+        const background = color(theme, "notifications.background", .{ 37, 37, 38 });
+        const options: ui.ScrollViewOptions = .{
+            .left = 0,
+            .top = @floatFromInt(scroll_top),
+            .width = width,
+            .height = viewport_height,
+            .content_height = content_height,
+            .initial_scroll = initial_scroll,
+            .scrollbar = true,
+            .vertical_visibility = .visible,
+            .track_color = style.track,
+            .thumb_color = style.thumb,
+            .thumb_hover_color = style.hover,
+            .thumb_active_color = style.active,
+            .background = background,
+            .handle_mouse_wheel = true,
+            .always_consume_mouse_wheel = true,
+            .wheel_scroll_scale = 1,
+            .on_scroll = on_scroll,
+        };
+        const root = self.dom_root.?;
+        if (self.center_scroll) |view| {
+            if (view.doc == root.ownerDocument()) {
+                if (view.root.parent != root) _ = try root.appendChild(view.root);
+                view.contentNode().clearChildren();
+                try view.reconfigure(options);
+                self.center_scroll_active = false;
+                self.center_scroll_offset = initial_scroll;
+                self.center_scroll_top = scroll_top;
+                return view;
+            }
+            if (self.center_scroll_allocator) |allocator| allocator.destroy(view);
+            self.center_scroll = null;
+            self.center_scroll_allocator = null;
+        }
+        const view = try self.allocator.create(ui.ScrollView);
+        errdefer self.allocator.destroy(view);
+        try view.init(root.ownerDocument(), root, options);
+        self.center_scroll = view;
+        self.center_scroll_allocator = self.allocator;
+        self.center_scroll_active = false;
+        self.center_scroll_offset = initial_scroll;
+        self.center_scroll_top = scroll_top;
+        return view;
     }
 
     pub fn endFrame(self: *NotificationsList) !void {
@@ -189,8 +275,12 @@ pub const NotificationsList = struct {
         if (bounds.floatW() <= 0 or bounds.floatH() <= 0) return null;
         const root = self.dom_root orelse return null;
         const doc = root.ownerDocument();
+        const in_scroll = self.center_scroll_active and self.center_scroll != null;
         const left = bounds.x.snap() -| self.frame_origin_x;
-        const top = bounds.y.snap() -| self.frame_origin_y;
+        var top = bounds.y.snap() -| self.frame_origin_y;
+        if (in_scroll) {
+            top = top +| self.center_scroll_offset -| self.center_scroll_top;
+        }
         const node = try doc.createElement(.div);
         try node.setStyle(.{
             .position = .absolute,
@@ -203,7 +293,8 @@ pub const NotificationsList = struct {
             .bold = bold,
             .overflow = .hidden,
         });
-        _ = try root.appendChild(node);
+        const parent = if (in_scroll) self.center_scroll.?.contentNode() else root;
+        _ = try parent.appendChild(node);
         return node;
     }
 
