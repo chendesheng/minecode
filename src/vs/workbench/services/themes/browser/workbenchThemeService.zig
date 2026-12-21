@@ -202,6 +202,12 @@ pub const ThemeService = struct {
             .hc_dark = .{ .string = "#FFFFFF" },
             .hc_light = .{ .string = "foreground" },
         }, null, "Editor foreground color", false);
+        // listColors.ts leaves error labels uncolored in high contrast
+        // unless the theme supplies its own color.
+        _ = try registry.registerColor("list.errorForeground", .{
+            .dark = .{ .string = "#F88070" },
+            .light = .{ .string = "#B01011" },
+        }, null, "Foreground color of list items containing errors.", false);
         // listColors.ts supplies the base color for settings row backgrounds.
         _ = try registry.registerColor("list.hoverBackground", .{
             .dark = .{ .string = "#2A2D2E" },

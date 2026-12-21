@@ -217,6 +217,9 @@ pub const TerminalWorkbench = struct {
     file_service_api: @import("../../platform/files/common/files.zig").IFileService,
     working_copy_file_service: @import("../services/workingCopy/common/workingCopyFileService.zig").WorkingCopyFileService,
     working_copy_file_api: @import("../services/workingCopy/common/workingCopyFileService.zig").IWorkingCopyFileService,
+    decorations_service: @import("../services/decorations/browser/decorationsService.zig").DecorationsService,
+    decorations_api: @import("../services/decorations/common/decorations.zig").IDecorationsService,
+    text_file_decorations: @import("../services/textfile/browser/textFileService.zig").TextFileModelDecorations,
     text_file_model_manager: @import("../services/textfile/common/textFileEditorModelManager.zig").TextFileEditorModelManager,
     text_model_resolver: @import("../services/textmodelResolver/common/textModelResolverService.zig").TextModelResolverService,
     text_model_api: @import("../../editor/common/services/resolverService.zig").ITextModelService,
@@ -561,6 +564,11 @@ pub const TerminalWorkbench = struct {
         errdefer self.text_file_model_manager.deinit();
         try self.text_file_model_manager.bind(self.working_copy_file_api);
         try self.text_file_model_manager.bindModels(self.text_model_resolver.modelService());
+        self.decorations_service = .init(allocator);
+        errdefer self.decorations_service.deinit();
+        self.decorations_api = self.decorations_service.interface();
+        try self.text_file_decorations.bind(&self.text_file_model_manager, &self.decorations_service);
+        errdefer self.text_file_decorations.deinit();
         self.bulk_edit_service = .{ .allocator = allocator, .window = &self.window_events, .resolver_service = self.text_model_api, .working_copy_service = &self.working_copy_service, .undo_redo_service = &self.text_model_resolver.undo_store.?.service, .file_services = .{ .files = self.file_service_api, .working_copies = self.working_copy_file_api, .undo_redo = &self.text_model_resolver.undo_store.?.service } };
         self.bulk_edit_api = self.bulk_edit_service.interface();
         self.model_service_api = self.text_model_resolver.modelService();
@@ -1122,6 +1130,7 @@ pub const TerminalWorkbench = struct {
         self.editor_pane_api = self.editor_panes.pane_service.interface();
         _ = try self.services.set(@import("../services/editor/common/editorPaneService.zig").editor_pane_service_id, &self.editor_pane_api);
         self.working_copy_api = self.working_copy_service.interface();
+        _ = try self.services.set(@import("../services/decorations/common/decorations.zig").decorations_service_id, &self.decorations_api);
         _ = try self.services.set(working_copy_service_mod.working_copy_service_id, &self.working_copy_api);
         _ = try self.services.set(@import("../../editor/browser/config/tabFocus.zig").tab_focus_id, &self.tab_focus);
         self.context_menu_api = self.context_menu_service.interface();
@@ -1785,10 +1794,12 @@ pub const TerminalWorkbench = struct {
         self.panel_part.pane.disposeComposites();
         self.bulk_edit_service.cancelFileJobs();
         self.editor_opening.unbindWorkingCopyFileService();
+        self.native_listeners.dispose();
+        self.text_file_decorations.deinit();
         self.text_file_model_manager.deinit();
         self.accessible_view.deinit();
         self.sidebar_part.setFocused(false);
-        self.native_listeners.dispose();
+        self.decorations_service.deinit();
         self.terminal_controller.disposeListeners();
         self.core.cancelRestoreTimer();
         // Title menus subscribe to the shared registry and scoped contexts.
