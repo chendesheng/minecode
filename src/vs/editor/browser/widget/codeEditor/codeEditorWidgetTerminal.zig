@@ -45,6 +45,7 @@ const scrollable_mod = @import("../../../../base/common/scrollable.zig");
 const OutgoingViewModelEvent = @import("../../../common/viewModelEventDispatcher.zig").OutgoingViewModelEvent;
 const CursorStateChangedEvent = @import("../../../common/viewModelEventDispatcher.zig").CursorStateChangedEvent;
 const ContentSizeChangedEvent = @import("../../../common/viewModelEventDispatcher.zig").ContentSizeChangedEvent;
+const ScrollChangedEvent = @import("../../../common/viewModelEventDispatcher.zig").ScrollChangedEvent;
 const ViewModelEventDispatcher = @import("../../../common/viewModelEventDispatcher.zig").ViewModelEventDispatcher;
 const ViewEventHandler = @import("../../../common/viewEventHandler.zig").ViewEventHandler;
 const view_events = @import("../../../common/viewEvents.zig");
@@ -405,6 +406,7 @@ pub const Editor = struct {
     on_did_change_configuration: Emitter(ConfigurationChangedEvent),
     on_did_change_view_zones: Emitter(void),
     on_did_content_size_change: Emitter(ContentSizeChangedEvent),
+    on_did_scroll_change: Emitter(editor_common.IScrollEvent),
     // The extension host owns the override; the editor owns its local options.
     cursor_style_override: ?struct { owner: *const anyopaque, style: TextEditorCursorStyle } = null,
     cursor_colors_override: ?struct { owner: *const anyopaque, colors: @import("../../../common/config/editorOptions.zig").TextEditorCursorColors } = null,
@@ -754,6 +756,7 @@ pub const Editor = struct {
             .on_did_change_configuration = .init(allocator),
             .on_did_change_view_zones = .init(allocator),
             .on_did_content_size_change = .init(allocator),
+            .on_did_scroll_change = .init(allocator),
             .screen_width = @max(width, 1),
             .screen_height = @max(height, 1),
             .status_row = true,
@@ -812,6 +815,7 @@ pub const Editor = struct {
         editor.on_did_change_model_options.setDeliveryQueue(&editor.event_delivery_queue);
         editor.on_did_change_model_tokens.setDeliveryQueue(&editor.event_delivery_queue);
         editor.on_did_change_model_decorations.setDeliveryQueue(&editor.event_delivery_queue);
+        editor.on_did_scroll_change.setDeliveryQueue(&editor.event_delivery_queue);
         if (install) |callback| try callback(editor);
         editor.contributions.initialize();
         return editor;
@@ -1908,6 +1912,7 @@ pub const Editor = struct {
         self.on_did_change_configuration.deinit();
         self.on_did_change_view_zones.deinit();
         self.on_did_content_size_change.deinit();
+        self.on_did_scroll_change.deinit();
         self.working_copy_dirty_listeners.deinit(self.allocator);
         self.working_copy_content_listeners.deinit(self.allocator);
         self.scroll_listeners.deinit(self.allocator);
@@ -2801,6 +2806,16 @@ pub const Editor = struct {
         switch (event) {
             .ViewZonesChanged => try editor.on_did_change_view_zones.fire({}),
             .ContentSizeChanged => |change| try editor.on_did_content_size_change.fire(change),
+            .ScrollChanged => |change| try editor.on_did_scroll_change.fire(.{
+                .scrollTop = change.scroll_top,
+                .scrollLeft = change.scroll_left,
+                .scrollWidth = change.scroll_width,
+                .scrollHeight = change.scroll_height,
+                .scrollTopChanged = change.scroll_top_changed,
+                .scrollLeftChanged = change.scroll_left_changed,
+                .scrollWidthChanged = change.scroll_width_changed,
+                .scrollHeightChanged = change.scroll_height_changed,
+            }),
             .CursorStateChanged => |change| try editor.fireCursorStateChangedFromOutgoing(change),
             .ModelDecorationsChanged => |change| try editor.on_did_change_model_decorations.fire(change.event),
             .ModelLanguageChanged => |change| try editor.on_did_change_model_language.fire(change.event),
@@ -2821,6 +2836,16 @@ pub const Editor = struct {
             if (editor.viewport_start) |*viewport_start| viewport_start.invalidate();
         }
         editor.emitViewEvent(.{ .ViewScrollChanged = view_events.ViewScrollChangedEvent.init(event) });
+        editor.view_event_dispatcher.emitOutgoingEvent(.{ .ScrollChanged = ScrollChangedEvent.init(
+            event.oldScrollWidth,
+            event.oldScrollLeft,
+            event.oldScrollHeight,
+            event.oldScrollTop,
+            event.scrollWidth,
+            event.scrollLeft,
+            event.scrollHeight,
+            event.scrollTop,
+        ) });
         for (editor.scroll_listeners.items) |listener| listener.callback(listener.context);
     }
 

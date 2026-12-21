@@ -7,6 +7,9 @@
 // language/tokenization configuration, and mirrors upstream scroll lock
 // (`outputView.scrollLock` / `output.smartScroll.enabled`). `FilterController`
 // applies the Output filter through hidden areas and find-match decorations.
+// Smart scrolling follows upstream's cursor-position lock and also locks when
+// the viewport is scrolled away from the bottom, since terminal wheel and
+// scrollbar scrolling leave the editor cursor in place.
 //
 // Terminal adaptations: the one-row channel/filter header substitutes for the
 // unported `FilterViewPane` filter widget and view-title channel menu; Ctrl+F
@@ -41,6 +44,7 @@ const EditorViewFactory = terminal_editor_view.EditorViewFactory;
 const editorBrowser = @import("../../../../editor/browser/editorBrowser.zig");
 const Range = @import("../../../../editor/common/core/range.zig").Range;
 const ICursorPositionChangedEvent = @import("../../../../editor/common/cursorEvents.zig").ICursorPositionChangedEvent;
+const IScrollEvent = @import("../../../../editor/common/editorCommon.zig").IScrollEvent;
 const ModelContentChangedEvent = @import("../../../../editor/common/textModelEvents.zig").ModelContentChangedEvent;
 const terminal_editor_config = @import("../../../../editor/browser/config/terminalEditorConfiguration.zig");
 const LanguageFeaturesService = @import("../../../../editor/common/services/languageFeaturesService.zig").LanguageFeaturesService;
@@ -451,6 +455,7 @@ const OutputEditor = struct {
     filter_snapshot: FilterSnapshot = .{},
     content_listener: ?usize = null,
     cursor_listener: ?usize = null,
+    scroll_listener: ?usize = null,
     config_listener: ?SignalSubscription = null,
     mounted: bool = false,
     editor_x: usize = 0,
@@ -488,6 +493,7 @@ const OutputEditor = struct {
         if (self.editor) |control| {
             if (self.content_listener) |id| control.on_did_change_model_content.unlisten(id);
             if (self.cursor_listener) |id| control.on_did_change_cursor_position.unlisten(id);
+            if (self.scroll_listener) |id| control.on_did_scroll_change.unlisten(id);
             control.deinit();
             self.allocator().destroy(control);
             self.editor = null;
@@ -527,6 +533,7 @@ const OutputEditor = struct {
         self.attachLanguageServices(control);
         self.content_listener = try control.on_did_change_model_content.listen(self, onModelContentChanged);
         self.cursor_listener = try control.on_did_change_cursor_position.listen(self, onCursorPositionChanged);
+        self.scroll_listener = try control.on_did_scroll_change.listen(self, onScrollChanged);
         if (self.owner.configuration) |configuration| {
             if (configuration.on_did_change_configuration) |changes| {
                 self.config_listener = try changes.listenDisposable(self, onConfigurationChanged);
@@ -806,6 +813,17 @@ const OutputEditor = struct {
         if (!control.hasModel()) return;
         const last_line = control.model.getLineCount();
         self.owner.setScrollLock(last_line != event.position.lineNumber);
+    }
+
+    fn onScrollChanged(event: IScrollEvent, self: *OutputEditor) !void {
+        if (!event.scrollTopChanged) return;
+        if (self.owner.configuration) |configuration| {
+            if (!configuration.getBool("output.smartScroll.enabled", true)) return;
+        }
+        const control = self.editor orelse return;
+        const viewport_height: f64 = @floatFromInt(control.textHeight());
+        const at_bottom = event.scrollTop + viewport_height >= event.scrollHeight;
+        self.owner.setScrollLock(!at_bottom);
     }
 
     fn onModelContentChanged(event: ModelContentChangedEvent, self: *OutputEditor) !void {
@@ -1158,6 +1176,44 @@ test "Output view: smart scroll follows content and explicit cursor moves" {
     _ = try ctx.output.showChannel("scroll", false);
     try ctx.render(40, 8, true);
     try std.testing.expect(!ctx.view.scroll_lock);
+}
+
+test "Output view: smart scroll locks on wheel scroll and unlocks at the bottom" {
+    const ctx = try testing_helpers.Context.init(std.testing.allocator, 40, 8);
+    defer ctx.deinit();
+    _ = try ctx.output.registerChannel(.{ .id = "scroll", .label = "Scroll" });
+    _ = try ctx.output.setActiveChannel("scroll");
+    ctx.output.setVisible(true);
+    var clean = std.ArrayList(u8).empty;
+    defer clean.deinit(std.testing.allocator);
+    var line_buffer: [32]u8 = undefined;
+    for (0..30) |index| try clean.appendSlice(std.testing.allocator, try std.fmt.bufPrint(&line_buffer, "line {d}\n", .{index}));
+    try ctx.output.append("scroll", clean.items);
+    try ctx.render(40, 8, true);
+    const parts = try ctx.editorParts();
+    try std.testing.expect(parts.editor.topViewLine() > 1);
+    try std.testing.expect(!ctx.view.scroll_lock);
+
+    var wheel_up = ui.MouseEvent{ .kind = .wheel, .x = 2, .y = 2, .delta_y = -2 };
+    _ = try ctx.window.dispatchMouseAt(&wheel_up);
+    try ctx.render(40, 8, true);
+    const top_after_scroll = parts.editor.topViewLine();
+    try std.testing.expect(top_after_scroll < 30);
+    try std.testing.expect(ctx.view.scroll_lock);
+
+    try ctx.output.append("scroll", "new line\n");
+    try ctx.render(40, 8, true);
+    try std.testing.expectEqual(top_after_scroll, parts.editor.topViewLine());
+    try std.testing.expect(ctx.view.scroll_lock);
+
+    var wheel_down = ui.MouseEvent{ .kind = .wheel, .x = 2, .y = 2, .delta_y = 100 };
+    _ = try ctx.window.dispatchMouseAt(&wheel_down);
+    try ctx.render(40, 8, true);
+    try std.testing.expect(!ctx.view.scroll_lock);
+    const bottom_before = parts.editor.topViewLine();
+    try ctx.output.append("scroll", "last line\n");
+    try ctx.render(40, 8, true);
+    try std.testing.expect(parts.editor.topViewLine() > bottom_before);
 }
 
 test "Output view: no-channel empty state and channel switch update the editor" {

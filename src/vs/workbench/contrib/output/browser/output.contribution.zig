@@ -18,7 +18,7 @@ pub const properties = [_]@import("../../../../platform/configuration/common/con
     .{
         .key = "output.smartScroll.enabled",
         .value_type = "boolean",
-        .description = "Enable/disable the ability of smart scrolling in the output view. Smart scrolling allows you to lock scrolling automatically when you click in the output view and unlocks when you click in the last line.",
+        .description = "Enable/disable the ability of smart scrolling in the output view. Smart scrolling allows you to lock scrolling automatically when you click in the output view or scroll up and unlocks when you click in the last line or scroll to the bottom.",
         .default = .{ .bool = true },
         .scope = .WINDOW,
     },

@@ -2180,6 +2180,41 @@ test "Editor: reveal centers, tops and bottoms a line" {
     try std.testing.expectEqual(@as(usize, 6), editor.topViewLine());
 }
 
+test "CodeEditorWidget: onDidScrollChange reports viewport scroll changes" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const text =
+        "line0\nline1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\nline9\n" ++
+        "line10\nline11\nline12\nline13\nline14\nline15\nline16\nline17\nline18\nline19";
+    const editor = try editor_all.createFromText(allocator, io, text, "test.txt", 40, 7);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const Recorder = struct {
+        count: usize = 0,
+        last: ?common.IScrollEvent = null,
+
+        fn on(event: common.IScrollEvent, self: *@This()) !void {
+            self.count += 1;
+            self.last = event;
+        }
+    };
+    var recorder: Recorder = .{};
+    const subscription = try editor.on_did_scroll_change.listenDisposable(&recorder, Recorder.on);
+    defer subscription.dispose();
+
+    try std.testing.expect(editor.setScrollTop(4));
+    try std.testing.expectEqual(@as(usize, 1), recorder.count);
+    const event = recorder.last.?;
+    try std.testing.expect(event.scrollTopChanged);
+    try std.testing.expectEqual(@as(f64, 4), event.scrollTop);
+    try std.testing.expect(event.scrollHeight >= event.scrollTop + @as(f64, @floatFromInt(editor.textHeight())));
+
+    try std.testing.expect(!editor.setScrollTop(4));
+    try std.testing.expectEqual(@as(usize, 1), recorder.count);
+}
+
 test "Editor: cursorMove by wrapped line and viewport center" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
