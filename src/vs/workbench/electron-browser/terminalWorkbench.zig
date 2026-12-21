@@ -1044,6 +1044,7 @@ pub const TerminalWorkbench = struct {
         editor_focus: ?Subscription = null,
         active_editor: ?Subscription = null,
         visible_editors: ?Subscription = null,
+        tab_decorations: ?Subscription = null,
         quick_input_hover: ?Subscription = null,
         quick_input_show: ?Subscription = null,
         quick_input_hide: ?Subscription = null,
@@ -1082,6 +1083,7 @@ pub const TerminalWorkbench = struct {
         try self.statusbar.main_part.bindWorkspace(self.workspace);
         const changes = &self.theme_controller.on_did_change_colors;
         const palette = self.theme_controller.theme_palette;
+        listeners.tab_decorations = try self.tabs_input.bindDecorations(self.decorations_api);
         listeners.copy_colors = try changes.listenDisposable(&self.copy_support, theme_colors_mod.updateCopyFeedback);
         listeners.menu_colors = try theme_colors_mod.bindColorTheme(changes, palette, &self.context_menu_service);
         listeners.menu_icons = try self.theme_controller.iconSource().bindIcons(&self.context_menu_service);

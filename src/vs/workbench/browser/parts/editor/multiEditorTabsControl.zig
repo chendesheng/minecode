@@ -6,6 +6,9 @@
 //! actions use mouse-down. A second press can follow a scrolled tab.
 //!
 //! Terminal adaptations:
+//! - Resource label decorations use the theme foreground and terminal
+//!   strikethrough on names and descriptions. The DOM title carries the
+//!   tooltip text. Browser hover widgets are not part of the strip.
 //! - The strip retains its root. Tab widths use whole cells. The visible
 //!   spans also describe drag feedback and the geometry for focus hints.
 //! - The file icon theme is adapted as the Explorer's Nerd Font glyphs; tabs
@@ -41,6 +44,8 @@ const file_icon = @import("../../../services/themes/browser/fileIconThemeData.zi
 const group_contract = @import("editor.zig");
 const title_control = @import("editorTitleControl.zig");
 
+const decorations = @import("../../../services/decorations/common/decorations.zig");
+const ResourceLabel = @import("../../labels.zig").ResourceLabel;
 const PaintStyle = ui.cell.PaintStyle;
 
 pub const TabInfo = struct {
@@ -52,6 +57,7 @@ pub const TabInfo = struct {
     /// extension, terminal). Takes precedence over the file icon.
     icon_text: ?[]const u8 = null,
     icon_fg: ?ui.Color = null,
+    decoration: decorations.IDecorationData = .{},
     dirty: bool = false,
     /// Upstream `!isPinned`: preview tabs are italic.
     pinned: bool = true,
@@ -279,9 +285,43 @@ pub const MultiEditorTabsControl = struct {
     layout: @import("../../../services/layout/browser/layoutService.zig").IWorkbenchLayoutService,
     io: std.Io,
     statusbar: @import("../../../services/statusbar/browser/statusbar.zig").IStatusbarService,
+    decorations_service: ?decorations.IDecorationsService = null,
     hovered_pane: ?*GroupView = null,
     hovered_tab: ?*Tab = null,
     hovered_toolbar: ?[]const u8 = null,
+
+    pub fn bindDecorations(self: *MultiEditorTabsControl, service: decorations.IDecorationsService) !@import("../../../../base/common/event.zig").SignalSubscription {
+        self.decorations_service = service;
+        return service.on_did_change_decorations.listenDisposable(self, doHandleDecorationsChange);
+    }
+
+    fn doHandleDecorationsChange(resource: ?std.Uri, self: *MultiEditorTabsControl) !void {
+        const part = self.menus.groups.part;
+        const key = if (resource) |uri| try @import("../../../../base/common/stdUri.zig").resourceKey(part.allocator, uri) else null;
+        defer if (key) |value| part.allocator.free(value);
+        const decoration = if (resource) |uri| self.decorations_service.?.getDecoration(uri) else null;
+        var changed = false;
+        for (part.group_views.items) |pane| {
+            if (updateDecorations(pane, key, decoration)) changed = true;
+        }
+        if (part.modal.view) |pane| {
+            if (updateDecorations(pane, key, decoration)) changed = true;
+        }
+        if (changed) part.requestUpdate();
+    }
+
+    fn updateDecorations(pane: *GroupView, key: ?[]const u8, decoration: ?decorations.IDecorationData) bool {
+        const labels = pane.title_control.tab_labels orelse return false;
+        const resource = key orelse {
+            pane.title_control.clearTabLabels();
+            return true;
+        };
+        var changed = false;
+        for (labels.items) |*label| {
+            if (label.resource.notifyFileDecorationsChanges(resource, decoration)) changed = true;
+        }
+        return changed;
+    }
 
     pub fn renderGroup(self: *MultiEditorTabsControl, pane: *GroupView, doc: *ui.Document, services: anytype, active_group: bool, cell_borders: bool) !void {
         if (pane.isEmpty()) {
@@ -991,6 +1031,7 @@ pub const TabDom = struct {
             try tab_view.root.setAttribute("data-tab", try std.fmt.bufPrint(&index_buf, "{d}", .{index}));
             try tab_view.root.setAttribute("aria-selected", if (is_active or tab.selected) "true" else "false");
             try tab_view.root.setAttribute("aria-label", tab.label);
+            if (tab.decoration.tooltip) |tooltip| try tab_view.root.setAttribute("title", tooltip);
             tab_view.root.setFocusable(true);
             try tab_view.root.setTabIndex(if (is_active) 0 else -1);
             try tab_view.fill(col, tab_width, paint);
@@ -1028,13 +1069,13 @@ pub const TabDom = struct {
             else
                 col + tab_width -| reserved_close -| 1;
             const label_cells = label_end -| cursor;
-            var label_paint = paint;
+            var label_paint = decorateLabel(paint, tab.decoration, palette);
             if (!tab.pinned) label_paint.attrs |= ui.cell.Attr.italic;
             const drawn = try tab_view.label(cursor, tab.label, label_cells, label_paint);
             if (drawn == textWidth(tab.label) and tab.description.len > 0 and cursor + drawn + 1 < label_end) {
                 const desc_start = cursor + drawn + 1;
                 const desc_cells = label_end - desc_start;
-                const desc_paint = PaintStyle{ .fg = ui.cell.packColor(description_color), .bg = paint.bg };
+                const desc_paint = decorateLabel(.{ .fg = ui.cell.packColor(description_color), .bg = paint.bg }, tab.decoration, palette);
                 _ = try tab_view.label(desc_start, tab.description, desc_cells, desc_paint);
             }
 
@@ -1205,7 +1246,7 @@ pub fn drawDragImage(
         const reserved_close = closeWidth(tab);
         const label_end = if (image.close_button_left) width -| 1 else width -| reserved_close -| 1;
         const label_cells = label_end -| cursor;
-        var label_paint = paint;
+        var label_paint = decorateLabel(paint, tab.decoration, palette);
         if (!tab.pinned) label_paint.attrs |= ui.cell.Attr.italic;
         _ = try dom.label(cursor, tab.label, label_cells, label_paint);
         // The strip shows the close action on the active, hovered or dirty tab;
@@ -1243,6 +1284,20 @@ pub fn drawDragImage(
         style.border_color = if (palette) |colors| colors.color("list.focusOutline", .{ 0, 127, 212 }) else ui.Color{ .r = 0, .g = 127, .b = 212 };
         try root.setStyle(style);
     }
+}
+
+fn decorateLabel(base: PaintStyle, decoration: decorations.IDecorationData, palette: ?*const theme_colors_mod.ThemeColors) PaintStyle {
+    var paint = base;
+    if (decoration.strikethrough) paint.attrs |= ui.cell.Attr.strikethrough;
+    if (decoration.color) |id| {
+        if (palette) |colors| {
+            if (colors.colorOptional(id)) |color| paint.fg = ui.cell.packColor(color);
+        } else {
+            // The unthemed terminal uses the dark listErrorForeground default.
+            paint.fg = ui.cell.packColor(.{ .r = 248, .g = 128, .b = 112 });
+        }
+    }
+    return paint;
 }
 
 /// The tab's strip colors, reduced to the states a drag image can show: the
@@ -1320,9 +1375,11 @@ pub fn redraw(pane: TabStrip, doc: *ui.Document, options: RedrawOptions) !void {
     const labels = pane.title_control.tab_labels.?.items;
     const infos = try scratch.alloc(TabInfo, ordered.items.len);
     const icons: file_icon.FileIconThemeData = if (options.theme_service) |service| service.getFileIconTheme() else .{};
+    const decoration_colors = if (options.configuration) |config| config.getBool("workbench.editor.decorations.colors", true) else true;
     for (ordered.items, infos, labels) |tab, *info, label| {
         info.* = tabInfoWithLabel(tab, options.palette, icons, tabCloseButtonVisible(close_button), label.name);
         info.description = label.description;
+        info.decoration = label.resource.render(decoration_colors);
         info.pinned = pane.group.model.isPinned(.{ .editor = tab.input });
         info.sticky = pane.group.model.isSticky(.{ .editor = tab.input });
         info.selected = pane.group.model.isSelected(.{ .editor = tab.input });
@@ -1425,6 +1482,13 @@ fn computeTabLabels(scratch: std.mem.Allocator, pane: TabStrip, ordered: []const
     for (ordered, infos, 0..) |tab, *info, index| {
         const name = try owned.dupe(u8, tab.input.getName());
         info.* = .{ .name = name };
+        if (options.input) |input| {
+            if (input.decorations_service) |service| {
+                if (editor.EditorResourceAccessor.getOriginalUri(tab.input, .{ .support_side_by_side = .PRIMARY })) |resource| {
+                    info.resource = try ResourceLabel.setResource(owned, service, resource);
+                }
+            }
+        }
         const description = (try tabDescription(scratch, tab, verbosity, options.workspace)) orelse continue;
         info.description = description;
         if (shorten_duplicates) {

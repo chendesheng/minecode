@@ -515,6 +515,76 @@ pub fn Tests(comptime Desktop: type, comptime createView: anytype, comptime nati
             try std.testing.expect(!left.group.model.isSelected(.{ .editor = left.tabs.items[2].input }));
         }
 
+        test "Workbench: deleted file tab follows removal and recreation" {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            const time = @import("../../../../../base/common/timeCompat.zig");
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.writeFile(io, .{ .sub_path = "Z file.txt", .data = "before" });
+            const path = try tmp.dir.realPathFileAlloc(io, "Z file.txt", a);
+            defer a.free(path);
+            const window = try TestWindow.init(a, io, &.{path}, 80, 10);
+            defer window.deinit();
+            const wb = window.workbench;
+            const settings = try seedFile(a, io, &tmp, "settings.json", "{}");
+            defer a.free(settings);
+            try wb.setUserSettingsPaths(&.{settings});
+            try wb.setWorkspaceFolders(&.{std.fs.path.dirname(path).?});
+            try TestWindow.restoreContributions(wb);
+            const ready = time.milliTimestamp(io) + 5000;
+            while (!wb.disk_resource_provider.isWatchReady()) {
+                if (time.milliTimestamp(io) >= ready) return error.WatcherNotReady;
+                _ = wb.window_events.dispatch(time.milliTimestamp(io));
+                try io.sleep(.fromMilliseconds(5), .awake);
+            }
+            const model = wb.text_file_model_manager.get(wb.activeTab().?.editor.model.uri()).?;
+            var out: std.Io.Writer.Allocating = .init(a);
+            defer out.deinit();
+            try renderFrame(wb, &out.writer);
+            const grid = wb.ui_window.grid();
+            const start = grid.index(0, wb.activePane().?.rect.y.snap());
+            const label = start + (std.mem.indexOfScalar(u32, grid.cluster[start..][0..80], 'Z') orelse return error.MissingTab);
+            const normal = grid.fg[label];
+            try std.testing.expect(grid.attrs[label] & ui.cell.Attr.strikethrough == 0);
+
+            try tmp.dir.deleteFile(io, "Z file.txt");
+            const until = time.milliTimestamp(io) + 5000;
+            while (!model.isOrphaned()) {
+                if (time.milliTimestamp(io) >= until) return error.NoDeleteEvent;
+                _ = wb.window_events.dispatch(time.milliTimestamp(io));
+                try io.sleep(.fromMilliseconds(5), .awake);
+            }
+            try renderFrame(wb, &out.writer);
+            const deleted = wb.ui_window.grid();
+            try std.testing.expect(deleted.attrs[label] & ui.cell.Attr.strikethrough != 0);
+            const error_color: ui.Color = if (wb.theme_controller.theme_palette) |palette|
+                palette.colorOptional("list.errorForeground") orelse return error.MissingErrorColor
+            else
+                .{ .r = 248, .g = 128, .b = 112 };
+            try std.testing.expectEqual(ui.cell.packColor(error_color), deleted.fg[label]);
+            try std.testing.expect(deleted.fg[label] != normal);
+            try std.testing.expect(deleted.attrs[label - 1] & ui.cell.Attr.strikethrough == 0);
+            try std.testing.expect(!wb.activeTab().?.editor.isDirty());
+
+            try wb.setUserConfigurationValue("workbench.editor.decorations.colors", .{ .bool = false });
+            try renderFrame(wb, &out.writer);
+            try std.testing.expect(wb.ui_window.grid().attrs[label] & ui.cell.Attr.strikethrough != 0);
+            try std.testing.expectEqual(normal, wb.ui_window.grid().fg[label]);
+            try wb.setUserConfigurationValue("workbench.editor.decorations.colors", .{ .bool = true });
+            try tmp.dir.writeFile(io, .{ .sub_path = "Z file.txt", .data = "after" });
+            const recreated = time.milliTimestamp(io) + 5000;
+            while (model.isOrphaned()) {
+                if (time.milliTimestamp(io) >= recreated) return error.NoRecreationEvent;
+                _ = wb.window_events.dispatch(time.milliTimestamp(io));
+                try io.sleep(.fromMilliseconds(5), .awake);
+            }
+            try renderFrame(wb, &out.writer);
+            const restored = wb.ui_window.grid();
+            try std.testing.expect(restored.attrs[label] & ui.cell.Attr.strikethrough == 0);
+            try std.testing.expectEqual(normal, restored.fg[label]);
+        }
+
         test "Workbench: duplicate tab labels show their directories" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;

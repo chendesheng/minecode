@@ -544,7 +544,11 @@ pub const EditorDropTarget = struct {
                 for (source.pane.hits.items) |hit| {
                     if (source.pane.tabAtIndex(self.allocator, hit.index) != dragged) continue;
                     if (hit.end <= hit.start) continue;
-                    const info = tab_bar.baseTabInfo(dragged, self.theme_palette.*, if (self.themes.*) |service| service.getFileIconTheme() else .{}, close.visible);
+                    var info = tab_bar.baseTabInfo(dragged, self.theme_palette.*, if (self.themes.*) |service| service.getFileIconTheme() else .{}, close.visible);
+                    if (source.pane.title_control.tab_labels) |labels| {
+                        const colors = self.configuration.getBool("workbench.editor.decorations.colors", true);
+                        info.decoration = labels.items[hit.index].resource.render(colors);
+                    }
                     try self.createDragGhost(.{
                         .tab = info,
                         .width = hit.end - hit.start,

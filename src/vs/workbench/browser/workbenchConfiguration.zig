@@ -60,6 +60,13 @@ pub const editor_layout_properties = [_]@import("../../platform/configuration/co
         .scope = .WINDOW,
     },
     .{
+        .key = "workbench.editor.decorations.colors",
+        .value_type = "boolean",
+        .description = "Controls whether editor file decorations should use colors.",
+        .default = .{ .bool = true },
+        .scope = .WINDOW,
+    },
+    .{
         .key = "workbench.editor.labelFormat",
         .value_type = "string",
         .enum_values = &.{ .{ .string = "default" }, .{ .string = "short" }, .{ .string = "medium" }, .{ .string = "long" } },

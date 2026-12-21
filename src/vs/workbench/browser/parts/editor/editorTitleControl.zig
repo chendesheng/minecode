@@ -68,9 +68,13 @@ pub const overflow_id = "editorTitle.overflow";
 /// title control owns the strings across presentations. EditorInput names
 /// and descriptions can be released before the next label notification.
 pub const TabLabels = struct {
-    pub const Label = struct { name: []const u8, description: []const u8 = "" };
+    pub const Label = struct {
+        name: []const u8,
+        description: []const u8 = "",
+        resource: @import("../../labels.zig").ResourceLabel = .{},
+    };
     arena: std.heap.ArenaAllocator,
-    items: []const Label,
+    items: []Label,
 };
 
 pub const EditorTitleControl = struct {
