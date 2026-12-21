@@ -361,7 +361,7 @@ pub const ThemeService = struct {
             changed = true;
         }
         if (configuration_mod.affectsConfiguration(change, ThemeSettings.TOKEN_COLOR_CUSTOMIZATIONS)) {
-            try self.applyTokenColorCustomizations(self.allocator, config.getValue(ThemeSettings.TOKEN_COLOR_CUSTOMIZATIONS, .{}));
+            try self.applyTokenColorCustomizations(config.getValue(ThemeSettings.TOKEN_COLOR_CUSTOMIZATIONS, .{}));
             changed = true;
         }
         if (configuration_mod.affectsConfiguration(change, ThemeSettings.SEMANTIC_TOKEN_COLOR_CUSTOMIZATIONS)) {
@@ -1074,7 +1074,7 @@ pub const ThemeService = struct {
     fn applyConfiguredCustomizations(self: *ThemeService) void {
         const config = self.configuration orelse return;
         self.applyColorCustomizations(self.allocator, config.getValue(ThemeSettings.COLOR_CUSTOMIZATIONS, .{})) catch {};
-        self.applyTokenColorCustomizations(self.allocator, config.getValue(ThemeSettings.TOKEN_COLOR_CUSTOMIZATIONS, .{})) catch {};
+        self.applyTokenColorCustomizations(config.getValue(ThemeSettings.TOKEN_COLOR_CUSTOMIZATIONS, .{})) catch {};
         self.applySemanticTokenColorCustomizations(self.allocator, config.getValue(ThemeSettings.SEMANTIC_TOKEN_COLOR_CUSTOMIZATIONS, .{})) catch {};
     }
 
@@ -1127,13 +1127,8 @@ pub const ThemeService = struct {
         }
     }
 
-    /// Applies `editor.tokenColorCustomizations` (flat + theme-scoped
-    /// `textMateRules`) and the flat semantic token rules.
-    pub fn applyTokenColorCustomizations(self: *ThemeService, allocator: Allocator, value: ?*const Value) !void {
-        if (try mergeTextMateRules(allocator, value, self.active_id)) |text| {
-            defer allocator.free(text);
-            try self.active.setCustomTokenColorsJson(text);
-        }
+    pub fn applyTokenColorCustomizations(self: *ThemeService, value: ?*const Value) !void {
+        try self.active.setTokenColorCustomizations(value, self.active_id);
     }
 
     pub fn applySemanticTokenColorCustomizations(self: *ThemeService, allocator: Allocator, value: ?*const Value) !void {
@@ -1172,41 +1167,6 @@ pub const ThemeService = struct {
         try self.onDidColorThemeChange.fire({});
     }
 };
-
-fn mergeTextMateRules(allocator: Allocator, value: ?*const Value, settings_id: []const u8) !?[]u8 {
-    const customizations = value orelse return null;
-    if (customizations.* != .object) return null;
-
-    var arena = std.heap.ArenaAllocator.init(allocator);
-    defer arena.deinit();
-    const scratch = arena.allocator();
-    var merged = std.json.Array.init(scratch);
-    var found = false;
-    try appendRuleArray(&merged, customizations.object, &found);
-    const scoped_key = try std.fmt.allocPrint(scratch, "[{s}]", .{settings_id});
-    if (customizations.object.get(scoped_key)) |scoped| {
-        if (scoped == .object) try appendRuleArray(&merged, scoped.object, &found);
-    }
-    if (!found) return null;
-
-    var root: std.json.ObjectMap = .empty;
-    try root.put(scratch, "textMateRules", .{ .array = merged });
-    var out: std.Io.Writer.Allocating = .init(allocator);
-    errdefer out.deinit();
-    try std.json.Stringify.value(Value{ .object = root }, .{}, &out.writer);
-    return try out.toOwnedSlice();
-}
-
-fn appendRuleArray(
-    merged: *std.json.Array,
-    object: std.json.ObjectMap,
-    found: *bool,
-) !void {
-    const rules = object.get("textMateRules") orelse return;
-    if (rules != .array) return;
-    for (rules.array.items) |rule| try merged.append(rule);
-    found.* = true;
-}
 
 test "theme service applies and restores the active theme" {
     const allocator = std.testing.allocator;
@@ -1385,8 +1345,32 @@ test "theme service loads a file-backed theme and applies customizations" {
     try std.testing.expectEqual(@as(u8, 0x03), customized.b);
 
     var tokens = try std.json.parseFromSlice(std.json.Value, allocator,
-        \\{ "textMateRules": [{ "scope": "keyword", "settings": { "foreground": "#00ff00" } }] }
+        \\{
+        \\  "comments": "#333333",
+        \\  "textMateRules": [{ "scope": "keyword", "settings": { "foreground": "#00ff00" } }],
+        \\  "[Custom*]": {
+        \\    "comments": { "foreground": "#444444", "fontStyle": "italic" },
+        \\    "textMateRules": [{ "scope": "keyword", "settings": { "foreground": "#112233" } }]
+        \\  },
+        \\  "[Other][Custom Theme]": {
+        \\    "textMateRules": [{ "scope": "keyword", "settings": { "foreground": "#abcdef" } }]
+        \\  },
+        \\  "[Other]": { "comments": "#555555" }
+        \\}
     , .{});
     defer tokens.deinit();
-    try service.applyTokenColorCustomizations(allocator, &tokens.value);
+    try service.applyTokenColorCustomizations(&tokens.value);
+    const theme = service.getActiveTheme();
+    const rules = theme.getTokenColors();
+    try std.testing.expectEqual(9, rules.len);
+    try std.testing.expectEqualStrings("#ff0000", rules[1].settings.foreground.?);
+    try std.testing.expectEqualStrings("#00ff00", rules[4].settings.foreground.?);
+    try std.testing.expectEqualStrings("comment", rules[5].scope.?[0]);
+    try std.testing.expectEqualStrings("#444444", rules[5].settings.foreground.?);
+    try std.testing.expectEqualStrings("italic", rules[5].settings.font_style.?);
+    try std.testing.expectEqualStrings("#112233", rules[7].settings.foreground.?);
+    try std.testing.expectEqualStrings("#abcdef", rules[8].settings.foreground.?);
+    try service.applyTokenColorCustomizations(null);
+    try std.testing.expectEqual(2, theme.getTokenColors().len);
+    try std.testing.expectEqualStrings("#ff0000", theme.getTokenColors()[1].settings.foreground.?);
 }

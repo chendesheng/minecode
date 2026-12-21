@@ -18,3 +18,15 @@ expect screen(.editor,on-row="GotoAsync") "await" --fg "#569cd6"
 expect screen(.editor,on-row="RunAsync") "await" --fg "#569cd6"
 expect screen(.editor,on-row="Page.await") "await" --fg "#c9d1d9"
 end
+type Alt+Q
+expect app() stopped
+
+# User rules override the theme. The matching theme block wins for async.
+settings {"editor.tokenColorCustomizations":{"textMateRules":[{"scope":["keyword.operator.expression.await.cs","storage.modifier.async.cs"],"settings":{"foreground":"#07abef"}}],"[Dark 2026]":{"textMateRules":[{"scope":"storage.modifier.async.cs","settings":{"foreground":"#ef45a1"}}]}}}
+launch Example.cs --cols 150
+expect-all
+expect screen(.editor,on-row="GotoAsync") "await" --fg "#07abef"
+expect screen(.editor,on-row="RunAsync") "await" --fg "#07abef"
+expect screen(.editor,on-row="SignIn") "async" --fg "#ef45a1"
+expect screen(.editor,on-row="Page.await") "await" --fg "#c9d1d9"
+end

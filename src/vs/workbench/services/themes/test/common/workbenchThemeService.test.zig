@@ -506,6 +506,22 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
             try std.testing.expectEqual(@as(u8, 0x6f), menu.border.b);
             try workbench.setUserConfigurationValue("workbench.colorCustomizations", null);
             try std.testing.expectEqual(@as(u8, 0xff), workbench.theme_controller.theme_palette.?.background.r);
+
+            // The same live configuration event replaces the syntax theme
+            // and removing the setting restores the original token colors.
+            const syntax = &workbench.theme_controller.syntax_theme.theme;
+            const scope = "keyword.operator.expression.await.cs";
+            const original = syntax.getColorMap()[syntax._match(scope).getForeground()];
+            var tokens = try std.json.parseFromSlice(std.json.Value, allocator,
+                \\{"textMateRules":[{"scope":"keyword.operator.expression.await.cs","settings":{"foreground":"#0ae"}}]}
+            , .{});
+            defer tokens.deinit();
+            try workbench.setUserConfigurationValue(ThemeSettings.TOKEN_COLOR_CUSTOMIZATIONS, tokens.value);
+            const customized = syntax.getColorMap()[syntax._match(scope).getForeground()];
+            try testing.expectEqual(@as(u8, 0xaa), customized.g);
+            try testing.expectEqual(@as(u8, 0xee), customized.b);
+            try workbench.setUserConfigurationValue(ThemeSettings.TOKEN_COLOR_CUSTOMIZATIONS, null);
+            try testing.expectEqual(original, syntax.getColorMap()[syntax._match(scope).getForeground()]);
         }
 
         const PickerThemeSetup = struct {

@@ -463,6 +463,17 @@ test "ColorThemeData: applies custom semantic and token color settings JSON" {
     try std.testing.expectEqual(@as(?bool, true), resolved.bold);
     const resolved_color = resolved.foreground orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(u8, 0xaa), resolved_color.r);
+    const rules = theme.getTokenColors();
+    try std.testing.expectEqual(2, rules.len);
+    try std.testing.expectEqualStrings("variable", rules[1].scope.?[0]);
+    try std.testing.expectEqualStrings("bold", rules[1].settings.font_style.?);
+
+    try theme.setCustomTokenColors(&.{.{ .scope = &.{"string"}, .settings = .{ .foreground = "#abcdef" } }});
+    try std.testing.expectEqual(2, theme.getTokenColors().len);
+    try std.testing.expectEqualStrings("string", theme.getTokenColors()[1].scope.?[0]);
+    try theme.setCustomTokenColorsJson("{}");
+    try std.testing.expectEqual(1, theme.getTokenColors().len);
+    try assertResolvedStyle(theme, &.{"string"}, null, null);
 }
 
 const ThemeMapReader = struct {

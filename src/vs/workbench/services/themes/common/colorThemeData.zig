@@ -112,7 +112,7 @@ pub const ColorThemeData = struct {
         for (color_map) |entry| {
             try self.color_map.put(try arena_allocator.dupe(u8, entry[0]), try arena_allocator.dupe(u8, entry[1]));
         }
-        self.token_colors = try buildTokenColors(arena_allocator, self.color_map, null, &.{});
+        try self.refreshTokenColors();
         return self;
     }
 
@@ -195,6 +195,7 @@ pub const ColorThemeData = struct {
             .transient_colors = null,
             .token_colors = &.{},
         };
+        errdefer theme.arena.deinit();
         const allocator = theme.arena.allocator();
         theme.id = try allocator.dupe(u8, self.id);
         theme.label = try allocator.dupe(u8, self.label);
@@ -209,7 +210,8 @@ pub const ColorThemeData = struct {
         while (custom.next()) |entry| {
             try theme.custom_colors.put(try allocator.dupe(u8, entry.key_ptr.*), try allocator.dupe(u8, entry.value_ptr.*));
         }
-        theme.token_colors = try buildTokenColors(allocator, theme.color_map, null, &.{});
+        theme.theme_token_colors = try copyTokenColors(allocator, self.theme_token_colors);
+        try theme.setCustomTokenColors(self.custom_token_colors);
         return theme;
     }
 
@@ -256,22 +258,8 @@ pub const ColorThemeData = struct {
     }
 
     pub fn setCustomTokenColors(self: *ColorThemeData, rules: []const TokenColor) !void {
-        const allocator = self.arena.allocator();
-        var result: std.ArrayList(TokenColor) = .empty;
-        for (rules) |rule| {
-            var copy = TokenColor{ .settings = .{} };
-            if (rule.settings.foreground) |value| copy.settings.foreground = try allocator.dupe(u8, value);
-            if (rule.settings.background) |value| copy.settings.background = try allocator.dupe(u8, value);
-            if (rule.settings.font_style) |value| copy.settings.font_style = try allocator.dupe(u8, value);
-            if (rule.scope) |scopes| {
-                var scopes_copy: std.ArrayList([]const u8) = .empty;
-                for (scopes) |scope| try scopes_copy.append(allocator, try allocator.dupe(u8, scope));
-                copy.scope = try scopes_copy.toOwnedSlice(allocator);
-            }
-            try result.append(allocator, copy);
-        }
-        self.custom_token_colors = try result.toOwnedSlice(allocator);
-        self.token_color_map = null;
+        self.custom_token_colors = try copyTokenColors(self.arena.allocator(), rules);
+        try self.refreshTokenColors();
     }
 
     /// Applies `workbench.colorCustomizations`-shaped semantic token settings:
@@ -330,27 +318,28 @@ pub const ColorThemeData = struct {
         try self.setCustomSemanticTokenColors(inputs.items);
     }
 
-    /// Applies `workbench.colorCustomizations`-shaped token color settings:
-    /// `{ "textMateRules": [{ "scope": ..., "settings": ... }] }`.
     pub fn setCustomTokenColorsJson(self: *ColorThemeData, text: []const u8) !void {
+        var parsed = std.json.parseFromSlice(std.json.Value, self.allocator, text, .{}) catch return;
+        defer parsed.deinit();
+        try self.setTokenColorCustomizations(&parsed.value, self.settings_id);
+    }
+
+    /// Like ColorThemeData.setCustomTokenColors, replace the entire user layer
+    /// on every settings change, including removal of the last matching rule.
+    pub fn setTokenColorCustomizations(self: *ColorThemeData, value: ?*const std.json.Value, settings_id: []const u8) !void {
         const allocator = self.arena.allocator();
-        const parsed = std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{}) catch return;
-        const root = switch (parsed) {
-            .object => |object| object,
-            else => return,
-        };
-        const rules_value = root.get("textMateRules") orelse return;
-        if (rules_value != .array) return;
         var rules: std.ArrayList(TokenColor) = .empty;
-        for (rules_value.array.items) |entry| {
-            const rule_object = switch (entry) {
-                .object => |rule| rule,
-                else => continue,
-            };
-            if (try parseTokenColor(allocator, rule_object)) |rule| try rules.append(allocator, rule);
+        if (value) |settings| {
+            if (settings.* == .object) {
+                try addCustomTokenColors(allocator, &rules, settings.object);
+                var scratch = std.heap.ArenaAllocator.init(self.allocator);
+                defer scratch.deinit();
+                const scoped = try getThemeSpecificColors(scratch.allocator(), settings.object, settings_id);
+                try addCustomTokenColors(allocator, &rules, scoped);
+            }
         }
         self.custom_token_colors = try rules.toOwnedSlice(allocator);
-        self.token_color_map = null;
+        try self.refreshTokenColors();
     }
 
     /// Foreground colors of the token rules, index 1-based. Index 0 is unused
@@ -363,21 +352,6 @@ pub const ColorThemeData = struct {
         defer seen.deinit(self.arena.allocator());
         for (self.semantic_token_rules) |rule| {
             const color = rule.style.foreground orelse continue;
-            var present = false;
-            for (seen.items) |entry| {
-                if (entry.r == color.r and entry.g == color.g and entry.b == color.b) {
-                    present = true;
-                    break;
-                }
-            }
-            if (!present) {
-                try seen.append(self.arena.allocator(), color);
-                try colors.append(self.arena.allocator(), color);
-            }
-        }
-        for (self.custom_token_colors) |rule| {
-            const foreground = rule.settings.foreground orelse continue;
-            const color = Color.fromHex(foreground) catch continue;
             var present = false;
             for (seen.items) |entry| {
                 if (entry.r == color.r and entry.g == color.g and entry.b == color.b) {
@@ -482,20 +456,18 @@ pub const ColorThemeData = struct {
             var font_style: ?[]const u8 = null;
             var foreground_score: i32 = -1;
             var font_style_score: i32 = -1;
-            for ([_][]const TokenColor{ self.theme_token_colors, self.custom_token_colors }) |rules| {
-                for (rules) |rule| {
-                    const scopes = rule.scope orelse continue;
-                    for (scopes) |scope| {
-                        const score = try scope_matcher.matchesSelector(self.allocator, scope, path, self, scopeNameMatcher);
-                        if (score < 0) continue;
-                        if (score >= foreground_score and rule.settings.foreground != null) {
-                            foreground = rule.settings.foreground;
-                            foreground_score = score;
-                        }
-                        if (score >= font_style_score and rule.settings.font_style != null) {
-                            font_style = rule.settings.font_style;
-                            font_style_score = score;
-                        }
+            for (self.getTokenColors()) |rule| {
+                const scopes = rule.scope orelse continue;
+                for (scopes) |scope| {
+                    const score = try scope_matcher.matchesSelector(self.allocator, scope, path, self, scopeNameMatcher);
+                    if (score < 0) continue;
+                    if (score >= foreground_score and rule.settings.foreground != null) {
+                        foreground = rule.settings.foreground;
+                        foreground_score = score;
+                    }
+                    if (score >= font_style_score and rule.settings.font_style != null) {
+                        font_style = rule.settings.font_style;
+                        font_style_score = score;
                     }
                 }
             }
@@ -511,8 +483,30 @@ pub const ColorThemeData = struct {
     }
 
     fn refreshTokenColors(self: *ColorThemeData) !void {
+        // The generated default comes first. At equal specificity TextMate
+        // gives the last matching rule precedence.
+        const allocator = self.arena.allocator();
+        var rules: std.ArrayList(TokenColor) = .empty;
+        try rules.ensureTotalCapacityPrecise(allocator, 1 + self.theme_token_colors.len + self.custom_token_colors.len);
+        rules.appendAssumeCapacity(.{ .settings = .{
+            .foreground = try self.defaultTokenColor("editor.foreground"),
+            .background = try self.defaultTokenColor("editor.background"),
+        } });
+        for ([_][]const TokenColor{ self.theme_token_colors, self.custom_token_colors }) |layer| {
+            for (layer) |rule| {
+                const scopes = rule.scope orelse continue;
+                if (scopes.len != 0) rules.appendAssumeCapacity(rule);
+            }
+        }
+        self.token_colors = try rules.toOwnedSlice(allocator);
         self.token_color_map = null;
-        self.token_colors = try buildTokenColors(self.arena.allocator(), self.color_map, self.transient_colors, self.theme_token_colors);
+    }
+
+    fn defaultTokenColor(self: *ColorThemeData, key: []const u8) !?[]const u8 {
+        if (self.transient_colors) |colors| {
+            if (colors.get(key)) |color| return try formatHex(color, self.arena.allocator());
+        }
+        return self.custom_colors.get(key) orelse self.color_map.get(key);
     }
 
     pub fn interface(self: *ColorThemeData) IColorTheme {
@@ -788,20 +782,21 @@ pub const ColorThemeData = struct {
     }
 };
 
-fn buildTokenColors(allocator: Allocator, color_map: std.StringHashMap([]const u8), transient: ?std.StringHashMap(Color), rules: []const TokenColor) ![]TokenColor {
-    const result = try allocator.alloc(TokenColor, 1 + rules.len);
-    var background: ?[]const u8 = null;
-    if (transient) |colors| {
-        if (colors.get("editor.background")) |color| {
-            background = try formatHex(color, allocator);
+fn copyTokenColors(allocator: Allocator, rules: []const TokenColor) ![]TokenColor {
+    var result: std.ArrayList(TokenColor) = .empty;
+    for (rules) |rule| {
+        var copy = TokenColor{ .settings = .{} };
+        if (rule.settings.foreground) |value| copy.settings.foreground = try allocator.dupe(u8, value);
+        if (rule.settings.background) |value| copy.settings.background = try allocator.dupe(u8, value);
+        if (rule.settings.font_style) |value| copy.settings.font_style = try allocator.dupe(u8, value);
+        if (rule.scope) |scopes| {
+            var scopes_copy: std.ArrayList([]const u8) = .empty;
+            for (scopes) |scope| try scopes_copy.append(allocator, try allocator.dupe(u8, scope));
+            copy.scope = try scopes_copy.toOwnedSlice(allocator);
         }
+        try result.append(allocator, copy);
     }
-    if (background == null) {
-        background = color_map.get("editor.background");
-    }
-    result[0] = .{ .settings = .{ .background = background } };
-    @memcpy(result[1..], rules);
-    return result;
+    return result.toOwnedSlice(allocator);
 }
 
 fn mergeTokenStyle(
@@ -875,24 +870,97 @@ fn parseScopeValue(allocator: Allocator, value: std.json.Value) !?[]const []cons
     }
 }
 
+// Port of tokenGroupToScopesMap. Group settings precede explicit rules
+// within both the global and the theme-specific customization blocks.
+const token_group_to_scopes = [_]struct { []const u8, []const []const u8 }{
+    .{ "comments", &.{ "comment", "punctuation.definition.comment" } },
+    .{ "strings", &.{ "string", "meta.embedded.assembly" } },
+    .{ "keywords", &.{ "keyword - keyword.operator", "keyword.control", "storage", "storage.type" } },
+    .{ "numbers", &.{"constant.numeric"} },
+    .{ "types", &.{ "entity.name.type", "entity.name.class", "support.type", "support.class" } },
+    .{ "functions", &.{ "entity.name.function", "support.function" } },
+    .{ "variables", &.{ "variable", "entity.name.variable" } },
+};
+
+fn addCustomTokenColors(allocator: Allocator, rules: *std.ArrayList(TokenColor), object: std.json.ObjectMap) !void {
+    for (token_group_to_scopes) |group| {
+        const value = object.get(group[0]) orelse continue;
+        const settings: TokenStyleSettings = switch (value) {
+            .string => |color| .{ .foreground = try allocator.dupe(u8, color) },
+            .object => |style| try parseTokenStyleSettings(allocator, style),
+            else => continue,
+        };
+        for (group[1]) |*scope| try rules.append(allocator, .{ .scope = scope[0..1], .settings = settings });
+    }
+    const explicit = object.get("textMateRules") orelse return;
+    if (explicit != .array) return;
+    for (explicit.array.items) |entry| {
+        if (entry != .object) continue;
+        const rule = try parseTokenColor(allocator, entry.object) orelse continue;
+        if (rule.scope != null and rule.scope.?.len > 0) try rules.append(allocator, rule);
+    }
+}
+
+fn isThemeScopeMatch(id: []const u8, pattern: []const u8) bool {
+    if (std.mem.eql(u8, id, pattern)) return true;
+    if (pattern.len == 0) return false;
+    if (pattern[0] == '*') {
+        if (pattern.len > 1 and pattern[pattern.len - 1] == '*') return std.mem.indexOf(u8, id, pattern[1 .. pattern.len - 1]) != null;
+        return std.mem.endsWith(u8, id, pattern[1..]);
+    }
+    return pattern[pattern.len - 1] == '*' and std.mem.startsWith(u8, id, pattern[0 .. pattern.len - 1]);
+}
+
+// Matching [Theme][Other Theme] blocks concatenate rule arrays in settings
+// order. Later group settings replace earlier ones before expanding scopes.
+fn getThemeSpecificColors(allocator: Allocator, object: std.json.ObjectMap, id: []const u8) !std.json.ObjectMap {
+    var result: std.json.ObjectMap = .empty;
+    var rules = std.json.Array.init(allocator);
+    var it = object.iterator();
+    while (it.next()) |entry| {
+        const key = entry.key_ptr.*;
+        if (key.len < 3 or key[0] != '[' or key[key.len - 1] != ']' or entry.value_ptr.* != .object) continue;
+        var start: usize = 0;
+        while (std.mem.indexOfScalarPos(u8, key, start, '[')) |open| {
+            const close = std.mem.indexOfScalarPos(u8, key, open + 1, ']') orelse break;
+            start = close + 1;
+            if (!isThemeScopeMatch(id, key[open + 1 .. close])) continue;
+            const scoped = entry.value_ptr.object;
+            for (token_group_to_scopes) |group| {
+                if (scoped.get(group[0])) |value| try result.put(allocator, group[0], value);
+            }
+            if (scoped.get("textMateRules")) |value| {
+                if (value == .array) try rules.appendSlice(value.array.items);
+            }
+        }
+    }
+    if (rules.items.len > 0) try result.put(allocator, "textMateRules", .{ .array = rules });
+    return result;
+}
+
 fn parseTokenColor(allocator: Allocator, object: std.json.ObjectMap) !?TokenColor {
     const settings_value = object.get("settings") orelse return null;
     const settings_object = switch (settings_value) {
         .object => |settings| settings,
         else => return null,
     };
-    var rule = TokenColor{ .settings = .{} };
-    if (settings_object.get("foreground")) |foreground| {
-        if (foreground == .string) rule.settings.foreground = try allocator.dupe(u8, foreground.string);
-    }
-    if (settings_object.get("background")) |background| {
-        if (background == .string) rule.settings.background = try allocator.dupe(u8, background.string);
-    }
-    if (settings_object.get("fontStyle")) |font_style| {
-        if (font_style == .string) rule.settings.font_style = try allocator.dupe(u8, font_style.string);
-    }
+    var rule = TokenColor{ .settings = try parseTokenStyleSettings(allocator, settings_object) };
     if (object.get("scope")) |scope| rule.scope = try parseScopeValue(allocator, scope);
     return rule;
+}
+
+fn parseTokenStyleSettings(allocator: Allocator, settings_object: std.json.ObjectMap) !TokenStyleSettings {
+    var settings = TokenStyleSettings{};
+    if (settings_object.get("foreground")) |foreground| {
+        if (foreground == .string) settings.foreground = try allocator.dupe(u8, foreground.string);
+    }
+    if (settings_object.get("background")) |background| {
+        if (background == .string) settings.background = try allocator.dupe(u8, background.string);
+    }
+    if (settings_object.get("fontStyle")) |font_style| {
+        if (font_style == .string) settings.font_style = try allocator.dupe(u8, font_style.string);
+    }
+    return settings;
 }
 
 fn formatHex(color: Color, allocator: Allocator) ![]u8 {

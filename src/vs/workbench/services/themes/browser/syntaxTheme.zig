@@ -58,59 +58,28 @@ pub const SyntaxTheme = struct {
         var rules: std.ArrayList(ITokenThemeRule) = .empty;
         var tm_settings: std.ArrayList(tm_theme.RawThemeSetting) = .empty;
         for (theme_data.getTokenColors()) |token_color| {
+            // The resolved editor defaults are installed below, including
+            // registry fallbacks. Both tokenizers use the same terminal RGB.
+            const scopes = token_color.scope orelse continue;
             const settings = token_color.settings;
             const norm_fg = try normalizeHex6(scratch, settings.foreground);
             const norm_bg = try normalizeHex6(scratch, settings.background);
-            if (token_color.scope) |scopes| {
-                if (scopes.len == 0) {
-                    try rules.append(scratch, .{
-                        .token = "",
-                        .foreground = settings.foreground,
-                        .background = settings.background,
-                        .fontStyle = settings.font_style,
-                    });
-                    try tm_settings.append(scratch, .{
-                        .scope = null,
-                        .settings = .{
-                            .foreground = norm_fg,
-                            .background = norm_bg,
-                            .font_style = settings.font_style,
-                        },
-                    });
-                    continue;
-                }
-                for (scopes) |scope| {
-                    try rules.append(scratch, .{
-                        .token = scope,
-                        .foreground = settings.foreground,
-                        .background = settings.background,
-                        .fontStyle = settings.font_style,
-                    });
-                }
-                try tm_settings.append(scratch, .{
-                    .scope = .{ .list = scopes },
-                    .settings = .{
-                        .foreground = norm_fg,
-                        .background = norm_bg,
-                        .font_style = settings.font_style,
-                    },
-                });
-            } else {
+            for (scopes) |scope| {
                 try rules.append(scratch, .{
-                    .token = "",
-                    .foreground = settings.foreground,
-                    .background = settings.background,
+                    .token = scope,
+                    .foreground = norm_fg,
+                    .background = norm_bg,
                     .fontStyle = settings.font_style,
                 });
-                try tm_settings.append(scratch, .{
-                    .scope = null,
-                    .settings = .{
-                        .foreground = norm_fg,
-                        .background = norm_bg,
-                        .font_style = settings.font_style,
-                    },
-                });
             }
+            try tm_settings.append(scratch, .{
+                .scope = .{ .list = scopes },
+                .settings = .{
+                    .foreground = norm_fg,
+                    .background = norm_bg,
+                    .font_style = settings.font_style,
+                },
+            });
         }
 
         const foreground = try colorToHex(scratch, theme_data.getColor("editor.foreground", true));
