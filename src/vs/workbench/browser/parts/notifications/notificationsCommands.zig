@@ -16,6 +16,9 @@ const Center = @import("./notificationsCenter.zig").NotificationsCenter;
 const Toasts = @import("./notificationsToasts.zig").NotificationsToasts;
 const Status = @import("./notificationsStatus.zig").NotificationsStatus;
 const List = @import("./notificationsList.zig").NotificationsList;
+const Viewer = @import("./notificationsViewer.zig");
+const context_menus = @import("../../../../platform/contextview/browser/contextMenuService.zig");
+const clipboard_mod = @import("../../../../platform/clipboard/common/clipboardService.zig");
 const Queue = @import("../../../../base/common/windowDispatch.zig").Queue;
 const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
 const instantiation = @import("../../../../platform/instantiation/common/instantiation.zig");
@@ -37,6 +40,8 @@ pub const Factory = struct {
     icons: @import("../../themeColors.zig").IconSource,
 
     pub fn create(self: Factory, allocator: std.mem.Allocator, context_keys: contextkey.IContextKeyService, accessor: instantiation.ServicesAccessor) !*NotificationsController {
+        const context_menu: ?context_menus.IContextMenuService = if (accessor.get(context_menus.context_menu_service_id)) |service| service.* else |_| null;
+        const clipboard: ?clipboard_mod.IClipboardService = if (accessor.get(clipboard_mod.clipboard_service_id)) |service| service.* else |_| null;
         const controller = try NotificationsController.create(
             allocator,
             self.service,
@@ -46,6 +51,8 @@ pub const Factory = struct {
             try accessor.get(opener.opener_service_id),
             try accessor.get(editor_groups.editor_groups_service_id),
             try accessor.get(configuration_mod.configuration_service_id),
+            context_menu,
+            clipboard,
         );
         errdefer controller.deinit();
         const layout_service = try accessor.get(layout.layout_service_id);
@@ -79,6 +86,8 @@ pub const NotificationsController = struct {
     center_focus: bool = false,
     position: model.NotificationsPosition = .bottom_right,
     configuration: *const configuration_mod.IConfigurationService,
+    context_menu: ?context_menus.IContextMenuService = null,
+    clipboard: ?clipboard_mod.IClipboardService = null,
     configuration_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     host_focus_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     ui_window: ?*ui.Window = null,
@@ -104,6 +113,8 @@ pub const NotificationsController = struct {
         opener_service: *const opener.IOpenerService,
         editor_group_service: *const editor_groups.IEditorGroupsService,
         configuration: *const configuration_mod.IConfigurationService,
+        context_menu: ?context_menus.IContextMenuService,
+        clipboard: ?clipboard_mod.IClipboardService,
     ) !*NotificationsController {
         const self = try allocator.create(NotificationsController);
         errdefer allocator.destroy(self);
@@ -123,6 +134,8 @@ pub const NotificationsController = struct {
             .opener_service = opener_service,
             .editor_group_service = editor_group_service,
             .configuration = configuration,
+            .context_menu = context_menu,
+            .clipboard = clipboard,
             .center_key = try context_keys.createKey("notificationCenterVisible", .{ .boolean = false }),
             .toasts_key = undefined,
             .focus_key = undefined,
@@ -130,6 +143,12 @@ pub const NotificationsController = struct {
             .toasts_visibility = undefined,
             .center_listener = undefined,
             .toasts_listener = undefined,
+        };
+        self.list.host = .{
+            .context = self,
+            .open_link = openNotificationLink,
+            .configure_item = configureNotification,
+            .header_action = headerAction,
         };
         self.list.listener = .{
             .context = self,
@@ -291,6 +310,7 @@ pub const NotificationsController = struct {
     }
     pub fn setPosition(self: *NotificationsController, position: model.NotificationsPosition) void {
         self.position = position;
+        self.list.position = position;
         self.status.setPosition(position);
         self.scheduleRender();
     }
@@ -308,8 +328,9 @@ pub const NotificationsController = struct {
                 .row => {},
                 .close => if (!item.hasActiveProgress()) item.close(),
                 .toggle => item.toggle(),
-                .primary => |index| if (index < item.actions.primary.len and item.actions.primary[index].enabled()) try item.actions.primary[index].execute(null),
-                .secondary => |index| if (index < item.actions.secondary.len and item.actions.secondary[index].enabled()) try item.actions.secondary[index].execute(null),
+                .primary => |index| Viewer.runPrimaryAction(item, index),
+                .secondary => |index| Viewer.runSecondaryAction(item, index),
+                .configure => {},
                 .link => |index| if (index < item.message.linked_text.nodes.len and item.message.linked_text.nodes[index] == .link) try self.opener_service.openUrl(item.message.linked_text.nodes[index].link.href, .{ .allow_commands = true }),
                 else => {},
             }
@@ -317,6 +338,7 @@ pub const NotificationsController = struct {
             .clear_all => self.center.clearAll(),
             .hide => self.hide(),
             .filter => try self.toggleDoNotDisturb(),
+            .position => {},
             else => {},
         }
         self.requestFrame();
@@ -335,9 +357,14 @@ pub const NotificationsController = struct {
     fn onMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
         const self: *NotificationsController = @ptrCast(@alignCast(context.?));
         if (event.default_prevented) return;
+        if (event.target) |target| if (ui.Window.activationControl(target) != null) return;
         const hit = self.list.hitAt(event.x, event.y) orelse return;
         event.preventDefault();
         event.stopPropagation();
+        if (event.kind == .down and event.button == .right) {
+            if (hit.item) |item| self.showCopyMenu(item, event);
+            return;
+        }
         if (event.kind == .down and event.button == .left) {
             self.center_focus = self.center.is_visible;
             if (hit.item) |item| {
@@ -374,8 +401,12 @@ pub const NotificationsController = struct {
         if (self.editor_group_service.activeGroup()) |group| group.focus();
     }
 
-    fn onBlur(context: ?*anyopaque, _: *ui.FocusEvent) void {
+    fn onBlur(context: ?*anyopaque, event: *ui.FocusEvent) void {
         const self: *NotificationsController = @ptrCast(@alignCast(context.?));
+        if (self.list.dom_root) |root| {
+            var related = event.related_target;
+            while (related) |node| : (related = node.parent) if (node == root) return;
+        }
         self.center_focus = false;
         self.toasts.focus_index = null;
         self.list.keyboard_hit = null;
@@ -530,6 +561,174 @@ pub const NotificationsController = struct {
     }
     fn toggleDoNotDisturb(self: *NotificationsController) !void {
         try self.service.setFilter(if (self.service.getFilter(null) == .ERROR) .OFF else .ERROR);
+    }
+
+    fn openNotificationLink(context: *anyopaque, href: []const u8) void {
+        const self: *NotificationsController = @ptrCast(@alignCast(context));
+        self.opener_service.openUrl(href, .{ .allow_commands = true }) catch {};
+        self.requestFrame();
+    }
+
+    fn configureNotification(context: *anyopaque, item: *model.NotificationViewItem, node: *ui.Node) void {
+        const self: *NotificationsController = @ptrCast(@alignCast(context));
+        showConfigureNotificationMenu(self, item, node) catch {};
+    }
+
+    fn headerAction(context: *anyopaque, action: List.Action, node: *ui.Node) void {
+        const self: *NotificationsController = @ptrCast(@alignCast(context));
+        switch (action) {
+            .clear_all => self.center.clearAll(),
+            .filter => showDoNotDisturbMenu(self, node) catch {},
+            .position => showPositionMenu(self, node) catch {},
+            .hide => self.hide(),
+            else => {},
+        }
+        self.requestFrame();
+    }
+
+    fn showCopyMenu(self: *NotificationsController, item: *model.NotificationViewItem, event: *const ui.MouseEvent) void {
+        const service = self.context_menu orelse return;
+        showCopyMenuImpl(self, item, event, service) catch {};
+    }
+
+    fn showCopyMenuImpl(self: *NotificationsController, item: *model.NotificationViewItem, event: *const ui.MouseEvent, service: context_menus.IContextMenuService) !void {
+        const clipboard = self.clipboard orelse return;
+        const menu = try context_menus.Menu.init(self.allocator, @as(u8, 0), noMenuCommand);
+        errdefer menu.deinit();
+        const text = try menu.arena.allocator().dupe(u8, item.message.raw);
+        try menu.addAction("workbench.action.copyNotificationMessage", "Copy Text", null, CopyNotificationText{ .clipboard = clipboard, .text = text });
+        try service.showContextMenu(menu, context_menus.Anchor.mouse(event));
+    }
+
+    fn showConfigureNotificationMenu(self: *NotificationsController, item: *model.NotificationViewItem, node: *ui.Node) !void {
+        const service = self.context_menu orelse return;
+        const menu = try context_menus.Menu.init(self.allocator, @as(u8, 0), noMenuCommand);
+        errdefer menu.deinit();
+        const arena = menu.arena.allocator();
+        if (item.source_id) |source_id| {
+            const source_label = item.source orelse source_id;
+            const id = try arena.dupe(u8, source_id);
+            const label = try arena.dupe(u8, source_label);
+            const filtered = self.service.getFilter(.{ .id = id, .label = label }) == .ERROR;
+            const action_label = if (filtered)
+                try std.fmt.allocPrint(arena, "Turn On All Notifications from '{s}'", .{label})
+            else
+                try std.fmt.allocPrint(arena, "Turn Off Info and Warning Notifications from '{s}'", .{label});
+            try menu.addAction(
+                if (filtered) "notifications.turnOnBySource" else "notifications.turnOffBySource",
+                action_label,
+                null,
+                ToggleSource{ .service = self.service, .id = id, .label = label, .filter = if (filtered) .OFF else .ERROR },
+            );
+        }
+        if (item.source_id != null and item.actions.secondary.len != 0) try menu.separator();
+        try menu.appendActions(item.actions.secondary);
+        if (menu.items.items.len == 0) {
+            menu.deinit();
+            return;
+        }
+        try service.showContextMenu(menu, context_menus.Anchor.rect(node.boundingRect(), false));
+    }
+
+    fn showDoNotDisturbMenu(self: *NotificationsController, node: *ui.Node) !void {
+        const service = self.context_menu orelse {
+            try self.toggleDoNotDisturb();
+            return;
+        };
+        const menu = try context_menus.Menu.init(self.allocator, @as(u8, 0), noMenuCommand);
+        errdefer menu.deinit();
+        const arena = menu.arena.allocator();
+        const blocked = self.service.getFilter(null) == .ERROR;
+        try menu.addAction(
+            "notifications.toggleDoNotDisturbMode",
+            if (blocked) "Disable Do Not Disturb Mode" else "Enable Do Not Disturb Mode",
+            null,
+            ToggleGlobal{ .service = self.service, .filter = if (blocked) .OFF else .ERROR },
+        );
+        const filters = try self.service.getFilters(self.allocator);
+        defer self.allocator.free(filters);
+        std.mem.sort(@TypeOf(filters[0]), filters, {}, struct {
+            fn lessThan(_: void, a: @TypeOf(filters[0]), b: @TypeOf(filters[0])) bool {
+                return std.mem.order(u8, a.label, b.label) == .lt;
+            }
+        }.lessThan);
+        if (filters.len != 0) try menu.separator();
+        for (filters[0..@min(filters.len, 9)]) |source| {
+            const id = try arena.dupe(u8, source.id);
+            const label = try arena.dupe(u8, source.label);
+            try menu.addAction(
+                try std.fmt.allocPrint(arena, "notifications.toggleDoNotDisturbMode.{s}", .{id}),
+                label,
+                source.filter != .ERROR,
+                ToggleSource{ .service = self.service, .id = id, .label = label, .filter = if (source.filter == .ERROR) .OFF else .ERROR },
+            );
+        }
+        try service.showContextMenu(menu, context_menus.Anchor.rect(node.boundingRect(), false));
+    }
+
+    fn showPositionMenu(self: *NotificationsController, node: *ui.Node) !void {
+        const service = self.context_menu orelse return;
+        const menu = try context_menus.Menu.init(self.allocator, @as(u8, 0), noMenuCommand);
+        errdefer menu.deinit();
+        const entries = [_]struct { position: model.NotificationsPosition, label: []const u8 }{
+            .{ .position = .bottom_right, .label = "Bottom Right" },
+            .{ .position = .bottom_left, .label = "Bottom Left" },
+            .{ .position = .top_right, .label = "Top Right" },
+        };
+        for (entries) |entry| {
+            try menu.addAction(
+                switch (entry.position) {
+                    .bottom_right => "workbench.action.setNotificationsPosition.bottomRight",
+                    .bottom_left => "workbench.action.setNotificationsPosition.bottomLeft",
+                    .top_right => "workbench.action.setNotificationsPosition.topRight",
+                },
+                entry.label,
+                self.position == entry.position,
+                PositionAction{ .controller = self, .position = entry.position },
+            );
+        }
+        try service.showContextMenu(menu, context_menus.Anchor.rect(node.boundingRect(), false));
+    }
+};
+
+fn noMenuCommand(_: *u8, _: []const u8) anyerror!void {}
+
+const CopyNotificationText = struct {
+    clipboard: clipboard_mod.IClipboardService,
+    text: []const u8,
+
+    pub fn run(self: *@This()) !void {
+        try self.clipboard.writeText(self.text);
+    }
+};
+
+const ToggleGlobal = struct {
+    service: *Service,
+    filter: @import("../../../../platform/notification/common/notification.zig").NotificationsFilter,
+
+    pub fn run(self: *@This()) !void {
+        try self.service.setFilter(self.filter);
+    }
+};
+
+const ToggleSource = struct {
+    service: *Service,
+    id: []const u8,
+    label: []const u8,
+    filter: @import("../../../../platform/notification/common/notification.zig").NotificationsFilter,
+
+    pub fn run(self: *@This()) !void {
+        try self.service.setSourceFilter(.{ .id = self.id, .label = self.label, .filter = self.filter });
+    }
+};
+
+const PositionAction = struct {
+    controller: *NotificationsController,
+    position: model.NotificationsPosition,
+
+    pub fn run(self: *@This()) !void {
+        self.controller.configuration.updateValue(model.NotificationsSettings.notifications_position, .{ .string = self.position.name() }, .USER) catch {};
+        self.controller.setPosition(self.position);
     }
 };
 

@@ -19,6 +19,9 @@ pub const views = @import("parts/views/media/views_css.zig");
 pub const pane_viewlet = @import("parts/views/media/paneviewlet_css.zig");
 pub const modal_editor = @import("parts/editor/media/modalEditorPart_css.zig");
 pub const editor_group = @import("parts/editor/media/editorgroupview_css.zig");
+pub const notifications_list = @import("parts/notifications/media/notificationsList_css.zig");
+pub const notifications_actions = @import("parts/notifications/media/notificationsActions_css.zig");
+pub const notifications_center = @import("parts/notifications/media/notificationsCenter_css.zig");
 
 /// Registers every workbench sheet. Safe to call once per document;
 /// `Document.clear` keeps the stylesheet. Themed sheets re-register their own
@@ -33,6 +36,9 @@ pub fn register(doc: *ui.Document) !void {
     _ = try doc.registerSheet(editor_drop_target.sheet);
     _ = try doc.registerSheet(pane_viewlet.sheet);
     _ = try doc.registerSheet(views.sheet);
+    _ = try doc.registerSheet(notifications_list.sheet);
+    _ = try doc.registerSheet(notifications_actions.sheet);
+    _ = try doc.registerSheet(notifications_center.sheet);
 }
 
 test "workbench css: registers the part and search sheets" {
@@ -88,6 +94,7 @@ test "workbench css: editor and split layout rules register together" {
 // mounted views. A later sheet can silently overwrite an earlier range.
 // Keep this list in the order of the class table in docs/css.md.
 test "workbench css: shared class ranges are disjoint" {
+    @setEvalBranchQuota(4000);
     const contrib = @import("../../editor/contrib/editorContribCss.zig");
     const modules = .{
         editor_css.block_decorations,
@@ -137,6 +144,9 @@ test "workbench css: shared class ranges are disjoint" {
         views,
         @import("../contrib/codeEditor/browser/find/simpleFindWidget_css.zig"),
         contrib.references_widget,
+        notifications_list,
+        notifications_actions,
+        notifications_center,
     };
     var next: usize = 0;
     inline for (modules) |module| {

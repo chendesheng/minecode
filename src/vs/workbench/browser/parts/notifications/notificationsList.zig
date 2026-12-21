@@ -1,23 +1,23 @@
-// Port of the notification list/viewer in
-// `src/vs/workbench/browser/parts/notifications/notificationsList.ts` and
-// `notificationsViewer.ts`.
+// Port of `src/vs/workbench/browser/parts/notifications/notificationsList.ts`.
+// The row template and notification actions live in `notificationsViewer.zig`,
+// mirroring upstream's split between the list wrapper and the DOM renderer.
 //
-// Terminal adaptation: rows occupy cells and actions/explicit links have hit
-// regions. The center and toasts mount under the workbench container, and
-// paint their rows in window coordinates over native terminal content. Message
-// text uses the UI library inline layout, matching the upstream notification
-// offset helper and message renderer; link hit regions come from the resulting
-// text fragments. ARIA labels and browser pixel measurements are not used.
-// The notification center scrolls in a retained `ui.ScrollView` with themed
-// slider colors; the fixed header stays outside the scrollable content.
+// Terminal adaptation: the center and toasts share a focusable DOM overlay
+// mounted under the workbench container. Message text uses the UI inline
+// layout and anchors, action/toolbar/header controls are native `<button>`
+// elements, and hit regions remain for the terminal keyboard focus cycle and
+// tests. The notification center scrolls in a retained `ui.ScrollView`;
+// browser pixel measurements, list focus tracking and ARIA announcements use
+// the cell layout and accessible-label helper instead.
 const std = @import("std");
 const ui = @import("ui");
-const codicons = @import("../../../../base/common/codicons.zig");
-const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
-const domText = @import("../../../../base/browser/ui/domText.zig");
-const Item = @import("../../../common/notifications.zig").NotificationViewItem;
-const Model = @import("../../../common/notifications.zig").NotificationsModel;
+const SignalSubscription = @import("../../../../base/common/event.zig").SignalSubscription;
+const notifications = @import("../../../common/notifications.zig");
+const Item = notifications.NotificationViewItem;
+const Model = notifications.NotificationsModel;
 const ThemeColors = @import("../../themeColors.zig").ThemeColors;
+const viewer = @import("notificationsViewer.zig");
+const list_css = @import("media/notificationsList_css.zig");
 
 pub const NotificationsList = struct {
     allocator: std.mem.Allocator,
@@ -34,6 +34,9 @@ pub const NotificationsList = struct {
     center_scroll_active: bool = false,
     center_scroll_offset: usize = 0,
     center_scroll_top: usize = 0,
+    host: ?viewer.Host = null,
+    position: notifications.NotificationsPosition = .bottom_right,
+    subscriptions: std.ArrayList(SignalSubscription) = .empty,
 
     const LinkHit = struct {
         node: *ui.Node,
@@ -42,22 +45,25 @@ pub const NotificationsList = struct {
         insertion_index: usize,
         clip: ui.Rect,
     };
-    const message_x = 4;
-    const right_padding = 1;
-    const toolbar_gap = 1;
-
-    pub const Action = union(enum) { row, close, toggle, primary: usize, secondary: usize, link: usize, clear_all, hide, filter };
+    pub const Action = viewer.Action;
     pub const Hit = struct { rect: ui.Rect, item: ?*Item = null, action: Action };
 
     pub fn init(allocator: std.mem.Allocator) NotificationsList {
         return .{ .allocator = allocator };
     }
     pub fn deinit(self: *NotificationsList) void {
+        self.disposeSubscriptions();
         self.hits.deinit(self.allocator);
         self.links.deinit(self.allocator);
+        self.subscriptions.deinit(self.allocator);
         self.unmount();
     }
+    fn disposeSubscriptions(self: *NotificationsList) void {
+        for (self.subscriptions.items) |subscription| subscription.dispose();
+        self.subscriptions.clearRetainingCapacity();
+    }
     pub fn clear(self: *NotificationsList) void {
+        self.disposeSubscriptions();
         self.focused_before_frame = if (self.keyboard_hit) |index|
             if (index < self.hits.items.len) self.hits.items[index] else null
         else
@@ -101,15 +107,32 @@ pub const NotificationsList = struct {
         if (index >= self.hits.items.len or self.hits.items[index].item != item) return null;
         return self.hits.items[index];
     }
-    fn iconText(theme: ?*const ThemeColors, value: icon_presentation.Icon) []const u8 {
-        return if (theme) |colors| colors.icon(value) else value.fallback;
-    }
 
-    fn color(theme: ?*const ThemeColors, id: []const u8, fallback: [3]u8) ui.Color {
-        return if (theme) |palette| palette.color(id, fallback) else .{ .r = fallback[0], .g = fallback[1], .b = fallback[2] };
+    fn registerHit(context: *anyopaque, item: ?*Item, action: Action, bounds: ui.Rect) anyerror!void {
+        const self: *NotificationsList = @ptrCast(@alignCast(context));
+        try self.add(item, action, bounds);
     }
-    fn rect(x: usize, y: usize, width: usize, height: usize) ui.Rect {
-        return ui.Rect.fromFloats(@floatFromInt(x), @floatFromInt(y), @floatFromInt(width), @floatFromInt(height));
+    fn registerLink(context: *anyopaque, node: *ui.Node, item: *Item, index: usize, clip: ui.Rect) anyerror!void {
+        const self: *NotificationsList = @ptrCast(@alignCast(context));
+        try self.links.append(self.allocator, .{
+            .node = node,
+            .item = item,
+            .index = index,
+            .insertion_index = self.hits.items.len,
+            .clip = clip,
+        });
+    }
+    fn registerSubscription(context: *anyopaque, subscription: SignalSubscription) void {
+        const self: *NotificationsList = @ptrCast(@alignCast(context));
+        self.subscriptions.append(self.allocator, subscription) catch subscription.dispose();
+    }
+    fn sink(self: *NotificationsList) viewer.Sink {
+        return .{
+            .context = self,
+            .add_hit = registerHit,
+            .add_link = registerLink,
+            .add_subscription = registerSubscription,
+        };
     }
 
     pub fn unmount(self: *NotificationsList) void {
@@ -128,8 +151,13 @@ pub const NotificationsList = struct {
 
     pub fn mount(self: *NotificationsList, parent: *ui.Node) !*ui.Node {
         const root = self.dom_root orelse create: {
-            const node = try parent.ownerDocument().createElement(.div);
+            const doc = parent.ownerDocument();
+            try viewer.registerSheets(doc);
+            const node = try doc.createElement(.div);
+            try node.addClass(list_css.Class.notifications_list_container);
             try node.setAttribute("data-overlay", "notifications");
+            try node.setAttribute("role", "dialog");
+            try node.setAttribute("aria-label", "Notifications List");
             node.setPointerEvents(false);
             if (self.listener) |listener| {
                 node.setFocusable(true);
@@ -189,7 +217,7 @@ pub const NotificationsList = struct {
         try self.beginFrame(parent, origin_x, origin_y, width, height);
         const theme_colors = @import("../../themeColors.zig");
         const style = theme_colors.scrollbarStyle(theme);
-        const background = color(theme, "notifications.background", .{ 37, 37, 38 });
+        const background = viewer.color(theme, "notifications.background", .{ 37, 37, 38 });
         const options: ui.ScrollViewOptions = .{
             .left = 0,
             .top = @floatFromInt(scroll_top),
@@ -235,6 +263,15 @@ pub const NotificationsList = struct {
         return view;
     }
 
+    fn firstTextBox(box: *const ui.LayoutBox) ?*const ui.LayoutBox {
+        if (box.kind() == .text) return box;
+        var child = box.firstChild();
+        while (child) |value| : (child = value.next) {
+            if (firstTextBox(value)) |found| return found;
+        }
+        return null;
+    }
+
     pub fn endFrame(self: *NotificationsList) !void {
         const root = self.dom_root orelse return;
         const window = root.ownerDocument().defaultView().?;
@@ -244,7 +281,8 @@ pub const NotificationsList = struct {
         // hit ordering relative to the row toolbar and buttons.
         var inserted: usize = 0;
         for (self.links.items) |link| {
-            const text_box = window.box_tree.find(link.node) orelse continue;
+            const box = window.box_tree.find(link.node) orelse continue;
+            const text_box = firstTextBox(box) orelse continue;
             for (text_box.asTextConst().text_fragments) |fragment| {
                 const x = fragment.x.toFloat();
                 const y = fragment.y.toFloat();
@@ -298,54 +336,11 @@ pub const NotificationsList = struct {
         return node;
     }
 
-    /// Reserve the same message width for the offset helper and renderer.
-    /// The severity icon has a space on either side, plus terminal glyph
-    /// clearance; toolbar actions have a gap and a right inset.
-    fn messageWidth(item: *const Item, width: usize) usize {
-        const actions: usize = @as(usize, @intFromBool(item.canCollapse())) + @intFromBool(!item.hasActiveProgress());
-        return width -| (message_x + right_padding + actions * (1 + toolbar_gap));
-    }
-
-    fn createMessage(doc: *ui.Document, item: *const Item, width: usize, theme: ?*const ThemeColors) !*ui.Node {
-        const message = try doc.createElement(.div);
-        try message.setStyle(.{
-            .width = .{ .cells = @floatFromInt(width) },
-            .white_space = if (item.expanded) .normal else .nowrap,
-            .overflow_wrap = .break_word,
-            .overflow = .hidden,
-            .text_overflow = .ellipsis,
-        });
-        for (item.message.linked_text.nodes) |node| {
-            const text = try doc.createText(if (node == .text) node.text else node.link.label);
-            if (node == .link) try text.setStyle(.{
-                .color = color(theme, "notificationLink.foreground", .{ 55, 148, 223 }),
-                .underline = true,
-                .pointer = .pointer,
-            });
-            _ = try message.appendChild(text);
-        }
-        return message;
-    }
-
-    // Upstream NotificationsListDelegate measures the same rendered message
-    // in an offset helper before assigning the list row height.
-    fn computePreferredHeight(item: *const Item, width: usize) !usize {
-        const available = messageWidth(item, width);
-        if (!item.expanded or available == 0) return 1;
-        var doc = try ui.Document.init(item.allocator, .{ .cols = available, .rows = 1 });
-        defer doc.deinit();
-        const message = try createMessage(&doc, item, available, null);
-        doc.setRoot(message);
-        var tree = try ui.layout.layoutDocument(&doc);
-        defer tree.deinit();
-        return @max(1, tree.find(message).?.rect.h.snap());
-    }
-
     pub fn textRows(item: *const Item, width: usize) usize {
-        return computePreferredHeight(item, width) catch 1;
+        return viewer.textRows(item, width);
     }
     pub fn rowHeight(item: *const Item, width: usize, base: usize) usize {
-        return base + textRows(item, width) - 1 + @intFromBool(item.expanded and item.source != null) + @intFromBool(item.actions.primary.len != 0 or item.actions.secondary.len != 0) + @intFromBool(item.hasActiveProgress());
+        return viewer.rowHeight(item, width, base);
     }
 
     /// Renders the notification-center header row. `bounds` is in frame cells;
@@ -353,151 +348,24 @@ pub const NotificationsList = struct {
     pub fn renderHeader(self: *NotificationsList, model: *const Model, bounds: ui.Rect, theme: ?*const ThemeColors) !void {
         const width = bounds.w.snap();
         if (width == 0) return;
-        const fg = color(theme, "notificationCenterHeader.foreground", .{ 204, 204, 204 });
-        const bg = color(theme, "notificationCenterHeader.background", .{ 48, 48, 48 });
+        const fg = viewer.color(theme, "notificationCenterHeader.foreground", .{ 204, 204, 204 });
+        const bg = viewer.color(theme, "notificationCenterHeader.background", .{ 48, 48, 48 });
         const row = (try self.appendBox(bounds, bg, fg, true)) orelse return;
         const doc = self.dom_root.?.ownerDocument();
-        const x = bounds.x.snap();
-        const y = bounds.y.snap();
-        const icons = [_]struct { icon: []const u8, action: Action }{
-            .{ .icon = iconText(theme, icon_presentation.codicon(codicons.Codicon.clearAll, "[Clear]")), .action = .clear_all },
-            .{ .icon = iconText(theme, icon_presentation.codicon(codicons.Codicon.bellSlash, "[D]")), .action = .filter },
-            .{ .icon = iconText(theme, icon_presentation.codicon(codicons.Codicon.chevronDown, "[v]")), .action = .hide },
-        };
-        // Size each action independently so both plain and codicon
-        // presentation align with the right edge and their hit boxes.
-        var right = width -| right_padding;
-        var positions: [icons.len]?usize = @splat(null);
-        var i = icons.len;
-        while (i > 0) {
-            i -= 1;
-            const cells = doc.measureText(icons[i].icon);
-            if (right < cells + 1) break;
-            right -= cells;
-            positions[i] = right;
-            if (i > 0) right -|= toolbar_gap;
-        }
-        _ = try domText.append(doc, row, 1, 0, right -| 1, if (model.notifications.items.len == 0) "No new notifications" else "Notifications", .{ .color = fg, .bold = true });
-        for (icons, positions) |entry, position| {
-            const left = position orelse continue;
-            const cells = try domText.append(doc, row, left, 0, doc.measureText(entry.icon), entry.icon, .{ .color = fg, .bold = true });
-            try self.add(null, entry.action, rect(x + left, y, cells, 1));
-        }
+        try viewer.renderHeader(doc, row, model, bounds, theme, self.host, self.sink(), self.position);
     }
 
     /// Renders one notification (toast or center item) into its cell bounds.
     /// The message uses normal inline layout; actions stay on the top row.
     pub fn renderItem(self: *NotificationsList, item: *Item, bounds: ui.Rect, theme: ?*const ThemeColors, focused: bool) !void {
-        const x = bounds.x.snap();
-        const y = bounds.y.snap();
         const width = bounds.w.snap();
         const height = bounds.h.snap();
         if (width < 6 or height == 0) return;
-        const fg = color(theme, "notifications.foreground", .{ 204, 204, 204 });
-        const bg = if (focused) color(theme, "list.focusBackground", .{ 41, 55, 69 }) else color(theme, "notifications.background", .{ 37, 37, 38 });
+        const fg = viewer.color(theme, "notifications.foreground", .{ 204, 204, 204 });
+        const bg = if (focused) viewer.color(theme, "list.focusBackground", .{ 41, 55, 69 }) else viewer.color(theme, "notifications.background", .{ 37, 37, 38 });
         const row = (try self.appendBox(bounds, bg, fg, false)) orelse return;
         const doc = self.dom_root.?.ownerDocument();
         try self.add(item, .row, bounds);
-
-        const severity_color = switch (item.severity) {
-            .Error => color(theme, "notificationsErrorIcon.foreground", .{ 244, 88, 88 }),
-            .Warning => color(theme, "notificationsWarningIcon.foreground", .{ 204, 167, 0 }),
-            else => color(theme, "notificationsInfoIcon.foreground", .{ 55, 148, 223 }),
-        };
-        const severity_icon = switch (item.severity) {
-            .Error => iconText(theme, icon_presentation.codicon(codicons.Codicon.@"error", "!")),
-            .Warning => iconText(theme, icon_presentation.codicon(codicons.Codicon.warning, "!")),
-            else => iconText(theme, icon_presentation.codicon(codicons.Codicon.info, "i")),
-        };
-        _ = try domText.append(doc, row, 1, 0, 1, severity_icon, .{ .color = severity_color, .bold = true });
-
-        const available = messageWidth(item, width);
-        const message_rows = @min(try computePreferredHeight(item, width), height);
-        if (available > 0) {
-            const message = try createMessage(doc, item, available, theme);
-            try message.setStyleField(.position, .absolute);
-            try message.setStyleField(.left, .{ .cells = message_x });
-            try message.setStyleField(.top, .{ .cells = 0 });
-            try message.setStyleField(.height, .{ .cells = @floatFromInt(message_rows) });
-            _ = try row.appendChild(message);
-            var child = message.firstChild();
-            for (item.message.linked_text.nodes, 0..) |node, node_index| {
-                const text = child orelse break;
-                child = text.next;
-                if (node == .link) try self.links.append(self.allocator, .{
-                    .node = text,
-                    .item = item,
-                    .index = node_index,
-                    .insertion_index = self.hits.items.len,
-                    .clip = rect(x + message_x, y, available, message_rows),
-                });
-            }
-        }
-
-        var right = width -| right_padding;
-        const close = !item.hasActiveProgress();
-        if (close) right -|= 1 + toolbar_gap;
-        if (item.canCollapse() and right > 0) {
-            const toggle = iconText(theme, icon_presentation.disclosureIcon(item.expanded));
-            _ = try domText.append(doc, row, right - 1, 0, 1, toggle, .{ .color = fg });
-            try self.add(item, .toggle, rect(x + right - 1, y, 1, 1));
-        }
-        if (close) {
-            const left = width - right_padding - 1;
-            _ = try domText.append(doc, row, left, 0, 1, iconText(theme, icon_presentation.codicon(codicons.Codicon.close, "x")), .{ .color = fg });
-            try self.add(item, .close, rect(x + left, y, 1, 1));
-        }
-
-        var next_row = message_rows;
-        if (item.expanded) if (item.source) |source| {
-            if (next_row < height) {
-                _ = try domText.append(doc, row, message_x, next_row, width -| message_x, "Source: ", .{ .color = fg });
-                _ = try domText.append(doc, row, message_x + 8, next_row, width -| (message_x + 8), source, .{ .color = fg });
-                next_row += 1;
-            }
-        };
-        if (item.hasActiveProgress() and next_row < height) {
-            const state = item.progress_value.?.state;
-            var buffer: [48]u8 = undefined;
-            const text = if (state.total) |total| std.fmt.bufPrint(&buffer, "{d}/{d}", .{ state.worked orelse 0, total }) catch "Working..." else "Working...";
-            _ = try domText.append(doc, row, message_x, next_row, width -| message_x, text, .{ .color = fg });
-            next_row += 1;
-        }
-        if (next_row < height) {
-            var action_x: usize = message_x;
-            for ([_][]const @import("../../../../base/common/actions.zig").IAction{ item.actions.primary, item.actions.secondary }, 0..) |actions, group| {
-                for (actions, 0..) |action, index| {
-                    const label = action.label();
-                    const cells = doc.measureText(label) + 2;
-                    if (action_x + cells > width) break;
-                    const hit_action: Action = if (group == 0) .{ .primary = index } else .{ .secondary = index };
-                    const selected = if (self.focused_before_frame) |previous|
-                        previous.item == item and std.meta.eql(previous.action, hit_action)
-                    else
-                        false;
-                    const button_fg = color(theme, if (group == 0) "button.foreground" else "button.secondaryForeground", .{ 255, 255, 255 });
-                    const button_bg = color(theme, if (group == 0) "button.background" else "button.secondaryBackground", .{ 14, 99, 156 });
-                    const button = try doc.createElement(.div);
-                    try button.setStyle(.{
-                        .position = .absolute,
-                        .left = .{ .cells = @floatFromInt(action_x) },
-                        .top = .{ .cells = @floatFromInt(next_row) },
-                        .width = .{ .cells = @floatFromInt(cells) },
-                        .height = .{ .cells = 1 },
-                        .background = button_bg,
-                        .color = button_fg,
-                        .overflow = .hidden,
-                    });
-                    _ = try row.appendChild(button);
-                    _ = try domText.append(doc, button, 1, 0, cells -| 2, label, .{
-                        .color = button_fg,
-                        .dim = !action.enabled(),
-                        .underline = action.enabled() and selected,
-                    });
-                    if (action.enabled()) try self.add(item, hit_action, rect(x + action_x, y + next_row, cells, 1));
-                    action_x += cells + 1;
-                }
-            }
-        }
+        try viewer.renderItem(doc, row, item, bounds, theme, focused, self.host, self.sink(), self.position);
     }
 };

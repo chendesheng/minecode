@@ -59,6 +59,9 @@ pub fn Tests(comptime Window: type, comptime factory: @import("../../browser/par
                 } else return error.MissingLink;
                 var press = ui.MouseEvent{ .kind = .down, .button = .left, .x = hit.rect.x.snap(), .y = hit.rect.y.snap() };
                 try std.testing.expect(try TestWindow.dispatchOverlayPointer(wb, &press));
+                var release = press;
+                release.kind = .up;
+                try std.testing.expect(try TestWindow.dispatchOverlayPointer(wb, &release));
                 try std.testing.expectEqual(1, recorder.calls);
                 const doc = wb.ui_window.document();
                 for ([_]ui.KeyEvent{ .{ .key = .enter }, .{ .key = .{ .char = ' ' } } }) |key| {
@@ -214,10 +217,145 @@ pub fn Tests(comptime Window: type, comptime factory: @import("../../browser/par
             const action = hit orelse return error.MissingNotificationAction;
             var press = ui.MouseEvent{ .kind = .down, .button = .left, .x = action.rect.x.snap(), .y = action.rect.y.snap() };
             try std.testing.expect(try TestWindow.dispatchOverlayPointer(wb, &press));
-            try std.testing.expect(press.default_prevented);
+            var release = press;
+            release.kind = .up;
+            try std.testing.expect(try TestWindow.dispatchOverlayPointer(wb, &release));
             try std.testing.expectEqual(@as(usize, 1), count);
             try std.testing.expectEqual(@as(usize, 0), wb.notification_service.model.notifications.items.len);
             try std.testing.expect(!controller.center.is_visible);
+        }
+
+        test "Workbench: notification viewer configures secondary actions and header position" {
+            const allocator = std.testing.allocator;
+            const window = try TestWindow.init(allocator, std.testing.io, &.{}, 80, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            const controller = wb.core.notification_controller.?;
+            const actions_mod = @import("../../../base/common/actions.zig");
+            var invoked: usize = 0;
+            const Run = struct {
+                fn run(context: *anyopaque, _: ?*const anyopaque) !void {
+                    const count: *usize = @ptrCast(@alignCast(context));
+                    count.* += 1;
+                }
+            };
+            var primary = actions_mod.Action.init(allocator, "check", "Check", null, true, null, undefined);
+            defer primary.deinit();
+            var secondary = actions_mod.Action.init(allocator, "secondary.extra", "Extra Action", null, true, Run.run, &invoked);
+            defer secondary.deinit();
+            const handle = try wb.notification_service.model.addNotification(.{
+                .severity = .Info,
+                .message = .{ .text = "Has extra actions" },
+                .actions = .{
+                    .primary = &.{primary.interface()},
+                    .secondary = &.{secondary.interface()},
+                },
+            });
+            defer handle.release();
+            defer handle.close();
+            try wb.commands.execute("notifications.showList");
+            var output: std.Io.Writer.Allocating = .init(allocator);
+            defer output.deinit();
+            try wb.ui_window.render(&output.writer, .{});
+            const Find = struct {
+                fn button(root: *ui.Node, label: []const u8) ?*ui.Node {
+                    if (root.isElement() and root.tag() == .button) {
+                        if (root.getAttribute("aria-label")) |value| if (std.mem.eql(u8, value, label)) return root;
+                    }
+                    var child = root.firstChild();
+                    while (child) |node| : (child = node.nextSibling()) if (button(node, label)) |found| return found;
+                    return null;
+                }
+            };
+            const gear = Find.button(controller.list.dom_root.?, "More Actions...") orelse return error.MissingConfigureButton;
+            try std.testing.expectEqualStrings("button", gear.getAttribute("type").?);
+            var click: ui.MouseEvent = .{ .kind = .click, .button = .left };
+            gear.ownerDocument().dispatchMouse(gear, &click);
+            try std.testing.expect(wb.context_menu_service.current != null);
+            const menu = wb.context_menu_service.current.?.popup.?;
+            var extra_index: ?usize = null;
+            for (menu.items, 0..) |item, index| if (std.mem.eql(u8, item.label, "Extra Action")) {
+                extra_index = index;
+                break;
+            };
+            const index = extra_index orelse return error.MissingSecondaryAction;
+            _ = wb.context_menu_service.handleKey(&.{ .key = .home });
+            for (0..index) |_| _ = wb.context_menu_service.handleKey(&.{ .key = .down });
+            _ = wb.context_menu_service.handleKey(&.{ .key = .enter });
+            try std.testing.expectEqual(@as(usize, 1), invoked);
+            try std.testing.expect(wb.context_menu_service.current == null);
+
+            // Right-clicking the notification row offers Copy Text.
+            const row_hit = for (controller.list.hits.items) |candidate| {
+                if (candidate.action == .row) break candidate;
+            } else return error.MissingRowHit;
+            var right_press = ui.MouseEvent{ .kind = .down, .button = .right, .x = row_hit.rect.x.snap(), .y = row_hit.rect.y.snap() };
+            try std.testing.expect(try TestWindow.dispatchOverlayPointer(wb, &right_press));
+            try std.testing.expect(wb.context_menu_service.current != null);
+            const copy_menu = wb.context_menu_service.current.?.popup.?;
+            try std.testing.expectEqualStrings("Copy Text", copy_menu.items[0].label);
+            _ = wb.context_menu_service.handleKey(&.{ .key = .home });
+            _ = wb.context_menu_service.handleKey(&.{ .key = .enter });
+            try std.testing.expectEqualStrings("Has extra actions", wb.clipboard_service.text orelse return error.MissingCopiedNotificationText);
+
+            const position_button = Find.button(controller.list.dom_root.?, "Configure Notifications Position...") orelse return error.MissingPositionButton;
+            position_button.ownerDocument().dispatchMouse(position_button, &click);
+            try std.testing.expect(wb.context_menu_service.current != null);
+            const position_menu = wb.context_menu_service.current.?.popup.?;
+            var bottom_left_index: ?usize = null;
+            for (position_menu.items, 0..) |item, menu_index| if (std.mem.eql(u8, item.label, "Bottom Left")) {
+                bottom_left_index = menu_index;
+                break;
+            };
+            const left_index = bottom_left_index orelse return error.MissingPositionAction;
+            _ = wb.context_menu_service.handleKey(&.{ .key = .home });
+            for (0..left_index) |_| _ = wb.context_menu_service.handleKey(&.{ .key = .down });
+            _ = wb.context_menu_service.handleKey(&.{ .key = .enter });
+            try std.testing.expectEqual(@import("../../../workbench/common/notifications.zig").NotificationsPosition.bottom_left, controller.position);
+        }
+
+        test "Workbench: notification center updates dismissal affordances with progress" {
+            const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 80, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            const controller = wb.core.notification_controller.?;
+            const handle = try wb.notification_service.model.addNotification(.{ .severity = .Info, .message = .{ .text = "Working..." } });
+            defer handle.release();
+            try wb.commands.execute("notifications.showList");
+            const Find = struct {
+                fn button(root: *ui.Node, label: []const u8) ?*ui.Node {
+                    if (root.isElement() and root.tag() == .button) {
+                        if (root.getAttribute("aria-label")) |value| if (std.mem.eql(u8, value, label)) return root;
+                    }
+                    var child = root.firstChild();
+                    while (child) |node| : (child = node.nextSibling()) if (button(node, label)) |found| return found;
+                    return null;
+                }
+            };
+            const item = wb.notification_service.model.notifications.items[0];
+            const clear_label = "Clear All Notifications";
+            const close_label = "Clear Notification";
+            {
+                const root = controller.list.dom_root orelse return error.MissingNotificationRoot;
+                const clear = Find.button(root, clear_label) orelse return error.MissingClearAllButton;
+                try std.testing.expectEqualStrings("false", clear.getAttribute("aria-disabled").?);
+                try std.testing.expect(Find.button(root, close_label) != null);
+            }
+            item.progress().infinite();
+            {
+                const root = controller.list.dom_root orelse return error.MissingNotificationRoot;
+                const clear = Find.button(root, clear_label) orelse return error.MissingClearAllButton;
+                try std.testing.expectEqualStrings("true", clear.getAttribute("aria-disabled").?);
+                try std.testing.expect(Find.button(root, close_label) == null);
+            }
+            item.progress().done();
+            {
+                const root = controller.list.dom_root orelse return error.MissingNotificationRoot;
+                const clear = Find.button(root, clear_label) orelse return error.MissingClearAllButton;
+                try std.testing.expectEqualStrings("false", clear.getAttribute("aria-disabled").?);
+                try std.testing.expect(Find.button(root, close_label) != null);
+            }
+            handle.close();
         }
     };
 }

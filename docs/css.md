@@ -207,6 +207,9 @@ Rules:
   | Workbench `views.css` | `0x02a0`–`0x02a7` | Filter row, label, InputBox holder, controls, count badge and More Filters button. The button uses a bold checked state and reverse video for keyboard focus. The badge hides below 50 columns or when it would crowd out the input. The panel supplies cell bounds and theme colors. |
   | Workbench `simpleFindWidget.css` | `0x02b0`–`0x02b7` | Find overlay wrapper, one-row bar, input holder, controls, disabled state and resize sash. Display:none replaces visibility transitions; the shared InputBox replaces the browser input; theme colors and widths are applied inline in cells. Registered by `SimpleFindWidget` on mount, like the search view sheets. |
   | `gotoSymbol/.../referencesWidget.css` | `0x02c0`–`0x02cb` | Peek reference body: message, split preview editor and reference tree regions; file row, count badge, reference preview, match highlight and one-cell split sash. Themed colors are resolved inline at the widget boundary; selectors, CSS variables, pixel line-height and high-contrast selector variants are omitted. |
+  | Notifications `notificationsList.css` | `0x02d0`–`0x02e3` | Row container, details/main rows, source, message links, native primary buttons, progress bar and toolbar/button classes; cell geometry replaces flex layout, pixel padding, hover/focus selectors and opacities. |
+  | Notifications `notificationsActions.css` | `0x0300`–`0x0301` | Action-item and action-label records used by toolbar and header buttons; cell spacing replaces margins and `:first-child`. |
+  | Notifications `notificationsCenter.css` | `0x0310`–`0x0315` | Center header, title, toolbar and notification-position classes; explicit cell geometry replaces flex layout, uppercase text, borders and shadows. |
 
   The `linkedEditing.css` and `unicodeHighlighter.css` rules apply to
   model decoration classes during line painting. They keep their upstream
