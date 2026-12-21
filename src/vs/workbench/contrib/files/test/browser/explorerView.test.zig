@@ -1579,6 +1579,172 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try std.testing.expectEqualStrings("b.txt", sidebar.selectedNode().?.name);
         }
 
+        test "Workbench: Explorer refreshes for external file create and delete" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const time_compat = @import("../../../../../base/common/timeCompat.zig");
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.createDirPath(io, "nested/deeper");
+            const path_a = try window_fixture.seedBinary(allocator, io, &tmp, "a.txt", "alpha");
+            defer allocator.free(path_a);
+            const leaf_path = try window_fixture.seedBinary(allocator, io, &tmp, "nested/deeper/leaf.txt", "leaf");
+            defer allocator.free(leaf_path);
+            const root = std.fs.path.dirname(path_a).?;
+            const external_path = try std.fs.path.join(allocator, &.{ root, "external.txt" });
+            defer allocator.free(external_path);
+            const nested_external_path = try std.fs.path.join(allocator, &.{ root, "nested/deeper/external.txt" });
+            defer allocator.free(nested_external_path);
+
+            const window = try TestWindow.init(allocator, io, &.{path_a}, 100, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            const sidebar = wb.explorer.view.?;
+            try sidebar.revealPath(leaf_path);
+            pumpSidebarForTests(wb);
+
+            const Row = struct {
+                fn has(tree: *Sidebar, name: []const u8) bool {
+                    for (0..tree.count()) |index| {
+                        const row = tree.renderedItem(index) orelse continue;
+                        if (std.mem.eql(u8, row.name, name)) return true;
+                    }
+                    return false;
+                }
+
+                fn waitForChange(
+                    workbench: *@TypeOf(wb.*),
+                    tree: *Sidebar,
+                    name: []const u8,
+                    present: bool,
+                ) !void {
+                    var guard: usize = 0;
+                    while (guard < 200) : (guard += 1) {
+                        _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io) + 600);
+                        pumpSidebarForTests(workbench);
+                        if (has(tree, name) == present) return;
+                        io.sleep(.fromMilliseconds(5), .awake) catch {};
+                    }
+                    return error.ExplorerRefreshTimeout;
+                }
+            };
+
+            // External top-level create and delete.
+            try tmp.dir.writeFile(io, .{ .sub_path = "external.txt", .data = "outside" });
+            wb.disk_resource_provider.emitFileChanges(&.{.{ .type = .ADDED, .resource = external_path }});
+            try Row.waitForChange(wb, sidebar, "external.txt", true);
+            try std.testing.expect(Row.has(sidebar, "external.txt"));
+
+            try tmp.dir.deleteFile(io, "external.txt");
+            wb.disk_resource_provider.emitFileChanges(&.{.{ .type = .DELETED, .resource = external_path }});
+            try Row.waitForChange(wb, sidebar, "external.txt", false);
+            try std.testing.expect(!Row.has(sidebar, "external.txt"));
+
+            // An expanded directory keeps its expansion while its contents are
+            // refreshed from disk.
+            try tmp.dir.writeFile(io, .{ .sub_path = "nested/deeper/external.txt", .data = "deep" });
+            wb.disk_resource_provider.emitFileChanges(&.{.{ .type = .ADDED, .resource = nested_external_path }});
+            try Row.waitForChange(wb, sidebar, "external.txt", true);
+            try std.testing.expect(Row.has(sidebar, "external.txt"));
+            try std.testing.expect(Row.has(sidebar, "leaf.txt"));
+
+            try tmp.dir.deleteFile(io, "nested/deeper/external.txt");
+            wb.disk_resource_provider.emitFileChanges(&.{.{ .type = .DELETED, .resource = nested_external_path }});
+            try Row.waitForChange(wb, sidebar, "external.txt", false);
+            try std.testing.expect(!Row.has(sidebar, "external.txt"));
+            try std.testing.expect(Row.has(sidebar, "leaf.txt"));
+        }
+
+        test "Workbench: Explorer defers external changes while editing" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const time_compat = @import("../../../../../base/common/timeCompat.zig");
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path_a = try window_fixture.seedBinary(allocator, io, &tmp, "a.txt", "alpha");
+            defer allocator.free(path_a);
+            const root = std.fs.path.dirname(path_a).?;
+            const external_path = try std.fs.path.join(allocator, &.{ root, "external.txt" });
+            defer allocator.free(external_path);
+
+            const window = try TestWindow.init(allocator, io, &.{path_a}, 100, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            wb.focusSidebar();
+            const sidebar = wb.explorer.view.?;
+            const Row = struct {
+                fn has(tree: *Sidebar, name: []const u8) bool {
+                    for (0..tree.count()) |index| {
+                        const row = tree.renderedItem(index) orelse continue;
+                        if (std.mem.eql(u8, row.name, name)) return true;
+                    }
+                    return false;
+                }
+            };
+            try std.testing.expect(!Row.has(sidebar, "external.txt"));
+
+            try wb.commands.execute("explorer.newFile");
+            try std.testing.expect(sidebar.activeInlineEdit() != null);
+            var frame_out: std.Io.Writer.Allocating = .init(allocator);
+            defer frame_out.deinit();
+            try renderFrame(wb, &frame_out.writer);
+
+            try tmp.dir.writeFile(io, .{ .sub_path = "external.txt", .data = "outside" });
+            wb.disk_resource_provider.emitFileChanges(&.{.{ .type = .ADDED, .resource = external_path }});
+            _ = wb.window_events.dispatch(time_compat.milliTimestamp(io) + 600);
+            pumpSidebarForTests(wb);
+            try std.testing.expect(!Row.has(sidebar, "external.txt"));
+
+            var escape = ui.KeyEvent{ .key = .escape };
+            try std.testing.expect(dispatchWindowKey(wb, &escape));
+            try std.testing.expect(sidebar.activeInlineEdit() == null);
+            var guard: usize = 0;
+            while (guard < 200) : (guard += 1) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io) + 600);
+                pumpSidebarForTests(wb);
+                if (Row.has(sidebar, "external.txt")) break;
+                io.sleep(.fromMilliseconds(5), .awake) catch {};
+            }
+            try std.testing.expect(Row.has(sidebar, "external.txt"));
+        }
+
+        test "Workbench: Explorer refreshes on window focus" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path_a = try window_fixture.seedBinary(allocator, io, &tmp, "a.txt", "alpha");
+            defer allocator.free(path_a);
+            const root = std.fs.path.dirname(path_a).?;
+
+            const window = try TestWindow.init(allocator, io, &.{path_a}, 100, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            const sidebar = wb.explorer.view.?;
+            const Row = struct {
+                fn has(tree: *Sidebar, name: []const u8) bool {
+                    for (0..tree.count()) |index| {
+                        const row = tree.renderedItem(index) orelse continue;
+                        if (std.mem.eql(u8, row.name, name)) return true;
+                    }
+                    return false;
+                }
+            };
+            try std.testing.expect(!Row.has(sidebar, "missed.txt"));
+
+            try tmp.dir.writeFile(io, .{ .sub_path = "missed.txt", .data = "missed event" });
+            try wb.host_service.setFocus(false);
+            try wb.host_service.setFocus(true);
+            pumpSidebarForTests(wb);
+            try std.testing.expect(Row.has(sidebar, "missed.txt"));
+        }
+
         test "Workbench: Explorer Vim a/r/d keys invoke new, rename and delete" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;

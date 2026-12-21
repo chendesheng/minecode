@@ -120,6 +120,7 @@ pub const ExplorerViewPaneContainer = struct {
         context_keys: @import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService,
         files_configuration: *@import("../../../services/filesConfiguration/common/filesConfigurationService.zig").FilesConfigurationService,
         files: *const @import("../../../../platform/files/common/files.zig").IFileService,
+        host: @import("../../../services/host/browser/host.zig").IHostService,
     };
 
     fn createView(context: *anyopaque) !void {
@@ -129,6 +130,7 @@ pub const ExplorerViewPaneContainer = struct {
         const view = try Sidebar.initWithAsyncIo(self.sidebar.allocator, services.io, services.async_io, services.workspace, services.settings, services.window);
         errdefer view.deinit();
         try view.attachContext(self.context_keys.?, services.files_configuration, services.files);
+        try view.attachHostService(services.host);
         if (self.context_keys) |*keys| {
             const visible = if (self.container) |container| container.isBodyVisible("explorer") else false;
             keys.folders_view_visible.set(.{ .boolean = visible });

@@ -14,6 +14,18 @@ click text="leaf.txt"
 type Enter
 expect screen() "ExplorerTargetText"
 
+# Files created or deleted outside the editor refresh the Explorer. Expanded
+# folders keep their expansion while their contents are reloaded.
+file outside.txt "OutsideText\n"
+expect screen(.sidebar) "outside.txt"
+sh "rm -f outside.txt"
+expect-not screen(.sidebar) "outside.txt"
+file nested/deeper/outside-leaf.txt "OutsideLeafText\n"
+expect screen(.sidebar) "outside-leaf.txt"
+sh "rm -f nested/deeper/outside-leaf.txt"
+expect-not screen(.sidebar) "outside-leaf.txt"
+expect screen(.sidebar) "leaf.txt"
+
 # F2 renames the selected item, updates the tree and open tab, and preserves
 # the file's contents.
 click .sidebar, text="root.txt"

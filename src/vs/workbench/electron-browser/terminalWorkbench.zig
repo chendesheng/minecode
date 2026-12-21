@@ -717,6 +717,7 @@ pub const TerminalWorkbench = struct {
                 .context_keys = self.context_keys.interface(),
                 .files_configuration = &self.files_configuration,
                 .files = &self.file_service_api,
+                .host = self.host_service.interface(),
             },
         };
         try self.explorer.create();

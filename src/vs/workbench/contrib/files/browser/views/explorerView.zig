@@ -12,6 +12,11 @@
 //! and `workbench.tree.enableStickyScroll` / `stickyScrollMaxItemCount` are
 //! read at construction. The sticky rows reuse the Explorer row renderer, so
 //! they keep twisties, Nerd Font icons, compressed labels and indentation.
+//!
+//! File change events arrive as `file:` URIs while the Explorer model stores
+//! canonical native paths. `recordFileChanges` converts them with
+//! `FileChangesEvent.nativeFileChanges` before running the upstream
+//! `ExplorerService` affect checks and debounced refresh.
 
 const ViewBody = @import("../../../../../base/browser/ui/viewBody.zig").ViewBody;
 const std = @import("std");
@@ -33,6 +38,9 @@ const workbench_views = @import("../../../../common/views.zig");
 const inline_edit_mod = @import("../../../../browser/parts/views/inlineEditInputBox.zig");
 const InlineEditInputBox = inline_edit_mod.InlineEditInputBox;
 const severity_mod = @import("../../../../../base/common/severity.zig");
+const async_mod = @import("../../../../../base/common/async.zig");
+const time_compat = @import("../../../../../base/common/timeCompat.zig");
+const host_mod = @import("../../../../services/host/browser/host.zig");
 
 const ExplorerItem = explorer.ExplorerItem;
 const ExplorerModel = explorer.ExplorerModel;
@@ -170,6 +178,9 @@ pub const EditableState = struct {
 
 pub const Sidebar = struct {
     pub const ID = "explorer";
+    /// Upstream `ExplorerService.EXPLORER_FILE_CHANGES_REACT_DELAY`.
+    const explorer_file_changes_react_delay_ms: i64 = 500;
+    const FileChangesScheduler = async_mod.RunOnceScheduler(*Sidebar);
     allocator: Allocator,
     io: Io,
     model: *ExplorerModel,
@@ -208,6 +219,15 @@ pub const Sidebar = struct {
     files_configuration: ?*files_configuration_mod.FilesConfigurationService = null,
     file_service: ?*const file_system.IFileService = null,
     readonly_listener: ?SignalSubscription = null,
+    file_changes_listener: ?SignalSubscription = null,
+    /// File changes are collected and debounced like upstream
+    /// `ExplorerService.fileChangeEvents` / `onFileChangesScheduler`.
+    file_change_events: std.ArrayList(file_system.FileChangesEvent) = .empty,
+    file_changes_scheduler: FileChangesScheduler = undefined,
+    /// Old model items stay alive while a refresh's async listing is pending
+    /// and the tree still references them. They are destroyed once the tree
+    /// has no pending refresh and no inline edit holds one.
+    retired_items: std.ArrayList(*ExplorerItem) = .empty,
     /// Port of `ExplorerService.editable`: one item is editable at a time.
     editable: ?EditableState = null,
     /// Bumped whenever a new editable payload is installed so row templates
@@ -220,6 +240,9 @@ pub const Sidebar = struct {
     edit_message_node: ?*ui.Node = null,
     rendering_body: bool = false,
     disposing: bool = false,
+    host_service: ?host_mod.IHostService = null,
+    host_focus_listener: ?SignalSubscription = null,
+    should_refresh_after_editing: bool = false,
 
     /// Test/standalone entry point: uses the caller's Io for both the model and
     /// the async listing jobs.
@@ -257,7 +280,15 @@ pub const Sidebar = struct {
             .list_focus = .init(allocator),
             .compression_enabled = compression_enabled,
             .sort_order = readSortOrder(configuration, explorer_model),
+            .file_changes_scheduler = undefined,
         };
+        self.file_changes_scheduler = FileChangesScheduler.init(
+            self,
+            onFileChangesDue,
+            explorer_file_changes_react_delay_ms,
+        );
+        if (window) |queue| self.file_changes_scheduler.attachWindow(queue);
+        errdefer self.file_changes_scheduler.cancel();
         errdefer self.files_filter.deinit();
         self.files_filter.editable_predicate = .{ .context = self, .is_editable = isItemEditable };
         try self.files_filter.attachConfiguration();
@@ -284,6 +315,7 @@ pub const Sidebar = struct {
             .enable_sticky_scroll = tree_settings.enable_sticky_scroll,
             .sticky_scroll_max_item_count = readStickyScrollMaxItemCount(configuration),
         });
+        self.tree.setIdentityProvider(.{ .context = @ptrCast(self), .get_id = treeItemId });
         self.tree.setDomRenderer(explorerDomRenderer(self));
         self.tree.tree.view.setFindLabelProvider(self, treeFindLabel);
         errdefer {
@@ -325,6 +357,11 @@ pub const Sidebar = struct {
             editing.data.on_finish(editing.data.context, "", false);
         }
         self.files_filter.editable_predicate = null;
+        if (self.file_changes_listener) |listener| listener.dispose();
+        self.file_changes_listener = null;
+        if (self.host_focus_listener) |listener| listener.dispose();
+        self.host_focus_listener = null;
+        self.file_changes_scheduler.cancel();
         if (self.color_listener) |listener| listener.dispose();
         if (self.editor_listener) |listener| listener.dispose();
         if (self.readonly_listener) |listener| listener.dispose();
@@ -334,9 +371,11 @@ pub const Sidebar = struct {
         self.cancelLoad();
         if (self.pending_reveal) |path| self.allocator.free(path);
         self.tree.deinit();
+        self.clearRetiredItems();
         self.list_body.deinit();
         self.header_body.deinit();
         self.data_source.delivery.schedule(null);
+        self.freeQueuedFileChanges();
         self.files_filter.deinit();
         self.model.deinit();
         self.active_inline_edit = null;
@@ -360,12 +399,23 @@ pub const Sidebar = struct {
             self.editable = .{ .stat = stat, .data = value };
             self.editable_generation +%= 1;
             self.edit_finished = false;
+            self.file_changes_scheduler.cancel();
         } else {
             self.editable = null;
             self.edit_finished = false;
         }
         const is_editing = self.isEditable(stat);
         try self.viewSetEditable(stat, is_editing);
+        if (self.editable == null) {
+            if (self.should_refresh_after_editing) {
+                self.should_refresh_after_editing = false;
+                self.refresh(false) catch {};
+            }
+            if (self.file_change_events.items.len != 0 and !self.file_changes_scheduler.isScheduled()) {
+                self.scheduleFileChanges();
+            }
+            self.maybeClearRetiredItems();
+        }
     }
 
     pub fn getEditable(self: *const Sidebar) ?EditableState {
@@ -488,6 +538,204 @@ pub const Sidebar = struct {
         self.data_source.io = io;
     }
 
+    fn treeItemId(_: *anyopaque, item: *ExplorerItem) []const u8 {
+        return item.resource;
+    }
+
+    /// Port of `ExplorerService.onDidFilesChange`: collect the event and
+    /// debounce a model/tree refresh. Editing cancels the scheduler and
+    /// replays queued changes when editing ends.
+    fn onDidFilesChange(event: file_system.FileChangesEvent, self: *Sidebar) !void {
+        if (self.disposing) return;
+        const added = try self.recordFileChanges(event);
+        if (!added) return;
+        if (self.editable != null) return;
+        if (!self.file_changes_scheduler.isScheduled()) self.scheduleFileChanges();
+    }
+
+    fn scheduleFileChanges(self: *Sidebar) void {
+        self.file_changes_scheduler.schedule(time_compat.milliTimestamp(self.io), null);
+    }
+
+    fn recordFileChanges(self: *Sidebar, event: file_system.FileChangesEvent) !bool {
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
+        const native = try event.nativeFileChanges(scratch.allocator());
+        if (native.len == 0) return false;
+
+        const changes = try self.allocator.alloc(file_system.FileChange, native.len);
+        var initialized: usize = 0;
+        errdefer {
+            for (changes[0..initialized]) |change| self.allocator.free(change.resource);
+            self.allocator.free(changes);
+        }
+        for (native, 0..) |change, index| {
+            const resource = try self.allocator.dupe(u8, change.resource);
+            changes[index] = .{ .type = change.type, .resource = resource, .cId = change.cId };
+            initialized += 1;
+        }
+        var owned = file_system.FileChangesEvent.init(self.allocator, changes, event.ignore_path_casing) catch |err| {
+            for (changes[0..initialized]) |change| self.allocator.free(change.resource);
+            self.allocator.free(changes);
+            return err;
+        };
+        self.allocator.free(changes);
+        self.file_change_events.append(self.allocator, owned) catch |err| {
+            self.freeFileChangeEvent(&owned);
+            return err;
+        };
+        return true;
+    }
+
+    fn freeFileChangeEvent(self: *Sidebar, event: *file_system.FileChangesEvent) void {
+        for (event.changes) |change| self.allocator.free(change.resource);
+        event.deinit();
+    }
+
+    fn freeQueuedFileChanges(self: *Sidebar) void {
+        for (self.file_change_events.items) |*event| self.freeFileChangeEvent(event);
+        self.file_change_events.deinit(self.allocator);
+        self.file_change_events = .empty;
+    }
+
+    fn onFileChangesDue(self: *Sidebar) void {
+        var events = self.file_change_events;
+        self.file_change_events = .empty;
+        defer {
+            for (events.items) |*event| self.freeFileChangeEvent(event);
+            events.deinit(self.allocator);
+        }
+        self.processFileChanges(events.items) catch {};
+        self.maybeClearRetiredItems();
+    }
+
+    /// Port of the `ExplorerService.onFileChangesScheduler` callback.
+    fn processFileChanges(self: *Sidebar, events: []const file_system.FileChangesEvent) !void {
+        const types: []const file_system.FileChangeType = if (self.sort_order == .Modified)
+            &.{ .DELETED, .UPDATED }
+        else
+            &.{.DELETED};
+
+        var should_refresh = false;
+        for (self.model.roots.items) |root| {
+            if (self.doesFileEventAffect(root, events, types)) {
+                should_refresh = true;
+                break;
+            }
+        }
+        if (!should_refresh) {
+            for (events) |event| {
+                for (event.raw_added) |resource| {
+                    for (self.model.roots.items) |root| {
+                        if (file_system.pathEqual(root.resource, resource, explorer.ignore_path_case)) {
+                            should_refresh = true;
+                            break;
+                        }
+                    }
+                    if (should_refresh) break;
+                    const parent_path = std.fs.path.dirname(resource) orelse continue;
+                    const parent = self.model.findClosest(parent_path) orelse continue;
+                    if (parent.getChild(std.fs.path.basename(resource)) == null) {
+                        should_refresh = true;
+                        break;
+                    }
+                }
+                if (should_refresh) break;
+            }
+        }
+        if (should_refresh) try self.refresh(false);
+    }
+
+    fn doesFileEventAffect(
+        self: *Sidebar,
+        item: *ExplorerItem,
+        events: []const file_system.FileChangesEvent,
+        types: []const file_system.FileChangeType,
+    ) bool {
+        for (item.children.items) |child| {
+            var is_affected = false;
+            for (events) |*event| {
+                if (event.contains(child.resource, types)) {
+                    is_affected = true;
+                    break;
+                }
+            }
+            if (!is_affected and !(child.is_directory and child.is_directory_resolved and self.eventsAffect(events, child.resource, types))) {
+                continue;
+            }
+            if (!self.isItemVisible(child)) continue;
+            if (is_affected or self.doesFileEventAffect(child, events, types)) return true;
+        }
+        return false;
+    }
+
+    fn eventsAffect(
+        _: *Sidebar,
+        events: []const file_system.FileChangesEvent,
+        resource: []const u8,
+        types: []const file_system.FileChangeType,
+    ) bool {
+        for (events) |*event| {
+            if (event.affects(resource, types)) return true;
+        }
+        return false;
+    }
+
+    fn isItemVisible(self: *Sidebar, item: *ExplorerItem) bool {
+        return self.files_filter.filter(item, .visible);
+    }
+
+    /// Port of `ExplorerService.refresh`: forget the model roots' children and
+    /// refresh the whole tree. Old model items are retired until the async
+    /// refresh has completed so the tree never dereferences freed items.
+    pub fn refresh(self: *Sidebar, reveal: bool) !void {
+        if (self.disposing) return;
+        var total: usize = 0;
+        for (self.model.roots.items) |root| total += root.children.items.len;
+        try self.retired_items.ensureUnusedCapacity(self.allocator, total);
+        for (self.model.roots.items) |root| {
+            if (root.children.items.len > 0) {
+                self.retired_items.appendSliceAssumeCapacity(root.children.items);
+                root.children.clearRetainingCapacity();
+            }
+            root.is_directory_resolved = false;
+        }
+        _ = try self.tree.updateChildren(null, true, false);
+        if (reveal) self.selectActiveFile() catch {};
+        self.updateContextKeys();
+        self.list_focus.notifySelectionChanged();
+        self.maybeClearRetiredItems();
+    }
+
+    fn maybeClearRetiredItems(self: *Sidebar) void {
+        if (self.editable != null) return;
+        if (self.tree.hasPending()) return;
+        self.clearRetiredItems();
+    }
+
+    fn clearRetiredItems(self: *Sidebar) void {
+        for (self.retired_items.items) |item| item.destroy();
+        self.retired_items.deinit(self.allocator);
+        self.retired_items = .empty;
+    }
+
+    /// Port of `ExplorerService`'s host focus refresh.
+    pub fn attachHostService(self: *Sidebar, host: host_mod.IHostService) !void {
+        if (self.host_focus_listener) |listener| listener.dispose();
+        self.host_focus_listener = null;
+        self.host_service = host;
+        self.host_focus_listener = try host.on_did_change_focus.listenDisposable(self, onWindowFocusChanged);
+    }
+
+    fn onWindowFocusChanged(focused: bool, self: *Sidebar) !void {
+        if (!focused) return;
+        if (self.editable != null) {
+            self.should_refresh_after_editing = true;
+        } else {
+            try self.refresh(false);
+        }
+    }
+
     pub fn attachContext(
         self: *Sidebar,
         keys: ExplorerContextKeys,
@@ -495,10 +743,13 @@ pub const Sidebar = struct {
         file_service: *const file_system.IFileService,
     ) !void {
         if (self.readonly_listener) |listener| listener.dispose();
+        if (self.file_changes_listener) |listener| listener.dispose();
+        self.file_changes_listener = null;
         self.context_keys = keys;
         self.files_configuration = files_configuration;
         self.file_service = file_service;
         self.readonly_listener = try files_configuration.on_did_change_readonly.listenSignal(self, onReadonlyChanged);
+        self.file_changes_listener = try file_service.on_did_files_change.listenDisposable(self, onDidFilesChange);
         self.updateContextKeys();
     }
 
@@ -572,6 +823,7 @@ pub const Sidebar = struct {
                 changed = true;
             }
         }
+        self.maybeClearRetiredItems();
         return changed;
     }
 
