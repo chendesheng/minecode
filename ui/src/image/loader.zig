@@ -491,22 +491,15 @@ pub const Store = struct {
         self.invalidateLayout();
     }
 
-    fn finish(self: *Store, owned_key: []u8, key: []const u8, decoded: decode.Decoded) void {
-        _ = self.loading.fetchRemove(owned_key);
-        const entry = self.allocator.create(Entry) catch {
-            self.allocator.free(owned_key);
-            var owned = decoded;
-            owned.deinit(self.allocator);
-            return;
-        };
+    /// Adopt a source already read and decoded by a host, such as a file
+    /// preview. The store takes ownership only on success. The caller supplies
+    /// a unique resolved key and the window Io for visible animation playback.
+    pub fn adoptDecoded(self: *Store, key: []const u8, decoded: decode.Decoded, io: ?Io) !*Entry {
+        if (self.entries.contains(key)) return error.DuplicateSource;
+        const entry = try self.allocator.create(Entry);
+        errdefer self.allocator.destroy(entry);
         entry.* = .{
-            .src = self.allocator.dupe(u8, key) catch {
-                self.allocator.destroy(entry);
-                self.allocator.free(owned_key);
-                var owned = decoded;
-                owned.deinit(self.allocator);
-                return;
-            },
+            .src = try self.allocator.dupe(u8, key),
             .width_px = decoded.width,
             .height_px = decoded.height,
             .payload = decoded.payload,
@@ -514,12 +507,22 @@ pub const Store = struct {
             .animation_complete = decoded.animation == null,
             .owner = self,
         };
-        self.entries.put(self.allocator, entry.src, entry) catch {
-            self.destroyEntry(entry);
-            self.allocator.free(owned_key);
+        errdefer self.allocator.free(entry.src);
+        try self.entries.putNoClobber(self.allocator, entry.src, entry);
+        if (io) |window_io| {
+            if (WorkerIo.isWorkerIo(window_io)) self.group_io = window_io;
+        }
+        return entry;
+    }
+
+    fn finish(self: *Store, owned_key: []u8, key: []const u8, decoded: decode.Decoded) void {
+        _ = self.loading.fetchRemove(owned_key);
+        defer self.allocator.free(owned_key);
+        const entry = self.adoptDecoded(key, decoded, self.group_io) catch {
+            var owned = decoded;
+            owned.deinit(self.allocator);
             return;
         };
-        self.allocator.free(owned_key);
         if (self.imageRuntime()) |runtime| {
             if (runtime.enabled() and entry.animation == null) {
                 _ = self.ensureUploaded(entry) catch {};
@@ -552,7 +555,7 @@ pub const Store = struct {
             self.failLoading(owned_key);
             return;
         }
-        const decoded = WorkerIo.workerCall(io, decodeBytes, .{ self.allocator, bytes }) catch {
+        const decoded = WorkerIo.workerCall(io, decode.decodeForDisplay, .{ self.allocator, bytes }) catch {
             self.markFailed(owned_key);
             self.failLoading(owned_key);
             return;
@@ -569,14 +572,7 @@ pub const Store = struct {
         defer allocator.free(bytes);
         if (bytes.len == 0) return error.Empty;
         if (bytes.len > decode.max_file_bytes) return error.ImageTooLarge;
-        return WorkerIo.workerCall(io, decodeBytes, .{ allocator, bytes });
-    }
-
-    fn decodeBytes(allocator: Allocator, bytes: []const u8) (Allocator.Error || decode.DecodeError)!decode.Decoded {
-        return decode.decodeAnimated(allocator, bytes) catch |err| {
-            if (decode.isGif(bytes) and err != error.OutOfMemory) return decode.decode(allocator, bytes);
-            return err;
-        };
+        return WorkerIo.workerCall(io, decode.decodeForDisplay, .{ allocator, bytes });
     }
 
     fn freePayload(allocator: Allocator, payload: decode.Payload) void {

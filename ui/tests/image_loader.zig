@@ -382,7 +382,7 @@ test "image loader: animated GIFs retain the compressed source and decode frames
     if (!ui.image_decode.magickwand_available) return error.SkipZigTest;
     const allocator = std.testing.allocator;
 
-    // The media-preview path keeps the first frame.
+    // The static decode API keeps only the first frame.
     var still = try ui.image_decode.decode(allocator, &test_loop_gif);
     defer still.deinit(allocator);
     try std.testing.expect(still.animation == null);

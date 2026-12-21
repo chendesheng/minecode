@@ -10,7 +10,7 @@
 //!    compact upload, with a raw-RGBA fallback when the PNG encoder fails for
 //!    a recoverable reason;
 //!  * animated GIFs keep the root and compressed source for bounded replay.
-//!    The media preview only needs the root. The DOM loader uses a Stream
+//!    Image previews and DOM images use the same Stream
 //!    to decode one frame ahead while the image is visible.
 //!    MagickWand decodes and composites each scene. The terminal upload path
 //!    uses libpng to encode changed rectangles for kitty animation frames.
@@ -228,6 +228,15 @@ pub fn decode(allocator: Allocator, bytes: []const u8) (Allocator.Error || Decod
 /// Decode the root and retain the compressed source for animated GIFs.
 pub fn decodeAnimated(allocator: Allocator, bytes: []const u8) (Allocator.Error || DecodeError)!Decoded {
     return decodeInternal(allocator, bytes, true);
+}
+
+/// Display a static root when an animation exceeds the streaming limits
+/// or contains an invalid later scene. Preserve allocation failures.
+pub fn decodeForDisplay(allocator: Allocator, bytes: []const u8) (Allocator.Error || DecodeError)!Decoded {
+    return decodeAnimated(allocator, bytes) catch |err| {
+        if (isGif(bytes) and err != error.OutOfMemory) return decode(allocator, bytes);
+        return err;
+    };
 }
 
 fn decodeInternal(allocator: Allocator, bytes: []const u8, want_animation: bool) (Allocator.Error || DecodeError)!Decoded {
