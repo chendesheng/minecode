@@ -15,11 +15,13 @@
 ![extension](docs/images/extension.png)
 </div>
 
-**minecode** ports VSCode into native Zig
-> **Live demo** — [try minecode in your browser](https://chendesheng.github.io/minecode/)
-> (native aarch64 binary on Linux via unkernel + Ghostty, with live GitHub repository cloning).
-
 ## Quick start
+
+**Live demo**
+
+[try minecode in your browser](https://chendesheng.github.io/minecode/)
+
+native aarch64 binary on Linux via unkernel + Ghostty, with live Github repository cloning
 
 **Install**
 
@@ -46,7 +48,8 @@ scripts/install.sh --local # install ReleaseFast without debug info to ~/.local
 
 **Usage**
 
-`minecode --help`
+- `minecode --help`
+- Vim mode and Helix mode is built-in, no need to install extension
 
 ## License
 
