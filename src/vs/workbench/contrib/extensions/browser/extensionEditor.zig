@@ -20,7 +20,9 @@
 // the row layout through a pane-owned image store; as in the details webview's
 // `renderBody`, only `https:` and `data:` sources are displayable. The
 // body and additional-details panes scroll inside retained `ui.ScrollView`s;
-// their ScrollbarElement colors come from the active theme.
+// their ScrollbarElement colors come from the active theme. AdditionalDetailsWidget
+// projects sections into Markdown with wrapping rows and UTC dates. Disk/cache
+// sizes and native folder links aren't exposed by the terminal inventory.
 const std = @import("std");
 const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
@@ -99,12 +101,13 @@ const tab_slot_count = @typeInfo(Tab).@"enum".field_names.len;
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const gallery = @import("../../../../platform/extensionManagement/common/extensionGalleryService.zig");
 const RemoteAssets = gallery.ExtensionGalleryService.DetailAssets;
+const RemoteResult = gallery.ExtensionGalleryService.DetailError!RemoteAssets;
 const AssetJob = struct {
     pane: *ExtensionEditor,
     completion: dispatch.Task,
-    future: std.Io.Future(std.Io.Cancelable!RemoteAssets),
+    future: std.Io.Future(RemoteResult),
 };
-fn loadRemote(allocator: std.mem.Allocator, io: std.Io, gallery_url: []const u8, extension: model.IExtension) std.Io.Cancelable!RemoteAssets {
+fn loadRemote(allocator: std.mem.Allocator, io: std.Io, gallery_url: []const u8, extension: model.IExtension) RemoteResult {
     const service: gallery.ExtensionGalleryService = .{ .allocator = allocator, .io = io, .service_url = gallery_url };
     return service.getDetails(extension.identifier, extension.version, extension.target_platform, .{
         .manifest = extension.manifest_url,
@@ -112,7 +115,7 @@ fn loadRemote(allocator: std.mem.Allocator, io: std.Io, gallery_url: []const u8,
         .changelog = extension.changelog_url,
     });
 }
-fn runAssets(job: *AssetJob) std.Io.Cancelable!RemoteAssets {
+fn runAssets(job: *AssetJob) RemoteResult {
     defer job.completion.post();
     const pane = job.pane;
     const io = pane.window.?.io;
@@ -552,9 +555,22 @@ pub const ExtensionEditor = struct {
         _ = try container.appendChild(layer);
         template.additional_layer = layer;
         const extension_value = extension orelse return;
-        const remote = self.service.galleryInfo(extension_value.identifier);
-        const source = try additionalDetailsText(self.allocator, extension_value.*, remote, self.manifest, self.service.gallery_url);
+        const local = self.service.findLocal(extension_value.identifier);
+        const snapshot = &self.input.snapshot;
+        const remote = self.service.galleryInfo(extension_value.identifier) orelse
+            if (snapshot.state == .Uninstalled) snapshot else null;
+        var details = if (remote) |entry| entry.* else null;
+        if (details) |*entry| {
+            if (self.remote_assets) |assets| {
+                if (std.mem.eql(u8, snapshot.version, entry.version)) {
+                    if (assets.categories.len > 0) entry.categories = assets.categories;
+                    if (assets.license_url) |url| entry.license_url = url;
+                }
+            }
+        }
+        const source = try additionalDetailsText(self.allocator, local, if (details) |*entry| entry else null, self.manifest, self.service.gallery_url);
         defer self.allocator.free(source);
+        if (source.len == 0) return;
         self.additional_content = try markdown.parseDocument(self.allocator, self.io, source, self.markdownOptions());
         const width = self.additionalWidth();
         if (width > 0) self.additional_layout = try document.build(self.allocator, &self.additional_content.?, width -| 2, .{ .indent_prefixes = true });
@@ -2523,53 +2539,86 @@ fn appendGlyph(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, gly
     _ = try appendTextRun(doc, parent, left, top, 1, .{ .text = buffer[0..length] }, style);
 }
 
-/// AdditionalDetailsWidget in extensionEditor.ts. Values come from the same
-/// local/gallery inventory as the header; resource links are offered only
-/// when the manifest or configured gallery actually exposes them.
-pub fn renderAdditionalDetails(allocator: std.mem.Allocator, extension: model.IExtension, remote: ?*const model.IExtension, manifest: std.json.Value, gallery_url: ?[]const u8) ![]u8 {
+/// AdditionalDetailsWidget.render uses the actual local and gallery records.
+/// A gallery row can itself have state Installed without containing any local
+/// metadata, and can disappear when the user changes the search.
+pub fn renderAdditionalDetails(allocator: std.mem.Allocator, local: ?*const model.IExtension, remote: ?*const model.IExtension, manifest: std.json.Value, gallery_url: ?[]const u8) ![]u8 {
     var output: std.Io.Writer.Allocating = .init(allocator);
     defer output.deinit();
     const writer = &output.writer;
-    if (extension.state == .Installed) {
-        try writer.print("### Installation\n\nIdentifier\n`{s}`\n\n", .{extension.identifier});
-        if (!extension.is_builtin) try writer.print("Version\n`{s}`\n\n", .{extension.version});
-        if (extension.installed_timestamp) |timestamp| try writeDate(writer, "Last Updated", timestamp);
-        if (extension.source) |source| {
-            if (!std.mem.eql(u8, source, "gallery")) try writer.print("Source\n{s}\n\n", .{if (std.mem.eql(u8, source, "vsix")) "VSIX" else "Local"});
-        }
-        if (extension.pinned) try writer.writeAll("Auto Update\nPinned version\n\n");
+    if (local) |extension| try renderInstallInfo(writer, extension);
+    if (remote) |extension| try renderMarketplaceInfo(writer, extension, local == null);
+    try renderCategories(writer, service_mod.extensionCategories(local, remote), manifest);
+    if (local orelse remote) |extension| {
+        try renderExtensionResources(allocator, writer, extension.identifier, remote, manifest, gallery_url);
     }
-    if (remote != null or extension.state == .Uninstalled) {
-        const gallery_extension = remote orelse &extension;
-        try writer.writeAll("### Marketplace\n\n");
-        if (extension.state == .Uninstalled) try writer.print("Identifier\n`{s}`\n\nVersion\n`{s}`\n\n", .{ extension.identifier, extension.version });
-        if (gallery_extension.release_date) |timestamp| try writeDate(writer, "Published", timestamp);
-        if (gallery_extension.last_updated) |timestamp| try writeDate(writer, "Last Released", timestamp);
+    return output.toOwnedSlice();
+}
+
+fn renderInstallInfo(writer: *std.Io.Writer, extension: *const model.IExtension) !void {
+    try writer.print("### Installation\n\nIdentifier `{s}`  \n", .{extension.identifier});
+    if (!extension.is_builtin) try writer.print("Version `{s}`  \n", .{extension.version});
+    if (extension.installed_timestamp) |timestamp| try writeDate(writer, "Last Updated", timestamp);
+    const source = extension.source orelse "local";
+    if (!extension.is_builtin and !std.mem.eql(u8, source, "gallery")) try writer.print("Source {s}  \n", .{if (std.mem.eql(u8, source, "vsix")) "VSIX" else "Local"});
+    if (extension.pinned) try writer.writeAll("Auto Update Pinned version  \n");
+    try writer.writeAll("\n");
+}
+
+fn renderMarketplaceInfo(writer: *std.Io.Writer, extension: *const model.IExtension, show_identity: bool) !void {
+    try writer.writeAll("### Marketplace\n\n");
+    if (show_identity) try writer.print("Identifier `{s}`  \nVersion `{s}`  \n", .{ extension.identifier, extension.version });
+    if (extension.release_date) |timestamp| try writeDate(writer, "Published", timestamp);
+    if (extension.last_updated) |timestamp| try writeDate(writer, "Last Released", timestamp);
+    try writer.writeAll("\n");
+}
+
+fn renderCategories(writer: *std.Io.Writer, categories: []const []const u8, manifest: std.json.Value) !void {
+    var started = false;
+    if (categories.len != 0) {
+        for (categories) |category| try writeCategory(writer, &started, category);
+    } else {
+        // Compact search results may only supply categories in package.json.
+        const items = features.property(manifest, "categories");
+        if (items == .array) for (items.array.items) |item| {
+            if (item == .string) try writeCategory(writer, &started, item.string);
+        };
     }
-    if (extension.categories.len > 0) {
-        try writer.writeAll("### Categories\n\n");
-        for (extension.categories) |category| {
-            if (std.mem.indexOfAny(u8, category, "<>\r\n\"") != null) continue;
-            try writer.print("- [{s}](<minecode-extension-category:{s}>)\n", .{ category, category });
-        }
-        try writer.writeAll("\n");
-    }
-    try writer.writeAll("### Resources\n\n");
+    if (started) try writer.writeAll("\n");
+}
+
+fn writeCategory(writer: *std.Io.Writer, started: *bool, category: []const u8) !void {
+    if (category.len == 0 or std.mem.indexOfAny(u8, category, "[]<>\\\r\n\"") != null) return;
+    if (!started.*) try writer.writeAll("### Categories\n\n");
+    started.* = true;
+    try writer.print("[{s}](<minecode-extension-category:{s}>)  \n", .{ category, category });
+}
+
+fn renderExtensionResources(allocator: std.mem.Allocator, output: *std.Io.Writer, identifier: []const u8, remote: ?*const model.IExtension, manifest: std.json.Value, gallery_url: ?[]const u8) !void {
+    var links: std.Io.Writer.Allocating = .init(allocator);
+    defer links.deinit();
+    const writer = &links.writer;
     const repository = features.property(manifest, "repository");
     const bugs = features.property(manifest, "bugs");
     try writeLink(writer, "Repository", if (repository == .object) features.property(repository, "url") else repository);
     try writeLink(writer, "Issues", if (bugs == .object) features.property(bugs, "url") else bugs);
+    if (remote) |extension| {
+        if (extension.license_url) |url| try writeLink(writer, "License", .{ .string = url });
+        if (extension.publisher_domain) |domain| try writeLink(writer, "Publisher", .{ .string = domain });
+    }
     try writeLink(writer, "Homepage", features.property(manifest, "homepage"));
-    if (extension.publisher_domain) |domain| try writeLink(writer, "Publisher", .{ .string = domain });
     if (gallery_url) |value| {
         const url = std.mem.trimEnd(u8, value, "/");
-        if (std.mem.endsWith(u8, url, "/vscode/gallery")) if (std.mem.indexOfScalar(u8, extension.identifier, '.')) |dot| {
-            const link = try std.fmt.allocPrint(allocator, "{s}/extension/{s}/{s}", .{ url[0 .. url.len - "/vscode/gallery".len], extension.identifier[0..dot], extension.identifier[dot + 1 ..] });
+        if (std.mem.endsWith(u8, url, "/vscode/gallery")) if (std.mem.indexOfScalar(u8, identifier, '.')) |dot| {
+            const link = try std.fmt.allocPrint(allocator, "{s}/extension/{s}/{s}", .{ url[0 .. url.len - "/vscode/gallery".len], identifier[0..dot], identifier[dot + 1 ..] });
             defer allocator.free(link);
             try writeLink(writer, "Marketplace", .{ .string = link });
         };
     }
-    return output.toOwnedSlice();
+    if (links.written().len != 0) {
+        try output.writeAll("### Resources\n\n");
+        try output.writeAll(links.written());
+    }
 }
 
 fn writeLink(writer: *std.Io.Writer, label: []const u8, value: std.json.Value) !void {
@@ -2585,7 +2634,7 @@ fn writeDate(writer: *std.Io.Writer, label: []const u8, timestamp: i64) !void {
     const epoch: std.time.epoch.EpochSeconds = .{ .secs = @intCast(@divTrunc(timestamp, 1000)) };
     const year = epoch.getEpochDay().calculateYearDay();
     const month = year.calculateMonthDay();
-    try writer.print("{s}\n{d}-{d:0>2}-{d:0>2}\n\n", .{ label, year.year, month.month.numeric(), @as(u8, month.day_index) + 1 });
+    try writer.print("{s} {d}-{d:0>2}-{d:0>2}  \n", .{ label, year.year, month.month.numeric(), @as(u8, month.day_index) + 1 });
 }
 
 const pane_mod = @import("../../../browser/parts/editor/editorPane.zig");

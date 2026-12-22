@@ -43,6 +43,9 @@ pub const Asset = struct { assetType: []const u8, source: []const u8 };
 pub const Property = struct { key: []const u8, value: []const u8 };
 pub const Version = struct {
     version: []const u8,
+    // Native Open VSX metadata is per version and target. Compatible
+    // galleries supply categories on the enclosing GalleryExtension.
+    categories: ?[]const []const u8 = null,
     targetPlatform: ?[]const u8 = null,
     lastUpdated: ?[]const u8 = null,
     files: ?[]const Asset = null,
@@ -266,7 +269,7 @@ const OpenVsxExact = struct {
         try properties.append(allocator, .{ .key = "Microsoft.VisualStudio.Code.Engine", .value = engine });
         if (item.license) |license| try properties.append(allocator, .{ .key = "OpenVSX.License", .value = license });
         if (item.preRelease) try properties.append(allocator, .{ .key = "Microsoft.VisualStudio.Code.PreRelease", .value = "true" });
-        try self.versions.append(allocator, .{ .version = item.version, .targetPlatform = item.targetPlatform, .lastUpdated = item.timestamp, .files = files.items, .properties = properties.items });
+        try self.versions.append(allocator, .{ .version = item.version, .targetPlatform = item.targetPlatform, .lastUpdated = item.timestamp, .categories = item.categories, .files = files.items, .properties = properties.items });
         if (self.current == null) {
             var statistics: std.ArrayList(Statistic) = .empty;
             if (item.downloadCount) |count| try statistics.append(allocator, .{ .statisticName = "install", .value = count });
@@ -301,6 +304,7 @@ const OpenVsxSearchVersion = struct {
 const OpenVsxSearchEntry = struct {
     namespace: []const u8,
     name: []const u8,
+    categories: ?[]const []const u8 = null,
     displayName: ?[]const u8 = null,
     description: ?[]const u8 = null,
     timestamp: ?[]const u8 = null,
@@ -335,6 +339,7 @@ pub fn parseOpenVsxSearchPage(allocator: Allocator, bytes: []const u8) !Page {
                 .version = version.version,
                 .displayName = entry.displayName,
                 .description = entry.description,
+                .categories = entry.categories,
                 .timestamp = entry.timestamp,
                 .downloadCount = entry.downloadCount,
                 .averageRating = entry.averageRating,
@@ -435,23 +440,45 @@ pub const ExtensionGalleryService = struct {
         changelog: ?[]const u8 = null,
     };
 
+    pub const DetailError = std.Io.Cancelable || Allocator.Error;
     pub const DetailAssets = struct {
         allocator: Allocator,
+        categories: []const []const u8 = &.{},
+        license_url: ?[]u8 = null,
         manifest: ?[]u8 = null,
         readme: ?[]u8 = null,
         changelog: ?[]u8 = null,
 
         pub fn deinit(self: *DetailAssets) void {
+            for (self.categories) |category| self.allocator.free(category);
+            self.allocator.free(self.categories);
+            if (self.license_url) |value| self.allocator.free(value);
             if (self.manifest) |value| self.allocator.free(value);
             if (self.readme) |value| self.allocator.free(value);
             if (self.changelog) |value| self.allocator.free(value);
+        }
+
+        fn copyMetadata(self: *DetailAssets, version: Version) !void {
+            if (version.asset("Microsoft.VisualStudio.Services.Content.License")) |url| self.license_url = try self.allocator.dupe(u8, url);
+            const source = version.categories orelse return;
+            const categories = try self.allocator.alloc([]const u8, source.len);
+            errdefer self.allocator.free(categories);
+            for (source, 0..) |category, i| {
+                categories[i] = self.allocator.dupe(u8, category) catch |err| {
+                    for (categories[0..i]) |value| self.allocator.free(value);
+                    return err;
+                };
+            }
+            self.categories = categories;
         }
     };
 
     /// Resolve compact Open VSX search metadata before fetching the same
     /// version's gallery assets (not the VSIX). Other galleries already
     /// expose the asset URLs in their query results.
-    pub fn getDetails(self: ExtensionGalleryService, identifier: []const u8, version: []const u8, target: ?[]const u8, urls: DetailAssetUrls) std.Io.Cancelable!DetailAssets {
+    pub fn getDetails(self: ExtensionGalleryService, identifier: []const u8, version: []const u8, target: ?[]const u8, urls: DetailAssetUrls) DetailError!DetailAssets {
+        var result: DetailAssets = .{ .allocator = self.allocator };
+        errdefer result.deinit();
         var resolved = urls;
         var page: ?Page = null;
         defer if (page) |*value| value.deinit();
@@ -464,6 +491,7 @@ pub const ExtensionGalleryService = struct {
                 for (entry.versions) |candidate| {
                     if (!std.mem.eql(u8, version, candidate.version)) continue;
                     if (!std.mem.eql(u8, target orelse "universal", candidate.targetPlatform orelse "universal")) continue;
+                    try result.copyMetadata(candidate);
                     resolved.manifest = candidate.asset("Microsoft.VisualStudio.Code.Manifest") orelse resolved.manifest;
                     resolved.readme = candidate.asset("Microsoft.VisualStudio.Services.Content.Details") orelse resolved.readme;
                     resolved.changelog = candidate.asset("Microsoft.VisualStudio.Services.Content.Changelog") orelse resolved.changelog;
@@ -471,8 +499,6 @@ pub const ExtensionGalleryService = struct {
                 }
             };
         }
-        var result: DetailAssets = .{ .allocator = self.allocator };
-        errdefer result.deinit();
         result.manifest = try self.optionalAsset(resolved.manifest);
         result.readme = try self.optionalAsset(resolved.readme);
         result.changelog = try self.optionalAsset(resolved.changelog);

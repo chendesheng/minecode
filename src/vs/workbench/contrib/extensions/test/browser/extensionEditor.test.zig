@@ -42,9 +42,44 @@ test "ExtensionEditor: additional details include installation, category and res
     var manifest = try std.json.parseFromSlice(std.json.Value, allocator, "{\"repository\":{\"url\":\"https://example.test/repo\"},\"bugs\":{\"url\":\"https://example.test/issues\"}}", .{});
     defer manifest.deinit();
     const extension: IExtension = .{ .identifier = "pub.example", .name = "example", .display_name = "Example", .description = "", .version = "1.2.3", .publisher = "Pub", .categories = &.{"Programming Languages"}, .location = "/extensions/pub.example", .is_builtin = false, .installed_timestamp = 951782400000, .source = "vsix" };
-    const output = try editor.renderAdditionalDetails(allocator, extension, null, manifest.value, "https://open-vsx.org/vscode/gallery");
+    const output = try editor.renderAdditionalDetails(allocator, &extension, null, manifest.value, "https://open-vsx.org/vscode/gallery");
     defer allocator.free(output);
     for ([_][]const u8{ "Installation", "pub.example", "1.2.3", "2000-02-29", "VSIX", "Programming Languages", "https://example.test/repo", "https://example.test/issues", "https://open-vsx.org/extension/pub/example" }) |value| try std.testing.expect(std.mem.indexOf(u8, output, value) != null);
+    try std.testing.expect(std.mem.indexOf(u8, output, "### Marketplace") == null);
+
+    var gallery = extension;
+    gallery.location = "";
+    gallery.categories = &.{"Linters"};
+    gallery.license_url = "https://example.test/license";
+    const current = try editor.renderAdditionalDetails(allocator, &extension, &gallery, .null, null);
+    defer allocator.free(current);
+    try std.testing.expect(std.mem.indexOf(u8, current, "Programming Languages") != null);
+    try std.testing.expect(std.mem.indexOf(u8, current, "Linters") == null);
+    try std.testing.expect(std.mem.indexOf(u8, current, "[License](<https://example.test/license>)") != null);
+    gallery.version = "2.0.0";
+    const outdated = try editor.renderAdditionalDetails(allocator, &extension, &gallery, .null, null);
+    defer allocator.free(outdated);
+    try std.testing.expect(std.mem.indexOf(u8, outdated, "Linters") != null);
+    try std.testing.expect(std.mem.indexOf(u8, outdated, "1.2.3") != null);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, outdated, "Identifier"));
+}
+
+test "ExtensionEditor: gallery details use manifest categories before installation" {
+    const allocator = std.testing.allocator;
+    const editor = @import("../../browser/extensionEditor.zig");
+    var manifest = try std.json.parseFromSlice(std.json.Value, allocator,
+        \\{"categories":["Programming Languages","Linters"]}
+    , .{});
+    defer manifest.deinit();
+    const extension: IExtension = .{ .identifier = "pub.example", .name = "example", .display_name = "Example", .description = "", .version = "1.2.3", .publisher = "Pub", .categories = &.{}, .location = "", .is_builtin = false, .state = .Uninstalled };
+    const output = try editor.renderAdditionalDetails(allocator, null, &extension, manifest.value, "https://open-vsx.org/vscode/gallery");
+    defer allocator.free(output);
+    try std.testing.expect(std.mem.indexOf(u8, output, "Installation") == null);
+    for ([_][]const u8{ "### Marketplace", "pub.example", "1.2.3", "### Categories", "minecode-extension-category:Programming Languages", "minecode-extension-category:Linters", "### Resources" }) |value| try std.testing.expect(std.mem.indexOf(u8, output, value) != null);
+    const minimal = try editor.renderAdditionalDetails(allocator, null, &extension, .null, null);
+    defer allocator.free(minimal);
+    try std.testing.expect(std.mem.indexOf(u8, minimal, "### Categories") == null);
+    try std.testing.expect(std.mem.indexOf(u8, minimal, "### Resources") == null);
 }
 
 test "ExtensionEditor: registered feature renderers preserve command and language table data" {
@@ -231,6 +266,7 @@ test "ExtensionEditor: mounted pane renders, scrolls, switches tabs and detaches
         .system_location = system_dir,
         .user_location = user_dir,
         .enablement = enablement,
+        .gallery_url = "https://open-vsx.org/vscode/gallery",
     });
     defer service.deinit();
     const extension = service.findLocal("pub.sample") orelse return error.MissingExtensionFixture;
@@ -383,6 +419,27 @@ test "ExtensionEditor: mounted pane renders, scrolls, switches tabs and detaches
     const active = window.grid().borderSetAt(4, 5).strokeAt(ui.cell_border.Segment.bottom) orelse return error.MissingTabBorder;
     const inactive = window.grid().borderSetAt(13, 5).strokeAt(ui.cell_border.Segment.bottom) orelse return error.MissingRule;
     try std.testing.expect(!std.meta.eql(active.color, inactive.color));
+
+    // A gallery update arrives after the installed editor has mounted. Keep
+    // installation data local and fill in missing categories from the gallery.
+    try window.resize(120, 40);
+    try pane.layout(120, 40);
+    const gallery = @import("../../../../../platform/extensionManagement/common/extensionGalleryService.zig");
+    try service.setGalleryPage(try gallery.Page.parse(allocator,
+        \\{"results":[{"extensions":[{"extensionName":"sample","publisher":{"publisherName":"pub"},"categories":["Programming Languages"],"lastUpdated":"2026-08-10T00:00:00Z","versions":[{"version":"1.0.0"}]}]}]}
+    ), false, .search);
+    try window.paintFrame();
+    var sidebar_row: usize = 0;
+    for ([_][]const u8{ "Installation", "pub.sample", "Marketplace", "Last Released", "Categories", "Programming Languages", "Resources" }) |label| {
+        while (sidebar_row < 40) : (sidebar_row += 1) {
+            const line = try window.grid().rowText(allocator, sidebar_row);
+            defer allocator.free(line);
+            if (std.mem.indexOf(u8, line[@min(90, line.len)..], label) != null) break;
+        } else {
+            std.debug.print("Missing extension sidebar text: {s}\n", .{label});
+            return error.MissingSidebarText;
+        }
+    }
 
     pane.deinit();
     disposed = true;

@@ -61,6 +61,19 @@ const GalleryState = struct {
     }
 };
 
+/// Extension.categories in extensionsWorkbenchService.ts. Prefer the current
+/// local manifest, then the gallery when the installed release is outdated
+/// or has no categories. Compact search metadata can omit them entirely.
+pub fn extensionCategories(local: ?*const IExtension, remote: ?*const IExtension) []const []const u8 {
+    const installed = local orelse return if (remote) |entry| entry.categories else &.{};
+    const entry = remote orelse return installed.categories;
+    if (installed.categories.len == 0) return entry.categories;
+    if (entry.categories.len == 0 or installed.is_builtin or (entry.is_pre_release and !installed.is_pre_release)) return installed.categories;
+    const current = std.SemanticVersion.parse(installed.version) catch return installed.categories;
+    const latest = std.SemanticVersion.parse(entry.version) catch return installed.categories;
+    return if (latest.order(current) == .gt) entry.categories else installed.categories;
+}
+
 const UpdateRequest = struct { identifier: []const u8, prerelease: bool, executes_code: bool };
 const UpdateState = struct {
     arena: std.heap.ArenaAllocator,
@@ -125,7 +138,7 @@ fn queryInstalledUpdates(allocator: Allocator, io: std.Io, url: []const u8, requ
                     .description = entry.shortDescription orelse "",
                     .version = version.version,
                     .publisher = entry.publisher.displayName orelse entry.publisher.publisherName,
-                    .categories = entry.categories orelse &.{},
+                    .categories = version.categories orelse entry.categories orelse &.{},
                     .location = "",
                     .is_builtin = false,
                     .state = .Installed,
@@ -140,6 +153,7 @@ fn queryInstalledUpdates(allocator: Allocator, io: std.Io, url: []const u8, requ
                     .manifest_url = version.asset("Microsoft.VisualStudio.Code.Manifest"),
                     .readme_url = version.asset("Microsoft.VisualStudio.Services.Content.Details"),
                     .changelog_url = version.asset("Microsoft.VisualStudio.Services.Content.Changelog"),
+                    .license_url = version.asset("Microsoft.VisualStudio.Services.Content.License"),
                     .vsix_url = version.asset("Microsoft.VisualStudio.Services.VSIXPackage"),
                     .target_platform = version.targetPlatform,
                     .uuid = entry.extensionId,
@@ -1300,7 +1314,7 @@ pub const ExtensionsWorkbenchService = struct {
                     .description = entry.shortDescription orelse "",
                     .version = version.version,
                     .publisher = entry.publisher.displayName orelse entry.publisher.publisherName,
-                    .categories = entry.categories orelse &.{},
+                    .categories = version.categories orelse entry.categories orelse &.{},
                     .location = "",
                     .is_builtin = false,
                     .state = if (local != null) .Installed else .Uninstalled,
@@ -1316,6 +1330,7 @@ pub const ExtensionsWorkbenchService = struct {
                     .manifest_url = version.asset("Microsoft.VisualStudio.Code.Manifest"),
                     .readme_url = version.asset("Microsoft.VisualStudio.Services.Content.Details"),
                     .changelog_url = version.asset("Microsoft.VisualStudio.Services.Content.Changelog"),
+                    .license_url = version.asset("Microsoft.VisualStudio.Services.Content.License"),
                     .vsix_url = if (version.isCompatible()) version.asset("Microsoft.VisualStudio.Services.VSIXPackage") else null,
                     .target_platform = version.targetPlatform,
                     .uuid = entry.extensionId,

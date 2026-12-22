@@ -77,7 +77,7 @@ test "ExtensionGalleryService: normalizes native Open VSX exact-ID versions and 
 test "ExtensionGalleryService: native Open VSX search preserves pagination and compatible versions" {
     const allocator = std.testing.allocator;
     var page = try gallery.parseOpenVsxSearchPage(allocator,
-        \\{"offset":50,"totalSize":127,"extensions":[{"namespace":"vscode","name":"emmet","displayName":"Emmet","description":"Markup","downloadCount":42,"files":{"icon":"https://open-vsx.org/icon.png"},"allVersions":[
+        \\{"offset":50,"totalSize":127,"extensions":[{"namespace":"vscode","name":"emmet","displayName":"Emmet","description":"Markup","categories":["Snippets"],"downloadCount":42,"files":{"icon":"https://open-vsx.org/icon.png"},"allVersions":[
         \\ {"version":"3.0.0","targetPlatform":"universal","engines":{"vscode":"^10.0.0"},"files":{"download":"https://open-vsx.org/download/3"}},
         \\ {"version":"2.0.0-next.1","targetPlatform":"universal","engines":{"vscode":"^1.13.0"},"files":{"download":"https://open-vsx.org/download/2"}},
         \\ {"version":"1.95.3","targetPlatform":"universal","engines":{"vscode":"^1.13.0"},"files":{"download":"https://open-vsx.org/download/1"}}]}]}
@@ -87,6 +87,7 @@ test "ExtensionGalleryService: native Open VSX search preserves pagination and c
     try std.testing.expectEqual(@as(usize, 1), page.extensions.len);
     const extension = page.extensions[0];
     try std.testing.expectEqualStrings("Emmet", extension.displayName.?);
+    try std.testing.expectEqualStrings("Snippets", (extension.categories orelse return error.MissingCategories)[0]);
     const version = extension.selectVersion(null, false).?;
     try std.testing.expectEqualStrings("1.95.3", version.version);
     try std.testing.expectEqualStrings("https://open-vsx.org/icon.png", version.asset("Microsoft.VisualStudio.Services.Icons.Default").?);
@@ -128,9 +129,9 @@ test "ExtensionGalleryService: fetches README before installation from compact O
                 \\{"totalSize":1,"extensions":[{"namespace":"pub","name":"example","allVersions":[{"version":"1.0.0","targetPlatform":"universal","engines":{"vscode":"*"},"files":{"download":"https://open-vsx.org/old.vsix"}}]}]}
             else if (std.mem.startsWith(u8, options.url, "https://open-vsx.org/api/v2/-/query?extensionId=pub.example&"))
                 \\{"totalSize":3,"extensions":[
-                \\{"namespace":"pub","name":"example","version":"2.0.0","targetPlatform":"universal","engines":{"vscode":"*"},"files":{"download":"https://open-vsx.org/new.vsix","readme":"https://open-vsx.org/new-readme"}},
+                \\{"namespace":"pub","name":"example","version":"2.0.0","categories":["Other"],"targetPlatform":"universal","engines":{"vscode":"*"},"files":{"download":"https://open-vsx.org/new.vsix","readme":"https://open-vsx.org/new-readme"}},
                 \\{"namespace":"pub","name":"example","version":"1.0.0","targetPlatform":"linux-x64","engines":{"vscode":"*"},"files":{"download":"https://open-vsx.org/linux.vsix","readme":"https://open-vsx.org/linux-readme"}},
-                \\{"namespace":"pub","name":"example","version":"1.0.0","targetPlatform":"universal","engines":{"vscode":"*"},"files":{"download":"https://open-vsx.org/old.vsix","manifest":"https://open-vsx.org/manifest","readme":"https://open-vsx.org/readme","changelog":"https://open-vsx.org/changelog"}}]}
+                \\{"namespace":"pub","name":"example","version":"1.0.0","targetPlatform":"universal","engines":{"vscode":"*"},"categories":["Programming Languages","Linters"],"files":{"download":"https://open-vsx.org/old.vsix","license":"https://open-vsx.org/license","manifest":"https://open-vsx.org/manifest","readme":"https://open-vsx.org/readme","changelog":"https://open-vsx.org/changelog"}}]}
             else if (std.mem.eql(u8, options.url, "https://open-vsx.org/manifest"))
                 "{\"name\":\"example\"}"
             else if (std.mem.eql(u8, options.url, "https://open-vsx.org/readme"))
@@ -157,6 +158,10 @@ test "ExtensionGalleryService: fetches README before installation from compact O
     try std.testing.expectEqualStrings("# README for example 1.0.0", details.readme orelse return error.ReadmeMissing);
     try std.testing.expectEqualStrings("{\"name\":\"example\"}", details.manifest.?);
     try std.testing.expectEqualStrings("# Changelog", details.changelog.?);
+    try std.testing.expectEqual(@as(usize, 2), details.categories.len);
+    try std.testing.expectEqualStrings("Programming Languages", details.categories[0]);
+    try std.testing.expectEqualStrings("Linters", details.categories[1]);
+    try std.testing.expectEqualStrings("https://open-vsx.org/license", details.license_url.?);
     // Search, version metadata and three text assets; no VSIX download.
     try std.testing.expectEqual(@as(usize, 5), fake.calls);
 
