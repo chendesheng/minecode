@@ -146,6 +146,7 @@ pub const OutlinePane = struct {
         }, false, .{
             .indent = 2,
             .multiple_selection_support = false,
+            .expand_only_on_twistie_click = true,
         });
         self.tree.tree.view.setActivateHandler(self, activate);
         self.tree.tree.view.setFindLabelProvider(self, outlineFindLabel);
@@ -217,6 +218,7 @@ pub const OutlinePane = struct {
             .focus = &self.list_focus,
             .run = runListCommand,
             .update_tree_options = applyTreeOptions,
+            .tree_options_overrides = .{ .expand_only_on_twistie_click = true },
             .selection_count = listSelectionCount,
             .multiple_selection_support = false,
             .scroll_boundary = listScrollBoundary,
@@ -422,7 +424,6 @@ pub const OutlinePane = struct {
     pub fn setFocused(self: *OutlinePane, focused: bool) void {
         self.focused = focused;
         self.tree.setFocus(focused);
-        if (!focused) self.tree.tree.view.clearHover();
     }
 
     /// Upstream onDidChangeBodyVisibility suspends editor and outline service
@@ -1041,14 +1042,16 @@ pub const OutlinePane = struct {
         if ((event.kind == .down or event.kind == .click) and handled) {
             const element = self.selectionElement() orelse return true;
             const node = self.selectionNode() orelse return true;
-            const twistie_x = rect.x.snap() + 2 + node.depth * self.tree.tree.view.options.indent;
-            if (element.children.len > 0 and event.x == twistie_x) {
+            const twistie_x = rect.x.snap() + 2 + (node.depth -| 1) * self.tree.tree.view.options.indent;
+            const on_twistie = event.x == twistie_x or event.x == twistie_x + 1;
+            if (node.collapsible and on_twistie) {
                 _ = self.tree.tree.setCollapsed(element, !self.tree.tree.isCollapsed(element), false) catch {};
-            } else if (element.children.len == 0 or event.x != twistie_x) {
+            } else {
+                const preserve_focus = event.detail < 2;
                 if (self.outline) |outline| {
-                    outline.reveal(element.element, .{ .select = false }) catch {};
-                    if (self.services.layout) |layout| layout.focusPart(.editor);
+                    outline.reveal(element.element, .{ .preserve_focus = preserve_focus, .select = false }) catch {};
                 }
+                if (!preserve_focus) if (self.services.layout) |layout| layout.focusPart(.editor);
             }
         }
         return true;

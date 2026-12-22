@@ -3,9 +3,11 @@
 // Use two outline targets on a mounted text editor and exercise settings
 // and marker events while both hold the same cached provider result.
 const std = @import("std");
+const ui = @import("ui");
 const languages = @import("../../../../../editor/common/languages.zig");
 const markers = @import("../../../../../platform/markers/common/markers.zig");
 const outline = @import("../../../../services/outline/browser/outline.zig");
+const renderFrame = @import("../../../../electron-browser/terminalHost.zig").renderFrame;
 
 const Provider = struct {
     calls: usize = 0,
@@ -359,6 +361,172 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             try workbench.layout.setPartHidden(false, .sidebar);
             try std.testing.expect(view.body_visible);
             try std.testing.expectEqual(workbench.activeTab().?.editor, view.editor.?);
+        }
+
+        test "Outline pane: hover indent guides, twistie click and keyboard folding" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            const path = try seedFile(allocator, io, &tmp, "outline-interaction.txt", "A\nb");
+            defer allocator.free(path);
+            const settings = try seedFile(allocator, io, &tmp, "outline-settings.json", "{}");
+            defer allocator.free(settings);
+
+            const Fake = struct {
+                var nodes: [2]u8 = undefined;
+                var children: [1]outline.TreeElement = undefined;
+                var roots: [1]outline.TreeElement = undefined;
+                var instance: outline.IOutline = undefined;
+                var revealed: usize = 0;
+                var last_preserve_focus: ?bool = null;
+
+                fn matches(_: *anyopaque, _: outline.OutlineEditor) bool {
+                    return true;
+                }
+                fn create(_: *anyopaque, _: outline.OutlineEditor, _: outline.OutlineTarget) !?*outline.IOutline {
+                    return &instance;
+                }
+                fn rootsFor(_: *anyopaque) []const outline.TreeElement {
+                    return roots[0..];
+                }
+                fn breadcrumbs(_: *anyopaque) []const outline.BreadcrumbsOutlineElement {
+                    return &.{};
+                }
+                fn reveal(_: *anyopaque, _: *anyopaque, options: outline.RevealOptions) !void {
+                    revealed += 1;
+                    last_preserve_focus = options.preserve_focus;
+                }
+                fn dispose(_: *anyopaque) void {}
+            };
+            var context: u8 = 0;
+            Fake.nodes = .{ 1, 2 };
+            Fake.children[0] = .{
+                .element = @ptrCast(&Fake.nodes[1]),
+                .label = "child",
+                .symbol_kind = 12,
+                .id = "child",
+            };
+            Fake.roots[0] = .{
+                .element = @ptrCast(&Fake.nodes[0]),
+                .label = "Root",
+                .symbol_kind = 5,
+                .id = "root",
+                .collapsible = true,
+                .children = Fake.children[0..],
+            };
+            Fake.instance = .{
+                .context = @ptrCast(&context),
+                .uri = path,
+                .outline_kind = "test",
+                .config = .{
+                    .breadcrumbs_data_source = .{ .context = @ptrCast(&context), .get_breadcrumb_elements = Fake.breadcrumbs },
+                    .tree_data_source = .{ .context = @ptrCast(&context), .get_roots = Fake.rootsFor },
+                },
+                .revealFn = Fake.reveal,
+                .disposeFn = Fake.dispose,
+            };
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{}, 60, 12);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            try workbench.setUserSettingsPaths(&.{settings});
+            const outlines = try workbench.instantiation.invokeFunction(outline.getOutlineService, .{});
+            const registration = try outlines.registerOutlineCreator(.{
+                .context = @ptrCast(&context),
+                .matches = Fake.matches,
+                .create_outline = Fake.create,
+            });
+            defer registration.dispose();
+            try workbench.openPath(path);
+            try workbench.activeTab().?.ensureControllers();
+            _ = try workbench.showActivityById("explorer");
+            workbench.explorer.container.?.model.setCollapsed("outline", false);
+            workbench.explorer.container.?.setActive("outline");
+            try workbench.commands.execute("outline.focus");
+
+            const view = workbench.outline_pane.view.?;
+            try std.testing.expectEqual(@as(usize, 2), view.rowCount());
+            try std.testing.expectEqual(@as(usize, 2), view.rowDepth(1).?);
+
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(workbench, &out.writer);
+            const body = workbench.explorer.container.?.bodyRect("outline") orelse return error.ExpectedOutlineBody;
+            const body_x = body.x.snap();
+            const body_y = body.y.snap();
+
+            // The focused outline tree folds from the keyboard without any
+            // preceding pointer interaction.
+            var home = ui.KeyEvent{ .key = .home };
+            try std.testing.expect(TestWindow.dispatchWindowKey(workbench, &home));
+            var space = ui.KeyEvent{ .key = .{ .char = ' ' } };
+            try std.testing.expect(TestWindow.dispatchWindowKey(workbench, &space));
+            try std.testing.expect(view.rowCollapsed(0).?);
+            try std.testing.expect(TestWindow.dispatchWindowKey(workbench, &space));
+            try std.testing.expect(!view.rowCollapsed(0).?);
+
+            // `workbench.tree.renderIndentGuides` flows from the shared workbench
+            // tree settings into the outline tree.
+            try workbench.setUserConfigurationValue("workbench.tree.renderIndentGuides", .{ .string = "always" });
+            workbench.focusEditor();
+            try renderFrame(workbench, &out.writer);
+            const always_grid = workbench.ui_window.grid();
+            try std.testing.expectEqual(@as(u32, '│'), always_grid.cluster[always_grid.index(body_x + 2, body_y + 1)]);
+            try workbench.setUserConfigurationValue("workbench.tree.renderIndentGuides", .{ .string = "onHover" });
+            try renderFrame(workbench, &out.writer);
+            const unfocused_grid = workbench.ui_window.grid();
+            try std.testing.expect(unfocused_grid.cluster[unfocused_grid.index(body_x + 2, body_y + 1)] != '│');
+
+            // Default `onHover` guides must paint while the pointer is over the
+            // outline even when keyboard focus remains in the editor.
+            var move = ui.MouseEvent{ .kind = .move, .button = .left, .x = body_x + 3, .y = body_y + 1 };
+            _ = try workbench.ui_window.dispatchMouseAt(&move);
+            try renderFrame(workbench, &out.writer);
+            const hovered_grid = workbench.ui_window.grid();
+            try std.testing.expectEqual(@as(u32, '│'), hovered_grid.cluster[hovered_grid.index(body_x + 2, body_y + 1)]);
+
+            // A click on the root twistie collapses it through the real window
+            // hit target, reveals nothing, and keeps focus on the sidebar.
+            try workbench.commands.execute("outline.focus");
+            try renderFrame(workbench, &out.writer);
+            try std.testing.expect(!view.rowCollapsed(0).?);
+            var click = ui.MouseEvent{ .kind = .down, .button = .left, .x = body_x + 2, .y = body_y };
+            _ = try workbench.ui_window.dispatchMouseAt(&click);
+            try renderFrame(workbench, &out.writer);
+            try std.testing.expect(view.rowCollapsed(0).?);
+            try std.testing.expectEqual(@as(usize, 1), view.rowCount());
+            try std.testing.expectEqual(.sidebar, workbench.focus);
+            try std.testing.expectEqual(@as(usize, 0), Fake.revealed);
+
+            // Keyboard folding works on the focused tree once the row is selected.
+            var right = ui.KeyEvent{ .key = .right };
+            try std.testing.expect(TestWindow.dispatchWindowKey(workbench, &right));
+            try std.testing.expect(!view.rowCollapsed(0).?);
+            try std.testing.expectEqual(@as(usize, 2), view.rowCount());
+            var left = ui.KeyEvent{ .key = .left };
+            try std.testing.expect(TestWindow.dispatchWindowKey(workbench, &left));
+            try std.testing.expect(view.rowCollapsed(0).?);
+            try std.testing.expectEqual(@as(usize, 1), view.rowCount());
+
+            // A single click on a label reveals while preserving sidebar focus,
+            // so keyboard folding keeps working; a double click focuses the editor.
+            try std.testing.expect(TestWindow.dispatchWindowKey(workbench, &right));
+            try std.testing.expect(!view.rowCollapsed(0).?);
+            var label_click = ui.MouseEvent{ .kind = .down, .button = .left, .detail = 1, .x = body_x + 8, .y = body_y };
+            _ = try workbench.ui_window.dispatchMouseAt(&label_click);
+            try renderFrame(workbench, &out.writer);
+            try std.testing.expectEqual(@as(usize, 1), Fake.revealed);
+            try std.testing.expect(Fake.last_preserve_focus.?);
+            try std.testing.expectEqual(.sidebar, workbench.focus);
+            try std.testing.expect(TestWindow.dispatchWindowKey(workbench, &left));
+            try std.testing.expect(view.rowCollapsed(0).?);
+            var label_double_click = ui.MouseEvent{ .kind = .down, .button = .left, .detail = 2, .x = body_x + 8, .y = body_y };
+            _ = try workbench.ui_window.dispatchMouseAt(&label_double_click);
+            try std.testing.expectEqual(@as(usize, 2), Fake.revealed);
+            try std.testing.expect(!Fake.last_preserve_focus.?);
+            try std.testing.expectEqual(.editor, workbench.focus);
         }
     };
 }
