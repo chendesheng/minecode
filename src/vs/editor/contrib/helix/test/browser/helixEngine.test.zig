@@ -160,7 +160,21 @@ test "Helix: incremental search previews the match and Escape restores selection
     try std.testing.expectEqual(@as(usize, 0), h.highlightCount());
 }
 
-test "Helix: committed search leaves no occurrence highlights and n moves the selection" {
+test "Helix: selection highlights include the final grapheme without search decorations" {
+    const h = try Harness.init(std.testing.allocator, "x ab猫 ab猫 ab犬");
+    defer h.deinit();
+    const highlighter = h.editor.getContribution(@import("../../../multicursor/browser/multicursor.zig").SelectionHighlighter).?;
+
+    try h.sendChar('/');
+    try h.sendText("ab猫");
+    try std.testing.expectEqualStrings("ab猫", highlighter.state.?.session.search_text);
+    try std.testing.expectEqual(@as(usize, 2), highlighter.state.?.matches.items.len);
+    try std.testing.expectEqual(@as(usize, 0), h.highlightCount());
+    try h.send(.escape);
+    try std.testing.expect(highlighter.state == null);
+}
+
+test "Helix: committed search leaves no search decorations and n moves the selection" {
     const h = try Harness.init(std.testing.allocator, "foo bar foo");
     defer h.deinit();
 
@@ -181,7 +195,7 @@ test "Helix: committed search leaves no occurrence highlights and n moves the se
     try std.testing.expectEqualSlices(Selection, &.{Selection.init(1, 1, 1, 4)}, h.engine.selections.items);
 }
 
-test "Helix: cancelling a prompt restores the committed selection without highlights" {
+test "Helix: cancelling a prompt restores the committed selection without search decorations" {
     const h = try Harness.init(std.testing.allocator, "foo bar foo");
     defer h.deinit();
 

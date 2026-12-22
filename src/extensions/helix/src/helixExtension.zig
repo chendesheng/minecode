@@ -3,6 +3,8 @@
 // This is the only layer that knows both the Helix engine and the built-in
 // extension API. The workbench core never imports it; the product composition
 // root registers the descriptor.
+// Helix's doc_selection_highlights paints the block even when a prompt
+// owns the terminal caret. Use the editor's cell cursor for that interval.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const extension_api = @import("../../../vs/workbench/api/common/extensionApi.zig");
@@ -19,6 +21,12 @@ const ITextEditor = extension_api.ITextEditor;
 const select_cursor_colors = extension_api.TextEditorCursorColors{
     .primary = .{ .foreground = .{ 0x3c, 0x38, 0x36 }, .background = .{ 0xfe, 0x80, 0x19 } },
     .secondary = .{ .foreground = .{ 0x3c, 0x38, 0x36 }, .background = .{ 0xd6, 0x5d, 0x0e } },
+};
+
+// The same theme's ui.cursor.primary.normal and ui.cursor.normal.
+const normal_cursor_colors = extension_api.TextEditorCursorColors{
+    .primary = .{ .foreground = .{ 0x3c, 0x38, 0x36 }, .background = .{ 0xbd, 0xae, 0x93 } },
+    .secondary = .{ .foreground = .{ 0x3c, 0x38, 0x36 }, .background = .{ 0x92, 0x83, 0x74 } },
 };
 
 const HelixExtensionState = struct {
@@ -88,11 +96,18 @@ const HelixExtensionState = struct {
         // command that switches panes. Read its mode without rebinding it.
         const engine = self.engines.get(@ptrCast(editor.model));
         const mode = if (engine) |value| value.mode else .normal;
-        self.context.editors.setActiveCursorStyle(switch (mode) {
-            .insert => .Line,
-            else => .Block,
+        self.context.editors.setActiveCursor(switch (mode) {
+            .insert => .{ .style = .Line },
+            else => .{ .style = .Block, .text_selection = HelixEngine.rawSelectionFromDisplay },
         }) catch |err| std.log.warn("Helix cursor style: {s}", .{@errorName(err)});
-        self.context.editors.setActiveCursorColors(if (mode == .select) select_cursor_colors else null) catch |err| std.log.warn("Helix cursor colors: {s}", .{@errorName(err)});
+        var colors: ?extension_api.TextEditorCursorColors = if (mode == .select) select_cursor_colors else null;
+        if (engine) |value| {
+            if (value.hasPrompt()) {
+                colors = if (value.prompt_select) select_cursor_colors else normal_cursor_colors;
+                colors.?.paint_when_unfocused = true;
+            }
+        }
+        self.context.editors.setActiveCursorColors(colors) catch |err| std.log.warn("Helix cursor colors: {s}", .{@errorName(err)});
         if (engine) |value| {
             if (value.hasPrompt()) {
                 self.prompt_engine = value;

@@ -560,7 +560,7 @@ pub const HelixEngine = struct {
         const raw = try self.allocator.alloc(Selection, selections.len);
         defer self.allocator.free(raw);
         for (selections, 0..) |selection, index| {
-            raw[index] = self.rawSelectionFromDisplay(selection);
+            raw[index] = rawSelectionFromDisplay(self.editor.model, selection);
         }
         const normalized = try self.normalizeInPlace(raw);
         if (normalized.len == 0) {
@@ -582,11 +582,11 @@ pub const HelixEngine = struct {
     /// an external cursor change (pointer, undo, editor command). An empty
     /// selection is left as a point: it is the editor's normal caret encoding
     /// and commands widen it where Helix needs a one-grapheme range.
-    fn rawSelectionFromDisplay(self: *HelixEngine, selection: Selection) Selection {
+    pub fn rawSelectionFromDisplay(model: *TextModel, selection: Selection) Selection {
         const anchor = selection.getSelectionStart();
         const head = selection.getPosition();
         if (Position.compare(anchor, head) >= 0) return selection;
-        const raw_head = helixSelection.nextGraphemePosition(self.editor.model, head) catch head;
+        const raw_head = helixSelection.nextGraphemePosition(model, head) catch head;
         return Selection.init(anchor.lineNumber, anchor.column, raw_head.lineNumber, raw_head.column);
     }
 
@@ -608,7 +608,7 @@ pub const HelixEngine = struct {
         if (selectionsEqual(current, self.projected.items)) return;
         const raw = try self.allocator.alloc(Selection, current.len);
         defer self.allocator.free(raw);
-        for (current, 0..) |selection, index| raw[index] = self.rawSelectionFromDisplay(selection);
+        for (current, 0..) |selection, index| raw[index] = rawSelectionFromDisplay(self.editor.model, selection);
         // External actions have already applied their display selection. Adopt
         // it without writing the selection back or revealing the old caret;
         // pointer reset runs before the editor classifies the new click.

@@ -3,6 +3,8 @@
 //
 // Model decorations replace browser CSS. The window scheduler supplies the
 // delayed update and the editor owns both the session and the Find listener.
+// Match the complete selected text when a terminal block cursor paints
+// the last grapheme separately from the selection overlay.
 const ICodeEditor = @import("../../../browser/editorBrowser.zig").ICodeEditor;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -643,7 +645,7 @@ pub const SelectionHighlighter = struct {
     fn configurationChanged(e: @import("../../../common/config/editorOptions.zig").ConfigurationChangedEvent, self: *@This()) !void {
         if (e.hasChanged(.selectedTextMatchMode) and self.editor.window_queue != null) {
             self.update_soon.schedule(@import("../../../../base/common/timeCompat.zig").milliTimestamp(self.editor.clockIo()), 0);
-        } else if (e.hasChanged(.occurrencesHighlight) or e.hasChanged(.selectedTextMatchMode) or e.hasChanged(.selectionHighlight) or e.hasChanged(.selectionHighlightMultiline) or e.hasChanged(.selectionHighlightMaxLength)) {
+        } else if (e.hasChanged(.cursorStyle) or e.hasChanged(.occurrencesHighlight) or e.hasChanged(.selectedTextMatchMode) or e.hasChanged(.selectionHighlight) or e.hasChanged(.selectionHighlightMultiline) or e.hasChanged(.selectionHighlightMaxLength)) {
             try self.update();
         }
     }
@@ -677,12 +679,12 @@ pub const SelectionHighlighter = struct {
         const options = &editor.contribution_options;
         const model = editor.getModel() orelse return self.clear();
         const find = editor.getInstantiatedContribution(FindController) orelse return self.clear();
-        const primary = editor.getSelection();
-        if (!options.selection_highlight or primary.isEmpty() or model.isTooLargeForTokenization() or
-            (!options.selection_highlight_multiline and primary.startLineNumber != primary.endLineNumber)) return self.clear();
+        if (!options.selection_highlight or editor.getSelection().isEmpty() or model.isTooLargeForTokenization()) return self.clear();
         const a = editor.allocator;
-        const selections = try editor.getModelSelections();
+        const selections = try editor.getSelectionsForTextMatch();
         defer a.free(selections);
+        const primary = selections[0];
+        if (!options.selection_highlight_multiline and primary.startLineNumber != primary.endLineNumber) return self.clear();
         var session = (try SearchSession.create(a, model, selections)) orelse return self.clear();
         var moved = false;
         defer if (!moved) session.deinit();

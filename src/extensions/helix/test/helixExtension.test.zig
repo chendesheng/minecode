@@ -120,7 +120,14 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             // Opening a tab reapplies workbench settings; simulate a configured
             // non-default style while the override is active.
             _ = try first.view.applyEditorSettings(.{ .context = &settings, .get_value = Settings.get }, null, null);
+            // Helix displays a selection of "hello" with the block on o.
+            // Deactivation leaves the cursor in place but releases the
+            // inclusive interpretation used for occurrence matching.
+            const highlighter = first.editor.getContribution(@import("../../../vs/editor/contrib/multicursor/browser/multicursor.zig").SelectionHighlighter).?;
+            try first.editor.setSelections(&.{@import("../../../vs/editor/common/core/selection.zig").Selection.init(1, 1, 1, 5)});
+            try std.testing.expectEqualStrings("hello", highlighter.state.?.session.search_text);
             host.extensions.deactivateAll();
+            try std.testing.expectEqualStrings("hell", highlighter.state.?.session.search_text);
             try expectCursorShape(first.view, .underline);
             try std.testing.expect(first.editor.cursorColorsOverride() == null);
         }

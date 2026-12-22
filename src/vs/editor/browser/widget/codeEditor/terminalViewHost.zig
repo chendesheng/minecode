@@ -1,6 +1,8 @@
 // Terminal adapter that exposes the terminal `Editor` through the upstream
 // `IViewModel`/`IViewLayout`/`IEditorConfiguration` contracts so the ported
 // `ViewLines` stack can render it.
+// A terminal prompt can take the hardware caret while an extension keeps
+// its block cursors painted in the editor using ViewCursor geometry.
 //
 // This is the wiring seam for replacing the collapsed terminal renderer: the
 // model stays in `Editor`, while `ViewLines` owns line layout, dirty tracking,
@@ -542,13 +544,15 @@ pub const TerminalViewHost = struct {
 
     /// Port of the cursorStyle update in MainThreadTextEditor.setConfiguration:
     /// update the editor options before notifying the view parts.
-    fn onCursorStyleOverrideChanged(context: *anyopaque) void {
+    fn onCursorStyleOverrideChanged(context: *anyopaque, text_selection_changed: bool) void {
         const self = host(context);
         const previous = self.options.get(.cursorStyle);
         const previous_effective = self.options.get(.effectiveCursorStyle);
         self.applyCursorStyle();
         var changed: terminal_editor_config.ChangeSet = @splat(false);
-        changed[@backingInt(editor_options.EditorOption.cursorStyle)] = previous != self.options.get(.cursorStyle);
+        // Switching between two block cursors can change which text is
+        // selected even when their terminal shape is identical.
+        changed[@backingInt(editor_options.EditorOption.cursorStyle)] = text_selection_changed or previous != self.options.get(.cursorStyle);
         changed[@backingInt(editor_options.EditorOption.effectiveCursorStyle)] = previous_effective != self.options.get(.effectiveCursorStyle);
         if (std.mem.indexOfScalar(bool, &changed, true) == null) return;
         const source = editor_options.ConfigurationChangedEvent.init(&changed);
@@ -1120,8 +1124,10 @@ pub const TerminalViewHost = struct {
         // cell and disappears.
         const cursors = self.getCursorRenderData();
         const paint_primary_cursor = self.paintsPrimaryCursor();
+        const paint_unfocused = paint_primary_cursor and !self.view.isFocused() and
+            self.editor.cursorColorsOverride().?.paint_when_unfocused;
         for (cursors) |cursor| {
-            if (!cursor.visible) continue;
+            if (!cursor.visible and !paint_unfocused) continue;
             if (cursor.plurality != .multi_secondary and !paint_primary_cursor) continue;
             if (cursor.position.lineNumber != view_line) continue;
             flags_len = @max(flags_len, cursor.left +| 1);
@@ -1159,6 +1165,7 @@ pub const TerminalViewHost = struct {
             args.secondary_cursor_flag,
             args.primary_cursor_flag,
             paint_primary_cursor,
+            paint_unfocused,
         );
 
         var guides: []ViewLine.Guide = &.{};
@@ -1237,9 +1244,10 @@ pub const TerminalViewHost = struct {
         secondary_flag: u64,
         primary_flag: u64,
         paint_primary: bool,
+        paint_unfocused: bool,
     ) void {
         for (cursors) |cursor| {
-            if (!cursor.visible) continue;
+            if (!cursor.visible and !paint_unfocused) continue;
             if (cursor.position.lineNumber != view_line) continue;
             const flag: u64 = if (cursor.plurality == .multi_secondary)
                 secondary_flag

@@ -200,6 +200,22 @@ fn runCase(allocator: std.mem.Allocator, case: oracle.Case) !void {
     if (!mismatch) {
         if (state.selections) |expected_ranges| {
             mismatch = !(sameRangeSet(allocator, actual.ranges, expected_ranges, state.text) catch return error.InvalidCassette);
+            // Check what occurrence matching receives independently of the
+            // engine's raw ranges and the view's block-cursor positions.
+            // Insert mode uses insertion points in the editor.
+            if (!mismatch and actual.mode != .insert) {
+                const selections = try harness.editor.getSelectionsForTextMatch();
+                defer harness.editor.allocator.free(selections);
+                const ranges = try allocator.alloc(RangeOffsets, selections.len);
+                defer allocator.free(ranges);
+                for (selections, ranges) |selection, *range| range.* = normalizeSelection(harness, actual.text, selection);
+                mismatch = !try sameRangeSet(allocator, ranges, expected_ranges, state.text);
+                if (mismatch) {
+                    std.debug.print("  editor text selections:", .{});
+                    for (ranges) |range| printRange(harness, range);
+                    std.debug.print("\n", .{});
+                }
+            }
         }
     }
     if (!mismatch) return;

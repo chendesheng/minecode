@@ -1,9 +1,31 @@
-settings {"helix.enabled": true}
-file modal.txt "ModalText\nsecond\nthird\n"
+settings {"helix.enabled": true,"workbench.colorCustomizations":{"editor.selectionBackground":"#345678","editor.inactiveSelectionBackground":"#345678","editor.selectionHighlightBackground":"#2468ac"}}
+file modal.txt "ModalText ANDROID!\nsecond android\nthird androiX\n"
 launch modal.txt
 expect screen() "ModalText"
 expect screen(.status) " NOR "
 expect-not screen(.status) "-- NOR --"
+expect screen(.status) "1 sel  Ln 1, Col 1"
+# The prompt owns the hardware caret. The editor must still paint the
+# block on D and match the whole selection on other lines.
+type "/androi"
+expect screen(.editor, on-row="third") "androi" --bg "#2468ac"
+type "d"
+expect screen(.status) "search:android"
+expect screen(.status) has-cursor .blinking-bar
+expect screen(.editor, on-row="ModalText") "ANDROI" --bg "#345678"
+expect screen(.editor, on-row="ModalText") "D" --bg "#bdae93"
+expect screen(.editor, on-row="second") "android" --bg "#2468ac"
+expect-not screen(.editor, on-row="third") "androi" --bg "#2468ac"
+type Escape
+expect screen(.editor, text="ModalText") has-cursor .blinking-block
+expect-not screen(.editor, on-row="second") "androi" --bg "#2468ac"
+type "/android" Enter
+expect screen(.editor, text="D!") has-cursor .blinking-block
+expect screen(.editor, on-row="second") "android" --bg "#2468ac"
+type "n"
+expect screen(.editor, on-row="ModalText") "ANDROID" --bg "#2468ac"
+expect-not screen(.editor, on-row="third") "androi" --bg "#2468ac"
+type "gg"
 expect screen(.status) "1 sel  Ln 1, Col 1"
 type "CC"
 expect screen(.status) "3/3 sels  Ln 3, Col 1"
@@ -25,6 +47,7 @@ expect-not screen(.status) "-- SEL --"
 expect screen(.editor, on-row="ModalText") "M" --fg "#3c3836" --bg "#fe8019"
 type ":quit"
 expect screen(.status) "SEL :quit"
+expect screen(.editor, on-row="ModalText") "M" --fg "#3c3836" --bg "#fe8019"
 click .status, text="uit"
 expect screen(.status, text="uit") has-cursor .blinking-bar
 type Escape
@@ -56,7 +79,7 @@ expect screen(.status) "NOR :w"
 type Enter
 expect screen(.editor) has-cursor
 expect-all
-    expect file("modal.txt") equals "ModalEditModalText\nsecond\nthird\n"
+    expect file("modal.txt") equals "ModalEditModalText ANDROID!\nsecond android\nthird androiX\n"
     expect screen(:2) "modal.txt ×"
 end
 # Closing the last file with :q quits the editor.

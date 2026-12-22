@@ -28,6 +28,8 @@ pub const TextEditorCursorColor = struct {
 pub const TextEditorCursorColors = struct {
     primary: TextEditorCursorColor,
     secondary: TextEditorCursorColor,
+    /// Keep a software block on the document while a prompt has the caret.
+    paint_when_unfocused: bool = false,
 };
 
 const ScrollbarVisibility = scrollable.ScrollbarVisibility;

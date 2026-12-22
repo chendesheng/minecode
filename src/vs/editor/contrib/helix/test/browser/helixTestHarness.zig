@@ -54,6 +54,7 @@ pub const Harness = struct {
             .clipboard = .{ .allocator = allocator },
         };
         editor.setSearchHighlightSink(.{ .context = &self.highlights, .set = HighlightRecorder.set });
+        editor.setCursorOverride(self, .{ .style = .Block, .text_selection = HelixEngine.rawSelectionFromDisplay });
         self.engine = try HelixEngine.init(
             allocator,
             modal_host.editorInterface(editor),

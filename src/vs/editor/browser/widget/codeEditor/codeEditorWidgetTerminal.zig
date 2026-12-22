@@ -7,6 +7,8 @@
 // `EditorDocument` (shared model, undo, language services, saved/dirty state)
 // plus `Editor` (one independent view: wrapping, cursors, folding, scroll).
 // Split editor groups create a second `Editor` over the same document.
+// Native block cursors may paint a selected grapheme separately. Their
+// owner supplies the inverse mapping for selected-text matching.
 //
 // File lifecycle: upstream `TextFileEditorModel` owns save, reload and
 // encoding while the editor owns only the text model. The terminal document
@@ -408,11 +410,11 @@ pub const Editor = struct {
     on_did_content_size_change: Emitter(ContentSizeChangedEvent),
     on_did_scroll_change: Emitter(editor_common.IScrollEvent),
     // The extension host owns the override; the editor owns its local options.
-    cursor_style_override: ?struct { owner: *const anyopaque, style: TextEditorCursorStyle } = null,
+    cursor_style_override: ?struct { owner: *const anyopaque, cursor: editorBrowser.CursorOverride } = null,
     cursor_colors_override: ?struct { owner: *const anyopaque, colors: @import("../../../common/config/editorOptions.zig").TextEditorCursorColors } = null,
     cursor_style_options: ?struct {
         context: *anyopaque,
-        update: *const fn (*anyopaque) void,
+        update: *const fn (*anyopaque, bool) void,
     } = null,
     cursor_colors_options: ?struct {
         context: *anyopaque,
@@ -1334,19 +1336,25 @@ pub const Editor = struct {
     /// In-memory equivalent of updating the code editor's cursorStyle option.
     /// Clearing an older owner's override must not undo a newer override.
     pub fn setCursorStyleOverride(self: *Editor, owner: *const anyopaque, style: ?TextEditorCursorStyle) void {
-        const previous = self.cursorStyleOverride();
-        if (style) |value| {
-            self.cursor_style_override = .{ .owner = owner, .style = value };
+        self.setCursorOverride(owner, if (style) |value| .{ .style = value } else null);
+    }
+
+    pub fn setCursorOverride(self: *Editor, owner: *const anyopaque, cursor: ?editorBrowser.CursorOverride) void {
+        const previous = if (self.cursor_style_override) |value| value.cursor else null;
+        if (cursor) |value| {
+            self.cursor_style_override = .{ .owner = owner, .cursor = value };
         } else {
             if (self.cursor_style_override == null or self.cursor_style_override.?.owner != owner) return;
             self.cursor_style_override = null;
         }
-        if (previous == style) return;
-        if (self.cursor_style_options) |options| options.update(options.context);
+        if (std.meta.eql(previous, cursor)) return;
+        const old_mapper = if (previous) |value| value.text_selection else null;
+        const new_mapper = if (cursor) |value| value.text_selection else null;
+        if (self.cursor_style_options) |options| options.update(options.context, old_mapper != new_mapper);
     }
 
     pub fn cursorStyleOverride(self: *const Editor) ?TextEditorCursorStyle {
-        return if (self.cursor_style_override) |value| value.style else null;
+        return if (self.cursor_style_override) |value| value.cursor.style else null;
     }
 
     /// In-memory equivalent of overriding the cursor's theme colors for
@@ -5003,6 +5011,16 @@ pub const Editor = struct {
 
     pub fn getModelSelections(self: *Editor) ![]Selection {
         return self.cursorsRef().getSelections(self.allocator);
+    }
+
+    /// Same ownership as getModelSelections. Resolve from the current cursor
+    /// state so undo and externally restored selections use the same ranges.
+    pub fn getSelectionsForTextMatch(self: *Editor) ![]Selection {
+        const selections = try self.getModelSelections();
+        const override = self.cursor_style_override orelse return selections;
+        const to_text = override.cursor.text_selection orelse return selections;
+        for (selections) |*selection| selection.* = to_text(self.model, selection.*);
+        return selections;
     }
 
     fn getSelectionsCopy(self: *Editor) ![]Selection {

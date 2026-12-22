@@ -25,6 +25,7 @@ pub const ITextEdit = @import("../../../editor/contrib/modal/common/modalHost.zi
 pub const ITextEditor = @import("../../../editor/contrib/modal/common/modalHost.zig").ITextEditor;
 pub const TextEditorCursorStyle = @import("../../../editor/common/config/editorOptions.zig").TextEditorCursorStyle;
 pub const TextEditorCursorColors = @import("../../../editor/common/config/editorOptions.zig").TextEditorCursorColors;
+pub const CursorOverride = @import("../../../editor/browser/editorBrowser.zig").CursorOverride;
 
 pub const EditorChangeListener = struct {
     context: *anyopaque,
@@ -39,7 +40,7 @@ pub const IEditorService = struct {
     context: *anyopaque,
     active_text_editor_fn: *const fn (context: *anyopaque) ?ITextEditor,
     on_did_change_active_editor_fn: *const fn (context: *anyopaque, listener: EditorChangeListener) anyerror!IDisposable,
-    set_active_cursor_style_fn: *const fn (context: *anyopaque, style: ?TextEditorCursorStyle) anyerror!void,
+    set_active_cursor_fn: *const fn (context: *anyopaque, cursor: ?CursorOverride) anyerror!void,
     set_active_cursor_colors_fn: *const fn (context: *anyopaque, colors: ?TextEditorCursorColors) anyerror!void,
 
     pub fn registerSelectionFormatter(self: IEditorService, formatter: SelectionFormatter) !IDisposable {
@@ -51,7 +52,10 @@ pub const IEditorService = struct {
     /// Temporarily overrides the active text editor's cursor style. Null
     /// releases this host's override and restores the configured option.
     pub fn setActiveCursorStyle(self: IEditorService, style: ?TextEditorCursorStyle) !void {
-        try self.set_active_cursor_style_fn(self.context, style);
+        try self.setActiveCursor(if (style) |value| .{ .style = value } else null);
+    }
+    pub fn setActiveCursor(self: IEditorService, cursor: ?CursorOverride) !void {
+        try self.set_active_cursor_fn(self.context, cursor);
     }
     /// Temporarily overrides the active text editor's cursor colors. Null
     /// releases this host's override and restores the theme colors.

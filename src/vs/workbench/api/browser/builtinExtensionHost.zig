@@ -116,7 +116,7 @@ pub const BuiltinExtensionHost = struct {
     tunnel_provider: TunnelProvider = undefined,
     cursor_override_editor: ?*Editor = null,
     cursor_override_dispose_listener: ?usize = null,
-    cursor_style_value: ?extension_api.TextEditorCursorStyle = null,
+    cursor_value: ?extension_api.CursorOverride = null,
     cursor_colors_value: ?extension_api.TextEditorCursorColors = null,
 
     pub fn init(allocator: Allocator, services: Services) !*BuiltinExtensionHost {
@@ -148,7 +148,7 @@ pub const BuiltinExtensionHost = struct {
                 .active_text_editor_fn = activeTextEditor,
                 .register_selection_formatter_fn = registerSelectionFormatter,
                 .on_did_change_active_editor_fn = onDidChangeActiveEditor,
-                .set_active_cursor_style_fn = setActiveCursorStyle,
+                .set_active_cursor_fn = setActiveCursor,
                 .set_active_cursor_colors_fn = setActiveCursorColors,
             },
             .window = .{
@@ -309,7 +309,7 @@ pub const BuiltinExtensionHost = struct {
         editor.on_will_dispose.unlisten(self.cursor_override_dispose_listener.?);
         self.cursor_override_editor = null;
         self.cursor_override_dispose_listener = null;
-        editor.setCursorStyleOverride(self, null);
+        editor.setCursorOverride(self, null);
         editor.setCursorColorsOverride(self, null);
     }
 
@@ -317,7 +317,7 @@ pub const BuiltinExtensionHost = struct {
         // The editor is being destroyed, so no option update is needed.
         self.cursor_override_editor = null;
         self.cursor_override_dispose_listener = null;
-        self.cursor_style_value = null;
+        self.cursor_value = null;
         self.cursor_colors_value = null;
     }
 
@@ -339,9 +339,9 @@ fn activeTextEditor(context: *anyopaque) ?ITextEditor {
     return self.activeEditorInterface();
 }
 
-fn setActiveCursorStyle(context: *anyopaque, style: ?extension_api.TextEditorCursorStyle) anyerror!void {
+fn setActiveCursor(context: *anyopaque, cursor: ?extension_api.CursorOverride) anyerror!void {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
-    self.cursor_style_value = style;
+    self.cursor_value = cursor;
     try syncCursorOverride(self);
 }
 
@@ -352,7 +352,7 @@ fn setActiveCursorColors(context: *anyopaque, colors: ?extension_api.TextEditorC
 }
 
 fn syncCursorOverride(self: *BuiltinExtensionHost) !void {
-    const active = if (self.cursor_style_value != null or self.cursor_colors_value != null)
+    const active = if (self.cursor_value != null or self.cursor_colors_value != null)
         if (self.services.editors.activeEditorPane()) |tab| textControl(tab) else null
     else
         null;
@@ -364,7 +364,7 @@ fn syncCursorOverride(self: *BuiltinExtensionHost) !void {
         }
     }
     if (active) |editor| {
-        editor.setCursorStyleOverride(self, self.cursor_style_value);
+        editor.setCursorOverride(self, self.cursor_value);
         editor.setCursorColorsOverride(self, self.cursor_colors_value);
     }
 }

@@ -21,6 +21,15 @@ const LegacyLineChange = @import("../common/diff/legacyLinesDiffComputer.zig").L
 const Position = @import("../common/core/position.zig").Position;
 const Range = @import("../common/core/range.zig").Range;
 
+/// A native extension can place its block cursor on the last selected
+/// grapheme. Map display selections back to text for occurrence matching.
+pub const CursorOverride = struct {
+    const Selection = @import("../common/core/selection.zig").Selection;
+    const TextModel = @import("../common/model/textModel.zig").TextModel;
+    style: @import("../common/config/editorOptions.zig").TextEditorCursorStyle,
+    text_selection: ?*const fn (*TextModel, Selection) Selection = null,
+};
+
 pub const DiffComputationResult = struct {
     /// A pending recomputation may still expose the previous mappings for display.
     up_to_date: bool = true,
