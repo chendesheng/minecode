@@ -1275,9 +1275,12 @@ fn appendCellText(
         .white_space = .pre,
         .overflow = .hidden,
         .text_overflow = .ellipsis,
+        .color = color,
+        .bold = bold,
+        .dim = dim,
     });
     const text_node = try doc.createText(text);
-    try text_node.setStyle(.{ .color = color, .bold = bold, .dim = dim, .background = background });
+    if (background) |value| try text_node.setStyle(.{ .background = value });
     _ = try span.appendChild(text_node);
     _ = try parent.appendChild(span);
 }
@@ -1497,6 +1500,27 @@ test "OutlinePane: tree rows, collapsing, filtering and sorting" {
     try ui_window.paintFrame();
     try std.testing.expectEqual(tree_root, list_view.domRoot().?);
     try std.testing.expectEqual(@as(?ui.Display, .none), tree_root.style().display);
+    // The clipped message ends in the shared text ellipsis, and the ellipsis
+    // inherits the message's dim text style instead of the pane's foreground.
+    const message_grid = ui_window.grid();
+    const message_row = try message_grid.rowText(allocator, 0);
+    defer allocator.free(message_row);
+    try std.testing.expect(std.mem.indexOf(u8, message_row, "\u{2026}") != null);
+    var ellipsis_col: ?usize = null;
+    for (0..10) |col| {
+        if (message_grid.cluster[message_grid.index(col, 0)] == 0x2026) {
+            ellipsis_col = col;
+            break;
+        }
+    }
+    const ellipsis_index = message_grid.index(ellipsis_col orelse return error.MissingEllipsis, 0);
+    const text_index = message_grid.index(1, 0);
+    try std.testing.expectEqual(message_grid.fg[text_index], message_grid.fg[ellipsis_index]);
+    try std.testing.expectEqual(
+        message_grid.attrs[text_index] & ui.cell.Attr.dim,
+        message_grid.attrs[ellipsis_index] & ui.cell.Attr.dim,
+    );
+    try std.testing.expect((message_grid.attrs[ellipsis_index] & ui.cell.Attr.dim) != 0);
     try pane.render(ui.Rect.fromFloats(0, 0, 10, 5), true);
     try ui_window.paintFrame();
 
