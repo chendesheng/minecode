@@ -87,6 +87,8 @@ fn applyTextEditorOptions(options: OpenOptions, editor: *Editor) !void {
     if (options.selection_model) |selection| {
         editor.setTextEditorSelectionSource(source);
         try editor.setSelection(selection);
+        // applyTextEditorOptions defaults to revealRangeInCenter.
+        _ = editor.revealRange(selection, .Center);
     }
     if (options.selection_range_utf16) |selection| {
         editor.setTextEditorSelectionSource(source);

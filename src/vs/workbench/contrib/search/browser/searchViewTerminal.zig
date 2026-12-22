@@ -2734,12 +2734,10 @@ pub const SearchWindow = struct {
 
     fn searchOpenMatch(context: *anyopaque, path: []const u8, range: ?Range) anyerror!void {
         const self: *SearchWindow = @ptrCast(@alignCast(context));
-        try self.editor_opening.openPathWithOptions(path, .{});
-        const pane = self.part.activeView() orelse return;
-        if (pane.activeTab()) |tab| {
-            if (range) |value| try tab.editor.setSelection(value);
-        }
-        pane.focus();
+        try self.editor_opening.openPathWithOptions(path, .{
+            .selection_model = range,
+            .reveal_if_visible = true,
+        });
     }
 
     fn searchHighlightRange(context: *anyopaque, path: []const u8, range: ?Range) void {

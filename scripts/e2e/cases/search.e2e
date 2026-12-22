@@ -1,5 +1,7 @@
 settings {"workbench.colorCustomizations":{"list.activeSelectionBackground":"#234567"}}
+settings {"editor.wordWrap":"off"}
 file first.txt "StartingFileText\n"
+file wide.txt "Short: edgecase\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nWide: edgecase 0123456789012345678901234567890123456789012345678901234567890123456789\nFollowing line\n"
 file target.txt <<EOF_FILE
 Before
 First: jkey1
@@ -39,3 +41,16 @@ expect screen(.status) "Ln 2, Col 12 (4 selected)"
 click .sidebar, text="Second:"
 expect screen(.editor) "After"
 expect screen(.status) "Ln 3, Col 13 (4 selected)"
+
+# A wide match below the viewport must stay visible above the scrollbar.
+resize 100 24
+type Alt+F Ctrl+A "edgecase" Enter
+click .sidebar, text="Wide: edgecase"
+expect-all
+    expect screen(.editor) "Wide: edgecase"
+    expect screen(.editor) "Following line"
+    expect screen(.editor) "▄▄▄▄"
+    expect screen(.status) "Col 15 (8 selected)"
+end
+click .sidebar, text="Short: edgecase"
+expect screen(.editor) "Short: edgecase"
