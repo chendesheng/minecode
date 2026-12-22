@@ -101,7 +101,36 @@ for (const [name, register] of [['declaration', 'onDeclaration'], ['typeDefiniti
 }
 connection.onReferences(({ textDocument }) => { bump('references'); return [location(textDocument.uri), location(textDocument.uri, betaRange)]; });
 connection.onDocumentHighlight(() => { bump('highlight'); return [{ range: alphaRange, kind: DocumentHighlightKind.Read }, { range: betaRange, kind: DocumentHighlightKind.Write }]; });
-connection.onDocumentSymbol(() => { bump('documentSymbol'); return [{ name: 'alpha', kind: SymbolKind.Function, range: { start: pos(0, 0), end: pos(2, 1) }, selectionRange: alphaRange }]; });
+// Nested symbols let the Outline e2e exercise folding, focus and indent guides.
+connection.onDocumentSymbol(({ textDocument }) => {
+  bump('documentSymbol');
+  const text = documents.get(textDocument.uri)?.getText() || '';
+  const lines = text.split('\n');
+  const lineOf = (needle, fallback) => {
+    const found = lines.findIndex(line => line.includes(needle));
+    return found >= 0 ? found : Math.min(fallback, lines.length - 1);
+  };
+  const alphaLine = lineOf('alpha', 0);
+  const betaLine = lineOf('beta', alphaLine + 1);
+  const alphaColumn = Math.max(0, (lines[alphaLine] || '').indexOf('alpha'));
+  const betaColumn = Math.max(0, (lines[betaLine] || '').indexOf('beta'));
+  const alphaEnd = Math.min(alphaColumn + 'alpha'.length, (lines[alphaLine] || '').length);
+  const betaEnd = Math.min(betaColumn + 'beta'.length, (lines[betaLine] || '').length);
+  const lastLine = lines.length > 1 && lines[lines.length - 1] === '' ? lines.length - 2 : lines.length - 1;
+  const endLine = Math.max(lastLine, alphaLine, betaLine);
+  return [{
+    name: 'alpha',
+    kind: SymbolKind.Function,
+    range: { start: pos(0, 0), end: pos(endLine, (lines[endLine] || '').length) },
+    selectionRange: range(alphaLine, alphaColumn, alphaEnd),
+    children: [{
+      name: 'beta',
+      kind: SymbolKind.Function,
+      range: range(betaLine, 0, (lines[betaLine] || '').length),
+      selectionRange: range(betaLine, betaColumn, betaEnd),
+    }],
+  }];
+});
 connection.onWorkspaceSymbol(({ query }) => { bump('workspaceSymbol'); return lastUri && 'MockWorkspaceSymbol'.toLowerCase().includes(query.toLowerCase()) ? [{ name: 'MockWorkspaceSymbol', kind: SymbolKind.Function, location: location(lastUri, betaRange) }] : []; });
 connection.onCodeAction(({ textDocument, context }) => {
   bump('codeAction');

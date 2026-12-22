@@ -1,3 +1,4 @@
+settings {"workbench.colorCustomizations":{"tree.indentGuidesStroke":"#12ab34"}}
 install-extension fixtures/lsp-language-features.vsix
 file source.txt "alpha(1)é\n  beta\n}\n"
 file target.txt "first line\nsecond line\n  target symbol\n"
@@ -82,3 +83,38 @@ expect-all
 end
 type Escape
 expect-not screen(.editor) "Mock hover: // nested edit"
+
+# The Outline view renders the nested LSP document symbols from the fixture.
+type Ctrl+P ">Focus Outline"
+expect screen(.picker) "Focus Outline"
+type Enter
+expect screen(.sidebar) "alpha" --timeout 30
+expect-all
+    expect screen(.sidebar) "beta"
+    expect screen(.sidebar) "beta" --right-of "alpha"
+end
+
+# Hovering the outline while the editor owns focus still paints indent guides.
+click .editor, text="alpha(1)"
+expect-not screen(.sidebar, on-row="beta") "│" --fg "#12ab34"
+hover .sidebar, on-row="beta", text="beta"
+expect screen(.sidebar, on-row="beta") "│" --fg "#12ab34"
+
+# Clicking the twistie collapses and expands the symbol tree.
+click .sidebar, on-row="alpha", text="▾"
+expect-not screen(.sidebar) "beta"
+expect screen(.sidebar, on-row="alpha") "▸"
+click .sidebar, on-row="alpha", text="▸"
+expect screen(.sidebar, on-row="alpha") "▾"
+expect screen(.sidebar) "beta"
+
+# A single click reveals the symbol but keeps sidebar focus, so keyboard
+# folding and expansion continue to act on the outline tree.
+click .sidebar, on-row="beta", text="beta"
+expect screen(.status) "Ln 4, Col 3"
+type Left Left
+expect-not screen(.sidebar) "beta"
+expect screen(.sidebar, on-row="alpha") "▸"
+type Right
+expect screen(.sidebar, on-row="alpha") "▾"
+expect screen(.sidebar) "beta"
