@@ -9,7 +9,10 @@
 [![Live demo](https://img.shields.io/badge/live_demo-open-2ea44f?style=flat-square)](https://chendesheng.github.io/minecode/)
 [![Platforms](https://img.shields.io/badge/platform-linux_%7C_macos_%7C_windows-lightgrey?style=flat-square)](https://github.com/chendesheng/minecode/releases)
 
-![minecode-screenshot](docs/images/screenshot.png)
+![editor](docs/images/editor.png)
+![search](docs/images/search.png)
+![diff](docs/images/diff.png)
+![extension](docs/images/extension.png)
 </div>
 
 **minecode** ports VSCode into native Zig
