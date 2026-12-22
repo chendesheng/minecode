@@ -240,8 +240,8 @@ extension-management contracts.
 8. Do not invent behavior that upstream does not have. If a shortcut or command
    is TUI-specific, say so.
 9. Document the supported behavior and remaining gaps in the relevant
-   file headers. Update `README.md` when the user-facing scope or setup
-   changes.
+   file headers. Do not modify the root `README.md` unless the user
+   explicitly requests it.
 10. **Port upstream event and state flows faithfully.** Do not invent a
     parallel mechanism (a revision counter, snapshot poll, dirty flag, or
     similar) when upstream already has an event or callback for the same
@@ -625,7 +625,7 @@ Also verify:
 - [ ] New public command/interface adapters use `interface()`.
 - [ ] Allocations have cleanup paths.
 - [ ] TUI wiring and shortcuts are documented if applicable.
-- [ ] The README notes the user-facing scope and limitations.
+- [ ] Any changes to the root `README.md` were explicitly requested by the user.
 - [ ] Build caches were checked and cleaned as needed; the filesystem still has
       free space.
 - [ ] The working tree contains only intentional changes.

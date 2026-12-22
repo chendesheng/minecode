@@ -44,11 +44,6 @@ scripts/install.sh --local                     # install ReleaseFast without deb
 ## Usage
 `minecode --help`
 
-If an open text file is deleted, its tab name appears crossed out in the
-theme’s error color. Saving or recreating the file clears the decoration.
-Set `workbench.editor.decorations.colors` to `false` to keep the original
-tab color. Strikethrough requires terminal support.
-
 ## License
 
 [MIT](LICENSE). Upstream VS Code is MIT licensed; bundled third-party licenses
