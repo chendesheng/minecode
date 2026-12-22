@@ -5302,6 +5302,34 @@ test "View: horizontal scrollbar paints and scrolls the edit area without moving
     try std.testing.expectEqual(@as(usize, 5), editor.textHeight());
 }
 
+test "View: horizontal scrollbar settles after revealing a match on the last visible row" {
+    const allocator = std.testing.allocator;
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "one\ntwo\nthree\nfour\nfive\nmatch on a line wider than the entire editor\nseven", "match.txt", 30, 6);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    editor.setWordWrapOptions(.off, 80, .Same, false);
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try view.renderAnsi(&out.writer);
+    try std.testing.expectEqual(@as(usize, 0), editor.horizontalScrollbarHeight());
+
+    // The only wide line enters at the bottom. Reserving the scrollbar row
+    // hides it from the next measurement without resizing the editor.
+    try editor.setSelection(Range.init(6, 1, 6, 6));
+    try view.renderAnsi(&out.writer);
+    try std.testing.expectEqual(@as(usize, 1), editor.horizontalScrollbarHeight());
+    try std.testing.expect(view.needsRender());
+    try view.renderAnsi(&out.writer);
+    try std.testing.expectEqual(@as(usize, 1), editor.horizontalScrollbarHeight());
+    const grid = view.surface.grid();
+    try std.testing.expectEqual(@as(u32, 0x2584), grid.cluster[grid.index(editor.gutterWidth(), editor.textHeight())]);
+    try std.testing.expect(!view.needsRender());
+}
+
 test "View: horizontal wheel reaches the editor scrollable from all edit area targets" {
     const allocator = std.testing.allocator;
     const editor = try editor_all.createFromText(allocator, std.testing.io, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\nline two\nline three\nline four\nline five\nline six", "trackpad.txt", 30, 6);

@@ -11,7 +11,8 @@
 // The host also owns the terminal font metrics (one monospace cell) and
 // recomputes `ComputedEditorOptions` when the cell geometry changes, mirroring
 // `EditorConfiguration._recomputeOptions` and dispatching the same
-// `ViewConfigurationChangedEvent`.
+// `ViewConfigurationChangedEvent`. The container includes the horizontal
+// scrollbar row. Only ViewLayout subtracts that row from the text viewport.
 
 const std = @import("std");
 const support_sort = @import("../../../../../support/sort.zig");
@@ -241,7 +242,7 @@ pub const TerminalViewHost = struct {
     const LayoutMetrics = struct {
         screen_width: usize = 0,
         screen_height: usize = 0,
-        text_height: usize = 0,
+        outer_height: usize = 0,
         view_line_count: usize = 0,
         line_number_digit_count: usize = 0,
         glyph_lane_count: usize = 0,
@@ -883,7 +884,7 @@ pub const TerminalViewHost = struct {
         return .{
             .screen_width = self.editor.screen_width,
             .screen_height = self.editor.screen_height,
-            .text_height = self.editor.textHeight(),
+            .outer_height = self.editor.scrollableAreaHeight(),
             .view_line_count = self.editor.viewLineCount(),
             .line_number_digit_count = lineNumberDigitCount(self.editor.model.getLineCount()),
             .glyph_lane_count = self.glyph_lanes.requiredLanes(),
@@ -899,7 +900,7 @@ pub const TerminalViewHost = struct {
         const previous = self.options;
         self.options.compute(.{
             .outer_width = @floatFromInt(metrics.screen_width),
-            .outer_height = @floatFromInt(metrics.text_height),
+            .outer_height = @floatFromInt(metrics.outer_height),
             .is_dominated_by_long_lines = metrics.dominated_by_long_lines,
             .line_height = 1,
             .view_line_count = @floatFromInt(metrics.view_line_count),
