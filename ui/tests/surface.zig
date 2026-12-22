@@ -1086,3 +1086,40 @@ test "Surface: render paints event-driven DOM updates without frame hooks" {
     defer allocator.free(after);
     try std.testing.expectEqualStrings("two", after);
 }
+
+test "Surface: DOM mutations request a coalesced presentation" {
+    const allocator = std.testing.allocator;
+    var window = try Surface.init(allocator, .{ .cols = 10, .rows = 2 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{ .width = .{ .cells = 10 }, .height = .{ .cells = 1 } });
+    doc.setRoot(root);
+
+    const Presentations = struct {
+        requests: usize = 0,
+        fn request(context: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.requests += 1;
+        }
+    };
+    var presentations = Presentations{};
+    window.setPresentationScheduler(.{ .context = &presentations, .request = Presentations.request });
+    defer window.setPresentationScheduler(null);
+
+    const text = try root.appendText("one");
+    try root.setStyle(.{ .width = .{ .cells = 10 }, .height = .{ .cells = 1 }, .left = .{ .cells = 1 } });
+    try std.testing.expectEqual(@as(usize, 1), presentations.requests);
+
+    try window.paintFrame();
+    try text.setTextContent("two");
+    try std.testing.expectEqual(@as(usize, 2), presentations.requests);
+
+    window.beginPresentationPreparation();
+    try text.setTextContent("three");
+    try std.testing.expectEqual(@as(usize, 2), presentations.requests);
+    window.endPresentationPreparation();
+    try window.paintFrame();
+    try text.setTextContent("four");
+    try std.testing.expectEqual(@as(usize, 3), presentations.requests);
+}

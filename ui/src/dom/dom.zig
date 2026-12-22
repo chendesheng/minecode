@@ -528,6 +528,9 @@ pub const Document = struct {
 
     pub fn notifyMutation(self: *Document, node: *Node, kind: MutationKind) void {
         if (self.observer) |observer| observer.notify(node, kind);
+        // DOM mutations invalidate layout and also need a presented frame;
+        // Window.requestPresentation coalesces multiple mutations in a turn.
+        if (self.window_document) if (self.defaultView()) |window| window.requestPresentationForMutation();
     }
 
     pub fn setSpinnerObserver(self: *Document, observer: ?SpinnerObserver) void {

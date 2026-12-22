@@ -390,6 +390,112 @@ test "app: vim motions reach the hover before the extension key handler" {
     try std.testing.expect(tab.editor.getInstantiatedContribution(@import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController).?.isVisible());
 }
 
+test "app: async keyboard hover paints after an extension-style task redraw" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "hover.txt", .data = "const value = 1;\n" });
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path_len = try tmp.dir.realPathFile(io, "hover.txt", &path_buffer);
+    const window = try TestWindow.init(allocator, io, &.{path_buffer[0..path_len]}, 80, 24);
+    defer window.deinit();
+    const workbench = window.workbench;
+    const helix = try HelixRuntime.init(allocator, workbench.builtin_host);
+    defer helix.deinit();
+    try helix.enable();
+    try workbench.language_extensions.enable();
+
+    const AsyncHover = struct {
+        callback: ?languages.HoverCallback = null,
+        canceled: bool = false,
+
+        fn provide(_: *anyopaque, _: @import("../vs/editor/common/model.zig").ITextModel, _: Position, _: @import("../vs/base/common/cancellation.zig").CancellationToken, _: ?*const languages.HoverContext) !?languages.Hover {
+            return error.MustUseAsync;
+        }
+
+        fn request(context: *anyopaque, _: std.mem.Allocator, _: @import("../vs/editor/common/model.zig").ITextModel, _: Position, _: @import("../vs/base/common/cancellation.zig").CancellationToken, _: ?*const languages.HoverContext, callback: languages.HoverCallback) !?@import("../vs/base/common/lifecycle.zig").IDisposable {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.callback = callback;
+            return @import("../vs/base/common/lifecycle.zig").IDisposable.from(@This(), self, cancel);
+        }
+
+        fn cancel(self: *@This()) void {
+            self.canceled = true;
+            self.callback = null;
+        }
+
+        fn resolve(self: *@This(), text: []const u8) void {
+            const callback = self.callback orelse return;
+            self.callback = null;
+            callback.complete(callback.context, .{
+                .range = Range.init(1, 7, 1, 12),
+                .contents = &.{.{ .value = text }},
+            });
+        }
+    };
+
+    var provider = AsyncHover{};
+    const registration = try workbench.language_extensions.features.?.hover_provider.register(.{ .language = "*" }, .{
+        .context = &provider,
+        .provide_hover = AsyncHover.provide,
+        .request_hover = AsyncHover.request,
+    });
+    defer registration.dispose();
+
+    var out: Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    var host = try TerminalHostLoop.init(workbench, &out.writer, null, null);
+    defer host.deinit();
+    host.scheduleFrames();
+    defer workbench.window_events.joinHandlers();
+    try host.render();
+
+    const editor = workbench.activeTab().?.editor;
+    try editor.setCursorPosition(Position.init(1, 7));
+    var keys = try input.decodeKeys(allocator, " k");
+    defer keys.deinit(allocator);
+    for (keys.items) |key| {
+        try host.dispatchInput(.{ .key = key }, time_compat.milliTimestamp(io));
+        if (host.failure) |err| return err;
+    }
+    try std.testing.expect(provider.callback != null and !provider.canceled);
+    try host.render();
+    while (host.frame_requested) try host.render();
+
+    const ResolveHover = struct {
+        provider: *AsyncHover,
+        fn run(context: *anyopaque, _: i64, _: bool) bool {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.provider.resolve("**async hover**");
+            // Extension RPC dispatch reports that it processed a frame.
+            return true;
+        }
+    };
+    var resolve = ResolveHover{ .provider = &provider };
+    var task = ui.WindowEventTask{ .queue = &workbench.window_events, .context = &resolve, .run = ResolveHover.run };
+    const now = time_compat.milliTimestamp(io);
+    task.schedule(now);
+    for (0..16) |_| {
+        if (provider.callback == null) break;
+        if (try workbench.window_events.dispatchChecked(now)) workbench.ui_window.requestPresentation();
+    }
+    try std.testing.expect(provider.callback == null);
+    try std.testing.expect(host.frame_requested);
+    try host.render();
+    try std.testing.expect(!host.frame_requested);
+
+    const HoverController = @import("../vs/editor/contrib/hover/browser/contentHoverController.zig").ContentHoverController;
+    try std.testing.expect(editor.getInstantiatedContribution(HoverController).?.isVisible());
+    var painted = false;
+    for (0..24) |row| {
+        const text = try workbench.ui_window.grid().rowText(allocator, row);
+        defer allocator.free(text);
+        if (std.mem.indexOf(u8, text, "async hover") != null) painted = true;
+    }
+    try std.testing.expect(painted);
+}
+
 test "app: Helix mouse reset keeps wrapped sticky header and body click targets" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

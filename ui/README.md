@@ -70,8 +70,9 @@ into one frame and writes the ANSI diff.
   current measurement. DOM nodes do not store layout rects.
 - Mutation-driven invalidation. The DOM reports tree/style/text changes to the
   attached box tree; boxes carry `needs_layout`, and the tree carries
-  `needs_rebuild` / `needs_layout`. There is no document-level revision or
-  dirty flag.
+  `needs_rebuild` / `needs_layout`. Mutations on a `Window` document also
+  request a coalesced presentation from its scheduler. There is no
+  document-level revision or dirty flag.
 - Native `table` elements share columns across `thead`, `tbody` and `tfoot`.
   Rows grow with wrapped cells. The solver supports automatic layout with
   one cell per column and a shared terminal grid. Virtual rows can reuse

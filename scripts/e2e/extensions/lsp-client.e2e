@@ -41,3 +41,44 @@ expect-all
     expect screen(.editor) "target symbol"
     expect screen(.status) "Ln 3, Col 3"
 end
+
+# Helix `<Space>k` presents the asynchronously delivered LSP hover without
+# any pointer movement or subsequent input.
+type Alt+Q
+expect app() stopped
+settings {"helix.enabled":true}
+launch source.txt
+expect screen(.status) " NOR "
+expect screen(.status) "⚠ 1" --timeout 30
+type "gg" Space "k"
+expect screen(.editor) "Mock hover: // mock save"
+type Escape
+expect-not screen(.editor) "Mock hover: // mock save"
+
+# Moving the cursor before the delayed response arrives cancels the pending
+# hover; the late result must not appear.
+type "gg" Space "k" "j"
+sh "sleep 1"
+expect-all
+    expect screen(.status) "Ln 2"
+    expect-not screen(.editor) "Mock hover:"
+end
+
+# Repeating the hover action before the delayed result arrives keeps the
+# pending request and still presents the result.
+type "gg" Space "k" Space "k"
+sh "sleep 1"
+expect screen(.editor) "Mock hover: // mock save"
+type Escape
+expect-not screen(.editor) "Mock hover: // mock save"
+
+# Requesting hover on another target before the first response arrives replaces
+# the pending hover with the newer target's result.
+type "gg" Space "k" "j" Space "k"
+sh "sleep 1"
+expect-all
+    expect screen(.editor) "Mock hover: // nested edit"
+    expect-not screen(.editor) "Mock hover: // mock save"
+end
+type Escape
+expect-not screen(.editor) "Mock hover: // nested edit"

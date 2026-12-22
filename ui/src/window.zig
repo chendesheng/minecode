@@ -197,6 +197,9 @@ pub const Window = struct {
     /// A presentation flush clears it before painting so work queued during
     /// the paint schedules the following frame.
     presentation_pending: bool = false,
+    /// Workbench preparation updates retained DOM nodes for the frame about to
+    /// paint; those mutations must not request a second presentation.
+    preparing_presentation: bool = false,
     /// Host wake mechanism for spinner animations. The window owns the single
     /// active animation deadline; the host only supplies one-shot scheduling.
     animation_scheduler: ?AnimationScheduler = null,
@@ -396,6 +399,19 @@ pub const Window = struct {
         const scheduler = self.presentation_scheduler orelse return;
         self.presentation_pending = true;
         scheduler.request(scheduler.context);
+    }
+
+    pub fn beginPresentationPreparation(self: *Window) void {
+        self.preparing_presentation = true;
+    }
+
+    pub fn endPresentationPreparation(self: *Window) void {
+        self.preparing_presentation = false;
+    }
+
+    pub fn requestPresentationForMutation(self: *Window) void {
+        if (self.preparing_presentation) return;
+        self.requestPresentation();
     }
 
     /// Marks the queued presentation as consumed before a frame paints.

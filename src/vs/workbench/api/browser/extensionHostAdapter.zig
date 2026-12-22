@@ -2410,7 +2410,8 @@ pub const Extensions = struct {
     }
 
     /// Drains incoming extension messages. Returns true when the TUI should
-    /// repaint (an edit, selection, or status entry changed).
+    /// repaint: processing a frame may update editor model state or retained
+    /// view state even when no DOM node changed yet.
     pub fn pump(self: *Extensions) bool {
         if (self.rpc_task.detached) return false;
         // Keep a single consumer in wire order. A nested request from an
@@ -2434,14 +2435,14 @@ pub const Extensions = struct {
                 self.pump_idle.set(self.services.window.io);
             }
         }
-        _ = self.host.pump();
+        const processed = self.host.pump();
         if (self.host.hasEof()) self.cancelDescriptionDelta(true);
         if (self.diagnostics_actor) |actor| actor.flush() catch {};
         if (self.accounts.changed) {
             self.accounts.changed = false;
             self.needs_render = true;
         }
-        const result = self.needs_render;
+        const result = self.needs_render or processed;
         self.needs_render = false;
         return result;
     }

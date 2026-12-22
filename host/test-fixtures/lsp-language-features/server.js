@@ -79,9 +79,13 @@ documents.onWillSaveWaitUntil(({ document }) => {
   return document.getText().startsWith('// mock save\n') ? [] : [{ range: range(0, 0, 0), newText: '// mock save\n' }];
 });
 connection.onDidChangeWatchedFiles(event => { watched.push(...event.changes); bump('watchedFiles'); });
-connection.onHover(({ textDocument, position }) => {
+connection.onHover(async ({ textDocument, position }) => {
   bump('hover');
-  return { contents: { kind: 'markdown', value: `Mock hover: ${documents.get(textDocument.uri)?.getText().split('\n')[position.line]}` }, range: range(position.line, 0, 5) };
+  // Delay beyond the triggering key's frame so clients must present the
+  // asynchronously delivered hover without another input or pointer event.
+  const line = documents.get(textDocument.uri)?.getText().split('\n')[position.line];
+  await new Promise(resolve => setTimeout(resolve, 250));
+  return { contents: { kind: 'markdown', value: `Mock hover: ${line}` }, range: range(position.line, 0, 5) };
 });
 connection.onCompletion(() => { bump('completion'); return [{ label: 'mockCompletion', kind: CompletionItemKind.Function, detail: 'Mock LSP completion', labelDetails: { detail: '(value)', description: 'mock' }, insertText: 'mockCompletion(${1:value})', insertTextFormat: InsertTextFormat.Snippet }]; });
 connection.onSignatureHelp(({ context }) => { bump('signatureHelp'); return { signatures: [{ label: 'alpha(value: number)', parameters: [{ label: 'value: number' }] }], activeSignature: 0, activeParameter: context?.triggerKind === SignatureHelpTriggerKind.TriggerCharacter ? 0 : 0 }; });
