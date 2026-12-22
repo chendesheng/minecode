@@ -5,9 +5,10 @@
 // editor input. The terminal port embeds the shared `EditorInput` value, owns
 // the local path string (resources are canonical paths here, not `URI`s) and
 // exposes the same identity: the image input type, the image preview editor id
-// and path-only matching. Rename/save-as and preferred-resource bookkeeping have
-// no terminal file-dialog counterpart and are omitted; the serializer keeps the
-// path only.
+// and path-only matching. Rename forwards the target URI so the editor service
+// opens the editor matching the new name; save-as and preferred-resource
+// bookkeeping have no terminal file-dialog counterpart and are omitted. The
+// serializer keeps the path only.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -50,6 +51,7 @@ pub const ImagePreviewEditorInput = struct {
         self.base.is_dirty_fn = isDirty;
         self.base.save_fn = save;
         self.base.matches_fn = matches;
+        self.base.rename_fn = rename;
         return self;
     }
 
@@ -71,6 +73,10 @@ pub const ImagePreviewEditorInput = struct {
     fn save(base: *EditorInput, _: GroupIdentifier) anyerror!SaveResult {
         _ = base;
         return null;
+    }
+
+    fn rename(_: *EditorInput, _: GroupIdentifier, target: std.Uri) anyerror!?editor_input.MoveResult {
+        return .{ .resource = target };
     }
 
     fn matches(base: *EditorInput, other: *EditorInput) bool {

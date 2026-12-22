@@ -21,6 +21,7 @@ const EditorGroup = @import("../common/editorGroupsService.zig").EditorGroup;
 const text_diff_editor_mod = @import("../../../browser/parts/editor/textDiffEditor.zig");
 const IConfigurationService = @import("../../../../platform/configuration/common/configuration.zig").IConfigurationService;
 const EditorInput = @import("../../../common/editor/editorInput.zig").EditorInput;
+const EditorResourceAccessor = @import("../../../common/editor.zig").EditorResourceAccessor;
 const IEditorService = @import("../common/editorService.zig").IEditorService;
 const IVisibleEditorPane = @import("../../../common/editor.zig").IVisibleEditorPane;
 const file_types = @import("../../../../platform/files/common/files.zig");
@@ -992,25 +993,24 @@ pub const EditorOpening = struct {
             var active_replacement: ?[]const u8 = null;
             var replacements: std.ArrayList(Item) = .empty;
             for (pane.tabs.items) |tab| {
-                if (tab.file_input == null) continue;
-                const resource = tab.editor.model.uri();
+                const resource = EditorResourceAccessor.getOriginalUri(tab.input, .{}) orelse continue;
                 const moved = (try resource_uri.mapMovedResource(a, resource, source, target, self.ignoresFilePathCasing(resource))) orelse continue;
                 const result = (try tab.input.rename(group.id, moved)) orelse continue;
                 const path = try resource_uri.fsPath(result.resource, a);
-                try replacements.append(a, .{ .replacement = .{ .editor = tab.input, .resource = path, .options = .{ .force_text = true, .pinned = group.model.isPinned(.{ .editor = tab.input }), .preserve_focus = true } }, .view_state = try tab.editor.saveViewState(a) });
+                try replacements.append(a, .{ .replacement = .{ .editor = tab.input, .resource = path, .options = .{ .pinned = group.model.isPinned(.{ .editor = tab.input }), .preserve_focus = true } }, .view_state = try tab.editor.saveViewState(a) });
                 if (active == tab.input) active_replacement = path;
             }
             for (replacements.items) |item| {
                 try self.replaceEditors(&.{item.replacement}, id);
-                for (pane.tabs.items) |tab| if (tab.file_input != null and self.samePath(tab.editor.path, item.replacement.resource)) {
-                    try tab.editor.restoreViewState(item.view_state);
+                for (pane.tabs.items) |tab| if (self.tabMatchesPath(tab, item.replacement.resource)) {
+                    if (tab.file_input != null) try tab.editor.restoreViewState(item.view_state);
                     break;
                 };
             }
             // Rename of an inactive tab must not make it active, and moving
             // the active tab restores the same group-specific selection.
             if (active_replacement) |path| {
-                for (pane.tabs.items) |tab| if (tab.file_input != null and self.samePath(tab.editor.path, path)) {
+                for (pane.tabs.items) |tab| if (self.tabMatchesPath(tab, path)) {
                     try pane.activateTab(tab);
                     break;
                 };
@@ -1375,6 +1375,12 @@ pub const EditorOpening = struct {
 
     fn samePath(self: *EditorOpening, left: []const u8, right: []const u8) bool {
         return text_files.samePath(self.allocator, self.io, left, right);
+    }
+
+    fn tabMatchesPath(self: *EditorOpening, tab: *Tab, path: []const u8) bool {
+        if (tab.file_input) |input| if (self.samePath(input.document.path, path)) return true;
+        if (tab.image_input) |input| if (self.samePath(input.path, path)) return true;
+        return false;
     }
 
     fn findOpenInput(self: *EditorOpening, path: []const u8) ?*FileEditorInput {
@@ -1774,17 +1780,22 @@ pub const EditorOpening = struct {
                     continue;
                 }
             }
-            if (!options.force_text) return error.ReplacementNotSupported;
             const index = group.model.indexOf(.{ .input = item.editor }) orelse continue;
             const sticky = group.model.isSticky(.{ .editor = item.editor });
             self.part.service.activateGroup(group);
+            const wants_resource_input = self.resourceInputFactory(item.resource, options) != null;
             var replacement: ?*Tab = null;
-            // A resolved text input may already be open in another group.
+            // A resolved input may already be open in another group.
             // Copy its mounted view, not the input pointer without a pane.
             outer: for (self.part.group_views.items) |pane| {
                 for (pane.tabs.items) |tab| {
-                    const input = tab.file_input orelse continue;
-                    if (!self.samePath(input.document.path, item.resource)) continue;
+                    if (wants_resource_input) {
+                        const input = tab.image_input orelse continue;
+                        if (!self.samePath(input.path, item.resource)) continue;
+                    } else {
+                        const input = tab.file_input orelse continue;
+                        if (!self.samePath(input.document.path, item.resource)) continue;
+                    }
                     replacement = if (pane == destination) tab else try destination.copyEditor(tab, .{ .pinned = options.pinned, .active = true }, self.group_actions.transfer.copy);
                     break :outer;
                 }
@@ -1805,7 +1816,7 @@ pub const EditorOpening = struct {
                 replacement = destination.activeTab();
             }
             const tab = replacement orelse return error.EditorOpeningUnavailable;
-            if (tab == old or tab.file_input == null) return error.ReplacementNotSupported;
+            if (tab == old or tab.input == old.input) return error.ReplacementNotSupported;
             try self.part.closeEditorWithContext(destination, old, .REPLACE, self.group_actions.transfer);
             if (sticky) _ = try group.model.stick(tab.input) else if (!options.pinned and !already_open and !tab.input.isDirty()) _ = try group.model.unpin(tab.input);
             _ = try group.model.moveEditor(tab.input, @intCast(index));

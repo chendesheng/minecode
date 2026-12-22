@@ -1,6 +1,7 @@
 settings {"explorer.compactFolders": false}
 file nested/deeper/leaf.txt "ExplorerTargetText\n"
 file root.txt "RootText\n"
+file photo.png "NotImage\n"
 launch root.txt
 expect screen() "RootText"
 expect screen() "nested"
@@ -40,6 +41,7 @@ expect-all
     expect screen(.sidebar) "renamed.txt"
     expect-not screen(.sidebar) "root.txt"
     expect screen(.editor) "renamed.txt"
+    expect-not screen(.editor) "root.txt"
 end
 
 # New File and New Folder are available from the File command palette entries.
@@ -128,4 +130,20 @@ expect-not file("renamed.txt") exists
 expect-all
     expect-not screen(.sidebar) "renamed.txt"
     expect-not screen(.editor) "renamed.txt"
+end
+
+# Renaming a file open in the image preview updates its tab title too.
+click .sidebar, text="photo.png"
+expect screen(.editor) "photo.png"
+type Ctrl+P ">Focus on Files Explorer"
+expect screen(.picker) "Focus on Files Explorer"
+type Enter
+type F2
+type Ctrl+A "renamed.png" Enter
+expect file("renamed.png") equals "NotImage\n"
+expect-not file("photo.png") exists
+expect-all
+    expect screen(.sidebar) "renamed.png"
+    expect screen(.editor) "renamed.png"
+    expect-not screen(.editor) "photo.png"
 end

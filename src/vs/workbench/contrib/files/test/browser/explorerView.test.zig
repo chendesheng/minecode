@@ -1579,6 +1579,62 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try std.testing.expectEqualStrings("b.txt", sidebar.selectedNode().?.name);
         }
 
+        test "Workbench: Explorer rename updates an open image preview tab title" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const time_compat = @import("../../../../../base/common/timeCompat.zig");
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try window_fixture.seedBinary(allocator, io, &tmp, "logo.png", &window_fixture.test_png_1x1);
+            defer allocator.free(path);
+            const root = std.fs.path.dirname(path).?;
+
+            const window = try TestWindow.init(allocator, io, &.{path}, 100, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.initSidebar(root);
+            pumpSidebarForTests(wb);
+            wb.focusSidebar();
+            const sidebar = wb.explorer.view.?;
+            try sidebar.revealPath(path);
+            pumpSidebarForTests(wb);
+            try std.testing.expectEqualStrings("logo.png", sidebar.selectedNode().?.name);
+            try std.testing.expect(wb.activeTab().?.isImage());
+
+            try wb.commands.execute("renameFile");
+            const edit = sidebar.activeInlineEdit() orelse return error.MissingInlineEdit;
+            try edit.setValue("renamed.png");
+            var enter = ui.KeyEvent{ .key = .enter };
+            try std.testing.expect(dispatchWindowKey(wb, &enter));
+            try wb.bulk_edit_service.file_jobs.await(wb.window_events.io);
+            const deadline = time_compat.milliTimestamp(io) + 5000;
+            var renamed = false;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                if (wb.activeTab()) |tab| if (tab.isImage() and std.mem.eql(u8, tab.input.getName(), "renamed.png")) {
+                    renamed = true;
+                    break;
+                };
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                std.Io.sleep(wb.async_io, .fromMilliseconds(1), .awake) catch {};
+            }
+            try std.testing.expect(renamed);
+            pumpSidebarForTests(wb);
+            pumpOpenForTests(wb);
+
+            _ = try tmp.dir.statFile(io, "renamed.png", .{});
+            try std.testing.expectEqualStrings("renamed.png", sidebar.selectedNode().?.name);
+            const tab = wb.activeTab().?;
+            try std.testing.expect(tab.isImage());
+            try std.testing.expectEqualStrings("renamed.png", tab.input.getName());
+            try std.testing.expectEqualStrings("renamed.png", std.fs.path.basename(tab.image_input.?.path));
+
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try renderFrame(wb, &out.writer);
+            try std.testing.expect(std.mem.indexOf(u8, out.written(), "renamed.png") != null);
+            try std.testing.expect(std.mem.indexOf(u8, out.written(), "logo.png") == null);
+        }
+
         test "Workbench: Explorer refreshes for external file create and delete" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;
