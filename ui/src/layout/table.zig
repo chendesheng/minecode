@@ -1,8 +1,11 @@
 //! The table formatting context. Like WebKit AutoTableLayout and RenderTable,
 //! measure columns across all sections before laying out the cells and rows.
-//! The terminal uses one shared stroke between columns, a one-cell inset,
-//! and top-aligned cells. Spanning cells and fixed table layout are omitted.
-//! Virtual views can read the same fragments used by the painter.
+//! Widths follow the CSS Tables width distribution: columns keep their
+//! min-content width when space is short, interpolate linearly between the
+//! min-content and max-content guesses, and scale proportionally above the
+//! max-content guess. The terminal uses one shared stroke between columns, a
+//! one-cell inset, and top-aligned cells. Spanning cells and fixed table layout
+//! are omitted. Virtual views can read the same fragments used by the painter.
 const std = @import("std");
 const box = @import("box.zig");
 const dom = @import("../dom/dom.zig");
@@ -80,40 +83,43 @@ pub const Grid = struct {
         const overhead = 1 + 3 * count;
         const target = available -| overhead;
         var total: usize = 0;
-        for (widths) |w| total += w;
-        if (total > target) {
-            // Lower the widest columns to a common cap. Binary search avoids
-            // iterating once per character of a very long cell.
-            var low: usize = 0;
-            var high: usize = total;
-            while (low < high) {
-                const cap = low + (high - low) / 2;
-                var sum: usize = 0;
-                for (widths, minima) |w, min| sum += @max(min, @min(w, cap));
-                if (sum < target) low = cap + 1 else high = cap;
-            }
-            total = 0;
+        var minimum_total: usize = 0;
+        for (widths, minima) |w, min| {
+            total += w;
+            minimum_total += min;
+        }
+        const table_width = if (fill)
+            @max(target, minimum_total)
+        else
+            @max(minimum_total, @min(target, total));
+        if (table_width <= minimum_total) {
+            @memcpy(widths, minima);
+            total = minimum_total;
+        } else if (table_width < total) {
+            // Interpolate between the min-content and max-content guesses, the
+            // same way a browser distributes a table width between them.
+            const extra = table_width - minimum_total;
+            const span_total = total - minimum_total;
+            var used_span: usize = 0;
+            var assigned_extra: usize = 0;
             for (widths, minima) |*w, min| {
-                w.* = @max(min, @min(w.*, low));
-                total += w.*;
+                const span = w.* - min;
+                used_span += span;
+                const end: usize = @intCast((@as(u128, used_span) * extra + span_total / 2) / span_total);
+                w.* = min + (end - assigned_extra);
+                assigned_extra = end;
             }
-            for (widths, minima) |*w, min| {
-                if (total <= target) break;
-                if (w.* == low and w.* > min) {
-                    w.* -= 1;
-                    total -= 1;
-                }
-            }
-        } else if (fill and total < target) {
+            total = table_width;
+        } else if (table_width > total) {
             var used: usize = 0;
             var assigned: usize = 0;
             for (widths) |*w| {
                 used += w.*;
-                const end = @as(usize, @intCast(@as(u128, used) * target / total));
+                const end: usize = @intCast(@as(u128, used) * table_width / total);
                 w.* = end - assigned;
                 assigned = end;
             }
-            total = target;
+            total = table_width;
         }
         return .{ .rows = rows.items, .widths = widths, .width = total + overhead };
     }

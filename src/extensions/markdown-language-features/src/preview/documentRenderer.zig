@@ -742,6 +742,28 @@ test "previewDocument: tables fill the preview width" {
     }
 }
 
+test "previewDocument: narrow tables keep short columns near their content width" {
+    const t = std.testing;
+    var content = try markdown.parseDocument(t.allocator, t.io,
+        \\| Tests | What they verify |
+        \\| --- | --- |
+        \\| Two-factor authentication | The enrolled agent reaches verification and signs in with a valid authenticator code. |
+        \\| Password policy | Expiration, minimum length, weak and reused passwords, wrong-password rejection, lockout and administrator unlock in cleanup. |
+    , .{});
+    defer content.deinit();
+    var document = try build(t.allocator, &content, 52, .{});
+    defer document.deinit();
+
+    var widths: ?[]const usize = null;
+    for (document.rows) |row| {
+        if (row.table_row) |fragment| {
+            widths = fragment.widths;
+            break;
+        }
+    }
+    try t.expectEqualSlices(usize, &.{ 16, 29 }, widths orelse return error.TestUnexpectedResult);
+}
+
 test "previewDocument: a quoted table re-lays inside its prefix" {
     var content = try markdown.parseDocument(std.testing.allocator, std.testing.io,
         \\> | Name | Notes |
