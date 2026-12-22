@@ -298,6 +298,9 @@ test "ExtensionEditor: mounted pane renders, scrolls, switches tabs and detaches
     try std.testing.expect(std.mem.indexOf(u8, first_row, "Extension Guide") != null);
     try std.testing.expect(try pane.handleKey(&.{ .key = .page_down }));
     try std.testing.expect(pane.scroll > 0);
+    const scroll_before_mount = pane.scroll;
+    try pane.createEditor(document_root);
+    try std.testing.expectEqual(scroll_before_mount, pane.scroll);
     try window.paintFrame();
     const scrolled_row = try window.grid().rowText(allocator, 7);
     defer allocator.free(scrolled_row);
@@ -305,7 +308,13 @@ test "ExtensionEditor: mounted pane renders, scrolls, switches tabs and detaches
 
     // Tab switching replaces the subview content while keeping the same DOM
     // surface, and returning to Details restores the README row projection.
-    try pane.openTab(.features);
+    var tab_click = ui.MouseEvent{ .kind = .down, .button = .left, .x = 13, .y = 5 };
+    _ = try window.dispatchMouseAt(&tab_click);
+    // A workbench frame remounts the registered pane between press and release.
+    try pane.createEditor(document_root);
+    try window.paintFrame();
+    tab_click.kind = .up;
+    _ = try window.dispatchMouseAt(&tab_click);
     try std.testing.expect(pane.active_tab == .features);
     try window.paintFrame();
     _ = window.grid();
@@ -607,7 +616,20 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try renderFrame(workbench, &out.writer);
 
             try std.testing.expectEqual(@as(usize, 4), detail.template.?.navbar.actions.items.len);
-            try detail.openTab(.changelog);
+            // Real clicks span frames. A redraw must preserve the pressed
+            // button, and switching tabs must still happen only on release.
+            for ([_]@import("../../browser/extensionEditor.zig").Tab{ .features, .changelog }, 1..) |tab, index| {
+                const rect = detail.template.?.navbar.actions.items[index].button.boundingRect();
+                const x = rect.x.snap() + rect.w.snap() / 2;
+                const y = rect.y.snap();
+                const previous = detail.active_tab;
+                try dispatchWindowPointer(workbench, .{ .kind = .down, .button = .left, .x = x, .y = y });
+                try renderFrame(workbench, &out.writer);
+                try std.testing.expectEqual(previous, detail.active_tab);
+                try dispatchWindowPointer(workbench, .{ .kind = .up, .button = .left, .x = x, .y = y });
+                try renderFrame(workbench, &out.writer);
+                try std.testing.expectEqual(tab, detail.active_tab);
+            }
             try std.testing.expectEqualStrings("# Changes\n\nVersion two.", detail.changelog.?);
             try @import("../../browser/extensionEditor.zig").openExtension(&workbench.editor_opening, service, "PUB.USER-EXT");
             try std.testing.expect(workbench.activeTab().? == active);

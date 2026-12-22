@@ -1252,8 +1252,10 @@ pub const ExtensionEditor = struct {
 
     pub fn createEditor(self: *ExtensionEditor, parent: *ui.Node) !void {
         if (self.body) |body| {
+            // Tab.mount can run between mousedown and mouseup. Upstream
+            // creates the pane once and rebuilds the navbar on input changes.
+            // Reattaching must keep the pressed button alive for the click.
             if (body.parent != parent) _ = try parent.appendChild(body);
-            try self.render(false);
             return;
         }
         const doc = parent.ownerDocument();
