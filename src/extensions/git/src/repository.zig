@@ -172,6 +172,8 @@ pub const OperationRequest = union(enum) {
         tags: bool,
         auto_stash: bool,
         follow_tags: bool,
+        /// Conflicting tags to force-fetch before retrying the pull.
+        force_tags: []const []const u8 = &.{},
     },
 };
 
@@ -180,6 +182,9 @@ pub const OperationRequest = union(enum) {
 pub const OperationHandler = struct {
     context: *anyopaque,
     complete: *const fn (context: *anyopaque, result: anyerror!void) void,
+    /// Optional result path for `error.TagConflict` carrying the raw Git
+    /// stderr that names the rejected tags. Runs before `complete`.
+    complete_tag_conflict: ?*const fn (context: *anyopaque, stderr: []const u8) void = null,
     dispose: *const fn (context: *anyopaque) void,
 };
 
@@ -231,7 +236,17 @@ fn cloneRequest(arena: Allocator, request: OperationRequest) !OperationRequest {
             .remote_name = if (value.remote_name) |name| try arena.dupe(u8, name) else null,
         } },
         .sync_check => |value| .{ .sync_check = value },
-        .sync_transfer => |value| .{ .sync_transfer = value },
+        .sync_transfer => |value| blk: {
+            const force_tags = try arena.alloc([]const u8, value.force_tags.len);
+            for (value.force_tags, 0..) |tag, index| force_tags[index] = try arena.dupe(u8, tag);
+            break :blk .{ .sync_transfer = .{
+                .rebase = value.rebase,
+                .tags = value.tags,
+                .auto_stash = value.auto_stash,
+                .follow_tags = value.follow_tags,
+                .force_tags = force_tags,
+            } };
+        },
     };
 }
 
@@ -290,6 +305,9 @@ const OperationJob = struct {
     completion: dispatch.Task,
     future: std.Io.Future(void) = undefined,
     result: ?anyerror = null,
+    /// Raw stderr for a `sync_transfer` pull tag conflict, owned by
+    /// `std.heap.page_allocator`.
+    tag_conflict_stderr: ?[]u8 = null,
     canceled: bool = false,
     cancellation: git_mod.ProcessCancellation = .{},
 
@@ -378,7 +396,7 @@ const OperationJob = struct {
                 if (head.upstream == null) return;
                 if (try git.maybeRebased(job.owner.allocator, root, branch)) return error.MaybeRebased;
             },
-            .sync_transfer => |value| try syncTransferWorker(git, root, value),
+            .sync_transfer => |value| try syncTransferWorker(job, git, root, value),
         }
     }
 };
@@ -397,7 +415,7 @@ fn fastForwardBranchWorker(git: *Git, allocator: Allocator, root: []const u8, na
     };
 }
 
-fn syncTransferWorker(git: *Git, root: []const u8, options: anytype) !void {
+fn syncTransferWorker(job: *OperationJob, git: *Git, root: []const u8, options: anytype) !void {
     var state = try git.status(root);
     defer state.deinit(git.allocator);
     const head = state.head orelse return;
@@ -409,13 +427,22 @@ fn syncTransferWorker(git: *Git, root: []const u8, options: anytype) !void {
     for (state.remotes) |remote_entry| {
         if (std.mem.eql(u8, remote_entry.name, upstream.remote)) read_only = remote_entry.is_read_only;
     }
-    try git.pull(root, .{
+    if (options.force_tags.len > 0) try git.fetchTags(root, upstream.remote, options.force_tags, true);
+    switch (try git.pullOutcome(root, .{
         .remote = upstream.remote,
         .branch = upstream.name,
         .rebase = options.rebase,
         .tags = options.tags,
         .auto_stash = options.auto_stash,
-    });
+    })) {
+        .success => {},
+        .tag_conflict => |stderr| {
+            const owned = try std.heap.page_allocator.dupe(u8, stderr);
+            job.tag_conflict_stderr = owned;
+            git.allocator.free(stderr);
+            return error.TagConflict;
+        },
+    }
     if (read_only) return;
     var after = try git.status(root);
     defer after.deinit(git.allocator);
@@ -926,8 +953,17 @@ pub const Repository = struct {
             .operation = queued.operation,
             .failure = if (result) |_| null else |err| err,
         }) catch {};
-        queued.handler.complete(queued.handler.context, result);
+        if (job.tag_conflict_stderr) |stderr| {
+            if (queued.handler.complete_tag_conflict) |complete| {
+                complete(queued.handler.context, stderr);
+            } else {
+                queued.handler.complete(queued.handler.context, result);
+            }
+        } else {
+            queued.handler.complete(queued.handler.context, result);
+        }
         self.operation_job = null;
+        if (job.tag_conflict_stderr) |stderr| std.heap.page_allocator.free(stderr);
         std.heap.page_allocator.destroy(job);
         queued.destroy(self.allocator);
         self.updateOperationUi();
@@ -1152,6 +1188,7 @@ pub const Repository = struct {
             if (job.helper) |helper| helper.destroy();
             job.queued.handler.dispose(job.queued.handler.context);
             job.queued.destroy(allocator);
+            if (job.tag_conflict_stderr) |stderr| std.heap.page_allocator.free(stderr);
             std.heap.page_allocator.destroy(job);
             self.operation_job = null;
         }

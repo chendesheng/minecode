@@ -421,6 +421,7 @@ pub const CommandContribution = struct {
         contribution: *CommandContribution,
         root: []u8,
         rebase: bool,
+        retrying_tag_conflict: bool = false,
 
         fn create(contribution: *CommandContribution, root: []const u8, rebase: bool) ?*SyncFlow {
             const state = contribution.allocator.create(SyncFlow) catch return null;
@@ -476,12 +477,22 @@ pub const CommandContribution = struct {
     };
 
     fn startSyncTransfer(self: *CommandContribution, flow: *SyncFlow) void {
+        self.startSyncTransferWithTags(flow, &.{});
+    }
+
+    fn startSyncTransferWithTags(self: *CommandContribution, flow: *SyncFlow, force_tags: []const []const u8) void {
         self.scheduleOperation(flow.root, operation_mod.sync, .{ .sync_transfer = .{
             .rebase = flow.rebase,
             .tags = self.configBool("git.pullTags", true),
             .auto_stash = self.configBool("git.autoStash", false),
             .follow_tags = self.configBool("git.followTagsWhenSync", false),
-        } }, .{ .context = flow, .complete = SyncTransfer.complete, .dispose = SyncTransfer.dispose });
+            .force_tags = force_tags,
+        } }, .{
+            .context = flow,
+            .complete = SyncTransfer.complete,
+            .complete_tag_conflict = SyncTransfer.completeTagConflict,
+            .dispose = SyncTransfer.dispose,
+        });
     }
 
     const SyncTransfer = struct {
@@ -491,9 +502,107 @@ pub const CommandContribution = struct {
             result catch |err| flow.contribution.status("Sync failed: {s}", .{@errorName(err)});
         }
 
+        fn completeTagConflict(context: *anyopaque, stderr: []const u8) void {
+            const flow: *SyncFlow = @ptrCast(@alignCast(context));
+            if (!flow.contribution.handleTagConflict(flow, stderr)) {
+                flow.contribution.status("Sync failed: TagConflict", .{});
+                flow.destroy();
+            }
+        }
+
         fn dispose(context: *anyopaque) void {
             const flow: *SyncFlow = @ptrCast(@alignCast(context));
             flow.destroy();
+        }
+    };
+
+    /// Upstream `Repository.handleTagConflict`: a tag conflict can be resolved
+    /// by force-fetching the rejected tags, after asking the user unless
+    /// `git.replaceTagsWhenPull` is already enabled.
+    fn handleTagConflict(self: *CommandContribution, flow: *SyncFlow, stderr: []const u8) bool {
+        if (flow.retrying_tag_conflict) return false;
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
+        const tags = git_mod.parseTagConflictTags(scratch.allocator(), stderr) catch return false;
+        if (tags.len == 0) return false;
+        const repository = self.model.repositoryForRoot(flow.root) orelse return false;
+        const head = repository.repository.stateRef().head orelse return false;
+        if (head.upstream == null) return false;
+        if (self.configBool("git.replaceTagsWhenPull", false)) {
+            flow.retrying_tag_conflict = true;
+            self.startSyncTransferWithTags(flow, tags);
+            return true;
+        }
+        if (self.dialogs.hasDialog()) return false;
+        const prompt = self.allocator.create(TagConflictPrompt) catch return false;
+        prompt.* = .{
+            .contribution = self,
+            .flow = flow,
+            .arena = std.heap.ArenaAllocator.init(self.allocator),
+        };
+        var prepared = false;
+        defer if (!prepared) {
+            prompt.arena.deinit();
+            self.allocator.destroy(prompt);
+        };
+        const arena = prompt.arena.allocator();
+        const owned_tags = arena.alloc([]const u8, tags.len) catch return false;
+        for (tags, 0..) |tag, index| owned_tags[index] = arena.dupe(u8, tag) catch return false;
+        prompt.tags = owned_tags;
+        var joined: std.ArrayList(u8) = .empty;
+        for (prompt.tags, 0..) |tag, index| {
+            if (index > 0) joined.appendSlice(arena, ", ") catch return false;
+            joined.appendSlice(arena, tag) catch return false;
+        }
+        const message = std.fmt.allocPrint(
+            arena,
+            "Unable to pull from remote repository due to conflicting tag(s): {s}. Would you like to resolve the conflict by replacing the local tag(s)?",
+            .{joined.items},
+        ) catch return false;
+        _ = self.dialogs.prompt(.{
+            .message = message,
+            .buttons = &.{ "Replace Local Tag(s)", "Always Replace Local Tag(s)" },
+            .severity = .Error,
+        }, .{
+            .context = prompt,
+            .complete = TagConflictPrompt.complete,
+            .dispose = TagConflictPrompt.dispose,
+        }) catch return false;
+        prepared = true;
+        return true;
+    }
+
+    const TagConflictPrompt = struct {
+        contribution: *CommandContribution,
+        flow: *SyncFlow,
+        arena: std.heap.ArenaAllocator,
+        tags: []const []const u8 = &.{},
+        handed_off: bool = false,
+
+        fn complete(context: *anyopaque, selected: ?usize) void {
+            const self: *TagConflictPrompt = @ptrCast(@alignCast(context));
+            self.handed_off = true;
+            const choice = selected orelse {
+                self.flow.destroy();
+                return;
+            };
+            if (choice == 1) {
+                self.contribution.configuration.updateValue("git.replaceTagsWhenPull", .{ .bool = true }, .USER) catch |err| {
+                    self.contribution.status("Could not update git.replaceTagsWhenPull: {s}", .{@errorName(err)});
+                };
+            } else if (choice != 0) {
+                self.flow.destroy();
+                return;
+            }
+            self.flow.retrying_tag_conflict = true;
+            self.contribution.startSyncTransferWithTags(self.flow, self.tags);
+        }
+
+        fn dispose(context: *anyopaque) void {
+            const self: *TagConflictPrompt = @ptrCast(@alignCast(context));
+            if (!self.handed_off) self.flow.destroy();
+            self.arena.deinit();
+            self.contribution.allocator.destroy(self);
         }
     };
 

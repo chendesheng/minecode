@@ -1066,9 +1066,25 @@ pub const Git = struct {
         auto_stash: bool = false,
     };
 
+    pub const PullOutcome = union(enum) {
+        success,
+        /// Raw `git pull --tags` stderr for a tag conflict. Owned by the
+        /// caller's allocator (`Git.allocator`).
+        tag_conflict: []u8,
+    };
+
+    fn isTagConflictStderr(stderr: []const u8) bool {
+        var lines = std.mem.splitScalar(u8, stderr, '\n');
+        while (lines.next()) |line| {
+            if (std.mem.indexOf(u8, line, "! [rejected]") != null and
+                std.mem.indexOf(u8, line, "(would clobber existing tag)") != null) return true;
+        }
+        return false;
+    }
+
     /// `git pull` with the upstream remote/branch. The old-Git auto-stash
     /// wrapper is not ported; `--autostash` is used when Git supports it.
-    pub fn pull(self: *Git, root: []const u8, options: PullOptions) !void {
+    pub fn pullOutcome(self: *Git, root: []const u8, options: PullOptions) !PullOutcome {
         var argv: std.ArrayList([]const u8) = .empty;
         defer argv.deinit(self.allocator);
         try argv.appendSlice(self.allocator, &.{ self.exe, "pull" });
@@ -1081,6 +1097,47 @@ pub const Git = struct {
                 try argv.append(self.allocator, branch);
             }
         }
+        const result = try self.run(argv.items, root, status_output_limit);
+        defer self.allocator.free(result.stdout);
+        defer self.allocator.free(result.stderr);
+        if (!result.term.success()) {
+            if (isTagConflictStderr(result.stderr)) {
+                return .{ .tag_conflict = try self.allocator.dupe(u8, result.stderr) };
+            }
+            return error.GitFailed;
+        }
+        return .success;
+    }
+
+    pub fn pull(self: *Git, root: []const u8, options: PullOptions) !void {
+        switch (try self.pullOutcome(root, options)) {
+            .success => {},
+            .tag_conflict => |stderr| {
+                self.allocator.free(stderr);
+                return error.TagConflict;
+            },
+        }
+    }
+
+    /// Upstream `Git.fetchTags`: fetches the named tag refs from `remote`,
+    /// force-updating local tags when requested.
+    pub fn fetchTags(self: *Git, root: []const u8, remote: []const u8, tags: []const []const u8, force: bool) !void {
+        var argv: std.ArrayList([]const u8) = .empty;
+        defer argv.deinit(self.allocator);
+        var owned_args: std.ArrayList([]u8) = .empty;
+        defer {
+            for (owned_args.items) |argument| self.allocator.free(argument);
+            owned_args.deinit(self.allocator);
+        }
+        try argv.appendSlice(self.allocator, &.{ self.exe, "fetch", remote });
+        for (tags) |tag| {
+            if (tag.len == 0 or std.mem.indexOfScalar(u8, tag, 0) != null) return error.InvalidGitReference;
+            const refspec = try std.fmt.allocPrint(self.allocator, "refs/tags/{s}:refs/tags/{s}", .{ tag, tag });
+            errdefer self.allocator.free(refspec);
+            try argv.append(self.allocator, refspec);
+            try owned_args.append(self.allocator, refspec);
+        }
+        if (force) try argv.append(self.allocator, "--force");
         const result = try self.run(argv.items, root, status_output_limit);
         defer self.allocator.free(result.stdout);
         defer self.allocator.free(result.stderr);
@@ -2814,6 +2871,59 @@ pub fn parseGitRemotes(allocator: Allocator, raw: []const u8) ![]GitRemote {
 // ---------------------------------------------------------------------------
 // `git status --porcelain=v2 -z` parser
 // ---------------------------------------------------------------------------
+
+/// Extracts the local tag names rejected by `git pull --tags` with
+/// "(would clobber existing tag)", matching upstream `handleTagConflict`.
+pub fn parseTagConflictTags(allocator: Allocator, raw: []const u8) ![]const []const u8 {
+    var tags: std.ArrayList([]const u8) = .empty;
+    errdefer {
+        for (tags.items) |tag| allocator.free(tag);
+        tags.deinit(allocator);
+    }
+    var lines = std.mem.splitScalar(u8, raw, '\n');
+    while (lines.next()) |raw_line| {
+        const line = std.mem.trimEnd(u8, raw_line, "\r");
+        const prefix = " ! [rejected]";
+        if (!std.mem.startsWith(u8, line, prefix)) continue;
+        const marker = "(would clobber existing tag)";
+        if (!std.mem.endsWith(u8, std.mem.trimEnd(u8, line, " \t"), marker)) continue;
+        const after_prefix = std.mem.trimStart(u8, line[prefix.len..], " \t");
+        const tag_end = std.mem.indexOfAny(u8, after_prefix, " \t") orelse continue;
+        const tag_name = after_prefix[0..tag_end];
+        if (tag_name.len == 0) continue;
+        const rest = std.mem.trimStart(u8, after_prefix[tag_end..], " \t");
+        if (!std.mem.startsWith(u8, rest, "->")) continue;
+        const after_arrow = std.mem.trimStart(u8, rest[2..], " \t");
+        const remote_tag_end = std.mem.indexOfAny(u8, after_arrow, " \t") orelse continue;
+        if (remote_tag_end == 0) continue;
+        const reason = std.mem.trim(u8, after_arrow[remote_tag_end..], " \t");
+        if (!std.mem.eql(u8, reason, marker)) continue;
+        const copy = try allocator.dupe(u8, tag_name);
+        tags.append(allocator, copy) catch |err| {
+            allocator.free(copy);
+            return err;
+        };
+    }
+    return tags.toOwnedSlice(allocator);
+}
+
+test "parseTagConflictTags extracts rejected tag names" {
+    const allocator = std.testing.allocator;
+    const raw =
+        "From /remote\n" ++
+        " * branch            main       -> FETCH_HEAD\n" ++
+        " ! [rejected]        nightly    -> nightly  (would clobber existing tag)\n" ++
+        " ! [rejected]        release    -> release  (would clobber existing tag)\r\n" ++
+        " ! [rejected]        other      -> other    (non-fast-forward)\n";
+    const tags = try parseTagConflictTags(allocator, raw);
+    defer {
+        for (tags) |tag| allocator.free(tag);
+        allocator.free(tags);
+    }
+    try std.testing.expectEqual(@as(usize, 2), tags.len);
+    try std.testing.expectEqualStrings("nightly", tags[0]);
+    try std.testing.expectEqualStrings("release", tags[1]);
+}
 
 const TypeRecord = struct {
     x: u8,
