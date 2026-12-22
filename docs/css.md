@@ -210,6 +210,7 @@ Rules:
   | Notifications `notificationsList.css` | `0x02d0`–`0x02e3` | Row container, details/main rows, source, message links, native primary buttons, progress bar and toolbar/button classes; cell geometry replaces flex layout, pixel padding, hover/focus selectors and opacities. |
   | Notifications `notificationsActions.css` | `0x0300`–`0x0301` | Action-item and action-label records used by toolbar and header buttons; cell spacing replaces margins and `:first-child`. |
   | Notifications `notificationsCenter.css` | `0x0310`–`0x0315` | Center header, title, toolbar and notification-position classes; explicit cell geometry replaces flex layout, uppercase text, borders and shadows. |
+  | Extensions `extensionEditor.css` | `0x0320`–`0x032b` | Detail header, icon, title, subtitle entries, action area and navbar. Cells replace pixel sizing, fonts and radii. Explicit classes, uppercase labels and theme colors replace selectors, text transforms and CSS variables. |
 
   The `linkedEditing.css` and `unicodeHighlighter.css` rules apply to
   model decoration classes during line painting. They keep their upstream

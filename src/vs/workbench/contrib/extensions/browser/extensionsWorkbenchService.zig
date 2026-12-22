@@ -136,6 +136,7 @@ fn queryInstalledUpdates(allocator: Allocator, io: std.Io, url: []const u8, requ
                     .publisher_domain = entry.publisher.domain,
                     .publisher_verified = entry.publisher.domain != null and (entry.publisher.isDomainVerified orelse false),
                     .has_pre_release = entry.selectReleaseChannel(true) != null,
+                    .icon_url = version.asset("Microsoft.VisualStudio.Services.Icons.Default"),
                     .manifest_url = version.asset("Microsoft.VisualStudio.Code.Manifest"),
                     .readme_url = version.asset("Microsoft.VisualStudio.Services.Content.Details"),
                     .changelog_url = version.asset("Microsoft.VisualStudio.Services.Content.Changelog"),
@@ -598,6 +599,24 @@ pub const ExtensionsWorkbenchService = struct {
 
     pub fn queryLocal(self: *const ExtensionsWorkbenchService) []const IExtension {
         return self.state.local;
+    }
+
+    /// Extension.iconUrl prefers gallery artwork over the installed manifest.
+    /// The terminal uses the default codicon when neither source is available.
+    pub fn iconUrl(self: *const ExtensionsWorkbenchService, arena: Allocator, extension: IExtension) !?[]const u8 {
+        if (extension.icon_url) |url| {
+            if (std.mem.startsWith(u8, url, "https://")) return url;
+        }
+        if (extension.location.len == 0) return null;
+        const manifest = self.localManifest(extension.identifier) orelse return null;
+        if (manifest != .object) return null;
+        const icon = manifest.object.get("icon") orelse return null;
+        if (icon != .string or icon.string.len == 0 or std.fs.path.isAbsolute(icon.string)) return null;
+        var parts = std.mem.tokenizeAny(u8, icon.string, "/\\");
+        while (parts.next()) |part| if (std.mem.eql(u8, part, "..")) return null;
+        const path = try std.fs.path.join(arena, &.{ extension.location, icon.string });
+        const uri = try @import("../../../../base/common/uri.zig").URI.file(arena, path);
+        return try uri.toStringEncoded(arena);
     }
 
     pub fn localManifest(self: *const ExtensionsWorkbenchService, identifier: []const u8) ?std.json.Value {
@@ -1293,6 +1312,7 @@ pub const ExtensionsWorkbenchService = struct {
                     .publisher_domain = entry.publisher.domain,
                     .publisher_verified = entry.publisher.domain != null and (entry.publisher.isDomainVerified orelse false),
                     .has_pre_release = entry.selectReleaseChannel(true) != null,
+                    .icon_url = version.asset("Microsoft.VisualStudio.Services.Icons.Default"),
                     .manifest_url = version.asset("Microsoft.VisualStudio.Code.Manifest"),
                     .readme_url = version.asset("Microsoft.VisualStudio.Services.Content.Details"),
                     .changelog_url = version.asset("Microsoft.VisualStudio.Services.Content.Changelog"),

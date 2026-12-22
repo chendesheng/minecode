@@ -2419,7 +2419,7 @@ test "Workbench: extension detail shows README images" {
     try tmp.dir.createDirPath(io, "system");
     try tmp.dir.createDirPath(io, "user/pub.image-ext-1.0.0");
     try tmp.dir.writeFile(io, .{ .sub_path = "user/pub.image-ext-1.0.0/package.json", .data =
-        \\{"name":"image-ext","publisher":"pub","version":"1.0.0","engines":{"vscode":"*"},"displayName":"Image Ext","description":"Image extension."}
+        \\{"name":"image-ext","publisher":"pub","version":"1.0.0","engines":{"vscode":"*"},"displayName":"Image Ext","description":"Image extension.","icon":"shot.png"}
     });
     try tmp.dir.writeFile(io, .{ .sub_path = "user/pub.image-ext-1.0.0/README.md", .data = readme });
     try tmp.dir.writeFile(io, .{ .sub_path = "user/pub.image-ext-1.0.0/shot.png", .data = &test_png_1x1 });
@@ -2459,6 +2459,8 @@ test "Workbench: extension detail shows README images" {
     try std.testing.expect(detail.content_layout != null);
     try std.testing.expectEqual(@as(usize, 0), detail.content_layout.?.images.len);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "shot") != null);
+    const logo = detail.template.?.icon_widget.image;
+    try std.testing.expect(logo.imageContent() == null);
     const grid_before = workbench.ui_window.grid();
     const bullet = std.mem.indexOfScalar(u32, grid_before.cluster, '•') orelse return error.MissingListMarker;
     const marker_x = bullet % grid_before.cols;
@@ -2471,7 +2473,7 @@ test "Workbench: extension detail shows README images" {
     for (0..2000) |_| {
         while (workbench.window_events.nextTimeout(time_compat.milliTimestamp(std.testing.io), 1) == 0) _ = workbench.window_events.dispatch(time_compat.milliTimestamp(std.testing.io));
         try renderFrame(workbench, &out.writer);
-        if (ui.image_decode.magickwand_available and detail.content_layout.?.images.len < 2) {
+        if (logo.imageContent() == null or (ui.image_decode.magickwand_available and detail.content_layout.?.images.len < 2)) {
             try io.sleep(.fromMilliseconds(1), .awake);
             continue;
         }
@@ -2492,9 +2494,15 @@ test "Workbench: extension detail shows README images" {
     try std.testing.expect(detail.images.entryForSrc(image_url) != null);
     var image_node_list: [4]*ui.Node = undefined;
     var image_nodes: usize = 0;
-    if (detail.body) |body| {
-        collectImageNodes(body, &image_node_list, &image_nodes);
-    }
+    // The header may use a local manifest icon. The README referencing the
+    // very same file must still show alt text under its webview image policy.
+    try std.testing.expect(logo.imageContent() != null);
+    const logo_rect = logo.boundingRect();
+    try std.testing.expectEqual(8, logo_rect.w.snap());
+    try std.testing.expectEqual(4, logo_rect.h.snap());
+    const logo_grid = workbench.ui_window.grid();
+    try std.testing.expectEqual(ui.image.placeholder_codepoint, logo_grid.cluster[logo_grid.index(logo_rect.x.snap(), logo_rect.y.snap())]);
+    collectImageNodes(detail.template.?.content, &image_node_list, &image_nodes);
     for (image_node_list[0..image_nodes]) |candidate| {
         try std.testing.expectEqual(@as(f64, @floatFromInt(placement.cols)), candidate.boundingRect().floatW());
         try std.testing.expectEqual(@as(f64, @floatFromInt(placement.rows)), candidate.boundingRect().floatH());

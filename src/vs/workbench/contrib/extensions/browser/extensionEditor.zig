@@ -7,11 +7,15 @@
 // visible Markdown rows are DOM nodes in the owning `ui.Window`. The header
 // action bar keeps upstream's `.actions-status-container > .monaco-action-bar
 // > .actions-container > .action-item` hierarchy with `<button>` action labels
-// and the NavBar renders its actions as buttons. The shared Markdown document
-// layout replaces the README/changelog webviews; dependencies and extension
-// packs use the same Markdown projection instead of browser trees/grids, and
-// Markdown scroll/selection/theme re-projection is handled by terminal view
-// helpers. Local or gallery manifest/README/changelog data is displayed without
+// and the NavBar renders its actions as buttons. A square image spanning
+// four text rows replaces the 128px icon, with a codicon fallback. The
+// terminal retains its version and installation state labels. The subtitle
+// wraps at widget boundaries and the navbar reserves a row for its border.
+// Sponsor and remote badges are not represented by the terminal model.
+// The shared Markdown document layout replaces the README/changelog webviews;
+// dependencies and extension packs use the same Markdown projection instead
+// of browser trees/grids. Terminal view helpers handle Markdown scrolling,
+// selection and theme changes. Local or gallery manifest/README/changelog data is displayed without
 // executing HTML. README images are published as replaced `img` elements over
 // the row layout through a pane-owned image store; as in the details webview's
 // `renderBody`, only `https:` and `data:` sources are displayable. The
@@ -24,6 +28,7 @@ const ui = @import("ui");
 const model = @import("../common/extensions.zig");
 const service_mod = @import("extensionsWorkbenchService.zig");
 const input_mod = @import("../common/extensionsInput.zig");
+const css = @import("media/extensionEditor_css.zig");
 const widgets = @import("extensionsWidgets.zig");
 const features = @import("extensionFeaturesTab.zig");
 const list = @import("extensionsList.zig");
@@ -140,6 +145,7 @@ pub const ExtensionEditor = struct {
     clipboard: ?@import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService = null,
     scroll: usize = 0,
     viewport: usize = 0,
+    content_top: usize = 0,
     width: usize = 0,
     height: usize = 0,
     palette: ?*const theme.ThemeColors = null,
@@ -161,6 +167,10 @@ pub const ExtensionEditor = struct {
     /// The README/changelog webview's `img-src https: data:` policy. Sources
     /// outside it keep their alt text, exactly as the browser webview does.
     images: *ui.ImageStore,
+    // A store entry owns a single virtual placement. The README may display
+    // the same image at a different size from the header.
+    icon_images: ?*ui.ImageStore = null,
+    icon_completion: dispatch.Task = .{},
     image_runtime: ?*ui.image.Runtime = null,
     /// Decoded pixel sizes for inline layout. Unresolved sources keep their alt text.
     image_specs: std.ArrayList(document.ImageSpec),
@@ -196,6 +206,13 @@ pub const ExtensionEditor = struct {
         };
         errdefer self.deinit();
         self.image_runtime = runtime;
+        if (runtime != null) {
+            const icons = try ui.ImageStore.init(allocator, runtime, "");
+            self.icon_images = icons;
+            icons.setOnChange(.{ .context = self, .notify = onIconChanged });
+            icons.setOnAnimationFrame(.{ .context = self, .notify = onAnimationFrame });
+            icons.on_runtime_change = .{ .context = self, .notify = onIconRuntimeChanged };
+        }
         self.images.setOnChange(.{ .context = self, .notify = onImagesChanged });
         self.images.setOnAnimationFrame(.{ .context = self, .notify = onAnimationFrame });
         self.images.on_runtime_change = .{ .context = self, .notify = onImageRuntimeChanged };
@@ -203,11 +220,13 @@ pub const ExtensionEditor = struct {
             binding.* = .{ .editor = self, .action = @fromBackingInt(@intCast(index)), .index = 0 };
         }
         if (window) |queue| {
+            self.icon_completion = .{ .queue = queue, .context = self, .run = onIconCompletion, .progress = true };
             self.image_completion = .{ .queue = queue, .context = self, .run = onImageCompletion, .progress = true };
             self.mermaid_completion = .{ .queue = queue, .context = self, .run = onMermaidCompletion, .progress = true };
             self.mermaid.io = queue.io;
             self.mermaid.delivery = &self.mermaid_completion;
             self.request_service = RequestService.init(allocator, dispatch.backingIo(io));
+            if (self.icon_images) |icons| icons.setRemoteFetch(.{ .context = self, .fetch = fetchRemoteImage });
             self.images.setRemoteFetch(.{ .context = self, .fetch = fetchRemoteImage });
         }
         self.setThemeColors(null);
@@ -226,11 +245,13 @@ pub const ExtensionEditor = struct {
             self.tokenization_listener = null;
         }
         self.cancelRemote();
+        self.icon_completion.detach();
         self.image_completion.detach();
         self.mermaid_completion.detach();
         self.mermaid.deinit();
         // The store joins in-flight loads; their host fetch borrows the
         // request service, so the store goes first.
+        if (self.icon_images) |icons| icons.deinit();
         self.images.deinit();
         if (self.request_service) |*service| service.deinit();
         self.request_service = null;
@@ -350,6 +371,36 @@ pub const ExtensionEditor = struct {
         const status = request_context.status_code orelse return error.FetchFailed;
         const body = try allocator.dupe(u8, request_context.body.bytes);
         return .{ .status = status, .headers = response_headers, .body = body };
+    }
+
+    fn requestIcon(self: *ExtensionEditor) void {
+        const store = self.icon_images orelse return;
+        if (!self.image_runtime.?.enabled()) return;
+        const extension = self.extension orelse return;
+        _ = store.request(extension.icon_url orelse return, self.imageIo() orelse return);
+    }
+
+    fn onIconChanged(context: *anyopaque) void {
+        const self: *ExtensionEditor = @ptrCast(@alignCast(context));
+        self.icon_completion.post();
+    }
+
+    fn onIconCompletion(context: *anyopaque, _: i64, _: bool) bool {
+        const self: *ExtensionEditor = @ptrCast(@alignCast(context));
+        const previous = self.viewport;
+        self.renderTemplateSafe();
+        if (previous != self.viewport) {
+            self.clampScroll();
+            self.renderActiveViewSafe();
+        }
+        self.requestPresentation();
+        return true;
+    }
+
+    fn onIconRuntimeChanged(context: *anyopaque) void {
+        const self: *ExtensionEditor = @ptrCast(@alignCast(context));
+        self.requestIcon();
+        _ = onIconCompletion(context, 0, false);
     }
 
     fn onImagesChanged(context: *anyopaque) void {
@@ -543,6 +594,7 @@ pub const ExtensionEditor = struct {
         const allocator = self.arena.allocator();
         self.extension = try extension.clone(allocator);
         if (local != null) if (self.service.galleryInfo(extension.identifier)) |remote| {
+            if (remote.icon_url) |url| self.extension.?.icon_url = try allocator.dupe(u8, url);
             self.extension.?.install_count = remote.install_count;
             self.extension.?.rating = remote.rating;
             self.extension.?.rating_count = remote.rating_count;
@@ -563,6 +615,8 @@ pub const ExtensionEditor = struct {
         } else if (self.asset_job != null) {
             self.readme = "Loading extension details…";
         }
+        self.extension.?.icon_url = try self.service.iconUrl(allocator, self.extension.?);
+        self.requestIcon();
         try self.feature_tab.setManifestWithRuntime(self.manifest, self.service.getRuntimeStatus(self.input.identifier) != null);
         if (self.template != null) try self.render(false);
     }
@@ -851,6 +905,10 @@ pub const ExtensionEditor = struct {
         self.additional_scroll = @min(self.additional_scroll, if (self.additional_layout) |*document_layout| document_layout.maxScroll(self.viewport, false) else 0);
     }
 
+    fn color(self: *const ExtensionEditor, id: []const u8, fallback: ui.Color) ui.Color {
+        return if (self.palette) |palette| palette.colorOr(id, fallback) else fallback;
+    }
+
     fn iconText(self: *const ExtensionEditor, value: icon_presentation.Icon) []const u8 {
         return if (self.palette) |palette| palette.icon(value) else value.fallback;
     }
@@ -1109,7 +1167,7 @@ pub const ExtensionEditor = struct {
         const left = if (self.selection_area == .additional) self.bodyWidth() + 1 else if (feature_width > 0) feature_width + 1 else 0;
         return .{
             .left = left + 1,
-            .top = 7,
+            .top = self.content_top,
             .width = (if (self.selection_area == .additional) self.additionalWidth() else self.documentWidth()) -| 1,
             .height = self.viewport,
             .first_row = if (self.selection_area == .additional) self.additional_scroll else self.scroll,
@@ -1128,8 +1186,8 @@ pub const ExtensionEditor = struct {
         // `.extension-editor > .header > .details { user-select: text }`.
         // Let the document's selection controller own its pointer input while
         // a body drag still claims moves and releases that leave the content.
-        const native_header = local.y < 7;
-        const native_message = local.y >= 7 and self.content_layout == null and
+        const native_header = local.y < self.content_top;
+        const native_message = local.y >= self.content_top and self.content_layout == null and
             (self.additionalWidth() == 0 or local.x <= self.bodyWidth());
         if (local.kind != .wheel and !self.selection.selection.dragging and (native_header or native_message)) {
             if (local.kind == .down and local.button == .left) {
@@ -1167,7 +1225,7 @@ pub const ExtensionEditor = struct {
                         return true;
                     },
                     .click => {
-                        if (event.y < 7) return true;
+                        if (event.y < self.content_top) return true;
                         const viewport = self.selectionViewport();
                         const additional = self.selection_area == .additional;
                         const source = if (additional) &self.additional_content else &self.content;
@@ -1192,11 +1250,11 @@ pub const ExtensionEditor = struct {
             },
             .down => {
                 if (event.button != .left) return false;
-                if (event.y >= 7 and event.x >= 1) {
+                if (event.y >= self.content_top and event.x >= 1) {
                     if (self.additionalWidth() > 0 and event.x > self.bodyWidth()) {
                         self.focus_area = .additional;
                         if (self.additional_layout) |*document_layout| {
-                            if (document_layout.linkAt(self.additional_scroll + event.y - 7, event.x -| (self.bodyWidth() + 2))) |href| {
+                            if (document_layout.linkAt(self.additional_scroll + event.y - self.content_top, event.x -| (self.bodyWidth() + 2))) |href| {
                                 if (std.mem.startsWith(u8, href, "minecode-extension-category:")) {
                                     const category = href["minecode-extension-category:".len..];
                                     const query = try std.fmt.allocPrint(self.allocator, "@category:\"{s}\"", .{category});
@@ -1214,7 +1272,7 @@ pub const ExtensionEditor = struct {
                     self.focus_area = .body;
                     const document_x = if (feature_width > 0) feature_width + 1 else 0;
                     if (self.content_layout) |*document_layout| {
-                        if (document_layout.linkAt(self.scroll + event.y - 7, event.x -| (document_x + 1))) |href| {
+                        if (document_layout.linkAt(self.scroll + event.y - self.content_top, event.x -| (document_x + 1))) |href| {
                             if (std.mem.startsWith(u8, href, "minecode-extension-id:")) {
                                 const identifier = href["minecode-extension-id:".len..];
                                 try self.service.open(identifier);
@@ -1259,6 +1317,7 @@ pub const ExtensionEditor = struct {
             return;
         }
         const doc = parent.ownerDocument();
+        if (doc.classStyle(css.base) == null) _ = try doc.registerSheet(css.sheet);
         const root = try doc.createElement(.div);
         try root.setAttribute("role", "document");
         try root.addEventListener(.{
@@ -1280,16 +1339,28 @@ pub const ExtensionEditor = struct {
         }
 
         const header = try doc.createElement(.div);
+        try header.addClass(css.Class.header);
         _ = try root.appendChild(header);
         const icon_container = try doc.createElement(.div);
+        try icon_container.addClass(css.Class.icon_container);
         _ = try header.appendChild(icon_container);
+        const icon_widget = try widgets.ExtensionIconWidget.init(icon_container);
         const icon = try RetainedText.create(doc, icon_container);
         const details = try doc.createElement(.div);
+        try details.addClass(css.Class.details);
         _ = try header.appendChild(details);
-        const name = try RetainedText.create(doc, details);
-        const subtitle = try RetainedText.create(doc, details);
+        const title = try doc.createElement(.div);
+        try title.addClass(css.Class.title);
+        _ = try details.appendChild(title);
+        const name = try RetainedText.create(doc, title);
+        try name.line.addClass(css.Class.name);
+        try ui.text_selection.markRow(name.line);
+        const version = try RetainedText.create(doc, title);
+        try ui.text_selection.markRow(version.line);
+        const subtitle = try Subtitle.create(doc, details);
         const description = try RetainedText.create(doc, details);
         const actions_status = try doc.createElement(.div);
+        try actions_status.addClass(css.Class.actions_status_container);
         _ = try details.appendChild(actions_status);
         const action_bar = try doc.createElement(.div);
         try setStyleIfChanged(action_bar, .{
@@ -1322,7 +1393,11 @@ pub const ExtensionEditor = struct {
         const body_node = try doc.createElement(.div);
         _ = try root.appendChild(body_node);
         const navbar_element = try doc.createElement(.div);
+        try navbar_element.addClass(css.Class.navbar);
         _ = try body_node.appendChild(navbar_element);
+        const rule = try doc.createElement(.div);
+        try rule.addClass(css.Class.rule);
+        _ = try navbar_element.appendChild(rule);
         const content = try doc.createElement(.div);
         _ = try body_node.appendChild(content);
 
@@ -1330,9 +1405,12 @@ pub const ExtensionEditor = struct {
             .root = root,
             .header = header,
             .icon_container = icon_container,
+            .icon_widget = icon_widget,
             .icon = icon,
             .details = details,
+            .title = title,
             .name = name,
+            .version = version,
             .subtitle = subtitle,
             .description = description,
             .actions_status_container = actions_status,
@@ -1340,7 +1418,7 @@ pub const ExtensionEditor = struct {
             .action_list = action_list,
             .status_text = status_text,
             .body = body_node,
-            .navbar = NavBar.init(self.allocator, self, navbar_element),
+            .navbar = NavBar.init(self.allocator, self, navbar_element, rule),
             .content = content,
         };
         try self.render(false);
@@ -1415,75 +1493,65 @@ pub const ExtensionEditor = struct {
             .background = bg,
             .overflow = .hidden,
         });
+        const inset: usize = if (width >= 40) 2 else 0;
+        const top: usize = if (height >= 24) 1 else 0;
+        const image = try template.icon_widget.render(self.icon_images, if (self.extension) |extension| extension.icon_url else null, width / 4);
+        const fallback = self.iconText(icon_presentation.codicon(codicons.Codicon.extensions, "X"));
+        const icon_width = if (image) |size| size.width else template.root.ownerDocument().measureText(fallback);
+        const show_icon = visible and self.extension != null and width > icon_width + 2;
+        const details_left = if (show_icon) icon_width + 2 else 0;
+        const details_width = width -| (inset * 2 + details_left);
+        if (show_icon) {
+            try setStyleIfChanged(template.icon_container, .{
+                .left = cellsDim(inset),
+                .top = cellsDim(top),
+                .width = cellsDim(icon_width),
+                .height = cellsDim(if (image) |size| size.height else 1),
+            });
+        } else try hideNode(template.icon_container);
+        try template.icon.set(allocator, 0, 0, if (show_icon and image == null) icon_width else 0, fallback, .{ .color = colors.icon_foreground });
+
+        const normal = TextStyle{ .color = fg, .user_select = .text };
+        const dim = TextStyle{ .color = colors.dim, .user_select = .text };
+        const name = if (self.extension) |extension| extension.display_name else self.input.base.getName();
+        try setTextIfChanged(template.name.text, try singleLineText(allocator, name));
+        try setStyleIfChanged(template.title, .{ .width = cellsDim(details_width), .color = fg });
+        var subtitle_rows: usize = 1;
+        if (self.extension) |extension| {
+            const version = try std.fmt.allocPrint(allocator, "v{s}{s}", .{ extension.version, if (extension.is_pre_release) "  pre-release" else "" });
+            try setTextIfChanged(template.version.text, try singleLineText(allocator, version));
+            try setStyleIfChanged(template.version.line, .{ .color = colors.dim, .white_space = .pre });
+            subtitle_rows = try template.subtitle.render(self, allocator, extension, details_width, fg, colors.dim);
+            try template.description.set(allocator, 0, 1 + subtitle_rows, details_width, extension.description, normal);
+        } else {
+            try setTextIfChanged(template.version.text, "");
+            try hideNode(template.subtitle.element);
+            try hideNode(template.description.line);
+        }
+        const actions_top = 2 + subtitle_rows;
+        const header_height = actions_top + 2;
         try setStyleIfChanged(template.header, .{
-            .position = .absolute,
             .left = cellsDim(0),
             .top = cellsDim(0),
             .width = cellsDim(width),
-            .height = cellsDim(@min(height, 6)),
-            .overflow = .hidden,
+            .height = cellsDim(top + header_height),
         });
-        const has_extension = self.extension != null;
-        const details_left: usize = if (has_extension) 1 else 0;
-        if (visible and has_extension) {
-            try setStyleIfChanged(template.icon_container, .{
-                .position = .absolute,
-                .left = cellsDim(0),
-                .top = cellsDim(0),
-                .width = cellsDim(1),
-                .height = cellsDim(1),
-                .overflow = .hidden,
-            });
-        } else try hideNode(template.icon_container);
-        if (visible) {
-            try setStyleIfChanged(template.details, .{
-                .position = .absolute,
-                .left = cellsDim(details_left),
-                .top = cellsDim(0),
-                .width = cellsDim(width -| details_left),
-                .height = cellsDim(@min(height, 6)),
-                .overflow = .hidden,
-                .user_select = .text,
-            });
-        } else try hideNode(template.details);
-
-        const icon_style = TextStyle{ .color = fg, .bold = true };
-        const strong = TextStyle{ .color = fg, .bold = true, .user_select = .text };
-        const normal = TextStyle{ .color = fg, .user_select = .text };
-        const dim = TextStyle{ .color = colors.dim, .user_select = .text };
-        if (self.extension) |extension| {
-            try template.icon.set(allocator, 0, 0, if (visible) 1 else 0, self.iconText(icon_presentation.codicon(codicons.Codicon.extensions, "X")), icon_style);
-            try template.name.set(allocator, 1, 0, if (visible) width -| 2 else 0, extension.display_name, strong);
-            var info_buffer: [512]u8 = undefined;
-            var count_buffer: [32]u8 = undefined;
-            var rating_buffer: [32]u8 = undefined;
-            const installs = widgets.InstallCountWidget.getInstallLabel(extension, false, &count_buffer);
-            const rating = widgets.RatingsWidget.getRatingLabelWith(extension, false, &rating_buffer, if (self.palette) |palette| palette.icons else null);
-            const verified = if (extension.publisher_verified) self.iconText(icon_presentation.codicon(codicons.Codicon.verifiedFilled, "✓")) else "";
-            const download = if (installs != null) self.iconText(icon_presentation.codicon(codicons.Codicon.cloudDownload, "↓")) else "";
-            const info = std.fmt.bufPrint(&info_buffer, "{s}{s}  v{s}  {s}{s}{s}{s}{s}", .{ verified, extension.publisher, extension.version, if (extension.is_pre_release) "Pre-Release" else if (extension.state == .Uninstalled) "Marketplace" else if (extension.is_builtin) "Built-in" else "Installed", download, installs orelse "", if (rating != null) "  " else "", rating orelse "" }) catch extension.publisher;
-            try template.subtitle.set(allocator, 0, 1, if (visible and height > 1) width -| 1 else 0, info, dim);
-            try template.description.set(allocator, 0, 2, if (visible and height > 2) width -| 1 else 0, extension.description, normal);
-        } else {
-            try template.icon.set(allocator, 0, 0, 0, "", icon_style);
-            try template.name.set(allocator, 0, 0, if (visible) width else 0, self.input.base.getName(), strong);
-            try template.subtitle.set(allocator, 0, 1, 0, "", dim);
-            try template.description.set(allocator, 0, 2, 0, "", normal);
-        }
+        try setStyleIfChanged(template.details, .{
+            .left = cellsDim(inset + details_left),
+            .top = cellsDim(top),
+            .width = cellsDim(details_width),
+            .height = cellsDim(header_height),
+        });
         const status = if (self.service.management_error != null) "Extension management operation failed." else if (self.service.runtimeState(self.input.identifier)) |action| switch (action) {
             .RestartExtensions => "Restart Extensions to apply the change.",
         } else self.status;
-        if (visible and height > 3) {
-            try setStyleIfChanged(template.actions_status_container, .{
-                .position = .absolute,
-                .left = cellsDim(0),
-                .top = cellsDim(3),
-                .width = cellsDim(width -| 1),
-                .height = cellsDim(2),
-                .overflow = .hidden,
-            });
-        } else try hideNode(template.actions_status_container);
-        try template.status_text.set(allocator, 0, 1, if (visible and height > 4) width -| 1 else 0, status, dim);
+        try setStyleIfChanged(template.actions_status_container, .{
+            .left = cellsDim(0),
+            .top = cellsDim(actions_top),
+            .width = cellsDim(details_width),
+            .height = cellsDim(2),
+        });
+        try template.status_text.set(allocator, 0, 1, details_width, status, dim);
         try self.renderActions(colors);
         try setStyleIfChanged(template.body, .{
             .position = .absolute,
@@ -1494,25 +1562,20 @@ pub const ExtensionEditor = struct {
             .overflow = .hidden,
             .pointer_events = .none,
         });
-        if (visible and height > 5) {
-            try setStyleIfChanged(template.navbar.element, .{
-                .position = .absolute,
-                .left = cellsDim(0),
-                .top = cellsDim(5),
-                .width = cellsDim(width),
-                .height = cellsDim(1),
-                .overflow = .hidden,
-                .pointer_events = .auto,
-            });
-        } else try hideNode(template.navbar.element);
-        try template.navbar.render(width, height, fg, colors.dim);
-        if (visible and height > 7) {
+        const navbar_top = top + header_height;
+        try setStyleIfChanged(template.navbar.element, .{ .left = cellsDim(0), .top = cellsDim(navbar_top), .width = cellsDim(width) });
+        try template.navbar.render(width, inset);
+        // renderNavbar also updates this geometry between clearing and
+        // reopening a tab. Clamp scroll only with the document mounted.
+        self.content_top = navbar_top + 2;
+        self.viewport = height -| self.content_top;
+        if (visible and self.viewport > 0) {
             try setStyleIfChanged(template.content, .{
                 .position = .absolute,
                 .left = cellsDim(0),
-                .top = cellsDim(7),
+                .top = cellsDim(self.content_top),
                 .width = cellsDim(width),
-                .height = cellsDim(height - 7),
+                .height = cellsDim(self.viewport),
                 .overflow = .hidden,
                 .pointer_events = .auto,
             });
@@ -1626,7 +1689,6 @@ pub const ExtensionEditor = struct {
         const width_changed = self.width != w;
         self.width = w;
         self.height = h;
-        self.viewport = h -| 7;
         if (width_changed) {
             self.selection.clear();
             if (self.content_layout) |*layout_value| layout_value.deinit();
@@ -1639,14 +1701,14 @@ pub const ExtensionEditor = struct {
             };
             if (self.additionalWidth() == 0 and self.focus_area == .additional) self.focus_area = .body;
         }
-        self.clampScroll();
         try self.renderHeader();
+        self.clampScroll();
         try self.renderActiveView();
     }
 
     fn renderActiveView(self: *ExtensionEditor) !void {
         const template = if (self.template) |*value| value else return;
-        if (self.width == 0 or self.height <= 7) return;
+        if (self.width == 0 or self.viewport == 0) return;
         const colors = list.colors(self.palette);
         const bg = if (self.palette) |p| p.colorOr("editor.background", colors.background) else colors.background;
         const fg = if (self.palette) |p| p.colorOr("editor.foreground", colors.foreground) else colors.foreground;
@@ -1657,7 +1719,7 @@ pub const ExtensionEditor = struct {
             .left = cellsDim(0),
             .top = cellsDim(0),
             .width = cellsDim(self.width),
-            .height = cellsDim(self.height - 7),
+            .height = cellsDim(viewport),
             .overflow = .hidden,
         });
         const content_container = template.content_container orelse return;
@@ -2078,7 +2140,6 @@ const NavAction = struct {
     label: []const u8,
     tooltip: []const u8,
     button: *ui.Node,
-    text: *ui.Node,
 
     fn onClick(context: ?*anyopaque, event: *ui.MouseEvent) void {
         const action: *NavAction = @ptrCast(@alignCast(context.?));
@@ -2100,6 +2161,7 @@ const NavBar = struct {
     allocator: std.mem.Allocator,
     editor: *ExtensionEditor,
     element: *ui.Node,
+    rule: *ui.Node,
     actions: std.ArrayList(*NavAction) = .empty,
     current_id: ?Tab = null,
     listener: ?TabChangeListener = null,
@@ -2109,8 +2171,8 @@ const NavBar = struct {
         notify: *const fn (*anyopaque, Tab, bool) void,
     };
 
-    fn init(allocator: std.mem.Allocator, editor: *ExtensionEditor, element: *ui.Node) NavBar {
-        return .{ .allocator = allocator, .editor = editor, .element = element };
+    fn init(allocator: std.mem.Allocator, editor: *ExtensionEditor, element: *ui.Node, rule: *ui.Node) NavBar {
+        return .{ .allocator = allocator, .editor = editor, .element = element, .rule = rule };
     }
 
     fn deinit(self: *NavBar) void {
@@ -2126,15 +2188,16 @@ const NavBar = struct {
         errdefer button.remove();
         try button.setAttribute("type", "button");
         try button.setAttribute("aria-label", label);
-        const text = try doc.createText(label);
-        _ = try button.appendChild(text);
+        try button.addClass(css.Class.action_label);
+        const uppercase = try std.ascii.allocUpperString(self.allocator, label);
+        defer self.allocator.free(uppercase);
+        _ = try button.appendChild(try doc.createText(uppercase));
         action.* = .{
             .navbar = self,
             .id = id,
             .label = label,
             .tooltip = tooltip,
             .button = button,
-            .text = text,
         };
         try button.addEventListener(.{ .context = action, .click = NavAction.onClick });
         _ = try self.element.appendChild(button);
@@ -2165,30 +2228,118 @@ const NavBar = struct {
         if (self.listener) |listener| listener.notify(listener.context, id, focus);
     }
 
-    fn render(self: *NavBar, width: usize, height: usize, foreground: ui.Color, dim: ui.Color) !void {
-        var col: usize = 1;
+    fn render(self: *NavBar, width: usize, inset: usize) !void {
+        const editor = self.editor;
+        const colors = list.colors(editor.palette);
+        const active_fg = editor.color("panelTitle.activeForeground", editor.color("editor.foreground", colors.foreground));
+        const inactive_fg = editor.color("panelTitle.inactiveForeground", colors.dim);
+        const active_border = editor.color("panelTitle.activeBorder", editor.color("focusBorder", .{ .r = 0, .g = 127, .b = 212 }));
+        try setStyleIfChanged(self.rule, .{ .border_color = editor.color("panelSection.border", editor.color("panel.border", .{ .r = 60, .g = 60, .b = 60 })) });
+        var col = inset;
         for (self.actions.items) |action| {
-            if (width > 0 and height > 5 and col < width) {
-                const active = self.current_id != null and self.current_id.? == action.id;
+            const active = self.current_id == action.id;
+            if (active) try action.button.addClass(css.Class.checked) else action.button.removeClass(css.Class.checked);
+            try action.button.setHoverStyle(.{ .color = active_fg });
+            const length = action.label.len + 2;
+            if (col < width) {
                 try setStyleIfChanged(action.button, .{
-                    .position = .absolute,
                     .left = cellsDim(col),
-                    .top = cellsDim(0),
-                    .width = cellsDim(@min(width - col, action.label.len + 2)),
-                    .height = cellsDim(1),
-                    .white_space = .pre,
-                    .overflow = .hidden,
-                    .text_overflow = .ellipsis,
-                    .user_select = .none,
-                    .pointer = .pointer,
-                    .padding = .all(0),
-                    .margin = .all(0),
-                    .color = if (active) foreground else dim,
-                    .bold = active,
+                    .width = cellsDim(@min(width - col, length) -| 2),
+                    .color = if (active) active_fg else inactive_fg,
+                    .border_color = if (active) active_border else null,
                 });
             } else try hideNode(action.button);
-            col += action.label.len + 2;
+            col += length;
         }
+    }
+};
+
+/// The subtitle has one retained container per widget. Keep a widget together
+/// on wrap and paint separators only between populated entries on the same row.
+const Subtitle = struct {
+    element: *ui.Node,
+    publisher: Entry,
+    state: Entry,
+    installs: Entry,
+    rating: Entry,
+
+    const Entry = struct {
+        line: *ui.Node,
+        divider: *ui.Node,
+        primary: RetainedText,
+        secondary: RetainedText,
+
+        fn create(doc: *ui.Document, parent: *ui.Node) !Entry {
+            const line = try doc.createElement(.div);
+            try line.addClass(css.Class.subtitle_entry);
+            _ = try parent.appendChild(line);
+            const divider = try RetainedText.create(doc, line);
+            const primary = try RetainedText.create(doc, line);
+            const secondary = try RetainedText.create(doc, line);
+            try ui.text_selection.markRow(line);
+            return .{ .line = line, .divider = divider.text, .primary = primary, .secondary = secondary };
+        }
+
+        fn place(self: Entry, layout: *Layout, label: []const u8, color: ui.Color, extra: []const u8, extra_color: ui.Color) !void {
+            if (label.len == 0) return hideNode(self.line);
+            const doc = self.line.ownerDocument();
+            const length = doc.measureText(label) + doc.measureText(extra);
+            const divider = " │ ";
+            if (layout.col > 0 and layout.col + doc.measureText(divider) + length > layout.width) {
+                layout.row += 1;
+                layout.col = 0;
+            }
+            const separator = if (layout.col == 0) "" else divider;
+            const width = @min(length + doc.measureText(separator), layout.width -| layout.col);
+            try setTextIfChanged(self.divider, separator);
+            try setTextIfChanged(self.primary.text, label);
+            try setTextIfChanged(self.secondary.text, extra);
+            try setStyleIfChanged(self.primary.line, .{ .color = color });
+            try setStyleIfChanged(self.secondary.line, .{ .color = extra_color });
+            try setStyleIfChanged(self.line, .{ .left = cellsDim(layout.col), .top = cellsDim(layout.row), .width = cellsDim(width) });
+            layout.col += width;
+        }
+    };
+
+    const Layout = struct { width: usize, col: usize = 0, row: usize = 0 };
+
+    fn create(doc: *ui.Document, parent: *ui.Node) !Subtitle {
+        const element = try doc.createElement(.div);
+        try element.addClass(css.Class.subtitle);
+        _ = try parent.appendChild(element);
+        return .{
+            .element = element,
+            .publisher = try Entry.create(doc, element),
+            .state = try Entry.create(doc, element),
+            .installs = try Entry.create(doc, element),
+            .rating = try Entry.create(doc, element),
+        };
+    }
+
+    fn render(self: Subtitle, editor: *ExtensionEditor, arena: std.mem.Allocator, extension: model.IExtension, width: usize, fg: ui.Color, dim: ui.Color) !usize {
+        var layout = Layout{ .width = width };
+        const link = editor.color("textLink.foreground", .{ .r = 55, .g = 148, .b = 255 });
+        const verified = if (extension.publisher_verified) blk: {
+            const badge = editor.iconText(icon_presentation.codicon(codicons.Codicon.verifiedFilled, "✓"));
+            const uri = std.Uri.parse(extension.publisher_domain orelse "") catch break :blk try std.fmt.allocPrint(arena, " {s}", .{badge});
+            const host = if (uri.host) |host| try host.toRawMaybeAlloc(arena) else "";
+            break :blk try std.fmt.allocPrint(arena, " {s} {s}", .{ badge, if (std.mem.startsWith(u8, host, "www.")) host[4..] else host });
+        } else "";
+        try self.publisher.place(&layout, try singleLineText(arena, extension.publisher), fg, try singleLineText(arena, verified), link);
+        const state = if (extension.is_builtin) "Built-in" else if (extension.state == .Uninstalled) "Marketplace" else "Installed";
+        try self.state.place(&layout, state, dim, "", dim);
+        var count_buffer: [40]u8 = undefined;
+        const count = widgets.InstallCountWidget.getInstallLabel(extension, false, &count_buffer);
+        const download = editor.iconText(icon_presentation.codicon(codicons.Codicon.cloudDownload, "↓"));
+        try self.installs.place(&layout, if (count != null) download else "", dim, if (count) |value| try std.fmt.allocPrint(arena, " {s}", .{value}) else "", fg);
+        var stars_buffer: [64]u8 = undefined;
+        const stars = widgets.RatingsWidget.getRatingLabelWith(extension, false, &stars_buffer, if (editor.palette) |palette| palette.icons else null);
+        const reviews = extension.rating_count orelse 0;
+        const suffix = if (reviews > 0 and std.math.isFinite(reviews)) try std.fmt.allocPrint(arena, " ({d:.0})", .{reviews}) else "";
+        try self.rating.place(&layout, stars orelse "", editor.color("extensionIcon.starForeground", .{ .r = 255, .g = 142, .b = 0 }), suffix, fg);
+        const rows = layout.row + 1;
+        try setStyleIfChanged(self.element, .{ .left = cellsDim(0), .top = cellsDim(1), .width = cellsDim(width), .height = cellsDim(rows), .color = dim });
+        return rows;
     }
 };
 
@@ -2196,10 +2347,13 @@ const Template = struct {
     root: *ui.Node,
     header: *ui.Node,
     icon_container: *ui.Node,
+    icon_widget: widgets.ExtensionIconWidget,
     icon: RetainedText,
     details: *ui.Node,
+    title: *ui.Node,
     name: RetainedText,
-    subtitle: RetainedText,
+    version: RetainedText,
+    subtitle: Subtitle,
     description: RetainedText,
     actions_status_container: *ui.Node,
     extension_action_bar: *ui.Node,

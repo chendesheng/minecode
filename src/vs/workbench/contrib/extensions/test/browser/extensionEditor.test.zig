@@ -209,7 +209,7 @@ test "ExtensionEditor: mounted pane renders, scrolls, switches tabs and detaches
     try tmp.dir.createDirPath(io, "system");
     try tmp.dir.createDirPath(io, "user/pub.sample-1.0.0");
     try tmp.dir.writeFile(io, .{ .sub_path = "user/pub.sample-1.0.0/package.json", .data =
-        \\{"name":"sample","publisher":"pub","version":"1.0.0","engines":{"vscode":"*"},"displayName":"Sample Extension","description":"A sample extension."}
+        \\{"name":"sample","publisher":"pub","version":"1.0.0","engines":{"vscode":"*"},"displayName":"Sample Extension","description":"A sample extension.","icon":"assets/test icon.png"}
     });
     var readme: std.Io.Writer.Allocating = .init(allocator);
     defer readme.deinit();
@@ -237,30 +237,51 @@ test "ExtensionEditor: mounted pane renders, scrolls, switches tabs and detaches
     const input = try extensions_input.ExtensionsInput.init(allocator, extension);
     defer input.deinit();
 
-    const pane = try ExtensionEditor.init(allocator, io, service, input, null, null);
-    var disposed = false;
-    defer if (!disposed) pane.deinit();
-
+    var runtime = ui.image.Runtime.init(allocator);
+    defer runtime.deinit();
     var window = try ui.Window.init(allocator, .{ .cols = 70, .rows = 20 });
     defer window.deinit();
+    const pane = try ExtensionEditor.init(allocator, io, service, input, null, &runtime);
+    var disposed = false;
+    defer if (!disposed) pane.deinit();
     const document_root = try window.document().createElement(.div);
     window.document().setRoot(document_root);
     try pane.createEditor(document_root);
+    pane.extension.?.install_count = 113570;
+    pane.extension.?.rating = 4.9;
+    pane.extension.?.rating_count = 14;
     try pane.layout(70, 20);
     try window.paintFrame();
 
     const title = try window.grid().rowText(allocator, 0);
     defer allocator.free(title);
-    try std.testing.expect(std.mem.indexOf(u8, title, "Sample Extension") != null);
+    try std.testing.expectEqualStrings("  X  Sample Extension  v1.0.0", std.mem.trimEnd(u8, title, " "));
+    const subtitle = try window.grid().rowText(allocator, 1);
+    defer allocator.free(subtitle);
+    try std.testing.expectEqualStrings("pub │ Installed │ ↓ 113,570 │ ★★★★★ (14)", std.mem.trim(u8, subtitle, " "));
     const tabs = try window.grid().rowText(allocator, 5);
     defer allocator.free(tabs);
-    try std.testing.expect(std.mem.indexOf(u8, tabs, "Details") != null);
-    try std.testing.expect(std.mem.indexOf(u8, tabs, "Features") != null);
+    try std.testing.expect(std.mem.indexOf(u8, tabs, "DETAILS") != null);
+    try std.testing.expect(std.mem.indexOf(u8, tabs, "FEATURES") != null);
+    const css = @import("../../browser/media/extensionEditor_css.zig");
+    try std.testing.expect(window.document().classStyle(@backingInt(css.Class.name)).?.bold.?);
+    try std.testing.expect(pane.template.?.name.line.hasClass(css.Class.name));
+    const navbar = &pane.template.?.navbar;
+    const details = navbar.actions.items[0].button;
+    const features_tab = navbar.actions.items[1].button;
+    try std.testing.expect(details.hasClass(css.Class.checked));
+    try std.testing.expect(!features_tab.hasClass(css.Class.checked));
+    try std.testing.expectEqualStrings("Details", details.getAttribute("aria-label").?);
+    const grid = window.grid();
+    try std.testing.expectEqual(@as(u32, '─'), grid.cluster[grid.index(4, 6)]);
+    try std.testing.expect(grid.fg[grid.index(4, 6)] != grid.fg[grid.index(13, 6)]);
+    try std.testing.expectEqual(grid.fg[grid.index(69, 6)], grid.fg[grid.index(13, 6)]);
+    try std.testing.expectEqual(pane.template.?.name.line.boundingRect().x, pane.template.?.description.line.boundingRect().x);
     // Action buttons paint only their own label width; the trailing row
     // background stays the editor background.
     const action_grid = window.grid();
     try std.testing.expectEqual(ui.cell.packColor(ui.Color{ .r = 30, .g = 30, .b = 33 }), action_grid.bg[action_grid.index(0, 3)]);
-    try std.testing.expect(action_grid.bg[action_grid.index(1, 3)] != action_grid.bg[action_grid.index(0, 3)]);
+    try std.testing.expect(action_grid.bg[action_grid.index(5, 3)] != action_grid.bg[action_grid.index(0, 3)]);
     try std.testing.expectEqual(action_grid.bg[action_grid.index(0, 3)], action_grid.bg[action_grid.index(69, 3)]);
     // Upstream's ActionBar hierarchy renders each action item as a button.
     var action_buttons: [8]*ui.Node = undefined;
@@ -317,12 +338,51 @@ test "ExtensionEditor: mounted pane renders, scrolls, switches tabs and detaches
     _ = try window.dispatchMouseAt(&tab_click);
     try std.testing.expect(pane.active_tab == .features);
     try window.paintFrame();
-    _ = window.grid();
+    try std.testing.expectEqual(window.grid().fg[grid.index(69, 6)], window.grid().fg[grid.index(4, 6)]);
+    try std.testing.expect(window.grid().fg[grid.index(4, 6)] != window.grid().fg[grid.index(13, 6)]);
     try pane.openTab(.readme);
     try window.paintFrame();
     const restored = try window.grid().rowText(allocator, 7);
     defer allocator.free(restored);
     try std.testing.expect(std.mem.indexOf(u8, restored, "Extension Guide") != null);
+
+    // Reflow at widget boundaries and keep the README immediately below
+    // the navbar, even when the header can no longer fit on four rows.
+    pane.extension.?.install_count = 113570;
+    pane.extension.?.rating = 4.9;
+    pane.extension.?.rating_count = 14;
+    try pane.layout(32, 20);
+    try window.paintFrame();
+    const wrapped = try window.grid().rowText(allocator, 2);
+    defer allocator.free(wrapped);
+    try std.testing.expectEqualStrings("★★★★★ (14)", std.mem.trim(u8, wrapped, " "));
+    try std.testing.expectEqual(@as(usize, 8), pane.content_top);
+    const moved = try window.grid().rowText(allocator, pane.content_top);
+    defer allocator.free(moved);
+    try std.testing.expect(std.mem.indexOf(u8, moved, "Extension Guide") != null);
+
+    // The image runtime supplies the pixel geometry. A protocol change
+    // replaces the fallback, then restores it without rebuilding the pane.
+    try pane.layout(70, 20);
+    const icon_url = pane.extension.?.icon_url orelse return error.MissingIcon;
+    try std.testing.expect(std.mem.endsWith(u8, icon_url, "/assets/test%20icon.png"));
+    const store = pane.icon_images.?;
+    const key = (try store.keyFor(icon_url)).?;
+    _ = try store.adoptDecoded(key, .{ .width = 1, .height = 1, .payload = .{ .rgba = try allocator.dupe(u8, &.{ 255, 140, 0, 255 }) } }, null);
+    runtime.setCellSize(8, 16);
+    runtime.setProtocol(.unicode_placeholders);
+    try window.paintFrame();
+    const logo = pane.template.?.icon_widget.image.imageContent() orelse return error.MissingLogo;
+    try std.testing.expectEqual(@as(usize, 8), logo.width);
+    try std.testing.expectEqual(@as(usize, 4), logo.height);
+    try std.testing.expectEqual(@as(usize, 12), pane.template.?.name.line.boundingRect().x.snap());
+    runtime.setProtocol(.none);
+    window.setCellBorders(true);
+    try window.paintFrame();
+    try std.testing.expect(pane.template.?.icon_widget.image.imageContent() == null);
+    const active = window.grid().borderSetAt(4, 5).strokeAt(ui.cell_border.Segment.bottom) orelse return error.MissingTabBorder;
+    const inactive = window.grid().borderSetAt(13, 5).strokeAt(ui.cell_border.Segment.bottom) orelse return error.MissingRule;
+    try std.testing.expect(!std.meta.eql(active.color, inactive.color));
 
     pane.deinit();
     disposed = true;
@@ -592,7 +652,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
                 defer allocator.free(value);
                 if (std.mem.indexOf(u8, value, "Hello from README.")) |column| {
                     const start_x = 1 + row.indent + column + 6;
-                    const y = 7 + index - detail.scroll;
+                    const y = detail.content_top + index - detail.scroll;
                     const origin = detail.body.?.boundingRect();
                     try dispatchWindowPointer(workbench, .{ .kind = .down, .button = .left, .x = origin.x.snap() + start_x, .y = origin.y.snap() + y });
                     try dispatchWindowPointer(workbench, .{ .kind = .up, .button = .left, .x = origin.x.snap() + start_x + 4, .y = origin.y.snap() + y });
@@ -676,7 +736,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try std.testing.expectEqualStrings("minecode-extension-id:pub.system-ext", link.href);
             const link_origin = detail.body.?.boundingRect();
             const link_x = link_origin.x.snap() + 1 + link.start;
-            const link_y = link_origin.y.snap() + 7 + link.row;
+            const link_y = link_origin.y.snap() + detail.content_top + link.row;
             try dispatchWindowPointer(workbench, .{ .kind = .down, .button = .left, .x = link_x, .y = link_y });
             // Link activation is a click (release), not a press; the latter may
             // still become a text-selection drag.
@@ -759,7 +819,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             const link = detail.content_layout.?.links[pack_link orelse return error.MissingPackLink];
             const origin = detail.body.?.boundingRect();
             const link_x = origin.x.snap() + 1 + link.start;
-            const link_y = origin.y.snap() + 7 + link.row;
+            const link_y = origin.y.snap() + detail.content_top + link.row;
             try dispatchWindowPointer(workbench, .{ .kind = .down, .button = .left, .x = link_x, .y = link_y });
             try std.testing.expect(workbench.activeTab().? == active);
             try dispatchWindowPointer(workbench, .{ .kind = .up, .button = .left, .x = link_x, .y = link_y });

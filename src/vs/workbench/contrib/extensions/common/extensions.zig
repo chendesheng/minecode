@@ -46,6 +46,7 @@ pub const IExtension = struct {
     install_count: ?f64 = null,
     rating: ?f64 = null,
     rating_count: ?f64 = null,
+    icon_url: ?[]const u8 = null,
     manifest_url: ?[]const u8 = null,
     readme_url: ?[]const u8 = null,
     changelog_url: ?[]const u8 = null,
@@ -65,7 +66,7 @@ pub const IExtension = struct {
         inline for (.{ "identifier", "name", "display_name", "description", "version", "publisher", "location" }) |key| {
             @field(result, key) = try allocator.dupe(u8, @field(self, key));
         }
-        inline for (.{ "manifest_url", "readme_url", "changelog_url", "vsix_url", "publisher_domain", "target_platform", "uuid", "source" }) |key| {
+        inline for (.{ "icon_url", "manifest_url", "readme_url", "changelog_url", "vsix_url", "publisher_domain", "target_platform", "uuid", "source" }) |key| {
             if (@field(self, key)) |value| @field(result, key) = try allocator.dupe(u8, value);
         }
         const categories = try allocator.alloc([]const u8, self.categories.len);
