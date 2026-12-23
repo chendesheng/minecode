@@ -141,3 +141,7 @@ test "Gallery install: Elmtooling.elm-ls-vscode" {
 test "Gallery install: gleam.gleam" {
     try checkInstall(qualification.targets[24]);
 }
+
+test "Gallery install: christian-kohler.path-intellisense" {
+    try checkInstall(qualification.targets[25]);
+}

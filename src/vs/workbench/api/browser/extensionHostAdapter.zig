@@ -3166,12 +3166,19 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
 
             fn start(self: *@This(), host: *Extensions, wb: *terminal_window_type, command: []const u8) !u32 {
+                return self.startWithArgs(host, wb, command, &.{});
+            }
+
+            fn startWithArgs(self: *@This(), host: *Extensions, wb: *terminal_window_type, command: []const u8, values: []const std.json.Value) !u32 {
                 try waitForRegistration(host, wb, command);
                 self.command_id = command;
                 self.done = false;
                 self.failed = false;
                 self.result = .null;
-                return host.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", &.{.{ .json = .{ .string = command } }}, null, .{ .context = self, .callback = ready });
+                const args = try self.allocator.alloc(rpc.Arg, values.len + 1);
+                args[0] = .{ .json = .{ .string = command } };
+                for (values, args[1..]) |value, *arg| arg.* = .{ .json = value };
+                return host.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostCommands), "$executeContributedCommand", args, null, .{ .context = self, .callback = ready });
             }
 
             fn wait(self: *@This(), wb: *terminal_window_type, timeout: i64) !void {
@@ -3187,6 +3194,66 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 if (self.failed) return error.ExtensionCommandFailed;
             }
         };
+
+        fn runExtensionCommand(host: *Extensions, wb: *terminal_window_type, allocator: Allocator, command: []const u8, values: []const std.json.Value) !std.json.Value {
+            var probe: ExtensionCommandProbe = .{ .allocator = allocator, .command_id = command };
+            const request = try probe.startWithArgs(host, wb, command, values);
+            defer if (!probe.done) host.host.rpc.cancel(request);
+            try probe.wait(wb, 10_000);
+            try std.testing.expect(!probe.failed);
+            return probe.result;
+        }
+
+        fn findSuggestion(controller: *@import("../../../editor/contrib/suggest/browser/suggestController.zig").SuggestController, label: []const u8) ?*const @import("../../../editor/common/languages/completion.zig").CompletionItem {
+            const model = controller.model.completionModel() orelse return null;
+            for (model.items) |*item| if (std.mem.eql(u8, item.label, label)) return item;
+            return null;
+        }
+
+        fn suggestionIndex(controller: *@import("../../../editor/contrib/suggest/browser/suggestController.zig").SuggestController, label: []const u8) ?usize {
+            const model = controller.model.completionModel() orelse return null;
+            for (model.filtered.items, 0..) |item, index| if (std.mem.eql(u8, item.label, label)) return index;
+            return null;
+        }
+
+        fn waitForSuggestion(wb: *terminal_window_type, controller: *@import("../../../editor/contrib/suggest/browser/suggestController.zig").SuggestController, label: []const u8, timeout_ms: i64) !usize {
+            const io = std.testing.io;
+            const deadline = time_compat.milliTimestamp(io) + timeout_ms;
+            while (true) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                if (suggestionIndex(controller, label)) |index| return index;
+                if (time_compat.milliTimestamp(io) >= deadline) return error.MissingSuggestion;
+                time_compat.sleepMillis(io, 5);
+            }
+        }
+
+        fn waitForPathWatcherEvent(host: *Extensions, wb: *terminal_window_type, allocator: Allocator, expected: []const u8) !void {
+            const io = std.testing.io;
+            const deadline = time_compat.milliTimestamp(io) + 10_000;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                const value = try runExtensionCommand(host, wb, allocator, "fixture.pathWatcherEvents", &.{});
+                if (value == .array) {
+                    for (value.array.items) |item| {
+                        if (item == .string and std.mem.eql(u8, item.string, expected)) return;
+                    }
+                }
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 20);
+            }
+            return error.MissingWatcherEvent;
+        }
+
+        fn waitForPathCommandCalls(host: *Extensions, wb: *terminal_window_type, allocator: Allocator, expected_count: usize) !std.json.Value {
+            const io = std.testing.io;
+            const deadline = time_compat.milliTimestamp(io) + 10_000;
+            while (time_compat.milliTimestamp(io) < deadline) {
+                const value = try runExtensionCommand(host, wb, allocator, "fixture.pathCommandCalls", &.{});
+                if (value == .array and value.array.items.len >= expected_count) return value;
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 20);
+            }
+            return error.MissingCommandCall;
+        }
 
         fn installGalleryFixture(allocator: Allocator, io: Io, location: []const u8, id: []const u8) !void {
             var lock = try gallery_qualification.loadLock(allocator);
@@ -6291,6 +6358,365 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 try std.testing.expectEqual(@as(usize, line), host.last_selections.items[0].endLineNumber);
                 try std.testing.expectEqual(@as(i64, @intCast(line - 1)), command.result.object.get("line").?.integer);
             }
+        }
+
+        test "Host integration: path completion fixture covers workspace.fs, findFiles, configuration and watchers" {
+            if (!build_options.host_integration) return error.SkipZigTest;
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
+            try std.Io.Dir.cwd().access(io, "host/test-fixtures/path-completion/package.json", .{});
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.createDirPath(io, "workspace/nested");
+            try tmp.dir.createDirPath(io, "workspace/skip");
+            try tmp.dir.createDirPath(io, "profile");
+            try tmp.dir.writeFile(io, .{ .sub_path = "workspace/tsconfig.json", .data = "{\"compilerOptions\":{\"baseUrl\":\".\"}}" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "workspace/nested/a.json", .data = "{}" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "workspace/skip/ignored.json", .data = "{}" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "workspace/readme.txt", .data = "hi" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "workspace/.hidden.txt", .data = "hidden" });
+            try tmp.dir.writeFile(io, .{
+                .sub_path = "profile/settings.json",
+                .data = "{\"pathCompletionFixture.showHiddenFiles\":true,\"pathCompletionFixture.mappings\":{\"@\":\"${workspaceFolder}/nested\"},\"files.exclude\":{\"**/ignored.json\":true}}",
+            });
+            const workspace = try tmp.dir.realPathFileAlloc(io, "workspace", allocator);
+            defer allocator.free(workspace);
+            const profile = try tmp.dir.realPathFileAlloc(io, "profile", allocator);
+            defer allocator.free(profile);
+            const settings_path = try tmp.dir.realPathFileAlloc(io, "profile/settings.json", allocator);
+            defer allocator.free(settings_path);
+
+            const window = try TestWindow.initWithOptions(allocator, io, &.{}, 100, 30, .{
+                .initial_user_settings_paths = &.{settings_path},
+            }, null);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.setWorkspaceFolders(&.{workspace});
+            try TestWindow.restoreContributions(wb);
+            try wb.language_extensions.enable();
+
+            var host = try Extensions.init(allocator, io, wb.extensionHostServices(), &.{
+                .{ .path = "host/test-fixtures/path-completion", .is_under_development = true },
+            }, profile, "host/dist");
+            defer host.deinit();
+            const ready_deadline = time_compat.milliTimestamp(io) + 10_000;
+            while (host.eager_start_request != null and time_compat.milliTimestamp(io) < ready_deadline) try dispatchTestWindow(wb);
+            try std.testing.expect(host.eager_start_request == null);
+
+            var arena = std.heap.ArenaAllocator.init(allocator);
+            defer arena.deinit();
+            const scratch = arena.allocator();
+            const folder_uri = try std_uri.encodedResource(scratch, .{ .scheme = "file", .path = .{ .raw = workspace } });
+            const probe_values = [_]std.json.Value{.{ .string = folder_uri }};
+            const probe = try runExtensionCommand(host, wb, scratch, "fixture.pathProbe", &probe_values);
+            try std.testing.expect(probe == .object);
+            const result = probe.object;
+
+            const entries = result.get("entries") orelse return error.MissingProbeEntries;
+            try std.testing.expect(entries == .array);
+            try std.testing.expectEqual(@as(usize, 5), entries.array.items.len);
+            const stats = result.get("stats") orelse return error.MissingProbeStats;
+            try std.testing.expect(stats == .array);
+            try std.testing.expectEqual(entries.array.items.len, stats.array.items.len);
+            for (stats.array.items) |stat| {
+                try std.testing.expect(stat == .object);
+                try std.testing.expectEqual(stat.object.get("type").?.integer, stat.object.get("statType").?.integer);
+            }
+            try std.testing.expectEqualStrings("{\"compilerOptions\":{\"baseUrl\":\".\"}}", result.get("tsconfig").?.string);
+
+            const found = result.get("found") orelse return error.MissingProbeFound;
+            try std.testing.expect(found == .array);
+            try std.testing.expectEqual(@as(usize, 2), found.array.items.len);
+            try std.testing.expectEqualStrings("nested/a.json", found.array.items[0].string);
+            try std.testing.expectEqualStrings("tsconfig.json", found.array.items[1].string);
+            try std.testing.expect(result.get("showHiddenFiles").?.bool);
+            try std.testing.expectEqualStrings("${workspaceFolder}/nested", result.get("mappings").?.object.get("@").?.string);
+            try std.testing.expect(result.get("exclude").?.object.get("**/ignored.json").?.bool);
+            const text_files = @import("../../services/textfile/common/textFileService.zig");
+            try std.testing.expect(text_files.samePath(allocator, io, workspace, result.get("workspaceFolder").?.string));
+
+            const watch_ready_deadline = time_compat.milliTimestamp(io) + 10_000;
+            while (time_compat.milliTimestamp(io) < watch_ready_deadline) {
+                const actor_ready = if (host.file_events_actor) |*actor| actor.watches.count() > 0 else false;
+                if (actor_ready and wb.disk_resource_provider.isWatchReady()) break;
+                try dispatchTestWindow(wb);
+            }
+            try std.testing.expect(host.file_events_actor != null);
+            try std.testing.expect(host.file_events_actor.?.watches.count() > 0);
+            try std.testing.expect(wb.disk_resource_provider.isWatchReady());
+            try tmp.dir.writeFile(io, .{ .sub_path = "workspace/event.watch", .data = "one" });
+            try waitForPathWatcherEvent(host, wb, scratch, "created:event.watch");
+            try tmp.dir.writeFile(io, .{ .sub_path = "workspace/event.watch", .data = "two" });
+            try waitForPathWatcherEvent(host, wb, scratch, "changed:event.watch");
+            try tmp.dir.deleteFile(io, "workspace/event.watch");
+            try waitForPathWatcherEvent(host, wb, scratch, "deleted:event.watch");
+        }
+
+        test "Host integration: path completion fixture completes paths in a normal editor" {
+            if (!build_options.host_integration) return error.SkipZigTest;
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const Suggest = @import("../../../editor/contrib/suggest/browser/suggestController.zig").SuggestController;
+            const Completion = @import("../../../editor/common/languages/completion.zig");
+            try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
+            try std.Io.Dir.cwd().access(io, "host/test-fixtures/path-completion/package.json", .{});
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.createDirPath(io, "workspace/folder");
+            try tmp.dir.createDirPath(io, "profile");
+            try tmp.dir.writeFile(io, .{ .sub_path = "workspace/main.js", .data = "import x from \".\";\n" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "workspace/target.js", .data = "export default 1;\n" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "workspace/folder/inside.js", .data = "export default 2;\n" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "workspace/.hidden.js", .data = "hidden\n" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "workspace/ignored.js", .data = "ignored\n" });
+            try tmp.dir.writeFile(io, .{
+                .sub_path = "profile/settings.json",
+                .data = "{\"pathCompletionFixture.autoSlashAfterDirectory\":true,\"pathCompletionFixture.autoTriggerNextSuggestion\":true,\"files.exclude\":{\"**/ignored.js\":true}}",
+            });
+            const workspace = try tmp.dir.realPathFileAlloc(io, "workspace", allocator);
+            defer allocator.free(workspace);
+            const profile = try tmp.dir.realPathFileAlloc(io, "profile", allocator);
+            defer allocator.free(profile);
+            const settings_path = try tmp.dir.realPathFileAlloc(io, "profile/settings.json", allocator);
+            defer allocator.free(settings_path);
+            const main_path = try tmp.dir.realPathFileAlloc(io, "workspace/main.js", allocator);
+            defer allocator.free(main_path);
+
+            const window = try TestWindow.initWithOptions(allocator, io, &.{}, 100, 30, .{
+                .initial_user_settings_paths = &.{settings_path},
+            }, null);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.setWorkspaceFolders(&.{workspace});
+            try wb.openPath(main_path);
+            try wb.language_extensions.enable();
+
+            var host = try Extensions.init(allocator, io, wb.extensionHostServices(), &.{
+                .{ .path = "host/test-fixtures/path-completion", .is_under_development = true },
+            }, profile, "host/dist");
+            defer host.deinit();
+            const ready_deadline = time_compat.milliTimestamp(io) + 10_000;
+            while (host.eager_start_request != null and time_compat.milliTimestamp(io) < ready_deadline) try dispatchTestWindow(wb);
+            try std.testing.expect(host.eager_start_request == null);
+
+            const tab = wb.activeTab() orelse return error.MissingEditor;
+            const editor = tab.editor;
+            try std.testing.expectEqualStrings("javascript", editor.model.getLanguageId());
+            try editor.setCursorPosition(Position.init(1, "import x from \".".len + 1));
+            wb.focusEditor();
+            const controller = editor.getContribution(Suggest) orelse return error.MissingSuggestController;
+            try editor.typeCharacter("/");
+
+            const folder_index = try waitForSuggestion(wb, controller, "folder", 10_000);
+            const folder_item = findSuggestion(controller, "folder") orelse return error.MissingFolderSuggestion;
+            try std.testing.expectEqual(Completion.CompletionItemKind.Folder, folder_item.kind);
+            try std.testing.expectEqualStrings("folder/", folder_item.insert_text);
+            try std.testing.expect(folder_item.command != null);
+            try std.testing.expectEqualStrings("editor.action.triggerSuggest", folder_item.command.?.id);
+            try std.testing.expect(findSuggestion(controller, "target.js") != null);
+            try std.testing.expect(findSuggestion(controller, ".hidden.js") == null);
+            try std.testing.expect(findSuggestion(controller, "ignored.js") == null);
+
+            try std.testing.expect(controller.model.select(folder_index));
+            var enter = ui.KeyEvent{ .key = .enter };
+            try std.testing.expect(try controller.handleKey(&enter, 0));
+            const after_folder = try editor.model.getLineContent(1);
+            defer after_folder.deinit();
+            try std.testing.expectEqualStrings("import x from \"./folder/\";", after_folder.items);
+
+            const inside_index = try waitForSuggestion(wb, controller, "inside.js", 10_000);
+            try std.testing.expect(controller.model.select(inside_index));
+            var enter_inside = ui.KeyEvent{ .key = .enter };
+            try std.testing.expect(try controller.handleKey(&enter_inside, 0));
+            const finished = try editor.model.getLineContent(1);
+            defer finished.deinit();
+            try std.testing.expectEqualStrings("import x from \"./folder/inside.js\";", finished.items);
+        }
+
+        test "Host integration: path completion selectors and delegated completion commands" {
+            if (!build_options.host_integration) return error.SkipZigTest;
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const Suggest = @import("../../../editor/contrib/suggest/browser/suggestController.zig").SuggestController;
+            try std.Io.Dir.cwd().access(io, "host/dist/extensionHost.mjs", .{});
+            try std.Io.Dir.cwd().access(io, "host/test-fixtures/path-completion/package.json", .{});
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.createDirPath(io, "workspace");
+            try tmp.dir.createDirPath(io, "profile");
+            try tmp.dir.writeFile(io, .{ .sub_path = "workspace/probe.js", .data = "/*js-probe*/\n" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "workspace/sample.nix", .data = "./\n" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "profile/settings.json", .data = "{}" });
+            const workspace = try tmp.dir.realPathFileAlloc(io, "workspace", allocator);
+            defer allocator.free(workspace);
+            const profile = try tmp.dir.realPathFileAlloc(io, "profile", allocator);
+            defer allocator.free(profile);
+            const settings_path = try tmp.dir.realPathFileAlloc(io, "profile/settings.json", allocator);
+            defer allocator.free(settings_path);
+            const probe_path = try tmp.dir.realPathFileAlloc(io, "workspace/probe.js", allocator);
+            defer allocator.free(probe_path);
+            const nix_path = try tmp.dir.realPathFileAlloc(io, "workspace/sample.nix", allocator);
+            defer allocator.free(nix_path);
+
+            const window = try TestWindow.initWithOptions(allocator, io, &.{}, 100, 30, .{
+                .initial_user_settings_paths = &.{settings_path},
+            }, null);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.setWorkspaceFolders(&.{workspace});
+            try wb.openPath(probe_path);
+            try wb.language_extensions.enable();
+
+            var host = try Extensions.init(allocator, io, wb.extensionHostServices(), &.{
+                .{ .path = "host/test-fixtures/path-completion", .is_under_development = true },
+            }, profile, "host/dist");
+            defer host.deinit();
+            const ready_deadline = time_compat.milliTimestamp(io) + 10_000;
+            while (host.eager_start_request != null and time_compat.milliTimestamp(io) < ready_deadline) try dispatchTestWindow(wb);
+            try std.testing.expect(host.eager_start_request == null);
+
+            const probe_editor = wb.activeTab().?.editor;
+            try probe_editor.setCursorPosition(Position.init(1, "/*js-probe*/".len + 1));
+            wb.focusEditor();
+            const probe_controller = probe_editor.getContribution(Suggest) orelse return error.MissingSuggestController;
+            var trigger = ui.KeyEvent{ .key = .{ .char = ' ' }, .mods = .{ .ctrl = true } };
+            try std.testing.expect(try probe_controller.handleKey(&trigger, 0));
+            const js_index = try waitForSuggestion(wb, probe_controller, "js-selector-item", 10_000);
+            try std.testing.expect(findSuggestion(probe_controller, "nix-selector-item") == null);
+            try std.testing.expect(probe_controller.model.select(js_index));
+            var enter = ui.KeyEvent{ .key = .enter };
+            try std.testing.expect(try probe_controller.handleKey(&enter, 0));
+
+            var arena = std.heap.ArenaAllocator.init(allocator);
+            defer arena.deinit();
+            const calls = try waitForPathCommandCalls(host, wb, arena.allocator(), 1);
+            try std.testing.expect(calls == .array);
+            try std.testing.expectEqual(@as(usize, 1), calls.array.items.len);
+            const recorded = calls.array.items[0];
+            try std.testing.expect(recorded == .array);
+            try std.testing.expectEqual(@as(usize, 2), recorded.array.items.len);
+            try std.testing.expectEqualStrings("js-probe", recorded.array.items[0].string);
+            try std.testing.expectEqual(@as(i64, 7), recorded.array.items[1].integer);
+
+            try wb.openPath(nix_path);
+            const nix_editor = wb.activeTab().?.editor;
+            try nix_editor.setCursorPosition(Position.init(1, 3));
+            wb.focusEditor();
+            const nix_controller = nix_editor.getContribution(Suggest) orelse return error.MissingSuggestController;
+            var nix_trigger = ui.KeyEvent{ .key = .{ .char = ' ' }, .mods = .{ .ctrl = true } };
+            try std.testing.expect(try nix_controller.handleKey(&nix_trigger, 0));
+            _ = try waitForSuggestion(wb, nix_controller, "nix-selector-item", 10_000);
+            try std.testing.expect(findSuggestion(nix_controller, "js-selector-item") == null);
+        }
+
+        fn verifyPathIntellisense(host: *Extensions, wb: *terminal_window_type) !void {
+            const io = std.testing.io;
+            const Suggest = @import("../../../editor/contrib/suggest/browser/suggestController.zig").SuggestController;
+            const Completion = @import("../../../editor/common/languages/completion.zig");
+            const startup_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (host.eager_start_request != null and time_compat.milliTimestamp(io) < startup_deadline) try dispatchTestWindow(wb);
+            try std.testing.expect(host.eager_start_request == null);
+
+            const editor = wb.activeTab().?.editor;
+            try std.testing.expectEqualStrings("javascript", editor.model.getLanguageId());
+            try std.testing.expect(wb.language_extensions.features.?.completion_provider.has(editor.model));
+            wb.focusEditor();
+            const controller = editor.getContribution(Suggest) orelse return error.MissingSuggestController;
+
+            try editor.setCursorPosition(Position.init(1, "import x from \".".len + 1));
+            try editor.typeCharacter("/");
+            const folder_index = try waitForSuggestion(wb, controller, "folder", 15_000);
+            const folder_item = findSuggestion(controller, "folder") orelse return error.MissingFolderSuggestion;
+            try std.testing.expectEqual(Completion.CompletionItemKind.Folder, folder_item.kind);
+            try std.testing.expectEqualStrings("folder/", folder_item.insert_text);
+            try std.testing.expect(folder_item.command != null);
+            try std.testing.expectEqualStrings("editor.action.triggerSuggest", folder_item.command.?.id);
+            try std.testing.expect(findSuggestion(controller, "main.js") != null);
+            try std.testing.expect(findSuggestion(controller, ".hidden.js") == null);
+            try std.testing.expect(findSuggestion(controller, "ignored.js") == null);
+
+            try std.testing.expect(controller.model.select(folder_index));
+            var enter = ui.KeyEvent{ .key = .enter };
+            try std.testing.expect(try controller.handleKey(&enter, 0));
+            const after_folder = try editor.model.getLineContent(1);
+            defer after_folder.deinit();
+            try std.testing.expectEqualStrings("import x from \"./folder/\";", after_folder.items);
+
+            const inside_index = try waitForSuggestion(wb, controller, "inside.js", 15_000);
+            try std.testing.expect(findSuggestion(controller, ".hidden.js") == null);
+            try std.testing.expect(controller.model.select(inside_index));
+            enter = .{ .key = .enter };
+            try std.testing.expect(try controller.handleKey(&enter, 0));
+            const after_inside = try editor.model.getLineContent(1);
+            defer after_inside.deinit();
+            try std.testing.expectEqualStrings("import x from \"./folder/inside\";", after_inside.items);
+
+            controller.cancel();
+            try editor.setCursorPosition(Position.init(1, editor.model.getLineMaxColumn(1)));
+            try editor.typeCharacter("\n");
+            try editor.setCursorPosition(Position.init(2, 1));
+            for ("import y from \"@") |ch| {
+                var single = [_]u8{ch};
+                try editor.typeCharacter(&single);
+            }
+            try editor.typeCharacter("/");
+            const alias_index = try waitForSuggestion(wb, controller, "aliased.js", 15_000);
+            const alias_item = findSuggestion(controller, "aliased.js") orelse return error.MissingAliasedSuggestion;
+            try std.testing.expectEqualStrings("aliased", alias_item.insert_text);
+            try std.testing.expect(controller.model.select(alias_index));
+            enter = .{ .key = .enter };
+            try std.testing.expect(try controller.handleKey(&enter, 0));
+            const after_alias = try editor.model.getLineContent(2);
+            defer after_alias.deinit();
+            try std.testing.expectEqualStrings("import y from \"@/aliased\"", after_alias.items);
+
+            controller.cancel();
+            try editor.setCursorPosition(Position.init(2, editor.model.getLineMaxColumn(2)));
+            try editor.typeCharacter("\n");
+            try editor.setCursorPosition(Position.init(3, 1));
+            for ("import z from \"lib") |ch| {
+                var single = [_]u8{ch};
+                try editor.typeCharacter(&single);
+            }
+            try editor.typeCharacter("/");
+            const lib_index = try waitForSuggestion(wb, controller, "util.js", 15_000);
+            const lib_item = findSuggestion(controller, "util.js") orelse return error.MissingTsConfigSuggestion;
+            try std.testing.expectEqualStrings("util", lib_item.insert_text);
+            try std.testing.expect(controller.model.select(lib_index));
+            enter = .{ .key = .enter };
+            try std.testing.expect(try controller.handleKey(&enter, 0));
+            const after_tsconfig = try editor.model.getLineContent(3);
+            defer after_tsconfig.deinit();
+            try std.testing.expectEqualStrings("import z from \"lib/util\"", after_tsconfig.items);
+        }
+
+        test "Gallery integration: Path Intellisense completes and inserts workspace paths" {
+            if (!build_options.host_integration) return error.SkipZigTest;
+            const extra_files = [_]GalleryFixtureFile{
+                .{ .path = "src/folder/inside.js", .contents = "export default 2;\n" },
+                .{ .path = "src/folder/.hidden.js", .contents = "hidden\n" },
+                .{ .path = "src/.hidden.js", .contents = "hidden\n" },
+                .{ .path = "src/ignored.js", .contents = "ignored\n" },
+                .{ .path = "src/alias/aliased.js", .contents = "export default 3;\n" },
+                .{ .path = "src/lib/util.js", .contents = "export default 4;\n" },
+                .{ .path = "tsconfig.json", .contents = "{\"compilerOptions\":{\"baseUrl\":\"src\"}}" },
+            };
+            const settings =
+                "{\"path-intellisense.autoSlashAfterDirectory\":true," ++
+                "\"path-intellisense.autoTriggerNextSuggestion\":true," ++
+                "\"path-intellisense.mappings\":{\"@\":\"${workspaceFolder}/src/alias\"}," ++
+                "\"files.exclude\":{\"**/ignored.js\":true}}";
+            try verifyGalleryWorkflow(
+                "christian-kohler.path-intellisense",
+                "src/main.js",
+                "import x from \".\";\n",
+                null,
+                settings,
+                .{},
+                &extra_files,
+                verifyPathIntellisense,
+            );
         }
 
         test "Host integration: language feature registration reaches the workbench registries" {

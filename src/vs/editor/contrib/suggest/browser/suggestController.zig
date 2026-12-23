@@ -553,8 +553,17 @@ pub const SuggestController = struct {
 
     fn acceptSelected(self: *SuggestController, toggle_mode: bool) !bool {
         const host = self.host orelse return false;
+        defer self.model.clearAcceptedCompletionDisposables();
         const selected_item = self.model.selectedItem();
-        const completion_command = if (selected_item) |item| item.command else null;
+        // Accepting resets the suggest session arena, which owns the command
+        // strings and arguments. Keep an owned copy for execution afterwards,
+        // like upstream's retained JS CompletionItem.
+        var command_arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer command_arena.deinit();
+        const completion_command = if (selected_item) |item|
+            if (item.command) |command| try cloneCompletionCommand(command_arena.allocator(), command) else null
+        else
+            null;
         const old_suspend = self.model.suspend_events;
         self.model.suspend_events = true;
         defer self.model.suspend_events = old_suspend;
@@ -632,6 +641,38 @@ pub const SuggestController = struct {
         self.layoutWidgets();
     }
 };
+
+fn cloneCompletionCommand(allocator: Allocator, command: completion.CompletionCommand) Allocator.Error!completion.CompletionCommand {
+    return .{
+        .id = try allocator.dupe(u8, command.id),
+        .title = try allocator.dupe(u8, command.title),
+        .arguments = if (command.arguments) |arguments| try cloneCommandValue(allocator, arguments) else null,
+    };
+}
+
+fn cloneCommandValue(allocator: Allocator, value: std.json.Value) Allocator.Error!std.json.Value {
+    return switch (value) {
+        .null, .bool, .integer, .float => value,
+        .number_string => |text| .{ .number_string = try allocator.dupe(u8, text) },
+        .string => |text| .{ .string = try allocator.dupe(u8, text) },
+        .array => |array| blk: {
+            var copy = std.json.Array.init(allocator);
+            try copy.ensureTotalCapacity(array.items.len);
+            for (array.items) |item| copy.appendAssumeCapacity(try cloneCommandValue(allocator, item));
+            break :blk .{ .array = copy };
+        },
+        .object => |object| blk: {
+            var copy: std.json.ObjectMap = .empty;
+            try copy.ensureUnusedCapacity(allocator, object.count());
+            var iterator = object.iterator();
+            while (iterator.next()) |entry| {
+                const key = try allocator.dupe(u8, entry.key_ptr.*);
+                copy.putAssumeCapacity(key, try cloneCommandValue(allocator, entry.value_ptr.*));
+            }
+            break :blk .{ .object = copy };
+        },
+    };
+}
 
 fn isCtrlSpace(event: *const ui.KeyEvent) bool {
     if (!event.mods.ctrl or event.mods.alt or event.mods.shift) return false;

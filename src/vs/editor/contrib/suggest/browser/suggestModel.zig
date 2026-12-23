@@ -82,6 +82,7 @@ pub const SuggestModel = struct {
     registry: ?*CompletionRegistry = null,
     active_providers: []const completion.CompletionItemProvider = &.{},
     arena: std.heap.ArenaAllocator,
+    accepted_completion_disposables: std.ArrayList(IDisposable) = .empty,
     completion: ?CompletionModel = null,
     session: ?Session = null,
     resolving: ?*const completion.CompletionItem = null,
@@ -203,6 +204,8 @@ pub const SuggestModel = struct {
     pub fn deinit(self: *SuggestModel) void {
         self.unregisterListeners();
         self.resetSession();
+        self.clearAcceptedCompletionDisposables();
+        self.accepted_completion_disposables.deinit(self.allocator);
         self.memory.deinit();
         self.arena.deinit();
     }
@@ -546,6 +549,14 @@ pub const SuggestModel = struct {
         return self.acceptWithMode(false);
     }
 
+    /// Completion commands may refer to provider-owned items (for example
+    /// converted extension commands). Keep those lists alive until the
+    /// controller has executed the accepted item's command.
+    pub fn clearAcceptedCompletionDisposables(self: *SuggestModel) void {
+        for (self.accepted_completion_disposables.items) |item| item.dispose();
+        self.accepted_completion_disposables.clearRetainingCapacity();
+    }
+
     pub fn acceptWithMode(self: *SuggestModel, toggle_mode: bool) !?AcceptResult {
         const replace = self.insert_mode_replace != toggle_mode;
         const old_suspend = self.suspend_events;
@@ -630,7 +641,7 @@ pub const SuggestModel = struct {
                 try self.editor.setSelections(selections_after);
             }
         }
-        self.cancel();
+        self.resetSessionKeepingLists();
         return .{};
     }
 
@@ -660,7 +671,7 @@ pub const SuggestModel = struct {
             .overwrite_after = overwrite_after,
             .overtyping_capturer = self.overtyping_capturer,
         });
-        self.cancel();
+        self.resetSessionKeepingLists();
         return .{ .inserted_snippet = true };
     }
 
@@ -846,6 +857,14 @@ pub const SuggestModel = struct {
     }
 
     fn resetSession(self: *SuggestModel) void {
+        self.resetSessionInternal(false);
+    }
+
+    fn resetSessionKeepingLists(self: *SuggestModel) void {
+        self.resetSessionInternal(true);
+    }
+
+    fn resetSessionInternal(self: *SuggestModel, keep_lists: bool) void {
         self.cancelResolve();
         self.refilter_task.schedule(null);
         if (self.completion) |*model| model.deinit();
@@ -854,6 +873,12 @@ pub const SuggestModel = struct {
         self.empty_explicit = false;
         if (self.session) |*session| {
             for (session.pending.items) |pending| pending.request.cancel(pending.request.context);
+            if (keep_lists) {
+                for (session.lists.items) |list| {
+                    self.accepted_completion_disposables.append(self.allocator, list) catch list.dispose();
+                }
+                session.lists.clearRetainingCapacity();
+            }
             session.deinit();
         }
         self.session = null;

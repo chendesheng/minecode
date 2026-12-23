@@ -12,6 +12,9 @@ const TestModel = @import("../../../../editor/test/common/port/testSupport.zig")
 const Fake = struct {
     request_calls: usize = 0,
     released: ?i64 = null,
+    completion_command_id: ?[]const u8 = null,
+    completion_command_ident: ?[]const u8 = null,
+    completion_command_arguments_json: ?[]const u8 = null,
     arena: std.heap.ArenaAllocator,
 
     fn request(context: *anyopaque, allocator: std.mem.Allocator, method: []const u8, args: []const rpc.Arg, token: ?@import("../../../../base/common/cancellation.zig").CancellationToken, timeout_ms: u32) anyerror!std.json.Value {
@@ -56,6 +59,11 @@ const Fake = struct {
             try item.put(self.arena.allocator(), "x", try std.json.parseFromSliceLeaky(std.json.Value, self.arena.allocator(), "[7,0]", .{}));
             try item.put(self.arena.allocator(), "a", .{ .string = "fake" });
             try item.put(self.arena.allocator(), "h", .{ .string = "fake" });
+            if (self.completion_command_id) |id| try item.put(self.arena.allocator(), "o", .{ .string = id });
+            if (self.completion_command_ident) |ident| try item.put(self.arena.allocator(), "n", .{ .string = ident });
+            if (self.completion_command_arguments_json) |arguments| {
+                try item.put(self.arena.allocator(), "p", try std.json.parseFromSliceLeaky(std.json.Value, self.arena.allocator(), arguments, .{}));
+            }
             var items = std.json.Array.init(self.arena.allocator());
             try items.append(.{ .object = item });
             var object: std.json.ObjectMap = .empty;
@@ -194,6 +202,85 @@ test "mainThreadLanguageFeatures: completion registration and result conversion"
     try std.testing.expect(item.documentation_is_markdown);
     list.dispose();
     try std.testing.expectEqual(@as(?i64, 7), fake.released);
+}
+
+test "mainThreadLanguageFeatures: completion items decode suggestion commands" {
+    const allocator = std.testing.allocator;
+    var model = try TestModel.init(allocator, "hello", "typescript");
+    defer model.deinit();
+    var features = LanguageFeaturesService.init(allocator);
+    defer features.deinit();
+    var fake = Fake{ .arena = std.heap.ArenaAllocator.init(allocator) };
+    defer fake.arena.deinit();
+    var actor = MainThreadLanguageFeatures.init(allocator, &features, .{
+        .context = &fake,
+        .request = Fake.request,
+        .notify = Fake.notify,
+    });
+    defer actor.deinit();
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const selectors = try std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), "[{\"language\":\"*\"}]", .{});
+    const register_args = [_]rpc.Arg{
+        .{ .json = .{ .integer = 2 } },
+        .{ .json = selectors },
+        .{ .json = .{ .array = std.json.Array.init(arena.allocator()) } },
+        .{ .json = .{ .bool = false } },
+        .{ .json = .{ .object = .empty } },
+    };
+    _ = try actor.invoke("$registerCompletionsProvider", &register_args, null, arena.allocator());
+    const providers = try features.completion_provider.ordered(arena.allocator(), model.model, false);
+    try std.testing.expectEqual(@as(usize, 1), providers.len);
+    const Position = @import("../../../../editor/common/core/position.zig").Position;
+    const CancellationToken = @import("../../../../base/common/cancellation.zig").CancellationToken;
+
+    fake.completion_command_id = "test.afterAccept";
+    fake.completion_command_arguments_json = "[3,\"x\"]";
+    const direct = try providers[0].provide_completion_items(
+        providers[0].context,
+        arena.allocator(),
+        model.model.interface(),
+        Position.init(1, 1),
+        .{},
+        CancellationToken.None,
+    );
+    defer direct.dispose();
+    const direct_command = direct.items[0].command.?;
+    try std.testing.expectEqualStrings("test.afterAccept", direct_command.id);
+    try std.testing.expectEqualStrings("", direct_command.title);
+    try std.testing.expectEqual(@as(i64, 3), direct_command.arguments.?.array.items[0].integer);
+    try std.testing.expectEqualStrings("x", direct_command.arguments.?.array.items[1].string);
+
+    // A delegated command sends the command ident as its sole argument,
+    // ignoring commandArguments just like upstream _inflateSuggestDto.
+    fake.completion_command_id = "__vscDelegatingCommand";
+    fake.completion_command_ident = "__vscCachedCommand";
+    const delegated = try providers[0].provide_completion_items(
+        providers[0].context,
+        arena.allocator(),
+        model.model.interface(),
+        Position.init(1, 1),
+        .{},
+        CancellationToken.None,
+    );
+    defer delegated.dispose();
+    const delegated_command = delegated.items[0].command.?;
+    try std.testing.expectEqualStrings("__vscDelegatingCommand", delegated_command.id);
+    try std.testing.expectEqual(@as(usize, 1), delegated_command.arguments.?.array.items.len);
+    try std.testing.expectEqualStrings("__vscCachedCommand", delegated_command.arguments.?.array.items[0].string);
+
+    fake.completion_command_id = null;
+    fake.completion_command_ident = "__vscWithoutCommand";
+    const plain = try providers[0].provide_completion_items(
+        providers[0].context,
+        arena.allocator(),
+        model.model.interface(),
+        Position.init(1, 1),
+        .{},
+        CancellationToken.None,
+    );
+    defer plain.dispose();
+    try std.testing.expect(plain.items[0].command == null);
 }
 
 test "mainThreadLanguageFeatures: declaration, implementation and type definition conversion" {

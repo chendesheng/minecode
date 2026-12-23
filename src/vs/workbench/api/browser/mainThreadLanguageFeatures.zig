@@ -1580,10 +1580,13 @@ pub const MainThreadLanguageFeatures = struct {
         const scratch = arena.allocator();
         const args = try completionArgs(scratch, state.registration.handle, model, position, trigger);
         const reply = self.call(scratch, "$provideCompletionItems", args, token, timeout_default_ms) catch return .{};
-        return parseCompletionReply(allocator, self.proxy, state.registration.handle, model, reply);
+        return parseCompletionReply(allocator, self.allocator, self.proxy, state.registration.handle, model, reply);
     }
 
+    /// Owned by the actor allocator, not the suggestion session arena, so the
+    /// cache survives session reset until the accepted item's command runs.
     const CompletionCache = struct {
+        allocator: Allocator,
         proxy: HostProxy,
         handle: u32,
         id: i64,
@@ -1591,17 +1594,18 @@ pub const MainThreadLanguageFeatures = struct {
         fn release(self: *CompletionCache) void {
             const args = [_]rpc.Arg{ .{ .json = .{ .integer = self.handle } }, .{ .json = .{ .integer = self.id } } };
             self.proxy.notify(self.proxy.context, "$releaseCompletionItems", &args) catch {};
+            self.allocator.destroy(self);
         }
     };
 
-    fn parseCompletionReply(allocator: Allocator, proxy: HostProxy, handle: u32, model: ITextModel, reply: std.json.Value) !completion.CompletionList {
+    fn parseCompletionReply(allocator: Allocator, cache_allocator: Allocator, proxy: HostProxy, handle: u32, model: ITextModel, reply: std.json.Value) !completion.CompletionList {
         if (reply != .object) return .{};
         const object = reply.object;
         var disposable: IDisposable = .none;
         if (object.get("x")) |cache| {
             if (cache == .integer) {
-                const owner = try allocator.create(CompletionCache);
-                owner.* = .{ .proxy = proxy, .handle = handle, .id = cache.integer };
+                const owner = try cache_allocator.create(CompletionCache);
+                owner.* = .{ .allocator = cache_allocator, .proxy = proxy, .handle = handle, .id = cache.integer };
                 disposable = .from(CompletionCache, owner, CompletionCache.release);
             }
         }
@@ -1687,6 +1691,7 @@ pub const MainThreadLanguageFeatures = struct {
 
     const CompletionAsyncRequest = struct {
         allocator: Allocator,
+        cache_allocator: Allocator,
         model: ITextModel,
         proxy: HostProxy,
         handle: u32,
@@ -1712,7 +1717,7 @@ pub const MainThreadLanguageFeatures = struct {
             const self: *CompletionAsyncRequest = @ptrCast(@alignCast(context));
             self.pending = null;
             const result: anyerror!completion.CompletionList = switch (reply) {
-                .json => |value| parseCompletionReply(self.allocator, self.proxy, self.handle, self.model, value),
+                .json => |value| parseCompletionReply(self.allocator, self.cache_allocator, self.proxy, self.handle, self.model, value),
                 .err => error.RequestFailed,
                 else => .{},
             };
@@ -1731,7 +1736,7 @@ pub const MainThreadLanguageFeatures = struct {
         const handle = state.registration.handle;
         const args = try completionArgs(scratch.allocator(), handle, model, position, trigger);
         const pending = try allocator.create(CompletionAsyncRequest);
-        pending.* = .{ .allocator = allocator, .model = model, .proxy = proxy, .handle = handle };
+        pending.* = .{ .allocator = allocator, .cache_allocator = state.registration.owner.allocator, .model = model, .proxy = proxy, .handle = handle };
         pending.pending = try request(proxy.context, "$provideCompletionItems", args, .{ .context = pending, .callback = CompletionAsyncRequest.ready });
         return .{ .context = pending, .on_complete = CompletionAsyncRequest.onComplete, .cancel = CompletionAsyncRequest.cancel };
     }
@@ -2859,6 +2864,7 @@ fn parseCompletionItem(allocator: Allocator, object: std.json.ObjectMap, default
     const edit = object.get("j") orelse default_range;
     const range = if (edit) |value| completionRange(value, positions, "replace") else null;
     const insert_range = if (edit) |value| completionRange(value, positions, "insert") else null;
+    const command = try parseCompletionCommand(allocator, object);
     return .{
         .label = label,
         .structured_label = label_value == .object,
@@ -2880,6 +2886,31 @@ fn parseCompletionItem(allocator: Allocator, object: std.json.ObjectMap, default
         .commit_characters = try commit.toOwnedSlice(allocator),
         .preselect = boolValue(object.get("g")),
         .tags = tags,
+        .command = command,
+    };
+}
+
+/// Decodes the split command fields of `ISuggestDataDto` the same way as
+/// upstream `MainThreadLanguageFeatures._inflateSuggestDto`.
+fn parseCompletionCommand(allocator: Allocator, object: std.json.ObjectMap) !?completion.CompletionCommand {
+    const id_value = object.get("o") orelse return null;
+    if (id_value != .string or id_value.string.len == 0) return null;
+    const ident_value = object.get("n");
+    const ident: ?[]const u8 = if (ident_value) |value|
+        if (value == .string and value.string.len > 0) try allocator.dupe(u8, value.string) else null
+    else
+        null;
+    const arguments: ?std.json.Value = if (ident) |value| blk: {
+        var args = std.json.Array.init(allocator);
+        try args.append(.{ .string = value });
+        break :blk .{ .array = args };
+    } else if (object.get("p")) |args|
+        try rpc.cloneJsonValue(allocator, args)
+    else
+        null;
+    return .{
+        .id = try allocator.dupe(u8, id_value.string),
+        .arguments = arguments,
     };
 }
 

@@ -1,0 +1,41 @@
+{
+  "name": "path-completion-fixture",
+  "publisher": "minecode",
+  "version": "1.0.0",
+  "engines": { "vscode": "^1.74.0" },
+  "main": "./extension.js",
+  "activationEvents": ["*"],
+  "contributes": {
+    "commands": [
+      { "command": "fixture.pathCommand", "title": "Path command" },
+      { "command": "fixture.pathCommandCalls", "title": "Path command calls" },
+      { "command": "fixture.pathProbe", "title": "Path probe" },
+      { "command": "fixture.pathWatcherEvents", "title": "Path watcher events" }
+    ],
+    "configuration": {
+      "title": "Path completion fixture",
+      "properties": {
+        "pathCompletionFixture.autoSlashAfterDirectory": {
+          "type": "boolean",
+          "default": false
+        },
+        "pathCompletionFixture.autoTriggerNextSuggestion": {
+          "type": "boolean",
+          "default": false
+        },
+        "pathCompletionFixture.showHiddenFiles": {
+          "type": "boolean",
+          "default": false
+        },
+        "pathCompletionFixture.commandOnAccept": {
+          "type": "boolean",
+          "default": false
+        },
+        "pathCompletionFixture.mappings": {
+          "type": "object",
+          "default": {}
+        }
+      }
+    }
+  }
+}

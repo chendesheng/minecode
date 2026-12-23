@@ -20,6 +20,10 @@ pub fn Tests(comptime ViewType: type) type {
             editor_focused: bool = true,
             frames: usize = 0,
             command_runs: usize = 0,
+            last_command_id: [64]u8 = undefined,
+            last_command_id_len: usize = 0,
+            last_command_arg: [16]u8 = undefined,
+            last_command_arg_len: usize = 0,
 
             fn textHeight(context: *anyopaque) usize {
                 const self: *Harness = @ptrCast(@alignCast(context));
@@ -42,9 +46,18 @@ pub fn Tests(comptime ViewType: type) type {
                 return self.editor_focused;
             }
 
-            fn executeCommand(context: *anyopaque, _: @import("../../../../common/languages.zig").Command) anyerror!void {
+            fn executeCommand(context: *anyopaque, command: @import("../../../../common/languages.zig").Command) anyerror!void {
                 const self: *Harness = @ptrCast(@alignCast(context));
                 self.command_runs += 1;
+                self.last_command_id_len = @min(command.id.len, self.last_command_id.len);
+                @memcpy(self.last_command_id[0..self.last_command_id_len], command.id[0..self.last_command_id_len]);
+                if (command.arguments) |arguments| {
+                    if (arguments == .array and arguments.array.items.len > 0 and arguments.array.items[0] == .string) {
+                        const text = arguments.array.items[0].string;
+                        self.last_command_arg_len = @min(text.len, self.last_command_arg.len);
+                        @memcpy(self.last_command_arg[0..self.last_command_arg_len], text[0..self.last_command_arg_len]);
+                    }
+                }
             }
         };
 
@@ -275,6 +288,73 @@ pub fn Tests(comptime ViewType: type) type {
             const line = try editor.model.getLineContent(1);
             defer line.deinit();
             try std.testing.expectEqualStrings("a", line.items);
+        }
+
+        test "SuggestController: accepted completion commands survive session reset" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const editor = try editor_all.createFromText(allocator, io, "a", "test.txt", 40, 8);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            const Owner = struct {
+                id_text: ?[]u8 = null,
+                arg_text: ?[]u8 = null,
+                disposed: bool = false,
+
+                fn dispose(context: *anyopaque) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    if (self.id_text) |text| @memset(text, 'x');
+                    if (self.arg_text) |text| @memset(text, 'y');
+                    self.disposed = true;
+                }
+            };
+            const Provider = struct {
+                owner: *Owner,
+
+                fn interface(self: *@This()) completion.CompletionItemProvider {
+                    return .{ .context = self, .provide_completion_items = provide };
+                }
+
+                fn provide(context: *anyopaque, arena: std.mem.Allocator, _: ITextModel, _: Position, _: completion.CompletionContext, _: CancellationToken) anyerror!completion.CompletionList {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    const id_text = try arena.dupe(u8, "test.afterAccept");
+                    const arg_text = try arena.dupe(u8, "arg");
+                    self.owner.id_text = id_text;
+                    self.owner.arg_text = arg_text;
+                    var arguments = std.json.Array.init(arena);
+                    try arguments.append(.{ .string = arg_text });
+                    const items = try arena.alloc(completion.CompletionItem, 1);
+                    items[0] = .{
+                        .label = try arena.dupe(u8, "alpha"),
+                        .insert_text = try arena.dupe(u8, "alpha"),
+                        .command = .{
+                            .id = id_text,
+                            .title = try arena.dupe(u8, "After accept"),
+                            .arguments = .{ .array = arguments },
+                        },
+                    };
+                    return .{
+                        .items = items,
+                        .disposable = .{ .context = self.owner, .disposeFn = Owner.dispose },
+                    };
+                }
+            };
+            var owner = Owner{};
+            var provider = Provider{ .owner = &owner };
+            const providers = [_]completion.CompletionItemProvider{provider.interface()};
+            var harness = makeHarness(editor);
+            const controller = try makeController(allocator, editor, &harness, &providers);
+            defer controller.deinit();
+            _ = try controller.model.triggerExplicit(0);
+            _ = try controller.onTick(10);
+            var enter = ui.KeyEvent{ .key = .enter };
+            try std.testing.expect(try controller.handleKey(&enter, 0));
+            try std.testing.expect(owner.disposed);
+            try std.testing.expectEqual(@as(usize, 1), harness.command_runs);
+            try std.testing.expectEqualStrings("test.afterAccept", harness.last_command_id[0..harness.last_command_id_len]);
+            try std.testing.expectEqualStrings("arg", harness.last_command_arg[0..harness.last_command_arg_len]);
         }
 
         test "SuggestController: deferred provider results refilter the open session" {

@@ -407,6 +407,17 @@
           "license_url": "https://open-vsx.org/api/gleam/gleam/2.13.1/file/LICENSE.txt",
           "dependencies": [],
           "pack": []
+        },
+        {
+          "identifier": "christian-kohler.path-intellisense",
+          "version": "2.8.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/christian-kohler/path-intellisense/2.8.0/file/christian-kohler.path-intellisense-2.8.0.vsix",
+          "sha256": "a856e4436f4d9b4b03d581ec10f826fe79eeb6cb34f5eb9d5b013fd817aeb940",
+          "license": "MIT",
+          "license_url": "https://open-vsx.org/api/christian-kohler/path-intellisense/2.8.0/file/LICENSE.txt",
+          "dependencies": [],
+          "pack": []
         }
       ],
       "unavailable": [
@@ -819,6 +830,17 @@
           "license_url": "https://open-vsx.org/api/gleam/gleam/2.13.1/file/LICENSE.txt",
           "dependencies": [],
           "pack": []
+        },
+        {
+          "identifier": "christian-kohler.path-intellisense",
+          "version": "2.8.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/christian-kohler/path-intellisense/2.8.0/file/christian-kohler.path-intellisense-2.8.0.vsix",
+          "sha256": "a856e4436f4d9b4b03d581ec10f826fe79eeb6cb34f5eb9d5b013fd817aeb940",
+          "license": "MIT",
+          "license_url": "https://open-vsx.org/api/christian-kohler/path-intellisense/2.8.0/file/LICENSE.txt",
+          "dependencies": [],
+          "pack": []
         }
       ],
       "unavailable": [
@@ -1229,6 +1251,17 @@
           "sha256": "f31dd8233125757daeae7163a665bf467f7530b82ab35e62ed8a5b681528955b",
           "license": null,
           "license_url": "https://open-vsx.org/api/gleam/gleam/2.13.1/file/LICENSE.txt",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "christian-kohler.path-intellisense",
+          "version": "2.8.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/christian-kohler/path-intellisense/2.8.0/file/christian-kohler.path-intellisense-2.8.0.vsix",
+          "sha256": "a856e4436f4d9b4b03d581ec10f826fe79eeb6cb34f5eb9d5b013fd817aeb940",
+          "license": "MIT",
+          "license_url": "https://open-vsx.org/api/christian-kohler/path-intellisense/2.8.0/file/LICENSE.txt",
           "dependencies": [],
           "pack": []
         }
