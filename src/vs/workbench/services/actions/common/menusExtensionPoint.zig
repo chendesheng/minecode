@@ -7,6 +7,7 @@ const features = @import("../../extensionManagement/common/extensionFeatures.zig
 const Allocator = std.mem.Allocator;
 const context_keys = @import("../../../../platform/contextkey/common/contextkey.zig");
 const actions = @import("../../../../platform/actions/common/actions.zig");
+const Completion = @import("../../../../platform/commands/common/commands.zig").Completion;
 const CommandRegistry = @import("../../../browser/commands.zig").CommandRegistry;
 const ExtensionDescription = @import("../../extensions/common/extensionHostManager.zig").ExtensionDescription;
 
@@ -146,6 +147,7 @@ pub const CommandsExtensionPoint = struct {
     pub const Host = struct {
         context: *anyopaque,
         execute: *const fn (*anyopaque, []const u8, []const std.json.Value) anyerror!void,
+        execute_async: ?*const fn (*anyopaque, []const u8, []const std.json.Value, Completion) anyerror!void = null,
     };
 
     const Binding = struct {
@@ -158,6 +160,11 @@ pub const CommandsExtensionPoint = struct {
         fn run(context: *anyopaque) !void {
             const self: *Binding = @ptrCast(@alignCast(context));
             try self.host.execute(self.host.context, self.id, &.{});
+        }
+
+        fn runAsync(context: *anyopaque, args: []const std.json.Value, completion: Completion) !void {
+            const self: *Binding = @ptrCast(@alignCast(context));
+            try self.host.execute_async.?(self.host.context, self.id, args, completion);
         }
 
         fn runWithArgument(context: *anyopaque, argument: @import("../../../../platform/commands/common/commands.zig").CommandArgument) !void {
@@ -245,7 +252,7 @@ pub const CommandsExtensionPoint = struct {
         const category = try a.dupe(u8, declaredText(features.property(declaration.item, "category")) orelse "");
         const palette = try paletteCondition(a, declaration.points, id);
         try self.declarations.ensureUnusedCapacity(self.allocator, 1);
-        try self.registry.registerCommand(.{ .id = binding.id, .context = binding, .run = Binding.run, .run_with_argument = Binding.runWithArgument }, .{
+        try self.registry.registerCommand(.{ .id = binding.id, .context = binding, .run = Binding.run, .run_with_argument = Binding.runWithArgument, .run_async = if (binding.host.execute_async != null) Binding.runAsync else null }, .{
             .id = binding.id,
             .title = title,
             .category = category,

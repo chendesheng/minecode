@@ -1373,6 +1373,84 @@ test "Workbench: a diff returns to side by side after widening the window" {
     try std.testing.expect(widget.inlineMode());
 }
 
+test "Workbench: runCommands validates before executing and waits for each result" {
+    const command_api = @import("../vs/platform/commands/common/commands.zig");
+    const Probe = struct {
+        value: usize = 0,
+        pending: ?command_api.Completion = null,
+
+        fn append(ctx: *anyopaque) !void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.value = 10 * self.value + 1;
+        }
+
+        fn appendArgs(ctx: *anyopaque, input: command_api.CommandArgument) !void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            for (input.jsonArguments() orelse return error.InvalidArgument) |arg| {
+                const digit = if (arg == .object) arg.object.get("digit").? else arg;
+                self.value = 10 * self.value + @as(usize, @intCast(digit.integer));
+            }
+        }
+
+        fn start(ctx: *anyopaque, _: []const std.json.Value, done: command_api.Completion) !void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.pending = done;
+        }
+
+        fn fail(_: *anyopaque) !void {
+            return error.CommandFailed;
+        }
+
+        fn run(action: command_api.Command, json: []const u8) !void {
+            const input = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, json, .{});
+            defer input.deinit();
+            try action.executeJson(std.testing.allocator, &.{input.value});
+        }
+    };
+
+    const window = try TestWindow.init(std.testing.allocator, std.testing.io, &.{}, 80, 24);
+    defer window.deinit();
+    const wb = window.workbench;
+    var probe = Probe{};
+    try wb.commands.platform.register(.{ .context = &probe, .id = "test.append", .run = Probe.append, .run_with_argument = Probe.appendArgs });
+    try wb.commands.platform.register(.{ .context = &probe, .id = "test.wait", .run = Probe.fail, .run_async = Probe.start });
+    try wb.commands.platform.register(.{ .context = &probe, .id = "test.fail", .run = Probe.fail });
+    const action = wb.commands.get("runCommands") orelse return error.MissingCommand;
+    const notifications = &wb.notification_service.model.notifications;
+    const initial = notifications.items.len;
+    try Probe.run(action,
+        \\{"commands":["test.append",null]}
+    );
+    try std.testing.expectEqual(initial + 1, notifications.items.len);
+    try std.testing.expectEqual(.Error, notifications.items[0].severity);
+    try Probe.run(action,
+        \\{"commands":[]}
+    );
+    try std.testing.expectEqual(.Warning, notifications.items[0].severity);
+    try std.testing.expectEqual(0, probe.value);
+    try Probe.run(action,
+        \\{"commands":["test.append",{"command":"test.append","args":{"digit":2}},
+        \\ {"command":"runCommands","args":{"commands":["test.wait",{"command":"test.append","args":[3,4]}]}},
+        \\ {"command":"test.append","args":5}]}
+    );
+    try std.testing.expectEqual(12, probe.value);
+    const pending = probe.pending orelse return error.MissingCompletion;
+    pending.finish(pending.context, null);
+    try std.testing.expectEqual(12345, probe.value);
+    try Probe.run(action,
+        \\{"commands":["test.fail","test.append"]}
+    );
+    try Probe.run(action,
+        \\{"commands":["test.unknown","test.append"]}
+    );
+    try Probe.run(action,
+        \\{"commands":["test.wait","test.append"]}
+    );
+    probe.pending.?.finish(probe.pending.?.context, error.Canceled);
+    try std.testing.expectEqual(12345, probe.value);
+    try std.testing.expectEqual(initial + 4, notifications.items.len);
+}
+
 test "Workbench: user keybindings override defaults, honor when and removals" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

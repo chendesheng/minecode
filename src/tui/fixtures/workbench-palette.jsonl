@@ -17,6 +17,7 @@
 ["workbench.action.tasks.openUserTasks","Open User Tasks","Tasks","",true,false,false,true,true]
 ["workbench.action.tasks.openWorkspaceFileTasks","Open Workspace Tasks","Tasks","",true,false,false,true,true]
 ["workbench.action.tasks.showLog","Show Task Log","Tasks","",true,false,false,true,true]
+["runCommands","Run Commands","","",false,false,false,false,false]
 ["workbench.action.quickOpen","Go to File...","File","",true,false,false,true,true]
 ["editor.action.webvieweditor.showFind","Show find","","",false,false,false,false,false]
 ["editor.action.webvieweditor.hideFind","Stop find","","",false,false,false,false,false]

@@ -48,7 +48,7 @@ pub const IKeybindingRule = struct {
     /// from the command, so declarations placed next to a command may omit it.
     id: []const u8 = "",
     weight: i64,
-    args: ?*const anyopaque = null,
+    args: ?*const std.json.Value = null,
     when: ?*const contextkey.Expr = null,
     bindings: IKeybindings = .{},
 };
@@ -56,7 +56,7 @@ pub const IKeybindingRule = struct {
 pub const IKeybindingItem = struct {
     keybinding: ?Keybinding,
     command: ?[]const u8,
-    commandArgs: ?*const anyopaque,
+    commandArgs: ?*const std.json.Value,
     when: ?*const contextkey.Expr,
     weight1: i64,
     weight2: i64,
@@ -75,7 +75,7 @@ pub const IKeybindingItem = struct {
 pub const IExtensionKeybindingRule = struct {
     keybinding: ?Keybinding,
     id: []const u8,
-    args: ?*const anyopaque = null,
+    args: ?*const std.json.Value = null,
     weight: i64,
     when: ?*const contextkey.Expr = null,
     extension_id: ?[]const u8 = null,

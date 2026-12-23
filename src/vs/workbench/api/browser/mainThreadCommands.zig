@@ -20,7 +20,10 @@ const CommandRegistry = @import("../../browser/commands.zig").CommandRegistry;
 const extension_points = @import("../../services/extensions/common/extensionsRegistry.zig");
 const Disposable = @import("../../../base/common/lifecycle.zig").IDisposable;
 
+const Completion = @import("../../../platform/commands/common/commands.zig").Completion;
+
 const ContributedCommand = struct {
+    owner: *MainThreadCommands,
     host: *manager.HostManager,
     id: []const u8,
     arena: std.heap.ArenaAllocator,
@@ -28,6 +31,11 @@ const ContributedCommand = struct {
     fn run(context: *anyopaque) !void {
         const self: *@This() = @ptrCast(@alignCast(context));
         try self.host.executeContributedCommand(self.id, &.{});
+    }
+
+    fn runAsync(context: *anyopaque, args: []const std.json.Value, completion: Completion) !void {
+        const self: *ContributedCommand = @ptrCast(@alignCast(context));
+        try MainThreadCommands.executeAsync(self.owner, self.id, args, completion);
     }
 
     fn runWithArgument(context: *anyopaque, argument: @import("../../../platform/commands/common/commands.zig").CommandArgument) !void {
@@ -97,7 +105,7 @@ pub const MainThreadCommands = struct {
     /// activated. Runtime registrations below remain a separate lifecycle.
     pub fn attachDeclarations(self: *MainThreadCommands, window: ?*Window) !void {
         self.window = window;
-        self.declarations = .init(self.allocator, self.registry, .{ .context = self, .execute = executeDeclared });
+        self.declarations = .init(self.allocator, self.registry, .{ .context = self, .execute = executeDeclared, .execute_async = executeAsync });
         errdefer {
             self.declarations.?.deinit();
             self.declarations = null;
@@ -133,7 +141,19 @@ pub const MainThreadCommands = struct {
         try self.activations.concurrent(window.io, ActivationRequest.run, .{ request, null, 0 });
     }
 
+    // A sequence needs the actual extension reply, including for commands
+    // already activated. Reuse the activation fiber and its cancellation.
+    fn executeAsync(context: *anyopaque, id: []const u8, args: []const std.json.Value, completion: Completion) !void {
+        const self: *MainThreadCommands = @ptrCast(@alignCast(context));
+        const window = self.window orelse return error.ExtensionHostUnavailable;
+        const request = try ActivationRequest.create(self, id, args, false);
+        errdefer request.destroy();
+        request.completion = completion;
+        try self.activations.concurrent(window.io, ActivationRequest.run, .{ request, null, 0 });
+    }
+
     const ActivationRequest = struct {
+        completion: ?Completion = null,
         owner: *MainThreadCommands,
         arena: std.heap.ArenaAllocator,
         id: []const u8,
@@ -169,12 +189,14 @@ pub const MainThreadCommands = struct {
         fn run(self: *ActivationRequest, channel: ?*rpc.RpcProtocol, request_id: u32) void {
             defer self.destroy();
             const value = self.activateAndExecute() catch |err| {
+                if (self.completion) |done| return done.finish(done.context, err);
                 if (channel) |reply_channel| {
                     const message = if (err == error.RetryContributedCommand) "$executeCommand:retry" else @errorName(err);
                     reply_channel.sendReply(request_id, .{ .err = .{ .name = "Error", .message = message } });
                 } else if (err != error.Canceled) std.log.scoped(.extension_commands).warn("Command {s} failed: {s}", .{ self.id, @errorName(err) });
                 return;
             };
+            if (self.completion) |done| return done.finish(done.context, null);
             if (channel) |reply_channel| reply_channel.sendReply(request_id, .{ .json = value });
         }
 
@@ -211,9 +233,9 @@ pub const MainThreadCommands = struct {
         // converted CodeLens commands) still execute but have no palette row.
         const binding = try self.allocator.create(ContributedCommand);
         errdefer self.allocator.destroy(binding);
-        binding.* = .{ .host = self.host, .id = id, .arena = .init(self.allocator) };
+        binding.* = .{ .owner = self, .host = self.host, .id = id, .arena = .init(self.allocator) };
         errdefer binding.arena.deinit();
-        try self.registry.registerCommand(.{ .id = id, .context = binding, .run = ContributedCommand.run, .run_with_argument = ContributedCommand.runWithArgument }, .{ .id = id, .title = id }, .{ .show_in_palette = false });
+        try self.registry.registerCommand(.{ .id = id, .context = binding, .run = ContributedCommand.run, .run_with_argument = ContributedCommand.runWithArgument, .run_async = ContributedCommand.runAsync }, .{ .id = id, .title = id }, .{ .show_in_palette = false });
         return binding;
     }
 

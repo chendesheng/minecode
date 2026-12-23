@@ -41,6 +41,7 @@ pub const CommandRegistry = struct {
     bindings: KeybindingsRegistry,
     context_keys: ?contextkey.IContextKeyService = null,
     platform: platform_commands.CommandRegistry,
+    on_did_change_commands: @import("../../base/common/event.zig").Emitter([]const u8),
     editor_available_context: ?*anyopaque = null,
     is_editor_available: ?*const fn (context: *anyopaque) bool = null,
 
@@ -50,12 +51,14 @@ pub const CommandRegistry = struct {
             .menus = actions.MenuRegistry.init(allocator),
             .bindings = KeybindingsRegistry.init(allocator),
             .platform = platform_commands.CommandRegistry.init(allocator),
+            .on_did_change_commands = .init(allocator),
         };
     }
 
     pub fn deinit(self: *CommandRegistry) void {
         var iterator = self.registrations.valueIterator();
         while (iterator.next()) |registration| if (registration.action_registration) |action| action.dispose();
+        self.on_did_change_commands.deinit();
         self.bindings.deinit();
         self.platform.deinit();
         self.registrations.deinit(self.allocator);
@@ -140,6 +143,7 @@ pub const CommandRegistry = struct {
             action.dispose();
         };
         self.registrations.getPtr(command.id).?.* = registration;
+        if (previous_command == null) self.on_did_change_commands.fire(command.id) catch {};
     }
 
     pub fn execute(self: *const CommandRegistry, id: []const u8) !void {
@@ -148,6 +152,7 @@ pub const CommandRegistry = struct {
 
     pub fn unregister(self: *CommandRegistry, id: []const u8) void {
         const removed = self.registrations.fetchRemove(id) orelse return;
+        defer self.on_did_change_commands.fire(id) catch {};
         if (removed.value.action_registration) |registration| return registration.dispose();
         self.platform.unregister(id);
         if (removed.value.palette_registration) |registration| registration.dispose();

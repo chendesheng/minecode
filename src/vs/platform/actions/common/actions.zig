@@ -631,6 +631,7 @@ pub const Action2 = struct {
     context: *anyopaque,
     run_fn: ActionRun,
     run_with_argument_fn: ?ActionRunWithArgument = null,
+    run_async_fn: ?*const fn (*anyopaque, ServicesAccessor, []const std.json.Value, commands.Completion) anyerror!void = null,
 };
 
 /// Stateless Action2 with a palette entry and an optional workbench shortcut.
@@ -656,6 +657,7 @@ pub const ActionRegistration = struct {
     context: *anyopaque,
     run_fn: ActionRun,
     run_with_argument_fn: ?ActionRunWithArgument = null,
+    run_async_fn: ?*const fn (*anyopaque, ServicesAccessor, []const std.json.Value, commands.Completion) anyerror!void = null,
     menus: std.ArrayList(MenuRegistry.Registration) = .empty,
     palette_item: ?MenuRegistry.Registration = null,
     keybindings: std.ArrayList(keybindings_registry.Registration) = .empty,
@@ -673,6 +675,15 @@ pub const ActionRegistration = struct {
     fn runWithArgument(context: *anyopaque, argument: commands.CommandArgument) !void {
         const self: *ActionRegistration = @ptrCast(@alignCast(context));
         try self.instantiation.invokeFunction(invokeActionWithArgument, .{ self, argument });
+    }
+
+    fn runAsync(context: *anyopaque, args: []const std.json.Value, completion: commands.Completion) !void {
+        const self: *ActionRegistration = @ptrCast(@alignCast(context));
+        try self.instantiation.invokeFunction(invokeAsync, .{ self, args, completion });
+    }
+
+    fn invokeAsync(accessor: ServicesAccessor, self: *ActionRegistration, args: []const std.json.Value, completion: commands.Completion) !void {
+        try self.run_async_fn.?(self.context, accessor, args, completion);
     }
 
     fn invokeActionWithArgument(accessor: ServicesAccessor, self: *ActionRegistration, argument: commands.CommandArgument) !void {
@@ -709,12 +720,13 @@ pub fn registerAction2(registries: ActionRegistries, action2: Action2) !*ActionR
         .context = action2.context,
         .run_fn = action2.run_fn,
         .run_with_argument_fn = action2.run_with_argument_fn,
+        .run_async_fn = action2.run_async_fn,
         .exprs = contextkey.ContextKeyExpr.init(allocator),
     };
     errdefer registration.dispose();
     try registration.menus.ensureTotalCapacity(allocator, action2.menus.len + @as(usize, if (action2.f1) 1 else 0));
     try registration.keybindings.ensureTotalCapacity(allocator, action2.keybindings.len);
-    try registries.commands.register(.{ .id = command.id, .context = registration, .run = ActionRegistration.run, .run_with_argument = ActionRegistration.runWithArgument });
+    try registries.commands.register(.{ .id = command.id, .context = registration, .run = ActionRegistration.run, .run_with_argument = ActionRegistration.runWithArgument, .run_async = if (action2.run_async_fn != null) ActionRegistration.runAsync else null });
     for (action2.menus) |menu| {
         var menu_command = command;
         if (menu.omit_precondition) menu_command.precondition = null;

@@ -25,22 +25,15 @@ pub const ResultKind = enum {
 pub const ResolutionResult = struct {
     kind: ResultKind,
     commandId: ?[]const u8 = null,
-    commandArgs: ?*const anyopaque = null,
+    commandArgs: ?*const std.json.Value = null,
     isBubble: bool = false,
+    /// The terminal modal input adapter yields to explicit user bindings.
+    isUser: bool = false,
+    /// An unmatched continuation must still reach the resolver to cancel.
+    inChordMode: bool = false,
 };
 
 pub const no_matching_kb = ResolutionResult{ .kind = .NoMatchingKb };
-const more_chords_needed = ResolutionResult{ .kind = .MoreChordsNeeded };
-
-fn kbFound(command_id: ?[]const u8, command_args: ?*const anyopaque, is_bubble: bool) ResolutionResult {
-    return .{
-        .kind = .KbFound,
-        .commandId = command_id,
-        .commandArgs = command_args,
-        .isBubble = is_bubble,
-    };
-}
-
 pub const ItemList = []const *const ResolvedKeybindingItem;
 
 pub const Aliases = struct {
@@ -172,8 +165,14 @@ pub const KeybindingResolver = struct {
 
         const result = self.findCommand(context, lookup.items) orelse return no_matching_kb;
 
-        if (pressed.items.len < result.chords.len) return more_chords_needed;
-        return kbFound(result.command, result.commandArgs, result.bubble);
+        if (pressed.items.len < result.chords.len) return .{ .kind = .MoreChordsNeeded, .isUser = !result.isDefault };
+        return .{
+            .kind = .KbFound,
+            .commandId = result.command,
+            .commandArgs = result.commandArgs,
+            .isBubble = result.bubble,
+            .isUser = !result.isDefault,
+        };
     }
 
     fn findCommand(self: *KeybindingResolver, context: contextkey.IContext, matches: []const *const ResolvedKeybindingItem) ?*const ResolvedKeybindingItem {

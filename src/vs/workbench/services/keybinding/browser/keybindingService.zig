@@ -87,6 +87,7 @@ pub const WindowKeybindings = struct {
     editor_defaults: registry_module.KeybindingsRegistry,
     editor_resolver: ?*KeybindingService = null,
     target: ?*Editor = null,
+    command_listener: ?event_mod.SignalSubscription = null,
     user_listener: ?event_mod.SignalSubscription = null,
     on_did_update_keybindings: event_mod.Emitter(void),
 
@@ -98,6 +99,7 @@ pub const WindowKeybindings = struct {
 
     pub fn deinit(self: *WindowKeybindings) void {
         _ = self.window.removeEventListener(.{ .context = self, .key_down = onKeyDown });
+        if (self.command_listener) |listener| listener.dispose();
         if (self.user_listener) |listener| listener.dispose();
         self.on_did_update_keybindings.deinit();
         self.clearResolvers();
@@ -106,6 +108,14 @@ pub const WindowKeybindings = struct {
 
     fn onDidUpdateKeybindings(_: void, window: *ui.Window) !void {
         window.requestPresentation();
+    }
+
+    fn onCommandsChanged(id: []const u8, self: *WindowKeybindings) !void {
+        if (self.current == null) return;
+        const bindings = self.users.current orelse return;
+        for (bindings.userItems()) |item| {
+            if (std.mem.eql(u8, item.command orelse continue, id)) return self.updateResolver();
+        }
     }
 
     fn onUserKeybindingsChanged(_: void, self: *WindowKeybindings) !void {
@@ -203,12 +213,15 @@ pub const WindowKeybindings = struct {
 
     pub fn get(self: *WindowKeybindings) !*KeybindingService {
         if (self.current) |service| return service;
+        if (self.command_listener == null) {
+            self.command_listener = try self.commands.on_did_change_commands.listenDisposable(self, onCommandsChanged);
+        }
         const overrides = try self.users.filteredOverrides(self, isKnownCommand);
         defer self.users.allocator.free(overrides);
         const service = try KeybindingService.initWithOptions(self.allocator, .{
             .rules = self.defaults,
             .contributions = &self.commands.bindings,
-            .executor = .{ .context = self, .execute = executeCommand },
+            .executor = .{ .context = self, .execute = executeCommand, .execute_with_args = executeWithArgs },
             .context = self.context_keys,
             .overrides = overrides,
         });
@@ -228,6 +241,13 @@ pub const WindowKeybindings = struct {
     fn executeCommand(ctx: *anyopaque, id: []const u8) !void {
         const self: *WindowKeybindings = @ptrCast(@alignCast(ctx));
         try self.commands.execute(id);
+    }
+
+    fn executeWithArgs(ctx: *anyopaque, id: []const u8, args: ?*const std.json.Value) !void {
+        const self: *WindowKeybindings = @ptrCast(@alignCast(ctx));
+        const value = args orelse return executeCommand(ctx, id);
+        const command = self.commands.get(id) orelse return error.UnknownCommand;
+        try command.executeJson(self.allocator, &.{value.*});
     }
 
     /// The read-only defaults document includes both terminal dispatch scopes.
@@ -262,6 +282,8 @@ pub const KeybindingService = struct {
     resolver: resolver_module.KeybindingResolver,
     service: AbstractKeybindingService,
     last_command: ?[]const u8 = null,
+    // Commands may activate an extension and invalidate this very resolver.
+    references: usize = 1,
 
     pub fn init(allocator: Allocator, rules: []const registry_module.IKeybindingRule, executor: abstract_mod.CommandExecutor) !*KeybindingService {
         return initWithOptions(allocator, .{ .rules = rules, .executor = executor });
@@ -332,7 +354,7 @@ pub const KeybindingService = struct {
         self.service = AbstractKeybindingService.init(
             allocator,
             self.context.interface(),
-            .{ .context = self, .execute = executeCommand },
+            .{ .context = self, .execute = executeCommand, .execute_with_args = executeWithArgs },
             notificationService(self),
             &self.resolver,
             self,
@@ -345,6 +367,8 @@ pub const KeybindingService = struct {
     }
 
     pub fn deinit(self: *KeybindingService) void {
+        self.references -= 1;
+        if (self.references != 0) return;
         self.service.deinit();
         self.resolver.deinit();
         for (self.items.items) |item| {
@@ -367,6 +391,8 @@ pub const KeybindingService = struct {
 
     /// Dispatches a decoded terminal key. Returns whether the key was consumed.
     pub fn dispatch(self: *KeybindingService, event: input.KeyEvent) bool {
+        self.references += 1;
+        defer self.deinit();
         self.last_command = null;
         // Paste content is text input, never a key press.
         if (event.from_paste) return false;
@@ -407,6 +433,13 @@ pub const KeybindingService = struct {
 
     pub fn lastCommand(self: *const KeybindingService) ?[]const u8 {
         return self.last_command;
+    }
+
+    fn executeWithArgs(context: *anyopaque, id: []const u8, args: ?*const std.json.Value) !void {
+        const self: *KeybindingService = @ptrCast(@alignCast(context));
+        const execute = self.commands.execute_with_args orelse return executeCommand(context, id);
+        self.last_command = id;
+        try execute(self.commands.context, id, args);
     }
 
     fn executeCommand(context: *anyopaque, command_id: []const u8) anyerror!void {

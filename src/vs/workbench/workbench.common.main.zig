@@ -258,6 +258,7 @@ pub const ActionContributions = struct {
 
 pub fn registerActions(commands: *CommandRegistry, instantiation: *InstantiationService, contributions: ActionContributions) !void {
     const panel_actions = @import("browser/parts/panel/panelActions.zig");
+    try commands.registerAction(instantiation, @import("contrib/commands/common/commands.contribution.zig").run_commands);
     try commands.registerAction(instantiation, quick_access_mod.quick_open_action);
     for (@import("contrib/webviewPanel/browser/webviewCommands.zig").actions) |action| try commands.registerAction(instantiation, action);
     for (@import("contrib/mergeEditor/browser/commands/commands.zig").editor_actions) |action| try commands.registerAction(instantiation, action);

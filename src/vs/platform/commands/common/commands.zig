@@ -36,7 +36,16 @@ pub const CommandArgument = struct {
     }
 };
 
+/// An asynchronous handler takes ownership of completion on success. It
+/// must complete once, including on cancellation. Arguments are borrowed
+/// only until the handler returns.
+pub const Completion = struct {
+    context: *anyopaque,
+    finish: *const fn (*anyopaque, ?anyerror) void,
+};
+
 pub const Command = struct {
+    run_async: ?*const fn (*anyopaque, []const std.json.Value, Completion) anyerror!void = null,
     id: []const u8,
     context: *anyopaque,
     run: *const fn (context: *anyopaque) anyerror!void,
@@ -44,6 +53,15 @@ pub const Command = struct {
 
     pub fn execute(self: Command) !void {
         return self.run(self.context);
+    }
+
+    /// Keep the same argument vector as the extension-host command bridge.
+    pub fn executeJson(self: Command, allocator: Allocator, values: []const std.json.Value) !void {
+        if (values.len == 0) return self.execute();
+        var args = std.json.Value{ .array = std.json.Array.init(allocator) };
+        defer args.array.deinit();
+        try args.array.appendSlice(values);
+        try self.executeWithArgument(.from(std.json.Value, &args));
     }
 
     pub fn executeWithArgument(self: Command, argument: CommandArgument) !void {

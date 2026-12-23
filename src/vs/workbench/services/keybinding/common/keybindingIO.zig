@@ -2,8 +2,7 @@
 // `src/vs/workbench/services/keybinding/common/keybindingIO.ts`.
 //
 // The Keyboard Shortcuts editor is not ported. The serializer is ported for
-// the read-only "Default Keyboard Shortcuts (JSON)" view; command `args` are
-// opaque in the port and are not emitted (built-in defaults carry none).
+// the read-only "Default Keyboard Shortcuts (JSON)" view.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const key_bindings = @import("../../../../base/common/keybindings.zig");
@@ -15,9 +14,8 @@ const ResolvedKeybindingItem = resolved_item.ResolvedKeybindingItem;
 pub const UserKeybindingItem = struct {
     keybinding: ?key_bindings.Keybinding,
     command: ?[]const u8,
-    /// Borrows the parsed JSON document; commands in the terminal table do not
-    /// consume arguments yet.
-    command_args: ?*const anyopaque = null,
+    /// Borrows the parsed JSON document until the user bindings reload.
+    command_args: ?*const std.json.Value = null,
     when: ?*const contextkey.Expr = null,
     system_wide: bool = false,
     /// Captures the `key` field exactly as written; `keybinding != null`
@@ -53,7 +51,7 @@ pub fn readUserKeybindingItem(
         if (command_value == .string) item.command = command_value.string;
     }
     if (object.getPtr("args")) |args| {
-        item.command_args = @ptrCast(args);
+        item.command_args = args;
     }
     if (object.get("when")) |when_value| {
         if (when_value == .string and when_value.string.len > 0) {
@@ -197,9 +195,7 @@ fn appendJsonString(list: *std.ArrayList(u8), allocator: Allocator, value: []con
     try list.append(allocator, '"');
 }
 
-/// Port of `KeybindingIO.writeKeybindingItem`. `args` are opaque in the port's
-/// command registry and are therefore not serialized; built-in defaults do not
-/// carry command arguments.
+/// Port of KeybindingIO.writeKeybindingItem.
 pub fn writeKeybindingItem(out: *OutputBuilder, allocator: Allocator, item: *const ResolvedKeybindingItem) !void {
     const resolved = item.resolvedKeybinding orelse return;
     const label = resolved.getUserSettingsLabel() orelse return;
@@ -224,6 +220,12 @@ pub fn writeKeybindingItem(out: *OutputBuilder, allocator: Allocator, item: *con
         defer allocator.free(serialized);
         try line.appendSlice(allocator, ",\n                                     \"when\": ");
         try appendJsonString(&line, allocator, serialized);
+    }
+    if (item.commandArgs) |args| {
+        const serialized = try std.json.Stringify.valueAlloc(allocator, args.*, .{});
+        defer allocator.free(serialized);
+        try line.appendSlice(allocator, ",\n                                     \"args\": ");
+        try line.appendSlice(allocator, serialized);
     }
     if (item.systemWide) {
         try line.appendSlice(allocator, ",\n                                     \"systemWide\": true");

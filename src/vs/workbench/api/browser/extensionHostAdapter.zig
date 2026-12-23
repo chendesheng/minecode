@@ -5838,7 +5838,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try tmp.dir.createDirPath(io, "caller");
             try tmp.dir.createDirPath(io, "target");
             try tmp.dir.writeFile(io, .{ .sub_path = "caller/package.json", .data = "{\"name\":\"lazy-caller\",\"publisher\":\"fixture\",\"version\":\"1.0.0\",\"engines\":{\"vscode\":\"*\"},\"main\":\"./main.js\",\"contributes\":{\"commands\":[{\"command\":\"fixture.lazy.call\",\"title\":\"Lazy Caller\"}]}}" });
-            try tmp.dir.writeFile(io, .{ .sub_path = "caller/main.js", .data = "exports.activate = context => { const vscode = require('vscode'); context.subscriptions.push(vscode.commands.registerCommand('fixture.lazy.call', async () => { const value = await vscode.commands.executeCommand('fixture.lazy.target', { value: 'original' }); await vscode.commands.executeCommand('setContext', 'fixture.lazy.result', value); })); };" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "caller/main.js", .data = "exports.activate = context => { const vscode = require('vscode'); context.subscriptions.push(vscode.commands.registerCommand('fixture.lazy.call', async (input = 'original') => { const value = await vscode.commands.executeCommand('fixture.lazy.target', { value: input }); await vscode.commands.executeCommand('setContext', 'fixture.lazy.result', value); })); };" });
             try tmp.dir.writeFile(io, .{ .sub_path = "target/package.json", .data = "{\"name\":\"lazy-target\",\"publisher\":\"fixture\",\"version\":\"1.0.0\",\"engines\":{\"vscode\":\"*\"},\"main\":\"./main.js\",\"contributes\":{\"commands\":[{\"command\":\"fixture.lazy.target\",\"title\":\"Lazy Target\"}]}}" });
             try tmp.dir.writeFile(io, .{ .sub_path = "target/main.js", .data = "exports.activate = context => context.subscriptions.push(require('vscode').commands.registerCommand('fixture.lazy.target', arg => arg.value + '-ok'));" });
             const caller = try tmp.dir.realPathFileAlloc(io, "caller", a);
@@ -5868,6 +5868,35 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(host.commands_actor.?.registrations.contains("fixture.lazy.call"));
             try std.testing.expect(host.commands_actor.?.registrations.contains("fixture.lazy.target"));
             try std.testing.expectEqualStrings("original-ok", keys.getValue("fixture.lazy.result").string);
+
+            // A native step after an extension command must see its completed
+            // side effects, even when that command awaits another extension.
+            const Probe = struct {
+                keys: @TypeOf(keys),
+                observed: ?bool = null,
+
+                fn run(context: *anyopaque) !void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    const value = self.keys.getValue("fixture.lazy.result");
+                    self.observed = value == .string and std.mem.eql(u8, value.string, "batch-ok");
+                }
+            };
+            var probe = Probe{ .keys = keys };
+            try wb.commands.platform.register(.{ .id = "fixture.observe", .context = &probe, .run = Probe.run });
+            defer wb.commands.platform.unregister("fixture.observe");
+            {
+                const input = try std.json.parseFromSlice(std.json.Value, a,
+                    \\{"commands":[{"command":"fixture.lazy.call","args":"batch"},"fixture.observe"]}
+                , .{});
+                defer input.deinit();
+                try wb.commands.get("runCommands").?.executeJson(a, &.{input.value});
+            }
+            const batch_deadline = time_compat.milliTimestamp(io) + 10_000;
+            while (probe.observed == null and time_compat.milliTimestamp(io) < batch_deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 5);
+            }
+            try std.testing.expect(probe.observed orelse false);
         }
 
         test "Host integration: acknowledged live delta activates added extension and protects active removal" {

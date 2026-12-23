@@ -27,7 +27,7 @@ const TestItem = struct {
     resolved: ?USLayoutResolvedKeybinding,
     item: ResolvedKeybindingItem,
 
-    fn init(self: *TestItem, allocator: Allocator, input: ?key_bindings.KeybindingInput, command: ?[]const u8, args: ?*const anyopaque, when: ?*const contextkey.Expr, is_default: bool) !void {
+    fn init(self: *TestItem, allocator: Allocator, input: ?key_bindings.KeybindingInput, command: ?[]const u8, args: ?*const std.json.Value, when: ?*const contextkey.Expr, is_default: bool) !void {
         if (input) |value| {
             const decoded = (try key_bindings.decodeKeybinding(allocator, value, platform.OS)) orelse return error.MissingKeybinding;
             defer key_bindings.freeChords(allocator, decoded);
@@ -67,7 +67,7 @@ const Harness = struct {
         self.factory.deinit();
     }
 
-    fn kbInput(self: *Harness, input: ?key_bindings.KeybindingInput, command: ?[]const u8, args: ?*const anyopaque, when: ?*const contextkey.Expr, is_default: bool) !*TestItem {
+    fn kbInput(self: *Harness, input: ?key_bindings.KeybindingInput, command: ?[]const u8, args: ?*const std.json.Value, when: ?*const contextkey.Expr, is_default: bool) !*TestItem {
         const item = try self.allocator.create(TestItem);
         errdefer self.allocator.destroy(item);
         try item.init(self.allocator, input, command, args, when, is_default);
@@ -75,11 +75,11 @@ const Harness = struct {
         return item;
     }
 
-    fn kb(self: *Harness, encoded: ?u32, command: ?[]const u8, args: ?*const anyopaque, when: ?*const contextkey.Expr, is_default: bool) !*TestItem {
+    fn kb(self: *Harness, encoded: ?u32, command: ?[]const u8, args: ?*const std.json.Value, when: ?*const contextkey.Expr, is_default: bool) !*TestItem {
         return self.kbInput(if (encoded) |value| .{ .single = value } else null, command, args, when, is_default);
     }
 
-    fn kbChords(self: *Harness, chords: []const u32, command: ?[]const u8, args: ?*const anyopaque, when: ?*const contextkey.Expr, is_default: bool) !*TestItem {
+    fn kbChords(self: *Harness, chords: []const u32, command: ?[]const u8, args: ?*const std.json.Value, when: ?*const contextkey.Expr, is_default: bool) !*TestItem {
         return self.kbInput(.{ .multiple = chords }, command, args, when, is_default);
     }
 
@@ -162,7 +162,7 @@ test "resolve key with arguments" {
     defer harness.deinit();
 
     const when = try harness.eq("bar", "baz");
-    const args: u8 = 42;
+    const args = std.json.Value{ .integer = 42 };
     const item = try harness.kb(@backingInt(key_codes.KeyCode.KeyZ), "yes", &args, when, true);
 
     const defaults = [_]*const ResolvedKeybindingItem{&item.item};
@@ -175,7 +175,7 @@ test "resolve key with arguments" {
 
     const found = try resolver.resolve(context.context(), &.{}, item.item.chords[0]);
     try std.testing.expectEqual(ResultKind.KbFound, found.kind);
-    try std.testing.expect(found.commandArgs == @as(?*const anyopaque, &args));
+    try std.testing.expect(found.commandArgs == &args);
 }
 
 test "handleRemovals - simple 1" {

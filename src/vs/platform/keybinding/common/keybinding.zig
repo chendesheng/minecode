@@ -25,7 +25,7 @@ pub const command_labels_id = @import("../../instantiation/common/instantiation.
 pub const IUserFriendlyKeybinding = struct {
     key: []const u8,
     command: []const u8,
-    args: ?*const anyopaque = null,
+    args: ?*const std.json.Value = null,
     when: ?[]const u8 = null,
     system_wide: bool = false,
 };

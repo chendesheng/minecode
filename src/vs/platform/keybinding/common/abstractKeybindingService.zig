@@ -62,7 +62,7 @@ pub const CommandExecutor = struct {
     execute: *const fn (context: *anyopaque, command_id: []const u8) anyerror!void,
     /// Optional arg-aware variant. User keybindings may carry `args`; hosts
     /// that do not consume arguments keep using `execute`.
-    execute_with_args: ?*const fn (context: *anyopaque, command_id: []const u8, command_args: ?*const anyopaque) anyerror!void = null,
+    execute_with_args: ?*const fn (context: *anyopaque, command_id: []const u8, command_args: ?*const std.json.Value) anyerror!void = null,
 };
 
 pub const AbstractKeybindingService = struct {
@@ -201,7 +201,9 @@ pub const AbstractKeybindingService = struct {
     pub fn softDispatchChordInContext(self: *AbstractKeybindingService, allocator: Allocator, first: []const u8, context: contextkey.IContext) !ResolutionResult {
         const current = try self.currentChordKeys(allocator);
         defer allocator.free(current);
-        return self.resolver.resolve(context, current, first);
+        var result = try self.resolver.resolve(context, current, first);
+        result.inChordMode = self.inChordMode();
+        return result;
     }
 
     pub fn dispatchByUserSettingsLabel(self: *AbstractKeybindingService, label: []const u8) !void {
