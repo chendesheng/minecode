@@ -1,6 +1,6 @@
 # Helix command checklist
 
-Minecode registers **66 of 305** static commands from [Helix 25.07.1](https://github.com/helix-editor/helix/blob/a05c151bb6e8e9c65ec390b0ae2afe7a5efd619b/helix-term/src/commands.rs#L300-L606).
+Minecode registers **100 of 305** static commands from [Helix 25.07.1](https://github.com/helix-editor/helix/blob/a05c151bb6e8e9c65ec390b0ae2afe7a5efd619b/helix-term/src/commands.rs#L300-L606).
 
 A checked command is available in [keybindings.json](helix-keybindings.md) while Helix is active. Prefix the name with `helix.`, as in `helix.flip_selections`. An unchecked command may still work through a default key.
 
@@ -114,37 +114,37 @@ When updating this list, compare the [Helix command enum](../src/vs/editor/contr
 
 ## Movement and character search
 
-- [ ] `move_char_left`
-- [ ] `move_char_right`
+- [x] `move_char_left`
+- [x] `move_char_right`
 - [ ] `move_line_up`
 - [ ] `move_line_down`
-- [ ] `move_visual_line_up`
-- [ ] `move_visual_line_down`
-- [ ] `move_next_word_start`
-- [ ] `move_prev_word_start`
-- [ ] `move_next_word_end`
+- [x] `move_visual_line_up`
+- [x] `move_visual_line_down`
+- [x] `move_next_word_start`
+- [x] `move_prev_word_start`
+- [x] `move_next_word_end`
 - [ ] `move_prev_word_end`
-- [ ] `move_next_long_word_start`
-- [ ] `move_prev_long_word_start`
-- [ ] `move_next_long_word_end`
+- [x] `move_next_long_word_start`
+- [x] `move_prev_long_word_start`
+- [x] `move_next_long_word_end`
 - [ ] `move_prev_long_word_end`
 - [ ] `move_next_sub_word_start`
 - [ ] `move_prev_sub_word_start`
 - [ ] `move_next_sub_word_end`
 - [ ] `move_prev_sub_word_end`
-- [ ] `find_till_char`
-- [ ] `find_next_char`
-- [ ] `till_prev_char`
-- [ ] `find_prev_char`
+- [x] `find_till_char`
+- [x] `find_next_char`
+- [x] `till_prev_char`
+- [x] `find_prev_char`
 - [ ] `repeat_last_motion`
 - [ ] `goto_word`
 
 ## Search
 
-- [ ] `search`
-- [ ] `rsearch`
-- [ ] `search_next`
-- [ ] `search_prev`
+- [x] `search`
+- [x] `rsearch`
+- [x] `search_next`
+- [x] `search_prev`
 - [x] `extend_search_next`
 - [x] `extend_search_prev`
 - [ ] `search_selection`
@@ -237,14 +237,14 @@ When updating this list, compare the [Helix command enum](../src/vs/editor/contr
 
 ## Editing and case conversion
 
-- [ ] `replace`
-- [ ] `switch_case`
-- [ ] `switch_to_uppercase`
-- [ ] `switch_to_lowercase`
-- [ ] `delete_selection`
-- [ ] `delete_selection_noyank`
-- [ ] `change_selection`
-- [ ] `change_selection_noyank`
+- [x] `replace`
+- [x] `switch_case`
+- [x] `switch_to_uppercase`
+- [x] `switch_to_lowercase`
+- [x] `delete_selection`
+- [x] `delete_selection_noyank`
+- [x] `change_selection`
+- [x] `change_selection_noyank`
 - [ ] `add_newline_above`
 - [ ] `add_newline_below`
 - [ ] `increment`
@@ -266,8 +266,8 @@ When updating this list, compare the [Helix command enum](../src/vs/editor/contr
 
 ## Formatting, joining and comments
 
-- [ ] `indent`
-- [ ] `unindent`
+- [x] `indent`
+- [x] `unindent`
 - [x] `format_selections`
 - [x] `join_selections`
 - [x] `join_selections_space`
@@ -277,15 +277,15 @@ When updating this list, compare the [Helix command enum](../src/vs/editor/contr
 
 ## Undo and redo
 
-- [ ] `undo`
-- [ ] `redo`
+- [x] `undo`
+- [x] `redo`
 - [ ] `earlier`
 - [ ] `later`
 - [ ] `commit_undo_checkpoint`
 
 ## Registers, clipboard and pasting
 
-- [ ] `yank`
+- [x] `yank`
 - [ ] `yank_to_clipboard`
 - [ ] `yank_to_primary_clipboard`
 - [ ] `yank_joined`
@@ -293,11 +293,11 @@ When updating this list, compare the [Helix command enum](../src/vs/editor/contr
 - [ ] `yank_main_selection_to_clipboard`
 - [ ] `yank_joined_to_primary_clipboard`
 - [ ] `yank_main_selection_to_primary_clipboard`
-- [ ] `replace_with_yanked`
+- [x] `replace_with_yanked`
 - [ ] `replace_selections_with_clipboard`
 - [ ] `replace_selections_with_primary_clipboard`
-- [ ] `paste_after`
-- [ ] `paste_before`
+- [x] `paste_after`
+- [x] `paste_before`
 - [ ] `paste_clipboard_after`
 - [ ] `paste_clipboard_before`
 - [ ] `paste_primary_clipboard_after`

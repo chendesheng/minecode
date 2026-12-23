@@ -105,13 +105,58 @@ fn rejectExclusionFields(file: anytype) !void {
 
 const Command = @import("../../browser/helixEngine.zig").Command;
 
-test "Helix cassette: named selection commands match the recorded final key" {
-    const examples = [_]struct { name: []const u8, key: []const u8, command: Command }{
-        .{ .name = "select_columns_flip.json", .key = "<A-;>", .command = .flip_selections },
-        .{ .name = "select_utf8_flip.json", .key = "<A-;>", .command = .flip_selections },
-        .{ .name = "select_cross_flip_escape.json", .key = "<Esc>", .command = .normal_mode },
-        .{ .name = "select_matches_collapse.json", .key = ";", .command = .collapse_selection },
-        .{ .name = "multicursor_keep_primary.json", .key = ",", .command = .keep_primary_selection },
+// Substitute one recorded key with a command invocation. Subsequent input
+// still goes through Helix (e.g. find targets, search prompts and inserts).
+const NamedStep = struct {
+    name: []const u8,
+    index: usize,
+    key: []const u8,
+    command: Command,
+};
+
+test "Helix cassette: named commands match recorded key sequences" {
+    const examples = [_]NamedStep{
+        .{ .name = "select_columns_flip.json", .index = 4, .key = "<A-;>", .command = .flip_selections },
+        .{ .name = "select_utf8_flip.json", .index = 3, .key = "<A-;>", .command = .flip_selections },
+        .{ .name = "select_cross_flip_escape.json", .index = 3, .key = "<Esc>", .command = .normal_mode },
+        .{ .name = "select_matches_collapse.json", .index = 8, .key = ";", .command = .collapse_selection },
+        .{ .name = "multicursor_keep_primary.json", .index = 0, .key = ",", .command = .keep_primary_selection },
+        .{ .name = "insert_active_left.json", .index = 1, .key = "<Left>", .command = .move_char_left },
+        .{ .name = "key_insert_down_arrow.json", .index = 1, .key = "<Down>", .command = .move_visual_line_down },
+        .{ .name = "tutor_hjkl.json", .index = 3, .key = "h", .command = .move_char_left },
+        .{ .name = "grapheme_zwj_move.json", .index = 0, .key = "l", .command = .move_char_right },
+        .{ .name = "vertical_count.json", .index = 1, .key = "j", .command = .move_visual_line_down },
+        .{ .name = "tutor_hjkl.json", .index = 2, .key = "k", .command = .move_visual_line_up },
+        .{ .name = "tutor_multi_word_move.json", .index = 0, .key = "w", .command = .move_next_word_start },
+        .{ .name = "delete_prev_word.json", .index = 0, .key = "b", .command = .move_prev_word_start },
+        .{ .name = "delete_word_end.json", .index = 0, .key = "e", .command = .move_next_word_end },
+        .{ .name = "long_word_next.json", .index = 0, .key = "W", .command = .move_next_long_word_start },
+        .{ .name = "long_word_prev_punctuation.json", .index = 0, .key = "B", .command = .move_prev_long_word_start },
+        .{ .name = "long_word_end.json", .index = 0, .key = "E", .command = .move_next_long_word_end },
+        .{ .name = "utf8_find_next_line.json", .index = 0, .key = "f", .command = .find_next_char },
+        .{ .name = "find_backward_delete.json", .index = 0, .key = "F", .command = .find_prev_char },
+        .{ .name = "char_till_forward.json", .index = 0, .key = "t", .command = .find_till_char },
+        .{ .name = "till_backward_delete.json", .index = 0, .key = "T", .command = .till_prev_char },
+        .{ .name = "search_cycle_1.json", .index = 0, .key = "/", .command = .search },
+        .{ .name = "search_backward_wrap.json", .index = 0, .key = "?", .command = .rsearch },
+        .{ .name = "search_adjacent_count.json", .index = 4, .key = "n", .command = .search_next },
+        .{ .name = "search_count_previous.json", .index = 6, .key = "N", .command = .search_prev },
+        .{ .name = "delete_prev_word.json", .index = 1, .key = "d", .command = .delete_selection },
+        .{ .name = "key_alt_d_noyank.json", .index = 2, .key = "<A-d>", .command = .delete_selection_noyank },
+        .{ .name = "tutor_multi_change.json", .index = 0, .key = "c", .command = .change_selection },
+        .{ .name = "key_alt_c_noyank.json", .index = 2, .key = "<A-c>", .command = .change_selection_noyank },
+        .{ .name = "tutor_multi_yank_paste.json", .index = 0, .key = "y", .command = .yank },
+        .{ .name = "tutor_multi_yank_paste.json", .index = 1, .key = "p", .command = .paste_after },
+        .{ .name = "key_paste_before_count.json", .index = 2, .key = "P", .command = .paste_before },
+        .{ .name = "key_replace_yanked_count.json", .index = 3, .key = "R", .command = .replace_with_yanked },
+        .{ .name = "bulk_hx_replace_char_0.json", .index = 0, .key = "r", .command = .replace },
+        .{ .name = "bulk_hx_toggle_case_0.json", .index = 0, .key = "~", .command = .switch_case },
+        .{ .name = "lowercase_all.json", .index = 1, .key = "`", .command = .switch_to_lowercase },
+        .{ .name = "uppercase_all.json", .index = 1, .key = "<A-`>", .command = .switch_to_uppercase },
+        .{ .name = "indent_multi_on_line_break.json", .index = 1, .key = ">", .command = .indent },
+        .{ .name = "unindent.json", .index = 0, .key = "<", .command = .unindent },
+        .{ .name = "delete_char_undo.json", .index = 1, .key = "u", .command = .undo },
+        .{ .name = "count_redo.json", .index = 9, .key = "U", .command = .redo },
     };
     for (examples) |example| {
         var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -119,15 +164,18 @@ test "Helix cassette: named selection commands match the recorded final key" {
         for (cassettes.files) |file| {
             if (!std.mem.eql(u8, example.name, file.name)) continue;
             const item = try oracle.parseCase(arena.allocator(), file.name, file.data);
-            const keys = item.case.keys;
-            try std.testing.expectEqualStrings(example.key, keys[keys.len - 1]);
-            try runCase(arena.allocator(), item.case, example.command);
+            try std.testing.expect(example.index < item.case.keys.len);
+            try std.testing.expectEqualStrings(example.key, item.case.keys[example.index]);
+            runCase(arena.allocator(), item.case, example) catch |err| {
+                std.debug.print("helix.{s} in {s}: {s}\n", .{ @tagName(example.command), file.name, @errorName(err) });
+                return err;
+            };
             break;
         } else return error.MissingCassette;
     }
 }
 
-fn runCase(allocator: std.mem.Allocator, case: oracle.Case, final_command: ?Command) !void {
+fn runCase(allocator: std.mem.Allocator, case: oracle.Case, step: ?NamedStep) !void {
     // Reproduce the reference recorder's seed protocol: the reference starts
     // from a default blank document ("\n") and replaces its contents with the
     // seed inside an undo group that the first command closes. This is part of
@@ -156,10 +204,10 @@ fn runCase(allocator: std.mem.Allocator, case: oracle.Case, final_command: ?Comm
     harness.engine.revealCursor();
 
     for (case.keys, 0..) |token, index| {
-        if (index + 1 == case.keys.len) {
-            if (final_command) |command| {
-                try harness.engine.executeCommand(command);
-                break;
+        if (step) |named| {
+            if (index == named.index) {
+                try harness.engine.executeCommand(named.command);
+                continue;
             }
         }
         const event = oracle.keyEvent(token) catch |err| {

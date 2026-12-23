@@ -32,7 +32,7 @@ In Select mode, `o` swaps each selection's anchor and head. Escape collapses the
 
 ## Registered Helix commands
 
-Use the `helix.` prefix with each name below. The commands are available while the built-in Helix extension is active. The list covers implemented selection and mode operations. Syntax-tree selection is unavailable.
+Use the `helix.` prefix with each name below. The commands are available while the built-in Helix extension is active. See the [full command checklist](helix-commands.md) for registration status across Helix 25.07.1.
 
 ### Modes
 
@@ -49,3 +49,23 @@ Use the `helix.` prefix with each name below. The commands are available while t
 ### Text objects
 
 `select_textobject_around`, `select_textobject_inner`
+
+### Movement
+
+`move_char_left`, `move_char_right`, `move_visual_line_down`, `move_visual_line_up`, `move_next_word_start`, `move_prev_word_start`, `move_next_word_end`, `move_next_long_word_start`, `move_prev_long_word_start`, `move_next_long_word_end`
+
+### Find and search
+
+`find_next_char`, `find_prev_char`, `find_till_char`, `till_prev_char`, `search`, `rsearch`, `search_next`, `search_prev`
+
+Character finds wait for the next character. Search opens a prompt for the pattern.
+
+### Editing and registers
+
+`delete_selection`, `delete_selection_noyank`, `change_selection`, `change_selection_noyank`, `yank`, `paste_after`, `paste_before`, `replace_with_yanked`, `replace`
+
+`replace` waits for the replacement character. The `_noyank` commands preserve the current register.
+
+### Case, indentation and undo history
+
+`switch_case`, `switch_to_lowercase`, `switch_to_uppercase`, `indent`, `unindent`, `undo`, `redo`
