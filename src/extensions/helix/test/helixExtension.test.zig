@@ -93,7 +93,10 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             _ = try first.view.applyEditorSettings(.{ .context = &settings, .get_value = Settings.get }, null, null);
             try expectCursorShape(first.view, .block);
 
+            try workbench.commands.execute("helix.select_mode");
+            try std.testing.expectEqualStrings("select", workbench.context_keys.getValue("helix.mode").string);
             try workbench.openPath(b_buffer[0..b_len]);
+            try std.testing.expectEqualStrings("normal", workbench.context_keys.getValue("helix.mode").string);
             const second = workbench.activeTab().?;
             try std.testing.expect(first != second);
             try std.testing.expect(first.editor.cursorStyleOverride() == null);

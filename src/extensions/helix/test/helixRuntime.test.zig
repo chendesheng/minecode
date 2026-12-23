@@ -29,6 +29,70 @@ fn finishSettings(workbench: anytype) !void {
 pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) type {
     return struct {
         const TestWindow = @import("../../../vs/workbench/test/browser/workbenchTestServices.zig").TestWindow(terminal_window_type, factory);
+        test "Helix runtime: user selection keybindings and runCommands" {
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.writeFile(io, .{ .sub_path = "text.txt", .data = "abcdef\nabcdef\n" });
+            try tmp.dir.writeFile(io, .{ .sub_path = "keybindings.json", .data =
+                \\[
+                \\ {"key":"g g","when":"editorTextFocus && helix.mode == normal","command":"helix.select_mode"},
+                \\ {"key":"o","when":"editorTextFocus && helix.mode == select","command":"helix.flip_selections"},
+                \\ {"key":"escape","when":"editorTextFocus && helix.mode == select","command":"runCommands",
+                \\  "args":{"commands":["helix.collapse_selection","helix.keep_primary_selection","helix.normal_mode"]}}
+                \\]
+            });
+            var file: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            var keys: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const file_len = try tmp.dir.realPathFile(io, "text.txt", &file);
+            const keys_len = try tmp.dir.realPathFile(io, "keybindings.json", &keys);
+            const window = try TestWindow.init(std.testing.allocator, io, &.{file[0..file_len]}, 80, 24);
+            defer window.deinit();
+            const wb = window.workbench;
+            wb.focusEditor();
+            try wb.setKeybindingsPaths(&.{keys[0..keys_len]});
+            _ = try wb.window_keybindings.get();
+            const runtime = try HelixRuntime.init(std.testing.allocator, wb.builtin_host);
+            defer runtime.deinit();
+            try runtime.enable();
+            const editor = wb.activeTab().?.editor;
+            const Command = @import("../../../vs/editor/contrib/helix/browser/helixEngine.zig").Command;
+            inline for (comptime std.meta.tags(Command)) |command| {
+                try std.testing.expect(wb.commands.get("helix." ++ @tagName(command)) != null);
+            }
+            // The resolver owns both successful and canceled user chords.
+            for ("go") |k| _ = TestWindow.dispatchWindowKey(wb, &.{ .key = .{ .char = k } });
+            try std.testing.expect(!wb.window_keybindings.inChordMode());
+            try std.testing.expectEqualStrings("normal", wb.context_keys.getValue("helix.mode").string);
+            for ("ggllC") |k| try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .{ .char = k } }));
+            try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .{ .text = "o" } }));
+            try std.testing.expectEqualStrings("select", wb.context_keys.getValue("helix.mode").string);
+            try std.testing.expectEqual(@as(usize, 1), editor.getSelection().getPosition().column);
+            try std.testing.expect(TestWindow.dispatchWindowKey(wb, &.{ .key = .escape }));
+            try std.testing.expectEqualStrings("normal", wb.context_keys.getValue("helix.mode").string);
+            const selections = try editor.getSelectionsWithAllocator(std.testing.allocator);
+            defer std.testing.allocator.free(selections);
+            try std.testing.expectEqual(1, selections.len);
+            try std.testing.expect(editor.getSelection().isEmpty());
+            try std.testing.expectEqual(@as(usize, 2), editor.getSelection().getPosition().lineNumber);
+            // A pending find consumes o as its argument. A prefix consumes
+            // Escape without running the Select-mode sequence.
+            for ("vfo") |k| _ = TestWindow.dispatchWindowKey(wb, &.{ .key = .{ .char = k } });
+            try std.testing.expectEqualStrings("select", wb.context_keys.getValue("helix.mode").string);
+            _ = TestWindow.dispatchWindowKey(wb, &.{ .key = .{ .char = 'g' } });
+            _ = TestWindow.dispatchWindowKey(wb, &.{ .key = .escape });
+            try std.testing.expectEqualStrings("select", wb.context_keys.getValue("helix.mode").string);
+            try tmp.dir.writeFile(io, .{ .sub_path = "keybindings.json", .data = "[]" });
+            wb.user_keybindings.reloadSync();
+            _ = TestWindow.dispatchWindowKey(wb, &.{ .key = .{ .char = 'o' } });
+            try std.testing.expectEqualStrings("insert", wb.context_keys.getValue("helix.mode").string);
+            try wb.commands.execute("helix.normal_mode");
+            try std.testing.expectEqualStrings("normal", wb.context_keys.getValue("helix.mode").string);
+            runtime.disable();
+            try std.testing.expect(wb.context_keys.getValue("helix.mode") == .undefined_value);
+            try std.testing.expect(wb.commands.get("helix.flip_selections") == null);
+        }
+
         test "Helix runtime: enable/disable persist and control the key handler" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;

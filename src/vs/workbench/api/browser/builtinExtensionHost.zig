@@ -142,6 +142,7 @@ pub const BuiltinExtensionHost = struct {
                 .locations_fn = executeLocationProvider,
                 .request_locations_fn = requestLocationProvider,
             },
+            .context_keys = services.commands.context_keys,
             .key_input = .{ .context = self, .register_fn = registerKeyHandler },
             .editors = .{
                 .context = self,
@@ -213,6 +214,7 @@ pub const BuiltinExtensionHost = struct {
         // keys. The window resolver owns execution and user remappings.
         if (textControl(tab)) |editor| if (editor.keybinding_dispatch) |dispatch| {
             if (dispatch.soft_dispatch) |resolve| if (resolve(dispatch.context, event.*)) |result| {
+                if ((result.isUser or result.inChordMode) and self.window_keys.allowsUserKeybindings()) return false;
                 if (result.commandId) |id| {
                     if (std.mem.eql(u8, id, "workbench.action.quit") or
                         std.mem.eql(u8, id, "workbench.action.quickOpen") or

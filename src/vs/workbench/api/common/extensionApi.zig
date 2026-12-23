@@ -242,6 +242,7 @@ pub const IKeyInputService = struct {
     }
 };
 
+pub const IContextKey = contextkey.IContextKey;
 pub const IContextKeyService = contextkey.IContextKeyService;
 
 /// Everything a built-in extension can see. Fields are interface values, not
@@ -250,6 +251,7 @@ pub const IExtensionContext = struct {
     allocator: Allocator,
     disposables: *DisposableStore,
     commands: ICommandService,
+    context_keys: ?IContextKeyService = null,
     key_input: IKeyInputService,
     editors: IEditorService,
     window: IWindowService,

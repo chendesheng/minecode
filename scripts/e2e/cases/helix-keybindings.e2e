@@ -1,0 +1,45 @@
+# Set up personal overrides through the installed editor and profile watcher.
+settings {"workbench.editor.useModal":"off","editor.autoClosingBrackets":"never","editor.autoClosingQuotes":"never","editor.quickSuggestions":false}
+file selections.txt "abcdef\nghijkl\n"
+launch selections.txt
+expect screen(.editor) "abcdef"
+type Ctrl+P ">Open Keyboard Shortcuts (JSON)"
+expect screen(.picker) "Preferences: Open Keyboard Shortcuts (JSON)"
+type Enter
+expect screen(:2) "keybindings.json"
+type Ctrl+A "[{\"key\":\"o\",\"when\":\"editorTextFocus && helix.mode == select\",\"command\":\"helix.flip_selections\"},{\"key\":\"escape\",\"when\":\"editorTextFocus && helix.mode == select\",\"command\":\"runCommands\",\"args\":{\"commands\":[\"helix.collapse_selection\",\"helix.keep_primary_selection\",\"helix.normal_mode\"]}}]"
+type Ctrl+S
+expect screen(:2) "keybindings.json ×"
+click text="selections.txt"
+expect screen(.editor) "abcdef"
+type Ctrl+P ">Helix: Enable"
+expect screen(.picker) "Helix: Enable"
+type Enter
+expect screen(.status) " NOR "
+type "vllC"
+expect screen(.status) "2/2 sels  Ln 2, Col 3"
+expect screen(.editor, on-row="ghijkl") "i" --bg "#fe8019"
+type "o"
+expect screen(.status) " SEL "
+expect screen(.status) "2/2 sels  Ln 2, Col 1"
+expect screen(.editor, on-row="ghijkl") "g" --bg "#fe8019"
+expect screen(.editor, on-row="abcdef") "a" --bg "#d65d0e"
+type Escape
+expect screen(.status) " NOR "
+expect screen(.status) "1 sel  Ln 2, Col 1"
+expect screen(.editor, text="ghijkl") has-cursor .blinking-block
+# A deletion should remove only the primary cursor grapheme.
+type "d"
+expect screen(.editor) "hijkl"
+expect-not screen(.editor) "ghijkl"
+expect screen(.editor) "abcdef"
+type "o"
+expect screen(.status) " INS "
+type "oo"
+expect screen(.editor) "oo"
+type Escape
+expect screen(.status) " NOR "
+type ":w" Enter
+expect screen(:2) "selections.txt ×"
+type Alt+Q
+expect app() stopped

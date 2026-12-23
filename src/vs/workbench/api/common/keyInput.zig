@@ -32,6 +32,9 @@ pub const Handler = struct {
     /// modal editors from inspecting every key while another surface has
     /// focus.
     is_enabled: ?*const fn (context: *anyopaque) bool = null,
+    /// A modal handler can yield to the window resolver between commands
+    /// while retaining prompts, prefixes and pending argument input.
+    allow_user_keybindings: ?*const fn (*anyopaque) bool = null,
     /// Returns true when the event was consumed. Returning false passes the
     /// key to the next handler and then to the workbench.
     handle: *const fn (context: *anyopaque, event: *const KeyInputEvent) anyerror!bool,
@@ -113,6 +116,16 @@ pub const KeyInputRegistry = struct {
 
     pub fn hasHandlers(self: *const KeyInputRegistry) bool {
         return self.entries.items.len != 0;
+    }
+
+    pub fn allowsUserKeybindings(self: *const KeyInputRegistry) bool {
+        for (self.entries.items) |entry| {
+            const handler = entry.handler;
+            if (handler.is_enabled) |enabled| if (!enabled(handler.context)) continue;
+            const allow = handler.allow_user_keybindings orelse return false;
+            return allow(handler.context);
+        }
+        return false;
     }
 
     /// Dispatches to the highest-priority active handler. Handler failures are

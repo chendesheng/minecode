@@ -72,7 +72,7 @@ test "Helix cassette: reference corpus" {
             continue;
         }
         ran += 1;
-        runCase(arena.allocator(), case) catch |err| {
+        runCase(arena.allocator(), case, null) catch |err| {
             std.debug.print("CASSETTE_FAILED {s} {s}: {s}\n", .{ "Helix", case.case, @errorName(err) });
             failures += 1;
             continue;
@@ -103,7 +103,31 @@ fn rejectExclusionFields(file: anytype) !void {
     }
 }
 
-fn runCase(allocator: std.mem.Allocator, case: oracle.Case) !void {
+const Command = @import("../../browser/helixEngine.zig").Command;
+
+test "Helix cassette: named selection commands match the recorded final key" {
+    const examples = [_]struct { name: []const u8, key: []const u8, command: Command }{
+        .{ .name = "select_columns_flip.json", .key = "<A-;>", .command = .flip_selections },
+        .{ .name = "select_utf8_flip.json", .key = "<A-;>", .command = .flip_selections },
+        .{ .name = "select_cross_flip_escape.json", .key = "<Esc>", .command = .normal_mode },
+        .{ .name = "select_matches_collapse.json", .key = ";", .command = .collapse_selection },
+        .{ .name = "multicursor_keep_primary.json", .key = ",", .command = .keep_primary_selection },
+    };
+    for (examples) |example| {
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        for (cassettes.files) |file| {
+            if (!std.mem.eql(u8, example.name, file.name)) continue;
+            const item = try oracle.parseCase(arena.allocator(), file.name, file.data);
+            const keys = item.case.keys;
+            try std.testing.expectEqualStrings(example.key, keys[keys.len - 1]);
+            try runCase(arena.allocator(), item.case, example.command);
+            break;
+        } else return error.MissingCassette;
+    }
+}
+
+fn runCase(allocator: std.mem.Allocator, case: oracle.Case, final_command: ?Command) !void {
     // Reproduce the reference recorder's seed protocol: the reference starts
     // from a default blank document ("\n") and replaces its contents with the
     // seed inside an undo group that the first command closes. This is part of
@@ -131,7 +155,13 @@ fn runCase(allocator: std.mem.Allocator, case: oracle.Case) !void {
     _ = harness.editor.setTopViewLine(1);
     harness.engine.revealCursor();
 
-    for (case.keys) |token| {
+    for (case.keys, 0..) |token, index| {
+        if (index + 1 == case.keys.len) {
+            if (final_command) |command| {
+                try harness.engine.executeCommand(command);
+                break;
+            }
+        }
         const event = oracle.keyEvent(token) catch |err| {
             printKeys(case);
             return err;

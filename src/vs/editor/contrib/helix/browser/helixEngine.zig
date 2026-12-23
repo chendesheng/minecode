@@ -38,6 +38,148 @@ const KeyInputEvent = modal_host.KeyInputEvent;
 /// many view lines away from the viewport edges, clipped for short viewports.
 const HELIX_SCROLLOFF: usize = 5;
 
+/// Implemented static selection and mode commands from Helix 25.07.1.
+/// The extension publishes these names under the helix. namespace.
+pub const Command = enum {
+    normal_mode,
+    select_mode,
+    exit_select_mode,
+    command_mode,
+    insert_mode,
+    append_mode,
+    insert_at_line_start,
+    insert_at_line_end,
+    open_below,
+    open_above,
+    select_regex,
+    split_selection,
+    align_selections,
+    trim_selections,
+    collapse_selection,
+    keep_primary_selection,
+    copy_selection_on_next_line,
+    rotate_selections_backward,
+    rotate_selections_forward,
+    select_all,
+    extend_line_below,
+    extend_to_line_bounds,
+    join_selections,
+    keep_selections,
+    format_selections,
+    split_selection_on_newline,
+    merge_selections,
+    merge_consecutive_selections,
+    flip_selections,
+    ensure_selections_forward,
+    remove_primary_selection,
+    copy_selection_on_prev_line,
+    rotate_selection_contents_backward,
+    rotate_selection_contents_forward,
+    shrink_to_line_bounds,
+    join_selections_space,
+    remove_selections,
+    toggle_comments,
+    extend_char_left,
+    extend_char_right,
+    extend_visual_line_down,
+    extend_visual_line_up,
+    extend_next_word_start,
+    extend_next_long_word_start,
+    extend_prev_word_start,
+    extend_prev_long_word_start,
+    extend_next_word_end,
+    extend_next_long_word_end,
+    extend_to_line_start,
+    extend_to_first_nonwhitespace,
+    extend_search_next,
+    extend_search_prev,
+    extend_prev_long_word_end,
+    extend_prev_word_end,
+    extend_next_char,
+    extend_prev_char,
+    extend_till_char,
+    extend_till_prev_char,
+    select_textobject_around,
+    select_textobject_inner,
+    extend_line_up,
+    extend_line_down,
+    extend_to_line_end,
+    extend_to_file_start,
+    extend_to_last_line,
+    extend_to_column,
+
+    pub fn label(self: Command) []const u8 {
+        return switch (self) {
+            .normal_mode => "Enter normal mode",
+            .select_mode => "Enter selection extend mode",
+            .exit_select_mode => "Exit selection mode",
+            .command_mode => "Enter command mode",
+            .insert_mode => "Insert before selection",
+            .append_mode => "Append after selection",
+            .insert_at_line_start => "Insert at start of line",
+            .insert_at_line_end => "Insert at end of line",
+            .open_below => "Open new line below selection",
+            .open_above => "Open new line above selection",
+            .select_regex => "Select all regex matches inside selections",
+            .split_selection => "Split selections on regex matches",
+            .align_selections => "Align selections in column",
+            .trim_selections => "Trim whitespace from selections",
+            .collapse_selection => "Collapse selection into single cursor",
+            .keep_primary_selection => "Keep primary selection",
+            .copy_selection_on_next_line => "Copy selection on next line",
+            .rotate_selections_backward => "Rotate selections backward",
+            .rotate_selections_forward => "Rotate selections forward",
+            .select_all => "Select whole document",
+            .extend_line_below => "Select current line, if already selected, extend to next line",
+            .extend_to_line_bounds => "Extend selection to line bounds",
+            .join_selections => "Join lines inside selection",
+            .keep_selections => "Keep selections matching regex",
+            .format_selections => "Format selection",
+            .split_selection_on_newline => "Split selection on newlines",
+            .merge_selections => "Merge selections",
+            .merge_consecutive_selections => "Merge consecutive selections",
+            .flip_selections => "Flip selection cursor and anchor",
+            .ensure_selections_forward => "Ensure all selections face forward",
+            .remove_primary_selection => "Remove primary selection",
+            .copy_selection_on_prev_line => "Copy selection on previous line",
+            .rotate_selection_contents_backward => "Rotate selections contents backward",
+            .rotate_selection_contents_forward => "Rotate selection contents forward",
+            .shrink_to_line_bounds => "Shrink selection to line bounds",
+            .join_selections_space => "Join lines inside selection and select spaces",
+            .remove_selections => "Remove selections matching regex",
+            .toggle_comments => "Comment/uncomment selections",
+            .extend_char_left => "Extend left",
+            .extend_char_right => "Extend right",
+            .extend_visual_line_down => "Extend down",
+            .extend_visual_line_up => "Extend up",
+            .extend_next_word_start => "Extend to start of next word",
+            .extend_next_long_word_start => "Extend to start of next long word",
+            .extend_prev_word_start => "Extend to start of previous word",
+            .extend_prev_long_word_start => "Extend to start of previous long word",
+            .extend_next_word_end => "Extend to end of next word",
+            .extend_next_long_word_end => "Extend to end of next long word",
+            .extend_to_line_start => "Extend to line start",
+            .extend_to_first_nonwhitespace => "Extend to first non-blank in line",
+            .extend_search_next => "Add next search match to selection",
+            .extend_search_prev => "Add previous search match to selection",
+            .extend_prev_long_word_end => "Extend to end of prev long word",
+            .extend_prev_word_end => "Extend to end of previous word",
+            .extend_next_char => "Extend to next occurrence of char",
+            .extend_prev_char => "Extend to previous occurrence of char",
+            .extend_till_char => "Extend till next occurrence of char",
+            .extend_till_prev_char => "Extend till previous occurrence of char",
+            .select_textobject_around => "Select around object",
+            .select_textobject_inner => "Select inside object",
+            .extend_line_up => "Extend up",
+            .extend_line_down => "Extend down",
+            .extend_to_line_end => "Extend to line end",
+            .extend_to_file_start => "Extend to line number<n> else file start",
+            .extend_to_last_line => "Extend to last line",
+            .extend_to_column => "Extend to column",
+        };
+    }
+};
+
 pub const Mode = enum {
     normal,
     select,
@@ -75,7 +217,7 @@ const InsertEntry = enum {
     change,
 };
 
-const Find = struct { char: u21, forward: bool, till: bool };
+const Find = struct { char: u21, forward: bool, till: bool, extend: bool = false };
 const FindMotion = struct { find: Find, count: usize, extend: bool };
 const LastMotion = union(enum) {
     find: FindMotion,
@@ -440,6 +582,24 @@ pub const HelixEngine = struct {
         self.syncStoreFromEditorIfNeeded() catch {};
     }
 
+    /// Minor keymaps and prompts retain the mode from which they opened.
+    pub fn keymapMode(self: *const HelixEngine) []const u8 {
+        if (self.mode == .insert) return "insert";
+        return if (self.extendMode() or (self.hasPrompt() and self.prompt_select)) "select" else "normal";
+    }
+
+    pub fn executeCommand(self: *HelixEngine, command: Command) !void {
+        try self.syncStoreFromEditorIfNeeded();
+        errdefer self.editor_closed = false;
+        if (self.mode == .insert and command != .normal_mode and command != .exit_select_mode) try self.finishInsert();
+        switch (command) {
+            .extend_line_up, .extend_line_down, .extend_visual_line_up, .extend_visual_line_down => {},
+            else => self.desired_column = null,
+        }
+        try self.dispatchCommand(command);
+        try self.finishCommand(false);
+    }
+
     pub fn handleKey(self: *HelixEngine, event: *const KeyInputEvent) !bool {
         // Pointer selections, undo and editor commands can move the editor
         // cursor without a Helix key. Adopt them before the command runs.
@@ -452,11 +612,16 @@ pub const HelixEngine = struct {
         errdefer self.editor_closed = false;
         const count_was_active = self.count_active;
         const consumed = try self.dispatchKey(event);
+        try self.finishCommand(isCountDigitEvent(event, count_was_active));
+        return consumed;
+    }
+
+    fn finishCommand(self: *HelixEngine, count_digit: bool) !void {
         // Helix clears the count after a completed keymap event unless the
         // key opened a prefix/prompt or was itself a count digit. Commands
         // that do not consume a count (paste, replace, insert-entry, ...)
         // must not leak it into the next command.
-        if (!self.isCommandPrefix() and !isCountDigitEvent(event, count_was_active)) {
+        if (!self.isCommandPrefix() and !count_digit) {
             self.count = 0;
             self.count_active = false;
         }
@@ -466,7 +631,7 @@ pub const HelixEngine = struct {
             // owns the editor, so the reconciliation below would dereference
             // freed state; the editor has nothing left to reconcile anyway.
             self.editor_closed = false;
-            return consumed;
+            return;
         }
         // Commands that finish with an editor cursor (deletions, undo,
         // indentation) leave the projection one step behind; reconcile before
@@ -478,7 +643,6 @@ pub const HelixEngine = struct {
         // non-insert key event; this is what makes `d u` undo the seeded edit
         // together with the delete while `x d u` undoes only the delete.
         if (self.mode != .insert) self.editor.commitUndoGroup();
-        return consumed;
     }
 
     fn dispatchKey(self: *HelixEngine, event: *const KeyInputEvent) !bool {
@@ -1300,7 +1464,7 @@ pub const HelixEngine = struct {
             self.pending_find = null;
             switch (event.key) {
                 .char => |char| {
-                    try self.findChar(char, find.forward, find.till, self.takeCount(), self.extendMode());
+                    try self.findChar(char, find.forward, find.till, self.takeCount(), find.extend);
                     return true;
                 },
                 .text => |text| {
@@ -1308,7 +1472,7 @@ pub const HelixEngine = struct {
                         var view = std.unicode.Utf8View.init(text) catch return true;
                         var iterator = view.iterator();
                         if (iterator.nextCodepoint()) |char| {
-                            try self.findChar(char, find.forward, find.till, self.takeCount(), self.extendMode());
+                            try self.findChar(char, find.forward, find.till, self.takeCount(), find.extend);
                         }
                     }
                     return true;
@@ -1393,7 +1557,7 @@ pub const HelixEngine = struct {
                 return consumed;
             },
             .escape => {
-                try self.cancelTransient();
+                try self.dispatchCommand(if (self.mode == .select) .exit_select_mode else .normal_mode);
                 return true;
             },
             .enter => {
@@ -1457,6 +1621,80 @@ pub const HelixEngine = struct {
         }
     }
 
+    fn dispatchCommand(self: *HelixEngine, command: Command) !void {
+        switch (command) {
+            .normal_mode => if (self.mode == .insert) try self.finishInsert() else try self.cancelTransient(),
+            .select_mode => try self.enterSelectMode(),
+            .exit_select_mode => self.exitSelectMode(),
+            .command_mode => try self.beginPrompt(.command_line),
+            .insert_mode => try self.enterInsert(.before),
+            .append_mode => try self.enterInsert(.after),
+            .insert_at_line_start => try self.enterInsert(.line_start),
+            .insert_at_line_end => try self.enterInsert(.line_end),
+            .open_below => try self.openLine(false, self.takeCount()),
+            .open_above => try self.openLine(true, self.takeCount()),
+            .select_regex => try self.beginPrompt(.select_regex),
+            .split_selection => try self.beginPrompt(.split_regex),
+            .align_selections => try self.alignSelections(),
+            .trim_selections => try self.trimSelections(),
+            .collapse_selection => try self.collapseSelection(),
+            .keep_primary_selection => try self.keepPrimary(),
+            .copy_selection_on_next_line => try self.copySelection(true),
+            .rotate_selections_backward => try self.rotatePrimary(false, self.takeCount()),
+            .rotate_selections_forward => try self.rotatePrimary(true, self.takeCount()),
+            .select_all => try self.selectAll(),
+            .extend_line_below => try self.selectLines(self.takeCount()),
+            .extend_to_line_bounds => try self.extendToLineBounds(),
+            .join_selections => try self.joinSelections(false),
+            .keep_selections => try self.beginPrompt(.keep_selections),
+            .format_selections => try self.formatSelections(),
+            .split_selection_on_newline => try self.splitSelectionsOnNewlines(),
+            .merge_selections => try self.mergeSelections(false),
+            .merge_consecutive_selections => try self.mergeSelections(true),
+            .flip_selections => try self.flipSelections(),
+            .ensure_selections_forward => try self.ensureSelectionsForward(),
+            .remove_primary_selection => try self.removePrimary(),
+            .copy_selection_on_prev_line => try self.copySelection(false),
+            .rotate_selection_contents_backward => try self.rotateSelectionContents(false, self.takeOptionalCount()),
+            .rotate_selection_contents_forward => try self.rotateSelectionContents(true, self.takeOptionalCount()),
+            .shrink_to_line_bounds => try self.shrinkToLineBounds(),
+            .join_selections_space => try self.joinSelections(true),
+            .remove_selections => try self.beginPrompt(.remove_selections),
+            .toggle_comments => try self.toggleComments(),
+            .extend_char_left => try self.moveChar(false, true, self.takeCount()),
+            .extend_char_right => try self.moveChar(true, true, self.takeCount()),
+            .extend_visual_line_down => try self.visualLine(true, true, self.takeCount()),
+            .extend_visual_line_up => try self.visualLine(false, true, self.takeCount()),
+            .extend_next_word_start => try self.wordMotion(.next_start, false, true, self.takeCount()),
+            .extend_next_long_word_start => try self.wordMotion(.next_start, true, true, self.takeCount()),
+            .extend_prev_word_start => try self.wordMotion(.prev_start, false, true, self.takeCount()),
+            .extend_prev_long_word_start => try self.wordMotion(.prev_start, true, true, self.takeCount()),
+            .extend_next_word_end => try self.wordMotion(.next_end, false, true, self.takeCount()),
+            .extend_next_long_word_end => try self.wordMotion(.next_end, true, true, self.takeCount()),
+            .extend_to_line_start => try self.gotoLineBoundary(.start, true),
+            .extend_to_first_nonwhitespace => try self.gotoLineBoundary(.first_nonwhitespace, true),
+            .extend_search_next => try self.searchAgain(self.takeCount(), true, true),
+            .extend_search_prev => try self.searchAgain(self.takeCount(), false, true),
+            .extend_prev_long_word_end => try self.wordMotion(.prev_end, true, true, self.takeCount()),
+            .extend_prev_word_end => try self.wordMotion(.prev_end, false, true, self.takeCount()),
+            .extend_next_char => self.pending_find = .{ .char = 0, .forward = true, .till = false, .extend = true },
+            .extend_prev_char => self.pending_find = .{ .char = 0, .forward = false, .till = false, .extend = true },
+            .extend_till_char => self.pending_find = .{ .char = 0, .forward = true, .till = true, .extend = true },
+            .extend_till_prev_char => self.pending_find = .{ .char = 0, .forward = false, .till = true, .extend = true },
+            .select_textobject_around, .select_textobject_inner => {
+                self.minor_select = self.extendMode();
+                self.mode = .match_mode;
+                self.pending_text_object = command == .select_textobject_around;
+            },
+            .extend_line_up => try self.lineUp(true, self.takeCount()),
+            .extend_line_down => try self.lineDown(true, self.takeCount()),
+            .extend_to_line_end => try self.gotoLineBoundary(.end, true),
+            .extend_to_file_start => try self.gotoFileStart(true),
+            .extend_to_last_line => try self.gotoLastLine(true),
+            .extend_to_column => try self.gotoColumn(true),
+        }
+    }
+
     fn handleNormalChar(self: *HelixEngine, char: u21) !bool {
         if (char >= '1' and char <= '9') {
             self.count = self.count * 10 + (char - '0');
@@ -1472,31 +1710,31 @@ pub const HelixEngine = struct {
         if (char != 'j' and char != 'k') self.desired_column = null;
 
         switch (char) {
-            'v' => {
-                if (self.mode == .select) {
-                    self.mode = .normal;
-                } else {
-                    try self.enterSelectMode();
-                }
-                self.minor_select = false;
-                return true;
+            'v' => try self.dispatchCommand(if (self.mode == .select) .normal_mode else .select_mode),
+            'h' => if (self.extendMode()) try self.dispatchCommand(.extend_char_left) else try self.moveChar(false, false, self.takeCount()),
+            'l' => if (self.extendMode()) try self.dispatchCommand(.extend_char_right) else try self.moveChar(true, false, self.takeCount()),
+            'j' => if (self.extendMode()) try self.dispatchCommand(.extend_visual_line_down) else try self.visualLine(true, false, self.takeCount()),
+            'k' => if (self.extendMode()) try self.dispatchCommand(.extend_visual_line_up) else try self.visualLine(false, false, self.takeCount()),
+            'w' => if (self.extendMode()) try self.dispatchCommand(.extend_next_word_start) else try self.wordMotion(.next_start, false, false, self.takeCount()),
+            'W' => if (self.extendMode()) try self.dispatchCommand(.extend_next_long_word_start) else try self.wordMotion(.next_start, true, false, self.takeCount()),
+            'b' => if (self.extendMode()) try self.dispatchCommand(.extend_prev_word_start) else try self.wordMotion(.prev_start, false, false, self.takeCount()),
+            'B' => if (self.extendMode()) try self.dispatchCommand(.extend_prev_long_word_start) else try self.wordMotion(.prev_start, true, false, self.takeCount()),
+            'e' => if (self.extendMode()) try self.dispatchCommand(.extend_next_word_end) else try self.wordMotion(.next_end, false, false, self.takeCount()),
+            'E' => if (self.extendMode()) try self.dispatchCommand(.extend_next_long_word_end) else try self.wordMotion(.next_end, true, false, self.takeCount()),
+            'f' => if (self.extendMode()) try self.dispatchCommand(.extend_next_char) else {
+                self.pending_find = .{ .char = 0, .forward = true, .till = false };
             },
-            'h' => try self.moveChar(false, self.extendMode(), self.takeCount()),
-            'l' => try self.moveChar(true, self.extendMode(), self.takeCount()),
-            'j' => try self.visualLine(true, self.extendMode(), self.takeCount()),
-            'k' => try self.visualLine(false, self.extendMode(), self.takeCount()),
-            'w' => try self.wordMotion(.next_start, false, self.extendMode(), self.takeCount()),
-            'W' => try self.wordMotion(.next_start, true, self.extendMode(), self.takeCount()),
-            'b' => try self.wordMotion(.prev_start, false, self.extendMode(), self.takeCount()),
-            'B' => try self.wordMotion(.prev_start, true, self.extendMode(), self.takeCount()),
-            'e' => try self.wordMotion(.next_end, false, self.extendMode(), self.takeCount()),
-            'E' => try self.wordMotion(.next_end, true, self.extendMode(), self.takeCount()),
-            'f' => self.pending_find = .{ .char = 0, .forward = true, .till = false },
-            'F' => self.pending_find = .{ .char = 0, .forward = false, .till = false },
-            't' => self.pending_find = .{ .char = 0, .forward = true, .till = true },
-            'T' => self.pending_find = .{ .char = 0, .forward = false, .till = true },
-            '0' => try self.gotoLineBoundary(.start, self.extendMode()),
-            '^' => try self.gotoLineBoundary(.first_nonwhitespace, self.extendMode()),
+            'F' => if (self.extendMode()) try self.dispatchCommand(.extend_prev_char) else {
+                self.pending_find = .{ .char = 0, .forward = false, .till = false };
+            },
+            't' => if (self.extendMode()) try self.dispatchCommand(.extend_till_char) else {
+                self.pending_find = .{ .char = 0, .forward = true, .till = true };
+            },
+            'T' => if (self.extendMode()) try self.dispatchCommand(.extend_till_prev_char) else {
+                self.pending_find = .{ .char = 0, .forward = false, .till = true };
+            },
+            '0' => if (self.extendMode()) try self.dispatchCommand(.extend_to_line_start) else try self.gotoLineBoundary(.start, false),
+            '^' => if (self.extendMode()) try self.dispatchCommand(.extend_to_first_nonwhitespace) else try self.gotoLineBoundary(.first_nonwhitespace, false),
             '|', '$', '!' => self.window.setMessage("Helix: shell commands unavailable"),
             'G' => {
                 // Helix `goto_line`: a counted jump only. Bare `G` is a
@@ -1538,26 +1776,26 @@ pub const HelixEngine = struct {
                 self.count_active = false;
                 self.mode = .view_mode;
             },
-            ':' => try self.beginPrompt(.command_line),
+            ':' => try self.dispatchCommand(.command_mode),
             '/' => try self.beginPrompt(.search_forward),
             '?' => try self.beginPrompt(.search_backward),
-            'n' => try self.searchAgain(self.takeCount(), true),
-            'N' => try self.searchAgain(self.takeCount(), false),
+            'n' => if (self.extendMode()) try self.dispatchCommand(.extend_search_next) else try self.searchAgain(self.takeCount(), true, false),
+            'N' => if (self.extendMode()) try self.dispatchCommand(.extend_search_prev) else try self.searchAgain(self.takeCount(), false, false),
             '*' => try self.searchSelection(true),
-            's' => try self.beginPrompt(.select_regex),
-            'S' => try self.beginPrompt(.split_regex),
-            'x' => try self.selectLines(self.takeCount()),
-            'X' => try self.extendToLineBounds(),
-            'V' => try self.extendToLineBounds(),
-            '%' => try self.selectAll(),
-            ';' => try self.collapseSelection(),
-            '_' => try self.trimSelections(),
-            ',' => try self.keepPrimary(),
-            'C' => try self.copySelection(true),
-            'K' => try self.beginPrompt(.keep_selections),
-            '&' => try self.alignSelections(),
-            '(' => try self.rotatePrimary(false, self.takeCount()),
-            ')' => try self.rotatePrimary(true, self.takeCount()),
+            's' => try self.dispatchCommand(.select_regex),
+            'S' => try self.dispatchCommand(.split_selection),
+            'x' => try self.dispatchCommand(.extend_line_below),
+            'X' => try self.dispatchCommand(.extend_to_line_bounds),
+            'V' => try self.dispatchCommand(.extend_to_line_bounds),
+            '%' => try self.dispatchCommand(.select_all),
+            ';' => try self.dispatchCommand(.collapse_selection),
+            '_' => try self.dispatchCommand(.trim_selections),
+            ',' => try self.dispatchCommand(.keep_primary_selection),
+            'C' => try self.dispatchCommand(.copy_selection_on_next_line),
+            'K' => try self.dispatchCommand(.keep_selections),
+            '&' => try self.dispatchCommand(.align_selections),
+            '(' => try self.dispatchCommand(.rotate_selections_backward),
+            ')' => try self.dispatchCommand(.rotate_selections_forward),
             'd' => try self.deleteSelections(true),
             'c' => try self.changeSelections(true),
             'y' => try self.yankSelections(),
@@ -1567,12 +1805,12 @@ pub const HelixEngine = struct {
             'r' => self.pending_replace = true,
             '~' => try self.switchCase(.toggle),
             '`' => try self.switchCase(.lower),
-            'i' => try self.enterInsert(.before),
-            'a' => try self.enterInsert(.after),
-            'I' => try self.enterInsert(.line_start),
-            'A' => try self.enterInsert(.line_end),
-            'o' => try self.openLine(false, self.takeCount()),
-            'O' => try self.openLine(true, self.takeCount()),
+            'i' => try self.dispatchCommand(.insert_mode),
+            'a' => try self.dispatchCommand(.append_mode),
+            'I' => try self.dispatchCommand(.insert_at_line_start),
+            'A' => try self.dispatchCommand(.insert_at_line_end),
+            'o' => try self.dispatchCommand(.open_below),
+            'O' => try self.dispatchCommand(.open_above),
             '.' => try self.repeatInsert(self.takeCount()),
             'u' => try self.undoRedo(false, self.takeCount()),
             'U' => try self.undoRedo(true, self.takeCount()),
@@ -1582,8 +1820,8 @@ pub const HelixEngine = struct {
             '<' => {
                 try self.indentSelections(false, self.takeCount());
             },
-            '=' => try self.formatSelections(),
-            'J' => try self.joinSelections(false),
+            '=' => try self.dispatchCommand(.format_selections),
+            'J' => try self.dispatchCommand(.join_selections),
             'q' => try self.replayMacro(self.takeCount()),
             'Q' => try self.toggleMacroRecording(),
             '"' => self.waiting_register = true,
@@ -1604,7 +1842,7 @@ pub const HelixEngine = struct {
                 _ = try self.commands.execute("workbench.action.suspend");
             },
             's' => self.recordJump(),
-            'c' => try self.toggleComments(),
+            'c' => try self.dispatchCommand(.toggle_comments),
             'r' => try self.undoRedo(true, self.takeCount()),
             'o' => try self.jumpHistory(false, self.takeCount()),
             'i' => try self.jumpHistory(true, self.takeCount()),
@@ -1635,24 +1873,24 @@ pub const HelixEngine = struct {
                     },
                 };
             },
-            ';' => try self.flipSelections(),
-            ':' => try self.ensureSelectionsForward(),
+            ';' => try self.dispatchCommand(.flip_selections),
+            ':' => try self.dispatchCommand(.ensure_selections_forward),
             'u' => self.window.setMessage("Helix: earlier history unavailable"),
             'U' => self.window.setMessage("Helix: later history unavailable"),
             '|' => self.window.setMessage("Helix: shell commands unavailable"),
             '!' => self.window.setMessage("Helix: shell commands unavailable"),
-            ',' => try self.removePrimary(),
-            'C' => try self.copySelection(false),
-            'K' => try self.beginPrompt(.remove_selections),
-            '(' => try self.rotateSelectionContents(false, self.takeOptionalCount()),
-            ')' => try self.rotateSelectionContents(true, self.takeOptionalCount()),
-            'J' => try self.joinSelections(true),
+            ',' => try self.dispatchCommand(.remove_primary_selection),
+            'C' => try self.dispatchCommand(.copy_selection_on_prev_line),
+            'K' => try self.dispatchCommand(.remove_selections),
+            '(' => try self.dispatchCommand(.rotate_selection_contents_backward),
+            ')' => try self.dispatchCommand(.rotate_selection_contents_forward),
+            'J' => try self.dispatchCommand(.join_selections_space),
             'd' => try self.deleteSelections(false),
             'c' => try self.changeSelections(false),
-            'x' => try self.shrinkToLineBounds(),
-            's' => try self.splitSelectionsOnNewlines(),
-            '-' => try self.mergeSelections(false),
-            '_' => try self.mergeSelections(true),
+            'x' => try self.dispatchCommand(.shrink_to_line_bounds),
+            's' => try self.dispatchCommand(.split_selection_on_newline),
+            '-' => try self.dispatchCommand(.merge_selections),
+            '_' => try self.dispatchCommand(.merge_consecutive_selections),
             '*' => try self.searchSelection(false),
             '`' => try self.switchCase(.upper),
             else => {},
@@ -1664,7 +1902,7 @@ pub const HelixEngine = struct {
     // Movement primitives
     // ------------------------------------------------------------------
 
-    fn extendMode(self: *HelixEngine) bool {
+    fn extendMode(self: *const HelixEngine) bool {
         return self.mode == .select or self.minor_select;
     }
 
@@ -3179,7 +3417,7 @@ pub const HelixEngine = struct {
                 if (event.mods.alt) return self.handleInsertAlt(char);
             },
             .escape => {
-                try self.finishInsert();
+                try self.dispatchCommand(.normal_mode);
                 return true;
             },
             .tab => {
@@ -3700,11 +3938,11 @@ pub const HelixEngine = struct {
         self.search_is_regex = true;
     }
 
-    fn searchAgain(self: *HelixEngine, count: usize, forward: bool) !void {
+    fn searchAgain(self: *HelixEngine, count: usize, forward: bool, extend: bool) !void {
         const pattern = self.last_search.items;
         if (pattern.len == 0) return;
         for (0..@max(count, 1)) |_| {
-            _ = try self.searchFrom(self.selections.items, pattern, forward, self.extendMode()) orelse break;
+            _ = try self.searchFrom(self.selections.items, pattern, forward, extend) orelse break;
         }
     }
 
@@ -4059,7 +4297,7 @@ pub const HelixEngine = struct {
 
     /// Whether the current key opened a prefix, prompt or pending argument
     /// that still needs another key. Counts stay alive across these keys.
-    fn isCommandPrefix(self: *const HelixEngine) bool {
+    pub fn isCommandPrefix(self: *const HelixEngine) bool {
         switch (self.mode) {
             .goto_mode,
             .match_mode,
@@ -4104,24 +4342,49 @@ pub const HelixEngine = struct {
         return true;
     }
 
+    fn gotoFileStart(self: *HelixEngine, extend: bool) !void {
+        if (self.count_active) {
+            // Helix `goto_file_start_impl` delegates a counted `gg`
+            // to `goto_line_impl`; in select mode `extend_to_file_start`
+            // passes the extend movement through.
+            try self.gotoLine(self.takeCount(), extend);
+        } else {
+            self.recordJump();
+            try self.gotoPosition(Position.init(1, 1), extend);
+        }
+    }
+
+    fn gotoLastLine(self: *HelixEngine, extend: bool) !void {
+        self.recordJump();
+        try self.gotoPosition(Position.init(self.lastContentLine(), 1), extend);
+    }
+
+    fn gotoColumn(self: *HelixEngine, extend: bool) !void {
+        const model = self.editor.model;
+        const column = self.takeCount();
+        const selections = try self.getSelections();
+        defer self.allocator.free(selections);
+        for (selections) |*selection| {
+            const cursor = try helixSelection.cursorPosition(model, selection.*);
+            const line = cursor.lineNumber;
+            const target = Position.init(line, @min(column, self.lineMaxColumn(line)));
+            if (extend) {
+                selection.* = try helixSelection.putCursorPosition(model, selection.*, target, true);
+            } else {
+                selection.* = try helixSelection.ensureSelectionInvariants(
+                    model,
+                    Selection.init(target.lineNumber, target.column, target.lineNumber, target.column),
+                );
+            }
+        }
+        try self.setMovedSelections(selections);
+    }
+
     fn handleGotoChar(self: *HelixEngine, char: u21) !void {
         const extend = self.extendMode();
         switch (char) {
-            'g' => {
-                if (self.count_active) {
-                    // Helix `goto_file_start_impl` delegates a counted `gg`
-                    // to `goto_line_impl`; in select mode `extend_to_file_start`
-                    // passes the extend movement through.
-                    try self.gotoLine(self.takeCount(), extend);
-                } else {
-                    self.recordJump();
-                    try self.gotoPosition(Position.init(1, 1), extend);
-                }
-            },
-            'e' => {
-                self.recordJump();
-                try self.gotoPosition(Position.init(self.lastContentLine(), 1), extend);
-            },
+            'g' => if (extend) try self.dispatchCommand(.extend_to_file_start) else try self.gotoFileStart(false),
+            'e' => if (extend) try self.dispatchCommand(.extend_to_last_line) else try self.gotoLastLine(false),
             'h' => try self.gotoLineBoundary(.start, extend),
             'l' => try self.gotoLineBoundary(.end, extend),
             's' => try self.gotoLineBoundary(.first_nonwhitespace, extend),
@@ -4151,26 +4414,7 @@ pub const HelixEngine = struct {
                     self.window.setMessage("Helix: goto word unavailable");
                 }
             },
-            '|' => {
-                const model = self.editor.model;
-                const column = self.takeCount();
-                const selections = try self.getSelections();
-                defer self.allocator.free(selections);
-                for (selections) |*selection| {
-                    const cursor = try helixSelection.cursorPosition(model, selection.*);
-                    const line = cursor.lineNumber;
-                    const target = Position.init(line, @min(column, self.lineMaxColumn(line)));
-                    if (extend) {
-                        selection.* = try helixSelection.putCursorPosition(model, selection.*, target, true);
-                    } else {
-                        selection.* = try helixSelection.ensureSelectionInvariants(
-                            model,
-                            Selection.init(target.lineNumber, target.column, target.lineNumber, target.column),
-                        );
-                    }
-                }
-                try self.setMovedSelections(selections);
-            },
+            '|' => if (extend) try self.dispatchCommand(.extend_to_column) else try self.gotoColumn(false),
             else => {},
         }
         self.finishMinor();
@@ -4220,8 +4464,8 @@ pub const HelixEngine = struct {
                             .replace => .surround_replace,
                         };
                     },
-                    'a' => self.pending_text_object = true,
-                    'i' => self.pending_text_object = false,
+                    'a' => try self.dispatchCommand(.select_textobject_around),
+                    'i' => try self.dispatchCommand(.select_textobject_inner),
                     else => self.finishMinor(),
                 }
             },
