@@ -306,6 +306,11 @@ test "quickDiffModel detaches the reply for a closed file while the shared worke
         _ = try closing.addProvider("git.primary", .primary, "b");
         try std.testing.expect(!closing.quick_model.runScheduledDiff(&worker, 200));
         try closing.resolveOriginals();
+        // A single piece can lend its storage to getValue. The request must
+        // still own both inputs before either live model can be destroyed.
+        const pending = closing.quick_model.pending.?;
+        try std.testing.expect(pending.original_owned[0].isOwned());
+        try std.testing.expect(pending.modified_owned.?.isOwned());
         const thread = worker.worker.?.threadId();
         try std.testing.expect(!open.quick_model.runScheduledDiff(&worker, 200));
         try open.resolveOriginals();

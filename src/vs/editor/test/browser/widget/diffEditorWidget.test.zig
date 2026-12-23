@@ -614,6 +614,9 @@ pub fn Tests(comptime View: type) type {
             try testing.expectEqual(@as(usize, 0), widget.changeCount());
             _ = queue.dispatch(time.milliTimestamp(std.testing.io) + 1000);
             try testing.expect(widget.view_model.pending_request != null);
+            const pending = widget.view_model.pending_request.?;
+            try testing.expect(pending.owned_original.?.isOwned());
+            try testing.expect(pending.owned_modified.?.isOwned());
             options.ignore_trim_whitespace = true;
             try testing.expect(try widget.updateOptions(options));
             try testing.expect(widget.view_model.pending_request == null);

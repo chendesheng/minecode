@@ -2,8 +2,9 @@
 // `src/vs/editor/browser/widget/diffEditor/diffEditorViewModel.ts`.
 //
 // Terminal adaptations:
-// - The view model borrows the two real text models. Native worker results
-//   enter through applyComputedDiff; direct provider computation is synchronous.
+// - The view model borrows the two real text models. Native worker requests
+//   own their text snapshots as the worker can outlive both models. Results
+//   enter through applyComputedDiff. Direct provider computation is synchronous.
 // - `normalizeDocumentDiff`/`normalizeRangeMapping` and `toLineChanges` keep
 //   the upstream rules: inner ranges that end at the line max column are
 //   widened to the next line, and line changes encode empty insert/delete
@@ -506,8 +507,10 @@ pub const DiffEditorViewModel = struct {
     fn startWorkerComputation(self: *DiffEditorViewModel, now: i64) !void {
         var original = try self.model.original.getValue(null, true);
         errdefer original.deinit();
+        try original.ensureOwned(self.allocator);
         var modified = try self.model.modified.getValue(null, true);
         errdefer modified.deinit();
+        try modified.ensureOwned(self.allocator);
         self.pending_request = try diff_provider.WorkerBasedDocumentDiffProvider.computeDiffOwned(
             self.worker.?,
             self.cache,

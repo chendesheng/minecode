@@ -3,7 +3,8 @@
 // Terminal adaptations:
 // - The URI text-model resolver owns original resource references and their
 //   asynchronous acquisition. The worker receives immutable snapshots from
-//   those resolved models; it never accesses live models or providers.
+//   those resolved models. Like VS Code's worker mirror, the snapshots
+//   outlive disposal of either model, even for single-piece text.
 // - Each model uses a window deadline for its 200 ms ThrottledDelayer.
 //   Worker replies wake the window to apply decorations on the UI thread.
 // - The embedded peek obtains the real original document from the owned
@@ -752,13 +753,14 @@ pub const QuickDiffModel = struct {
         errdefer for (owned[0..initialized]) |*buf| buf.deinit();
         for (originals, snapshots, owned) |quick, *snapshot, *owned_slot| {
             const model = (self.original_models.get(quick.original.resource_uri) orelse return error.OriginalUnavailable).reference.object.textEditorModel;
-            const content = try model.getValue(.LF, false);
-            owned_slot.* = content;
-            snapshot.* = owned_slot.items;
+            owned_slot.* = try model.getValue(.LF, false);
             initialized += 1;
+            try owned_slot.ensureOwned(self.allocator);
+            snapshot.* = owned_slot.items;
         }
         var modified_owned: ?DiffRequest.OwnedString = if (originals.len == 0) null else try self.model.getValue(.LF, false);
         errdefer if (modified_owned) |*buf| buf.deinit();
+        if (modified_owned) |*buf| try buf.ensureOwned(self.allocator);
         const modified_snapshot: []const u8 = if (modified_owned) |buf| buf.items else "";
         request.* = .{
             .io = if (self.worker) |worker| worker.io_state.io() else self.model.clockIo(),
