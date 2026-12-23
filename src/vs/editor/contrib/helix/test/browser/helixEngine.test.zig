@@ -2246,9 +2246,17 @@ test "Helix: shell pipes drain output concurrently with large standard input" {
     const data = try a.alloc(u8, 256 * 1024);
     defer a.free(data);
     @memset(data, 'a');
-    const result = try @import("../../browser/helixShell.zig").run(a, std.testing.io, null, if (@import("builtin").os.tag == .windows) "powershell.exe -NoProfile -NonInteractive -Command \"[Console]::OpenStandardInput().CopyTo([Console]::OpenStandardOutput())\"" else "cat", data);
+    // The Windows shell already receives a quoted /C argument. Pass the
+    // single PowerShell expression without another layer of double quotes,
+    // which Zig's argv encoding would escape with literal backslashes.
+    const command = if (@import("builtin").os.tag == .windows)
+        "powershell.exe -NoProfile -NonInteractive -Command [Console]::OpenStandardInput().CopyTo([Console]::OpenStandardOutput())"
+    else
+        "cat";
+    const result = try @import("../../browser/helixShell.zig").run(a, std.testing.io, null, command, data);
     defer a.free(result.stdout);
     defer a.free(result.stderr);
+    if (!result.term.success()) std.debug.print("Shell pipe exited with {any}\n{s}\n", .{ result.term, result.stderr });
     try std.testing.expect(result.term.success());
-    try std.testing.expect(std.mem.startsWith(u8, result.stdout, data));
+    try std.testing.expectEqualSlices(u8, data, result.stdout);
 }
