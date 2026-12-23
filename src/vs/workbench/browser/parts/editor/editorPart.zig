@@ -1412,6 +1412,23 @@ pub fn EditorPart(comptime GroupView: type) type {
             self.resizeGroupDimension(group, .vertical, @as(isize, @intCast(desired.height)) - @as(isize, @intCast(current.height)));
         }
 
+        /// Helix tree::transpose changes only the focused leaf's parent.
+        /// The grid retains the existing child order and sash ratio.
+        pub fn transposeGroup(self: *Self, group: *GroupView) void {
+            var node = self.root;
+            while (node.kind == .split) {
+                const split = &node.kind.split;
+                const child = if (grid.findLeaf(*GroupView, split.first, group) != null) split.first else split.second;
+                if (child.kind == .leaf) {
+                    if (child.kind.leaf != group) return;
+                    split.direction = if (split.direction == .horizontal) .vertical else .horizontal;
+                    self.layout(self.viewport);
+                    return;
+                }
+                node = child;
+            }
+        }
+
         const ResizeBranch = struct { node: *LayoutNode, first: bool };
         fn findResizeBranch(node: *LayoutNode, group: *GroupView, direction: Orientation) ?ResizeBranch {
             if (node.kind != .split) return null;

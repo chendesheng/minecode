@@ -102,6 +102,21 @@ pub fn selectWord(editor: *Editor, word: Range) !void {
     ensureCursorVisible(editor, selection);
 }
 
+/// Helix jump_to_label keeps the opposite edge of the primary selection.
+/// The editor stores the visible cursor, one grapheme before a forward end.
+pub fn extendToWord(editor: *Editor, word: Range) !void {
+    const current = editor.getSelection();
+    if (word.endPosition().isBeforeOrEqual(editor.modelCursorPosition())) {
+        const anchor = try helix_selection.nextGraphemePosition(editor.model, current.getEndPosition());
+        const extended = Selection.fromPositions(anchor, word.startPosition());
+        try editor.setSelections(&.{extended});
+        ensureCursorVisible(editor, extended);
+    } else {
+        const start = current.getStartPosition();
+        try selectWord(editor, Range.fromPositions(if (start.isBefore(word.startPosition())) start else word.startPosition(), word.endPosition()));
+    }
+}
+
 fn ensureCursorVisible(editor: *Editor, selection: Selection) void {
     const height = editor.textHeight();
     if (height == 0) return;

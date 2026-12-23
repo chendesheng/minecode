@@ -9,6 +9,9 @@ const ui = @import("ui");
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const editor_input_dispatch = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminalInput.zig");
 const Position = @import("../../../common/core/position.zig").Position;
+pub const LineRange = @import("../../../common/core/ranges/lineRange.zig").LineRange;
+const CursorColumns = @import("../../../common/core/cursorColumns.zig").CursorColumns;
+const markers = @import("../../../../platform/markers/common/markers.zig");
 const Range = @import("../../../common/core/range.zig").Range;
 const Selection = @import("../../../common/core/selection.zig").Selection;
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
@@ -22,10 +25,24 @@ pub const ITextEdit = struct {
     text: []const u8,
 };
 
+pub const RequestInvalidation = struct {
+    context: *anyopaque,
+    cancel: *const fn (*anyopaque) void,
+
+    fn notify(self: *RequestInvalidation) !void {
+        self.cancel(self.context);
+    }
+};
+
+pub const Invalidations = [6]@import("../../../../base/common/event.zig").SignalSubscription;
+
 /// Editor operations exposed to a built-in extension. Reads go through the
 /// portable `TextModel`; mutations go through these methods so the editor
 /// keeps ownership of undo grouping, cursor state and view invalidation.
 pub const ITextEditor = struct {
+    watch_language_request_fn: ?*const fn (*anyopaque, *RequestInvalidation) anyerror!Invalidations = null,
+    in_snippet: bool = false,
+    language_features: ?*@import("../../../common/services/languageFeaturesService.zig").LanguageFeaturesService = null,
     context: *anyopaque,
     model: *TextModel,
     path: []const u8,
@@ -75,6 +92,9 @@ pub const ITextEditor = struct {
     view_line_count_fn: *const fn (context: *anyopaque) usize,
     model_line_number_fn: *const fn (context: *anyopaque, view_line: usize) usize,
     set_message_fn: *const fn (context: *anyopaque, text: []const u8) void,
+    center_cursor_horizontally_fn: ?*const fn (*anyopaque) anyerror!void = null,
+    diagnostic_ranges_fn: ?*const fn (*anyopaque, Allocator) anyerror![]Range = null,
+    modified_ranges_fn: ?*const fn (*anyopaque, Allocator) anyerror!?[]LineRange = null,
     flash_ranges_fn: ?*const fn (*anyopaque, []const Range) void = null,
     /// Optional. Built-in Vim installs it to paint incremental search matches
     /// with the editor's find-match colors.
@@ -202,6 +222,21 @@ pub const ITextEditor = struct {
     pub fn setMessage(self: ITextEditor, text: []const u8) void {
         self.set_message_fn(self.context, text);
     }
+    pub fn centerCursorHorizontally(self: ITextEditor) !void {
+        if (self.center_cursor_horizontally_fn) |center| try center(self.context);
+    }
+
+    /// The caller owns both range snapshots. Null means Quick Diff is unavailable.
+    pub fn modifiedRanges(self: ITextEditor, allocator: Allocator) !?[]LineRange {
+        const read = self.modified_ranges_fn orelse return null;
+        return read(self.context, allocator);
+    }
+
+    pub fn diagnosticRanges(self: ITextEditor, allocator: Allocator) ![]Range {
+        const read = self.diagnostic_ranges_fn orelse return &.{};
+        return read(self.context, allocator);
+    }
+
     pub fn flashRanges(self: ITextEditor, ranges: []const Range) void {
         if (self.flash_ranges_fn) |flash| flash(self.context, ranges);
     }
@@ -244,6 +279,8 @@ pub const IHistoryService = struct {
 
 /// Narrow window contract: tab switching, open-path, messages and forced
 /// close. Status entries and terminals stay in the built-in extension host.
+pub const WindowAction = enum { file_picker_in_current_buffer_directory, file_picker_in_current_directory, file_explorer_in_current_buffer_directory, file_explorer_in_current_directory, buffer_picker, jumplist_picker, changed_file_picker, diagnostics_picker, goto_last_accessed_file, goto_last_modified_file, transpose_view };
+
 pub const IWindowService = struct {
     context: *anyopaque,
     set_message_fn: *const fn (context: *anyopaque, text: []const u8) void,
@@ -251,6 +288,10 @@ pub const IWindowService = struct {
     force_close_active_group_fn: *const fn (context: *anyopaque) anyerror!void,
     open_path_fn: *const fn (context: *anyopaque, path: []const u8) anyerror!void,
     switch_tab_fn: *const fn (context: *anyopaque, delta: isize) anyerror!void,
+    io: ?std.Io = null,
+    working_directory_fn: ?*const fn (*anyopaque) ?[]const u8 = null,
+    modal_action_fn: ?*const fn (*anyopaque, WindowAction, bool) anyerror!?[]const u8 = null,
+    extend_word_hints_fn: ?*const fn (*anyopaque) anyerror!void = null,
     start_word_hints_fn: ?*const fn (context: *anyopaque) anyerror!void = null,
 
     pub fn setMessage(self: IWindowService, text: []const u8) void {
@@ -278,6 +319,9 @@ pub const IWindowService = struct {
 pub fn editorInterface(editor: *Editor) ITextEditor {
     return .{
         .context = editor,
+        .language_features = editor.language_features,
+        .in_snippet = editor.snippet_state.in_snippet_mode,
+        .watch_language_request_fn = watchLanguageRequest,
         .model = editor.model,
         .path = editor.path,
         .language_id = editor.languageId(),
@@ -317,9 +361,50 @@ pub fn editorInterface(editor: *Editor) ITextEditor {
         .view_line_count_fn = editorViewLineCount,
         .model_line_number_fn = editorModelLineNumber,
         .set_message_fn = editorSetMessage,
+        .center_cursor_horizontally_fn = editorCenterCursorHorizontally,
+        .diagnostic_ranges_fn = editorDiagnosticRanges,
         .flash_ranges_fn = editorFlashRanges,
         .set_search_highlights_fn = editorSetSearchHighlights,
     };
+}
+
+/// Detach provider work before its editor, model or selection goes away.
+fn watchLanguageRequest(context: *anyopaque, target: *RequestInvalidation) !Invalidations {
+    const editor = editorFrom(context);
+    var subscriptions: Invalidations = undefined;
+    var n: usize = 0;
+    errdefer for (subscriptions[0..n]) |sub| sub.dispose();
+    inline for (.{ &editor.on_will_dispose, &editor.on_did_change_model, &editor.on_did_change_model_content, &editor.on_did_change_model_language, &editor.on_did_change_language_features, &editor.on_did_change_cursor_selection }) |event| {
+        subscriptions[n] = try event.listenSignal(target, RequestInvalidation.notify);
+        n += 1;
+    }
+    return subscriptions;
+}
+
+fn editorCenterCursorHorizontally(context: *anyopaque) !void {
+    const editor = editorFrom(context);
+    if (editor.wrap_mode != .off) return;
+    const position = editor.viewCursorPosition();
+    if (position.lineNumber == 0) return;
+    const data = try editor.viewLineData(position.lineNumber);
+    const column = std.math.clamp(position.column, data.minColumn, data.maxColumn);
+    const visible = CursorColumns.visibleColumnFromColumn(data.content, column, editor.cursor_config.tabSize);
+    _ = editor.setScrollLeft(visible -| (editor.textAreaWidth() / 2));
+}
+
+fn editorDiagnosticRanges(context: *anyopaque, allocator: Allocator) ![]Range {
+    const editor = editorFrom(context);
+    const service = editor.marker_service orelse return &.{};
+    var resource = try markers.Resource.fromUri(allocator, editor.model.uri());
+    defer resource.deinit(allocator);
+    const severity = markers.MarkerSeverity;
+    const items = try service.read(allocator, .{ .resource = resource, .severities = severity.Error | severity.Warning | severity.Info });
+    defer allocator.free(items);
+    const ranges = try allocator.alloc(Range, items.len);
+    for (items, ranges) |item, *range| {
+        range.* = Range.init(item.start_line_number, item.start_column, item.end_line_number, item.end_column);
+    }
+    return ranges;
 }
 
 fn editorFrom(context: *anyopaque) *Editor {

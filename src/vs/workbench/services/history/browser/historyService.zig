@@ -498,6 +498,22 @@ pub const HistoryService = struct {
         return self.navigate(.forward, .NONE);
     }
 
+    /// Modal jump pickers borrow entries from the active navigation scope.
+    pub fn navigationEntries(self: *HistoryService, filter: GoFilter) []const *EditorNavigationStackEntry {
+        const stacks = self.activeStacks() orelse return &.{};
+        return stacks.stackFor(filter).entries.items;
+    }
+
+    pub fn restoreEntry(self: *HistoryService, entry: *EditorNavigationStackEntry) void {
+        const stacks = self.activeStacks() orelse return;
+        const stack = &stacks.selections;
+        const index = std.mem.indexOfScalar(*EditorNavigationStackEntry, stack.entries.items, entry) orelse return;
+        stack.previous_cursor = stack.cursor;
+        stack.cursor = index + 1;
+        self.restoreNavigation(entry);
+        self.updateNavigationContext();
+    }
+
     fn restoreNavigation(self: *HistoryService, entry: *EditorNavigationStackEntry) void {
         if (self.history_navigating) return;
         self.history_navigating = true;

@@ -1590,6 +1590,7 @@ pub const TerminalWorkbench = struct {
             .history = &self.history,
             .terminal_controller = &self.terminal_controller,
             .focus_hints = &self.focus_hints,
+            .scm_service = &self.scm.service_api,
             .commands = &self.commands,
             .statusbar = &self.statusbar,
             .editor_status = self.editor_status.?,

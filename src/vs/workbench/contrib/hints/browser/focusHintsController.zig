@@ -37,6 +37,7 @@ pub const Controller = struct {
     report_error: *const fn (*anyopaque, anyerror) void,
     overlay: ?hints.Overlay = null,
     return_part: layout.Parts = .editor,
+    extend_word: bool = false,
     resize_listener: ?ui.window_queue.WindowEventSubscription = null,
 
     pub fn deinit(self: *Controller) void {
@@ -85,7 +86,7 @@ pub const Controller = struct {
             .word => |word| {
                 const active = self.activeWordView() orelse return;
                 self.layout_service.focusPart(.editor);
-                try word_hints.selectWord(active.view.editor, word);
+                if (self.extend_word) try word_hints.extendToWord(active.view.editor, word) else try word_hints.selectWord(active.view.editor, word);
             },
             .click => |rect| try self.activate(rect, false),
             .dom => |target| try self.activate(target.rect, true),
@@ -157,6 +158,11 @@ pub const Controller = struct {
     }
 
     pub fn startWordHints(self: *Controller) !void {
+        try self.startWordHintsWithSelection(false);
+    }
+
+    pub fn startWordHintsWithSelection(self: *Controller, extend_word: bool) !void {
+        self.extend_word = extend_word;
         if (self.isBlocked()) return;
         const active = self.activeWordView() orelse return;
         var overlay = try self.beginOverlay();

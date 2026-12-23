@@ -88,6 +88,7 @@ pub const Services = struct {
     editor_opening: *EditorOpening,
     history: *HistoryService,
     terminal_controller: *TerminalWindowController,
+    scm_service: ?*const ?*@import("../../contrib/scm/common/scm.zig").ISCMService = null,
     focus_hints: ?*?FocusHintsController = null,
     commands: *CommandRegistry,
     statusbar: *statusbar_part.StatusbarService,
@@ -104,6 +105,7 @@ pub const BuiltinExtensionHost = struct {
 
     allocator: Allocator,
     services: Services,
+    modal_actions: @import("modalHostAdapter.zig").ModalActions,
     local_keys: key_input.KeyInputRegistry,
     window_keys: *key_input.KeyInputRegistry,
     key_editor_change: ?extension_api.IDisposable = null,
@@ -125,6 +127,7 @@ pub const BuiltinExtensionHost = struct {
         self.* = .{
             .allocator = allocator,
             .services = services,
+            .modal_actions = .{ .allocator = allocator, .io = services.io, .quick_input = services.quick_input, .actions = services.group_actions, .opening = services.editor_opening, .history = services.history, .scm_service = services.scm_service },
             .local_keys = key_input.KeyInputRegistry.init(allocator),
             .window_keys = &self.local_keys,
             .extensions = builtin_extension.BuiltinExtensionRegistry.init(allocator),
@@ -162,6 +165,10 @@ pub const BuiltinExtensionHost = struct {
                 .force_close_active_group_fn = forceCloseActiveGroup,
                 .open_path_fn = openPath,
                 .switch_tab_fn = switchTab,
+                .io = services.io,
+                .working_directory_fn = workingDirectory,
+                .modal_action_fn = modalAction,
+                .extend_word_hints_fn = extendWordHints,
                 .start_word_hints_fn = startWordHints,
             },
             .workspace = .{
@@ -234,6 +241,7 @@ pub const BuiltinExtensionHost = struct {
     }
 
     pub fn deinit(self: *BuiltinExtensionHost) void {
+        self.modal_actions.deinit();
         self.tunnel_provider.deinit();
         self.extensions.deinit();
         self.clearCursorOverride();
@@ -326,6 +334,7 @@ pub const BuiltinExtensionHost = struct {
     fn activeEditorInterface(self: *BuiltinExtensionHost) ?ITextEditor {
         const tab = self.services.editors.activeEditorPane() orelse return null;
         var editor = editorInterface(textControl(tab) orelse return null);
+        editor.modified_ranges_fn = modifiedRanges;
         editor.keyboard_input = .{
             .context = tab,
             .dispatch = tabDispatchEditorKey,
@@ -335,6 +344,24 @@ pub const BuiltinExtensionHost = struct {
         return editor;
     }
 };
+
+const LineRange = @import("../../../editor/common/core/ranges/lineRange.zig").LineRange;
+
+/// Adapt Quick Diff's modified line ranges while the controller owns the
+/// model. Empty ranges retain the exact deletion point, including EOF.
+fn modifiedRanges(context: *anyopaque, allocator: Allocator) !?[]LineRange {
+    const Controller = @import("../../contrib/scm/browser/quickDiffWidget.zig").QuickDiffEditorController;
+    const controller = editorFrom(context).getInstantiatedContribution(Controller) orelse return null;
+    if (controller.reference == null) return null;
+    const model = controller.model;
+    var result: std.ArrayList(LineRange) = .empty;
+    errdefer result.deinit(allocator);
+    for (model.changes.items) |change| {
+        if (!model.service.isQuickDiffProviderVisible(change.provider_id)) continue;
+        try result.append(allocator, change.change2.modified);
+    }
+    return try result.toOwnedSlice(allocator);
+}
 
 fn activeTextEditor(context: *anyopaque) ?ITextEditor {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
@@ -806,6 +833,22 @@ fn quitIfNoEditors(self: *BuiltinExtensionHost) void {
 fn openPath(context: *anyopaque, path: []const u8) anyerror!void {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
     try self.services.editor_opening.openPathWithOptions(path, .{});
+}
+
+fn workingDirectory(context: *anyopaque) ?[]const u8 {
+    const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+    return self.services.history.getLastActiveWorkspaceRoot(null, null);
+}
+
+fn modalAction(context: *anyopaque, action: @import("../../../editor/contrib/modal/common/modalHost.zig").WindowAction, repeat: bool) !?[]const u8 {
+    const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+    return self.modal_actions.run(action, repeat);
+}
+
+fn extendWordHints(context: *anyopaque) !void {
+    const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+    const slot = self.services.focus_hints orelse return;
+    if (slot.*) |*controller| try controller.startWordHintsWithSelection(true);
 }
 
 fn startWordHints(context: *anyopaque) anyerror!void {

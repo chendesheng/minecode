@@ -111,6 +111,10 @@ pub const IWindowService = struct {
     force_close_active_group_fn: *const fn (context: *anyopaque) anyerror!void,
     open_path_fn: *const fn (context: *anyopaque, path: []const u8) anyerror!void,
     switch_tab_fn: *const fn (context: *anyopaque, delta: isize) anyerror!void,
+    io: ?std.Io = null,
+    working_directory_fn: ?*const fn (*anyopaque) ?[]const u8 = null,
+    modal_action_fn: ?*const fn (*anyopaque, @import("../../../editor/contrib/modal/common/modalHost.zig").WindowAction, bool) anyerror!?[]const u8 = null,
+    extend_word_hints_fn: ?*const fn (*anyopaque) anyerror!void = null,
     start_word_hints_fn: ?*const fn (context: *anyopaque) anyerror!void = null,
 
     pub fn createStatusEntry(self: IWindowService, id: []const u8, name: []const u8, options: StatusEntryOptions) !IStatusEntry {
