@@ -553,6 +553,89 @@ pub fn Tests(comptime terminal_workbench: type, comptime createView: anytype) ty
             try std.testing.expect(!preview.selection.selection.nonempty());
         }
 
+        test "Workbench: markdown code blocks pad, reveal copy and flash copied code" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try seedFile(allocator, io, &tmp, "code-preview.md", "# Code\n\n```zig\nconst x = 1;\n\nconst y = 2;\n```\n\nAfter\n");
+            defer allocator.free(path);
+
+            const window = try TestWindow.init(allocator, io, &.{path}, 40, 14);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.markdown_previews.togglePreview(wb.activePane().?);
+            const preview = terminal_markdown_preview.fromTab(wb.activeTab().?).?;
+            var frame: std.Io.Writer.Allocating = .init(allocator);
+            defer frame.deinit();
+            try renderFrame(wb, &frame.writer);
+
+            const Find = struct {
+                fn copyButton(root: *ui.Node) ?*ui.Node {
+                    if (root.getAttribute("data-code-block-copy")) |value| {
+                        if (std.mem.eql(u8, value, "true")) return root;
+                    }
+                    var child = root.firstChild();
+                    while (child) |node| : (child = node.nextSibling()) if (copyButton(node)) |found| return found;
+                    return null;
+                }
+                fn rowWith(grid: anytype, allocator_: std.mem.Allocator, needle: []const u8) bool {
+                    var row: usize = 0;
+                    while (row < grid.rows) : (row += 1) {
+                        const text = grid.rowText(allocator_, row) catch return false;
+                        defer allocator_.free(text);
+                        if (std.mem.indexOf(u8, text, needle) != null) return true;
+                    }
+                    return false;
+                }
+            };
+
+            const document = &preview.document.?;
+            try std.testing.expectEqual(@as(usize, 1), document.code_blocks.len);
+            const block = document.code_blocks[0];
+            try std.testing.expectEqualStrings("const x = 1;\n\nconst y = 2;", block.text);
+            const copy = Find.copyButton(preview.content_root.?) orelse return error.MissingCopyButton;
+            try std.testing.expectEqual(ui.Visibility.hidden, copy.computedStyle().visibility);
+            try std.testing.expect(!Find.rowWith(wb.ui_window.grid(), allocator, "⧉"));
+
+            // The button sits at the top-right corner of the padded code block.
+            const container = copy.parent.?;
+            const block_rect = container.boundingRect();
+            const copy_rect = copy.boundingRect();
+            try std.testing.expectEqual(block_rect.floatY(), copy_rect.floatY());
+            try std.testing.expectEqual(block_rect.floatX() + block_rect.floatW() - 3, copy_rect.floatX());
+            try std.testing.expectEqual(@as(f64, 2), copy_rect.floatW());
+            try std.testing.expectEqual(@as(f64, 1), copy_rect.floatH());
+
+            // Padding rows reserve one cell above and below the code text.
+            const code_top = block.content_start_row - preview.scroll;
+            const body_rect = preview.body.element.?.boundingRect();
+            try std.testing.expectEqual(1, code_top -| (block.start_row -| preview.scroll));
+            const top_row = try wb.ui_window.grid().rowText(allocator, body_rect.y.snap() + (block.start_row - preview.scroll));
+            defer allocator.free(top_row);
+            try std.testing.expectEqual(@as(usize, 0), std.mem.trim(u8, top_row, " ").len);
+            const first_text = try wb.ui_window.grid().rowText(allocator, body_rect.y.snap() + code_top);
+            defer allocator.free(first_text);
+            try std.testing.expect(std.mem.indexOf(u8, first_text, "const x = 1;") != null);
+            // One-cell padding: the first glyph starts two cells inside the pane.
+            try std.testing.expectEqual(@as(u32, 'c'), wb.ui_window.grid().cluster[wb.ui_window.grid().index(body_rect.x.snap() + 2, body_rect.y.snap() + code_top)]);
+
+            _ = copy.ownerDocument().setHoverTarget(container);
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expect(Find.rowWith(wb.ui_window.grid(), allocator, "⧉"));
+
+            const click_x = copy_rect.x.snap();
+            const click_y = copy_rect.y.snap();
+            try dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = click_x, .y = click_y });
+            try dispatchWindowPointer(wb, .{ .kind = .up, .button = .left, .x = click_x, .y = click_y });
+            try std.testing.expectEqualStrings(block.text, wb.clipboard_service.text orelse return error.MissingClipboardText);
+            try renderFrame(wb, &frame.writer);
+
+            const flash = if (preview.selection.feedback) |feedback| feedback.colors.background else (ui.SelectionFlash.Colors{}).background;
+            const grid = wb.ui_window.grid();
+            try std.testing.expectEqual(ui.cell.packColor(flash), grid.bg[grid.index(body_rect.x.snap() + 2, body_rect.y.snap() + code_top)]);
+        }
+
         test "Workbench: find in a markdown preview highlights, navigates and keeps selection" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;

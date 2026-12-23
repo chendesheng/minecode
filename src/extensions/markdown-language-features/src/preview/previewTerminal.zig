@@ -25,6 +25,13 @@
 //! boundary below. The preview itself is the DOM projection in
 //! `documentRenderer.zig` and this file's mounted rows; there is no simulated
 //! webview or secondary window.
+//!
+//! Terminal adaptation: each visible code block mounts inside a padded
+//! container with a copy control at its top-right corner (the upstream
+//! `.code-block-copy-button`). The control uses the hover popup's copy glyph
+//! and the preview's shared `SelectionFlash` feedback instead of a
+//! checkmark/copied state; like upstream it is only painted while its code
+//! block is hovered.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -90,6 +97,7 @@ const text_mate = @import("../../../../vs/workbench/services/textMate/browser/te
 const TokenizationRegistry = @import("../../../../vs/editor/common/tokenizationRegistry.zig").TokenizationRegistry;
 const TokenizationSupportChangedEvent = @import("../../../../vs/editor/common/languages.zig").TokenizationSupportChangedEvent;
 const RequestService = @import("../../../../vs/platform/request/node/requestService.zig").RequestService;
+const IClipboardService = @import("../../../../vs/platform/clipboard/common/clipboardService.zig").IClipboardService;
 
 const base_preview_background = ui.Color{ .r = 30, .g = 30, .b = 33 };
 const base_preview_foreground = ui.Color{ .r = 204, .g = 204, .b = 204 };
@@ -123,6 +131,12 @@ const RowHighlight = struct {
     start: usize,
     end: usize,
     current: bool,
+};
+
+const ActiveCodeBlock = struct {
+    index: usize,
+    container: *ui.Node,
+    renderer: markdown.Dom = .{},
 };
 
 pub const FindStateCallback = struct {
@@ -195,6 +209,7 @@ pub const MarkdownPreview = struct {
     find_state_callback: ?FindStateCallback = null,
     content_root: ?*ui.Node = null,
     scroll_view: ?*ui.ScrollView = null,
+    clipboard: ?IClipboardService = null,
     view_handler: ViewEventHandler = .{},
     content_listener: usize,
     tokenization_listener: usize,
@@ -278,6 +293,7 @@ pub const MarkdownPreview = struct {
     /// tab is created; a preview created without it keeps alt-text rendering.
     /// The preview's image store uploads and places the images.
     fn surfaceInterface(self: *MarkdownPreview, delegate: *Manager, owner: *Tab) pane_mod.PreviewSurface {
+        self.clipboard = delegate.clipboard;
         const Surface = struct {
             fn get(ctx: *anyopaque) *MarkdownPreview {
                 return @ptrCast(@alignCast(ctx));
@@ -1138,7 +1154,7 @@ pub const MarkdownPreview = struct {
     /// Native webviews scroll the focused document with navigation keys.
     /// Vim-style preview navigation (`j`/`k`, `Ctrl-D`/`Ctrl-U`, `/`) is a
     /// terminal product addition, always on like Vim list navigation.
-    fn handleKey(self: *MarkdownPreview, event: *const ui.KeyEvent, clipboard: @import("../../../../vs/platform/clipboard/common/clipboardService.zig").IClipboardService) !bool {
+    fn handleKey(self: *MarkdownPreview, event: *const ui.KeyEvent, clipboard: IClipboardService) !bool {
         if (self.document) |*document| {
             if (try self.selection.handleKey(document.rowSource(), self.allocator, event, .{ .context = clipboard.context, .write = clipboard.write_text })) return true;
         }
@@ -1478,6 +1494,11 @@ pub const MarkdownPreview = struct {
             active_line_background = palette.colorOr("editor.lineHighlightBackground", base_active_line_background);
             divider_color = palette.colorOr("editorWidget.border", base_divider_color);
         }
+        const button_hover_background = if (self.theme) |palette| palette.colorOptional("toolbar.hoverBackground") else null;
+        const selection_background = if (self.theme) |palette|
+            palette.colorOr("editor.selectionBackground", .{ .r = 38, .g = 79, .b = 120 })
+        else
+            ui.Color{ .r = 38, .g = 79, .b = 120 };
         const holder = self.body.element orelse return;
         const doc = holder.ownerDocument();
         const rows_total: usize = if (self.document) |*value| value.rows.len else 0;
@@ -1538,11 +1559,77 @@ pub const MarkdownPreview = struct {
 
         const end = @min(document.rows.len, self.scroll + self.height);
         var renderer: markdown.Dom = .{};
+        var code_index: usize = 0;
+        var active_code: ?ActiveCodeBlock = null;
+        const code_content_width = self.content_width -| 2 * preview_doc.code_block_padding;
         var row_index = self.scroll;
         while (row_index < end) : (row_index += 1) {
+            while (code_index < document.code_blocks.len and document.code_blocks[code_index].end_row <= row_index) : (code_index += 1) {}
+            const code_block_index: ?usize = if (code_index < document.code_blocks.len and
+                row_index >= document.code_blocks[code_index].start_row and
+                row_index < document.code_blocks[code_index].end_row) code_index else null;
+            if (code_block_index) |block_index| {
+                if (active_code == null or active_code.?.index != block_index) {
+                    if (active_code) |*active| try self.finishCodeBlock(doc, active.*, preview_foreground, button_hover_background);
+                    const block = document.code_blocks[block_index];
+                    const background = if (block.content_start_row < block.content_end_row)
+                        document.rows[block.content_start_row].background orelse code_background
+                    else
+                        code_background;
+                    const container = try doc.createElement(.div);
+                    try container.setStyle(.{
+                        .position = .absolute,
+                        .left = .{ .cells = 1 },
+                        .top = .{ .cells = @floatFromInt(block.start_row) },
+                        .width = .{ .cells = @floatFromInt(self.content_width) },
+                        .height = .{ .cells = @floatFromInt(block.end_row - block.start_row) },
+                        .background = background,
+                        .overflow = .hidden,
+                        .pointer = .text,
+                        .user_select = .text,
+                    });
+                    try container.setHoverStyle(.{ .visibility = .visible });
+                    _ = try root.appendChild(container);
+                    active_code = .{ .index = block_index, .container = container };
+                }
+                const row = document.rows[row_index];
+                if (row.padding) continue;
+                const block = document.code_blocks[block_index];
+                const active: *ActiveCodeBlock = &active_code.?;
+                const mounted = try active.renderer.mount(active.container, row, row.spans, .{
+                    .position = .absolute,
+                    .left = .{ .cells = @floatFromInt(preview_doc.code_block_padding) },
+                    .top = .{ .cells = @floatFromInt(row_index - block.start_row) },
+                    .width = .{ .cells = @floatFromInt(code_content_width) },
+                    .height = .{ .cells = 1 },
+                    .white_space = .pre,
+                    .overflow = .hidden,
+                    .text_align = row.text_align,
+                    .background = row.background,
+                    .color = preview_foreground,
+                }, divider_color);
+                if (self.options.mark_editor_selection and row.block.id != 0 and row.block.id == self.active_block) {
+                    const marker = try doc.createElement(.div);
+                    try marker.setStyle(.{
+                        .position = .absolute,
+                        .left = .{ .cells = 0 },
+                        .top = .{ .cells = @floatFromInt(row_index) },
+                        .width = .{ .cells = 1 },
+                        .height = .{ .cells = 1 },
+                        .background = active_line_background,
+                    });
+                    _ = try root.appendChild(marker);
+                }
+                if (!row.rule) try self.selection.paintProjectedRow(mounted.outer, row_index, 0, code_content_width, selection_background, row.copy_info);
+                try self.appendMountedRowWithFind(mounted, row, row_index);
+                continue;
+            }
+            if (active_code) |*active| {
+                try self.finishCodeBlock(doc, active.*, preview_foreground, button_hover_background);
+                active_code = null;
+            }
             const row = document.rows[row_index];
             const top = row_index;
-            const is_code = row.block.kind == .code_block;
             const mounted = try renderer.mount(root, row, row.spans, .{
                 .position = .absolute,
                 .left = .{ .cells = 1 },
@@ -1552,7 +1639,7 @@ pub const MarkdownPreview = struct {
                 .white_space = .pre,
                 .overflow = .hidden,
                 .text_align = row.text_align,
-                .background = row.background orelse (if (is_code) code_background else null),
+                .background = row.background,
                 .color = preview_foreground,
             }, divider_color);
             if (self.options.mark_editor_selection and row.block.id != 0 and row.block.id == self.active_block) {
@@ -1567,13 +1654,95 @@ pub const MarkdownPreview = struct {
                 });
                 _ = try root.appendChild(marker);
             }
-            if (!row.rule) try self.selection.paintProjectedRow(mounted.outer, row_index, 0, self.content_width, if (self.theme) |palette| palette.colorOr("editor.selectionBackground", .{ .r = 38, .g = 79, .b = 120 }) else .{ .r = 38, .g = 79, .b = 120 }, row.copy_info);
+            if (!row.rule) try self.selection.paintProjectedRow(mounted.outer, row_index, 0, self.content_width, selection_background, row.copy_info);
             try self.appendMountedRowWithFind(mounted, row, row_index);
         }
+        if (active_code) |*active| try self.finishCodeBlock(doc, active.*, preview_foreground, button_hover_background);
 
         try self.appendImageNodes(doc, root);
 
         self.dirty = false;
+    }
+
+    fn finishCodeBlock(self: *MarkdownPreview, doc: *ui.Document, active: ActiveCodeBlock, foreground: ui.Color, hover_background: ?ui.Color) !void {
+        const button = try doc.createElement(.button);
+        try button.setAttribute("type", "button");
+        try button.setAttribute("role", "button");
+        try button.setAttribute("aria-label", "Copy code block");
+        try button.setAttribute("data-code-block-copy", "true");
+        var index_buffer: [24]u8 = undefined;
+        try button.setAttribute("data-code-block", std.fmt.bufPrint(&index_buffer, "{d}", .{active.index}) catch unreachable);
+        button.setFocusable(true);
+        const width: usize = 2;
+        const left = self.content_width -| width -| preview_doc.code_block_padding;
+        try button.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(left) },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = width },
+            .height = .{ .cells = 1 },
+            .visibility = .hidden,
+            .pointer = .pointer,
+            .user_select = .none,
+            .text_align = .center,
+            .color = foreground,
+        });
+        if (hover_background) |background| try button.setHoverStyle(.{ .background = background });
+        _ = try button.appendChild(try doc.createText("⧉"));
+        try button.addEventListener(.{
+            .context = self,
+            .mouse_down = stopCodeCopyEvent,
+            .mouse_up = stopCodeCopyEvent,
+            .click = onCodeCopyClick,
+            .key_down = onCodeCopyKey,
+        });
+        _ = try active.container.appendChild(button);
+    }
+
+    fn stopCodeCopyEvent(_: ?*anyopaque, event: *ui.MouseEvent) void {
+        event.stopPropagation();
+    }
+
+    fn onCodeCopyClick(context: ?*anyopaque, event: *ui.MouseEvent) void {
+        const self: *MarkdownPreview = @ptrCast(@alignCast(context orelse return));
+        event.preventDefault();
+        event.stopPropagation();
+        const index = codeBlockIndexForEvent(event.current_target orelse event.target) orelse return;
+        self.copyCodeBlock(index);
+    }
+
+    fn onCodeCopyKey(context: ?*anyopaque, event: *ui.KeyEvent) void {
+        const activate = switch (event.key) {
+            .enter => true,
+            .char => |ch| ch == ' ',
+            .text => |text| std.mem.eql(u8, text, " "),
+            else => false,
+        };
+        if (!activate) return;
+        const self: *MarkdownPreview = @ptrCast(@alignCast(context orelse return));
+        event.preventDefault();
+        event.stopPropagation();
+        const index = codeBlockIndexForEvent(event.current_target orelse event.target) orelse return;
+        self.copyCodeBlock(index);
+    }
+
+    fn codeBlockIndexForEvent(target: ?*ui.Node) ?usize {
+        var current = target;
+        while (current) |node| : (current = node.parent) {
+            const value = node.getAttribute("data-code-block") orelse continue;
+            return std.fmt.parseInt(usize, value, 10) catch null;
+        }
+        return null;
+    }
+
+    fn copyCodeBlock(self: *MarkdownPreview, index: usize) void {
+        const document = if (self.document) |*value| value else return;
+        if (index >= document.code_blocks.len) return;
+        const block = document.code_blocks[index];
+        if (self.clipboard) |clipboard| clipboard.writeText(block.text) catch return;
+        if (block.content_end_row <= block.content_start_row) return;
+        self.selection.flashRows(block.content_start_row, block.content_end_row - 1);
+        self.dirty = true;
     }
 
     fn placeScrollRoot(self: *MarkdownPreview, holder: *ui.Node, root: *ui.Node) void {
@@ -2059,6 +2228,7 @@ pub fn initMarkdownPanel(manager: *Manager, factory: EditorViewFactory, allocato
 fn createMarkdownPreview(self: *Tab, manager: *Manager, source: *EditorDocument, editor: ?*Editor, config: MarkdownPreviewConfig, palette: ?*const theme_colors_mod.ThemeColors) !*MarkdownPreview {
     const preview = try MarkdownPreview.initFromDocument(self.allocator, source, editor, self.window);
     errdefer preview.deinit();
+    preview.clipboard = manager.clipboard;
     preview.setFindStateCallback(.{ .context = manager, .notify = Manager.onFindStateChanged });
     preview.setImageRuntime(self.image_runtime);
     if (self.async_io) |io| preview.setAsyncIo(io);

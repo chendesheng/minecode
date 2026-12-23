@@ -10,6 +10,14 @@
 //! UI inline formatting context. The visible window paints each image over
 //! its inline cells so scrolling can clip even a multi-row image.
 //!
+//! Terminal adaptation: the browser's `pre { padding: 16px }` becomes one
+//! cell of padding on every side of a fenced code block. The padding rows are
+//! background-only (`Row.padding`) and the code content rows are inset by one
+//! cell (`Row.indent`), while `Element.content_top`/`content_height` keep the
+//! upstream scroll-sync contract that excludes vertical padding. The shared
+//! renderer's two-space code-line indent span is replaced by this padding so
+//! copied code does not contain synthetic leading spaces.
+//!
 //! The upstream HTML/CSP/resource-provider webview APIs
 //! (`WebviewResourceProvider.asWebviewUri`, security warnings and script
 //! nonces) are unavailable in the terminal; those browser-only pieces are
@@ -26,6 +34,9 @@ const Line = markdown.Line;
 const BlockInfo = markdown.BlockInfo;
 const BlockKind = markdown.BlockKind;
 const SourceLineMap = @import("../util/sourceLineMap.zig").SourceLineMap;
+
+/// Terminal counterpart of the preview code block's cell padding.
+pub const code_block_padding: usize = 1;
 
 pub const Row = struct {
     table_row: ?ui.dom.TableRow = null,
@@ -44,6 +55,9 @@ pub const Row = struct {
     text_align: ui.TextAlign = .left,
     /// Row background from a raw HTML block container (document mode).
     background: ?ui.Color = null,
+    /// Top or bottom code block padding row: background only, never selected
+    /// or copied.
+    padding: bool = false,
 };
 
 pub const Element = struct {
@@ -98,12 +112,26 @@ pub const ImagePlacement = struct {
     alt: []const u8 = "",
 };
 
+/// One laid-out fenced/indented code block. `start_row` and `end_row` include
+/// the one-cell vertical padding rows; `content_start_row`/`content_end_row`
+/// bound the code rows between them. `text` is the original decoded code
+/// (without synthetic indentation or padding) used by the copy button.
+pub const CodeBlock = struct {
+    block_id: u32,
+    start_row: usize,
+    content_start_row: usize,
+    content_end_row: usize,
+    end_row: usize,
+    text: []const u8,
+};
+
 pub const Document = struct {
     arena: *std.heap.ArenaAllocator,
     rows: []Row,
     elements: []Element,
     links: []LinkHit,
     images: []ImagePlacement,
+    code_blocks: []CodeBlock,
     anchors: std.StringHashMap(usize),
     source_map: SourceLineMap(Element),
     width: usize,
@@ -209,6 +237,10 @@ pub fn build(
     defer links.deinit(parent);
     var images: std.ArrayList(ImagePlacement) = .empty;
     defer images.deinit(parent);
+    var code_blocks: std.ArrayList(CodeBlock) = .empty;
+    defer code_blocks.deinit(parent);
+    var open_code_block: ?OpenCodeBlock = null;
+    defer if (open_code_block) |*open| open.text.deinit(parent);
     const layout_width = @max(width, 1);
     var line_index: usize = 0;
     var table_index: usize = 0;
@@ -219,6 +251,7 @@ pub fn build(
         }
         while (table_index < content.tables.len and content.tables[table_index].start_line < line_index) : (table_index += 1) {}
         if (table_index < content.tables.len and content.tables[table_index].start_line == line_index) {
+            try finishOpenCodeBlock(parent, allocator, parent, &rows, &code_blocks, &open_code_block);
             // Re-lay the table at the preview width: the parsed rows know
             // their min-content and max-content widths, so a table narrower
             // than the preview can fill it and a wider one wraps its cells.
@@ -233,10 +266,38 @@ pub fn build(
             table_index += 1;
             continue;
         }
-        _ = scratch_arena.reset(.retain_capacity);
-        try appendLineRows(allocator, parent, scratch_arena.allocator(), &rows, &links, &images, content.lines[line_index], layout_width, options);
+        const line = content.lines[line_index];
+        const is_code_block = line.block.kind == .code_block and line.block.id != 0;
+        if (open_code_block != null and (!is_code_block or open_code_block.?.block.id != line.block.id)) {
+            try finishOpenCodeBlock(parent, allocator, parent, &rows, &code_blocks, &open_code_block);
+        }
+        if (is_code_block) {
+            if (open_code_block == null) {
+                const start_row = rows.items.len;
+                try appendCodePaddingRow(&rows, parent, line.block);
+                open_code_block = .{
+                    .block = line.block,
+                    .start_row = start_row,
+                    .content_start_row = rows.items.len,
+                };
+            }
+            const code_line = try stripCodeBlockIndent(allocator, line);
+            if (open_code_block.?.line_count > 0) try open_code_block.?.text.append(parent, '\n');
+            try appendCodeLineText(parent, &open_code_block.?.text, code_line.spans);
+            open_code_block.?.line_count += 1;
+            const content_row_start = rows.items.len;
+            const image_start = images.items.len;
+            _ = scratch_arena.reset(.retain_capacity);
+            try appendLineRows(allocator, parent, scratch_arena.allocator(), &rows, &links, &images, code_line, layout_width -| 2 * code_block_padding, options);
+            for (rows.items[content_row_start..]) |*row| row.indent += code_block_padding;
+            for (images.items[image_start..]) |*placement| placement.col += code_block_padding;
+        } else {
+            _ = scratch_arena.reset(.retain_capacity);
+            try appendLineRows(allocator, parent, scratch_arena.allocator(), &rows, &links, &images, line, layout_width, options);
+        }
         line_index += 1;
     }
+    try finishOpenCodeBlock(parent, allocator, parent, &rows, &code_blocks, &open_code_block);
 
     var elements: std.ArrayList(Element) = .empty;
     defer elements.deinit(parent);
@@ -262,15 +323,22 @@ pub fn build(
         const end = index;
         const source_line: f64 = @floatFromInt(block.source_line);
         const source_end: f64 = @floatFromInt(block.source_end_line orelse block.source_line);
+        const is_code = block.kind == .code_block;
+        var content_start = start;
+        var content_end = end;
+        if (is_code and end - start >= 2 * code_block_padding) {
+            content_start += code_block_padding;
+            content_end -= code_block_padding;
+        }
         try elements.append(parent, .{
             .line = source_line,
             .top = @floatFromInt(start),
             .height = @floatFromInt(end - start),
-            .content_top = @floatFromInt(start),
-            .content_height = @floatFromInt(end - start),
+            .content_top = @floatFromInt(content_start),
+            .content_height = @floatFromInt(content_end - content_start),
             .source_end_line = source_end,
             .block_id = block.id,
-            .code = block.kind == .code_block,
+            .code = is_code,
             .kind = block.kind,
             .anchor = block.anchor,
         });
@@ -291,10 +359,86 @@ pub fn build(
         .elements = owned_elements,
         .links = try allocator.dupe(LinkHit, links.items),
         .images = try allocator.dupe(ImagePlacement, images.items),
+        .code_blocks = try allocator.dupe(CodeBlock, code_blocks.items),
         .anchors = anchors,
         .source_map = SourceLineMap(Element).init(owned_elements),
         .width = @max(width, 1),
     };
+}
+
+const OpenCodeBlock = struct {
+    block: BlockInfo,
+    start_row: usize,
+    content_start_row: usize,
+    line_count: usize = 0,
+    text: std.ArrayList(u8) = .empty,
+};
+
+fn appendCodePaddingRow(rows: *std.ArrayList(Row), list_allocator: Allocator, block: BlockInfo) !void {
+    try rows.append(list_allocator, .{
+        .tag = .pre,
+        .indent = code_block_padding,
+        .block = block,
+        .padding = true,
+        .copy_info = .{ .decorative = true },
+    });
+}
+
+fn finishOpenCodeBlock(
+    parent: Allocator,
+    arena: Allocator,
+    list_allocator: Allocator,
+    rows: *std.ArrayList(Row),
+    code_blocks: *std.ArrayList(CodeBlock),
+    open: *?OpenCodeBlock,
+) !void {
+    var current = open.* orelse return;
+    const text = try arena.dupe(u8, current.text.items);
+    const content_end_row = rows.items.len;
+    current.text.deinit(parent);
+    open.* = null;
+    try appendCodePaddingRow(rows, list_allocator, current.block);
+    try code_blocks.append(parent, .{
+        .block_id = current.block.id,
+        .start_row = current.start_row,
+        .content_start_row = current.content_start_row,
+        .content_end_row = content_end_row,
+        .end_row = rows.items.len,
+        .text = text,
+    });
+}
+
+/// Replace the shared renderer's two-space code-line indent prefix with the
+/// preview's cell padding geometry.
+fn stripCodeBlockIndent(allocator: Allocator, line: Line) !Line {
+    var count: usize = 0;
+    for (line.spans) |span| {
+        if (!(span.role == .indent and span.is_code)) count += 1;
+    }
+    if (count == line.spans.len) return line;
+    const spans = try allocator.alloc(Span, count);
+    var index: usize = 0;
+    for (line.spans) |span| {
+        if (span.role == .indent and span.is_code) continue;
+        spans[index] = span;
+        index += 1;
+    }
+    var result = line;
+    result.spans = spans;
+    return result;
+}
+
+/// The code text for one source line, excluding block prefixes such as list
+/// markers, quote bars and description indentation.
+fn appendCodeLineText(allocator: Allocator, out: *std.ArrayList(u8), spans: []const Span) !void {
+    var start: usize = 0;
+    while (start < spans.len) : (start += 1) {
+        switch (spans[start].role) {
+            .marker, .quote, .indent, .disclosure => {},
+            else => break,
+        }
+    }
+    for (spans[start..]) |span| try out.appendSlice(allocator, span.text);
 }
 
 fn appendLineRows(
@@ -1216,4 +1360,67 @@ test "markdownPreviewDocument: compact Span layout and zero-leak scratch arena o
 
     try t.expect(doc.rowCount() > 200);
     try t.expectEqual(@as(usize, 64), doc.links.len);
+}
+
+test "previewDocument: code blocks get one-cell padding and copy text" {
+    const t = std.testing;
+    var content = try markdown.parseDocument(t.allocator, t.io,
+        \\before
+        \\
+        \\```zig
+        \\const a = 1;
+        \\
+        \\const b = 2;
+        \\```
+        \\
+        \\after
+    , .{});
+    defer content.deinit();
+    var document = try build(t.allocator, &content, 24, .{});
+    defer document.deinit();
+
+    try t.expectEqual(@as(usize, 1), document.code_blocks.len);
+    const block = document.code_blocks[0];
+    try t.expectEqualStrings("const a = 1;\n\nconst b = 2;", block.text);
+    try t.expectEqual(block.start_row + 1, block.content_start_row);
+    try t.expectEqual(block.content_start_row + 3, block.content_end_row);
+    try t.expectEqual(block.content_end_row + 1, block.end_row);
+    try t.expect(document.rows[block.start_row].padding);
+    try t.expect(document.rows[block.end_row - 1].padding);
+    try t.expect(document.rows[block.start_row].copy_info.decorative);
+
+    const top_text = try document.rowText(t.allocator, block.start_row);
+    defer t.allocator.free(top_text);
+    try t.expectEqualStrings("", top_text);
+    const first = try document.rowText(t.allocator, block.content_start_row);
+    defer t.allocator.free(first);
+    try t.expectEqualStrings("const a = 1;", first);
+    const second = try document.rowText(t.allocator, block.content_start_row + 1);
+    defer t.allocator.free(second);
+    try t.expectEqualStrings("", second);
+    const third = try document.rowText(t.allocator, block.content_start_row + 2);
+    defer t.allocator.free(third);
+    try t.expectEqualStrings("const b = 2;", third);
+    try t.expectEqual(@as(usize, code_block_padding), document.rows[block.content_start_row].indent);
+
+    var found_code_element = false;
+    for (document.elements) |element| {
+        if (element.block_id != block.block_id) continue;
+        found_code_element = true;
+        try t.expect(element.code);
+        try t.expectEqual(@as(f64, @floatFromInt(block.start_row)), element.top);
+        try t.expectEqual(@as(f64, 5), element.height);
+        try t.expectEqual(@as(f64, @floatFromInt(block.content_start_row)), element.content_top);
+        try t.expectEqual(@as(f64, 3), element.content_height);
+    }
+    try t.expect(found_code_element);
+
+    // Selecting the code rows copies the decoded text without the padding
+    // rows or the renderer's synthetic indent.
+    var projection: ui.text_selection.Projection = .{};
+    projection.selection.begin(.{ .row = block.content_start_row, .column = 0 }, false);
+    projection.selection.update(.{ .row = block.content_end_row - 1, .column = std.math.maxInt(usize) });
+    const selected = try projection.copyText(document.rowSource(), t.allocator);
+    defer t.allocator.free(selected);
+    try t.expectEqualStrings(block.text, selected);
 }

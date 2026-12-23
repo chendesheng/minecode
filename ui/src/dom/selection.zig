@@ -1178,6 +1178,17 @@ pub const Projection = struct {
         return true;
     }
 
+    /// Flash rows copied by a view control without changing the visible
+    /// selection. The visual feedback matches Ctrl+C on a row range.
+    pub fn flashRows(self: *Projection, first_row: usize, last_row: usize) void {
+        if (last_row < first_row) return;
+        const selection = Selection{
+            .anchor = .{ .row = first_row, .column = 0 },
+            .head = .{ .row = last_row, .column = std.math.maxInt(usize) },
+        };
+        self.flash.start(selection, self.feedback, self.repaint_rows);
+    }
+
     pub fn paintRow(self: *const Projection, node: *dom.Node, row: usize, offset: usize, cells: usize, color: style.Color) !void {
         try self.paintProjectedRow(node, row, offset, cells, color, .{});
     }
