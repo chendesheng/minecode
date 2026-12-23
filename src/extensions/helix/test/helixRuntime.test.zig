@@ -82,8 +82,22 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             _ = TestWindow.dispatchWindowKey(wb, &.{ .key = .{ .char = 'g' } });
             _ = TestWindow.dispatchWindowKey(wb, &.{ .key = .escape });
             try std.testing.expectEqualStrings("select", wb.context_keys.getValue("helix.mode").string);
-            try tmp.dir.writeFile(io, .{ .sub_path = "keybindings.json", .data = "[]" });
-            wb.user_keybindings.reloadSync();
+            // The save and the resolver update are separate events. Wait for
+            // the profile watcher to remove the override in the active editor.
+            var updated = false;
+            const listener = try wb.window_keybindings.on_did_update_keybindings.listenDisposable(&updated, struct {
+                fn changed(_: void, flag: *bool) !void {
+                    flag.* = true;
+                }
+            }.changed);
+            defer listener.dispose();
+            try wb.file_service_api.writeFile(.{ .scheme = "file", .path = .{ .raw = keys[0..keys_len] } }, "[]", .{ .create = true, .overwrite = true });
+            const deadline = time_compat.milliTimestamp(io) + 5000;
+            while (!updated and time_compat.milliTimestamp(io) < deadline) {
+                _ = wb.window_events.dispatch(time_compat.milliTimestamp(io));
+                time_compat.sleepMillis(io, 1);
+            }
+            try std.testing.expect(updated);
             _ = TestWindow.dispatchWindowKey(wb, &.{ .key = .{ .char = 'o' } });
             try std.testing.expectEqualStrings("insert", wb.context_keys.getValue("helix.mode").string);
             try wb.commands.execute("helix.normal_mode");

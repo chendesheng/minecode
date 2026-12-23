@@ -1,4 +1,4 @@
-# Set up personal overrides through the installed editor and profile watcher.
+# Set up personal overrides through the installed editor and load the saved profile.
 settings {"workbench.colorCustomizations":{"editor.selectionBackground":"#345678"},"editor.wordWrap":"off","workbench.editor.useModal":"off","editor.autoClosingBrackets":"never","editor.autoClosingQuotes":"never","editor.quickSuggestions":false}
 file nested/child.txt "ChildLine\n"
 file selections.txt "abcdef\nghijkl\n"
@@ -25,7 +25,11 @@ type "{\"key\":\"z\",\"when\":\"editorTextFocus && helix.mode == insert\",\"comm
 type "]"
 type Ctrl+S
 expect screen(:2) "keybindings.json ×"
-click text="selections.txt"
+# Profile file notifications are asynchronous. Start with the saved
+# keybindings loaded before testing the first mode-specific shortcut.
+type Alt+Q
+expect app() stopped
+launch selections.txt
 expect screen(.editor) "abcdef"
 type Ctrl+P ">Helix: Enable"
 expect screen(.picker) "Helix: Enable"
