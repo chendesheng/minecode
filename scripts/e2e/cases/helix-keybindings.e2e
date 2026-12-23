@@ -1,6 +1,8 @@
 # Set up personal overrides through the installed editor and profile watcher.
-settings {"workbench.editor.useModal":"off","editor.autoClosingBrackets":"never","editor.autoClosingQuotes":"never","editor.quickSuggestions":false}
+settings {"workbench.colorCustomizations":{"editor.selectionBackground":"#345678"},"editor.wordWrap":"off","workbench.editor.useModal":"off","editor.autoClosingBrackets":"never","editor.autoClosingQuotes":"never","editor.quickSuggestions":false}
+file nested/child.txt "ChildLine\n"
 file selections.txt "abcdef\nghijkl\n"
+file motions.txt "oneTwo__threeFour\n\nnext paragraph\nLEFT_EDGEaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaCENTERbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbRIGHT_EDGE\n"
 launch selections.txt
 expect screen(.editor) "abcdef"
 type Ctrl+P ">Open Keyboard Shortcuts (JSON)"
@@ -8,6 +10,11 @@ expect screen(.picker) "Preferences: Open Keyboard Shortcuts (JSON)"
 type Enter
 expect screen(:2) "keybindings.json"
 type Ctrl+A "["
+type "{\"key\":\"f\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.file_picker_in_current_buffer_directory\"},"
+type "{\"key\":\"n\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.file_explorer_in_current_directory\"},"
+type "{\"key\":\"e\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.move_next_sub_word_start\"},"
+type "{\"key\":\"p\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.goto_next_paragraph\"},"
+type "{\"key\":\"m\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.align_view_middle\"},"
 type "{\"key\":\"b\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.goto_column\"},"
 type "{\"key\":\"t\",\"when\":\"editorTextFocus && helix.mode == insert\",\"command\":\"helix.delete_char_backward\"},"
 type "{\"key\":\"o\",\"when\":\"editorTextFocus && helix.mode == select\",\"command\":\"helix.flip_selections\"},"
@@ -24,6 +31,18 @@ type Ctrl+P ">Helix: Enable"
 expect screen(.picker) "Helix: Enable"
 type Enter
 expect screen(.status) " NOR "
+# Directory variants without default shortcuts are available by ID.
+type "f"
+expect screen(.picker) "child.txt"
+type Escape
+expect-not screen(.picker) "child.txt"
+type "n"
+expect screen(.picker) "nested/"
+expect-not screen(.picker) "child.txt"
+type "nested" Enter
+expect screen(.picker) "child.txt"
+type Escape
+expect-not screen(.picker) "child.txt"
 type "vllC"
 expect screen(.status) "2/2 sels  Ln 2, Col 3"
 expect screen(.editor, on-row="ghijkl") "i" --bg "#fe8019"
@@ -36,6 +55,13 @@ type Escape
 expect screen(.status) " NOR "
 expect screen(.status) "1 sel  Ln 2, Col 1"
 expect screen(.editor, text="ghijkl") has-cursor .blinking-block
+# Plain text has no language providers. The status must explain why the
+# command left the live selection and block cursor alone.
+type Alt+O
+expect-all
+    expect screen(.status) "Helix: selection ranges unavailable"
+    expect screen(.editor, text="ghijkl") has-cursor .blinking-block
+end
 # A deletion should remove only the primary cursor grapheme.
 type "d"
 expect screen(.editor) "hijkl"
@@ -69,5 +95,35 @@ type Escape
 expect screen(.status) " NOR "
 type ":w" Enter
 expect screen(:2) "selections.txt ×"
+# Named subword and paragraph motions drive the rendered block selection.
+type Ctrl+P "motions.txt"
+expect screen(.picker) "motions.txt"
+type Enter
+expect screen(.editor) "oneTwo__threeFour"
+type "e"
+expect screen(.status) "Ln 1, Col 3"
+expect screen(.editor, on-row="oneTwo") "on" --bg "#345678"
+expect screen(.editor, text="eTwo") has-cursor .blinking-block
+type "d"
+expect screen(.editor) "Two__threeFour"
+type "p"
+type "d"
+expect-not screen(.editor) "Two__threeFour"
+expect screen(.editor) "next paragraph"
+
+# The far ends of the long line should both be clipped when centered.
+type "j"
+expect screen(.editor) "LEFT_EDGE"
+type "92"
+type "b"
+type "m"
+expect-all
+    expect screen(.editor) "CENTER"
+    expect screen(.editor, text="CENTER") has-cursor .blinking-block
+    expect-not screen(.editor) "LEFT_EDGE"
+    expect-not screen(.editor) "RIGHT_EDGE"
+end
+type ":w" Enter
+expect screen(:2) "motions.txt ×"
 type Alt+Q
 expect app() stopped

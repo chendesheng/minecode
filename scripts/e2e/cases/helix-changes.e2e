@@ -1,0 +1,34 @@
+# Two distinct Quick Diff hunks from the installed Git provider.
+settings {"helix.enabled":true}
+file changes.txt "start\nold one\na\nb\nc\nd\ne\nf\ng\nold two\nend\n"
+sh <<SETUP
+    set -e
+    git init -q
+    git config user.name Fixture
+    git config user.email fixture@example.invalid
+    git config core.autocrlf false
+    git config commit.gpgsign false
+    git add -- changes.txt
+    git commit -qm Seed
+SETUP
+file changes.txt "start\nfirst edit\na\nb\nc\nd\ne\nf\ng\nlast edit\nend\n"
+launch changes.txt
+expect screen(.status) " NOR "
+expect screen(on-row="first edit") "▌" --timeout 30
+type Space "g"
+expect screen(.picker) "changes.txt"
+type Escape
+expect-not screen(.picker) "changes.txt"
+type "]G"
+expect screen(.status) "Ln 10,"
+type "[g"
+expect screen(.status) "Ln 2, Col 1"
+type "]g"
+expect screen(.status) "Ln 10,"
+type "[G"
+expect screen(.status) "Ln 2,"
+type "d"
+expect-not screen(.editor) "first edit"
+expect screen(.editor) "last edit"
+type ":w" Enter
+expect file("changes.txt") equals "start\na\nb\nc\nd\ne\nf\ng\nlast edit\nend\n"

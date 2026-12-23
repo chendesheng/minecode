@@ -35,6 +35,7 @@ const HelixExtensionState = struct {
     status: ?extension_api.IStatusEntry = null,
     pending: ?extension_api.IStatusEntry = null,
     prompt_engine: ?*HelixEngine = null,
+    last_engine: ?*HelixEngine = null,
     engines: std.AutoHashMap(*const anyopaque, *HelixEngine),
     registers: Registers,
     active: bool = false,
@@ -70,6 +71,7 @@ const HelixExtensionState = struct {
     fn engineFor(self: *HelixExtensionState, editor: ITextEditor) !*HelixEngine {
         const key: *const anyopaque = @ptrCast(editor.model);
         if (self.engines.get(key)) |engine| {
+            self.last_engine = engine;
             engine.editor = editor;
             return engine;
         }
@@ -77,8 +79,15 @@ const HelixExtensionState = struct {
         errdefer engine.deinit();
         engine.setHistoryService(modal_adapter.history(self.context.history));
         engine.setClipboardService(self.context.clipboard);
+        engine.on_structure_message = .{ .context = self, .show = showStructureMessage };
         try self.engines.put(key, engine);
+        self.last_engine = engine;
         return engine;
+    }
+
+    fn showStructureMessage(context: *anyopaque, message: []const u8) void {
+        const self = stateFrom(context);
+        if (self.active) if (self.pending) |entry| entry.setText(message);
     }
 
     fn updateStatus(self: *HelixExtensionState) void {
@@ -197,8 +206,12 @@ fn formatSelection(buffer: []u8, status: extension_api.SelectionStatus) []const 
     }) catch "";
 }
 
-fn activeEditorChanged(context: *anyopaque, _: ?ITextEditor) void {
-    stateFrom(context).updateStatus();
+fn activeEditorChanged(context: *anyopaque, editor: ?ITextEditor) void {
+    const state = stateFrom(context);
+    if (state.last_engine) |engine| {
+        if (editor == null or engine.editor.context != editor.?.context) engine.cancelStructure();
+    }
+    state.updateStatus();
 }
 
 fn deactivate(context: *anyopaque) void {

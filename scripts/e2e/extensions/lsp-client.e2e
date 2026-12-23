@@ -49,6 +49,10 @@ expect screen(.picker) "Preferences: Open Keyboard Shortcuts (JSON)"
 type Enter
 expect screen(:2) "keybindings.json"
 type Ctrl+A "["
+type "{\"key\":\"y\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.goto_next_function\"},"
+type "{\"key\":\"f\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.goto_first_diag\"},"
+type "{\"key\":\"l\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.goto_last_diag\"},"
+type "{\"key\":\"b\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.workspace_diagnostics_picker\"},"
 type "{\"key\":\"z\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.hover\"},"
 type "{\"key\":\"s\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.symbol_picker\"},"
 type "{\"key\":\"w\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.workspace_symbol_picker\"},"
@@ -64,11 +68,50 @@ expect screen(:2) "keybindings.json ×"
 # any pointer movement or subsequent input.
 type Alt+Q
 expect app() stopped
-settings {"helix.enabled":true}
+settings {"helix.enabled":true,"workbench.colorCustomizations":{"editor.selectionBackground":"#345678","tree.indentGuidesStroke":"#12ab34"}}
 launch source.txt
 expect screen(.status) " NOR "
 expect screen(.status) "⚠ 1" --timeout 30
+# Helix consumes the real extension host's outline, selection ranges and
+# semantic tokens. Wait for each reply before issuing another command.
 type "gg"
+type Space "h"
+expect screen(.status) "1/2 sels"
+type ","
+expect screen(.status) "1 sel"
+type "gg"
+type Space "d"
+expect screen(.picker) "Mock diagnostic"
+type Enter
+expect screen(.status) "Ln 1, Col 5"
+type "gg"
+type "y"
+expect-all
+    expect screen(.status) "Ln 4, Col 6"
+    expect screen(.editor, on-row="beta") "bet" --bg "#345678"
+end
+type "gg"
+type Alt+O
+expect screen(.status) "Ln 1, Col 5"
+type Alt+I
+expect screen(.status) "Ln 1, Col 1"
+type Alt+E
+expect screen(.status) "Ln 1, Col 6"
+type "]a"
+expect screen(.status) "Ln 3, Col 7"
+type "[c"
+expect screen(.status) "Ln 2, Col 1"
+# The mock outline has no classes. The asynchronous reply must report
+# that fact without moving the cursor or clearing the comment selection.
+type "]t"
+expect-all
+    expect screen(.status) "Helix: no matching language range"
+    expect screen(.status) "Ln 2, Col 1"
+    expect screen(.editor, on-row="nested") "nested" --bg "#345678"
+    expect screen(.editor, on-row="nested") "edit" --bg "#345678"
+end
+type "gg"
+expect-not screen(.status) "Helix: no matching language range"
 type "z"
 expect screen(.editor) "Mock hover: // mock save"
 type Escape
@@ -172,6 +215,20 @@ expect screen(.sidebar, on-row="alpha") "▸"
 type Right
 expect screen(.sidebar, on-row="alpha") "▾"
 expect screen(.sidebar) "beta"
+
+# Both diagnostic boundaries select the fixture's one five-character marker.
+click .editor, text="alpha(1)"
+type "f"
+expect screen(.status) "Ln 1, Col 5"
+type "j"
+type "l"
+expect screen(.status) "Ln 1, Col 5"
+type "b"
+expect screen() "Mock diagnostic"
+type Ctrl+P ">Toggle Problems"
+expect screen(.picker) "Toggle Problems"
+type Enter
+expect-not screen() "Mock diagnostic"
 
 # The mock quick fix and rename both replace the first five characters.
 click .editor, text="alpha(1)"

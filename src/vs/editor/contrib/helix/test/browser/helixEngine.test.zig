@@ -339,12 +339,10 @@ test "Helix: space mode dispatches the LSP commands" {
     const cases = [_]struct { key: u8, command: []const u8 }{
         .{ .key = 's', .command = "workbench.action.gotoSymbol" },
         .{ .key = 'S', .command = "workbench.action.showAllSymbols" },
-        .{ .key = 'd', .command = "workbench.panel.markers" },
-        .{ .key = 'D', .command = "workbench.panel.markers" },
+        .{ .key = 'D', .command = "workbench.actions.view.problems" },
         .{ .key = 'a', .command = "editor.action.codeAction" },
         .{ .key = 'r', .command = "editor.action.rename" },
         .{ .key = 'k', .command = "editor.action.showHover" },
-        .{ .key = 'h', .command = "editor.action.findReferences" },
     };
     for (cases) |case| {
         const h = try Harness.init(std.testing.allocator, "abc");
@@ -633,13 +631,13 @@ test "Helix: Alt-* escapes regex metacharacters in the search pattern" {
     try std.testing.expectEqualStrings("a\\.c", h.engine.last_search.items);
 }
 
-test "Helix: tree-sitter-only text objects report a message" {
+test "Helix: outline names cannot stand in for inner symbol ranges" {
     const h = try Harness.init(std.testing.allocator, "abc");
     defer h.deinit();
     try h.sendChar('m');
     try h.sendChar('i');
     try h.sendChar('f');
-    try std.testing.expectEqualStrings("Helix: tree-sitter text object unavailable", h.window.message.?);
+    try std.testing.expectEqualStrings("Helix: inner symbol range unavailable", h.window.message.?);
     try h.expectValue("abc");
 }
 
@@ -1166,7 +1164,7 @@ test "Helix: window mode dispatches navigation and layout commands" {
         .{ .key = 'l', .command = "workbench.action.navigateRight" },
         .{ .key = 'j', .command = "workbench.action.navigateDown" },
         .{ .key = 'k', .command = "workbench.action.navigateUp" },
-        .{ .key = 'o', .command = "workbench.action.closeOtherEditors" },
+        .{ .key = 'o', .command = "workbench.action.joinAllGroups" },
         .{ .key = '=', .command = "workbench.action.evenEditorWidths" },
     };
     inline for (cases) |case| {
@@ -1187,16 +1185,13 @@ test "Helix: window mode dispatches navigation and layout commands" {
 test "Helix: space mode dispatches its commands" {
     const cases = [_]struct { key: u21, command: []const u8 }{
         .{ .key = 'f', .command = "workbench.action.quickOpen" },
-        .{ .key = 'b', .command = "workbench.action.quickOpen" },
         .{ .key = 'e', .command = "workbench.view.explorer" },
         .{ .key = 's', .command = "workbench.action.gotoSymbol" },
         .{ .key = 'S', .command = "workbench.action.showAllSymbols" },
         .{ .key = '/', .command = "workbench.action.findInFiles" },
-        .{ .key = 'd', .command = "workbench.panel.markers" },
         .{ .key = 'a', .command = "editor.action.codeAction" },
         .{ .key = 'r', .command = "editor.action.rename" },
         .{ .key = 'k', .command = "editor.action.showHover" },
-        .{ .key = 'h', .command = "editor.action.findReferences" },
         .{ .key = 'c', .command = "editor.action.commentLine" },
         .{ .key = 'C', .command = "editor.action.blockComment" },
         .{ .key = '?', .command = "workbench.action.showCommands" },
@@ -1286,13 +1281,14 @@ test "Helix: case changes leave non-ASCII codepoints unchanged" {
     try h.expectValue("A\u{00e9}");
 }
 
-test "Helix: unsupported history, shell, window and space keys report status" {
+test "Helix: history, word hints and unavailable host actions" {
     const history = try Harness.init(std.testing.allocator, "abc");
     defer history.deinit();
+    try history.sendChar('d');
     try history.sendAlt('u');
-    try std.testing.expectEqualStrings("Helix: earlier history unavailable", history.window.message.?);
+    try history.expectValue("abc");
     try history.sendAlt('U');
-    try std.testing.expectEqualStrings("Helix: later history unavailable", history.window.message.?);
+    try history.expectValue("bc");
     try history.sendChar('g');
     try history.sendChar('.');
     try history.sendChar('g');
@@ -1309,7 +1305,7 @@ test "Helix: unsupported history, shell, window and space keys report status" {
     defer window.deinit();
     try window.sendCtrl('w');
     try window.sendChar('t');
-    try std.testing.expectEqualStrings("Helix: window command unavailable", window.window.message.?);
+    try std.testing.expectEqualStrings("Helix: command unavailable", window.window.message.?);
 
     const space = try Harness.init(std.testing.allocator, "abc");
     defer space.deinit();
@@ -1320,7 +1316,7 @@ test "Helix: unsupported history, shell, window and space keys report status" {
     const bracket = try Harness.init(std.testing.allocator, "abc");
     defer bracket.deinit();
     try bracket.sendChar('[');
-    try bracket.sendChar('p');
+    try bracket.sendChar('?');
     try std.testing.expectEqualStrings("Helix: unimpaired motion unavailable", bracket.window.message.?);
 }
 
@@ -1661,4 +1657,530 @@ test "Helix: a named insert checkpoint seals the preceding undo group" {
     try h.send(.escape);
     try h.engine.executeCommand(.undo);
     try h.expectValue("Xabc\n");
+}
+
+// The default-key recorder cannot name arbitrary commands. These edits
+// were captured with custom mappings in Helix 25.07.1. Each prefix positions
+// the cursor or sets a count, then d exposes the resulting selection.
+test "Helix: subword motions across case changes and underscore runs" {
+    const cases = [_]struct { []const u8, Command, []const u8 }{
+        .{ "", .move_next_sub_word_start, "Two__threeFour\n" },
+        .{ "2", .move_next_sub_word_start, "onethreeFour\n" },
+        .{ "2", .move_next_sub_word_end, "one__threeFour\n" },
+        .{ "gl2", .move_prev_sub_word_start, "oneTwo__Four\n" },
+        .{ "gl2", .move_prev_sub_word_end, "oneTwoFour\n" },
+        .{ "2", .extend_next_sub_word_start, "threeFour\n" },
+        .{ "2", .extend_next_sub_word_end, "__threeFour\n" },
+        .{ "gl2", .extend_prev_sub_word_start, "oneTwo__\n" },
+        .{ "gl2", .extend_prev_sub_word_end, "oneTwo\n" },
+    };
+    for (cases) |case| {
+        const h = try Harness.init(std.testing.allocator, "oneTwo__threeFour\n");
+        defer h.deinit();
+        for (case[0]) |key| try h.sendChar(key);
+        try h.engine.executeCommand(case[1]);
+        try h.sendChar('d');
+        try h.expectValue(case[2]);
+    }
+    const h = try Harness.init(std.testing.allocator, "çaÉtéTest\n");
+    defer h.deinit();
+    try h.engine.executeCommand(.move_next_sub_word_start);
+    try h.sendChar('d');
+    try h.expectValue("ÉtéTest\n");
+}
+
+test "Helix: line head reversal, newline, file end and paragraph selections" {
+    const cases = [_]struct { []const u8, []const Command, []const u8 }{
+        .{ "j", &.{ .extend_line_above, .extend_line }, "\nghi\n\njkl\n" },
+        .{ "j2", &.{.extend_line_above}, "\nghi\n\njkl\n" },
+        .{ "jj", &.{ .select_line_above, .select_line_above, .select_line_below }, "abc\nghi\n\njkl\n" },
+        .{ "j", &.{ .select_line_below, .select_line_below, .select_line_above }, "abc\n\nghi\n\njkl\n" },
+        .{ "l", &.{.extend_to_file_end}, "a" },
+        .{ "l", &.{.extend_to_line_end_newline}, "adef\n\nghi\n\njkl\n" },
+        .{ "j", &.{.goto_next_paragraph}, "abc\nghi\n\njkl\n" },
+        .{ "2", &.{.goto_next_paragraph}, "jkl\n" },
+        .{ "ge", &.{.goto_prev_paragraph}, "abc\ndef\n\njkl\n" },
+        .{ "ge2", &.{.goto_prev_paragraph}, "jkl\n" },
+    };
+    for (cases) |case| {
+        const h = try Harness.init(std.testing.allocator, "abc\ndef\n\nghi\n\njkl\n");
+        defer h.deinit();
+        for (case[0]) |key| try h.sendChar(key);
+        for (case[1]) |command| try h.engine.executeCommand(command);
+        try h.sendChar('d');
+        try h.expectValue(case[2]);
+    }
+    const end = try Harness.init(std.testing.allocator, "abc\ndef\n");
+    defer end.deinit();
+    try end.engine.executeCommand(.goto_file_end);
+    try std.testing.expectEqual(Position.init(3, 1), end.cursor());
+    try std.testing.expectEqual(@as(usize, 1), end.history.records);
+
+    const spaces = try Harness.init(std.testing.allocator, "one\n \ntwo\n\nthree\n\nfour\n");
+    defer spaces.deinit();
+    try spaces.sendChar('2');
+    try spaces.engine.executeCommand(.goto_next_paragraph);
+    try spaces.sendChar('d');
+    try spaces.expectValue("four\n");
+}
+
+test "Helix: copying registers snapshots fragments before the destination key" {
+    const h = try Harness.init(std.testing.allocator, "abc\ndef\n\nghi\n\njkl\n");
+    defer h.deinit();
+    for ("\"ay") |key| try h.sendChar(key);
+    try h.engine.executeCommand(.copy_between_registers);
+    try std.testing.expect(h.engine.isCommandPrefix());
+    try h.sendChar('a');
+    try std.testing.expect(h.engine.isCommandPrefix());
+    try h.sendChar('b');
+    try std.testing.expect(!h.engine.isCommandPrefix());
+    for ("gl\"bp") |key| try h.sendChar(key);
+    try h.expectValue("abca\ndef\n\nghi\n\njkl\n");
+
+    try h.clipboard.set("old");
+    try h.engine.executeCommand(.copy_between_registers);
+    try h.sendChar('+');
+    try h.clipboard.set("new");
+    try h.sendChar('"');
+    try std.testing.expectEqualStrings("old", h.engine.registers.unnamed.entries.items[0].text);
+    try h.engine.executeCommand(.copy_between_registers);
+    try h.sendChar('+');
+    try h.send(.escape);
+    try std.testing.expect(!h.engine.isCommandPrefix());
+    try std.testing.expectEqualStrings("old", h.engine.registers.unnamed.entries.items[0].text);
+}
+
+test "Helix: bounding a search preserves existing boundaries and updates the search register" {
+    const h = try Harness.init(std.testing.allocator, "foo foos foo\n");
+    defer h.deinit();
+    for ("vll") |key| try h.sendChar(key);
+    try h.engine.executeCommand(.search_selection);
+    try h.engine.executeCommand(.make_search_word_bounded);
+    try h.engine.executeCommand(.make_search_word_bounded);
+    try std.testing.expectEqualStrings("\\bfoo\\b", h.engine.last_search.items);
+    try h.engine.executeCommand(.copy_between_registers);
+    try h.sendChar('/');
+    try h.sendChar('+');
+    try std.testing.expectEqualStrings("\\bfoo\\b", h.clipboard.value());
+}
+
+test "Helix: named paging separates scrolling from synchronized cursor motion" {
+    const text = try fillLines(std.testing.allocator, "0123456789\n", 80);
+    defer std.testing.allocator.free(text);
+    const h = try Harness.initWithSize(std.testing.allocator, text, 40, 16);
+    defer h.deinit();
+    try h.engine.executeCommand(.page_cursor_down);
+    try std.testing.expectEqual(17, h.cursor().lineNumber);
+    try h.engine.executeCommand(.page_cursor_up);
+    try std.testing.expectEqual(1, h.cursor().lineNumber);
+    try h.engine.executeCommand(.half_page_down);
+    try std.testing.expectEqual(9, h.editor.topViewLine());
+    try std.testing.expectEqual(14, h.cursor().lineNumber);
+    try h.engine.executeCommand(.half_page_up);
+    try std.testing.expectEqual(1, h.editor.topViewLine());
+    try std.testing.expectEqual(11, h.cursor().lineNumber);
+}
+
+test "Helix: middle alignment centers the block cursor in an unwrapped viewport" {
+    const h = try Harness.initWithWidth(std.testing.allocator, &(@as([120]u8, @splat('x'))), 40);
+    defer h.deinit();
+    h.editor.setWordWrapOverride(.off);
+    // The headless harness has no ViewLines pass to report measured width.
+    h.editor.viewLayout().setMaxLineWidth(120);
+    try h.engine.setSelections(&.{Selection.init(1, 65, 1, 66)});
+    try h.engine.executeCommand(.align_view_middle);
+    try std.testing.expectEqual(64 - h.editor.textAreaWidth() / 2, h.editor.scrollLeft());
+    try std.testing.expectEqual(Position.init(1, 65), h.cursor());
+}
+
+test "Helix: named editor, window and snippet actions dispatch through the host" {
+    const cases = [_]struct { Command, []const u8 }{
+        .{ .swap_view_left, "workbench.action.moveActiveEditorGroupLeft" },
+        .{ .swap_view_right, "workbench.action.moveActiveEditorGroupRight" },
+        .{ .swap_view_up, "workbench.action.moveActiveEditorGroupUp" },
+        .{ .swap_view_down, "workbench.action.moveActiveEditorGroupDown" },
+        .{ .rotate_view_reverse, "workbench.action.focusPreviousGroup" },
+        .{ .wonly, "workbench.action.joinAllGroups" },
+        .{ .workspace_diagnostics_picker, "workbench.actions.view.problems" },
+        .{ .@"suspend", "workbench.action.suspend" },
+    };
+    for (cases) |case| {
+        const h = try Harness.init(std.testing.allocator, "abc");
+        defer h.deinit();
+        try h.engine.executeCommand(case[0]);
+        try std.testing.expectEqualStrings(case[1], h.commands.last.?);
+    }
+    const h = try Harness.init(std.testing.allocator, "abc");
+    defer h.deinit();
+    try h.engine.executeCommand(.goto_word);
+    try std.testing.expectEqual(1, h.window.word_hint_requests);
+    try h.engine.executeCommand(.insert_mode);
+    try h.engine.executeCommand(.no_op);
+    try std.testing.expectEqual(0, h.commands.calls);
+    try std.testing.expectEqual(Mode.insert, h.mode());
+    try h.engine.executeCommand(.goto_next_tabstop);
+    try std.testing.expectEqualStrings("jumpToNextSnippetPlaceholder", h.commands.last.?);
+    try h.engine.executeCommand(.goto_prev_tabstop);
+    try std.testing.expectEqualStrings("jumpToPrevSnippetPlaceholder", h.commands.last.?);
+    try std.testing.expectEqual(Mode.insert, h.mode());
+}
+
+test "Helix: opening a file or scratch buffer in a split uses the new group" {
+    const cases = [_]struct { Command, Command, []const u8 }{
+        .{ .hsplit_new, .goto_file_hsplit, "workbench.action.splitEditorDown" },
+        .{ .vsplit_new, .goto_file_vsplit, "workbench.action.splitEditorRight" },
+    };
+    for (cases) |case| {
+        const h = try Harness.init(std.testing.allocator, "other.txt");
+        defer h.deinit();
+        try h.engine.executeCommand(.select_all);
+        try h.engine.executeCommand(case[1]);
+        try std.testing.expectEqualStrings(case[2], h.commands.last.?);
+        try std.testing.expectEqualStrings("other.txt", h.window.opened_path.?);
+        try h.engine.executeCommand(case[0]);
+        try std.testing.expectEqual(3, h.commands.calls);
+        try std.testing.expectEqualStrings("workbench.action.files.newUntitledFile", h.commands.last.?);
+    }
+}
+
+test "Helix: diagnostic boundaries select complete markers from the active document" {
+    const markers = @import("../../../../../platform/markers/common/markers.zig");
+    const MarkerService = @import("../../../../../platform/markers/common/markerService.zig").MarkerService;
+    const allocator = std.testing.allocator;
+    var service = MarkerService.init(allocator);
+    defer service.deinit();
+    const h = try Harness.init(allocator, "abc\ndef\nghi\n");
+    defer h.deinit();
+    h.editor.marker_service = &service;
+    var resource = try markers.Resource.fromUri(allocator, h.editor.model.uri());
+    defer resource.deinit(allocator);
+    try service.changeOne("test", resource, &.{
+        .{ .message = "last", .start_line_number = 3, .end_line_number = 3, .start_column = 2, .end_column = 4 },
+        .{ .message = "first", .start_line_number = 1, .end_line_number = 1, .start_column = 2, .end_column = 4 },
+    }, null);
+    try h.engine.executeCommand(.goto_last_diag);
+    try std.testing.expectEqual(Selection.init(3, 2, 3, 4), try h.firstSelection());
+    try h.engine.executeCommand(.goto_first_diag);
+    try std.testing.expectEqual(Selection.init(1, 2, 1, 4), try h.firstSelection());
+}
+
+test "Helix: modified line ranges retain deletion points, direction, counts and edges" {
+    const Lines = @import("../../../modal/common/modalHost.zig").LineRange;
+    const h = try Harness.init(std.testing.allocator, "one\ntwo\nthree\nfour\nfive\nsix\n");
+    defer h.deinit();
+    h.engine.editor.modified_ranges_fn = struct {
+        fn ranges(_: *anyopaque, allocator: std.mem.Allocator) !?[]Lines {
+            return try allocator.dupe(Lines, &.{ Lines.init(1, 2), Lines.init(3, 3), Lines.init(5, 7) });
+        }
+    }.ranges;
+    try h.engine.executeCommand(.goto_last_change);
+    try std.testing.expectEqual(Selection.init(5, 1, 7, 1), try h.firstSelection());
+    try h.engine.executeCommand(.goto_next_change);
+    try std.testing.expectEqual(Selection.init(5, 1, 7, 1), try h.firstSelection());
+    try h.engine.executeCommand(.goto_prev_change);
+    try std.testing.expectEqual(Selection.init(3, 2, 3, 1), try h.firstSelection());
+    try h.engine.executeCommand(.goto_prev_change);
+    try std.testing.expectEqual(Selection.init(2, 1, 1, 1), try h.firstSelection());
+    try h.engine.executeCommand(.goto_first_change);
+    try std.testing.expectEqual(Selection.init(1, 1, 2, 1), try h.firstSelection());
+    try h.sendChar('2');
+    try h.engine.executeCommand(.goto_next_change);
+    try std.testing.expectEqual(Selection.init(5, 1, 7, 1), try h.firstSelection());
+}
+
+// The reference recorder has no language providers. These tests exercise
+// the provider contracts, including the result ownership and cancellation.
+const Languages = @import("../../../../common/languages.zig");
+const Features = @import("../../../../common/services/languageFeaturesService.zig").LanguageFeaturesService;
+const Model = @import("../../../../common/model.zig").ITextModel;
+const Cancellation = @import("../../../../../base/common/cancellation.zig").CancellationToken;
+const Disposable = @import("../../../../../base/common/lifecycle.zig").IDisposable;
+const StructureProvider = struct {
+    pending: ?Languages.SelectionRangesCallback = null,
+    released: usize = 0,
+
+    fn symbol(name: []const u8, kind: u32, r: Range) Languages.DocumentSymbol {
+        return .{ .name = name, .kind = kind, .range = r, .selection_range = Range.init(r.startLineNumber, r.startColumn, r.startLineNumber, r.startColumn + 1) };
+    }
+    fn symbols(_: *anyopaque, a: std.mem.Allocator, _: Model, _: Cancellation) ![]const Languages.DocumentSymbol {
+        var parent = symbol("C", 4, Range.init(2, 1, 6, 2));
+        var marked = symbol("beta", 5, Range.init(4, 1, 4, 5));
+        marked.detail = "test";
+        parent.children = try a.dupe(Languages.DocumentSymbol, &.{ symbol("testAlpha", 5, Range.init(3, 1, 3, 10)), marked, symbol("key", 7, Range.init(5, 1, 5, 4)) });
+        return a.dupe(Languages.DocumentSymbol, &.{ parent, symbol("fn", 11, Range.init(7, 1, 7, 3)) });
+    }
+    fn ranges(_: *anyopaque, a: std.mem.Allocator, _: Model, positions: []const Position, _: Cancellation) ![]const []const Languages.SelectionRange {
+        const result = try a.alloc([]const Languages.SelectionRange, positions.len);
+        for (positions, result) |p, *items| {
+            items.* = try a.dupe(Languages.SelectionRange, &.{ .{ .range = Range.init(p.lineNumber, 3, p.lineNumber, 6) }, .{ .range = Range.init(p.lineNumber, 1, p.lineNumber, 8) } });
+        }
+        return result;
+    }
+    fn delayed(ctx: *anyopaque, _: std.mem.Allocator, _: Model, _: []const Position, callback: Languages.SelectionRangesCallback) !Disposable {
+        const self: *StructureProvider = @ptrCast(@alignCast(ctx));
+        self.pending = callback;
+        return Disposable.from(StructureProvider, self, cancel);
+    }
+    fn cancel(self: *StructureProvider) void {
+        self.pending = null;
+    }
+    fn semantic(ctx: *anyopaque, a: std.mem.Allocator, _: Model, previous: ?u32, callback: Languages.SemanticTokensCallback) !Disposable {
+        try std.testing.expect(previous == null);
+        callback.complete(callback.context, .{ .allocator = a, .id = 1, .payload = .{ .full = try a.dupe(u32, &.{ 0, 3, 2, 1, 0, 0, 3, 4, 0, 0, 1, 1, 1, 1, 0 }) } });
+        const self: *StructureProvider = @ptrCast(@alignCast(ctx));
+        return Disposable.from(StructureProvider, self, cancel);
+    }
+    fn rangeTokens(ctx: *anyopaque, a: std.mem.Allocator, model: Model, range: Range, callback: Languages.SemanticTokensCallback) !Disposable {
+        try std.testing.expectEqual(Range.init(1, 1, 3, 2), range);
+        return semantic(ctx, a, model, null, callback);
+    }
+    fn release(ctx: *anyopaque, _: u32) void {
+        const self: *StructureProvider = @ptrCast(@alignCast(ctx));
+        self.released += 1;
+    }
+};
+
+test "Helix: structural commands without providers never use editor word, bracket or name guesses" {
+    const h = try Harness.init(std.testing.allocator, "fn testName(p) { // hi\n}");
+    defer h.deinit();
+    var features = Features.init(std.testing.allocator);
+    defer features.deinit();
+    h.engine.editor.language_features = &features;
+    try h.engine.setSelections(&.{ Selection.init(1, 6, 1, 5), Selection.init(1, 13, 1, 14) });
+    const before = try h.selections();
+    defer std.testing.allocator.free(before);
+    for ([_]Command{ .expand_selection, .shrink_selection, .move_parent_node_end, .extend_parent_node_start, .goto_next_function, .goto_prev_class, .goto_next_parameter, .goto_next_comment, .goto_next_test, .goto_next_entry, .select_all_children, .select_next_sibling }) |cmd| {
+        h.window.message = null;
+        try h.engine.executeCommand(cmd);
+        try std.testing.expect(h.window.message != null);
+        try std.testing.expectEqualStrings(h.window.message.?, h.engine.pendingStatus());
+        try std.testing.expectEqualSlices(Selection, before, h.engine.selections.items);
+    }
+}
+
+test "Helix: document symbols supply exact typed ranges, direction, counts and hierarchy" {
+    const h = try Harness.init(std.testing.allocator, ".\nC {\ntestAlpha\nbeta\nkey\n}\nfn\n.");
+    defer h.deinit();
+    var features = Features.init(std.testing.allocator);
+    defer features.deinit();
+    var provider: StructureProvider = .{};
+    _ = try features.document_symbol_provider.register(.{ .language = "*" }, .{ .context = &provider, .provide_document_symbols = StructureProvider.symbols });
+    h.engine.editor.language_features = &features;
+    try h.sendChar(']');
+    try h.sendChar('t');
+    try std.testing.expectEqual(Selection.init(2, 1, 6, 2), h.primarySelection());
+    try h.sendAlt('I');
+    try std.testing.expectEqual(3, try h.selectionCount());
+    try h.engine.executeCommand(.keep_primary_selection);
+    try h.sendAlt('n');
+    try std.testing.expectEqual(Selection.init(4, 1, 4, 5), h.primarySelection());
+    try h.sendAlt('p');
+    try std.testing.expectEqual(Selection.init(3, 10, 3, 1), h.primarySelection());
+    try h.sendAlt('a');
+    try std.testing.expectEqual(3, try h.selectionCount());
+    try h.engine.setSelections(&.{Selection.init(1, 1, 1, 2)});
+    try h.engine.executeCommand(.goto_next_test);
+    try std.testing.expectEqual(Selection.init(4, 1, 4, 5), h.primarySelection());
+    try h.engine.executeCommand(.goto_next_entry);
+    try std.testing.expectEqual(Selection.init(5, 1, 5, 4), h.primarySelection());
+    try h.engine.executeCommand(.goto_prev_function);
+    try std.testing.expectEqual(Selection.init(4, 5, 4, 1), h.primarySelection());
+    try h.engine.setSelections(&.{Selection.init(1, 1, 1, 2)});
+    try h.sendChar('2');
+    try h.sendChar(']');
+    try h.sendChar('f');
+    try std.testing.expectEqual(Selection.init(4, 1, 4, 5), h.primarySelection());
+    try h.sendChar('v');
+    try h.sendChar(']');
+    try h.sendChar('f');
+    try std.testing.expectEqual(Selection.init(4, 1, 7, 3), h.primarySelection());
+    try h.send(.escape);
+    try h.engine.setSelections(&.{Selection.init(4, 2, 4, 3)});
+    try h.sendChar('m');
+    try h.sendChar('a');
+    try h.sendChar('f');
+    try std.testing.expectEqual(Selection.init(4, 1, 4, 5), h.primarySelection());
+    try h.sendChar('m');
+    try h.sendChar('i');
+    try h.sendChar('f');
+    try std.testing.expectEqualStrings("Helix: inner symbol range unavailable", h.engine.pendingStatus());
+    try std.testing.expectEqual(Selection.init(4, 1, 4, 5), h.primarySelection());
+}
+
+test "Helix: selection providers preserve multi-cursor expansion history and parent boundaries" {
+    const h = try Harness.init(std.testing.allocator, "a abc z\nb xyz y");
+    defer h.deinit();
+    var features = Features.init(std.testing.allocator);
+    defer features.deinit();
+    var provider: StructureProvider = .{};
+    _ = try features.selection_range_provider.register(.{ .language = "*" }, .{ .context = &provider, .provide_selection_ranges = StructureProvider.ranges });
+    h.engine.editor.language_features = &features;
+    const original = [_]Selection{ Selection.init(1, 5, 1, 4), Selection.init(2, 4, 2, 5) };
+    try h.engine.setSelections(&original);
+    try h.sendAlt('o');
+    try std.testing.expectEqualSlices(Selection, &.{ Selection.init(1, 6, 1, 3), Selection.init(2, 3, 2, 6) }, h.engine.selections.items);
+    try h.sendAlt('o');
+    try std.testing.expectEqual(Selection.init(1, 8, 1, 1), h.primarySelection());
+    try h.sendAlt('i');
+    try h.sendAlt('i');
+    try std.testing.expectEqualSlices(Selection, &original, h.engine.selections.items);
+    try h.sendAlt('b');
+    try std.testing.expectEqual(Selection.init(1, 4, 1, 3), h.primarySelection());
+    try h.sendAlt('b');
+    try std.testing.expectEqual(Selection.init(1, 2, 1, 1), h.primarySelection());
+    try h.engine.setSelections(&.{original[1]});
+    try h.sendChar('v');
+    try h.sendAlt('e');
+    try std.testing.expectEqual(Selection.init(2, 4, 2, 7), h.primarySelection());
+    try h.send(.escape);
+    try h.engine.setSelections(&.{original[1]});
+    try h.sendChar('i');
+    try h.send(.tab);
+    try std.testing.expectEqual(Position.init(2, 6), h.editor.modelCursorPosition());
+    try h.expectValue("a abc z\nb xyz y");
+}
+
+test "Helix: semantic tokens use legend indices, UTF-16 deltas and release result ids" {
+    const h = try Harness.init(std.testing.allocator, "😀 ab //hi\n z\n.");
+    defer h.deinit();
+    var features = Features.init(std.testing.allocator);
+    defer features.deinit();
+    var provider: StructureProvider = .{};
+    _ = try features.document_semantic_tokens_provider.register(.{ .language = "*" }, .{ .context = &provider, .legend = .{ .token_types = &.{ "comment", "parameter" }, .token_modifiers = &.{} }, .request_document_semantic_tokens = StructureProvider.semantic, .release_document_semantic_tokens = StructureProvider.release });
+    h.engine.editor.language_features = &features;
+    try h.engine.executeCommand(.goto_next_parameter);
+    try std.testing.expectEqual(Selection.init(1, 6, 1, 8), h.primarySelection());
+    try h.engine.executeCommand(.goto_next_comment);
+    try std.testing.expectEqual(Selection.init(1, 9, 1, 13), h.primarySelection());
+    try h.engine.executeCommand(.goto_next_parameter);
+    try std.testing.expectEqual(Selection.init(2, 2, 2, 3), h.primarySelection());
+    try h.engine.executeCommand(.goto_prev_comment);
+    try std.testing.expectEqual(Selection.init(1, 13, 1, 9), h.primarySelection());
+    try std.testing.expectEqual(4, provider.released);
+}
+
+test "Helix: range-only semantic provider and missing token types" {
+    const h = try Harness.init(std.testing.allocator, "😀 ab //hi\n z\n.");
+    defer h.deinit();
+    var features = Features.init(std.testing.allocator);
+    defer features.deinit();
+    var provider: StructureProvider = .{};
+    _ = try features.document_range_semantic_tokens_provider.register(.{ .language = "*" }, .{ .context = &provider, .legend = .{ .token_types = &.{ "variable", "parameter" }, .token_modifiers = &.{} }, .request_document_range_semantic_tokens = StructureProvider.rangeTokens });
+    h.engine.editor.language_features = &features;
+    try h.engine.setSelections(&.{Selection.init(1, 6, 1, 7)});
+    try h.sendChar('m');
+    try h.sendChar('i');
+    try h.sendChar('a');
+    try std.testing.expectEqual(Selection.init(1, 6, 1, 8), h.primarySelection());
+    try h.engine.executeCommand(.goto_next_comment);
+    try std.testing.expectEqual(Selection.init(1, 6, 1, 8), h.primarySelection());
+    try std.testing.expectEqualStrings("Helix: no matching language range", h.engine.pendingStatus());
+    try std.testing.expectEqual(0, provider.released);
+}
+
+test "Helix: pending selection ranges cancel on cursor, content and superseding key changes" {
+    var features = Features.init(std.testing.allocator);
+    defer features.deinit();
+    var provider: StructureProvider = .{};
+    _ = try features.selection_range_provider.register(.{ .language = "*" }, .{ .context = &provider, .provide_selection_ranges = StructureProvider.ranges, .request_selection_ranges = StructureProvider.delayed });
+    const h = try Harness.init(std.testing.allocator, "a abc z");
+    defer h.deinit();
+    h.engine.editor.language_features = &features;
+    try h.sendAlt('o');
+    try std.testing.expect(provider.pending != null);
+    try h.editor.setPosition(Position.init(1, 4));
+    try std.testing.expect(provider.pending == null);
+    try h.sendAlt('o');
+    try h.sendChar('l');
+    try std.testing.expect(provider.pending == null);
+    try h.sendAlt('o');
+    try h.engine.editor.insertText("x");
+    try std.testing.expect(provider.pending == null);
+    try h.sendAlt('o');
+    const reply = provider.pending.?;
+    provider.pending = null;
+    reply.complete(reply.context, &.{&.{.{ .range = Range.init(1, 1, 1, 9) }}});
+    try std.testing.expectEqual(Selection.init(1, 1, 1, 9), h.primarySelection());
+    try h.sendAlt('o');
+    const empty = provider.pending.?;
+    provider.pending = null;
+    empty.complete(empty.context, &.{});
+    try std.testing.expectEqualStrings("Helix: selection ranges unavailable", h.engine.pendingStatus());
+    try std.testing.expectEqual(Selection.init(1, 1, 1, 9), h.primarySelection());
+    try h.sendChar('h');
+    try std.testing.expectEqualStrings("", h.engine.pendingStatus());
+}
+
+// Native contracts for provider replies and real process I/O. The cassette
+// harness disables language servers and permits only its fixed echo fixture.
+test "Helix: document highlights select only provider ranges and retain the primary reference" {
+    const P = struct {
+        fn provide(_: *anyopaque, a: std.mem.Allocator, _: Model, cursor: Position, _: Cancellation) !?[]const Languages.DocumentHighlight {
+            try std.testing.expectEqual(Position.init(2, 2), cursor);
+            return try a.dupe(Languages.DocumentHighlight, &.{ .{ .range = Range.init(1, 1, 1, 4) }, .{ .range = Range.init(2, 1, 2, 4) } });
+        }
+    };
+    const h = try Harness.init(std.testing.allocator, "foo foo\nfoo");
+    defer h.deinit();
+    var features = Features.init(std.testing.allocator);
+    defer features.deinit();
+    h.engine.editor.language_features = &features;
+    const provider = Languages.DocumentHighlightProvider{ .context = h, .provide_document_highlights = P.provide };
+    var fallback = provider;
+    fallback.textual_fallback = true;
+    _ = try features.document_highlight_provider.register(.{ .language = "*" }, fallback);
+    try h.editor.setPosition(Position.init(2, 2));
+    try h.engine.executeCommand(.select_references_to_symbol_under_cursor);
+    try std.testing.expectEqualStrings("Helix: document highlights unavailable", h.engine.pendingStatus());
+    try std.testing.expectEqual(1, try h.selectionCount());
+    _ = try features.document_highlight_provider.register(.{ .language = "*" }, provider);
+    try h.sendChar(' ');
+    try h.sendChar('h');
+    try std.testing.expectEqualSlices(Selection, &.{ Selection.init(2, 1, 2, 4), Selection.init(1, 1, 1, 4) }, h.engine.selections.items);
+    try std.testing.expectEqual(0, h.history.records);
+}
+
+test "Helix: modal actions separate scoped pickers and remember the last picker across commands" {
+    const Action = @import("../../../modal/common/modalHost.zig").WindowAction;
+    const Mock = struct {
+        fn run(context: *anyopaque, action: Action, repeat: bool) !?[]const u8 {
+            const state: *@import("helixTestHarness.zig").WindowState = @ptrCast(@alignCast(context));
+            state.message = if (repeat) "repeat" else @tagName(action);
+            return null;
+        }
+    };
+    const h = try Harness.init(std.testing.allocator, "sample");
+    defer h.deinit();
+    h.engine.window.modal_action_fn = Mock.run;
+    try h.engine.executeCommand(.last_picker);
+    try std.testing.expectEqualStrings("Helix: no last picker", h.engine.pendingStatus());
+    for ([_]struct { u21, Action }{ .{ 'd', .diagnostics_picker }, .{ 'b', .buffer_picker }, .{ 'j', .jumplist_picker }, .{ 'g', .changed_file_picker }, .{ 'F', .file_picker_in_current_directory }, .{ 'E', .file_explorer_in_current_buffer_directory } }) |case| {
+        try h.sendChar(' ');
+        try h.sendChar(case[0]);
+        try std.testing.expectEqualStrings(@tagName(case[1]), h.window.message.?);
+        try std.testing.expectEqual(Mode.normal, h.mode());
+        try h.sendChar(' ');
+        try h.sendChar('\'');
+        try std.testing.expectEqualStrings("repeat", h.window.message.?);
+    }
+    for ([_]Command{ .file_explorer_in_current_directory, .file_picker_in_current_buffer_directory, .goto_last_modified_file, .goto_last_accessed_file, .transpose_view }) |command| {
+        try h.engine.executeCommand(command);
+        try std.testing.expectEqualStrings(@tagName(command), h.window.message.?);
+    }
+}
+
+test "Helix: extend_to_word retains the far edge of the primary selection in both directions" {
+    const h = try Harness.init(std.testing.allocator, "one two three");
+    defer h.deinit();
+    h.engine.window.extend_word_hints_fn = @import("helixTestHarness.zig").WindowState.startWordHints;
+    try h.sendChar('v');
+    try h.sendChar('g');
+    try h.sendChar('w');
+    try std.testing.expectEqual(1, h.window.word_hint_requests);
+    const hints = @import("../../../hints/browser/wordHints.zig");
+    try h.editor.setSelection(Range.init(1, 5, 1, 7));
+    try hints.extendToWord(h.editor, Range.init(1, 9, 1, 14));
+    try std.testing.expectEqual(Selection.init(1, 5, 1, 13), h.editor.getSelection());
+    try hints.extendToWord(h.editor, Range.init(1, 1, 1, 4));
+    try std.testing.expectEqual(Selection.init(1, 14, 1, 1), h.editor.getSelection());
 }

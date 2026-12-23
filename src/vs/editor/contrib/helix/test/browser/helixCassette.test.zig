@@ -117,6 +117,11 @@ const NamedStep = struct {
 
 test "Helix cassette: named commands match recorded key sequences" {
     const examples = [_]NamedStep{
+        .{ .name = "helix_lsp_workspace_diagnostics.json", .index = 0, .key = "<Space>", .second_key = "D", .command = .workspace_diagnostics_picker },
+        .{ .name = "view_middle_noop.json", .index = 0, .key = "z", .second_key = "m", .command = .align_view_middle },
+        .{ .name = "line_select_delete.json", .index = 0, .key = "x", .command = .extend_line },
+        .{ .name = "delete_char_undo.json", .index = 1, .key = "u", .command = .earlier },
+        .{ .name = "count_redo.json", .index = 9, .key = "U", .command = .later },
         .{ .name = "select_columns_flip.json", .index = 4, .key = "<A-;>", .command = .flip_selections },
         .{ .name = "select_utf8_flip.json", .index = 3, .key = "<A-;>", .command = .flip_selections },
         .{ .name = "select_cross_flip_escape.json", .index = 3, .key = "<Esc>", .command = .normal_mode },
@@ -197,6 +202,7 @@ test "Helix cassette: named commands match recorded key sequences" {
         .{ .name = "tutor_search_select.json", .index = 0, .key = "*", .command = .search_selection_detect_word_boundaries },
         .{ .name = "char_find_repeat_count.json", .index = 3, .key = "<A-.>", .command = .repeat_last_motion },
         .{ .name = "tutor_register.json", .index = 1, .key = "\"", .command = .select_register },
+        .{ .name = "helix_lsp_select_references.json", .index = 0, .key = "<Space>", .second_key = "h", .command = .select_references_to_symbol_under_cursor },
         .{ .name = "helix_lsp_code_action.json", .index = 0, .key = "<Space>", .second_key = "a", .command = .code_action },
         .{ .name = "helix_lsp_document_symbols.json", .index = 0, .key = "<Space>", .second_key = "s", .command = .symbol_picker },
         .{ .name = "helix_lsp_workspace_symbols.json", .index = 0, .key = "<Space>", .second_key = "S", .command = .workspace_symbol_picker },

@@ -44,7 +44,7 @@ connection.onInitialize(params => {
     documentFormattingProvider: true,
     renameProvider: { prepareProvider: true }, foldingRangeProvider: true,
     selectionRangeProvider: true,
-    semanticTokensProvider: { legend: { tokenTypes: ['variable', 'function'], tokenModifiers: ['declaration'] }, full: { delta: true }, range: true },
+    semanticTokensProvider: { legend: { tokenTypes: ['variable', 'function', 'comment', 'parameter'], tokenModifiers: ['declaration'] }, full: { delta: true }, range: true },
     inlayHintProvider: { resolveProvider: true },
     workspace: { workspaceFolders: { supported: true, changeNotifications: true } },
   }, serverInfo: { name: 'minecode-mock-zls', version: '1.0.0' } };
@@ -144,7 +144,14 @@ connection.onPrepareRename(() => { bump('prepareRename'); return { range: alphaR
 connection.onRenameRequest(({ textDocument, newName }) => { bump('rename'); return { changes: { [textDocument.uri]: [{ range: alphaRange, newText: newName }] } }; });
 connection.onFoldingRanges(() => { bump('folding'); return [{ startLine: 0, endLine: 2, kind: 'region' }]; });
 connection.onSelectionRanges(({ positions }) => { bump('selectionRange'); return positions.map(p => ({ range: range(p.line, 0, 5), parent: { range: { start: pos(0, 0), end: pos(2, 1) } } })); });
-connection.languages.semanticTokens.on(() => { bump('semanticFull'); return { resultId: 'mock-1', data: [0, 0, 5, 1, 1] }; });
+connection.languages.semanticTokens.on(({ textDocument }) => {
+  bump('semanticFull');
+  const text = documents.get(textDocument.uri)?.getText();
+  if (text?.startsWith('// mock save\n// nested edit\nalpha(1)')) {
+    return { resultId: 'mock-source', data: [0, 0, 12, 2, 0, 1, 0, 14, 2, 0, 1, 6, 1, 3, 0] };
+  }
+  return { resultId: 'mock-1', data: [0, 0, 5, 1, 1] };
+});
 connection.languages.semanticTokens.onDelta(() => { bump('semanticDelta'); return { resultId: 'mock-2', edits: [{ start: 2, deleteCount: 1, data: [4] }] }; });
 connection.languages.semanticTokens.onRange(() => { bump('semanticRange'); return { data: [0, 0, 5, 1, 1] }; });
 connection.languages.inlayHint.on(() => { bump('inlayHints'); return [{ position: pos(0, 6), label: 'value:', kind: InlayHintKind.Parameter, paddingRight: true, data: { resolve: true } }]; });

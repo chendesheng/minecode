@@ -6,10 +6,12 @@
 // in the editor (`ITextEditor`). Helix is selection-first: movements build a
 // selection, and `d`/`c`/`y` act on that selection.
 // Named commands reuse the default key actions. Insert-mode edits delegate
-// to the editor's keyboard input and track its changes. Smart Tab uses the
-// editor's Tab action after text, in place of Helix's syntax-tree motion.
+// to the editor's keyboard input and track its changes. Structural commands
+// and Smart Tab use language providers exclusively (see helixStructure.zig).
 // Language features, pickers and split navigation use registered editor and
 // workbench actions. The host has a single clipboard for both + and *.
+// Subword motions use Oniguruma’s Unicode case tables. The editor supplies
+// linear history and visible Quick Diff changes. Pane actions operate on groups.
 // Recorded macros retain named commands alongside physical keys so a custom
 // binding can be replayed without synthesizing the Helix default key.
 // Helix's ui::raw_regex_prompt uses the status InputBox for edits and the
@@ -27,6 +29,7 @@ const text_model_search = @import("../../../common/model/textModelSearch.zig");
 const SearchData = @import("../../../common/model.zig").SearchData;
 const FindMatch = @import("../../../common/model.zig").FindMatch;
 const TextModel = @import("../../../common/model/textModel.zig").TextModel;
+const structure = @import("./helixStructure.zig");
 const helixSelection = @import("./helixSelection.zig");
 const TextReader = @import("../../modal/common/textReader.zig").TextReader;
 const bracket_text_objects = @import("../../../common/model/bracketPairsTextModelPart/bracketTextObjects.zig");
@@ -35,6 +38,7 @@ const CommandLine = @import("../../modal/common/commandLine.zig").CommandLine;
 const modal_host = @import("../../modal/common/modalHost.zig");
 const clipboard = @import("../../../../platform/clipboard/common/clipboardService.zig");
 const ui = @import("ui");
+const onig = @import("oniguruma");
 
 const ITextEditor = modal_host.ITextEditor;
 const IWindowService = modal_host.IWindowService;
@@ -248,9 +252,177 @@ pub const Command = enum {
     move_prev_word_end,
     move_prev_long_word_end,
     goto_line_end_newline,
+    extend_line,
+    extend_line_above,
+    select_line_above,
+    select_line_below,
+    move_next_sub_word_start,
+    move_next_sub_word_end,
+    move_prev_sub_word_start,
+    move_prev_sub_word_end,
+    extend_next_sub_word_start,
+    extend_next_sub_word_end,
+    extend_prev_sub_word_start,
+    extend_prev_sub_word_end,
+    goto_file_end,
+    extend_to_file_end,
+    extend_to_line_end_newline,
+    goto_next_paragraph,
+    goto_prev_paragraph,
+    goto_word,
+    half_page_up,
+    half_page_down,
+    page_cursor_up,
+    page_cursor_down,
+    align_view_middle,
+    swap_view_left,
+    swap_view_right,
+    swap_view_up,
+    swap_view_down,
+    rotate_view_reverse,
+    hsplit_new,
+    vsplit_new,
+    wonly,
+    goto_file_hsplit,
+    goto_file_vsplit,
+    make_search_word_bounded,
+    copy_between_registers,
+    earlier,
+    later,
+    goto_next_tabstop,
+    goto_prev_tabstop,
+    @"suspend",
+    no_op,
+    goto_first_diag,
+    goto_last_diag,
+    goto_next_change,
+    goto_prev_change,
+    goto_first_change,
+    goto_last_change,
+    move_parent_node_end,
+    move_parent_node_start,
+    extend_parent_node_end,
+    extend_parent_node_start,
+    select_next_sibling,
+    select_prev_sibling,
+    select_all_siblings,
+    select_all_children,
+    goto_next_function,
+    goto_prev_function,
+    goto_next_class,
+    goto_prev_class,
+    goto_next_parameter,
+    goto_prev_parameter,
+    goto_next_comment,
+    goto_prev_comment,
+    goto_next_test,
+    goto_prev_test,
+    goto_next_entry,
+    goto_prev_entry,
+    file_picker_in_current_buffer_directory,
+    file_picker_in_current_directory,
+    file_explorer_in_current_buffer_directory,
+    file_explorer_in_current_directory,
+    buffer_picker,
+    jumplist_picker,
+    changed_file_picker,
+    select_references_to_symbol_under_cursor,
+    diagnostics_picker,
+    last_picker,
+    goto_last_accessed_file,
+    goto_last_modified_file,
+    transpose_view,
+    extend_to_word,
+    expand_selection,
+    shrink_selection,
+    workspace_diagnostics_picker,
 
     pub fn label(self: Command) []const u8 {
         return switch (self) {
+            .extend_line => "Select current line, if already selected, extend to another line based on the anchor",
+            .extend_line_above => "Select current line, if already selected, extend to previous line",
+            .select_line_above => "Select current line, if already selected, extend or shrink line above based on the anchor",
+            .select_line_below => "Select current line, if already selected, extend or shrink line below based on the anchor",
+            .move_next_sub_word_start => "Move to start of next sub word",
+            .move_next_sub_word_end => "Move to end of next sub word",
+            .move_prev_sub_word_start => "Move to start of previous sub word",
+            .move_prev_sub_word_end => "Move to end of previous sub word",
+            .extend_next_sub_word_start => "Extend to start of next sub word",
+            .extend_next_sub_word_end => "Extend to end of next sub word",
+            .extend_prev_sub_word_start => "Extend to start of previous sub word",
+            .extend_prev_sub_word_end => "Extend to end of prev sub word",
+            .goto_file_end => "Goto file end",
+            .extend_to_file_end => "Extend to file end",
+            .extend_to_line_end_newline => "Extend to line end",
+            .goto_next_paragraph => "Goto next paragraph",
+            .goto_prev_paragraph => "Goto previous paragraph",
+            .goto_word => "Jump to a two-character label",
+            .half_page_up => "Move half page up",
+            .half_page_down => "Move half page down",
+            .page_cursor_up => "Move page and cursor up",
+            .page_cursor_down => "Move page and cursor down",
+            .align_view_middle => "Align view middle",
+            .swap_view_left => "Swap with left split",
+            .swap_view_right => "Swap with right split",
+            .swap_view_up => "Swap with split above",
+            .swap_view_down => "Swap with split below",
+            .rotate_view_reverse => "Goto previous window",
+            .hsplit_new => "Horizontal bottom split scratch buffer",
+            .vsplit_new => "Vertical right split scratch buffer",
+            .wonly => "Close windows except current",
+            .goto_file_hsplit => "Goto files in selections (hsplit)",
+            .goto_file_vsplit => "Goto files in selections (vsplit)",
+            .make_search_word_bounded => "Modify current search to make it word bounded",
+            .copy_between_registers => "Copy between two registers",
+            .earlier => "Move backward in history",
+            .later => "Move forward in history",
+            .goto_next_tabstop => "Goto next snippet placeholder",
+            .goto_prev_tabstop => "Goto next snippet placeholder",
+            .@"suspend" => "Suspend and return to shell",
+            .no_op => "Do nothing",
+            .goto_first_diag => "Goto first diagnostic",
+            .goto_last_diag => "Goto last diagnostic",
+            .goto_next_change => "Goto next change",
+            .goto_prev_change => "Goto previous change",
+            .goto_first_change => "Goto first change",
+            .goto_last_change => "Goto last change",
+            .move_parent_node_end => "Move to end of the parent node",
+            .move_parent_node_start => "Move to beginning of the parent node",
+            .extend_parent_node_end => "Extend to end of the parent node",
+            .extend_parent_node_start => "Extend to beginning of the parent node",
+            .select_next_sibling => "Select next sibling in the syntax tree",
+            .select_prev_sibling => "Select previous sibling the in syntax tree",
+            .select_all_siblings => "Select all siblings of the current node",
+            .select_all_children => "Select all children of the current node",
+            .goto_next_function => "Goto next function",
+            .goto_prev_function => "Goto previous function",
+            .goto_next_class => "Goto next type definition",
+            .goto_prev_class => "Goto previous type definition",
+            .goto_next_parameter => "Goto next parameter",
+            .goto_prev_parameter => "Goto previous parameter",
+            .goto_next_comment => "Goto next comment",
+            .goto_prev_comment => "Goto previous comment",
+            .goto_next_test => "Goto next test",
+            .goto_prev_test => "Goto previous test",
+            .goto_next_entry => "Goto next pairing",
+            .goto_prev_entry => "Goto previous pairing",
+            .file_picker_in_current_buffer_directory => "Open file picker at current buffer's directory",
+            .file_picker_in_current_directory => "Open file picker at current working directory",
+            .file_explorer_in_current_buffer_directory => "Open file explorer at current buffer's directory",
+            .file_explorer_in_current_directory => "Open file explorer at current working directory",
+            .buffer_picker => "Open buffer picker",
+            .jumplist_picker => "Open jumplist picker",
+            .changed_file_picker => "Open changed file picker",
+            .select_references_to_symbol_under_cursor => "Select symbol references",
+            .diagnostics_picker => "Open diagnostic picker",
+            .last_picker => "Open last picker",
+            .goto_last_accessed_file => "Goto last accessed file",
+            .goto_last_modified_file => "Goto last modified file",
+            .transpose_view => "Transpose splits",
+            .extend_to_word => "Extend to a two-character label",
+            .expand_selection => "Expand selection to parent syntax node",
+            .shrink_selection => "Shrink selection to previously expanded syntax node",
+            .workspace_diagnostics_picker => "Open workspace diagnostic picker",
             .hover => "Show docs for item under cursor",
             .completion => "Invoke completion popup",
             .signature_help => "Show signature help",
@@ -574,6 +746,7 @@ pub const Registers = struct {
     allocator: Allocator,
     unnamed: Register,
     named: std.AutoHashMap(u8, Register),
+    last_picker: ?Command = null,
 
     pub fn init(allocator: Allocator) Registers {
         return .{
@@ -650,10 +823,16 @@ pub const HelixEngine = struct {
     count: usize = 0,
     count_active: bool = false,
     waiting_register: bool = false,
+    register_copy: union(enum) { idle, source, destination: Register } = .idle,
     selected_register: ?u8 = null,
     pending_replace: bool = false,
     pending_insert_register: bool = false,
     pending_find: ?Find = null,
+    pending_structure: ?*structure.Request = null,
+    structure_message: ?[]const u8 = null,
+    on_structure_message: ?struct { context: *anyopaque, show: *const fn (*anyopaque, []const u8) void } = null,
+    expansion_version: u32 = 0,
+    expansions: std.ArrayList([]Selection) = .empty,
     pending_text_object: ?bool = null,
     surround: ?SurroundState = null,
     last_motion: ?LastMotion = null,
@@ -744,7 +923,11 @@ pub const HelixEngine = struct {
     pub fn deinit(self: *HelixEngine) void {
         // The owner closes any open editor undo group before destroying the
         // editor; deinit must not touch an editor that may already be gone.
+        self.cancelStructure();
+        self.clearExpansions();
+        self.expansions.deinit(self.allocator);
         self.command_line.input.deinit();
+        self.cancelRegisterCopy();
         self.last_search.deinit(self.allocator);
         self.freePromptOrigin();
         self.last_selections.deinit(self.allocator);
@@ -817,8 +1000,14 @@ pub const HelixEngine = struct {
 
     pub fn pendingStatus(self: *HelixEngine) []const u8 {
         if (self.hasPrompt()) return "";
+        if (self.structure_message) |message| return message;
         var out = std.Io.Writer.fixed(&self.pending_buf);
         if (self.count_active) out.print("{d}", .{self.count}) catch return "";
+        switch (self.register_copy) {
+            .idle => {},
+            .source => out.writeAll("Copy from register") catch return "",
+            .destination => out.writeAll("Copy into register") catch return "",
+        }
         if (self.waiting_register) out.writeByte('"') catch return "";
         if (self.selected_register) |name| out.print("\"{c}", .{name}) catch return "";
         if (self.pending_insert_register) out.writeAll("<C-r>") catch return "";
@@ -844,6 +1033,8 @@ pub const HelixEngine = struct {
     }
 
     pub fn resetInteractionState(self: *HelixEngine) void {
+        self.cancelStructure();
+        self.clearExpansions();
         if (self.hasPrompt()) self.cancelPrompt() catch {};
         self.resetPending();
         if (self.mode == .insert) {
@@ -874,6 +1065,7 @@ pub const HelixEngine = struct {
     }
 
     fn dispatchNamedCommand(self: *HelixEngine, command: Command) !void {
+        self.cancelStructure();
         if (self.mode == .insert) {
             // Named insert edits need the same range tracking and undo
             // group as physical keys. Editor motions keep point selections.
@@ -887,7 +1079,10 @@ pub const HelixEngine = struct {
                 .goto_line_start => .{ .key = .{ .key = .home } },
                 .goto_line_end_newline => .{ .key = .{ .key = .end } },
                 .insert_tab,
+                .no_op,
                 .commit_undo_checkpoint,
+                .goto_next_tabstop,
+                .goto_prev_tabstop,
                 .completion,
                 .signature_help,
                 .hover,
@@ -962,6 +1157,7 @@ pub const HelixEngine = struct {
     }
 
     fn dispatchKey(self: *HelixEngine, event: *const KeyInputEvent) !bool {
+        self.cancelStructure();
         return switch (self.mode) {
             .insert => self.handleInsert(.{ .key = event.* }),
             .command_line, .search_forward, .search_backward, .select_regex, .split_regex, .keep_selections, .remove_selections => self.handlePrompt(event),
@@ -985,6 +1181,11 @@ pub const HelixEngine = struct {
     /// Replaces Helix's raw selections and projects them to the editor.
     pub fn setSelections(self: *HelixEngine, selections: []const Selection) !void {
         if (selections.len == 0) return;
+        self.clearExpansions();
+        try self.writeSelections(selections);
+    }
+
+    fn writeSelections(self: *HelixEngine, selections: []const Selection) !void {
         if (self.mode == .insert) {
             try self.editor.setSelections(selections);
             return;
@@ -1086,6 +1287,7 @@ pub const HelixEngine = struct {
         const current = try self.editor.getSelections(self.allocator);
         defer self.allocator.free(current);
         if (selectionsEqual(current, self.projected.items)) return;
+        self.clearExpansions();
         const raw = try self.allocator.alloc(Selection, current.len);
         defer self.allocator.free(raw);
         for (current, 0..) |selection, index| raw[index] = rawSelectionFromDisplay(self.editor.model, selection);
@@ -1468,12 +1670,29 @@ pub const HelixEngine = struct {
         return a_cat != b_cat;
     }
 
-    fn reachedWordTarget(target: WordMotion, big: bool, prev_ch: u21, next_ch: u21) bool {
-        const boundary = if (big) isLongWordBoundaryCp(prev_ch, next_ch) else isWordBoundaryCp(prev_ch, next_ch);
-        return switch (target) {
-            .next_start, .prev_end => boundary and (isLineEndingCp(next_ch) or !isWhitespaceCp(next_ch)),
-            .next_end, .prev_start => boundary and (!isWhitespaceCp(prev_ch) or isLineEndingCp(next_ch)),
+    const WordKind = enum { regular, long, sub };
+
+    fn reachedWordTarget(target: WordMotion, kind: WordKind, prev_ch: u21, next_ch: u21) bool {
+        const boundary = switch (kind) {
+            .regular => isWordBoundaryCp(prev_ch, next_ch),
+            .long => isLongWordBoundaryCp(prev_ch, next_ch),
+            .sub => blk: {
+                if (isWordBoundaryCp(prev_ch, next_ch)) break :blk true;
+                if (categoryOf(prev_ch) != .word) break :blk false;
+                if ((prev_ch == '_') != (next_ch == '_')) break :blk true;
+                const backward = target == .prev_start or target == .prev_end;
+                const left = if (backward) next_ch else prev_ch;
+                const right = if (backward) prev_ch else next_ch;
+                const has_type = onig.OnigEncodingUTF8.is_code_ctype.?;
+                break :blk has_type(left, onig.ONIGENC_CTYPE_LOWER) != 0 and has_type(right, onig.ONIGENC_CTYPE_UPPER) != 0;
+            },
         };
+        if (!boundary) return false;
+        const ch = switch (target) {
+            .next_start, .prev_end => next_ch,
+            .next_end, .prev_start => prev_ch,
+        };
+        return isLineEndingCp(next_ch) or !(isWhitespaceCp(ch) or (kind == .sub and ch == '_'));
     }
 
     /// Command-local single-line cache for Position-native word motions.
@@ -1546,7 +1765,7 @@ pub const HelixEngine = struct {
     };
 
     /// Helix `movement::word_move` / `range_to_target` in Position coordinates.
-    fn wordMovePosition(cursor: *LineCursor, selection: Selection, count: usize, target: WordMotion, big: bool) !Selection {
+    fn wordMovePosition(cursor: *LineCursor, selection: Selection, count: usize, target: WordMotion, kind: WordKind) !Selection {
         const is_prev = target == .prev_start or target == .prev_end;
         const anchor_in = selection.getSelectionStart();
         const head_in = selection.getPosition();
@@ -1573,14 +1792,14 @@ pub const HelixEngine = struct {
 
         var remaining = @max(count, 1);
         while (remaining > 0) : (remaining -= 1) {
-            const next = try wordRangeToTargetPosition(cursor, current, target, big);
+            const next = try wordRangeToTargetPosition(cursor, current, target, kind);
             if (Selection.equalsSelection(&next, &current)) break;
             current = next;
         }
         return current;
     }
 
-    fn wordRangeToTargetPosition(cursor: *LineCursor, origin: Selection, target: WordMotion, big: bool) !Selection {
+    fn wordRangeToTargetPosition(cursor: *LineCursor, origin: Selection, target: WordMotion, kind: WordKind) !Selection {
         const is_prev = target == .prev_start or target == .prev_end;
         var anchor = origin.getSelectionStart();
         var head = origin.getPosition();
@@ -1602,7 +1821,7 @@ pub const HelixEngine = struct {
             const head_start = head;
             while (!try cursor.isEof(head)) {
                 const next_ch = try cursor.codepointAtPos(head) orelse break;
-                const reached = if (prev_ch) |prev| reachedWordTarget(target, big, prev, next_ch) else true;
+                const reached = if (prev_ch) |prev| reachedWordTarget(target, kind, prev, next_ch) else true;
                 if (reached) {
                     if (head.equals(head_start)) {
                         anchor = head;
@@ -1627,7 +1846,7 @@ pub const HelixEngine = struct {
             while (head.lineNumber > 1 or head.column > 1) {
                 const start = try cursor.prevCodepointPos(head);
                 const next_ch = try cursor.codepointAtPos(start) orelse break;
-                const reached = if (prev_ch) |prev| reachedWordTarget(target, big, prev, next_ch) else true;
+                const reached = if (prev_ch) |prev| reachedWordTarget(target, kind, prev, next_ch) else true;
                 if (reached) {
                     if (head.equals(head_start)) {
                         anchor = head;
@@ -1761,6 +1980,16 @@ pub const HelixEngine = struct {
     // ------------------------------------------------------------------
 
     fn handleNormalKey(self: *HelixEngine, event: *const KeyInputEvent) !bool {
+        self.cancelStructure();
+        if (self.register_copy != .idle) {
+            const name: ?u8 = switch (event.key) {
+                .char => |ch| std.math.cast(u8, ch),
+                .text => |text| if (text.len == 1) text[0] else null,
+                else => null,
+            };
+            if (name) |key| try self.copyRegister(key) else self.cancelRegisterCopy();
+            return true;
+        }
         if (self.waiting_register) {
             self.waiting_register = false;
             switch (event.key) {
@@ -1854,7 +2083,7 @@ pub const HelixEngine = struct {
         switch (event.key) {
             .char => |char| {
                 if (event.mods.ctrl) return self.handleCtrl(char);
-                if (event.mods.alt) return self.handleAlt(char);
+                if (event.mods.alt) return self.handleAlt(if (event.mods.shift and char == 'i') 'I' else char);
                 return self.handleNormalChar(char);
             },
             .text => |text| {
@@ -1891,20 +2120,36 @@ pub const HelixEngine = struct {
                 return true;
             },
             .left => {
+                if (event.mods.alt) {
+                    try self.dispatchCommand(.select_prev_sibling);
+                    return true;
+                }
                 self.desired_column = null;
                 try self.moveChar(false, self.extendMode(), self.takeCount());
                 return true;
             },
             .right => {
+                if (event.mods.alt) {
+                    try self.dispatchCommand(.select_next_sibling);
+                    return true;
+                }
                 self.desired_column = null;
                 try self.moveChar(true, self.extendMode(), self.takeCount());
                 return true;
             },
             .up => {
+                if (event.mods.alt) {
+                    try self.dispatchCommand(.expand_selection);
+                    return true;
+                }
                 try self.lineUp(self.extendMode(), self.takeCount());
                 return true;
             },
             .down => {
+                if (event.mods.alt) {
+                    try self.dispatchCommand(if (event.mods.shift) .select_all_children else .shrink_selection);
+                    return true;
+                }
                 try self.lineDown(self.extendMode(), self.takeCount());
                 return true;
             },
@@ -1937,8 +2182,153 @@ pub const HelixEngine = struct {
         }
     }
 
-    fn dispatchCommand(self: *HelixEngine, command: Command) !void {
+    fn structureMessage(self: *HelixEngine, message: []const u8) void {
+        self.structure_message = message;
+        self.window.setMessage(message);
+        // Asynchronous replies arrive after the regular key/status update.
+        if (self.on_structure_message) |listener| listener.show(listener.context, message);
+    }
+
+    pub fn cancelStructure(self: *HelixEngine) void {
+        self.structure_message = null;
+        if (self.pending_structure) |request| {
+            self.pending_structure = null;
+            request.deinit();
+        }
+    }
+
+    fn clearExpansions(self: *HelixEngine) void {
+        while (self.expansions.pop()) |item| self.allocator.free(item);
+    }
+
+    fn structural(self: *HelixEngine, intent: structure.Intent) !void {
+        self.cancelStructure();
+        self.desired_column = null;
+        const version = self.editor.model.getVersionId();
+        if (self.expansion_version != version or (intent.action != .expand and intent.action != .shrink)) self.clearExpansions();
+        if (intent.action == .shrink and self.expansions.items.len > 0) {
+            if (self.editor.language_features) |features| {
+                if (features.selection_range_provider.has(self.editor.model)) {
+                    const previous = self.expansions.pop().?;
+                    defer self.allocator.free(previous);
+                    return self.writeSelections(previous);
+                }
+            }
+            self.clearExpansions();
+        }
+        const positions = if (self.mode == .insert) try self.editor.getSelections(self.allocator) else null;
+        defer if (positions) |items| self.allocator.free(items);
+        const req = try structure.Request.create(self.allocator, self.editor, positions orelse self.selections.items, intent, self, structureReady);
+        self.pending_structure = req;
+        req.start();
+    }
+
+    fn structureReady(context: *anyopaque, req: *structure.Request, result: ?[]Selection) void {
+        const self: *HelixEngine = @ptrCast(@alignCast(context));
+        self.pending_structure = null;
+        defer req.deinit();
+        const out = result orelse return;
+        if (req.editor.context != self.editor.context or req.version != self.editor.model.getVersionId() or (self.mode != .insert and !selectionsEqual(req.original, self.selections.items))) return;
+        if (out.len == 0) return self.structureMessage(req.intent.unavailable());
+        if (selectionsEqual(out, req.original)) return self.structureMessage("Helix: no matching language range");
+        self.applyStructure(req, out) catch self.structureMessage("Helix: failed to apply language ranges");
+    }
+
+    fn applyStructure(self: *HelixEngine, req: *structure.Request, out: []Selection) !void {
+        if (self.mode == .insert) {
+            const normalized = try self.normalizeInPlace(out);
+            const ranges = try req.arena.allocator().alloc(helixSelection.Range, normalized.len);
+            for (normalized, ranges) |sel, *range| range.* = self.selectionRange(sel);
+            try self.beginInsertRanges(ranges);
+        } else if (req.intent.action == .expand) {
+            try self.expansions.ensureUnusedCapacity(self.allocator, 1);
+            const saved = try self.allocator.dupe(Selection, req.original);
+            errdefer self.allocator.free(saved);
+            try self.writeSelections(try self.normalizeInPlace(out));
+            self.expansions.appendAssumeCapacity(saved);
+            self.expansion_version = req.version;
+        } else {
+            if (req.intent.action == .around or req.intent.action == .inside) try self.rememberSelections(req.original);
+            try self.setMovedSelections(out);
+        }
+        self.editor.ensureCursorVisible();
+        self.ensureCursorInView();
+    }
+
+    fn dispatchCommand(self: *HelixEngine, requested: Command) !void {
+        const command = if (requested == .last_picker)
+            self.registers.last_picker orelse return self.structureMessage("Helix: no last picker")
+        else
+            requested;
         switch (command) {
+            .file_picker, .file_explorer, .symbol_picker, .workspace_symbol_picker, .command_palette, .workspace_diagnostics_picker, .file_picker_in_current_buffer_directory, .file_picker_in_current_directory, .file_explorer_in_current_buffer_directory, .file_explorer_in_current_directory, .buffer_picker, .jumplist_picker, .changed_file_picker, .diagnostics_picker => self.registers.last_picker = command,
+            else => {},
+        }
+        switch (command) {
+            .last_picker => unreachable,
+            .select_references_to_symbol_under_cursor => try self.structural(.{ .action = .references }),
+            .extend_to_word => {
+                const run = self.window.extend_word_hints_fn orelse return self.structureMessage("Helix: word hints unavailable");
+                try run(self.window.context);
+            },
+            .file_picker_in_current_buffer_directory, .file_picker_in_current_directory, .file_explorer_in_current_buffer_directory, .file_explorer_in_current_directory, .buffer_picker, .jumplist_picker, .changed_file_picker, .diagnostics_picker, .goto_last_accessed_file, .goto_last_modified_file, .transpose_view => {
+                const run = self.window.modal_action_fn orelse return self.structureMessage("Helix: command unavailable");
+                const action = std.meta.stringToEnum(modal_host.WindowAction, @tagName(command)) orelse unreachable;
+                if (try run(self.window.context, action, requested == .last_picker)) |message| self.structureMessage(message);
+            },
+            .no_op => {},
+            .@"suspend" => _ = try self.commands.execute("workbench.action.suspend"),
+            .goto_file_end, .extend_to_file_end => {
+                self.recordJump();
+                try self.gotoPosition(self.editor.model.getPositionAt(self.modelLength()), command == .extend_to_file_end);
+            },
+            .extend_to_line_end_newline => try self.gotoLineBoundary(.newline, true),
+            .goto_next_paragraph, .goto_prev_paragraph => try self.paragraphMotion(command == .goto_next_paragraph, self.takeCount()),
+            .goto_word => if (!try self.window.startWordHints()) {
+                self.window.setMessage("Helix: goto word unavailable");
+            },
+            .half_page_up, .half_page_down => try self.scrollView(self.editor.textHeight() / 2, command == .half_page_down, false, self.extendMode()),
+            .page_cursor_up, .page_cursor_down => try self.scrollView(self.editor.textHeight(), command == .page_cursor_down, true, self.extendMode()),
+            .align_view_middle => try self.editor.centerCursorHorizontally(),
+            .goto_next_tabstop => _ = try self.commands.execute("jumpToNextSnippetPlaceholder"),
+            .goto_prev_tabstop => _ = try self.commands.execute("jumpToPrevSnippetPlaceholder"),
+            .move_parent_node_end => try self.structural(.{ .action = .end }),
+            .move_parent_node_start => try self.structural(.{ .action = .start }),
+            .extend_parent_node_end => try self.structural(.{ .action = .end, .extend = true }),
+            .extend_parent_node_start => try self.structural(.{ .action = .start, .extend = true }),
+            .select_next_sibling => try self.structural(.{ .action = .next_sibling }),
+            .select_prev_sibling => try self.structural(.{ .action = .prev_sibling }),
+            .select_all_siblings => try self.structural(.{ .action = .siblings }),
+            .select_all_children => try self.structural(.{ .action = .children }),
+            .goto_next_function => try self.structural(.{ .action = .next, .kind = .function, .extend = self.extendMode(), .count = self.takeCount() }),
+            .goto_prev_function => try self.structural(.{ .action = .prev, .kind = .function, .extend = self.extendMode(), .count = self.takeCount() }),
+            .goto_next_class => try self.structural(.{ .action = .next, .kind = .class, .extend = self.extendMode(), .count = self.takeCount() }),
+            .goto_prev_class => try self.structural(.{ .action = .prev, .kind = .class, .extend = self.extendMode(), .count = self.takeCount() }),
+            .goto_next_parameter => try self.structural(.{ .action = .next, .kind = .parameter, .extend = self.extendMode(), .count = self.takeCount() }),
+            .goto_prev_parameter => try self.structural(.{ .action = .prev, .kind = .parameter, .extend = self.extendMode(), .count = self.takeCount() }),
+            .goto_next_comment => try self.structural(.{ .action = .next, .kind = .comment, .extend = self.extendMode(), .count = self.takeCount() }),
+            .goto_prev_comment => try self.structural(.{ .action = .prev, .kind = .comment, .extend = self.extendMode(), .count = self.takeCount() }),
+            .goto_next_test => try self.structural(.{ .action = .next, .kind = .@"test", .extend = self.extendMode(), .count = self.takeCount() }),
+            .goto_prev_test => try self.structural(.{ .action = .prev, .kind = .@"test", .extend = self.extendMode(), .count = self.takeCount() }),
+            .goto_next_entry => try self.structural(.{ .action = .next, .kind = .entry, .extend = self.extendMode(), .count = self.takeCount() }),
+            .goto_prev_entry => try self.structural(.{ .action = .prev, .kind = .entry, .extend = self.extendMode(), .count = self.takeCount() }),
+            .expand_selection => try self.structural(.{ .action = .expand }),
+            .shrink_selection => try self.structural(.{ .action = .shrink }),
+            .workspace_diagnostics_picker => _ = try self.commands.execute("workbench.actions.view.problems"),
+            .goto_first_diag, .goto_last_diag => try self.diagnosticBoundary(command == .goto_last_diag),
+            .goto_first_change, .goto_last_change, .goto_next_change, .goto_prev_change => try self.gotoChange(command, self.takeCount()),
+            .make_search_word_bounded => try self.boundSearch(),
+            .copy_between_registers => {
+                self.cancelRegisterCopy();
+                self.register_copy = .source;
+            },
+            .swap_view_left => _ = try self.commands.execute("workbench.action.moveActiveEditorGroupLeft"),
+            .swap_view_right => _ = try self.commands.execute("workbench.action.moveActiveEditorGroupRight"),
+            .swap_view_up => _ = try self.commands.execute("workbench.action.moveActiveEditorGroupUp"),
+            .swap_view_down => _ = try self.commands.execute("workbench.action.moveActiveEditorGroupDown"),
+            .rotate_view_reverse => _ = try self.commands.execute("workbench.action.focusPreviousGroup"),
+            .wonly => _ = try self.commands.execute("workbench.action.joinAllGroups"),
+            .hsplit_new, .vsplit_new, .goto_file_hsplit, .goto_file_vsplit => try self.openSplit(command),
             .hover => _ = try self.commands.execute("editor.action.showHover"),
             .completion => _ = try self.commands.execute("editor.action.triggerSuggest"),
             .signature_help => _ = try self.commands.execute("editor.action.triggerParameterHints"),
@@ -2048,7 +2438,7 @@ pub const HelixEngine = struct {
             .rotate_selections_backward => try self.rotatePrimary(false, self.takeCount()),
             .rotate_selections_forward => try self.rotatePrimary(true, self.takeCount()),
             .select_all => try self.selectAll(),
-            .extend_line_below => try self.selectLines(self.takeCount()),
+            .extend_line_below, .extend_line_above, .extend_line, .select_line_above, .select_line_below => try self.selectLines(command, self.takeCount()),
             .extend_to_line_bounds => try self.extendToLineBounds(),
             .join_selections => try self.joinSelections(false),
             .keep_selections => try self.beginPrompt(.keep_selections),
@@ -2089,24 +2479,28 @@ pub const HelixEngine = struct {
             .switch_to_uppercase => try self.switchCase(.upper),
             .indent => try self.indentSelections(true, self.takeCount()),
             .unindent => try self.indentSelections(false, self.takeCount()),
-            .undo => try self.undoRedo(false, self.takeCount()),
-            .redo => try self.undoRedo(true, self.takeCount()),
+            .earlier, .undo => try self.undoRedo(false, self.takeCount()),
+            .later, .redo => try self.undoRedo(true, self.takeCount()),
             .move_char_left, .extend_char_left => try self.moveChar(false, command == .extend_char_left, self.takeCount()),
             .move_char_right, .extend_char_right => try self.moveChar(true, command == .extend_char_right, self.takeCount()),
             .move_visual_line_down, .extend_visual_line_down => try self.visualLine(true, command == .extend_visual_line_down, self.takeCount()),
             .move_visual_line_up, .extend_visual_line_up => try self.visualLine(false, command == .extend_visual_line_up, self.takeCount()),
-            .move_next_word_start, .extend_next_word_start => try self.wordMotion(.next_start, false, command == .extend_next_word_start, self.takeCount()),
-            .move_next_long_word_start, .extend_next_long_word_start => try self.wordMotion(.next_start, true, command == .extend_next_long_word_start, self.takeCount()),
-            .move_prev_word_start, .extend_prev_word_start => try self.wordMotion(.prev_start, false, command == .extend_prev_word_start, self.takeCount()),
-            .move_prev_long_word_start, .extend_prev_long_word_start => try self.wordMotion(.prev_start, true, command == .extend_prev_long_word_start, self.takeCount()),
-            .move_next_word_end, .extend_next_word_end => try self.wordMotion(.next_end, false, command == .extend_next_word_end, self.takeCount()),
-            .move_next_long_word_end, .extend_next_long_word_end => try self.wordMotion(.next_end, true, command == .extend_next_long_word_end, self.takeCount()),
+            .move_next_sub_word_start, .extend_next_sub_word_start => try self.wordMotion(.next_start, .sub, command == .extend_next_sub_word_start, self.takeCount()),
+            .move_next_word_start, .extend_next_word_start => try self.wordMotion(.next_start, .regular, command == .extend_next_word_start, self.takeCount()),
+            .move_next_long_word_start, .extend_next_long_word_start => try self.wordMotion(.next_start, .long, command == .extend_next_long_word_start, self.takeCount()),
+            .move_prev_sub_word_start, .extend_prev_sub_word_start => try self.wordMotion(.prev_start, .sub, command == .extend_prev_sub_word_start, self.takeCount()),
+            .move_prev_word_start, .extend_prev_word_start => try self.wordMotion(.prev_start, .regular, command == .extend_prev_word_start, self.takeCount()),
+            .move_prev_long_word_start, .extend_prev_long_word_start => try self.wordMotion(.prev_start, .long, command == .extend_prev_long_word_start, self.takeCount()),
+            .move_next_sub_word_end, .extend_next_sub_word_end => try self.wordMotion(.next_end, .sub, command == .extend_next_sub_word_end, self.takeCount()),
+            .move_next_word_end, .extend_next_word_end => try self.wordMotion(.next_end, .regular, command == .extend_next_word_end, self.takeCount()),
+            .move_next_long_word_end, .extend_next_long_word_end => try self.wordMotion(.next_end, .long, command == .extend_next_long_word_end, self.takeCount()),
             .extend_to_line_start => try self.gotoLineBoundary(.start, true),
             .extend_to_first_nonwhitespace => try self.gotoLineBoundary(.first_nonwhitespace, true),
             .search_next, .extend_search_next => try self.searchAgain(self.takeCount(), true, command == .extend_search_next),
             .search_prev, .extend_search_prev => try self.searchAgain(self.takeCount(), false, command == .extend_search_prev),
-            .move_prev_long_word_end, .extend_prev_long_word_end => try self.wordMotion(.prev_end, true, command == .extend_prev_long_word_end, self.takeCount()),
-            .move_prev_word_end, .extend_prev_word_end => try self.wordMotion(.prev_end, false, command == .extend_prev_word_end, self.takeCount()),
+            .move_prev_long_word_end, .extend_prev_long_word_end => try self.wordMotion(.prev_end, .long, command == .extend_prev_long_word_end, self.takeCount()),
+            .move_prev_sub_word_end, .extend_prev_sub_word_end => try self.wordMotion(.prev_end, .sub, command == .extend_prev_sub_word_end, self.takeCount()),
+            .move_prev_word_end, .extend_prev_word_end => try self.wordMotion(.prev_end, .regular, command == .extend_prev_word_end, self.takeCount()),
             .find_next_char, .extend_next_char => self.pending_find = .{ .char = 0, .forward = true, .till = false, .extend = command == .extend_next_char },
             .find_prev_char, .extend_prev_char => self.pending_find = .{ .char = 0, .forward = false, .till = false, .extend = command == .extend_prev_char },
             .find_till_char, .extend_till_char => self.pending_find = .{ .char = 0, .forward = true, .till = true, .extend = command == .extend_till_char },
@@ -2253,7 +2647,7 @@ pub const HelixEngine = struct {
             'z' => {
                 // Upstream Helix binds C-z to `suspend`. The TUI-only workbench
                 // action routes the stop to the native window.
-                _ = try self.commands.execute("workbench.action.suspend");
+                try self.dispatchCommand(.@"suspend");
             },
             's' => try self.dispatchCommand(.save_selection),
             'c' => try self.dispatchCommand(.toggle_comments),
@@ -2276,8 +2670,16 @@ pub const HelixEngine = struct {
             '.' => try self.dispatchCommand(.repeat_last_motion),
             ';' => try self.dispatchCommand(.flip_selections),
             ':' => try self.dispatchCommand(.ensure_selections_forward),
-            'u' => self.window.setMessage("Helix: earlier history unavailable"),
-            'U' => self.window.setMessage("Helix: later history unavailable"),
+            'u' => try self.dispatchCommand(.earlier),
+            'U' => try self.dispatchCommand(.later),
+            'b' => try self.dispatchCommand(if (self.extendMode()) .extend_parent_node_start else .move_parent_node_start),
+            'e' => try self.dispatchCommand(if (self.extendMode()) .extend_parent_node_end else .move_parent_node_end),
+            'n' => try self.dispatchCommand(.select_next_sibling),
+            'p' => try self.dispatchCommand(.select_prev_sibling),
+            'a' => try self.dispatchCommand(.select_all_siblings),
+            'I' => try self.dispatchCommand(.select_all_children),
+            'o' => try self.dispatchCommand(.expand_selection),
+            'i' => try self.dispatchCommand(.shrink_selection),
             '|' => self.window.setMessage("Helix: shell commands unavailable"),
             '!' => self.window.setMessage("Helix: shell commands unavailable"),
             ',' => try self.dispatchCommand(.remove_primary_selection),
@@ -2450,14 +2852,14 @@ pub const HelixEngine = struct {
 
     const WordMotion = enum { next_start, prev_start, next_end, prev_end };
 
-    fn wordMotion(self: *HelixEngine, motion: WordMotion, big: bool, extend: bool, count: usize) !void {
+    fn wordMotion(self: *HelixEngine, motion: WordMotion, kind: WordKind, extend: bool, count: usize) !void {
         const model = self.editor.model;
         var cursor = LineCursor.init(model);
         defer cursor.deinit();
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
         for (selections) |*selection| {
-            const target = try wordMovePosition(&cursor, selection.*, @max(count, 1), motion, big);
+            const target = try wordMovePosition(&cursor, selection.*, @max(count, 1), motion, kind);
             if (extend) {
                 // Select-mode word motions extend to the result's cursor
                 // (Helix `extend_word_impl`).
@@ -2721,6 +3123,50 @@ pub const HelixEngine = struct {
         return name;
     }
 
+    fn cancelRegisterCopy(self: *HelixEngine) void {
+        if (self.register_copy == .destination) self.register_copy.destination.deinit(self.allocator);
+        self.register_copy = .idle;
+    }
+
+    fn copyRegister(self: *HelixEngine, name: u8) !void {
+        if (self.register_copy == .source) {
+            self.register_copy = .idle;
+            const source = try self.readRegister(name) orelse {
+                self.window.setMessage("Helix: register is empty");
+                return;
+            };
+            self.register_copy = .{ .destination = source };
+            return;
+        }
+        defer self.cancelRegisterCopy();
+        const entries = self.register_copy.destination.entries.items;
+        try self.writeSystemRegister(name, entries);
+        try self.registers.set(name, entries);
+        if (name == '/' and entries.len > 0) {
+            try self.last_search.replaceRange(self.allocator, 0, self.last_search.items.len, entries[0].text);
+            self.search_is_regex = true;
+        }
+    }
+
+    fn boundSearch(self: *HelixEngine) !void {
+        const name = self.selected_register orelse '/';
+        self.selected_register = null;
+        var source = try self.readRegister(name) orelse return;
+        defer source.deinit(self.allocator);
+        if (source.entries.items.len == 0) return;
+        const pattern = source.entries.items[0].text;
+        const left = std.mem.startsWith(u8, pattern, "\\b");
+        const right = std.mem.endsWith(u8, pattern, "\\b");
+        if (left and right) return;
+        const text = try std.mem.concat(self.allocator, u8, &.{ if (left) "" else "\\b", pattern, if (right) "" else "\\b" });
+        defer self.allocator.free(text);
+        const entries = [_]RegisterEntry{.{ .text = text }};
+        try self.writeSystemRegister(name, &entries);
+        try self.registers.set(name, &entries);
+        try self.last_search.replaceRange(self.allocator, 0, self.last_search.items.len, text);
+        self.search_is_regex = true;
+    }
+
     fn clipboardRegister(self: *HelixEngine, primary: bool) u8 {
         self.selected_register = null;
         return if (primary) '*' else '+';
@@ -2746,6 +3192,12 @@ pub const HelixEngine = struct {
     /// yank, the saved entries are reused so a multi-selection paste keeps its
     /// separate fragments. A failed or unsupported read falls back to them.
     fn readRegister(self: *HelixEngine, name: u8) !?Register {
+        if (name == '/' and self.last_search.items.len != 0) {
+            var search = Register.init(self.allocator);
+            errdefer search.deinit(self.allocator);
+            try search.set(self.allocator, &.{.{ .text = self.last_search.items }});
+            return search;
+        }
         const saved = self.registers.get(name);
         if (!isSystemRegister(name)) {
             return if (saved) |register| try register.clone(self.allocator) else null;
@@ -2770,33 +3222,86 @@ pub const HelixEngine = struct {
         return register;
     }
 
-    fn selectLines(self: *HelixEngine, count: usize) !void {
-        const model = self.editor.model;
-        const line_count = model.getLineCount();
+    // Helix extend_line_impl grows the outer bounds. select_line_impl
+    // moves the head line relative to the anchor and can reverse direction.
+    fn selectLines(self: *HelixEngine, command: Command, count: usize) !void {
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
-        const steps = @max(count, 1);
+        if (selections.len == 0) return;
+        const above = switch (command) {
+            .extend_line => selections[0].getDirection() == .RTL,
+            .extend_line_above, .select_line_above => true,
+            else => false,
+        };
+        const select = command == .select_line_above or command == .select_line_below;
+        const primary = documentOrder(selections);
+        var remaining = count;
         for (selections) |*selection| {
             const lines = helixSelection.lineRange(selection.*);
-            const from_line = lines.first;
-            const to_line = lines.last;
-            const start = Position.init(from_line, 1);
-            const current_end = if (to_line < line_count)
-                Position.init(to_line + 1, 1)
-            else
-                Position.init(line_count, self.lineMaxColumn(line_count));
-            const target_line = if (selection.getStartPosition().equals(start) and selection.getEndPosition().equals(current_end))
-                to_line + steps + 1
-            else
-                to_line + steps;
-            const target_end = if (target_line <= line_count)
-                Position.init(target_line, 1)
-            else
-                Position.init(line_count, self.lineMaxColumn(line_count));
-            selection.* = try helixSelection.ensureSelectionInvariants(
-                model,
-                Selection.init(start.lineNumber, start.column, target_end.lineNumber, target_end.column),
-            );
+            const start = self.lineStartOffset(lines.first);
+            const end = self.lineStartOffset(lines.last + 1);
+            const range = self.selectionRange(selection.*);
+            const full = range.from() == start and range.upper() == end;
+            if (!select) {
+                const amount = if (full) count else count -| 1;
+                selection.* = self.selectionFromRange(if (above)
+                    .{ .anchor = end, .head = self.lineStartOffset(@max(1, lines.first -| amount)) }
+                else
+                    .{ .anchor = start, .head = self.lineStartOffset(lines.last + 1 +| amount) });
+                continue;
+            }
+            if (!full) remaining -|= 1;
+            const anchor = if (range.forward()) lines.first else lines.last;
+            const current = if (range.forward()) lines.last else lines.first;
+            const head = if (above) @max(1, current -| remaining) else current +| remaining;
+            const reverse = head < anchor or (above and head == anchor);
+            selection.* = self.selectionFromRange(.{
+                .anchor = self.lineStartOffset(anchor + @as(usize, @intFromBool(reverse))),
+                .head = self.lineStartOffset(head +| @as(usize, @intFromBool(!reverse))),
+            });
+        }
+        primaryFirst(Selection, selections, primary);
+        try self.setMovedSelections(selections);
+    }
+
+    // Only an actual line ending is empty for paragraph motion. A line
+    // containing spaces and the point after a final newline are distinct.
+    fn paragraphBreak(self: *HelixEngine, line: usize) bool {
+        return line < self.editor.model.getLineCount() and self.lineMaxColumn(line) == 1;
+    }
+
+    fn paragraphMotion(self: *HelixEngine, forward: bool, count: usize) !void {
+        const model = self.editor.model;
+        const selections = try self.getSelections();
+        defer self.allocator.free(selections);
+        const last = model.getLineCount();
+        for (selections) |*selection| {
+            const cursor = try helixSelection.cursorPosition(model, selection.*);
+            var line = cursor.lineNumber;
+            const empty = self.paragraphBreak(line);
+            var anchor = selection.getPosition();
+            if (forward) {
+                if (empty and !self.paragraphBreak(line + 1)) {
+                    line += 1;
+                } else anchor = cursor;
+                for (0..count) |_| {
+                    if (line > last) break;
+                    while (line <= last and !self.paragraphBreak(line)) line += 1;
+                    while (self.paragraphBreak(line)) line += 1;
+                }
+            } else {
+                if (line > 1 and !empty and self.paragraphBreak(line - 1)) {
+                    if (cursor.column == 1) anchor = cursor else line += 1;
+                }
+                for (0..count) |_| {
+                    if (line <= 1) break;
+                    while (line > 1 and self.paragraphBreak(line - 1)) line -= 1;
+                    while (line > 1 and !self.paragraphBreak(line - 1)) line -= 1;
+                }
+            }
+            const head = model.getPositionAt(self.lineStartOffset(line));
+            if (self.extendMode()) anchor = (try helixSelection.putCursorPosition(model, selection.*, head, true)).getSelectionStart();
+            selection.* = Selection.fromPositions(anchor, head);
         }
         try self.setMovedSelections(selections);
     }
@@ -3933,7 +4438,7 @@ pub const HelixEngine = struct {
     }
 
     /// Helix `smart_tab`: when every cursor follows only whitespace on its
-    /// line insert a literal tab; otherwise defer to the editor's tab command.
+    /// line insert a literal tab. Otherwise move to the snippet or node end.
     fn smartTab(self: *HelixEngine) !void {
         // The completion menu consumes Tab before Helix's keymap does.
         if (self.editor.editorSuggestionsOpen()) {
@@ -3959,8 +4464,12 @@ pub const HelixEngine = struct {
             }
             if (!whitespace) break;
         }
-        if (!whitespace) return;
-        try self.editor.insertText("\t");
+        if (whitespace) return self.editor.insertText("\t");
+        if (self.editor.in_snippet) {
+            _ = try self.commands.execute("jumpToNextSnippetPlaceholder");
+            return self.syncInsertRangesToCursor();
+        }
+        try self.structural(.{ .action = .end });
     }
 
     fn deleteWordBefore(self: *HelixEngine) !void {
@@ -3975,7 +4484,7 @@ pub const HelixEngine = struct {
         defer cursor.deinit();
         for (normalized) |selection| {
             const head = try helixSelection.cursorPosition(model, selection);
-            const moved = try wordMovePosition(&cursor, Selection.init(head.lineNumber, head.column, head.lineNumber, head.column), 1, .prev_start, false);
+            const moved = try wordMovePosition(&cursor, Selection.init(head.lineNumber, head.column, head.lineNumber, head.column), 1, .prev_start, .regular);
             const target = moved.getStartPosition();
             if (target.equals(head)) continue;
             try edits.append(self.allocator, .{ .range = Range.fromPositions(target, head), .text = "" });
@@ -3996,7 +4505,7 @@ pub const HelixEngine = struct {
         defer cursor.deinit();
         for (normalized) |selection| {
             const head = try helixSelection.cursorPosition(model, selection);
-            const moved = try wordMovePosition(&cursor, Selection.init(head.lineNumber, head.column, head.lineNumber, head.column), 1, .next_end, false);
+            const moved = try wordMovePosition(&cursor, Selection.init(head.lineNumber, head.column, head.lineNumber, head.column), 1, .next_end, .regular);
             const target = moved.getEndPosition();
             if (target.equals(head)) continue;
             try edits.append(self.allocator, .{ .range = Range.fromPositions(head, target), .text = "" });
@@ -4751,7 +5260,7 @@ pub const HelixEngine = struct {
             => return true,
             else => {},
         }
-        return self.waiting_register or
+        return self.register_copy != .idle or self.waiting_register or
             self.pending_find != null or
             self.pending_replace or
             self.pending_insert_register or
@@ -4837,11 +5346,9 @@ pub const HelixEngine = struct {
                 if (self.last_selections.items.len > 0) try self.setNormalizedSelections(self.last_selections.items);
             },
             '.' => try self.dispatchCommand(.goto_last_modification),
-            'w' => {
-                if (!(try self.window.startWordHints())) {
-                    self.window.setMessage("Helix: goto word unavailable");
-                }
-            },
+            'w' => try self.dispatchCommand(if (extend) .extend_to_word else .goto_word),
+            'a' => try self.dispatchCommand(.goto_last_accessed_file),
+            'm' => try self.dispatchCommand(.goto_last_modified_file),
             '|' => try self.dispatchCommand(if (extend) .extend_to_column else .goto_column),
             else => {},
         }
@@ -4910,8 +5417,9 @@ pub const HelixEngine = struct {
     fn selectTextObject(self: *HelixEngine, around: bool, char: u21) !void {
         switch (char) {
             'w', 'W', 'p', 'm', '(', ')', '[', ']', '{', '}', '<', '>', '"', '\'', '`' => {},
-            'f', 't', 'a', 'c', 'T', 'g', 'x' => {
-                self.window.setMessage("Helix: tree-sitter text object unavailable");
+            'f', 't', 'a', 'c', 'T', 'e' => return self.structural(.{ .action = if (around) .around else .inside, .kind = structure.Kind.fromKey(char), .count = self.takeCount() }),
+            'g', 'x' => {
+                self.structureMessage("Helix: text object unavailable");
                 return;
             },
             else => return,
@@ -5220,7 +5728,7 @@ pub const HelixEngine = struct {
                         'j' => try self.dispatchCommand(.scroll_down),
                         'k' => try self.dispatchCommand(.scroll_up),
                         ' ' => try self.dispatchCommand(.page_cursor_half_down),
-                        'm' => {},
+                        'm' => try self.dispatchCommand(.align_view_middle),
                         else => {},
                     }
                 }
@@ -5246,15 +5754,22 @@ pub const HelixEngine = struct {
             .escape => self.finishMinor(),
             .char => |char| {
                 switch (char) {
+                    't' => try self.dispatchCommand(.transpose_view),
                     'w', 'W' => try self.dispatchCommand(.rotate_view),
-                    'v' => _ = try self.commands.execute("workbench.action.splitEditorRight"),
-                    's' => _ = try self.commands.execute("workbench.action.splitEditorDown"),
+                    'v' => try self.dispatchCommand(.vsplit),
+                    's' => try self.dispatchCommand(.hsplit),
                     'h' => try self.dispatchCommand(.jump_view_left),
                     'l' => try self.dispatchCommand(.jump_view_right),
                     'j' => try self.dispatchCommand(.jump_view_down),
                     'k' => try self.dispatchCommand(.jump_view_up),
                     'q', 'c' => try self.dispatchCommand(.wclose),
-                    'o' => _ = try self.commands.execute("workbench.action.closeOtherEditors"),
+                    'o' => try self.dispatchCommand(.wonly),
+                    'H' => try self.dispatchCommand(.swap_view_left),
+                    'L' => try self.dispatchCommand(.swap_view_right),
+                    'K' => try self.dispatchCommand(.swap_view_up),
+                    'J' => try self.dispatchCommand(.swap_view_down),
+                    'f' => try self.dispatchCommand(.goto_file_hsplit),
+                    'F' => try self.dispatchCommand(.goto_file_vsplit),
                     '=' => _ = try self.commands.execute("workbench.action.evenEditorWidths"),
                     else => self.window.setMessage("Helix: window command unavailable"),
                 }
@@ -5276,18 +5791,23 @@ pub const HelixEngine = struct {
             .escape => self.finishMinor(),
             .char => |char| {
                 switch (char) {
-                    'f', 'F' => try self.dispatchCommand(.file_picker),
-                    'b' => _ = try self.commands.execute("workbench.action.quickOpen"),
+                    'f' => try self.dispatchCommand(.file_picker),
+                    'F' => try self.dispatchCommand(.file_picker_in_current_directory),
+                    'E' => try self.dispatchCommand(.file_explorer_in_current_buffer_directory),
+                    'j' => try self.dispatchCommand(.jumplist_picker),
+                    'g' => try self.dispatchCommand(.changed_file_picker),
+                    '\'' => try self.dispatchCommand(.last_picker),
+                    'b' => try self.dispatchCommand(.buffer_picker),
                     'e' => try self.dispatchCommand(.file_explorer),
                     's' => try self.dispatchCommand(.symbol_picker),
                     'S' => try self.dispatchCommand(.workspace_symbol_picker),
                     '/' => try self.dispatchCommand(.global_search),
-                    'd' => _ = try self.commands.execute("workbench.panel.markers"),
-                    'D' => _ = try self.commands.execute("workbench.panel.markers"),
+                    'd' => try self.dispatchCommand(.diagnostics_picker),
+                    'D' => try self.dispatchCommand(.workspace_diagnostics_picker),
                     'a' => try self.dispatchCommand(.code_action),
                     'r' => try self.dispatchCommand(.rename_symbol),
                     'k' => try self.dispatchCommand(.hover),
-                    'h' => _ = try self.commands.execute("editor.action.findReferences"),
+                    'h' => try self.dispatchCommand(.select_references_to_symbol_under_cursor),
                     'c' => try self.dispatchCommand(if (event.mods.alt) .toggle_line_comments else .toggle_comments),
                     'C' => try self.dispatchCommand(.toggle_block_comments),
                     '?' => try self.dispatchCommand(.command_palette),
@@ -5311,8 +5831,72 @@ pub const HelixEngine = struct {
         return true;
     }
 
-    /// `[` and `]` prefix modes. Helix binds `[d`/`]d` to the previous and
-    /// next diagnostic; the other unimpaired motions are not ported.
+    /// Helix selects the diagnostic range, independently of the marker list ordering.
+    fn diagnosticBoundary(self: *HelixEngine, last: bool) !void {
+        const ranges = try self.editor.diagnosticRanges(self.allocator);
+        defer self.allocator.free(ranges);
+        if (ranges.len == 0) return;
+        var target = ranges[0];
+        for (ranges[1..]) |range| {
+            const order = @import("../../../common/core/range.zig").compareRangesUsingStarts(&range, &target);
+            if (if (last) order > 0 else order < 0) target = range;
+        }
+        try self.setNormalizedSelections(&.{Selection.fromPositions(target.getStartPosition(), target.getEndPosition())});
+        self.editor.revealRange(target);
+    }
+
+    fn changeSelection(self: *HelixEngine, change: modal_host.LineRange) !Selection {
+        const start = self.editor.model.getPositionAt(self.lineStartOffset(change.startLineNumber));
+        const end = if (change.isEmpty())
+            try helixSelection.nextGraphemePosition(self.editor.model, start)
+        else
+            self.editor.model.getPositionAt(self.lineStartOffset(change.endLineNumberExclusive));
+        return Selection.fromPositions(start, end);
+    }
+
+    // Helix diff::next_hunk/prev_hunk skip the current hunk and never wrap.
+    fn gotoChange(self: *HelixEngine, command: Command, count: usize) !void {
+        const changes = try self.editor.modifiedRanges(self.allocator) orelse {
+            self.window.setMessage("Helix: diff is not available in current buffer");
+            return;
+        };
+        defer self.allocator.free(changes);
+        if (changes.len == 0) return;
+        if (command == .goto_first_change or command == .goto_last_change) {
+            const index = if (command == .goto_first_change) 0 else changes.len - 1;
+            return self.setNormalizedSelections(&.{try self.changeSelection(changes[index])});
+        }
+
+        const forward = command == .goto_next_change;
+        const selections = try self.getSelections();
+        defer self.allocator.free(selections);
+        for (selections) |*selection| {
+            const line = (try helixSelection.cursorPosition(self.editor.model, selection.*)).lineNumber;
+            const index = if (forward) blk: {
+                for (changes, 0..) |change, i| {
+                    if (change.startLineNumber > line) break :blk @min(i +| (count - 1), changes.len - 1);
+                }
+                continue;
+            } else blk: {
+                var i = changes.len;
+                while (i > 0) {
+                    i -= 1;
+                    if (changes[i].endLineNumberExclusive <= line and changes[i].startLineNumber < line)
+                        break :blk i -| (count - 1);
+                }
+                continue;
+            };
+            const target = try self.changeSelection(changes[index]);
+            const start = target.getStartPosition();
+            const end = target.getEndPosition();
+            if (self.extendMode()) {
+                const anchor = selection.getSelectionStart();
+                selection.* = Selection.fromPositions(anchor, if (end.isBefore(anchor)) start else end);
+            } else selection.* = if (forward) target else Selection.fromPositions(end, start);
+        }
+        try self.setMovedSelections(selections);
+    }
+
     fn gotoDiagnostic(self: *HelixEngine, forward: bool) !void {
         self.last_motion = if (forward) .bracket_next else .bracket_prev;
         _ = try self.commands.execute(if (forward) "editor.action.marker.next" else "editor.action.marker.prev");
@@ -5322,8 +5906,18 @@ pub const HelixEngine = struct {
         switch (event.key) {
             .escape => self.finishMinor(),
             .char => |char| {
-                if (char == 'd') {
+                if (structure.Kind.fromKey(char)) |kind| {
+                    try self.structural(.{ .action = if (forward) .next else .prev, .kind = kind, .extend = self.extendMode(), .count = self.takeCount() });
+                } else if (char == 'd') {
                     try self.dispatchCommand(if (forward) .goto_next_diag else .goto_prev_diag);
+                } else if (char == 'D') {
+                    try self.dispatchCommand(if (forward) .goto_last_diag else .goto_first_diag);
+                } else if (char == 'p') {
+                    try self.dispatchCommand(if (forward) .goto_next_paragraph else .goto_prev_paragraph);
+                } else if (char == 'g') {
+                    try self.dispatchCommand(if (forward) .goto_next_change else .goto_prev_change);
+                } else if (char == 'G') {
+                    try self.dispatchCommand(if (forward) .goto_last_change else .goto_first_change);
                 } else if (char == ' ') {
                     try self.dispatchCommand(if (forward) .add_newline_below else .add_newline_above);
                 } else {
@@ -6028,7 +6622,28 @@ pub const HelixEngine = struct {
         try self.setMovedSelections(selections);
     }
 
+    fn openSplit(self: *HelixEngine, command: Command) !void {
+        const horizontal = command == .hsplit_new or command == .goto_file_hsplit;
+        const scratch = command == .hsplit_new or command == .vsplit_new;
+        const path = if (scratch) null else (try self.pathUnderCursor()) orelse return;
+        defer if (path) |text| self.allocator.free(text);
+        if (!try self.commands.execute(if (horizontal) "workbench.action.splitEditorDown" else "workbench.action.splitEditorRight")) return;
+        if (path) |text| {
+            self.recordJump();
+            try self.window.openPath(text);
+        } else {
+            _ = try self.commands.execute("workbench.action.files.newUntitledFile");
+        }
+    }
+
     fn gotoFileUnderCursor(self: *HelixEngine) !void {
+        const path = try self.pathUnderCursor() orelse return;
+        defer self.allocator.free(path);
+        self.recordJump();
+        try self.window.openPath(path);
+    }
+
+    fn pathUnderCursor(self: *HelixEngine) !?[]u8 {
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
         if (selections.len > 0 and !selections[0].isEmpty()) {
@@ -6038,12 +6653,8 @@ pub const HelixEngine = struct {
                 selections[0].endLineNumber,
                 selections[0].endColumn,
             ));
-            defer self.allocator.free(text);
-            if (text.len > 0 and std.mem.indexOfAny(u8, text, " \t\r\n") == null) {
-                self.recordJump();
-                try self.window.openPath(text);
-                return;
-            }
+            if (text.len > 0 and std.mem.indexOfAny(u8, text, " \t\r\n") == null) return text;
+            self.allocator.free(text);
         }
         const head = if (selections.len > 0) selections[0].getPosition() else self.primaryHead();
         const content = try self.editor.model.getLineContent(head.lineNumber);
@@ -6052,9 +6663,8 @@ pub const HelixEngine = struct {
         while (start > 0 and isWordByte(content.items[start - 1])) start -= 1;
         var end = @min(head.column - 1, content.items.len);
         while (end < content.items.len and isWordByte(content.items[end])) end += 1;
-        if (end <= start) return;
-        self.recordJump();
-        try self.window.openPath(content.items[start..end]);
+        if (end <= start) return null;
+        return try self.allocator.dupe(u8, content.items[start..end]);
     }
 
     const SurroundPairOffsets = struct { open: usize, close: usize };
@@ -6250,6 +6860,7 @@ pub const HelixEngine = struct {
     }
 
     fn resetPending(self: *HelixEngine) void {
+        self.cancelRegisterCopy();
         self.count = 0;
         self.count_active = false;
         self.waiting_register = false;
