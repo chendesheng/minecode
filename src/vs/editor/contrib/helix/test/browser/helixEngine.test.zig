@@ -4,6 +4,7 @@
 const std = @import("std");
 const ui = @import("ui");
 const Mode = @import("../../browser/helixEngine.zig").Mode;
+const Command = @import("../../browser/helixEngine.zig").Command;
 const Position = @import("../../../../common/core/position.zig").Position;
 const Range = @import("../../../../common/core/range.zig").Range;
 const Selection = @import("../../../../common/core/selection.zig").Selection;
@@ -305,12 +306,12 @@ test "Helix: Ctrl-c dispatches the comment command" {
 }
 
 test "Helix: goto mode dispatches the LSP navigation commands" {
-    const cases = [_]struct { keys: []const u8, command: []const u8 }{
-        .{ .keys = "gd", .command = "editor.action.revealDefinition" },
-        .{ .keys = "gD", .command = "editor.action.revealDeclaration" },
-        .{ .keys = "gy", .command = "editor.action.goToTypeDefinition" },
-        .{ .keys = "gr", .command = "editor.action.goToReferences" },
-        .{ .keys = "gi", .command = "editor.action.goToImplementation" },
+    const cases = [_]struct { keys: []const u8, named: Command, command: []const u8 }{
+        .{ .keys = "gd", .named = .goto_definition, .command = "editor.action.revealDefinition" },
+        .{ .keys = "gD", .named = .goto_declaration, .command = "editor.action.revealDeclaration" },
+        .{ .keys = "gy", .named = .goto_type_definition, .command = "editor.action.goToTypeDefinition" },
+        .{ .keys = "gr", .named = .goto_reference, .command = "editor.action.goToReferences" },
+        .{ .keys = "gi", .named = .goto_implementation, .command = "editor.action.goToImplementation" },
     };
     for (cases) |case| {
         const h = try Harness.init(std.testing.allocator, "abc");
@@ -318,6 +319,12 @@ test "Helix: goto mode dispatches the LSP navigation commands" {
         for (case.keys) |key| try h.sendChar(key);
         try std.testing.expectEqualStrings(case.command, h.commands.last.?);
         try std.testing.expectEqual(Mode.normal, h.mode());
+
+        const named = try Harness.init(std.testing.allocator, "abc");
+        defer named.deinit();
+        try named.engine.executeCommand(case.named);
+        try std.testing.expectEqualStrings(case.command, named.commands.last.?);
+        try std.testing.expectEqual(h.history.records, named.history.records);
     }
     // Goto actions push the current position onto the jumplist before the
     // editor command navigates.
@@ -366,6 +373,18 @@ test "Helix: bracket modes dispatch diagnostic navigation" {
     try previous.sendChar('d');
     try std.testing.expectEqualStrings("editor.action.marker.prev", previous.commands.last.?);
     try std.testing.expectEqual(Mode.normal, previous.mode());
+
+    const named = try Harness.init(std.testing.allocator, "abc");
+    defer named.deinit();
+    try named.engine.executeCommand(.goto_next_diag);
+    try std.testing.expectEqualStrings(next.commands.last.?, named.commands.last.?);
+    try named.engine.executeCommand(.goto_prev_diag);
+    try std.testing.expectEqualStrings(previous.commands.last.?, named.commands.last.?);
+    try named.sendChar('2');
+    try named.engine.executeCommand(.repeat_last_motion);
+    try std.testing.expectEqual(@as(usize, 4), named.commands.calls);
+    try std.testing.expectEqualStrings(previous.commands.last.?, named.commands.last.?);
+    try std.testing.expectEqual(@as(usize, 0), named.history.records);
 
     const unknown = try Harness.init(std.testing.allocator, "abc");
     defer unknown.deinit();
@@ -1061,6 +1080,37 @@ test "Helix: insert Ctrl-x triggers completion" {
     try h.sendChar('i');
     try h.sendCtrl('x');
     try std.testing.expectEqualStrings("editor.action.triggerSuggest", h.commands.last.?);
+}
+
+// The public entry point must skip the prefix key without losing a count
+// or leaving the engine in a minor mode. Compare both paths directly.
+test "Helix: named navigation consumes counts and finishes like its default binding" {
+    const allocator = std.testing.allocator;
+    const text = try fillLines(allocator, "abcdefg\n", 80);
+    defer allocator.free(text);
+    const cases = [_]struct { count: ?u8 = null, keys: []const u8, command: Command }{
+        .{ .count = '5', .keys = "g|", .command = .goto_column },
+        .{ .count = '3', .keys = "gj", .command = .move_line_down },
+        .{ .keys = "gc", .command = .goto_window_center },
+        .{ .keys = "zz", .command = .align_view_center },
+    };
+    for (cases) |case| {
+        const keys = try Harness.initWithSize(allocator, text, 60, 30);
+        defer keys.deinit();
+        const named = try Harness.initWithSize(allocator, text, 60, 30);
+        defer named.deinit();
+        for ([_]*Harness{ keys, named }) |h| {
+            try h.editor.setCursorPosition(Position.init(40, 2));
+            _ = h.editor.setTopViewLine(31);
+            if (case.count) |digit| try h.sendChar(digit);
+        }
+        for (case.keys) |key| try keys.sendChar(key);
+        try named.engine.executeCommand(case.command);
+        try std.testing.expectEqual(keys.cursor(), named.cursor());
+        try std.testing.expectEqual(keys.editor.topViewLine(), named.editor.topViewLine());
+        try std.testing.expectEqual(keys.mode(), named.mode());
+        try std.testing.expectEqualStrings("", named.engine.pendingStatus());
+    }
 }
 
 test "Helix: goto viewport top, center and bottom" {

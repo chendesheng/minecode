@@ -5,6 +5,10 @@
 // the last inserted text. Selections, cursor state, viewport and undo/redo stay
 // in the editor (`ITextEditor`). Helix is selection-first: movements build a
 // selection, and `d`/`c`/`y` act on that selection.
+// Named commands reuse the default key actions. Insert-mode edits delegate
+// to the editor's keyboard input and track its changes. Smart Tab uses the
+// editor's Tab action after text, in place of Helix's syntax-tree motion.
+// Symbol and diagnostic navigation delegate to registered editor actions.
 // Helix's ui::raw_regex_prompt uses the status InputBox for edits and the
 // model matcher for regexes. The host exposes vertical view lines for abort
 // and a status message in place of Helix's invalid-regex popup.
@@ -141,6 +145,56 @@ pub const Command = enum {
     unindent,
     undo,
     redo,
+    goto_file_start,
+    goto_last_line,
+    goto_line_start,
+    goto_line_end,
+    goto_first_nonwhitespace,
+    goto_line,
+    goto_column,
+    goto_window_top,
+    goto_window_center,
+    goto_window_bottom,
+    goto_last_modification,
+    move_line_up,
+    move_line_down,
+    page_up,
+    page_down,
+    page_cursor_half_up,
+    page_cursor_half_down,
+    align_view_top,
+    align_view_center,
+    align_view_bottom,
+    scroll_up,
+    scroll_down,
+    smart_tab,
+    insert_newline,
+    delete_char_backward,
+    delete_char_forward,
+    delete_word_backward,
+    delete_word_forward,
+    kill_to_line_start,
+    kill_to_line_end,
+    insert_register,
+    match_brackets,
+    surround_add,
+    surround_delete,
+    surround_replace,
+    add_newline_above,
+    add_newline_below,
+    increment,
+    decrement,
+    search_selection,
+    search_selection_detect_word_boundaries,
+    repeat_last_motion,
+    select_register,
+    goto_definition,
+    goto_declaration,
+    goto_type_definition,
+    goto_reference,
+    goto_implementation,
+    goto_next_diag,
+    goto_prev_diag,
 
     pub fn label(self: Command) []const u8 {
         return switch (self) {
@@ -178,6 +232,56 @@ pub const Command = enum {
             .unindent => "Unindent selection",
             .undo => "Undo change",
             .redo => "Redo change",
+            .goto_file_start => "Goto line number <n> else file start",
+            .goto_last_line => "Goto last line",
+            .goto_line_start => "Goto line start",
+            .goto_line_end => "Goto line end",
+            .goto_first_nonwhitespace => "Goto first non-blank in line",
+            .goto_line => "Goto line",
+            .goto_column => "Goto column",
+            .goto_window_top => "Goto window top",
+            .goto_window_center => "Goto window center",
+            .goto_window_bottom => "Goto window bottom",
+            .goto_last_modification => "Goto last modification",
+            .move_line_up => "Move up",
+            .move_line_down => "Move down",
+            .page_up => "Move page up",
+            .page_down => "Move page down",
+            .page_cursor_half_up => "Move page and cursor half up",
+            .page_cursor_half_down => "Move page and cursor half down",
+            .align_view_top => "Align view top",
+            .align_view_center => "Align view center",
+            .align_view_bottom => "Align view bottom",
+            .scroll_up => "Scroll view up",
+            .scroll_down => "Scroll view down",
+            .smart_tab => "Insert tab if all cursors have all whitespace to their left; otherwise, run a separate command.",
+            .insert_newline => "Insert newline char",
+            .delete_char_backward => "Delete previous char",
+            .delete_char_forward => "Delete next char",
+            .delete_word_backward => "Delete previous word",
+            .delete_word_forward => "Delete next word",
+            .kill_to_line_start => "Delete till start of line",
+            .kill_to_line_end => "Delete till end of line",
+            .insert_register => "Insert register",
+            .match_brackets => "Goto matching bracket",
+            .surround_add => "Surround add",
+            .surround_delete => "Surround delete",
+            .surround_replace => "Surround replace",
+            .add_newline_above => "Add newline above",
+            .add_newline_below => "Add newline below",
+            .increment => "Increment item under cursor",
+            .decrement => "Decrement item under cursor",
+            .search_selection => "Use current selection as search pattern",
+            .search_selection_detect_word_boundaries => "Use current selection as the search pattern, automatically wrapping with `\\b` on word boundaries",
+            .repeat_last_motion => "Repeat last motion",
+            .select_register => "Select register",
+            .goto_definition => "Goto definition",
+            .goto_declaration => "Goto declaration",
+            .goto_type_definition => "Goto type definition",
+            .goto_reference => "Goto references",
+            .goto_implementation => "Goto implementation",
+            .goto_next_diag => "Goto next diagnostic",
+            .goto_prev_diag => "Goto previous diagnostic",
             .normal_mode => "Enter normal mode",
             .select_mode => "Enter selection extend mode",
             .exit_select_mode => "Exit selection mode",
@@ -660,24 +764,36 @@ pub const HelixEngine = struct {
         try self.syncStoreFromEditorIfNeeded();
         errdefer self.editor_closed = false;
         if (self.mode == .insert) {
-            // Helix maps Insert arrows to the same four motion commands.
-            // Use the editor's insert path to keep point selections and the
-            // current insertion (including its undo group) intact.
-            const motion: ?KeyInputEvent = switch (command) {
-                .move_char_left => .{ .key = .left },
-                .move_char_right => .{ .key = .right },
-                .move_visual_line_up => .{ .key = .up },
-                .move_visual_line_down => .{ .key = .down },
+            // Named insert edits need the same range tracking and undo
+            // group as physical keys. Editor motions keep point selections.
+            const input: ?InsertInput = switch (command) {
+                .move_char_left => .{ .key = .{ .key = .left } },
+                .move_char_right => .{ .key = .{ .key = .right } },
+                .move_visual_line_up => .{ .key = .{ .key = .up } },
+                .move_visual_line_down => .{ .key = .{ .key = .down } },
+                .page_up => .{ .key = .{ .key = .page_up } },
+                .page_down => .{ .key = .{ .key = .page_down } },
+                .goto_line_start => .{ .key = .{ .key = .home } },
+                .smart_tab,
+                .insert_newline,
+                .insert_register,
+                .delete_char_backward,
+                .delete_char_forward,
+                .delete_word_backward,
+                .delete_word_forward,
+                .kill_to_line_start,
+                .kill_to_line_end,
+                => .{ .command = command },
                 else => null,
             };
-            if (motion) |event| {
-                _ = try self.handleInsert(&event);
+            if (input) |insert| {
+                _ = try self.handleInsert(insert);
                 return self.finishCommand(false);
             }
             if (command != .normal_mode and command != .exit_select_mode) try self.finishInsert();
         }
         switch (command) {
-            .extend_line_up, .extend_line_down, .extend_visual_line_up, .extend_visual_line_down, .move_visual_line_up, .move_visual_line_down => {},
+            .extend_line_up, .extend_line_down, .extend_visual_line_up, .extend_visual_line_down, .move_visual_line_up, .move_visual_line_down, .move_line_up, .move_line_down => {},
             else => self.desired_column = null,
         }
         try self.dispatchCommand(command);
@@ -731,7 +847,7 @@ pub const HelixEngine = struct {
 
     fn dispatchKey(self: *HelixEngine, event: *const KeyInputEvent) !bool {
         return switch (self.mode) {
-            .insert => self.handleInsert(event),
+            .insert => self.handleInsert(.{ .key = event.* }),
             .command_line, .search_forward, .search_backward, .select_regex, .split_regex, .keep_selections, .remove_selections => self.handlePrompt(event),
             .surround_add, .surround_delete, .surround_replace => self.handleSurroundInput(event),
             else => self.handleNormalKey(event),
@@ -1633,7 +1749,7 @@ pub const HelixEngine = struct {
                     if (self.mode == .insert) {
                         var remaining = event.*;
                         remaining.key = .{ .text = text[iterator.i..] };
-                        return (try self.handleInsert(&remaining)) or consumed;
+                        return (try self.handleInsert(.{ .key = remaining })) or consumed;
                     }
                     var single = KeyInputEvent{ .key = .{ .char = iterator.nextCodepoint().? }, .mods = event.mods };
                     consumed = (try self.handleNormalKey(&single)) or consumed;
@@ -1678,22 +1794,22 @@ pub const HelixEngine = struct {
             },
             .home => {
                 self.desired_column = null;
-                try self.gotoLineBoundary(.start, self.extendMode());
+                try self.dispatchCommand(.goto_line_start);
                 return true;
             },
             .end => {
                 self.desired_column = null;
-                try self.gotoLineBoundary(.end, self.extendMode());
+                try self.dispatchCommand(.goto_line_end);
                 return true;
             },
             .page_up => {
                 self.desired_column = null;
-                try self.page(false, self.extendMode());
+                try self.dispatchCommand(.page_up);
                 return true;
             },
             .page_down => {
                 self.desired_column = null;
-                try self.page(true, self.extendMode());
+                try self.dispatchCommand(.page_down);
                 return true;
             },
             .tab => {
@@ -1707,6 +1823,63 @@ pub const HelixEngine = struct {
 
     fn dispatchCommand(self: *HelixEngine, command: Command) !void {
         switch (command) {
+            .goto_line_start => try self.gotoLineBoundary(.start, self.extendMode()),
+            .goto_line_end => try self.gotoLineBoundary(.end, self.extendMode()),
+            .goto_first_nonwhitespace => try self.gotoLineBoundary(.first_nonwhitespace, self.extendMode()),
+            .goto_line => if (self.count_active) try self.gotoLine(self.takeCount(), false),
+            .goto_window_top => try self.gotoPosition(try self.viewportTarget(.top, self.takeCount()), self.extendMode()),
+            .goto_window_center => try self.gotoPosition(try self.viewportTarget(.middle, self.takeCount()), self.extendMode()),
+            .goto_window_bottom => try self.gotoPosition(try self.viewportTarget(.bottom, self.takeCount()), self.extendMode()),
+            .goto_last_modification => if (self.editor.model.getLastEditPosition()) |position| try self.gotoPosition(position, self.extendMode()),
+            .page_up => try self.page(false, self.extendMode()),
+            .page_down => try self.page(true, self.extendMode()),
+            .page_cursor_half_up => try self.halfPage(false, self.extendMode()),
+            .page_cursor_half_down => try self.halfPage(true, self.extendMode()),
+            .align_view_top => self.alignView(.top),
+            .align_view_center => self.alignView(.center),
+            .align_view_bottom => self.alignView(.bottom),
+            .scroll_up => try self.scrollView(self.takeCount(), false, false, self.extendMode()),
+            .scroll_down => try self.scrollView(self.takeCount(), true, false, self.extendMode()),
+            .smart_tab => try self.smartTab(),
+            .insert_newline => self.editor.dispatchEditorKey(&.{ .key = .enter }),
+            .delete_char_backward => self.editor.dispatchEditorKey(&.{ .key = .backspace }),
+            .delete_char_forward => self.editor.dispatchEditorKey(&.{ .key = .delete }),
+            .delete_word_backward => try self.deleteWordBefore(),
+            .delete_word_forward => try self.deleteWordForward(),
+            .kill_to_line_start => try self.deleteToLineStart(),
+            .kill_to_line_end => try self.deleteToLineEnd(),
+            .insert_register => self.pending_insert_register = true,
+            .match_brackets => try self.matchBracket(),
+            .increment => try self.incrementNumbers(1, self.takeCount()),
+            .decrement => try self.incrementNumbers(-1, self.takeCount()),
+            .search_selection => try self.searchSelection(false),
+            .search_selection_detect_word_boundaries => try self.searchSelection(true),
+            .repeat_last_motion => {
+                const count = self.takeCount();
+                if (self.last_motion) |motion| switch (motion) {
+                    // Repeat the captured find with its original count and extend mode.
+                    .find => |find| for (0..count) |_| try self.findChar(find.find.char, find.find.forward, find.find.till, find.count, find.extend),
+                    .bracket_next, .bracket_prev => for (0..count) |_| try self.gotoDiagnostic(motion == .bracket_next),
+                };
+            },
+            .select_register => self.waiting_register = true,
+            .goto_definition => try self.execute("editor.action.revealDefinition"),
+            .goto_declaration => try self.execute("editor.action.revealDeclaration"),
+            .goto_type_definition => try self.execute("editor.action.goToTypeDefinition"),
+            .goto_reference => try self.execute("editor.action.goToReferences"),
+            .goto_implementation => try self.execute("editor.action.goToImplementation"),
+            .goto_next_diag, .goto_prev_diag => try self.gotoDiagnostic(command == .goto_next_diag),
+            .add_newline_above, .add_newline_below => try self.addNewline(command == .add_newline_above),
+            .surround_add, .surround_replace, .surround_delete => {
+                self.minor_select = self.extendMode();
+                const kind: SurroundKind = if (command == .surround_add) .add else if (command == .surround_delete) .delete else .replace;
+                self.surround = .{ .kind = kind, .count = if (kind == .add) 1 else self.takeCount() };
+                self.mode = switch (kind) {
+                    .add => .surround_add,
+                    .delete => .surround_delete,
+                    .replace => .surround_replace,
+                };
+            },
             .normal_mode => if (self.mode == .insert) try self.finishInsert() else try self.cancelTransient(),
             .select_mode => try self.enterSelectMode(),
             .exit_select_mode => self.exitSelectMode(),
@@ -1788,12 +1961,12 @@ pub const HelixEngine = struct {
                 self.mode = .match_mode;
                 self.pending_text_object = command == .select_textobject_around;
             },
-            .extend_line_up => try self.lineUp(true, self.takeCount()),
-            .extend_line_down => try self.lineDown(true, self.takeCount()),
+            .move_line_up, .extend_line_up => try self.lineUp(command == .extend_line_up, self.takeCount()),
+            .move_line_down, .extend_line_down => try self.lineDown(command == .extend_line_down, self.takeCount()),
             .extend_to_line_end => try self.gotoLineBoundary(.end, true),
-            .extend_to_file_start => try self.gotoFileStart(true),
-            .extend_to_last_line => try self.gotoLastLine(true),
-            .extend_to_column => try self.gotoColumn(true),
+            .goto_file_start, .extend_to_file_start => try self.gotoFileStart(command == .extend_to_file_start),
+            .goto_last_line, .extend_to_last_line => try self.gotoLastLine(command == .extend_to_last_line),
+            .goto_column, .extend_to_column => try self.gotoColumn(command == .extend_to_column),
         }
     }
 
@@ -1827,14 +2000,10 @@ pub const HelixEngine = struct {
             'F' => try self.dispatchCommand(if (self.extendMode()) .extend_prev_char else .find_prev_char),
             't' => try self.dispatchCommand(if (self.extendMode()) .extend_till_char else .find_till_char),
             'T' => try self.dispatchCommand(if (self.extendMode()) .extend_till_prev_char else .till_prev_char),
-            '0' => if (self.extendMode()) try self.dispatchCommand(.extend_to_line_start) else try self.gotoLineBoundary(.start, false),
-            '^' => if (self.extendMode()) try self.dispatchCommand(.extend_to_first_nonwhitespace) else try self.gotoLineBoundary(.first_nonwhitespace, false),
+            '0' => try self.dispatchCommand(if (self.extendMode()) .extend_to_line_start else .goto_line_start),
+            '^' => try self.dispatchCommand(if (self.extendMode()) .extend_to_first_nonwhitespace else .goto_first_nonwhitespace),
             '|', '$', '!' => self.window.setMessage("Helix: shell commands unavailable"),
-            'G' => {
-                // Helix `goto_line`: a counted jump only. Bare `G` is a
-                // no-op; the last line is `ge` (`goto_last_line`).
-                if (self.count_active) try self.gotoLine(self.takeCount(), false);
-            },
+            'G' => try self.dispatchCommand(.goto_line),
             'g' => {
                 self.minor_select = self.extendMode();
                 self.mode = .goto_mode;
@@ -1875,7 +2044,7 @@ pub const HelixEngine = struct {
             '?' => try self.dispatchCommand(.rsearch),
             'n' => try self.dispatchCommand(if (self.extendMode()) .extend_search_next else .search_next),
             'N' => try self.dispatchCommand(if (self.extendMode()) .extend_search_prev else .search_prev),
-            '*' => try self.searchSelection(true),
+            '*' => try self.dispatchCommand(.search_selection_detect_word_boundaries),
             's' => try self.dispatchCommand(.select_regex),
             'S' => try self.dispatchCommand(.split_selection),
             'x' => try self.dispatchCommand(.extend_line_below),
@@ -1914,7 +2083,7 @@ pub const HelixEngine = struct {
             'J' => try self.dispatchCommand(.join_selections),
             'q' => try self.replayMacro(self.takeCount()),
             'Q' => try self.toggleMacroRecording(),
-            '"' => self.waiting_register = true,
+            '"' => try self.dispatchCommand(.select_register),
             else => {},
         }
         return true;
@@ -1936,12 +2105,12 @@ pub const HelixEngine = struct {
             'r' => try self.dispatchCommand(.redo),
             'o' => try self.jumpHistory(false, self.takeCount()),
             'i' => try self.jumpHistory(true, self.takeCount()),
-            'a' => try self.incrementNumbers(1, self.takeCount()),
-            'x' => try self.incrementNumbers(-1, self.takeCount()),
-            'd' => try self.halfPage(true, self.extendMode()),
-            'u' => try self.halfPage(false, self.extendMode()),
-            'f' => try self.page(true, self.extendMode()),
-            'b' => try self.page(false, self.extendMode()),
+            'a' => try self.dispatchCommand(.increment),
+            'x' => try self.dispatchCommand(.decrement),
+            'd' => try self.dispatchCommand(.page_cursor_half_down),
+            'u' => try self.dispatchCommand(.page_cursor_half_up),
+            'f' => try self.dispatchCommand(.page_down),
+            'b' => try self.dispatchCommand(.page_up),
             else => {},
         }
         return true;
@@ -1949,20 +2118,7 @@ pub const HelixEngine = struct {
 
     fn handleAlt(self: *HelixEngine, char: u21) !bool {
         switch (char) {
-            '.' => {
-                const count = self.takeCount();
-                if (self.last_motion) |motion| switch (motion) {
-                    // Helix Editor::repeat_last_motion repeats the captured
-                    // motion, including its original count and extend mode.
-                    .find => |find| for (0..count) |_| try self.findChar(find.find.char, find.find.forward, find.find.till, find.count, find.extend),
-                    .bracket_next => for (0..count) |_| {
-                        _ = try self.commands.execute("editor.action.marker.next");
-                    },
-                    .bracket_prev => for (0..count) |_| {
-                        _ = try self.commands.execute("editor.action.marker.prev");
-                    },
-                };
-            },
+            '.' => try self.dispatchCommand(.repeat_last_motion),
             ';' => try self.dispatchCommand(.flip_selections),
             ':' => try self.dispatchCommand(.ensure_selections_forward),
             'u' => self.window.setMessage("Helix: earlier history unavailable"),
@@ -1981,7 +2137,7 @@ pub const HelixEngine = struct {
             's' => try self.dispatchCommand(.split_selection_on_newline),
             '-' => try self.dispatchCommand(.merge_selections),
             '_' => try self.dispatchCommand(.merge_consecutive_selections),
-            '*' => try self.searchSelection(false),
+            '*' => try self.dispatchCommand(.search_selection),
             '`' => try self.dispatchCommand(.switch_to_uppercase),
             else => {},
         }
@@ -3417,7 +3573,9 @@ pub const HelixEngine = struct {
         }
     }
 
-    fn handleInsert(self: *HelixEngine, event: *const KeyInputEvent) !bool {
+    const InsertInput = union(enum) { key: KeyInputEvent, command: Command };
+
+    fn handleInsert(self: *HelixEngine, input: InsertInput) !bool {
         const model = self.editor.model;
         const offset = model.getOffsetAt(self.editor.cursorPosition());
         const next_segment = InsertSegment{
@@ -3433,7 +3591,13 @@ pub const HelixEngine = struct {
 
         const listener = try model.onDidChangeContentWithContextId(self, recordInsertChanges);
         defer model.removeDidChangeContentListener(listener);
-        return self.dispatchInsertKey(event);
+        switch (input) {
+            .key => |event| return self.dispatchInsertKey(&event),
+            .command => |command| {
+                try self.dispatchCommand(command);
+                return true;
+            },
+        }
     }
 
     // Keep the primary insertion in document order, including auto-closed
@@ -3511,7 +3675,7 @@ pub const HelixEngine = struct {
                 return true;
             },
             .tab => {
-                try self.smartTab();
+                try self.dispatchCommand(.smart_tab);
                 return true;
             },
             .backtab => {
@@ -3524,11 +3688,11 @@ pub const HelixEngine = struct {
                 return true;
             },
             .backspace => if (event.mods.alt) {
-                try self.deleteWordBefore();
+                try self.dispatchCommand(.delete_word_backward);
                 return true;
             },
             .delete => if (event.mods.alt) {
-                try self.deleteWordForward();
+                try self.dispatchCommand(.delete_word_forward);
                 return true;
             },
             .insert, .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12, .paste_start, .paste_end => return false,
@@ -3544,14 +3708,14 @@ pub const HelixEngine = struct {
 
     fn handleInsertCtrl(self: *HelixEngine, char: u21) !bool {
         switch (char) {
-            'w' => try self.deleteWordBefore(),
-            'u' => try self.deleteToLineStart(),
-            'k' => try self.deleteToLineEnd(),
-            'r' => self.pending_insert_register = true,
+            'w' => try self.dispatchCommand(.delete_word_backward),
+            'u' => try self.dispatchCommand(.kill_to_line_start),
+            'k' => try self.dispatchCommand(.kill_to_line_end),
+            'r' => try self.dispatchCommand(.insert_register),
             's' => try self.commitUndoCheckpoint(),
-            'd' => self.editor.dispatchEditorKey(&.{ .key = .delete }),
-            'h' => self.editor.dispatchEditorKey(&.{ .key = .backspace }),
-            'j' => self.editor.dispatchEditorKey(&.{ .key = .enter }),
+            'd' => try self.dispatchCommand(.delete_char_forward),
+            'h' => try self.dispatchCommand(.delete_char_backward),
+            'j' => try self.dispatchCommand(.insert_newline),
             'c' => try self.finishInsert(),
             'x' => _ = try self.commands.execute("editor.action.triggerSuggest"),
             else => return false,
@@ -3561,7 +3725,7 @@ pub const HelixEngine = struct {
 
     fn handleInsertAlt(self: *HelixEngine, char: u21) !bool {
         switch (char) {
-            'd' => try self.deleteWordForward(),
+            'd' => try self.dispatchCommand(.delete_word_forward),
             '`' => {},
             else => return false,
         }
@@ -4473,38 +4637,34 @@ pub const HelixEngine = struct {
     fn handleGotoChar(self: *HelixEngine, char: u21) !void {
         const extend = self.extendMode();
         switch (char) {
-            'g' => if (extend) try self.dispatchCommand(.extend_to_file_start) else try self.gotoFileStart(false),
-            'e' => if (extend) try self.dispatchCommand(.extend_to_last_line) else try self.gotoLastLine(false),
-            'h' => try self.gotoLineBoundary(.start, extend),
-            'l' => try self.gotoLineBoundary(.end, extend),
-            's' => try self.gotoLineBoundary(.first_nonwhitespace, extend),
-            't' => try self.gotoPosition(try self.viewportTarget(.top, self.takeCount()), extend),
-            'c' => try self.gotoPosition(try self.viewportTarget(.middle, self.takeCount()), extend),
-            'b' => try self.gotoPosition(try self.viewportTarget(.bottom, self.takeCount()), extend),
-            'j' => try self.lineDown(extend, self.takeCount()),
-            'k' => try self.lineUp(extend, self.takeCount()),
-            'd' => try self.execute("editor.action.revealDefinition"),
-            'D' => try self.execute("editor.action.revealDeclaration"),
-            'y' => try self.execute("editor.action.goToTypeDefinition"),
-            'r' => try self.execute("editor.action.goToReferences"),
-            'i' => try self.execute("editor.action.goToImplementation"),
+            'g' => try self.dispatchCommand(if (extend) .extend_to_file_start else .goto_file_start),
+            'e' => try self.dispatchCommand(if (extend) .extend_to_last_line else .goto_last_line),
+            'h' => try self.dispatchCommand(.goto_line_start),
+            'l' => try self.dispatchCommand(.goto_line_end),
+            's' => try self.dispatchCommand(.goto_first_nonwhitespace),
+            't' => try self.dispatchCommand(.goto_window_top),
+            'c' => try self.dispatchCommand(.goto_window_center),
+            'b' => try self.dispatchCommand(.goto_window_bottom),
+            'j' => try self.dispatchCommand(if (extend) .extend_line_down else .move_line_down),
+            'k' => try self.dispatchCommand(if (extend) .extend_line_up else .move_line_up),
+            'd' => try self.dispatchCommand(.goto_definition),
+            'D' => try self.dispatchCommand(.goto_declaration),
+            'y' => try self.dispatchCommand(.goto_type_definition),
+            'r' => try self.dispatchCommand(.goto_reference),
+            'i' => try self.dispatchCommand(.goto_implementation),
             'f' => try self.gotoFileUnderCursor(),
             'n' => try self.window.switchTab(@intCast(self.takeCount())),
             'p' => try self.window.switchTab(-@as(isize, @intCast(self.takeCount()))),
             'v' => {
                 if (self.last_selections.items.len > 0) try self.setNormalizedSelections(self.last_selections.items);
             },
-            '.' => {
-                if (self.editor.model.getLastEditPosition()) |position| {
-                    try self.gotoPosition(position, extend);
-                }
-            },
+            '.' => try self.dispatchCommand(.goto_last_modification),
             'w' => {
                 if (!(try self.window.startWordHints())) {
                     self.window.setMessage("Helix: goto word unavailable");
                 }
             },
-            '|' => if (extend) try self.dispatchCommand(.extend_to_column) else try self.gotoColumn(false),
+            '|' => try self.dispatchCommand(if (extend) .extend_to_column else .goto_column),
             else => {},
         }
         self.finishMinor();
@@ -4542,18 +4702,12 @@ pub const HelixEngine = struct {
             .char => |char| {
                 switch (char) {
                     'm' => {
-                        try self.matchBracket();
+                        try self.dispatchCommand(.match_brackets);
                         self.finishMinor();
                     },
-                    's', 'd', 'r' => {
-                        const kind: SurroundKind = if (char == 's') .add else if (char == 'd') .delete else .replace;
-                        self.surround = .{ .kind = kind, .count = if (kind == .add) 1 else self.takeCount() };
-                        self.mode = switch (kind) {
-                            .add => .surround_add,
-                            .delete => .surround_delete,
-                            .replace => .surround_replace,
-                        };
-                    },
+                    's' => try self.dispatchCommand(.surround_add),
+                    'd' => try self.dispatchCommand(.surround_delete),
+                    'r' => try self.dispatchCommand(.surround_replace),
                     'a' => try self.dispatchCommand(.select_textobject_around),
                     'i' => try self.dispatchCommand(.select_textobject_inner),
                     else => self.finishMinor(),
@@ -4874,20 +5028,20 @@ pub const HelixEngine = struct {
             .char => |char| {
                 if (event.mods.ctrl) {
                     switch (char) {
-                        'd' => try self.halfPage(true, self.extendMode()),
-                        'u' => try self.halfPage(false, self.extendMode()),
-                        'f' => try self.page(true, self.extendMode()),
-                        'b' => try self.page(false, self.extendMode()),
+                        'd' => try self.dispatchCommand(.page_cursor_half_down),
+                        'u' => try self.dispatchCommand(.page_cursor_half_up),
+                        'f' => try self.dispatchCommand(.page_down),
+                        'b' => try self.dispatchCommand(.page_up),
                         else => {},
                     }
                 } else {
                     switch (char) {
-                        'z', 'c' => self.alignView(.center),
-                        't' => self.alignView(.top),
-                        'b' => self.alignView(.bottom),
-                        'j' => try self.scrollView(self.takeCount(), true, false, self.extendMode()),
-                        'k' => try self.scrollView(self.takeCount(), false, false, self.extendMode()),
-                        ' ' => try self.halfPage(true, self.extendMode()),
+                        'z', 'c' => try self.dispatchCommand(.align_view_center),
+                        't' => try self.dispatchCommand(.align_view_top),
+                        'b' => try self.dispatchCommand(.align_view_bottom),
+                        'j' => try self.dispatchCommand(.scroll_down),
+                        'k' => try self.dispatchCommand(.scroll_up),
+                        ' ' => try self.dispatchCommand(.page_cursor_half_down),
                         'm' => {},
                         else => {},
                     }
@@ -4901,7 +5055,7 @@ pub const HelixEngine = struct {
                 }
             },
             .backspace => {
-                try self.halfPage(false, self.extendMode());
+                try self.dispatchCommand(.page_cursor_half_up);
                 if (!self.sticky_view) self.finishMinor();
             },
             else => self.finishMinor(),
@@ -4981,15 +5135,19 @@ pub const HelixEngine = struct {
 
     /// `[` and `]` prefix modes. Helix binds `[d`/`]d` to the previous and
     /// next diagnostic; the other unimpaired motions are not ported.
+    fn gotoDiagnostic(self: *HelixEngine, forward: bool) !void {
+        self.last_motion = if (forward) .bracket_next else .bracket_prev;
+        _ = try self.commands.execute(if (forward) "editor.action.marker.next" else "editor.action.marker.prev");
+    }
+
     fn handleBracketKey(self: *HelixEngine, event: *const KeyInputEvent, forward: bool) !bool {
         switch (event.key) {
             .escape => self.finishMinor(),
             .char => |char| {
                 if (char == 'd') {
-                    self.last_motion = if (forward) .bracket_next else .bracket_prev;
-                    _ = try self.commands.execute(if (forward) "editor.action.marker.next" else "editor.action.marker.prev");
+                    try self.dispatchCommand(if (forward) .goto_next_diag else .goto_prev_diag);
                 } else if (char == ' ') {
-                    try self.addNewline(!forward);
+                    try self.dispatchCommand(if (forward) .add_newline_below else .add_newline_above);
                 } else {
                     self.window.setMessage("Helix: unimpaired motion unavailable");
                 }

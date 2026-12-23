@@ -105,12 +105,13 @@ fn rejectExclusionFields(file: anytype) !void {
 
 const Command = @import("../../browser/helixEngine.zig").Command;
 
-// Substitute one recorded key with a command invocation. Subsequent input
+// Substitute a recorded key or key sequence with a named command. Later input
 // still goes through Helix (e.g. find targets, search prompts and inserts).
 const NamedStep = struct {
     name: []const u8,
     index: usize,
     key: []const u8,
+    second_key: ?[]const u8 = null,
     command: Command,
 };
 
@@ -157,6 +158,59 @@ test "Helix cassette: named commands match recorded key sequences" {
         .{ .name = "unindent.json", .index = 0, .key = "<", .command = .unindent },
         .{ .name = "delete_char_undo.json", .index = 1, .key = "u", .command = .undo },
         .{ .name = "count_redo.json", .index = 9, .key = "U", .command = .redo },
+        .{ .name = "key_gg_trailing.json", .index = 1, .key = "g", .second_key = "g", .command = .goto_file_start },
+        .{ .name = "key_ge_trailing.json", .index = 0, .key = "g", .second_key = "e", .command = .goto_last_line },
+        .{ .name = "goto_line_start.json", .index = 0, .key = "g", .second_key = "h", .command = .goto_line_start },
+        .{ .name = "utf8_line_end.json", .index = 0, .key = "g", .second_key = "l", .command = .goto_line_end },
+        .{ .name = "goto_first_nonblank.json", .index = 0, .key = "g", .second_key = "s", .command = .goto_first_nonwhitespace },
+        .{ .name = "goto_line_count_clamped.json", .index = 1, .key = "G", .command = .goto_line },
+        .{ .name = "count_goto_window_top.json", .index = 1, .key = "g", .second_key = "t", .command = .goto_window_top },
+        .{ .name = "count_goto_window_bottom.json", .index = 1, .key = "g", .second_key = "b", .command = .goto_window_bottom },
+        .{ .name = "key_goto_last_modification.json", .index = 3, .key = "g", .second_key = ".", .command = .goto_last_modification },
+        .{ .name = "goto_line_and_page_2.json", .index = 2, .key = "g", .second_key = "k", .command = .move_line_up },
+        .{ .name = "scroll_page_down_up.json", .index = 1, .key = "<C-b>", .command = .page_up },
+        .{ .name = "scroll_page_down.json", .index = 0, .key = "<C-f>", .command = .page_down },
+        .{ .name = "scroll_seed_mid_half_up.json", .index = 0, .key = "<C-u>", .command = .page_cursor_half_up },
+        .{ .name = "scroll_seed_mid_half_down.json", .index = 0, .key = "<C-d>", .command = .page_cursor_half_down },
+        .{ .name = "scroll_seed_mid_top.json", .index = 0, .key = "z", .second_key = "t", .command = .align_view_top },
+        .{ .name = "align_view_bottom.json", .index = 0, .key = "z", .second_key = "b", .command = .align_view_bottom },
+        .{ .name = "count_view_scroll_up.json", .index = 1, .key = "z", .second_key = "k", .command = .scroll_up },
+        .{ .name = "count_view_scroll_down.json", .index = 1, .key = "z", .second_key = "j", .command = .scroll_down },
+        .{ .name = "key_insert_smart_tab_after_text.json", .index = 1, .key = "<Tab>", .command = .smart_tab },
+        .{ .name = "key_insert_enter.json", .index = 1, .key = "<CR>", .command = .insert_newline },
+        .{ .name = "insert_active_ctrl_h.json", .index = 1, .key = "<C-h>", .command = .delete_char_backward },
+        .{ .name = "insert_active_ctrl_d.json", .index = 1, .key = "<C-d>", .command = .delete_char_forward },
+        .{ .name = "insert_delete_word_line_1.json", .index = 1, .key = "<C-w>", .command = .delete_word_backward },
+        .{ .name = "insert_active_alt_d.json", .index = 1, .key = "<A-d>", .command = .delete_word_forward },
+        .{ .name = "insert_delete_word_line_2.json", .index = 2, .key = "<C-u>", .command = .kill_to_line_start },
+        .{ .name = "insert_delete_to_end.json", .index = 1, .key = "<C-k>", .command = .kill_to_line_end },
+        .{ .name = "key_insert_register.json", .index = 4, .key = "<C-r>", .command = .insert_register },
+        .{ .name = "match_brackets_inner.json", .index = 0, .key = "m", .second_key = "m", .command = .match_brackets },
+        .{ .name = "surround_add_parens.json", .index = 3, .key = "m", .second_key = "s", .command = .surround_add },
+        .{ .name = "surround_delete_closest.json", .index = 0, .key = "m", .second_key = "d", .command = .surround_delete },
+        .{ .name = "count_surround_replace.json", .index = 1, .key = "m", .second_key = "r", .command = .surround_replace },
+        .{ .name = "key_bracket_space_above.json", .index = 0, .key = "[", .second_key = "<Space>", .command = .add_newline_above },
+        .{ .name = "key_bracket_space_below.json", .index = 0, .key = "]", .second_key = "<Space>", .command = .add_newline_below },
+        .{ .name = "number_increment_count.json", .index = 2, .key = "<C-a>", .command = .increment },
+        .{ .name = "number_decrement_hex.json", .index = 1, .key = "<C-x>", .command = .decrement },
+        .{ .name = "search_literal_set.json", .index = 4, .key = "<A-*>", .command = .search_selection },
+        .{ .name = "tutor_search_select.json", .index = 0, .key = "*", .command = .search_selection_detect_word_boundaries },
+        .{ .name = "char_find_repeat_count.json", .index = 3, .key = "<A-.>", .command = .repeat_last_motion },
+        .{ .name = "tutor_register.json", .index = 1, .key = "\"", .command = .select_register },
+        .{ .name = "helix_lsp_goto_definition.json", .index = 0, .key = "g", .second_key = "d", .command = .goto_definition },
+        .{ .name = "helix_lsp_goto_declaration.json", .index = 0, .key = "g", .second_key = "D", .command = .goto_declaration },
+        .{ .name = "helix_lsp_goto_type_definition.json", .index = 0, .key = "g", .second_key = "y", .command = .goto_type_definition },
+        .{ .name = "helix_lsp_goto_reference.json", .index = 0, .key = "g", .second_key = "r", .command = .goto_reference },
+        .{ .name = "helix_lsp_goto_implementation.json", .index = 0, .key = "g", .second_key = "i", .command = .goto_implementation },
+        .{ .name = "helix_lsp_next_diagnostic.json", .index = 0, .key = "]", .second_key = "d", .command = .goto_next_diag },
+        .{ .name = "helix_lsp_previous_diagnostic.json", .index = 0, .key = "[", .second_key = "d", .command = .goto_prev_diag },
+        .{ .name = "key_insert_home.json", .index = 1, .key = "<Home>", .command = .goto_line_start },
+        .{ .name = "select_break_end.json", .index = 1, .key = "g", .second_key = "l", .command = .goto_line_end },
+        .{ .name = "scroll_goto_top.json", .index = 2, .key = "g", .second_key = "g", .command = .goto_file_start },
+        .{ .name = "key_insert_register.json", .index = 0, .key = "\"", .command = .select_register },
+        .{ .name = "insert_active_register.json", .index = 4, .key = "<C-r>", .command = .insert_register },
+        .{ .name = "search_word_prefix.json", .index = 0, .key = "*", .command = .search_selection_detect_word_boundaries },
+        .{ .name = "surround_add_multicursor.json", .index = 3, .key = "m", .second_key = "s", .command = .surround_add },
     };
     for (examples) |example| {
         var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -166,6 +220,10 @@ test "Helix cassette: named commands match recorded key sequences" {
             const item = try oracle.parseCase(arena.allocator(), file.name, file.data);
             try std.testing.expect(example.index < item.case.keys.len);
             try std.testing.expectEqualStrings(example.key, item.case.keys[example.index]);
+            if (example.second_key) |second| {
+                try std.testing.expect(example.index + 1 < item.case.keys.len);
+                try std.testing.expectEqualStrings(second, item.case.keys[example.index + 1]);
+            }
             runCase(arena.allocator(), item.case, example) catch |err| {
                 std.debug.print("helix.{s} in {s}: {s}\n", .{ @tagName(example.command), file.name, @errorName(err) });
                 return err;
@@ -205,6 +263,7 @@ fn runCase(allocator: std.mem.Allocator, case: oracle.Case, step: ?NamedStep) !v
 
     for (case.keys, 0..) |token, index| {
         if (step) |named| {
+            if (index == named.index + 1 and named.second_key != null) continue;
             if (index == named.index) {
                 try harness.engine.executeCommand(named.command);
                 continue;

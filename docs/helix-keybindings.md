@@ -46,26 +46,48 @@ Use the `helix.` prefix with each name below. The commands are available while t
 
 `extend_char_left`, `extend_char_right`, `extend_line_down`, `extend_line_up`, `extend_next_char`, `extend_next_long_word_end`, `extend_next_long_word_start`, `extend_next_word_end`, `extend_next_word_start`, `extend_prev_char`, `extend_prev_long_word_end`, `extend_prev_long_word_start`, `extend_prev_word_end`, `extend_prev_word_start`, `extend_search_next`, `extend_search_prev`, `extend_till_char`, `extend_till_prev_char`, `extend_to_column`, `extend_to_file_start`, `extend_to_first_nonwhitespace`, `extend_to_last_line`, `extend_to_line_end`, `extend_to_line_start`, `extend_visual_line_down`, `extend_visual_line_up`
 
-### Text objects
+### Text objects, brackets and surrounds
 
-`select_textobject_around`, `select_textobject_inner`
+`select_textobject_around`, `select_textobject_inner`, `match_brackets`, `surround_add`, `surround_delete`, `surround_replace`
 
 ### Movement
 
-`move_char_left`, `move_char_right`, `move_visual_line_down`, `move_visual_line_up`, `move_next_word_start`, `move_prev_word_start`, `move_next_word_end`, `move_next_long_word_start`, `move_prev_long_word_start`, `move_next_long_word_end`
+`move_char_left`, `move_char_right`, `move_visual_line_down`, `move_visual_line_up`, `move_next_word_start`, `move_prev_word_start`, `move_next_word_end`, `move_next_long_word_start`, `move_prev_long_word_start`, `move_next_long_word_end`, `move_line_up`, `move_line_down`
+
+### Navigation
+
+`goto_file_start`, `goto_last_line`, `goto_line_start`, `goto_line_end`, `goto_first_nonwhitespace`, `goto_line`, `goto_column`, `goto_window_top`, `goto_window_center`, `goto_window_bottom`, `goto_last_modification`
+
+Counts work with personal bindings. For example, if you bind `b` to `helix.goto_column` in Normal mode, `3b` moves to column 3.
+
+### Scrolling and view alignment
+
+`page_up`, `page_down`, `page_cursor_half_up`, `page_cursor_half_down`, `align_view_top`, `align_view_center`, `align_view_bottom`, `scroll_up`, `scroll_down`
 
 ### Find and search
 
-`find_next_char`, `find_prev_char`, `find_till_char`, `till_prev_char`, `search`, `rsearch`, `search_next`, `search_prev`
+`find_next_char`, `find_prev_char`, `find_till_char`, `till_prev_char`, `search`, `rsearch`, `search_next`, `search_prev`, `search_selection`, `search_selection_detect_word_boundaries`, `repeat_last_motion`
 
 Character finds wait for the next character. Search opens a prompt for the pattern.
 
 ### Editing and registers
 
-`delete_selection`, `delete_selection_noyank`, `change_selection`, `change_selection_noyank`, `yank`, `paste_after`, `paste_before`, `replace_with_yanked`, `replace`
+`delete_selection`, `delete_selection_noyank`, `change_selection`, `change_selection_noyank`, `yank`, `paste_after`, `paste_before`, `replace_with_yanked`, `replace`, `add_newline_above`, `add_newline_below`, `increment`, `decrement`, `select_register`
 
 `replace` waits for the replacement character. The `_noyank` commands preserve the current register.
+
+### Insert mode editing
+
+`smart_tab`, `insert_newline`, `delete_char_backward`, `delete_char_forward`, `delete_word_backward`, `delete_word_forward`, `kill_to_line_start`, `kill_to_line_end`, `insert_register`
+
+Use `editorTextFocus && helix.mode == insert` for these bindings. Register insertion waits for the register name. Smart Tab uses the editor’s Tab action after text because syntax-tree movement is unavailable.
 
 ### Case, indentation and undo history
 
 `switch_case`, `switch_to_lowercase`, `switch_to_uppercase`, `indent`, `unindent`, `undo`, `redo`
+
+### Symbols and diagnostics
+
+`goto_definition`, `goto_declaration`, `goto_type_definition`, `goto_reference`, `goto_implementation`, `goto_next_diag`, `goto_prev_diag`
+
+These commands call Minecode’s editor actions. Results depend on the active language provider and available diagnostics.
