@@ -92,6 +92,13 @@ missing final newlines, repeated edits and undo. In
 cursor positions were captured locally with Helix 25.07.1
 (`a05c151b`) and await verification by the pinned GitHub Actions recorder.
 
+The five `helix_shell_*` captures use the installed Helix 25.07.1 release
+(`a05c151b`) in a 60 by 12 terminal. After selecting the first three letters
+with `vll`, each shell prompt ran `echo xyz`. The saved file, status line,
+`:echo %{selection}` and `Alt+;` exposed the text, mode, cursor and both
+ends of the selection. These local recordings await verification by the
+pinned GitHub Actions recorder.
+
 ## Scenarios adapted from Vim
 
 The 396 `zed_<group>_<line>.json` cases reuse the seed text and cursor

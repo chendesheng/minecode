@@ -202,6 +202,11 @@ test "Helix cassette: named commands match recorded key sequences" {
         .{ .name = "tutor_search_select.json", .index = 0, .key = "*", .command = .search_selection_detect_word_boundaries },
         .{ .name = "char_find_repeat_count.json", .index = 3, .key = "<A-.>", .command = .repeat_last_motion },
         .{ .name = "tutor_register.json", .index = 1, .key = "\"", .command = .select_register },
+        .{ .name = "helix_shell_pipe.json", .index = 3, .key = "|", .command = .shell_pipe },
+        .{ .name = "helix_shell_pipe_to.json", .index = 3, .key = "<A-|>", .command = .shell_pipe_to },
+        .{ .name = "helix_shell_insert_output.json", .index = 3, .key = "!", .command = .shell_insert_output },
+        .{ .name = "helix_shell_append_output.json", .index = 3, .key = "<A-!>", .command = .shell_append_output },
+        .{ .name = "helix_shell_keep_pipe.json", .index = 3, .key = "$", .command = .shell_keep_pipe },
         .{ .name = "helix_lsp_select_references.json", .index = 0, .key = "<Space>", .second_key = "h", .command = .select_references_to_symbol_under_cursor },
         .{ .name = "helix_lsp_code_action.json", .index = 0, .key = "<Space>", .second_key = "a", .command = .code_action },
         .{ .name = "helix_lsp_document_symbols.json", .index = 0, .key = "<Space>", .second_key = "s", .command = .symbol_picker },
@@ -290,6 +295,13 @@ fn runCase(allocator: std.mem.Allocator, case: oracle.Case, step: ?NamedStep) !v
             printKeys(case);
             return err;
         };
+        // Only the recorded, fixed echo fixture may start a real process.
+        // Never execute arbitrary command strings from the corpus.
+        if (event.key == .enter and harness.engine.shell_prompt != null) {
+            try std.testing.expectEqualStrings("echo xyz", harness.engine.command_line.input.getValue());
+            harness.engine.window.io = std.testing.io;
+        }
+        defer harness.engine.window.io = null;
         harness.sendEvent(event) catch |err| {
             printKeys(case);
             return err;

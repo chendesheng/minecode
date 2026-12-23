@@ -332,6 +332,11 @@ pub const Command = enum {
     goto_last_accessed_file,
     goto_last_modified_file,
     transpose_view,
+    shell_pipe,
+    shell_pipe_to,
+    shell_insert_output,
+    shell_append_output,
+    shell_keep_pipe,
     extend_to_word,
     expand_selection,
     shrink_selection,
@@ -419,6 +424,11 @@ pub const Command = enum {
             .goto_last_accessed_file => "Goto last accessed file",
             .goto_last_modified_file => "Goto last modified file",
             .transpose_view => "Transpose splits",
+            .shell_pipe => "Pipe selections through shell command",
+            .shell_pipe_to => "Pipe selections into shell command ignoring output",
+            .shell_insert_output => "Insert shell command output before selections",
+            .shell_append_output => "Append shell command output after selections",
+            .shell_keep_pipe => "Filter selections with shell predicate",
             .extend_to_word => "Extend to a two-character label",
             .expand_selection => "Expand selection to parent syntax node",
             .shrink_selection => "Shrink selection to previously expanded syntax node",
@@ -820,6 +830,7 @@ pub const HelixEngine = struct {
     sticky_view: bool = false,
     /// Whether a prompt was entered from select mode.
     prompt_select: bool = false,
+    shell_prompt: ?Command = null,
     count: usize = 0,
     count_active: bool = false,
     waiting_register: bool = false,
@@ -985,6 +996,14 @@ pub const HelixEngine = struct {
     }
 
     pub fn statusText(self: *HelixEngine) []const u8 {
+        if (self.shell_prompt) |command| return switch (command) {
+            .shell_pipe => "pipe:",
+            .shell_pipe_to => "pipe-to:",
+            .shell_keep_pipe => "keep-pipe:",
+            .shell_insert_output => "insert-output:",
+            .shell_append_output => "append-output:",
+            else => unreachable,
+        };
         return switch (self.mode) {
             .insert => "INS",
             .select => "SEL",
@@ -2266,6 +2285,10 @@ pub const HelixEngine = struct {
         }
         switch (command) {
             .last_picker => unreachable,
+            .shell_pipe, .shell_pipe_to, .shell_insert_output, .shell_append_output, .shell_keep_pipe => {
+                try self.beginPrompt(.command_line);
+                self.shell_prompt = command;
+            },
             .select_references_to_symbol_under_cursor => try self.structural(.{ .action = .references }),
             .extend_to_word => {
                 const run = self.window.extend_word_hints_fn orelse return self.structureMessage("Helix: word hints unavailable");
@@ -2551,7 +2574,9 @@ pub const HelixEngine = struct {
             'T' => try self.dispatchCommand(if (self.extendMode()) .extend_till_prev_char else .till_prev_char),
             '0' => try self.dispatchCommand(if (self.extendMode()) .extend_to_line_start else .goto_line_start),
             '^' => try self.dispatchCommand(if (self.extendMode()) .extend_to_first_nonwhitespace else .goto_first_nonwhitespace),
-            '|', '$', '!' => self.window.setMessage("Helix: shell commands unavailable"),
+            '|' => try self.dispatchCommand(.shell_pipe),
+            '$' => try self.dispatchCommand(.shell_keep_pipe),
+            '!' => try self.dispatchCommand(.shell_insert_output),
             'G' => try self.dispatchCommand(.goto_line),
             'g' => {
                 self.minor_select = self.extendMode();
@@ -2680,8 +2705,8 @@ pub const HelixEngine = struct {
             'I' => try self.dispatchCommand(.select_all_children),
             'o' => try self.dispatchCommand(.expand_selection),
             'i' => try self.dispatchCommand(.shrink_selection),
-            '|' => self.window.setMessage("Helix: shell commands unavailable"),
-            '!' => self.window.setMessage("Helix: shell commands unavailable"),
+            '|' => try self.dispatchCommand(.shell_pipe_to),
+            '!' => try self.dispatchCommand(.shell_append_output),
             ',' => try self.dispatchCommand(.remove_primary_selection),
             'C' => try self.dispatchCommand(.copy_selection_on_prev_line),
             'K' => try self.dispatchCommand(.remove_selections),
@@ -4995,6 +5020,7 @@ pub const HelixEngine = struct {
     /// Detach without calling into a possibly closed editor.
     pub fn finishPrompt(self: *HelixEngine) void {
         if (!self.hasPrompt()) return;
+        self.shell_prompt = null;
         self.command_line.input.focused = false;
         self.command_line.input.on_change = null;
         self.freePromptOrigin();
@@ -5016,13 +5042,77 @@ pub const HelixEngine = struct {
         _ = self.editor.setTopViewLine(origin.top);
     }
 
+    fn runShell(self: *HelixEngine, command: Command, input: []const u8) !void {
+        if (input.len == 0) return;
+        const io = self.window.io orelse return self.structureMessage("Helix: shell unavailable");
+        const shell = @import("helixShell.zig");
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const sels = try self.normalizeSelections(self.selections.items);
+        defer self.allocator.free(sels);
+        // Processes see selections in document order. Keep the primary first
+        // in the edit array, as required by applyEditBatch.
+        var edits = try a.alloc(PendingEdit, sels.len);
+        var kept: std.ArrayList(Selection) = .empty;
+        const primary = sels[0].documentIndex(sels);
+        const pipe = command == .shell_pipe or command == .shell_pipe_to or command == .shell_keep_pipe;
+        var shared: ?[]const u8 = null;
+        const cwd = if (self.window.working_directory_fn) |root| root(self.window.context) else null;
+        var next_primary: ?usize = null;
+        for (0..sels.len) |i| {
+            const index = if (i == primary) 0 else if (i < primary) i + 1 else i;
+            const sel = sels[index];
+            const range = try self.effectiveRange(sel);
+            const text = try self.rangeText(range);
+            defer self.allocator.free(text);
+            const output = shared orelse blk: {
+                const result = try shell.run(a, io, cwd, input, if (pipe) text else null);
+                if (command == .shell_keep_pipe) {
+                    if (result.term.success()) {
+                        if (i >= primary and next_primary == null) next_primary = kept.items.len;
+                        try kept.append(a, sel);
+                    }
+                    continue;
+                }
+                if (!result.term.success()) return self.structureMessage("Helix: shell command failed");
+                if (command == .shell_pipe_to) continue;
+                var bytes: []const u8 = if (result.stderr.len > 0) result.stderr else result.stdout;
+                if (!std.unicode.utf8ValidateSlice(bytes)) return self.structureMessage("Helix: shell output is not UTF-8");
+                if (!std.mem.endsWith(u8, text, "\n") and std.mem.endsWith(u8, bytes, "\n")) {
+                    bytes = bytes[0 .. bytes.len - 1];
+                    if (std.mem.endsWith(u8, bytes, "\r")) bytes = bytes[0 .. bytes.len - 1];
+                }
+                if (!pipe) shared = bytes;
+                break :blk bytes;
+            };
+            edits[index] = .{ .range = switch (command) {
+                .shell_insert_output => range.collapseToStart(),
+                .shell_append_output => range.collapseToEnd(),
+                else => range,
+            }, .text = output, .reverse_selection = sel.getDirection() == .RTL };
+        }
+        if (command == .shell_keep_pipe) {
+            if (kept.items.len == 0) return self.structureMessage("Helix: no selections remaining");
+            const first = next_primary orelse kept.items.len - 1;
+            try self.setSelections(try self.normalizeInPlaceWithPrimary(kept.items, kept.items[first]));
+        } else if (command != .shell_pipe_to) {
+            try self.applyEditBatch(edits, .inserted_range);
+        }
+    }
+
     fn handlePrompt(self: *HelixEngine, event: *const KeyInputEvent) !bool {
         switch (self.command_line.handleKey(event, .helix)) {
             .editing => {},
             .cancel => try self.cancelPrompt(),
             .accept => if (self.mode == .command_line) {
                 // An Ex command can close this editor or switch panes.
+                const shell = self.shell_prompt;
                 self.finishPrompt();
+                if (shell) |command| {
+                    self.runShell(command, self.command_line.input.getValue()) catch self.structureMessage("Helix: shell command failed");
+                    return true;
+                }
                 try self.executeCommandLine();
             } else {
                 defer self.finishPrompt();

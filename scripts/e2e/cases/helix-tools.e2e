@@ -1,0 +1,91 @@
+# Helix shell prompts, scoped Quick Input and editor group commands.
+settings {"helix.enabled":true,"editor.wordWrap":"off","workbench.editor.useModal":"off"}
+file folder/source.txt "SourceLine\nSecondLine\n"
+file folder/neighbor.txt "NeighborLine\n"
+file outside.txt "OutsideLine\n"
+launch folder/source.txt
+expect screen(.status) " NOR "
+expect screen(.editor) "SourceLine"
+
+# The shell runs only on submission. A replacement is a single undo step.
+type "%|"
+expect screen(.status) "pipe:"
+type "echo RESULT"
+expect screen(.editor) "SourceLine"
+type Enter
+expect screen(.editor) "RESULT"
+expect-not screen(.editor) "SecondLine"
+type "u"
+expect screen(.editor) "SecondLine"
+type "gg"
+type "!"
+expect screen(.status) "insert-output:"
+type "echo BEFORE" Enter
+expect screen(.editor) "BEFORESourceLine"
+type "u"
+expect-not screen(.editor) "BEFORESourceLine"
+
+# The buffer directory excludes the workspace root. Reopen the filtered pick.
+type Space "E"
+expect screen(.picker) "neighbor.txt"
+expect-not screen(.picker) "outside.txt"
+type "neighbor"
+expect-not screen(.picker) "source.txt"
+type Escape
+expect-not screen(.picker) "neighbor.txt"
+type Space "'"
+expect screen(.picker) "neighbor.txt"
+expect-not screen(.picker) "source.txt"
+type Enter
+expect screen(.editor) "NeighborLine"
+type "iEDIT" Escape
+expect screen(.editor) "EDITNeighborLine"
+type ":w" Enter
+expect file("folder/neighbor.txt") equals "EDITNeighborLine\n"
+
+# The workspace picker searches recursively.
+type Space "F"
+expect screen(.picker) "outside.txt"
+expect screen(.picker) "source.txt"
+type "outside" Enter
+expect screen(.editor) "OutsideLine"
+type "ga"
+expect screen(.editor) "EDITNeighborLine"
+type "ga"
+expect screen(.editor) "OutsideLine"
+type "gm"
+expect screen(.editor) "EDITNeighborLine"
+type Space "b"
+expect screen(.picker) "outside.txt"
+type "source" Enter
+expect screen(.editor) "SourceLine"
+# History groups consecutive stops on the same line. Land directly in column 3.
+type "ggllj"
+expect screen(.status) "Ln 2, Col 3"
+type Ctrl+S
+type "gg"
+expect screen(.status) "Ln 1, Col 1"
+type Space "j"
+expect screen(.picker) "source.txt:2:3"
+type "source.txt:2:3" Enter
+expect screen(.status) "Ln 2, Col 3"
+type "gg"
+expect screen(.status) "Ln 1, Col 1"
+type Space "wv"
+expect screen(:4) "SourceLine" --count 2
+type Space "wt"
+expect screen(:4) "SourceLine" --count 1
+expect screen() "SourceLine" --count 2
+type Space "wt"
+expect screen(:4) "SourceLine" --count 2
+
+# The second word hint extends from the original anchor across both lines.
+type "vgw"
+expect screen(.status) " SEL "
+type "ab"
+expect screen(.status) "Ln 2, Col 10"
+type "d"
+expect-not screen(.editor) "SourceLine"
+expect-not screen(.editor) "SecondLine"
+type "u"
+expect screen(.editor) "SecondLine"

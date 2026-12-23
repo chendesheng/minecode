@@ -1030,7 +1030,7 @@ test "Helix: remove primary with one selection reports an error and keeps it" {
     try std.testing.expectEqualStrings("no selections remaining", h.window.message.?);
 }
 
-test "Helix: r ignores an empty selection after the unavailable shell command" {
+test "Helix: shell prompt owns pending keys until cancelled" {
     const empty = try Harness.init(std.testing.allocator, "abc");
     defer empty.deinit();
     try empty.sendChar('%');
@@ -1039,6 +1039,8 @@ test "Helix: r ignores an empty selection after the unavailable shell command" {
     try empty.sendChar('l');
     try empty.sendChar('r');
     try empty.sendChar('X');
+    try std.testing.expectEqualStrings("lrX", empty.engine.command_line.input.getValue());
+    try empty.send(.escape);
     try empty.expectValue("abc");
 }
 
@@ -1281,7 +1283,7 @@ test "Helix: case changes leave non-ASCII codepoints unchanged" {
     try h.expectValue("A\u{00e9}");
 }
 
-test "Helix: history, word hints and unavailable host actions" {
+test "Helix: history, word hints, shell prompts and unavailable host actions" {
     const history = try Harness.init(std.testing.allocator, "abc");
     defer history.deinit();
     try history.sendChar('d');
@@ -1295,9 +1297,11 @@ test "Helix: history, word hints and unavailable host actions" {
     try history.sendChar('w');
     try std.testing.expectEqual(@as(usize, 1), history.window.word_hint_requests);
     try history.sendChar('|');
-    try std.testing.expectEqualStrings("Helix: shell commands unavailable", history.window.message.?);
+    try std.testing.expectEqualStrings("pipe:", history.engine.statusText());
+    try history.send(.escape);
     try history.sendChar('$');
-    try std.testing.expectEqualStrings("Helix: shell commands unavailable", history.window.message.?);
+    try std.testing.expectEqualStrings("keep-pipe:", history.engine.statusText());
+    try history.send(.escape);
     try history.sendCtrl('z');
     try std.testing.expectEqualStrings("workbench.action.suspend", history.commands.last.?);
 
@@ -2183,4 +2187,68 @@ test "Helix: extend_to_word retains the far edge of the primary selection in bot
     try std.testing.expectEqual(Selection.init(1, 5, 1, 13), h.editor.getSelection());
     try hints.extendToWord(h.editor, Range.init(1, 1, 1, 4));
     try std.testing.expectEqual(Selection.init(1, 14, 1, 1), h.editor.getSelection());
+}
+
+test "Helix: shell commands preserve selection direction, strip a trailing newline and undo as one edit" {
+    // Adapt Helix test_multi_selection_shell_commands with a primary in the middle.
+    for ([_]struct { Command, []const u8 }{
+        .{ .shell_pipe, "foo\nfoo\nfoo" },
+        .{ .shell_insert_output, "foolorem\nfooipsum\nfoodolor" },
+        .{ .shell_append_output, "loremfoo\nipsumfoo\ndolorfoo" },
+    }) |case| {
+        const h = try Harness.init(std.testing.allocator, "lorem\nipsum\ndolor");
+        defer h.deinit();
+        h.engine.window.io = std.testing.io;
+        try h.engine.setSelections(&.{ Selection.init(2, 6, 2, 1), Selection.init(1, 6, 1, 1), Selection.init(3, 6, 3, 1) });
+        try h.engine.executeCommand(case[0]);
+        try h.sendText("echo foo");
+        try h.expectValue("lorem\nipsum\ndolor");
+        try h.send(.enter);
+        try h.expectValue(case[1]);
+        try std.testing.expectEqual(3, try h.selectionCount());
+        const start: usize = if (case[0] == .shell_append_output) 6 else 1;
+        try std.testing.expectEqual(Selection.init(2, start + 3, 2, start), h.primarySelection());
+        try h.sendChar('u');
+        try h.expectValue("lorem\nipsum\ndolor");
+    }
+}
+
+test "Helix: shell keep uses stdin and exit status, ignored output and failed commands never edit" {
+    const h = try Harness.init(std.testing.allocator, "red\nblue\nred");
+    defer h.deinit();
+    h.engine.window.io = std.testing.io;
+    try h.engine.setSelections(&.{ Selection.init(2, 1, 2, 5), Selection.init(1, 1, 1, 4), Selection.init(3, 1, 3, 4) });
+    try h.sendChar('$');
+    try h.sendText(if (@import("builtin").os.tag == .windows) "findstr red" else "grep -q red");
+    try h.send(.enter);
+    try std.testing.expectEqual(2, try h.selectionCount());
+    try std.testing.expectEqual(Selection.init(3, 1, 3, 4), h.primarySelection());
+    try h.engine.executeCommand(.shell_keep_pipe);
+    try h.sendText("exit 1");
+    try h.send(.enter);
+    try std.testing.expectEqualStrings("Helix: no selections remaining", h.engine.pendingStatus());
+    try std.testing.expectEqual(2, try h.selectionCount());
+    try h.engine.executeCommand(.shell_pipe_to);
+    try h.sendText("echo ignored");
+    try h.send(.enter);
+    try h.sendChar('|');
+    try h.sendText("exit 1");
+    try h.send(.enter);
+    try std.testing.expectEqualStrings("Helix: shell command failed", h.engine.pendingStatus());
+    try h.sendChar('!');
+    try h.sendText("echo never");
+    try h.send(.escape);
+    try h.expectValue("red\nblue\nred");
+}
+
+test "Helix: shell pipes drain output concurrently with large standard input" {
+    const a = std.testing.allocator;
+    const data = try a.alloc(u8, 256 * 1024);
+    defer a.free(data);
+    @memset(data, 'a');
+    const result = try @import("../../browser/helixShell.zig").run(a, std.testing.io, null, if (@import("builtin").os.tag == .windows) "powershell.exe -NoProfile -NonInteractive -Command \"[Console]::OpenStandardInput().CopyTo([Console]::OpenStandardOutput())\"" else "cat", data);
+    defer a.free(result.stdout);
+    defer a.free(result.stderr);
+    try std.testing.expect(result.term.success());
+    try std.testing.expect(std.mem.startsWith(u8, result.stdout, data));
 }
