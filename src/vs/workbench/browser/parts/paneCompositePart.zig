@@ -55,6 +55,9 @@ pub const CompositeBody = struct {
     dispose: ?*const fn (*anyopaque) void = null,
     /// A single view can merge its title actions into the composite bar.
     title_menu_id: ?@import("../../../platform/actions/common/actions.zig").MenuId = null,
+    /// Port of `FilterViewPane.getFilterWidget` / `shouldShowFilterInHeader`:
+    /// the merged view supplies the filter control for the title toolbar.
+    header_filter: ?HeaderFilter = null,
     mount: ?*const fn (*anyopaque, *ui.Node) anyerror!void = null,
     unmount: ?*const fn (*anyopaque) void = null,
     /// Retained controls receive geometry when shown, resized or restyled.
@@ -67,6 +70,12 @@ pub const CompositeBody = struct {
     /// Native controls can have separate focus targets for tabs, panes and
     /// toolbar buttons. They choose which presses transfer keyboard focus.
     handles_pointer_focus: bool = false,
+
+    pub const HeaderFilter = struct {
+        context: *anyopaque,
+        widget: *const fn (*anyopaque) ?*@import("./views/viewFilter.zig").FilterWidget,
+        should_show: *const fn (*anyopaque) bool,
+    };
 
     /// The merged single-view body supplies the same live view to layout
     /// and IViewsService. Lazy factories may populate the slot during mount.
@@ -115,7 +124,19 @@ pub const CompositeBody = struct {
                 view.render(options.content, options.focused, options.palette);
                 return true;
             }
+
+            fn headerWidget(context: *anyopaque) ?*@import("./views/viewFilter.zig").FilterWidget {
+                const value: *?T = @ptrCast(@alignCast(context));
+                if (value.*) |*view| return view.headerFilterWidget();
+                return null;
+            }
+
+            fn headerShouldShow(context: *anyopaque) bool {
+                const value: *?T = @ptrCast(@alignCast(context));
+                return if (value.*) |*view| view.shouldShowFilterInHeader() else false;
+            }
         };
+        const has_header_filter = @hasDecl(T, "headerFilterWidget") and @hasDecl(T, "shouldShowFilterInHeader");
         return .{
             .context = slot,
             .mount = Adapter.show,
@@ -124,6 +145,7 @@ pub const CompositeBody = struct {
             .set_focused = if (@hasDecl(T, "setFocus")) Adapter.setFocused else null,
             .layout = Adapter.layout,
             .title_menu_id = if (@hasDecl(T, "title_menu_id")) T.title_menu_id else null,
+            .header_filter = if (has_header_filter) .{ .context = slot, .widget = Adapter.headerWidget, .should_show = Adapter.headerShouldShow } else null,
         };
     }
 };

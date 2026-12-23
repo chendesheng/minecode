@@ -248,12 +248,20 @@ pub fn Tests(comptime Workbench: type, comptime createView: anytype) type {
             _ = try wb.output_service.setActiveChannel("tasks");
             try wb.output_service.append("tasks", "keep this\nskip that\n");
             const view = (try wb.views_api.openView(@import("../../../output/browser/outputView.zig").OutputViewPane, true)).?;
+            var out: std.Io.Writer.Allocating = .init(a);
+            defer out.deinit();
+            try @import("../../../../electron-browser/terminalHost.zig").renderFrame(wb, &out.writer);
             const event: @import("ui").KeyEvent = .{ .key = .{ .char = 'f' }, .mods = .{ .ctrl = true } };
             try std.testing.expect(try view.handleKey(&event));
-            const picker = wb.quick_access.inputService().pickerRef();
-            try std.testing.expect(picker.isVisible());
-            try picker.setValue("keep");
-            picker.accept();
+            const filter_widget = view.filter_widget orelse return error.ExpectedOutputFilter;
+            try std.testing.expect(filter_widget.hasFocus());
+            try filter_widget.setFilterText("keep");
+            const task = &filter_widget.delayed_filter_update;
+            const due = task.at orelse return error.MissingFilterDeadline;
+            for (0..256) |_| {
+                if (task.at == null) break;
+                _ = try wb.window_events.dispatchChecked(due);
+            }
             try std.testing.expectEqualStrings("keep", wb.output_service.filterText().?);
             const escape: @import("ui").KeyEvent = .{ .key = .escape };
             try std.testing.expect(try view.handleKey(&escape));

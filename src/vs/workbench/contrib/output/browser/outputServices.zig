@@ -4,7 +4,9 @@
 // here and file/log registration events update the active model. Each channel
 // owns a shared `EditorDocument` with the upstream output/log language and
 // mirrors its append/replace/clear buffer into it; the view projects that
-// document through the ported editor pane.
+// document through the ported editor pane. Channel registration/removal
+// events drive the switch-output menu, and log-channel level accessors
+// delegate to `FileLoggerService` resources.
 const std = @import("std");
 const views_mod = @import("../../../services/views/common/viewsService.zig");
 const output = @import("../../../services/output/common/output.zig");
@@ -14,6 +16,7 @@ const FileOutputChannelModel = @import("../common/outputChannelModel.zig").FileO
 const EditorDocument = @import("../../../../editor/common/services/editorDocument.zig").EditorDocument;
 const LanguageCatalog = @import("../../../../editor/common/services/languageCatalog.zig").LanguageCatalog;
 const Emitter = @import("../../../../base/common/event.zig").Emitter;
+const log = @import("../../../../platform/log/common/log.zig");
 const std_uri = @import("../../../../base/common/stdUri.zig");
 const Allocator = std.mem.Allocator;
 
@@ -56,11 +59,23 @@ pub const OutputService = struct {
     on_did_change: Emitter(void),
     on_active_output_channel: Emitter(void),
     on_visible_channel: Emitter(void),
+    on_did_register_channel: Emitter([]const u8),
+    on_did_remove_channel: Emitter([]const u8),
     file_listener: ?usize = null,
     logger_listener: ?usize = null,
 
     pub fn init(allocator: Allocator, io: std.Io, service: files.IFileService, loggers: *FileLoggerService) OutputService {
-        return .{ .allocator = allocator, .io = io, .files_service = service, .loggers = loggers, .on_did_change = .init(allocator), .on_active_output_channel = .init(allocator), .on_visible_channel = .init(allocator) };
+        return .{
+            .allocator = allocator,
+            .io = io,
+            .files_service = service,
+            .loggers = loggers,
+            .on_did_change = .init(allocator),
+            .on_active_output_channel = .init(allocator),
+            .on_visible_channel = .init(allocator),
+            .on_did_register_channel = .init(allocator),
+            .on_did_remove_channel = .init(allocator),
+        };
     }
 
     /// The workbench language catalog is created after the output service so
@@ -80,11 +95,15 @@ pub const OutputService = struct {
             .context = self,
             .get_active_channel = getActiveChannel,
             .get_channel_descriptors = descriptorsFn,
+            .get_channel_descriptor = descriptorFn,
             .show_channel = show,
             .save_output_as = saveOutputAs,
             .set_filter_text = filter,
             .set_filter_level = setLevel,
             .filter_level_enabled = levelEnabled,
+            .can_set_log_level = canSetLogLevelFn,
+            .get_log_level = getLogLevelFn,
+            .set_log_level = setLogLevelFn,
         };
     }
 
@@ -99,6 +118,10 @@ pub const OutputService = struct {
 
     fn descriptorsFn(context: *anyopaque, allocator: Allocator) ![]output.IOutputChannelDescriptor {
         return fromContext(context).getChannelDescriptors(allocator);
+    }
+
+    fn descriptorFn(context: *anyopaque, id: []const u8) ?output.IOutputChannelDescriptor {
+        return fromContext(context).getChannelDescriptor(id);
     }
 
     fn show(context: *anyopaque, id: []const u8, preserve_focus: bool) !bool {
@@ -121,6 +144,18 @@ pub const OutputService = struct {
 
     fn levelEnabled(context: *anyopaque, level: OutputLogLevel) bool {
         return fromContext(context).filterLevelEnabled(level);
+    }
+
+    fn canSetLogLevelFn(context: *anyopaque, channel: output.IOutputChannelDescriptor) bool {
+        return fromContext(context).canSetLogLevel(channel);
+    }
+
+    fn getLogLevelFn(context: *anyopaque, channel: output.IOutputChannelDescriptor) ?log.LogLevel {
+        return fromContext(context).getLogLevel(channel);
+    }
+
+    fn setLogLevelFn(context: *anyopaque, channel: output.IOutputChannelDescriptor, level: log.LogLevel) void {
+        fromContext(context).setLogLevel(channel, level);
     }
 
     pub fn attach(self: *OutputService) !void {
@@ -161,6 +196,8 @@ pub const OutputService = struct {
         self.on_did_change.deinit();
         self.on_active_output_channel.deinit();
         self.on_visible_channel.deinit();
+        self.on_did_register_channel.deinit();
+        self.on_did_remove_channel.deinit();
     }
 
     fn destroy(self: *OutputService, channel: *OutputChannel) void {
@@ -260,6 +297,32 @@ pub const OutputService = struct {
         return descriptors;
     }
 
+    pub fn getChannelDescriptor(self: *const OutputService, id: []const u8) ?output.IOutputChannelDescriptor {
+        for (self.channels.items) |channel| {
+            if (std.mem.eql(u8, channel.descriptor.id, id)) return channel.descriptor;
+        }
+        return null;
+    }
+
+    /// Upstream `OutputService.canSetLogLevel`: log channels can change their
+    /// level, except the telemetry log.
+    pub fn canSetLogLevel(self: *const OutputService, channel: output.IOutputChannelDescriptor) bool {
+        _ = self;
+        return channel.log and !std.mem.eql(u8, channel.id, "telemetry");
+    }
+
+    pub fn getLogLevel(self: *OutputService, channel: output.IOutputChannelDescriptor) ?log.LogLevel {
+        if (!channel.log) return null;
+        const source = channel.source orelse return null;
+        return self.loggers.getLogLevel(source) catch null;
+    }
+
+    pub fn setLogLevel(self: *OutputService, channel: output.IOutputChannelDescriptor, level: log.LogLevel) void {
+        if (!channel.log) return;
+        const source = channel.source orelse return;
+        _ = self.loggers.setLogLevel(source, level) catch {};
+    }
+
     /// Appends to a source-less channel. File-backed channels receive their
     /// content through `update(.Append)`, matching upstream's delegated model.
     pub fn append(self: *OutputService, id: []const u8, bytes: []const u8) !void {
@@ -319,6 +382,7 @@ pub const OutputService = struct {
             self.on_active_output_channel.fire({}) catch {};
             self.on_visible_channel.fire({}) catch {};
         }
+        self.on_did_register_channel.fire(channel.descriptor.id) catch {};
         self.on_did_change.fire({}) catch {};
         return channel;
     }
@@ -326,6 +390,7 @@ pub const OutputService = struct {
     pub fn removeChannel(self: *OutputService, id: []const u8) void {
         for (self.channels.items, 0..) |channel, index| {
             if (!std.mem.eql(u8, channel.descriptor.id, id)) continue;
+            self.on_did_remove_channel.fire(channel.descriptor.id) catch {};
             _ = self.channels.orderedRemove(index);
             const changed = self.active == channel;
             if (changed) self.active = if (self.channels.items.len > 0) self.channels.items[0] else null;
@@ -429,6 +494,7 @@ pub const OutputService = struct {
             if (logger.options.hidden) continue;
             _ = try self.registerChannel(.{ .id = id, .label = logger.options.name orelse id, .source = logger.resource, .log = true, .extension_id = logger.options.extension_id });
         }
+        self.on_did_change.fire({}) catch {};
     }
 };
 

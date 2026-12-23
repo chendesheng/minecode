@@ -1,9 +1,12 @@
 // Port of src/vs/workbench/browser/parts/views/viewFilter.ts.
-// The terminal reveals a one-row control on demand. InputBox owns editing,
-// selection and the native caret. The panel supplies layout and colors.
-// MenuWorkbenchToolBar has a single navigation dropdown here. The
-// terminal presents its menu through ContextMenuService on key-down
-// or mouse-down. The retained button is the toolbar tab stop.
+// The Problems body filter reveals a one-row control on demand. The panel
+// title (`compact`) form stays visible, omits the label and Esc hint, shows
+// the upstream placeholder and reserves the funnel button for the More
+// Filters menu. InputBox owns editing, selection and the native caret. The
+// panel supplies layout and colors. MenuWorkbenchToolBar has a single
+// navigation dropdown here. The terminal presents its menu through
+// ContextMenuService on key-down or mouse-down. The retained button is the
+// toolbar tab stop.
 const std = @import("std");
 const ui = @import("ui");
 const css = @import("media/views_css.zig");
@@ -54,13 +57,22 @@ pub const FilterWidget = struct {
     placement: ?Placement = null,
     element: ?*ui.Node = null,
     holder: *ui.Node = undefined,
-    controls: *ui.Node = undefined,
+    controls: ?*ui.Node = null,
     badge: *ui.Node = undefined,
     more_filters_checked: bool = false,
     badge_text: std.ArrayList(u8) = .empty,
     badge_foreground: ui.Color = undefined,
     badge_background: ui.Color = undefined,
     pending_focus: bool = false,
+    /// Upstream `IFilterWidgetOptions.placeholder`. The input shows it while
+    /// empty, including while focused (as a browser input does).
+    placeholder: []const u8 = "",
+    /// Terminal presentation for the panel title toolbar: no "Filter:" label
+    /// or Esc hint, the placeholder fills the field, and the control stays
+    /// visible even without focus. The Problems body filter keeps the one-row
+    /// label/hint form above.
+    compact: bool = false,
+    always_visible: bool = false,
 
     pub fn init(allocator: std.mem.Allocator, key: contextkey.IContextKey, window: *dispatch.Queue) FilterWidget {
         return .{
@@ -89,6 +101,12 @@ pub const FilterWidget = struct {
         self.history.deinit(self.allocator);
         self.on_did_change_filter_text.deinit();
         self.on_did_accept_filter_text.deinit();
+    }
+
+    pub fn setPlaceholder(self: *FilterWidget, text: []const u8) void {
+        self.placeholder = text;
+        self.input.placeholder = text;
+        self.input.placeholder_when_focused = text.len > 0;
     }
 
     pub fn hasFocus(self: *const FilterWidget) bool {
@@ -151,6 +169,7 @@ pub const FilterWidget = struct {
         self.palette = palette;
         self.badge_foreground = badge_foreground;
         self.badge_background = badge_background;
+        self.input.placeholder_color = if (palette) |colors| colors.colorOr("input.placeholderForeground", .{ .r = 140, .g = 140, .b = 150 }) else .{ .r = 140, .g = 140, .b = 150 };
         self.placement = .{ .parent = parent, .bounds = bounds, .content = content };
         self.input.color = foreground;
         self.input.background = background;
@@ -162,20 +181,26 @@ pub const FilterWidget = struct {
         const root = try doc.createElement(.div);
         errdefer root.remove();
         try root.addClass(css.Class.viewpane_filter);
-        const label = try doc.createElement(.div);
-        _ = try root.appendChild(label);
-        try label.addClass(css.Class.label);
-        _ = try label.appendChild(try doc.createText("Filter: "));
+        if (!self.compact) {
+            const label = try doc.createElement(.div);
+            _ = try root.appendChild(label);
+            try label.addClass(css.Class.label);
+            _ = try label.appendChild(try doc.createText("Filter: "));
+        }
         self.holder = try doc.createElement(.div);
         _ = try root.appendChild(self.holder);
         try self.holder.addClass(css.Class.input);
         self.badge = try doc.createElement(.div);
         _ = try root.appendChild(self.badge);
         try self.badge.addClass(css.Class.badge);
-        self.controls = try doc.createElement(.div);
-        _ = try root.appendChild(self.controls);
-        try self.controls.addClass(css.Class.controls);
-        _ = try self.controls.appendChild(try doc.createText("Esc clears"));
+        self.controls = null;
+        if (!self.compact) {
+            const controls = try doc.createElement(.div);
+            _ = try root.appendChild(controls);
+            try controls.addClass(css.Class.controls);
+            _ = try controls.appendChild(try doc.createText("Esc clears"));
+            self.controls = controls;
+        }
         self.input.callback_context = self;
         self.input.on_change = onChange;
         self.input.on_enter = onAccept;
@@ -256,37 +281,58 @@ pub const FilterWidget = struct {
     }
 
     fn update(self: *FilterWidget) !void {
-        if (!self.pending_focus and !self.hasFocus() and !self.toolbarFocused()) return;
+        if (!self.compact and !self.always_visible and !self.pending_focus and !self.hasFocus() and !self.toolbarFocused()) return;
         const where = self.placement orelse return;
         const width = where.content.w.snap();
         if (self.element == null) try self.create(where.parent, width -| css.indent);
         const action = self.moreFilters();
-        const show_button = action != null and width >= css.indent + 5;
-        const button_width: usize = if (show_button) 3 else 0;
-        const show_controls = width >= css.indent + 20 + button_width;
+        const show_button = action != null and (self.compact and width >= 8 or !self.compact and width >= css.indent + 5);
+        // The compact action-label class is a 3-cell content box with one
+        // cell of horizontal padding on each side (5 cells total).
+        const button_width: usize = if (show_button) (if (self.compact) 5 else 3) else 0;
         const badge_width = @import("../../../../base/browser/ui/domText.zig").textCellWidth(self.badge_text.items);
-        const available = width -| button_width -| css.indent -| @as(usize, if (show_controls) 13 else 0);
-        const show_badge = badge_width > 0 and width >= css.small_width and available > badge_width + 4;
-        const field_width = if (show_badge) available - badge_width - 4 else available;
+        const holder_left: usize = if (self.compact) 1 else css.indent;
+        const show_controls = !self.compact and width >= css.indent + 20 + button_width;
+        var field_width: usize = 0;
+        var show_badge = false;
+        var badge_left: usize = 0;
+        if (self.compact) {
+            const right_inset: usize = if (show_button) 0 else 1;
+            field_width = width -| button_width -| holder_left -| right_inset;
+        } else {
+            const available = width -| button_width -| css.indent -| @as(usize, if (show_controls) 13 else 0);
+            show_badge = badge_width > 0 and width >= css.small_width and available > badge_width + 4;
+            field_width = if (show_badge) available -| badge_width -| 4 else available;
+            badge_left = css.indent + field_width + 1;
+        }
+        const button_left = width -| button_width;
         const root = self.element.?;
         if (root.parent != where.parent) _ = try where.parent.appendChild(root);
         try root.setStyle(.{
             .left = .{ .cells = @floatFromInt(where.content.x.snap() -| where.bounds.x.snap()) },
             .top = .{ .cells = @floatFromInt(where.content.y.snap() -| where.bounds.y.snap()) },
             .width = .{ .cells = @floatFromInt(width) },
+            .height = .{ .cells = 1 },
             .background = self.input.background,
             .color = self.input.color,
         });
-        try self.holder.setStyle(.{ .width = .{ .cells = @floatFromInt(field_width) } });
+        try self.holder.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(holder_left) },
+            .top = .{ .cells = 0 },
+            .height = .{ .cells = 1 },
+            .overflow = .hidden,
+            .width = .{ .cells = @floatFromInt(field_width) },
+        });
         try self.badge.setStyle(.{
             .display = if (show_badge) null else .none,
-            .left = .{ .cells = @floatFromInt(css.indent + field_width + 1) },
+            .left = .{ .cells = @floatFromInt(badge_left) },
             .width = .{ .cells = @floatFromInt(badge_width + 2) },
             .background = self.badge_background,
             .color = self.badge_foreground,
         });
         if (show_badge) try self.badge.setTextContent(self.badge_text.items);
-        try self.controls.setStyle(.{
+        if (self.controls) |controls| try controls.setStyle(.{
             .display = if (show_controls) null else .none,
             .left = .{ .cells = @floatFromInt(width -| button_width -| 11) },
             .width = .{ .cells = 10 },
@@ -297,7 +343,7 @@ pub const FilterWidget = struct {
             const colors = self.palette;
             try button.setStyle(.{
                 .display = if (show_button) null else .none,
-                .left = .{ .cells = @floatFromInt(width -| button_width) },
+                .left = .{ .cells = @floatFromInt(button_left) },
                 .color = if (checked and colors != null) colors.?.color("inputOption.activeForeground", .{ 255, 255, 255 }) else self.input.color,
                 .background = if (checked and colors != null) colors.?.color("inputOption.activeBackground", .{ 0, 85, 125 }) else self.input.background,
             });
@@ -330,7 +376,9 @@ pub const FilterWidget = struct {
     }
 
     fn onFocusOut(context: ?*anyopaque, event: *ui.FocusEvent) void {
-        const root = from(context).element orelse return;
+        const self = from(context);
+        if (self.compact or self.always_visible) return;
+        const root = self.element orelse return;
         if (event.related_target) |next| if (root.contains(next)) return;
         root.setStyleField(.display, .none) catch {};
     }

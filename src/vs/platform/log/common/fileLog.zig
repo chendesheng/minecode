@@ -256,6 +256,24 @@ pub const FileLoggerService = struct {
         }
     }
 
+    /// Returns the configured log level for a registered resource logger, or
+    /// null when no logger exists for the resource.
+    pub fn getLogLevel(self: *FileLoggerService, resource: std.Uri) !?log.LogLevel {
+        const logger = (try self.getLogger(resource)) orelse return null;
+        return logger.options.level;
+    }
+
+    /// Updates a registered resource logger's level. Returns false when the
+    /// resource has no logger. Changes notify logger observers so the Output
+    /// view's level context and menu state refresh.
+    pub fn setLogLevel(self: *FileLoggerService, resource: std.Uri, level: log.LogLevel) !bool {
+        const logger = (try self.getLogger(resource)) orelse return false;
+        if (logger.options.level == level) return true;
+        logger.options.level = level;
+        self.on_did_change_loggers.fire({}) catch {};
+        return true;
+    }
+
     pub const Entry = struct { level: log.LogLevel, message: []const u8 };
 
     pub fn append(self: *FileLoggerService, resource: std.Uri, level: log.LogLevel, message: []const u8) !void {

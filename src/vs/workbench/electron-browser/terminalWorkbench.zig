@@ -210,6 +210,7 @@ pub const TerminalWorkbench = struct {
     extension_logger_service: @import("../../platform/log/common/fileLog.zig").FileLoggerService,
     output_service: @import("../contrib/output/browser/outputServices.zig").OutputService,
     output_api: @import("../services/output/common/output.zig").IOutputService,
+    output_contribution: @import("../contrib/output/browser/output.contribution.zig").Controller = .{},
     task_host: ?task_terminal_host.Controller = null,
     testing_contribution: *@import("../contrib/testing/browser/testing.contribution.zig").TestingContribution,
     debug_service: @import("../contrib/debug/browser/debugService.zig").DebugService,
@@ -400,6 +401,7 @@ pub const TerminalWorkbench = struct {
     /// workbench in place. Its layout and service pointers are already stable.
     pub fn initInPlace(self: *TerminalWorkbench, allocator: Allocator, io: Io, view_factory: @import("../browser/parts/editor/editorPane.zig").EditorViewFactory, surface: *ui.Window, services: *ServiceCollection, storage: *storage_mod.StorageService, options: IWorkbenchOptions, state: ?PreviousState) !void {
         const configuration = self.configuration orelse return error.ConfigurationNotInitialized;
+        self.output_contribution = .{};
         self.image_editor_registration = .none;
         self.themes_actions = .{};
         self.global_activity_status = .{};
@@ -604,6 +606,7 @@ pub const TerminalWorkbench = struct {
         self.context_menu_service = .init(allocator, self, reportMenuError);
         errdefer self.context_menu_service.deinit();
         self.context_menu_api = self.context_menu_service.interface();
+        self.panel_part.context_menu = self.context_menu_api;
         self.manage_action = .{ .allocator = allocator, .commands = &self.commands, .menus = self.context_menu_api };
         self.global_activity_status = .{
             .statusbar = &self.statusbar,
@@ -1506,6 +1509,7 @@ pub const TerminalWorkbench = struct {
         self.output_service.detachViews();
         self.window_views.deinit();
         self.panel_part.deinit();
+        self.output_contribution.deinit();
         self.sidebar_part.deinit();
         self.view_descriptor_service.deinit();
         self.views_registry.deinit();
@@ -1678,6 +1682,7 @@ pub const TerminalWorkbench = struct {
             .markdown = &self.markdown_previews.actionDescriptors(),
             .themes = &theme_actions,
         });
+        try self.output_contribution.attach(&self.commands, self.instantiation, &self.output_service, self.core.context_keys);
         try workbench_desktop_main.registerDesktopActions(&self.commands, self.instantiation, &self.focus_hints.?);
         self.tunnel_view = .{
             .commands = &self.commands.platform,

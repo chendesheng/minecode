@@ -242,6 +242,12 @@ pub const SubmenuItemAction = struct {
     actions: []const IAction,
     checked: ?bool,
     group_title: ?[]const u8,
+    /// Upstream `ISubmenuItem.icon`: the submenu's own icon, used when it
+    /// renders as a toolbar dropdown (for example the output log-level menu).
+    icon: ?action_module.Icon = null,
+    /// Upstream `ISubmenuItem.isSelection`: render the submenu as a select
+    /// control instead of a dropdown action (the output channel selector).
+    is_selection: bool = false,
 
     pub fn from(action: IAction) ?*const SubmenuItemAction {
         return if (action.kind == .submenu_item_action) @ptrCast(@alignCast(action.context)) else null;
@@ -721,6 +727,8 @@ pub const MenuService = struct {
                             .actions = try flattened.toOwnedSlice(allocator),
                             .checked = if (submenu.toggled) |toggled| toggled.evaluate(context) else null,
                             .group_title = group_title,
+                            .icon = submenu.icon,
+                            .is_selection = submenu.is_selection,
                         };
                         try group_actions.append(allocator, action.interface());
                     },
@@ -968,7 +976,7 @@ test "menu submenus flatten and drop empty branches" {
     const child = MenuId{ .id = "test.child" };
     const empty = MenuId{ .id = "test.empty" };
 
-    try registry.appendSubmenuItem(parent, .{ .title = "Child", .submenu = child });
+    try registry.appendSubmenuItem(parent, .{ .title = "Child", .submenu = child, .icon = "gear", .is_selection = true });
     try registry.appendSubmenuItem(parent, .{ .title = "Empty", .submenu = empty });
     try registry.appendMenuItem(child, .{ .command = .{ .id = "child.command", .title = "Child Command" } });
 
@@ -992,6 +1000,9 @@ test "menu submenus flatten and drop empty branches" {
     try std.testing.expectEqual(@as(usize, 1), menu.getActions().len);
     try std.testing.expectEqual(@as(usize, 1), menu.getActions()[0].actions.len);
     try std.testing.expectEqualStrings("submenuitem.test.child", menu.getActions()[0].actions[0].id());
+    const submenu_action = SubmenuItemAction.from(menu.getActions()[0].actions[0]).?;
+    try std.testing.expect(submenu_action.is_selection);
+    try std.testing.expectEqualStrings("gear", submenu_action.icon.?);
 }
 
 test "menu hide state inverts hidden-by-default items" {

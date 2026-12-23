@@ -11,13 +11,19 @@
 // the viewport is scrolled away from the bottom, since terminal wheel and
 // scrollbar scrolling leave the editor cursor in place.
 //
-// Terminal adaptations: the one-row channel/filter header substitutes for the
-// unported `FilterViewPane` filter widget and view-title channel menu; Ctrl+F
-// opens the existing filter quick input and Escape clears it; Left/Right cycle
-// channels when unmodified; clickable `file:line` paths are mapped through the
-// editor mouse target instead of the unported OutputLinkProvider/underlines.
-// The line-decorations width converts upstream's 20px to two terminal cells and
-// the minimap override is stored but has no raster renderer.
+// The FilterViewPane filter widget is mounted in the panel title toolbar by
+// `PanelPart` through `CompositeBody.header_filter`, and the ViewTitle menu
+// supplies the channel select control, Clear Output, Toggle Auto Scrolling,
+// Set Log Level..., More Actions and the panel controls. The body starts
+// directly with the editor; there is no in-body channel row. Terminal
+// adaptations: the filter lives in the one-row title bar at a fixed cell width
+// instead of switching between header and body; Ctrl+F focuses it (the
+// terminal counterpart of clicking the title filter), Enter opens the channel
+// picker and Left/Right cycle channels when unmodified; clickable `file:line`
+// paths are mapped through the editor mouse target instead of the unported
+// OutputLinkProvider/underlines. The line-decorations width converts
+// upstream's 20px to two terminal cells and the minimap override is stored but
+// has no raster renderer.
 const std = @import("std");
 const ui = @import("ui");
 const editor = @import("../../../services/editor/common/editorService.zig");
@@ -25,6 +31,11 @@ const workspace_context = @import("../../../services/workspaces/common/workspace
 const output = @import("../../../services/output/common/output.zig");
 const OutputService = @import("outputServices.zig").OutputService;
 const outputServices = @import("outputServices.zig");
+const actions = @import("../../../../platform/actions/common/actions.zig");
+const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
+const menu_service_mod = @import("../../../../platform/actions/common/menuService.zig");
+const context_menu_mod = @import("../../../../platform/contextview/browser/contextMenuService.zig");
+const FilterWidget = @import("../../../browser/parts/views/viewFilter.zig").FilterWidget;
 const IQuickInputService = @import("../../../../platform/quickinput/common/quickInput.zig").IQuickInputService;
 const ThemeColors = @import("../../../browser/themeColors.zig").ThemeColors;
 const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
@@ -54,6 +65,7 @@ const FindMatch = @import("../../../../editor/common/model.zig").FindMatch;
 
 pub const OutputViewPane = struct {
     pub const ID = output.OUTPUT_VIEW_ID;
+    pub const title_menu_id = actions.menu_ids.ViewTitle;
     service: *OutputService,
     editors: *const editor.IEditorService,
     workspace: *workspace_context.WorkspaceContextService,
@@ -72,8 +84,7 @@ pub const OutputViewPane = struct {
     scroll_lock: bool = false,
     scroll_lock_context_key: ?@import("../../../../platform/contextkey/common/contextkey.zig").IContextKey = null,
     body: ViewBody = .{},
-    header_node: ?*ui.Node = null,
-    header_text: ?*ui.Node = null,
+    filter_widget: ?*FilterWidget = null,
     editor_container: ?*ui.Node = null,
     output_editor: ?*OutputEditor = null,
     model_listener: ?usize = null,
@@ -118,6 +129,45 @@ pub const OutputViewPane = struct {
         };
         errdefer self.deinit();
         try self.attach();
+        try self.createFilterWidget(accessor);
+    }
+
+    /// Mirrors upstream `FilterViewPane`'s filter widget, mounted by the panel
+    /// title toolbar when the view is merged with its container.
+    fn createFilterWidget(self: *OutputViewPane, accessor: @import("../../../../platform/instantiation/common/instantiation.zig").ServicesAccessor) !void {
+        const keys = self.context_keys orelse return;
+        const window = self.window orelse return;
+        const focus_key = try keys.createKey(output.OUTPUT_FILTER_FOCUS_CONTEXT, .{ .boolean = false });
+        const widget = try self.service.allocator.create(FilterWidget);
+        errdefer self.service.allocator.destroy(widget);
+        widget.* = FilterWidget.init(self.service.allocator, focus_key, window);
+        errdefer widget.deinit();
+        widget.compact = true;
+        widget.always_visible = true;
+        widget.setPlaceholder("Filter (e.g. text, !excludeText, text1,text2)");
+        const menus = accessor.get(menu_service_mod.menu_service_id) catch null;
+        const popup = accessor.get(context_menu_mod.context_menu_service_id) catch null;
+        if (menus != null and popup != null) {
+            widget.toolbar_services = .{
+                .menu = menus.?,
+                .popup = popup.?.*,
+                .keys = keys,
+                .view_id = output.OUTPUT_VIEW_ID,
+            };
+        }
+        widget.restoreText(self.service.filterText() orelse "") catch {};
+        _ = widget.on_did_change_filter_text.listen(self, onFilterTextChanged) catch {};
+        _ = widget.on_did_accept_filter_text.listen(self, onFilterAccepted) catch {};
+        self.filter_widget = widget;
+        self.updateMoreFilters();
+    }
+
+    pub fn headerFilterWidget(self: *OutputViewPane) ?*FilterWidget {
+        return self.filter_widget;
+    }
+
+    pub fn shouldShowFilterInHeader(self: *const OutputViewPane) bool {
+        return self.filter_widget != null;
     }
 
     fn attach(self: *OutputViewPane) !void {
@@ -143,11 +193,10 @@ pub const OutputViewPane = struct {
             self.service.allocator.destroy(value);
             self.output_editor = null;
         }
-        if (self.header_node) |node| {
-            node.remove();
-            node.release();
-            self.header_node = null;
-            self.header_text = null;
+        if (self.filter_widget) |widget| {
+            widget.deinit();
+            self.service.allocator.destroy(widget);
+            self.filter_widget = null;
         }
         if (self.editor_container) |node| {
             node.remove();
@@ -172,8 +221,24 @@ pub const OutputViewPane = struct {
     }
 
     fn onChanged(_: void, self: *OutputViewPane) !void {
+        self.updateMoreFilters();
         if (self.output_editor) |value| value.syncFilterState() catch {};
         self.requestRender();
+    }
+
+    fn updateMoreFilters(self: *OutputViewPane) void {
+        const widget = self.filter_widget orelse return;
+        widget.checkMoreFilters(!self.service.filter_trace or !self.service.filter_debug or
+            !self.service.filter_info or !self.service.filter_warning or !self.service.filter_error);
+    }
+
+    fn onFilterTextChanged(_: []const u8, self: *OutputViewPane) !void {
+        if (self.filter_widget) |widget| try self.service.setFilterText(widget.getFilterText());
+    }
+
+    fn onFilterAccepted(_: void, self: *OutputViewPane) !void {
+        if (self.filter_widget) |widget| if (widget.getFilterText().len == 0) try self.service.setFilterText("");
+        self.focus();
     }
 
     fn onActiveChanged(_: void, self: *OutputViewPane) !void {
@@ -240,7 +305,7 @@ pub const OutputViewPane = struct {
             return true;
         }
         if (event.key == .escape and self.service.filterText() != null) {
-            try self.service.setFilterText("");
+            try self.clearFilterText();
             self.requestRender();
             return true;
         }
@@ -255,9 +320,19 @@ pub const OutputViewPane = struct {
     }
 
     fn startFilter(self: *OutputViewPane) !void {
+        if (self.filter_widget) |widget| return widget.focus();
         const input = self.quick_input orelse return;
         const placeholder = self.service.filterText() orelse "";
         try input.input(placeholder, filterAccepted, self);
+    }
+
+    pub fn focusFilter(self: *OutputViewPane) void {
+        if (self.filter_widget) |widget| widget.focus();
+    }
+
+    pub fn clearFilterText(self: *OutputViewPane) !void {
+        if (self.filter_widget) |widget| try widget.clearFilterText();
+        try self.service.setFilterText("");
     }
 
     fn filterAccepted(context: *anyopaque, value: ?[]const u8) !void {
@@ -302,42 +377,11 @@ pub const OutputViewPane = struct {
 
     fn ensureDom(self: *OutputViewPane, root: *ui.Node) !void {
         const doc = root.ownerDocument();
-        if (self.header_node == null) {
-            const header = try doc.createElement(.div);
-            const text = try doc.createText("");
-            _ = try header.appendChild(text);
-            _ = try root.appendChild(header);
-            self.header_node = header.retain();
-            self.header_text = text;
-        }
         if (self.editor_container == null) {
             const container = try doc.createElement(.div);
             _ = try root.appendChild(container);
             self.editor_container = container.retain();
         }
-    }
-
-    fn renderHeader(self: *OutputViewPane, width: usize, active: ?*@import("outputServices.zig").OutputChannel, focused: bool, fg: ui.Color) !void {
-        const header = self.header_node orelse return;
-        const text = self.header_text orelse return;
-        try header.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = @floatFromInt(width) },
-            .height = .{ .cells = 1 },
-            .white_space = .pre,
-            .overflow = .hidden,
-        });
-        var title_buffer: [512]u8 = undefined;
-        const title: []const u8 = if (active) |channel| blk: {
-            if (self.service.filterText()) |filter| {
-                break :blk std.fmt.bufPrint(&title_buffer, "{s}  [filter: {s}]", .{ channel.descriptor.label, filter }) catch channel.descriptor.label;
-            }
-            break :blk channel.descriptor.label;
-        } else "No output channels";
-        try text.setTextContent(title);
-        try text.setStyle(.{ .color = fg, .bold = focused and active != null });
     }
 
     pub fn toggleAutoScroll(self: *OutputViewPane) void {
@@ -372,20 +416,20 @@ pub const OutputViewPane = struct {
         bg: ui.Color,
         theme: ?*const ThemeColors,
     ) !void {
+        _ = fg;
         const root = try self.body.layout(x, y, width, height, bg);
         try self.ensureDom(root);
-        try self.renderHeader(width, self.service.active, focused, fg);
         const container = self.editor_container orelse return;
-        const editor_height = height -| 1;
+        const editor_height = height;
         if (self.service.active == null or editor_height == 0 or !self.service.visible) {
-            try container.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .top = .{ .cells = 1 }, .width = .{ .cells = @floatFromInt(width) }, .height = .{ .cells = 0 }, .display = .none });
+            try container.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .top = .{ .cells = 0 }, .width = .{ .cells = @floatFromInt(width) }, .height = .{ .cells = 0 }, .display = .none });
             if (self.output_editor) |value| value.clearInput() catch {};
             return;
         }
         try container.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
-            .top = .{ .cells = 1 },
+            .top = .{ .cells = 0 },
             .width = .{ .cells = @floatFromInt(width) },
             .height = .{ .cells = @floatFromInt(editor_height) },
             .overflow = .hidden,
@@ -393,7 +437,7 @@ pub const OutputViewPane = struct {
         const value = try self.ensureOutputEditor();
         value.setVisible(true) catch {};
         try value.bindActive();
-        try value.render(x, y + 1, width, editor_height, theme);
+        try value.render(x, y, width, editor_height, theme);
         if (value.view) |view| {
             if (focused) {
                 const doc = root.ownerDocument();
@@ -1063,7 +1107,7 @@ test "Output view: editor renders channel content and highlights log output" {
     try std.testing.expect(parts.editor.hasModel());
     try std.testing.expectEqualStrings("log", parts.editor.languageId());
     try std.testing.expect(ctx.view.body.element != null);
-    try std.testing.expectEqual(ctx.view.header_node.?, ctx.view.body.element.?.firstChild().?);
+    try std.testing.expectEqual(ctx.view.editor_container.?, ctx.view.body.element.?.firstChild().?);
     try std.testing.expect(ctx.view.output_editor.?.view != null);
 
     const grammar = @import("../../../../editor/common/tokenizationRegistry.zig").TokenizationRegistry;
@@ -1222,8 +1266,10 @@ test "Output view: no-channel empty state and channel switch update the editor" 
     ctx.output.setVisible(true);
     try ctx.render(50, 6, false);
     try std.testing.expect(ctx.view.output_editor == null or ctx.view.output_editor.?.view == null);
-    const header_text = ctx.view.header_text orelse return error.ExpectedHeader;
-    try std.testing.expectEqualStrings("No output channels", header_text.textData());
+    try std.testing.expectEqual(ctx.view.editor_container.?, ctx.view.body.element.?.firstChild().?);
+    const first_row = try ctx.window.grid().rowText(std.testing.allocator, 0);
+    defer std.testing.allocator.free(first_row);
+    try std.testing.expectEqualStrings("", std.mem.trimEnd(u8, first_row, " "));
 
     const first = try ctx.output.registerChannel(.{ .id = "first", .label = "First" });
     const second = try ctx.output.registerChannel(.{ .id = "second", .label = "Second", .log = true });

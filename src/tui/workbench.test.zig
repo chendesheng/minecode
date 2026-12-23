@@ -740,21 +740,167 @@ test "Workbench: Output keyboard filtering and editor focus route through the mo
     var ctrl_f: ui.KeyEvent = .{ .key = .{ .char = 'f' }, .mods = .{ .ctrl = true } };
     _ = workbench.ui_window.document().dispatchEvent(&ctrl_f);
     try std.testing.expect(ctrl_f.default_prevented);
-    const picker = workbench.quick_access.inputService().pickerRef();
-    try std.testing.expect(picker.isVisible());
-    try picker.setValue("keep");
-    picker.accept();
+    const filter_widget = view.filter_widget orelse return error.ExpectedOutputFilter;
+    try std.testing.expect(filter_widget.hasFocus());
+    try std.testing.expect(workbench.context_keys.interface().getContextKeyValue("outputFilterFocus").boolean);
+    var text: ui.KeyEvent = .{ .key = .{ .text = "keep" } };
+    _ = workbench.ui_window.document().dispatchEvent(&text);
+    const task = &filter_widget.delayed_filter_update;
+    const due = task.at orelse return error.MissingFilterDeadline;
+    for (0..256) |_| {
+        if (task.at == null) break;
+        _ = try workbench.window_events.dispatchChecked(due);
+    }
     try std.testing.expectEqualStrings("keep", workbench.output_service.filterText().?);
 
     var escape: ui.KeyEvent = .{ .key = .escape };
     _ = workbench.ui_window.document().dispatchEvent(&escape);
     try std.testing.expect(workbench.output_service.filterText() == null);
+    try std.testing.expectEqualStrings("", filter_widget.getFilterText());
 
     const parts_editor = output_editor.editor orelse return error.ExpectedOutputEditor;
     const before = parts_editor.topViewLine();
     var page_up: ui.KeyEvent = .{ .key = .page_up };
     _ = workbench.ui_window.document().dispatchEvent(&page_up);
     try std.testing.expect(page_up.default_prevented or parts_editor.topViewLine() <= before);
+}
+
+test "Workbench: Output panel title hosts filter, channel select and view actions" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const workbench_window = try TestWindow.init(allocator, io, &.{}, 160, 24);
+    defer workbench_window.deinit();
+    const wb = workbench_window.workbench;
+    const OutputViewPane = @import("../vs/workbench/contrib/output/browser/outputView.zig").OutputViewPane;
+    _ = try wb.output_service.registerChannel(.{ .id = "alpha", .label = "Alpha Channel" });
+    _ = try wb.output_service.registerChannel(.{ .id = "beta", .label = "Beta Channel" });
+    try std.testing.expect(try wb.output_service.setActiveChannel("alpha"));
+    try wb.output_service.append("alpha", "alpha output\n");
+    try std.testing.expect(try wb.output_service.showChannel("alpha", false));
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(wb, &out.writer);
+
+    const panel = &wb.panel_part;
+    const rect = wb.geometry().panelRect();
+    const title_y = ui.cell.snap(rect.y);
+    const grid = workbench_window.ui_window.grid();
+    const title_text = try grid.rowText(allocator, title_y);
+    defer allocator.free(title_text);
+    try std.testing.expect(std.mem.indexOf(u8, title_text, "Filter (e.g.") != null);
+    try std.testing.expect(std.mem.indexOf(u8, title_text, "Alpha Channel") != null);
+
+    const view = wb.views_api.getActiveViewWithId(OutputViewPane).?;
+    const filter = view.filter_widget orelse return error.ExpectedOutputFilter;
+    const filter_bounds = filter.element.?.boundingRect();
+    try std.testing.expectEqual(title_y, filter_bounds.y.snap());
+    try std.testing.expect(filter_bounds.w.snap() > 0);
+    try std.testing.expectEqual(title_y + 1, ui.cell.snap(view.body.element.?.boundingRect().y));
+    const select = panel.title_select orelse return error.ExpectedOutputChannelSelect;
+    const select_node = select.currentElement() orelse return error.ExpectedOutputChannelSelect;
+    try std.testing.expectEqual(title_y, select_node.boundingRect().y.snap());
+    const selected_index = select.selectedIndex() orelse return error.ExpectedOutputChannelSelect;
+    try std.testing.expectEqualStrings("Alpha Channel", panel.title_select_actions.items[selected_index].label());
+
+    try std.testing.expect(TestWindow.findPanelTitleActionCell(wb, "workbench.output.action.clearOutput") != null);
+    try std.testing.expect(TestWindow.findPanelTitleActionCell(wb, "workbench.output.action.toggleAutoScroll") != null);
+    try std.testing.expect(TestWindow.findPanelTitleActionCell(wb, "toolbar.toggle.more") != null);
+    try std.testing.expect(TestWindow.findPanelTitleActionCell(wb, "workbench.action.togglePanel") != null);
+    try std.testing.expect(TestWindow.findPanelTitleActionCell(wb, "workbench.action.openActiveLogOutputFile") == null);
+    try std.testing.expect(TestWindow.findPanelTitleActionCell(wb, "workbench.action.saveActiveLogOutputAs") == null);
+
+    // The channel select control switches the active channel.
+    _ = select_node.focus();
+    var down: ui.KeyEvent = .{ .key = .down };
+    _ = workbench_window.ui_window.document().dispatchEvent(&down);
+    try std.testing.expectEqualStrings("beta", wb.output_service.active.?.descriptor.id);
+    try std.testing.expectEqualStrings("beta", wb.context_keys.interface().getContextKeyValue("activeOutputChannel").string);
+    out.clearRetainingCapacity();
+    try renderFrame(wb, &out.writer);
+    const updated_text = try grid.rowText(allocator, title_y);
+    defer allocator.free(updated_text);
+    try std.testing.expect(std.mem.indexOf(u8, updated_text, "Beta Channel") != null);
+
+    // More actions collects hidden primary actions and secondary actions.
+    try panel.runTitleAction("toolbar.toggle.more");
+    try std.testing.expect(wb.context_menu_service.current != null);
+    var found_save = false;
+    var found_open = false;
+    for (wb.context_menu_service.current.?.items.items) |item| {
+        if (item.type == .normal and std.mem.eql(u8, item.label, "Save Output As...")) found_save = true;
+        if (item.type == .normal and std.mem.eql(u8, item.label, "Open Output in Editor")) found_open = true;
+    }
+    try std.testing.expect(found_save);
+    try std.testing.expect(found_open);
+    wb.context_menu_service.hideContextMenu();
+    try std.testing.expect(wb.context_menu_service.current == null);
+
+    // Auto scrolling toggles the lock action state through the context key.
+    try wb.commands.execute("workbench.output.action.toggleAutoScroll");
+    try std.testing.expect(wb.context_keys.interface().getContextKeyValue("outputView.scrollLock").boolean);
+    out.clearRetainingCapacity();
+    try renderFrame(wb, &out.writer);
+    try std.testing.expectEqualStrings("Turn Auto Scrolling On", panel.titleActionTooltip("workbench.output.action.toggleAutoScroll").?);
+    try wb.commands.execute("workbench.output.action.toggleAutoScroll");
+
+    // Unregistering a channel removes its option and menu action.
+    try std.testing.expect(try wb.output_service.setActiveChannel("alpha"));
+    out.clearRetainingCapacity();
+    try renderFrame(wb, &out.writer);
+    wb.output_service.removeChannel("beta");
+    out.clearRetainingCapacity();
+    try renderFrame(wb, &out.writer);
+    try std.testing.expectEqualStrings("alpha", wb.output_service.active.?.descriptor.id);
+    try std.testing.expect(panel.title_select != null);
+    var has_beta = false;
+    for (panel.title_select_actions.items) |action| {
+        if (std.mem.eql(u8, action.label(), "Beta Channel")) has_beta = true;
+    }
+    try std.testing.expect(!has_beta);
+
+    // Log channels expose the log-level gear submenu and update level context.
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "ext.log", .data = "" });
+    const log_dir = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+    defer allocator.free(log_dir);
+    const log_path = try std.fs.path.join(allocator, &.{ log_dir, "ext.log" });
+    defer allocator.free(log_path);
+    var uri_arena = std.heap.ArenaAllocator.init(allocator);
+    defer uri_arena.deinit();
+    const encoded_log = try @import("../vs/base/common/stdUri.zig").encodedResource(uri_arena.allocator(), .{ .scheme = "file", .path = .{ .raw = log_path } });
+    const log_resource = try std.Uri.parse(encoded_log);
+    _ = try wb.output_service.loggers.registerLogger(log_resource, .{ .id = "ext-log", .name = "Ext Log", .extension_id = "ext", .level = .info });
+    try std.testing.expect(try wb.output_service.setActiveChannel("ext-log"));
+    out.clearRetainingCapacity();
+    try renderFrame(wb, &out.writer);
+    const gear_id = "submenuitem.workbench.output.menu.logLevel";
+    try std.testing.expect(TestWindow.findPanelTitleActionCell(wb, gear_id) != null);
+    try std.testing.expect(wb.context_keys.interface().getContextKeyValue("activeLogOutput.levelSettable").boolean);
+    try std.testing.expectEqualStrings("info", wb.context_keys.interface().getContextKeyValue("activeLogOutput.level").string);
+    try std.testing.expectEqual(@as(usize, 5), filter.button.?.boundingRect().w.snap());
+    try std.testing.expectEqual(title_y, filter.button.?.boundingRect().y.snap());
+    _ = filter.button.?.focus();
+    var button_enter: ui.KeyEvent = .{ .key = .enter };
+    _ = workbench_window.ui_window.document().dispatchEvent(&button_enter);
+    try std.testing.expect(wb.context_menu_service.current != null);
+    try TestWindow.chooseContextMenuItem(wb, "Info");
+    try std.testing.expect(!wb.context_keys.interface().getContextKeyValue("output.filter.info").boolean);
+    try std.testing.expect(filter.more_filters_checked);
+    try wb.commands.execute("workbench.actions.workbench.panel.output.toggle.info");
+    try std.testing.expect(!filter.more_filters_checked);
+    try wb.commands.execute("workbench.action.output.activeOutputLogLevel.4");
+    try std.testing.expectEqualStrings("warn", wb.context_keys.interface().getContextKeyValue("activeLogOutput.level").string);
+    const level = (try wb.output_service.loggers.getLogLevel(log_resource)).?;
+    try std.testing.expectEqual(@import("../vs/platform/log/common/log.zig").LogLevel.warning, level);
+    try panel.runTitleAction(gear_id);
+    try std.testing.expect(wb.context_menu_service.current != null);
+    var found_warning = false;
+    for (wb.context_menu_service.current.?.items.items) |item| {
+        if (item.type != .separator and std.mem.eql(u8, item.label, "Warning")) found_warning = true;
+    }
+    try std.testing.expect(found_warning);
+    wb.context_menu_service.hideContextMenu();
 }
 
 test "Workbench: Ctrl-P opens a file and Alt-P runs a command" {

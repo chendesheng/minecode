@@ -32,8 +32,12 @@
 // drag session.
 //
 // PanelTitle menu actions are resolved through MenuService and reserve the
-// trailing title cells. Floating panels and the overflow switcher are not
-// ported.
+// trailing title cells. A merged single view's ViewTitle menu runs in a
+// scoped context with `view` set to the view id and supplies the title
+// toolbar: the header filter widget, a selection submenu rendered as a
+// `ui.Select`, icon actions, hidden/secondary actions in a More Actions menu,
+// and a trailing separator before the PanelTitle actions. Floating panels and
+// the composite-bar overflow switcher are not ported.
 
 const std = @import("std");
 const codicons = @import("../../../../base/common/codicons.zig");
@@ -45,6 +49,10 @@ const theme_colors_mod = @import("../../themeColors.zig");
 const ui = @import("ui");
 const menus = @import("../../../../platform/actions/common/menuService.zig");
 const IAction = @import("../../../../base/common/actions.zig").IAction;
+const base_actions = @import("../../../../base/common/actions.zig");
+const context_menus = @import("../../../../platform/contextview/browser/contextMenuService.zig");
+const domText = @import("../../../../base/browser/ui/domText.zig");
+const FilterWidget = @import("../views/viewFilter.zig").FilterWidget;
 const storage_mod = @import("../../../../platform/storage/common/storage.zig");
 const window_mod = @import("../../../../base/common/windowDispatch.zig");
 const time_compat = @import("../../../../base/common/timeCompat.zig");
@@ -103,10 +111,23 @@ pub const PanelPart = struct {
     /// Title elements used for hit testing in the window document.
     title_nodes: std.ArrayList(TitleNode),
     title_action_nodes: std.ArrayList(TitleNode),
+    /// Owned copies of the action ids currently stored in `title_action_nodes`.
+    /// The ids originate in a live menu arena that is replaced on context
+    /// changes; keeping the last rendered nodes clickable must not leave
+    /// dangling id slices behind.
+    title_action_id_storage: std.ArrayList([]u8) = .empty,
     menu_service: ?*menus.MenuService = null,
     context_keys: ?*const @import("../../../../platform/contextkey/common/contextkey.zig").IContextKeyService = null,
+    context_menu: ?context_menus.IContextMenuService = null,
     title_menu: ?*menus.Menu = null,
     view_title_menus: std.StringHashMapUnmanaged(*menus.Menu) = .empty,
+    view_title_contexts: std.StringHashMapUnmanaged(*@import("../../../../platform/contextkey/common/contextkey.zig").ScopedContextKeyService) = .empty,
+    /// The merged view's channel selection submenu renders through a reusable
+    /// `ui.Select` control in the title toolbar. `title_select_actions` maps
+    /// each rendered option back to the current menu action.
+    title_select: ?*ui.Select = null,
+    title_select_actions: std.ArrayList(IAction) = .empty,
+    title_select_signature: ?u64 = null,
     /// Inputs used to build the current title elements.
     title_signature: ?u64 = null,
     /// Profile storage for the pinned composite order (upstream
@@ -147,6 +168,8 @@ pub const PanelPart = struct {
             ),
             .title_nodes = .empty,
             .title_action_nodes = .empty,
+            .title_action_id_storage = .empty,
+            .title_select_actions = .empty,
         };
         // PanelPart always shows its composite bar in the title.
         part.pane.composite_bar_position = .title;
@@ -206,9 +229,10 @@ pub const PanelPart = struct {
         return self.titleTarget(window.elementFromPoint(x, y) catch return null);
     }
 
-    fn activateTitle(self: *PanelPart, target: TitleTarget) void {
+    fn activateTitle(self: *PanelPart, target: TitleTarget, press: bool) void {
         if (target.action) {
-            self.runTitleAction(target.id()) catch {};
+            const node = target.items[target.index].node;
+            self.runTitleActionAt(target.id(), .rect(node.boundingRect(), press)) catch {};
         } else if (self.panes) |panes| {
             _ = panes.openPaneComposite(target.id(), .panel, true) catch false;
         }
@@ -233,7 +257,7 @@ pub const PanelPart = struct {
         event.stopPropagation();
         if (event.kind == .down) {
             if (item.action) {
-                self.activateTitle(item);
+                self.activateTitle(item, true);
             } else {
                 // The drag session can outlive the label that received the press.
                 var sample = event.*;
@@ -242,7 +266,7 @@ pub const PanelPart = struct {
                 self.pressTitleTab(item.id(), &sample);
             }
         } else if (!item.action and self.releaseTitleTab(item.id())) {
-            self.activateTitle(item);
+            self.activateTitle(item, false);
         }
     }
 
@@ -267,7 +291,7 @@ pub const PanelPart = struct {
             _ = item.items[next].node.focus();
         } else {
             item.items[item.index].node.blur();
-            self.activateTitle(item);
+            self.activateTitle(item, false);
         }
     }
 
@@ -300,7 +324,11 @@ pub const PanelPart = struct {
         }
         self.base.title_area = null;
         self.title_nodes.deinit(self.allocator);
+        self.clearTitleActionNodes();
         self.title_action_nodes.deinit(self.allocator);
+        self.title_action_id_storage.deinit(self.allocator);
+        self.destroyTitleSelect();
+        self.title_select_actions.deinit(self.allocator);
         if (self.title_menu) |menu| {
             menu.deinit();
             self.allocator.destroy(menu);
@@ -311,6 +339,9 @@ pub const PanelPart = struct {
             self.allocator.destroy(menu.*);
         }
         self.view_title_menus.deinit(self.allocator);
+        var view_contexts = self.view_title_contexts.valueIterator();
+        while (view_contexts.next()) |scope| scope.*.deinit();
+        self.view_title_contexts.deinit(self.allocator);
         self.pane.deinit();
     }
 
@@ -337,8 +368,11 @@ pub const PanelPart = struct {
         const menu_id = body.title_menu_id orelse return;
         const service = self.menu_service orelse return;
         const keys = self.context_keys orelse return error.MissingContextKeyService;
-        const context = keys.getContext();
-        const menu = try service.createMenu(self.allocator, menu_id, context);
+        const scope = try keys.createScoped(@ptrCast(view_id.ptr));
+        errdefer scope.deinit();
+        const context_view_id: []const u8 = if (body.single_view) |single| single.id else view_id;
+        scope.setValue("view", .{ .string = context_view_id });
+        const menu = try service.createMenu(self.allocator, menu_id, scope.asContext());
         errdefer {
             menu.deinit();
             self.allocator.destroy(menu);
@@ -346,6 +380,8 @@ pub const PanelPart = struct {
         _ = try menu.onDidChange.listenSignal(self, onTitleMenuChanged);
         try self.view_title_menus.put(self.allocator, view_id, menu);
         errdefer _ = self.view_title_menus.remove(view_id);
+        try self.view_title_contexts.put(self.allocator, view_id, scope);
+        errdefer _ = self.view_title_contexts.remove(view_id);
         try self.onTitleMenuChanged();
     }
 
@@ -355,6 +391,9 @@ pub const PanelPart = struct {
         // in this frame; clearing the hit-test metadata immediately would leave
         // the rendered buttons unclickable for that frame. The render loop
         // clears and rebuilds the nodes after `title_signature` invalidation.
+        // Selection option handles belong to the old menu arena, so drop them
+        // until the next render repopulates the mapping.
+        self.title_select_actions.clearRetainingCapacity();
         self.title_signature = null;
         try self.base.fireChange();
     }
@@ -366,24 +405,198 @@ pub const PanelPart = struct {
         return &.{};
     }
 
-    fn titleActionGroups(self: *const PanelPart) [2][]const IAction {
-        const view_menu = if (self.pane.active_id) |id| self.view_title_menus.get(id) else null;
-        return .{ navigationActions(view_menu), navigationActions(self.title_menu) };
+    fn viewTitleMenu(self: *const PanelPart) ?*menus.Menu {
+        const id = self.pane.active_id orelse return null;
+        return self.view_title_menus.get(id);
     }
 
-    pub fn titleActionTooltip(self: *const PanelPart, id: []const u8) ?[]const u8 {
-        for (self.titleActionGroups()) |group| for (group) |action| {
-            if (std.mem.eql(u8, action.id(), id)) return if (action.tooltip().len != 0) action.tooltip() else action.label();
+    fn activeHeaderFilter(self: *const PanelPart) ?pane.CompositeBody.HeaderFilter {
+        const body = self.pane.activeBody() orelse return null;
+        const filter = body.header_filter orelse return null;
+        if (!filter.should_show(filter.context)) return null;
+        return filter;
+    }
+
+    fn primaryActionHidden(action: IAction) bool {
+        const item = menus.MenuItemAction.from(action) orelse return false;
+        return item.hidden;
+    }
+
+    fn selectionWidth(submenu: *const menus.SubmenuItemAction) usize {
+        var max_label: usize = 0;
+        var found = false;
+        for (submenu.actions) |action| {
+            if (base_actions.Separator.isSeparator(action)) continue;
+            found = true;
+            max_label = @max(max_label, domText.textCellWidth(action.label()));
+        }
+        if (!found) return 0;
+        return std.math.clamp(max_label + 4, select_min_width, select_max_width);
+    }
+
+    fn viewToolbarHasSecondary(part: *const PanelPart) bool {
+        const menu = part.viewTitleMenu() orelse return false;
+        for (menu.getActions()) |group| {
+            if (!std.mem.eql(u8, group.id, "navigation") and group.actions.len > 0) return true;
+        }
+        for (navigationActions(menu)) |action| if (primaryActionHidden(action)) return true;
+        return false;
+    }
+
+    const ToolbarLayout = struct {
+        filter: ?pane.CompositeBody.HeaderFilter = null,
+        filter_width: usize = 0,
+        select_width: usize = 0,
+        action_count: usize = 0,
+        more: bool = false,
+        has_view: bool = false,
+        separator: usize = 0,
+        global_count: usize = 0,
+        reserve: usize = 0,
+    };
+
+    fn computeToolbarLayout(part: *const PanelPart, rect: ui.Rect) ToolbarLayout {
+        var layout: ToolbarLayout = .{};
+        if (part.activeHeaderFilter()) |filter| {
+            layout.filter = filter;
+            layout.filter_width = filter_default_width;
+        }
+        if (part.viewTitleMenu()) |menu| {
+            for (navigationActions(menu)) |action| {
+                if (primaryActionHidden(action)) continue;
+                if (menus.SubmenuItemAction.from(action)) |submenu| {
+                    if (submenu.is_selection) {
+                        const width = selectionWidth(submenu);
+                        if (width > 0) layout.select_width = width;
+                        continue;
+                    }
+                }
+                layout.action_count += 1;
+            }
+            layout.more = part.viewToolbarHasSecondary();
+        }
+        layout.has_view = layout.filter_width > 0 or layout.select_width > 0 or layout.action_count > 0 or layout.more;
+        if (part.title_menu) |menu| layout.global_count = navigationActions(menu).len;
+        if (layout.has_view and layout.global_count > 0) layout.separator = separator_width;
+        if (!layout.has_view and layout.global_count == 0) {
+            layout.reserve = 0;
+            return layout;
+        }
+        const base = layout.filter_width + layout.select_width + layout.action_count * title_action_width + @as(usize, if (layout.more) title_action_width else 0);
+        var reserve = base + layout.separator + layout.global_count * title_action_width + right_padding;
+        const max_toolbar = rect.w.snap() -| title_tabs_min_width;
+        if (reserve > max_toolbar) {
+            var excess = reserve - max_toolbar;
+            if (layout.filter_width > 0) {
+                const cut = @min(excess, layout.filter_width -| filter_min_width);
+                layout.filter_width -= cut;
+                excess -= cut;
+            }
+            if (excess > 0 and layout.select_width > 0) {
+                const cut = @min(excess, layout.select_width -| select_min_width);
+                layout.select_width -= cut;
+                excess -= cut;
+            }
+            const shrunk_base = layout.filter_width + layout.select_width + layout.action_count * title_action_width + @as(usize, if (layout.more) title_action_width else 0);
+            reserve = shrunk_base + layout.separator + layout.global_count * title_action_width + right_padding;
+        }
+        layout.reserve = reserve;
+        return layout;
+    }
+
+    fn findTitleAction(self: *const PanelPart, id: []const u8) ?IAction {
+        if (self.viewTitleMenu()) |menu| for (menu.getActions()) |group| for (group.actions) |action| {
+            if (std.mem.eql(u8, action.id(), id)) return action;
+        };
+        if (self.title_menu) |menu| for (menu.getActions()) |group| for (group.actions) |action| {
+            if (std.mem.eql(u8, action.id(), id)) return action;
         };
         return null;
     }
 
-    pub fn runTitleAction(self: *PanelPart, id: []const u8) !void {
-        for (self.titleActionGroups()) |group| for (group) |action| {
-            if (!std.mem.eql(u8, action.id(), id)) continue;
-            if (action.enabled()) try action.execute(null);
+    fn titleActionNode(self: *const PanelPart, id: []const u8) ?*ui.Node {
+        for (self.title_action_nodes.items) |entry| {
+            if (std.mem.eql(u8, entry.id, id)) return entry.node;
+        }
+        return null;
+    }
+
+    pub fn titleActionTooltip(self: *const PanelPart, id: []const u8) ?[]const u8 {
+        if (std.mem.eql(u8, id, more_action_id)) return "More Actions...";
+        const action = self.findTitleAction(id) orelse return null;
+        return if (action.tooltip().len != 0) action.tooltip() else action.label();
+    }
+
+    fn showSubmenuMenu(self: *PanelPart, submenu: *const menus.SubmenuItemAction, anchor: context_menus.Anchor) !void {
+        const service = self.context_menu orelse return;
+        const menu = try context_menus.Menu.init(self.allocator, @as(u8, 0), struct {
+            fn run(_: *u8, _: []const u8) anyerror!void {}
+        }.run);
+        errdefer menu.deinit();
+        try menu.appendActions(submenu.actions);
+        try service.showContextMenu(menu, anchor);
+    }
+
+    fn showMoreActionsMenu(self: *PanelPart, anchor: context_menus.Anchor) !void {
+        const service = self.context_menu orelse return;
+        const menu = try context_menus.Menu.init(self.allocator, @as(u8, 0), struct {
+            fn run(_: *u8, _: []const u8) anyerror!void {}
+        }.run);
+        errdefer menu.deinit();
+        var hidden: std.ArrayList(IAction) = .empty;
+        defer hidden.deinit(self.allocator);
+        if (self.viewTitleMenu()) |view_menu| {
+            for (navigationActions(view_menu)) |action| {
+                if (primaryActionHidden(action)) try hidden.append(self.allocator, action);
+            }
+            if (hidden.items.len > 0) try menu.appendActions(hidden.items);
+            for (view_menu.getActions()) |group| {
+                if (std.mem.eql(u8, group.id, "navigation") or group.actions.len == 0) continue;
+                if (menu.items.items.len != 0) try menu.separator();
+                try menu.appendActions(group.actions);
+            }
+        }
+        if (menu.items.items.len == 0) {
+            menu.deinit();
             return;
-        };
+        }
+        try service.showContextMenu(menu, anchor);
+    }
+
+    fn runTitleActionAt(self: *PanelPart, id: []const u8, anchor: ?context_menus.Anchor) !void {
+        if (std.mem.eql(u8, id, more_action_id)) {
+            const node = self.titleActionNode(id) orelse return;
+            try self.showMoreActionsMenu(anchor orelse context_menus.Anchor.rect(node.boundingRect(), false));
+            return;
+        }
+        const action = self.findTitleAction(id) orelse return;
+        if (menus.SubmenuItemAction.from(action)) |submenu| {
+            if (submenu.is_selection) return;
+            const node = self.titleActionNode(id) orelse return;
+            try self.showSubmenuMenu(submenu, anchor orelse context_menus.Anchor.rect(node.boundingRect(), false));
+            return;
+        }
+        if (action.enabled()) try action.execute(null);
+    }
+
+    pub fn runTitleAction(self: *PanelPart, id: []const u8) !void {
+        return self.runTitleActionAt(id, null);
+    }
+
+    fn destroyTitleSelect(self: *PanelPart) void {
+        if (self.title_select) |select| {
+            select.deinit();
+            self.allocator.destroy(select);
+            self.title_select = null;
+        }
+        self.title_select_signature = null;
+        self.title_select_actions.clearRetainingCapacity();
+    }
+
+    fn clearTitleActionNodes(self: *PanelPart) void {
+        for (self.title_action_id_storage.items) |id| self.allocator.free(id);
+        self.title_action_id_storage.clearRetainingCapacity();
+        self.title_action_nodes.clearRetainingCapacity();
     }
 
     /// ViewPaneContainers registered by contributions to the panel use the
@@ -452,6 +665,7 @@ pub const PanelPart = struct {
         self.palette = services.palette;
         self.menu_service = services.menu_service;
         self.context_keys = services.context_keys;
+        self.context_menu = if (@hasField(@TypeOf(services), "context_menu")) services.context_menu else null;
         self.base.ui_window = window;
         self.requestRender();
     }
@@ -1063,6 +1277,7 @@ pub fn renderTitle(
     const doc = parent.ownerDocument();
     const window = doc.defaultView() orelse return;
     const cell_borders = window.cellBorders();
+    const toolbar = part.computeToolbarLayout(rect);
 
     var hasher = std.hash.Wyhash.init(0);
     hasher.update(std.mem.asBytes(&x));
@@ -1078,6 +1293,13 @@ pub fn renderTitle(
     hasher.update(&[_]u8{0});
     hasher.update(part.hovered_id orelse "");
     hasher.update(&[_]u8{0});
+    hasher.update(std.mem.asBytes(&toolbar.reserve));
+    if (part.viewTitleMenu()) |menu| for (menu.getActions()) |group| for (group.actions) |action| {
+        hashTitleAction(&hasher, action);
+    };
+    if (part.title_menu) |menu| for (menu.getActions()) |group| for (group.actions) |action| {
+        hashTitleAction(&hasher, action);
+    };
     if (part.drag_target) |target| {
         hasher.update(target.id);
         hasher.update(&[_]u8{0});
@@ -1104,11 +1326,20 @@ pub fn renderTitle(
         return;
     }
 
-    const focused_control = part.titleTarget(doc.focusedElement());
+    const focused_element = doc.focusedElement();
+    const focused_control = part.titleTarget(focused_element);
     const focused_id = if (focused_control) |target| target.id() else null;
+    const filter_focused = if (toolbar.filter) |filter| blk: {
+        const widget = filter.widget(filter.context) orelse break :blk false;
+        break :blk widget.hasFocus();
+    } else false;
+    const select_focused = if (part.title_select) |select| blk: {
+        const node = select.currentElement() orelse break :blk false;
+        break :blk focused_element != null and node.contains(focused_element);
+    } else false;
     part.title_signature = null;
     part.title_nodes.clearRetainingCapacity();
-    part.title_action_nodes.clearRetainingCapacity();
+    part.clearTitleActionNodes();
 
     const background = if (palette) |colors|
         colors.color("panel.background", .{ 30, 30, 33 })
@@ -1147,7 +1378,6 @@ pub fn renderTitle(
     else
         background;
 
-    const groups = part.titleActionGroups();
     const root = part.base.title_area orelse return;
     root.clearChildren();
     const bounds = part.base.bounds orelse ui.Rect{};
@@ -1166,7 +1396,7 @@ pub fn renderTitle(
 
     const composite_row = try doc.createElement(.div);
     try composite_row.setAttribute("role", "tablist");
-    const available = titleActionsStart(part, rect) -| x;
+    const available = width -| toolbar.reserve;
     // AbstractPaneCompositePart.layoutCompositeBar keeps at least 50px for
     // the composite bar after measuring both toolbars.
     const minimum = @import("../../../services/layout/browser/layoutService.zig").widthInCells(50);
@@ -1270,35 +1500,74 @@ pub fn renderTitle(
     try spacer.setStyle(.{ .width = .{ .cells = @floatFromInt(available - composites_width) }, .flex_shrink = 0 });
     _ = try root.appendChild(spacer);
 
-    for (groups) |group| for (group) |action| {
-        const button = try doc.createElement(.div);
-        try button.setAttribute("role", "button");
-        try button.setAttribute("aria-label", action.label());
-        try button.setAttribute("aria-disabled", if (action.enabled()) "false" else "true");
-        button.setFocusable(true);
-        try button.setTabIndex(if (part.title_action_nodes.items.len == 0) 0 else -1);
-        const hovered = part.hovered_id != null and std.mem.eql(u8, part.hovered_id.?, action.id());
-        try button.setStyle(.{
+    if (toolbar.filter) |filter| {
+        if (filter.widget(filter.context)) |widget| {
+            if (toolbar.filter_width > 0) {
+                const wrapper = try doc.createElement(.div);
+                try wrapper.setStyle(.{
+                    .position = .relative,
+                    .width = .{ .cells = @floatFromInt(toolbar.filter_width) },
+                    .height = .{ .cells = 1 },
+                    .flex_shrink = 0,
+                    .overflow = .hidden,
+                });
+                _ = try root.appendChild(wrapper);
+                const input_bg = if (palette) |colors| colors.color("input.background", .{ 60, 60, 60 }) else ui.Color{ .r = 60, .g = 60, .b = 60 };
+                const input_fg = if (palette) |colors| colors.color("input.foreground", .{ 204, 204, 204 }) else ui.Color{ .r = 204, .g = 204, .b = 204 };
+                const badge_fg = if (palette) |colors| colors.color("badge.foreground", .{ 255, 255, 255 }) else ui.Color{ .r = 255, .g = 255, .b = 255 };
+                const badge_bg = if (palette) |colors| colors.color("badge.background", .{ 77, 77, 77 }) else ui.Color{ .r = 77, .g = 77, .b = 77 };
+                widget.layout(
+                    wrapper,
+                    ui.Rect{},
+                    ui.Rect.fromFloats(0, 0, @floatFromInt(toolbar.filter_width), 1),
+                    input_fg,
+                    input_bg,
+                    badge_fg,
+                    badge_bg,
+                    palette,
+                );
+            }
+        }
+    }
+    var selection_rendered = false;
+    if (part.viewTitleMenu()) |view_menu| {
+        for (PanelPart.navigationActions(view_menu)) |action| {
+            if (PanelPart.primaryActionHidden(action)) continue;
+            if (menus.SubmenuItemAction.from(action)) |submenu| {
+                if (submenu.is_selection) {
+                    selection_rendered = true;
+                    _ = try renderTitleSelect(part, root, doc, submenu, toolbar.select_width, palette, active_foreground, hover_background);
+                    continue;
+                }
+            }
+            _ = try renderTitleActionButton(part, root, doc, action, palette, hover_background, active_foreground, inactive_foreground);
+        }
+    }
+    if (!selection_rendered) part.destroyTitleSelect();
+    if (toolbar.more) {
+        _ = try renderMoreActionsButton(part, root, doc, palette, hover_background, active_foreground);
+    }
+    if (toolbar.separator > 0) {
+        const separator = try doc.createElement(.div);
+        try separator.setStyle(.{
             .display = .flex,
             .align_items = .center,
             .justify_content = .center,
-            .width = .{ .cells = title_action_width },
+            .width = .{ .cells = @floatFromInt(toolbar.separator) },
             .height = .{ .cells = 1 },
             .flex_shrink = 0,
             .overflow = .hidden,
-            .background = if (hovered) hover_background else null,
-            .color = if (action.enabled()) active_foreground else inactive_foreground,
-            .pointer = if (action.enabled()) .pointer else .default,
+            .color = description_foreground,
+            .dim = true,
         });
-        const icon = if (menus.MenuItemAction.from(action)) |item| item.item.icon orelse "" else "";
-        const label = if (titleActionIcon(icon, action.checked())) |value|
-            (if (palette) |colors| colors.icon(value) else value.fallback)
-        else
-            action.label();
-        _ = try button.appendText(label);
-        _ = try root.appendChild(button);
-        try part.title_action_nodes.append(part.allocator, .{ .id = action.id(), .node = button });
-    };
+        _ = try separator.appendText("│");
+        _ = try root.appendChild(separator);
+    }
+    if (part.title_menu) |panel_menu| {
+        for (PanelPart.navigationActions(panel_menu)) |action| {
+            _ = try renderTitleActionButton(part, root, doc, action, palette, hover_background, active_foreground, inactive_foreground);
+        }
+    }
 
     if (focused_id) |id| {
         const items = if (focused_control.?.action) part.title_action_nodes.items else part.title_nodes.items;
@@ -1307,8 +1576,265 @@ pub fn renderTitle(
             break;
         };
     }
+    if (filter_focused) {
+        if (toolbar.filter) |filter| if (filter.widget(filter.context)) |widget| widget.focus();
+    }
+    if (select_focused) {
+        if (part.title_select) |select| {
+            if (select.currentElement()) |node| _ = node.focus();
+        }
+    }
     try window.ensureLayout();
     part.title_signature = signature;
+}
+
+fn hashTitleAction(hasher: *std.hash.Wyhash, action: IAction) void {
+    hasher.update(action.id());
+    hasher.update(&[_]u8{0});
+    hasher.update(action.label());
+    hasher.update(&[_]u8{0});
+    const checked = action.checked();
+    hasher.update(&[_]u8{
+        @intFromBool(action.enabled()),
+        @intFromBool(checked orelse false),
+        @intFromBool(checked != null),
+    });
+    if (menus.MenuItemAction.from(action)) |item| {
+        if (item.item.icon) |icon| {
+            hasher.update(icon);
+            hasher.update(&[_]u8{0});
+        }
+        hasher.update(&[_]u8{@intFromBool(item.hidden)});
+    } else if (menus.SubmenuItemAction.from(action)) |submenu| {
+        if (submenu.icon) |icon| {
+            hasher.update(icon);
+            hasher.update(&[_]u8{0});
+        }
+        hasher.update(&[_]u8{@intFromBool(submenu.is_selection)});
+        for (submenu.actions) |child| {
+            hasher.update(child.label());
+            hasher.update(&[_]u8{0});
+            const child_checked = child.checked();
+            hasher.update(&[_]u8{
+                @intFromBool(child.enabled()),
+                @intFromBool(child_checked orelse false),
+                @intFromBool(child_checked != null),
+            });
+        }
+    }
+}
+
+fn resolveTitleActionIcon(action: IAction, palette: ?*const theme_colors_mod.ThemeColors) ?[]const u8 {
+    var icon: []const u8 = "";
+    if (menus.MenuItemAction.from(action)) |item| {
+        icon = item.item.icon orelse "";
+        if (action.checked() == true) {
+            if (item.item.toggle_info) |info| if (info.icon) |toggle_icon| {
+                icon = toggle_icon;
+            };
+        }
+    } else if (menus.SubmenuItemAction.from(action)) |submenu| {
+        icon = submenu.icon orelse "";
+    }
+    if (titleActionIcon(icon, action.checked())) |value| {
+        return if (palette) |colors| colors.icon(value) else value.fallback;
+    }
+    return null;
+}
+
+fn renderTitleActionButton(
+    part: *PanelPart,
+    root: *ui.Node,
+    doc: *ui.Document,
+    action: IAction,
+    palette: ?*const theme_colors_mod.ThemeColors,
+    hover_background: ui.Color,
+    active_foreground: ui.Color,
+    inactive_foreground: ui.Color,
+) !*ui.Node {
+    const button = try doc.createElement(.div);
+    try button.setAttribute("role", "button");
+    const tooltip = if (action.tooltip().len != 0) action.tooltip() else action.label();
+    try button.setAttribute("aria-label", tooltip);
+    try button.setAttribute("aria-disabled", if (action.enabled()) "false" else "true");
+    button.setFocusable(true);
+    try button.setTabIndex(if (part.title_action_nodes.items.len == 0) 0 else -1);
+    const hovered = part.hovered_id != null and std.mem.eql(u8, part.hovered_id.?, action.id());
+    try button.setStyle(.{
+        .display = .flex,
+        .align_items = .center,
+        .justify_content = .center,
+        .width = .{ .cells = title_action_width },
+        .height = .{ .cells = 1 },
+        .flex_shrink = 0,
+        .overflow = .hidden,
+        .background = if (hovered and action.enabled()) hover_background else null,
+        .color = if (action.enabled()) active_foreground else inactive_foreground,
+        .pointer = if (action.enabled()) .pointer else .default,
+        .dim = if (!action.enabled()) true else null,
+    });
+    const label = resolveTitleActionIcon(action, palette) orelse action.label();
+    _ = try button.appendText(label);
+    _ = try root.appendChild(button);
+    const owned_id = try part.allocator.dupe(u8, action.id());
+    errdefer part.allocator.free(owned_id);
+    try part.title_action_id_storage.append(part.allocator, owned_id);
+    try part.title_action_nodes.append(part.allocator, .{ .id = owned_id, .node = button });
+    return button;
+}
+
+fn renderMoreActionsButton(
+    part: *PanelPart,
+    root: *ui.Node,
+    doc: *ui.Document,
+    palette: ?*const theme_colors_mod.ThemeColors,
+    hover_background: ui.Color,
+    active_foreground: ui.Color,
+) !*ui.Node {
+    const button = try doc.createElement(.div);
+    try button.setAttribute("role", "button");
+    try button.setAttribute("aria-label", "More Actions...");
+    try button.setAttribute("aria-haspopup", "menu");
+    button.setFocusable(true);
+    try button.setTabIndex(if (part.title_action_nodes.items.len == 0) 0 else -1);
+    const hovered = part.hovered_id != null and std.mem.eql(u8, part.hovered_id.?, more_action_id);
+    try button.setStyle(.{
+        .display = .flex,
+        .align_items = .center,
+        .justify_content = .center,
+        .width = .{ .cells = title_action_width },
+        .height = .{ .cells = 1 },
+        .flex_shrink = 0,
+        .overflow = .hidden,
+        .background = if (hovered) hover_background else null,
+        .color = active_foreground,
+        .pointer = .pointer,
+    });
+    const icon = icon_presentation.codicon(codicons.Codicon.ellipsis, "…");
+    const glyph = if (palette) |colors| colors.icon(icon) else icon.fallback;
+    _ = try button.appendText(glyph);
+    _ = try root.appendChild(button);
+    const owned_id = try part.allocator.dupe(u8, more_action_id);
+    errdefer part.allocator.free(owned_id);
+    try part.title_action_id_storage.append(part.allocator, owned_id);
+    try part.title_action_nodes.append(part.allocator, .{ .id = owned_id, .node = button });
+    return button;
+}
+
+fn onTitleSelectChange(context: ?*anyopaque, _: *ui.UiEvent) void {
+    const part: *PanelPart = @ptrCast(@alignCast(context orelse return));
+    const select = part.title_select orelse return;
+    const index = select.selectedIndex() orelse return;
+    if (index >= part.title_select_actions.items.len) return;
+    const action = part.title_select_actions.items[index];
+    if (!action.enabled()) return;
+    action.execute(null) catch {};
+}
+
+fn renderTitleSelect(
+    part: *PanelPart,
+    root: *ui.Node,
+    doc: *ui.Document,
+    submenu: *const menus.SubmenuItemAction,
+    width: usize,
+    palette: ?*const theme_colors_mod.ThemeColors,
+    foreground: ui.Color,
+    hover_background: ui.Color,
+) !?*ui.Node {
+    _ = foreground;
+    _ = hover_background;
+    var options: std.ArrayList(ui.SelectOption) = .empty;
+    defer options.deinit(part.allocator);
+    part.title_select_actions.clearRetainingCapacity();
+    try part.title_select_actions.ensureTotalCapacity(part.allocator, submenu.actions.len);
+    var selected: usize = 0;
+    var selected_found = false;
+    var options_hasher = std.hash.Wyhash.init(0);
+    for (submenu.actions) |action| {
+        if (base_actions.Separator.isSeparator(action)) continue;
+        const label = action.label();
+        try options.append(part.allocator, .{
+            .label = label,
+            .value = action.id(),
+            .disabled = !action.enabled(),
+        });
+        try part.title_select_actions.append(part.allocator, action);
+        options_hasher.update(label);
+        options_hasher.update(&[_]u8{0});
+        options_hasher.update(action.id());
+        options_hasher.update(&[_]u8{0});
+        options_hasher.update(&[_]u8{@intFromBool(action.enabled())});
+        if (action.checked() == true and !selected_found) {
+            selected = part.title_select_actions.items.len - 1;
+            selected_found = true;
+        }
+    }
+    if (width == 0 or options.items.len == 0) {
+        part.destroyTitleSelect();
+        return null;
+    }
+    if (part.title_select) |select| {
+        if (select.currentElement() == null) part.destroyTitleSelect();
+    }
+    const input_bg = if (palette) |colors| colors.color("input.background", .{ 60, 60, 60 }) else ui.Color{ .r = 60, .g = 60, .b = 60 };
+    const dropdown_fg = if (palette) |colors| colors.color("dropdown.foreground", .{ 204, 204, 204 }) else ui.Color{ .r = 204, .g = 204, .b = 204 };
+    const focus_bg = if (palette) |colors| colors.color("inputOption.activeBackground", .{ 0, 85, 125 }) else ui.Color{ .r = 0, .g = 85, .b = 125 };
+    const popup_bg = if (palette) |colors| colors.color("dropdown.background", .{ 60, 60, 60 }) else ui.Color{ .r = 60, .g = 60, .b = 60 };
+    const popup_border = if (palette) |colors| colors.color("dropdown.border", .{ 110, 110, 110 }) else ui.Color{ .r = 110, .g = 110, .b = 110 };
+    const popup_active_bg = if (palette) |colors| colors.colorOr("list.activeSelectionBackground", colors.color("quickInputList.focusBackground", .{ 4, 57, 94 })) else ui.Color{ .r = 4, .g = 57, .b = 94 };
+    const popup_active_fg = if (palette) |colors| colors.color("list.activeSelectionForeground", .{ 255, 255, 255 }) else ui.Color{ .r = 255, .g = 255, .b = 255 };
+    const option_sig = options_hasher.final();
+    if (part.title_select == null) {
+        const select = try part.allocator.create(ui.Select);
+        errdefer part.allocator.destroy(select);
+        select.* = ui.Select.init(part.allocator);
+        errdefer select.deinit();
+        select.borderless = true;
+        select.color = dropdown_fg;
+        select.background = input_bg;
+        select.focus_background = focus_bg;
+        select.popup_background = popup_bg;
+        select.popup_color = dropdown_fg;
+        select.popup_border_color = popup_border;
+        select.popup_selected_background = popup_bg;
+        select.popup_selected_color = dropdown_fg;
+        select.popup_active_background = popup_active_bg;
+        select.popup_active_color = popup_active_fg;
+        try select.setOptions(options.items);
+        _ = select.select(selected);
+        const node = try select.build(doc, width);
+        try node.addEventListener(.{ .context = part, .change = onTitleSelectChange });
+        part.title_select = select;
+        part.title_select_signature = option_sig;
+    } else {
+        const select = part.title_select.?;
+        select.color = dropdown_fg;
+        select.background = input_bg;
+        select.focus_background = focus_bg;
+        select.popup_background = popup_bg;
+        select.popup_color = dropdown_fg;
+        select.popup_border_color = popup_border;
+        select.popup_selected_background = popup_bg;
+        select.popup_selected_color = dropdown_fg;
+        select.popup_active_background = popup_active_bg;
+        select.popup_active_color = popup_active_fg;
+        if (part.title_select_signature != option_sig) {
+            try select.setOptions(options.items);
+            part.title_select_signature = option_sig;
+        }
+        _ = select.select(selected);
+    }
+    const select = part.title_select.?;
+    const node = select.currentElement() orelse return null;
+    select.width = width;
+    var style = node.style();
+    style.width = .{ .cells = @floatFromInt(width) };
+    style.height = .{ .cells = 1 };
+    style.background = if (select.focused) select.focus_background orelse select.background else select.background;
+    style.color = select.color;
+    try node.setStyle(style);
+    _ = try root.appendChild(node);
+    return node;
 }
 
 /// Terminal presentation of the panel title actions. The menu action keeps its
@@ -1325,6 +1851,12 @@ fn titleActionIcon(icon: []const u8, checked: ?bool) ?icon_presentation.Icon {
     if (std.mem.eql(u8, icon, "ungroup-by-ref-type")) return icon_presentation.codicon(codicons.Codicon.ungroupByRefType, "≡");
     if (std.mem.eql(u8, icon, "list-flat")) return icon_presentation.codicon(codicons.Codicon.listFlat, "≡");
     if (std.mem.eql(u8, icon, "list-tree")) return icon_presentation.codicon(codicons.Codicon.listTree, "⊢");
+    if (std.mem.eql(u8, icon, "clear-all")) return icon_presentation.codicon(codicons.Codicon.clearAll, "×");
+    if (std.mem.eql(u8, icon, "lock")) return icon_presentation.codicon(codicons.Codicon.lock, "L");
+    if (std.mem.eql(u8, icon, "unlock")) return icon_presentation.codicon(codicons.Codicon.unlock, "U");
+    if (std.mem.eql(u8, icon, "gear")) return icon_presentation.codicon(codicons.Codicon.gear, "⚙");
+    if (std.mem.eql(u8, icon, "go-to-file")) return icon_presentation.codicon(codicons.Codicon.goToFile, "⇥");
+    if (std.mem.eql(u8, icon, "empty-window")) return icon_presentation.codicon(codicons.Codicon.emptyWindow, "□");
     return null;
 }
 
@@ -1339,14 +1871,20 @@ pub fn titleContentEnd(part: *const PanelPart, rect: ui.Rect) usize {
     return row.rect.right().min(box.rect.right()).snap();
 }
 
-const title_action_width = 3;
+const title_action_width: usize = 3;
+const more_action_id = "toolbar.toggle.more";
+const filter_default_width: usize = 25;
+const filter_min_width: usize = 8;
+const select_min_width: usize = 14;
+const select_max_width: usize = 28;
+const separator_width: usize = 3;
+const right_padding: usize = 1;
+const title_tabs_min_width: usize = @import("../../../services/layout/browser/layoutService.zig").widthInCells(50);
 
 /// Panel navigation actions occupy the right-hand end of the one-cell title.
 /// The active composite toolbar uses the remaining cells before this boundary.
 pub fn titleActionsStart(part: *const PanelPart, rect: ui.Rect) usize {
-    const groups = part.titleActionGroups();
-    const count = groups[0].len + groups[1].len;
-    const reserve = if (count == 0) 0 else count * title_action_width + 1;
+    const reserve = part.computeToolbarLayout(rect).reserve;
     return rect.x.snap() + (rect.w.snap() -| reserve);
 }
 
