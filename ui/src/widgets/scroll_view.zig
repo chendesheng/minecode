@@ -185,7 +185,7 @@ pub const ScrollView = struct {
     /// must keep `self` alive while the document exists.
     pub fn init(self: *ScrollView, doc: *Document, parent: *Node, options: Options) !void {
         const requested_width = if (options.content_width == 0)
-            options.width
+            0
         else
             options.content_width;
 
@@ -795,7 +795,7 @@ pub const ScrollView = struct {
         self.on_scroll = options.on_scroll;
 
         const requested_width = if (options.content_width == 0)
-            options.width
+            0
         else
             options.content_width;
         var has_vertical = options.scrollbar and options.content_height > options.height;

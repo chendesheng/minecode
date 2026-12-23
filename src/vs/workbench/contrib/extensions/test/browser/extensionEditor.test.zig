@@ -353,6 +353,14 @@ test "ExtensionEditor: mounted pane renders, scrolls, switches tabs and detaches
     const first_row = try window.grid().rowText(allocator, 7);
     defer allocator.free(first_row);
     try std.testing.expect(std.mem.indexOf(u8, first_row, "Extension Guide") != null);
+    // The vertical-only README pane must not scroll horizontally by the
+    // scrollbar column.
+    const body_scroll = pane.body_scroll.?;
+    try std.testing.expectEqual(@as(usize, 0), body_scroll.maxScrollX());
+    var horizontal_wheel = ui.MouseEvent{ .kind = .wheel, .x = 10, .y = 10, .delta_x = 1 };
+    window.document().dispatchMouse(body_scroll.rootNode(), &horizontal_wheel);
+    try std.testing.expectEqual(@as(usize, 0), body_scroll.scrollLeft());
+    try std.testing.expectEqual(@as(f32, 0), body_scroll.contentNode().style().translate_x);
     try std.testing.expect(try pane.handleKey(&.{ .key = .page_down }));
     try std.testing.expect(pane.scroll > 0);
     const scroll_before_mount = pane.scroll;

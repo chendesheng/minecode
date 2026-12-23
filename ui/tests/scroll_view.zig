@@ -52,6 +52,44 @@ test "scroll view clamps, translates and tracks a thumb" {
     try testing.expectEqual(@as(f64, 6), thumb_top);
 }
 
+test "vertical-only scroll view content does not overflow horizontally" {
+    const testing = std.testing;
+    var doc = try Document.init(testing.allocator, .{ .cols = 40, .rows = 12 });
+    defer doc.deinit();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+
+    var view: ScrollView = undefined;
+    try view.init(&doc, root, .{
+        .width = 20,
+        .height = 8,
+        .content_height = 30,
+    });
+
+    try testing.expect(view.has_scrollbar);
+    try testing.expect(!view.has_horizontal_scrollbar);
+    try testing.expectEqual(@as(usize, 19), view.viewportWidth());
+    try testing.expectEqual(@as(usize, 19), view.contentExtentWidth());
+    try testing.expectEqual(@as(usize, 0), view.maxScrollX());
+    var wheel = dom.MouseEvent{ .kind = .wheel, .x = 2, .y = 2, .delta_x = 1 };
+    doc.dispatchMouse(view.rootNode(), &wheel);
+    try testing.expectEqual(@as(usize, 0), view.scrollLeft());
+    try testing.expectEqual(@as(f32, 0), view.content.style().translate_x);
+
+    // Retained vertical-only views reconfigured in place behave the same way.
+    try view.reconfigure(.{
+        .width = 20,
+        .height = 8,
+        .content_height = 30,
+    });
+    try testing.expectEqual(@as(usize, 19), view.viewportWidth());
+    try testing.expectEqual(@as(usize, 19), view.contentExtentWidth());
+    try testing.expectEqual(@as(usize, 0), view.maxScrollX());
+    doc.dispatchMouse(view.rootNode(), &wheel);
+    try testing.expectEqual(@as(usize, 0), view.scrollLeft());
+    try testing.expectEqual(@as(f32, 0), view.content.style().translate_x);
+}
+
 test "scrolling past a long line leaves the first screen row clear for a shorter heading" {
     const t = std.testing;
     var window = try ui.Window.init(t.allocator, .{ .cols = 32, .rows = 2 });
