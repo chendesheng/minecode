@@ -140,25 +140,23 @@ expect screen(.picker) "Show Output Channels"
 type Enter
 expect screen() "Select Output Channel"
 type "Extensions" Enter
-expect screen(.panel) "Extensions"
+# The panel title contains the filter input and channel selector.
+expect screen(.panel,on-row="OUTPUT") "Extensions"
 type Ctrl+F "Cloning into" Enter
-expect screen(.panel) "Extensions  [filter: Cloning into]"
+expect screen(.panel,on-row="OUTPUT") "Cloning into"
 expect screen(.panel) "Cloning into 'repo'"
-type Ctrl+P ">Clear Output Filter"
-expect screen(.picker) "Clear Output Filter"
-type Enter
-type Ctrl+P ">Focus Panel"
-expect screen(.picker) "Focus Panel"
-type Enter
+expect-not screen(.panel) "E2E_GIT_STDOUT"
+
+type Ctrl+F Escape
+expect-not screen(.panel,on-row="OUTPUT") "Cloning into"
 type Ctrl+F "Installing extension from" Enter
 expect screen(.panel) "Installing extension from https://example.test/mock-git-extension.git"
-type Ctrl+P ">Clear Output Filter"
-expect screen(.picker) "Clear Output Filter"
-type Enter
-type Ctrl+P ">Focus Panel"
-expect screen(.picker) "Focus Panel"
-type Enter
+expect-not screen(.panel) "Cloning into 'repo'"
+
+type Ctrl+F Escape
+expect screen(.panel,on-row="OUTPUT") "Filter (e.g."
 type Ctrl+F "E2E_GIT" Enter
-expect screen(.panel) "Extensions  [filter: E2E_GIT]"
+expect screen(.panel,on-row="OUTPUT") "E2E_GIT"
 expect screen(.panel) "E2E_GIT_STDOUT"
 expect screen(.panel) "E2E_GIT_STDERR"
+expect-not screen(.panel) "Installing extension from"
