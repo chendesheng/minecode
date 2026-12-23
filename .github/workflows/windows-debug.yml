@@ -44,9 +44,6 @@ jobs:
         if: ${{ !inputs.build_only }}
         with:
           bun-version: 1.5.0
-      - name: Install ripgrep
-        shell: pwsh
-        run: choco install ripgrep -y --no-progress
       - name: Build Windows executable
         if: ${{ inputs.build_only }}
         shell: pwsh
