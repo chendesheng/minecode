@@ -96,8 +96,8 @@ The five `helix_shell_*` captures use the installed Helix 25.07.1 release
 (`a05c151b`) in a 60 by 12 terminal. After selecting the first three letters
 with `vll`, each shell prompt ran `echo xyz`. The saved file, status line,
 `:echo %{selection}` and `Alt+;` exposed the text, mode, cursor and both
-ends of the selection. These local recordings await verification by the
-pinned GitHub Actions recorder.
+ends of the selection. The [pinned GitHub Actions recorder](https://github.com/chendesheng/minecode/actions/runs/51366044446/job/158698821017)
+verified all five recordings.
 
 ## Scenarios adapted from Vim
 
