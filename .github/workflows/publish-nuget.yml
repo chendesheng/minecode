@@ -48,9 +48,6 @@ jobs:
       version: ${{ steps.source.outputs.version }}
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.x'
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
@@ -107,20 +104,17 @@ jobs:
             echo "version=$version"
             echo "archive=$archive"
           } >> "$GITHUB_OUTPUT"
-      - name: Run packager tests
-        shell: bash
-        run: python scripts/e2e/test_package_nuget.py
       - name: Package Windows release as NuGet tool
-        shell: bash
+        shell: pwsh
         env:
           ARCHIVE: ${{ steps.source.outputs.archive }}
           VERSION: ${{ steps.source.outputs.version }}
-        run: python scripts/package-nuget.py "$ARCHIVE" --version "$VERSION" --out dist/nuget
+        run: ./scripts/package-nuget.ps1 -Archive $env:ARCHIVE -Version $env:VERSION -Out dist/nuget
       - name: Verify package and installed tool
         shell: pwsh
         env:
           PACKAGE_VERSION: ${{ steps.source.outputs.version }}
-        run: python scripts/verify-nuget.py --version $env:PACKAGE_VERSION --packages dist/nuget --install
+        run: ./scripts/verify-nuget.ps1 -Version $env:PACKAGE_VERSION -Packages dist/nuget
       - uses: actions/upload-artifact@v6
         with:
           name: minecode-nuget-${{ steps.source.outputs.version }}
