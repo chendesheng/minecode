@@ -1173,7 +1173,7 @@ pub const Extensions = struct {
     fn initLanguageActors(self: *Extensions) !void {
         const features = self.services.common.language_features.* orelse return;
         const marker_service = self.services.marker_service orelse return;
-        self.language_features_actor = MainThreadLanguageFeatures.init(self.allocator, features, .{
+        self.language_features_actor = try MainThreadLanguageFeatures.init(self.allocator, features, .{
             .context = self,
             .request = languageFeaturesRequest,
             .notify = languageFeaturesNotify,

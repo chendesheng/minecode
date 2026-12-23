@@ -357,6 +357,163 @@ pub fn Tests(comptime ViewType: type) type {
             try std.testing.expectEqualStrings("arg", harness.last_command_arg[0..harness.last_command_arg_len]);
         }
 
+        test "SuggestController: accepted trigger-suggest command retriggers the model directly" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const editor = try editor_all.createFromText(allocator, io, "a", "test.txt", 40, 8);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            const Provider = struct {
+                calls: usize = 0,
+                released: usize = 0,
+
+                fn provide(context: *anyopaque, allocator_: std.mem.Allocator, _: ITextModel, _: Position, _: completion.CompletionContext, _: CancellationToken) anyerror!completion.CompletionList {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.calls += 1;
+                    const items = try allocator_.alloc(completion.CompletionItem, 1);
+                    items[0] = .{
+                        .label = "alpha",
+                        .insert_text = "alpha",
+                        .command = .{ .id = "editor.action.triggerSuggest", .title = "Trigger suggest" },
+                    };
+                    return .{ .items = items, .disposable = .{ .context = self, .disposeFn = release } };
+                }
+
+                fn release(context: *anyopaque) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.released += 1;
+                }
+            };
+            var provider = Provider{};
+            const providers = [_]completion.CompletionItemProvider{.{
+                .context = &provider,
+                .provide_completion_items = Provider.provide,
+            }};
+            var harness = makeHarness(editor);
+            const controller = try makeController(allocator, editor, &harness, &providers);
+            defer controller.deinit();
+            _ = try controller.model.triggerExplicit(0);
+            try std.testing.expectEqual(@as(usize, 1), provider.calls);
+            var enter = ui.KeyEvent{ .key = .enter };
+            try std.testing.expect(try controller.handleKey(&enter, 0));
+            try std.testing.expectEqual(@as(usize, 0), harness.command_runs);
+            try std.testing.expectEqual(@as(usize, 2), provider.calls);
+            try std.testing.expectEqual(@as(usize, 1), provider.released);
+            try std.testing.expect(controller.isOpen());
+            try std.testing.expectEqualStrings("alpha", controller.model.selectedItem().?.label);
+        }
+
+        test "SuggestController: asynchronous completion command clears after settlement" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const languages = @import("../../../../common/languages.zig");
+            const platform_commands = @import("../../../../../platform/commands/common/commands.zig");
+            const editor = try editor_all.createFromText(allocator, io, "a", "test.txt", 40, 8);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            const Provider = struct {
+                disposed: bool = false,
+
+                fn provide(context: *anyopaque, allocator_: std.mem.Allocator, _: ITextModel, _: Position, _: completion.CompletionContext, _: CancellationToken) anyerror!completion.CompletionList {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    const items = try allocator_.alloc(completion.CompletionItem, 1);
+                    items[0] = .{
+                        .label = "alpha",
+                        .insert_text = "alpha",
+                        .command = .{ .id = "test.async", .title = "Async" },
+                    };
+                    return .{ .items = items, .disposable = .{ .context = self, .disposeFn = release } };
+                }
+
+                fn release(context: *anyopaque) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.disposed = true;
+                }
+            };
+            const AsyncHost = struct {
+                calls: usize = 0,
+                pending: ?platform_commands.Completion = null,
+
+                fn execute(_: *anyopaque, _: languages.Command) anyerror!void {}
+
+                fn executeWithCompletion(context: *anyopaque, _: languages.Command, completion_value: platform_commands.Completion) anyerror!void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.calls += 1;
+                    self.pending = completion_value;
+                }
+            };
+            var provider = Provider{};
+            const providers = [_]completion.CompletionItemProvider{.{
+                .context = &provider,
+                .provide_completion_items = Provider.provide,
+            }};
+            var harness = makeHarness(editor);
+            var async_host = AsyncHost{};
+            const controller = try SuggestController.init(allocator, editor, &providers, .{
+                .context = &harness,
+                .text_height = Harness.textHeight,
+                .visible_row_of = Harness.visibleRowOf,
+                .request_frame = Harness.requestFrame,
+                .focus_editor = Harness.focusEditor,
+                .has_editor_focus = Harness.hasEditorFocus,
+                .commands = .{ .context = &async_host, .execute = AsyncHost.execute, .execute_with_completion = AsyncHost.executeWithCompletion },
+            });
+            defer controller.deinit();
+            var queue = @import("../../../../../base/common/windowDispatch.zig").Queue{ .io = io };
+            controller.attachWindow(&queue);
+            _ = try controller.model.triggerExplicit(0);
+            var enter = ui.KeyEvent{ .key = .enter };
+            try std.testing.expect(try controller.handleKey(&enter, 0));
+            try std.testing.expectEqual(@as(usize, 1), async_host.calls);
+            try std.testing.expect(!provider.disposed);
+            const pending = async_host.pending orelse return error.MissingCommandCompletion;
+            async_host.pending = null;
+            pending.finish(pending.context, null);
+            try std.testing.expect(provider.disposed);
+        }
+
+        test "SuggestController: cancel retains completion list caches until clear" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const editor = try editor_all.createFromText(allocator, io, "a", "test.txt", 40, 8);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            const Provider = struct {
+                released: usize = 0,
+
+                fn provide(context: *anyopaque, allocator_: std.mem.Allocator, _: ITextModel, _: Position, _: completion.CompletionContext, _: CancellationToken) anyerror!completion.CompletionList {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    const items = try allocator_.alloc(completion.CompletionItem, 1);
+                    items[0] = .{ .label = "alpha", .insert_text = "alpha" };
+                    return .{ .items = items, .disposable = .{ .context = self, .disposeFn = release } };
+                }
+
+                fn release(context: *anyopaque) void {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    self.released += 1;
+                }
+            };
+            var provider = Provider{};
+            const providers = [_]completion.CompletionItemProvider{.{
+                .context = &provider,
+                .provide_completion_items = Provider.provide,
+            }};
+            var harness = makeHarness(editor);
+            const controller = try makeController(allocator, editor, &harness, &providers);
+            defer controller.deinit();
+            _ = try controller.model.triggerExplicit(0);
+            controller.model.cancel();
+            try std.testing.expectEqual(@as(usize, 0), provider.released);
+            controller.cancel();
+            try std.testing.expectEqual(@as(usize, 1), provider.released);
+        }
+
         test "SuggestController: deferred provider results refilter the open session" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;

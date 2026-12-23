@@ -20,6 +20,9 @@ const SnippetController2 = @import("../../snippet/browser/snippetController2.zig
 const OvertypingCapturer = @import("./suggestOvertypingCapturer.zig").OvertypingCapturer;
 const suggestWidget = @import("./suggestWidget.zig");
 
+/// Upstream `TriggerSuggestAction.id`.
+pub const trigger_suggest_action_id = "editor.action.triggerSuggest";
+
 pub const SuggestControllerHost = struct {
     context: *anyopaque,
     text_height: *const fn (context: *anyopaque) usize,
@@ -65,6 +68,7 @@ pub const SuggestController = struct {
     config_listener: ?usize = null,
     word_provider: @import("wordBasedSuggestions.zig").WordBasedCompletionProvider = .{},
     fallback_providers: [1]completion.CompletionItemProvider = undefined,
+    command_tasks: std.ArrayList(*CompletionCommandTask) = .empty,
 
     pub fn init(
         allocator: Allocator,
@@ -219,6 +223,7 @@ pub const SuggestController = struct {
         self.will_type_listener = null;
         self.model.unregisterListeners();
         self.model.cancel();
+        self.model.clear();
         self.choice_active = false;
         self.overtyping_capturer.reset();
         self.hideWidget();
@@ -235,6 +240,8 @@ pub const SuggestController = struct {
     }
 
     pub fn deinit(self: *SuggestController) void {
+        for (self.command_tasks.items) |task| task.controller = null;
+        self.command_tasks.deinit(self.allocator);
         if (self.view_listeners) |listeners| listeners.dispose(self.editor);
         self.unmountView();
         if (self.config_listener) |id| self.editor.on_did_change_configuration.unlisten(id);
@@ -547,21 +554,25 @@ pub const SuggestController = struct {
         if (!self.model_attached) return;
         self.overtyping_capturer.unlock();
         self.model.cancel();
+        self.model.clear();
         self.hideWidget();
         self.layoutWidgets();
     }
 
     fn acceptSelected(self: *SuggestController, toggle_mode: bool) !bool {
         const host = self.host orelse return false;
-        defer self.model.clearAcceptedCompletionDisposables();
         const selected_item = self.model.selectedItem();
-        // Accepting resets the suggest session arena, which owns the command
-        // strings and arguments. Keep an owned copy for execution afterwards,
-        // like upstream's retained JS CompletionItem.
+        // Terminal adaptation: accepting resets the suggest session arena,
+        // while upstream's JS CompletionItem keeps these strings alive until
+        // the command task settles.
         var command_arena = std.heap.ArenaAllocator.init(self.allocator);
         defer command_arena.deinit();
         const completion_command = if (selected_item) |item|
             if (item.command) |command| try cloneCompletionCommand(command_arena.allocator(), command) else null
+        else
+            null;
+        const completion_extension_id = if (selected_item) |item|
+            if (item.extension_id) |id| try command_arena.allocator().dupe(u8, id) else null
         else
             null;
         const old_suspend = self.model.suspend_events;
@@ -574,21 +585,23 @@ pub const SuggestController = struct {
                     self.editor.pushUndoStop();
                     try self.snippetController().?.insert(item.insert_text, .{});
                     self.editor.pushUndoStop();
-                    self.runCompletionCommand(completion_command);
                     self.model.cancel();
                     self.hideWidget();
-                    try self.maybeShowChoice();
                     host.focus_editor(host.context);
+                    const pending = self.runCompletionCommand(completion_command, completion_extension_id);
+                    if (!pending) self.model.clear();
+                    try self.maybeShowChoice();
                     self.layoutWidgets();
                     return true;
                 }
             }
         }
         if (try self.model.acceptWithMode(toggle_mode)) |_| {
-            self.runCompletionCommand(completion_command);
             self.overtyping_capturer.unlock();
             self.hideWidget();
             host.focus_editor(host.context);
+            const pending = self.runCompletionCommand(completion_command, completion_extension_id);
+            if (!pending) self.model.clear();
             if (was_choice) {
                 self.choice_active = false;
                 if (self.hasSnippetSession()) _ = try self.nextSnippetPlaceholder();
@@ -603,10 +616,84 @@ pub const SuggestController = struct {
         return false;
     }
 
-    fn runCompletionCommand(self: *SuggestController, command: ?completion.CompletionCommand) void {
-        const value = command orelse return;
-        const commands = self.host.?.commands orelse return;
-        commands.execute(commands.context, .{ .id = value.id, .title = value.title, .arguments = value.arguments }) catch {};
+    /// Executes the accepted item's completion command. Returns true when an
+    /// asynchronous command task owns the eventual `model.clear()` call.
+    fn runCompletionCommand(self: *SuggestController, command: ?completion.CompletionCommand, extension_id: ?[]const u8) bool {
+        const value = command orelse return false;
+        if (std.mem.eql(u8, value.id, trigger_suggest_action_id)) {
+            // Upstream SuggestController._insertSuggestion retriggers the
+            // model directly instead of going through the command service.
+            _ = self.model.triggerAutoRetrigger(0) catch |err| {
+                self.reportCommandError(value.id, extension_id, err);
+                return false;
+            };
+            if (self.model.isOpen() and !self.model.isLoading()) self.showWidget();
+            return false;
+        }
+        const commands = self.host.?.commands orelse return false;
+        const command_value = @import("../../../common/languages.zig").Command{
+            .id = value.id,
+            .title = value.title,
+            .arguments = value.arguments,
+        };
+        if (commands.execute_with_completion) |execute| {
+            const task = self.allocator.create(CompletionCommandTask) catch |err| {
+                self.reportCommandError(value.id, extension_id, err);
+                return false;
+            };
+            const command_id = self.allocator.dupe(u8, value.id) catch |err| {
+                self.allocator.destroy(task);
+                self.reportCommandError(value.id, extension_id, err);
+                return false;
+            };
+            const extension_copy: ?[]u8 = if (extension_id) |id| blk: {
+                break :blk self.allocator.dupe(u8, id) catch |err| {
+                    self.allocator.free(command_id);
+                    self.allocator.destroy(task);
+                    self.reportCommandError(value.id, extension_id, err);
+                    return false;
+                };
+            } else null;
+            task.* = .{
+                .controller = self,
+                .allocator = self.allocator,
+                .command_id = command_id,
+                .extension_id = extension_copy,
+            };
+            self.command_tasks.append(self.allocator, task) catch |err| {
+                self.allocator.free(command_id);
+                if (extension_copy) |id| self.allocator.free(id);
+                self.allocator.destroy(task);
+                self.reportCommandError(value.id, extension_id, err);
+                return false;
+            };
+            execute(commands.context, command_value, .{ .context = task, .finish = CompletionCommandTask.complete }) catch |err| {
+                // A handler returning an error must not complete the callback.
+                if (std.mem.indexOfScalar(*CompletionCommandTask, self.command_tasks.items, task)) |index| {
+                    _ = self.command_tasks.orderedRemove(index);
+                    self.allocator.free(task.command_id);
+                    if (task.extension_id) |id| self.allocator.free(id);
+                    self.allocator.destroy(task);
+                }
+                self.reportCommandError(value.id, extension_id, err);
+                return false;
+            };
+            return true;
+        }
+        commands.execute(commands.context, command_value) catch |err| {
+            self.reportCommandError(value.id, extension_id, err);
+            return false;
+        };
+        return false;
+    }
+
+    fn reportCommandError(self: *SuggestController, command_id: []const u8, extension_id: ?[]const u8, err: anyerror) void {
+        _ = self;
+        if (extension_id) |id| {
+            std.log.scoped(.suggest).err("Extension command {s} from {s} failed: {s}", .{ command_id, id, @errorName(err) });
+        } else {
+            std.log.scoped(.suggest).err("Completion command {s} failed: {s}", .{ command_id, @errorName(err) });
+        }
     }
 
     fn maybeShowChoice(self: *SuggestController) !void {
@@ -639,6 +726,35 @@ pub const SuggestController = struct {
         if (!self.model.isOpen()) self.overtyping_capturer.unlock();
         self.widget.hide();
         self.layoutWidgets();
+    }
+};
+
+/// Owns the deferred clear of `SuggestModel._completionDisposables` after an
+/// asynchronous completion command settles, mirroring upstream
+/// `Promise.all(tasks).finally(() => this.model.clear())`.
+const CompletionCommandTask = struct {
+    controller: ?*SuggestController,
+    allocator: Allocator,
+    command_id: []u8,
+    extension_id: ?[]u8,
+
+    fn complete(context: *anyopaque, result: ?anyerror) void {
+        const self: *CompletionCommandTask = @ptrCast(@alignCast(context));
+        const allocator = self.allocator;
+        const controller = self.controller;
+        self.controller = null;
+        if (controller) |owner| {
+            if (std.mem.indexOfScalar(*CompletionCommandTask, owner.command_tasks.items, self)) |index| {
+                _ = owner.command_tasks.orderedRemove(index);
+            }
+            if (result) |err| owner.reportCommandError(self.command_id, self.extension_id, err);
+            owner.model.clear();
+        } else if (result) |err| {
+            std.log.scoped(.suggest).warn("Completion command {s} failed after controller disposal: {s}", .{ self.command_id, @errorName(err) });
+        }
+        allocator.free(self.command_id);
+        if (self.extension_id) |id| allocator.free(id);
+        allocator.destroy(self);
     }
 };
 
@@ -749,7 +865,7 @@ fn suggestAction(comptime id: []const u8, comptime title: []const u8, comptime o
 }
 
 pub const editor_actions = [_]actions.Action2{
-    suggestAction("editor.action.triggerSuggest", "Trigger Suggest", .trigger),
+    suggestAction(trigger_suggest_action_id, "Trigger Suggest", .trigger),
     suggestAction("acceptSelectedSuggestion", "Accept Selected Suggestion", .accept),
     suggestAction("acceptAlternativeSelectedSuggestion", "Accept Alternative Selected Suggestion", .accept_alternative),
     suggestAction("hideSuggestWidget", "Hide Suggest Widget", .cancel),

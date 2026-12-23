@@ -133,7 +133,7 @@ test "mainThreadLanguageFeatures: hover registration and provider call" {
     defer features.deinit();
     var fake = Fake{ .arena = std.heap.ArenaAllocator.init(allocator) };
     defer fake.arena.deinit();
-    var actor = MainThreadLanguageFeatures.init(allocator, &features, .{
+    var actor = try MainThreadLanguageFeatures.init(allocator, &features, .{
         .context = &fake,
         .request = Fake.request,
         .notify = Fake.notify,
@@ -166,7 +166,7 @@ test "mainThreadLanguageFeatures: completion registration and result conversion"
     defer features.deinit();
     var fake = Fake{ .arena = std.heap.ArenaAllocator.init(allocator) };
     defer fake.arena.deinit();
-    var actor = MainThreadLanguageFeatures.init(allocator, &features, .{
+    var actor = try MainThreadLanguageFeatures.init(allocator, &features, .{
         .context = &fake,
         .request = Fake.request,
         .notify = Fake.notify,
@@ -212,7 +212,7 @@ test "mainThreadLanguageFeatures: completion items decode suggestion commands" {
     defer features.deinit();
     var fake = Fake{ .arena = std.heap.ArenaAllocator.init(allocator) };
     defer fake.arena.deinit();
-    var actor = MainThreadLanguageFeatures.init(allocator, &features, .{
+    var actor = try MainThreadLanguageFeatures.init(allocator, &features, .{
         .context = &fake,
         .request = Fake.request,
         .notify = Fake.notify,
@@ -226,7 +226,7 @@ test "mainThreadLanguageFeatures: completion items decode suggestion commands" {
         .{ .json = selectors },
         .{ .json = .{ .array = std.json.Array.init(arena.allocator()) } },
         .{ .json = .{ .bool = false } },
-        .{ .json = .{ .object = .empty } },
+        .{ .json = .{ .string = "fixture.ext" } },
     };
     _ = try actor.invoke("$registerCompletionsProvider", &register_args, null, arena.allocator());
     const providers = try features.completion_provider.ordered(arena.allocator(), model.model, false);
@@ -246,6 +246,7 @@ test "mainThreadLanguageFeatures: completion items decode suggestion commands" {
     );
     defer direct.dispose();
     const direct_command = direct.items[0].command.?;
+    try std.testing.expectEqualStrings("fixture.ext", direct.items[0].extension_id.?);
     try std.testing.expectEqualStrings("test.afterAccept", direct_command.id);
     try std.testing.expectEqualStrings("", direct_command.title);
     try std.testing.expectEqual(@as(i64, 3), direct_command.arguments.?.array.items[0].integer);
@@ -265,6 +266,7 @@ test "mainThreadLanguageFeatures: completion items decode suggestion commands" {
     );
     defer delegated.dispose();
     const delegated_command = delegated.items[0].command.?;
+    try std.testing.expectEqualStrings("fixture.ext", delegated.items[0].extension_id.?);
     try std.testing.expectEqualStrings("__vscDelegatingCommand", delegated_command.id);
     try std.testing.expectEqual(@as(usize, 1), delegated_command.arguments.?.array.items.len);
     try std.testing.expectEqualStrings("__vscCachedCommand", delegated_command.arguments.?.array.items[0].string);
@@ -280,6 +282,7 @@ test "mainThreadLanguageFeatures: completion items decode suggestion commands" {
         CancellationToken.None,
     );
     defer plain.dispose();
+    try std.testing.expectEqualStrings("fixture.ext", plain.items[0].extension_id.?);
     try std.testing.expect(plain.items[0].command == null);
 }
 
@@ -291,7 +294,7 @@ test "mainThreadLanguageFeatures: declaration, implementation and type definitio
     defer features.deinit();
     var fake = Fake{ .arena = std.heap.ArenaAllocator.init(allocator) };
     defer fake.arena.deinit();
-    var actor = MainThreadLanguageFeatures.init(allocator, &features, .{
+    var actor = try MainThreadLanguageFeatures.init(allocator, &features, .{
         .context = &fake,
         .request = Fake.request,
         .notify = Fake.notify,
@@ -346,7 +349,7 @@ test "mainThreadLanguageFeatures: reference registration and result conversion" 
     defer features.deinit();
     var fake = Fake{ .arena = std.heap.ArenaAllocator.init(allocator) };
     defer fake.arena.deinit();
-    var actor = MainThreadLanguageFeatures.init(allocator, &features, .{
+    var actor = try MainThreadLanguageFeatures.init(allocator, &features, .{
         .context = &fake,
         .request = Fake.request,
         .notify = Fake.notify,
@@ -435,7 +438,7 @@ test "mainThreadLanguageFeatures: CodeLens async provide resolve change and rele
     var features = LanguageFeaturesService.init(a);
     defer features.deinit();
     var proxy: Proxy = .{};
-    var actor = MainThreadLanguageFeatures.init(a, &features, .{ .context = &proxy, .request = Proxy.request, .notify = Proxy.notify, .request_async = Proxy.asyncRequest });
+    var actor = try MainThreadLanguageFeatures.init(a, &features, .{ .context = &proxy, .request = Proxy.request, .notify = Proxy.notify, .request_async = Proxy.asyncRequest });
     defer actor.deinit();
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
@@ -528,7 +531,7 @@ test "mainThreadLanguageFeatures: document highlight actors preserve UTF-16 rang
     var features = LanguageFeaturesService.init(a);
     defer features.deinit();
     var proxy: Proxy = .{};
-    var actor = MainThreadLanguageFeatures.init(a, &features, .{ .context = &proxy, .request = Proxy.request, .notify = Fake.notify, .request_async = Proxy.asyncRequest });
+    var actor = try MainThreadLanguageFeatures.init(a, &features, .{ .context = &proxy, .request = Proxy.request, .notify = Fake.notify, .request_async = Proxy.asyncRequest });
     defer actor.deinit();
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
@@ -698,7 +701,7 @@ test "mainThreadLanguageFeatures: document links provide, async request, resolve
     defer features.deinit();
     var proxy = Proxy{ .arena = std.heap.ArenaAllocator.init(a) };
     defer proxy.arena.deinit();
-    var actor = MainThreadLanguageFeatures.init(a, &features, .{ .context = &proxy, .request = Proxy.request, .notify = Proxy.notify, .request_async = Proxy.asyncRequest });
+    var actor = try MainThreadLanguageFeatures.init(a, &features, .{ .context = &proxy, .request = Proxy.request, .notify = Proxy.notify, .request_async = Proxy.asyncRequest });
     defer actor.deinit();
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
@@ -810,7 +813,7 @@ test "mainThreadLanguageFeatures: linked ranges and color edits round-trip UTF-1
     var features = LanguageFeaturesService.init(a);
     defer features.deinit();
     var proxy: Proxy = .{};
-    var actor = MainThreadLanguageFeatures.init(a, &features, .{ .context = &proxy, .request = Proxy.request, .notify = Proxy.notify });
+    var actor = try MainThreadLanguageFeatures.init(a, &features, .{ .context = &proxy, .request = Proxy.request, .notify = Proxy.notify });
     defer actor.deinit();
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();

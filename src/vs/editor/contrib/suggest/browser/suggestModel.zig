@@ -34,6 +34,9 @@ pub const Trigger = enum {
     quick,
     character,
     explicit,
+    /// Auto-retrigger from `SuggestController._insertSuggestion` when an
+    /// accepted item's command is `editor.action.triggerSuggest`.
+    retrigger,
 };
 
 const IDisposable = @import("../../../../base/common/lifecycle.zig").IDisposable;
@@ -82,7 +85,10 @@ pub const SuggestModel = struct {
     registry: ?*CompletionRegistry = null,
     active_providers: []const completion.CompletionItemProvider = &.{},
     arena: std.heap.ArenaAllocator,
-    accepted_completion_disposables: std.ArrayList(IDisposable) = .empty,
+    /// Mirror of upstream `SuggestModel._completionDisposables`: completion
+    /// list caches are retained across cancel/retrigger sessions and released
+    /// only by `clear()` or disposal.
+    completion_disposables: std.ArrayList(IDisposable) = .empty,
     completion: ?CompletionModel = null,
     session: ?Session = null,
     resolving: ?*const completion.CompletionItem = null,
@@ -176,11 +182,16 @@ pub const SuggestModel = struct {
         // Discard lists and outstanding requests while the old provider lives.
         if (!self.editor.hasModel() or self.registry == null or !self.registry.?.has(self.editor.model)) {
             self.cancel();
+            // Terminal adaptation: extension providers unregister before
+            // their RPC proxy is released, so release provider-owned caches
+            // before dropping the old session.
+            self.clear();
         } else {
             // A retrigger preserves automatic invocation after punctuation,
             // but no longer restricts providers to the original character.
             const trigger = self.trigger;
             self.cancel();
+            self.clear();
             _ = try self.triggerNow(time_compat.milliTimestamp(self.editor.clockIo()), trigger, null);
         }
         self.notifyChanged();
@@ -204,8 +215,8 @@ pub const SuggestModel = struct {
     pub fn deinit(self: *SuggestModel) void {
         self.unregisterListeners();
         self.resetSession();
-        self.clearAcceptedCompletionDisposables();
-        self.accepted_completion_disposables.deinit(self.allocator);
+        self.clear();
+        self.completion_disposables.deinit(self.allocator);
         self.memory.deinit();
         self.arena.deinit();
     }
@@ -289,9 +300,11 @@ pub const SuggestModel = struct {
 
     fn onFocusChanged(context: *anyopaque, event: *const ViewFocusChangedEvent) bool {
         const self: *SuggestModel = @ptrCast(@alignCast(context));
-        if (!event.isFocused and (self.open or self.hasPendingTrigger())) {
+        if (!event.isFocused) {
+            const changed = self.open or self.hasPendingTrigger();
             self.cancel();
-            self.notifyChanged();
+            self.clear();
+            if (changed) self.notifyChanged();
         }
         return false;
     }
@@ -430,6 +443,13 @@ pub const SuggestModel = struct {
         return try self.triggerNow(now_ms, .explicit, null);
     }
 
+    /// Upstream `model.trigger({ auto: true, retrigger: true })` used by
+    /// `SuggestController._insertSuggestion` for the trigger-suggest command.
+    pub fn triggerAutoRetrigger(self: *SuggestModel, now_ms: i64) !bool {
+        self.setDeadline(null);
+        return try self.triggerNow(now_ms, .retrigger, null);
+    }
+
     pub fn triggerCharacter(self: *SuggestModel, ch: u8, now_ms: i64) !bool {
         if (!self.suggest_on_trigger_characters or !self.isProviderTriggerCharacter(ch)) return false;
         self.setDeadline(null);
@@ -549,12 +569,12 @@ pub const SuggestModel = struct {
         return self.acceptWithMode(false);
     }
 
-    /// Completion commands may refer to provider-owned items (for example
-    /// converted extension commands). Keep those lists alive until the
-    /// controller has executed the accepted item's command.
-    pub fn clearAcceptedCompletionDisposables(self: *SuggestModel) void {
-        for (self.accepted_completion_disposables.items) |item| item.dispose();
-        self.accepted_completion_disposables.clearRetainingCapacity();
+    /// Upstream `SuggestModel.clear()`: dispose all retained completion list
+    /// caches. This is separate from `cancel()` so command execution can still
+    /// reference provider-owned data until the controller finishes the task.
+    pub fn clear(self: *SuggestModel) void {
+        for (self.completion_disposables.items) |item| item.dispose();
+        self.completion_disposables.clearRetainingCapacity();
     }
 
     pub fn acceptWithMode(self: *SuggestModel, toggle_mode: bool) !?AcceptResult {
@@ -641,7 +661,7 @@ pub const SuggestModel = struct {
                 try self.editor.setSelections(selections_after);
             }
         }
-        self.resetSessionKeepingLists();
+        self.cancel();
         return .{};
     }
 
@@ -671,7 +691,7 @@ pub const SuggestModel = struct {
             .overwrite_after = overwrite_after,
             .overtyping_capturer = self.overtyping_capturer,
         });
-        self.resetSessionKeepingLists();
+        self.cancel();
         return .{ .inserted_snippet = true };
     }
 
@@ -788,7 +808,7 @@ pub const SuggestModel = struct {
         model.selection_enabled = switch (self.selection_mode) {
             .never => self.trigger == .explicit,
             .trigger => self.trigger == .character or self.trigger == .explicit,
-            .quick => self.trigger == .quick or self.trigger == .explicit,
+            .quick => self.trigger == .quick or self.trigger == .retrigger or self.trigger == .explicit,
             .first, .always => true,
         };
         model.selection = SuggestMemory.first(model.prefix, model.filtered.items);
@@ -804,12 +824,18 @@ pub const SuggestModel = struct {
     }
 
     fn acceptRequestResult(self: *SuggestModel, request_context: *anyopaque, result: anyerror!completion.CompletionList) !void {
-        const session = if (self.session) |*value| value else return;
+        var pending_list: ?completion.CompletionList = null;
+        if (result) |list| pending_list = list else |_| {}
+        const session = if (self.session) |*value| value else {
+            if (pending_list) |list| list.dispose();
+            return;
+        };
         for (session.pending.items, 0..) |pending, index| {
             if (pending.request.context != request_context) continue;
             _ = session.pending.orderedRemove(index);
             pending.request.cancel(request_context);
-            if (result) |list| {
+            if (pending_list) |list| {
+                pending_list = null;
                 // Appending may move the backing items. The new focus event
                 // resolves the selected item on the rebuilt list.
                 self.cancelResolve();
@@ -821,9 +847,12 @@ pub const SuggestModel = struct {
                     copy.provider_index = pending.provider_index;
                     try session.items.append(session.allocator, copy);
                 }
-            } else |_| {}
+            }
             break;
-        } else return;
+        } else {
+            if (pending_list) |list| list.dispose();
+            return;
+        }
 
         const position = self.editor.modelCursorPosition();
         var line = try self.editor.model.getLineContent(position.lineNumber);
@@ -857,14 +886,6 @@ pub const SuggestModel = struct {
     }
 
     fn resetSession(self: *SuggestModel) void {
-        self.resetSessionInternal(false);
-    }
-
-    fn resetSessionKeepingLists(self: *SuggestModel) void {
-        self.resetSessionInternal(true);
-    }
-
-    fn resetSessionInternal(self: *SuggestModel, keep_lists: bool) void {
         self.cancelResolve();
         self.refilter_task.schedule(null);
         if (self.completion) |*model| model.deinit();
@@ -873,12 +894,10 @@ pub const SuggestModel = struct {
         self.empty_explicit = false;
         if (self.session) |*session| {
             for (session.pending.items) |pending| pending.request.cancel(pending.request.context);
-            if (keep_lists) {
-                for (session.lists.items) |list| {
-                    self.accepted_completion_disposables.append(self.allocator, list) catch list.dispose();
-                }
-                session.lists.clearRetainingCapacity();
+            for (session.lists.items) |list| {
+                self.completion_disposables.append(self.allocator, list) catch list.dispose();
             }
+            session.lists.clearRetainingCapacity();
             session.deinit();
         }
         self.session = null;

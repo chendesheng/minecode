@@ -161,7 +161,7 @@ pub const CommandRegistry = struct {
     /// Language-provider command execution host backed directly by this
     /// registry, instead of a terminal-window callback.
     pub fn commandHost(self: *CommandRegistry) @import("../../editor/common/languages.zig").CommandHost {
-        return .{ .context = self, .execute = executeHostCommand };
+        return .{ .context = self, .execute = executeHostCommand, .execute_with_completion = executeHostCommandWithCompletion };
     }
 
     pub fn get(self: *const CommandRegistry, id: []const u8) ?platform_commands.Command {
@@ -342,4 +342,25 @@ fn executeHostCommand(context: *anyopaque, command: @import("../../editor/common
     if (command.arguments) |args| {
         try registered.executeWithArgument(@import("../../platform/commands/common/commands.zig").CommandArgument.from(std.json.Value, &args));
     } else try registered.execute();
+}
+
+fn executeHostCommandWithCompletion(context: *anyopaque, command: @import("../../editor/common/languages.zig").Command, completion: @import("../../editor/common/languages.zig").CommandCompletion) anyerror!void {
+    const self: *CommandRegistry = @ptrCast(@alignCast(context));
+    const registered = self.get(command.id) orelse return error.CommandNotFound;
+    const platform_completion: @import("../../platform/commands/common/commands.zig").Completion = .{
+        .context = completion.context,
+        .finish = completion.finish,
+    };
+    const values: []const std.json.Value = if (command.arguments) |args|
+        if (args == .array) args.array.items else &.{}
+    else
+        &.{};
+    if (registered.run_async) |handler| return handler(registered.context, values, platform_completion);
+    if (command.arguments) |args| {
+        const argument: @import("../../platform/commands/common/commands.zig").CommandArgument = .from(std.json.Value, &args);
+        try registered.executeWithArgument(argument);
+    } else {
+        try registered.execute();
+    }
+    platform_completion.finish(platform_completion.context, null);
 }

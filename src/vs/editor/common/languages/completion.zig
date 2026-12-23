@@ -38,6 +38,8 @@ pub const CompletionCommand = struct {
 
 pub const CompletionItem = struct {
     label: []const u8,
+    /// Extension that provided this item, used for command error attribution.
+    extension_id: ?[]const u8 = null,
     cache_id: ?[2]u32 = null,
     structured_label: bool = false,
     label_detail: ?[]const u8 = null,

@@ -82,6 +82,7 @@ const CompletionState = struct {
     registration: *Registration,
     trigger_characters: []const []const u8,
     supports_resolve: bool,
+    extension_id: ?[]const u8,
 };
 const LocationState = struct { registration: *Registration };
 const ReferenceState = struct { registration: *Registration };
@@ -665,6 +666,7 @@ pub const MainThreadLanguageFeatures = struct {
     allocator: Allocator,
     features: *features_mod.LanguageFeaturesService,
     proxy: HostProxy,
+    completion_cache_liveness: *CompletionCacheLiveness,
     /// Synchronous lookup for already-resolved target models. Provider wire
     /// ranges use UTF-16 columns; converting against the target model keeps
     /// the editor-facing range UTF-8 when a reference points to another file.
@@ -679,11 +681,14 @@ pub const MainThreadLanguageFeatures = struct {
     model_position_commands: std.ArrayList(*ModelPositionCommandRequest) = .empty,
     code_action_commands: std.ArrayList(*CodeActionCommandRequest) = .empty,
 
-    pub fn init(allocator: Allocator, features: *features_mod.LanguageFeaturesService, proxy: HostProxy) MainThreadLanguageFeatures {
+    pub fn init(allocator: Allocator, features: *features_mod.LanguageFeaturesService, proxy: HostProxy) !MainThreadLanguageFeatures {
+        const liveness = try allocator.create(CompletionCacheLiveness);
+        liveness.* = .{ .allocator = allocator };
         return .{
             .allocator = allocator,
             .features = features,
             .proxy = proxy,
+            .completion_cache_liveness = liveness,
             .registrations = std.AutoHashMap(u32, *Registration).init(allocator),
             .code_lens_events = std.AutoHashMap(u32, *CodeLensState).init(allocator),
             .folding_events = .init(allocator),
@@ -710,6 +715,7 @@ pub const MainThreadLanguageFeatures = struct {
         self.folding_events.deinit();
         self.semantic_events.deinit();
         self.inlay_events.deinit();
+        self.completion_cache_liveness.invalidate();
     }
 
     pub fn executeCodeLensCommand(self: *MainThreadLanguageFeatures, document: *EditorDocument, resolve_count: ?usize, commands: *CommandRegistry, queue: *WindowDispatch.Queue) !rpc.HandlerReply {
@@ -928,10 +934,12 @@ pub const MainThreadLanguageFeatures = struct {
         const registration = try self.createRegistration(arena, handle);
         const state = try registration.arena.allocator().create(CompletionState);
         const triggers = try stringArray(registration.arena.allocator(), jsonArg(args, 2));
+        const extension_id = extensionIdArg(args, 4);
         state.* = .{
             .registration = registration,
             .trigger_characters = triggers,
             .supports_resolve = boolArg(args, 3),
+            .extension_id = if (extension_id.len > 0) try registration.arena.allocator().dupe(u8, extension_id) else null,
         };
         registration.disposable = try self.features.completion_provider.register(parsed, .{
             .context = state,
@@ -1580,32 +1588,62 @@ pub const MainThreadLanguageFeatures = struct {
         const scratch = arena.allocator();
         const args = try completionArgs(scratch, state.registration.handle, model, position, trigger);
         const reply = self.call(scratch, "$provideCompletionItems", args, token, timeout_default_ms) catch return .{};
-        return parseCompletionReply(allocator, self.allocator, self.proxy, state.registration.handle, model, reply);
+        return parseCompletionReply(allocator, self.allocator, self.proxy, state.registration.handle, model, reply, state.extension_id, self.completion_cache_liveness);
     }
+
+    /// Keeps completion cache context alive across extension-host restarts and
+    /// teardown: once invalidated, retained caches skip the RPC release and
+    /// only release their local state.
+    const CompletionCacheLiveness = struct {
+        allocator: Allocator,
+        references: usize = 1,
+        live: bool = true,
+
+        fn retain(self: *CompletionCacheLiveness) void {
+            self.references += 1;
+        }
+
+        fn invalidate(self: *CompletionCacheLiveness) void {
+            self.live = false;
+            self.release();
+        }
+
+        fn release(self: *CompletionCacheLiveness) void {
+            self.references -= 1;
+            if (self.references == 0) self.allocator.destroy(self);
+        }
+    };
 
     /// Owned by the actor allocator, not the suggestion session arena, so the
     /// cache survives session reset until the accepted item's command runs.
     const CompletionCache = struct {
         allocator: Allocator,
+        liveness: *CompletionCacheLiveness,
         proxy: HostProxy,
         handle: u32,
         id: i64,
 
         fn release(self: *CompletionCache) void {
-            const args = [_]rpc.Arg{ .{ .json = .{ .integer = self.handle } }, .{ .json = .{ .integer = self.id } } };
-            self.proxy.notify(self.proxy.context, "$releaseCompletionItems", &args) catch {};
-            self.allocator.destroy(self);
+            if (self.liveness.live) {
+                const args = [_]rpc.Arg{ .{ .json = .{ .integer = self.handle } }, .{ .json = .{ .integer = self.id } } };
+                self.proxy.notify(self.proxy.context, "$releaseCompletionItems", &args) catch {};
+            }
+            const allocator = self.allocator;
+            const liveness = self.liveness;
+            allocator.destroy(self);
+            liveness.release();
         }
     };
 
-    fn parseCompletionReply(allocator: Allocator, cache_allocator: Allocator, proxy: HostProxy, handle: u32, model: ITextModel, reply: std.json.Value) !completion.CompletionList {
+    fn parseCompletionReply(allocator: Allocator, cache_allocator: Allocator, proxy: HostProxy, handle: u32, model: ITextModel, reply: std.json.Value, extension_id: ?[]const u8, liveness: *CompletionCacheLiveness) !completion.CompletionList {
         if (reply != .object) return .{};
         const object = reply.object;
         var disposable: IDisposable = .none;
         if (object.get("x")) |cache| {
             if (cache == .integer) {
                 const owner = try cache_allocator.create(CompletionCache);
-                owner.* = .{ .allocator = cache_allocator, .proxy = proxy, .handle = handle, .id = cache.integer };
+                liveness.retain();
+                owner.* = .{ .allocator = cache_allocator, .liveness = liveness, .proxy = proxy, .handle = handle, .id = cache.integer };
                 disposable = .from(CompletionCache, owner, CompletionCache.release);
             }
         }
@@ -1618,7 +1656,7 @@ pub const MainThreadLanguageFeatures = struct {
         var items: std.ArrayList(completion.CompletionItem) = .empty;
         for (items_value.array.items) |item_value| {
             if (item_value != .object) continue;
-            try items.append(allocator, try parseCompletionItem(allocator, item_value.object, default_range, &positions));
+            try items.append(allocator, try parseCompletionItem(allocator, item_value.object, default_range, &positions, extension_id));
         }
         const owned = try items.toOwnedSlice(allocator);
         return .{
@@ -1634,11 +1672,11 @@ pub const MainThreadLanguageFeatures = struct {
         return .{ .{ .json = .{ .integer = handle } }, .{ .json = .{ .array = ids } } };
     }
 
-    fn inflateResolvedCompletion(a: Allocator, model: ITextModel, original: completion.CompletionItem, reply: std.json.Value) !completion.CompletionItem {
+    fn inflateResolvedCompletion(a: Allocator, model: ITextModel, original: completion.CompletionItem, reply: std.json.Value, extension_id: ?[]const u8) !completion.CompletionItem {
         if (reply != .object) return original;
         var positions = ModelPositionBatch.init(a, model);
         defer positions.deinit();
-        var result = try parseCompletionItem(a, reply.object, null, &positions);
+        var result = try parseCompletionItem(a, reply.object, null, &positions, extension_id);
         // CompletionItem computes editStart and both edit ends when the
         // list is created, before the user continues typing.
         result.range = original.range;
@@ -1654,7 +1692,7 @@ pub const MainThreadLanguageFeatures = struct {
         defer scratch.deinit();
         const args = try resolveCompletionArgs(scratch.allocator(), state.registration.handle, id);
         const reply = try state.registration.owner.call(scratch.allocator(), "$resolveCompletionItem", &args, .None, timeout_default_ms);
-        return inflateResolvedCompletion(allocator, model, item, reply);
+        return inflateResolvedCompletion(allocator, model, item, reply, state.extension_id);
     }
 
     const ResolveCompletionRequest = struct {
@@ -1662,11 +1700,12 @@ pub const MainThreadLanguageFeatures = struct {
         model: ITextModel,
         item: completion.CompletionItem,
         callback: completion.ResolveCompletionCallback,
+        extension_id: ?[]const u8,
 
         fn ready(context: *anyopaque, reply: rpc.Reply) void {
             const self: *ResolveCompletionRequest = @ptrCast(@alignCast(context));
             self.callback.complete(self.callback.context, switch (reply) {
-                .json => |value| inflateResolvedCompletion(self.allocator, self.model, self.item, value),
+                .json => |value| inflateResolvedCompletion(self.allocator, self.model, self.item, value, self.extension_id),
                 .err => error.RequestFailed,
                 else => self.item,
             });
@@ -1685,13 +1724,15 @@ pub const MainThreadLanguageFeatures = struct {
         defer scratch.deinit();
         const args = try resolveCompletionArgs(scratch.allocator(), state.registration.handle, id);
         const pending = try allocator.create(ResolveCompletionRequest);
-        pending.* = .{ .allocator = allocator, .model = model, .item = item, .callback = callback };
+        pending.* = .{ .allocator = allocator, .model = model, .item = item, .callback = callback, .extension_id = state.extension_id };
         return try proxy.request_async.?(proxy.context, "$resolveCompletionItem", &args, .{ .context = pending, .callback = ResolveCompletionRequest.ready });
     }
 
     const CompletionAsyncRequest = struct {
         allocator: Allocator,
         cache_allocator: Allocator,
+        liveness: *CompletionCacheLiveness,
+        extension_id: ?[]const u8,
         model: ITextModel,
         proxy: HostProxy,
         handle: u32,
@@ -1717,7 +1758,7 @@ pub const MainThreadLanguageFeatures = struct {
             const self: *CompletionAsyncRequest = @ptrCast(@alignCast(context));
             self.pending = null;
             const result: anyerror!completion.CompletionList = switch (reply) {
-                .json => |value| parseCompletionReply(self.allocator, self.cache_allocator, self.proxy, self.handle, self.model, value),
+                .json => |value| parseCompletionReply(self.allocator, self.cache_allocator, self.proxy, self.handle, self.model, value, self.extension_id, self.liveness),
                 .err => error.RequestFailed,
                 else => .{},
             };
@@ -1736,7 +1777,7 @@ pub const MainThreadLanguageFeatures = struct {
         const handle = state.registration.handle;
         const args = try completionArgs(scratch.allocator(), handle, model, position, trigger);
         const pending = try allocator.create(CompletionAsyncRequest);
-        pending.* = .{ .allocator = allocator, .cache_allocator = state.registration.owner.allocator, .model = model, .proxy = proxy, .handle = handle };
+        pending.* = .{ .allocator = allocator, .cache_allocator = state.registration.owner.allocator, .liveness = state.registration.owner.completion_cache_liveness, .extension_id = state.extension_id, .model = model, .proxy = proxy, .handle = handle };
         pending.pending = try request(proxy.context, "$provideCompletionItems", args, .{ .context = pending, .callback = CompletionAsyncRequest.ready });
         return .{ .context = pending, .on_complete = CompletionAsyncRequest.onComplete, .cancel = CompletionAsyncRequest.cancel };
     }
@@ -2808,7 +2849,7 @@ fn appendHoverContents(result: *std.ArrayList(languages.IMarkdownString), alloca
     }
 }
 
-fn parseCompletionItem(allocator: Allocator, object: std.json.ObjectMap, default_range: ?std.json.Value, positions: *ModelPositionBatch) !completion.CompletionItem {
+fn parseCompletionItem(allocator: Allocator, object: std.json.ObjectMap, default_range: ?std.json.Value, positions: *ModelPositionBatch, extension_id: ?[]const u8) !completion.CompletionItem {
     const label_value = object.get("a") orelse std.json.Value{ .string = "" };
     var label: []const u8 = "";
     var detail: ?[]const u8 = null;
@@ -2867,6 +2908,7 @@ fn parseCompletionItem(allocator: Allocator, object: std.json.ObjectMap, default
     const command = try parseCompletionCommand(allocator, object);
     return .{
         .label = label,
+        .extension_id = extension_id,
         .structured_label = label_value == .object,
         .cache_id = if (object.get("x")) |id| MainThreadLanguageFeatures.parseChainedCacheId(id) else null,
         .label_detail = detail,

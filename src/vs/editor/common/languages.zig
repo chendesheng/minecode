@@ -949,7 +949,12 @@ pub const provider_command_host_id = @import("../../platform/instantiation/commo
 pub const CommandHost = struct {
     context: *anyopaque,
     execute: *const fn (*anyopaque, Command) anyerror!void,
+    /// Terminal counterpart of `ICommandService.executeCommand` returning a
+    /// Thenable: invokes `finish` once the command settles.
+    execute_with_completion: ?*const fn (*anyopaque, Command, CommandCompletion) anyerror!void = null,
 };
+
+pub const CommandCompletion = @import("../../platform/commands/common/commands.zig").Completion;
 
 /// CodeLens and CodeLensList from languages.ts. Provider data is opaque to
 /// the editor, allowing the extension-host adapter to retain its cache ID.
