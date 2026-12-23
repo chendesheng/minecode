@@ -145,3 +145,7 @@ test "Gallery install: gleam.gleam" {
 test "Gallery install: christian-kohler.path-intellisense" {
     try checkInstall(qualification.targets[25]);
 }
+
+test "Gallery install: ionutvmi.path-autocomplete" {
+    try checkInstall(qualification.targets[26]);
+}

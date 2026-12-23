@@ -34,6 +34,7 @@ pub const targets = [_][]const u8{
     "Elmtooling.elm-ls-vscode",
     "gleam.gleam",
     "christian-kohler.path-intellisense",
+    "ionutvmi.path-autocomplete",
 };
 
 pub const platforms = [_][]const u8{ "linux-x64", "darwin-arm64", "win32-x64" };

@@ -418,6 +418,17 @@
           "license_url": "https://open-vsx.org/api/christian-kohler/path-intellisense/2.8.0/file/LICENSE.txt",
           "dependencies": [],
           "pack": []
+        },
+        {
+          "identifier": "ionutvmi.path-autocomplete",
+          "version": "1.26.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/ionutvmi/path-autocomplete/1.26.0/file/ionutvmi.path-autocomplete-1.26.0.vsix",
+          "sha256": "c21cdb60e4449254601be410d526d4bcf6ad7b64e78b3c2a5fef8fff231d085d",
+          "license": null,
+          "license_url": "https://open-vsx.org/api/ionutvmi/path-autocomplete/1.26.0/file/LICENSE.txt",
+          "dependencies": [],
+          "pack": []
         }
       ],
       "unavailable": [
@@ -841,6 +852,17 @@
           "license_url": "https://open-vsx.org/api/christian-kohler/path-intellisense/2.8.0/file/LICENSE.txt",
           "dependencies": [],
           "pack": []
+        },
+        {
+          "identifier": "ionutvmi.path-autocomplete",
+          "version": "1.26.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/ionutvmi/path-autocomplete/1.26.0/file/ionutvmi.path-autocomplete-1.26.0.vsix",
+          "sha256": "c21cdb60e4449254601be410d526d4bcf6ad7b64e78b3c2a5fef8fff231d085d",
+          "license": null,
+          "license_url": "https://open-vsx.org/api/ionutvmi/path-autocomplete/1.26.0/file/LICENSE.txt",
+          "dependencies": [],
+          "pack": []
         }
       ],
       "unavailable": [
@@ -1262,6 +1284,17 @@
           "sha256": "a856e4436f4d9b4b03d581ec10f826fe79eeb6cb34f5eb9d5b013fd817aeb940",
           "license": "MIT",
           "license_url": "https://open-vsx.org/api/christian-kohler/path-intellisense/2.8.0/file/LICENSE.txt",
+          "dependencies": [],
+          "pack": []
+        },
+        {
+          "identifier": "ionutvmi.path-autocomplete",
+          "version": "1.26.0",
+          "target_platform": "universal",
+          "download": "https://open-vsx.org/api/ionutvmi/path-autocomplete/1.26.0/file/ionutvmi.path-autocomplete-1.26.0.vsix",
+          "sha256": "c21cdb60e4449254601be410d526d4bcf6ad7b64e78b3c2a5fef8fff231d085d",
+          "license": null,
+          "license_url": "https://open-vsx.org/api/ionutvmi/path-autocomplete/1.26.0/file/LICENSE.txt",
           "dependencies": [],
           "pack": []
         }

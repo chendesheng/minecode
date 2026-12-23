@@ -3227,6 +3227,19 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             }
         }
 
+        fn completionProviderHasTrigger(wb: *terminal_window_type, model: *@import("../../../editor/common/model/textModel.zig").TextModel, trigger: []const u8) bool {
+            const features = wb.language_extensions.features orelse return false;
+            var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+            defer arena.deinit();
+            const providers = features.completion_provider.ordered(arena.allocator(), model, false) catch return false;
+            for (providers) |provider| {
+                for (provider.trigger_characters) |candidate| {
+                    if (std.mem.eql(u8, candidate, trigger)) return true;
+                }
+            }
+            return false;
+        }
+
         fn waitForPathWatcherEvent(host: *Extensions, wb: *terminal_window_type, allocator: Allocator, expected: []const u8) !void {
             const io = std.testing.io;
             const deadline = time_compat.milliTimestamp(io) + 10_000;
@@ -6749,6 +6762,82 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 .{},
                 &extra_files,
                 verifyPathIntellisense,
+            );
+        }
+
+        fn verifyPathAutocomplete(host: *Extensions, wb: *terminal_window_type) !void {
+            const io = std.testing.io;
+            const Suggest = @import("../../../editor/contrib/suggest/browser/suggestController.zig").SuggestController;
+            const Completion = @import("../../../editor/common/languages/completion.zig");
+            const startup_deadline = time_compat.milliTimestamp(io) + 15_000;
+            while (host.eager_start_request != null and time_compat.milliTimestamp(io) < startup_deadline) try dispatchTestWindow(wb);
+            try std.testing.expect(host.eager_start_request == null);
+            const editor = wb.activeTab().?.editor;
+            while (!completionProviderHasTrigger(wb, editor.model, "/") and time_compat.milliTimestamp(io) < startup_deadline) try dispatchTestWindow(wb);
+            try std.testing.expect(completionProviderHasTrigger(wb, editor.model, "/"));
+            try std.testing.expectEqualStrings("javascript", editor.model.getLanguageId());
+            wb.focusEditor();
+            const controller = editor.getContribution(Suggest) orelse return error.MissingSuggestController;
+
+            try editor.setCursorPosition(Position.init(1, "import x from \".".len + 1));
+            try editor.typeCharacter("/");
+            const folder_index = try waitForSuggestion(wb, controller, "folder/", 15_000);
+            const folder_item = findSuggestion(controller, "folder/") orelse return error.MissingFolderSuggestion;
+            try std.testing.expectEqual(Completion.CompletionItemKind.Folder, folder_item.kind);
+            try std.testing.expectEqualStrings("folder", folder_item.insert_text);
+            try std.testing.expect(folder_item.command != null);
+            try std.testing.expect(findSuggestion(controller, "main") != null);
+
+            try std.testing.expect(controller.model.select(folder_index));
+            var enter = ui.KeyEvent{ .key = .enter };
+            try std.testing.expect(try controller.handleKey(&enter, 0));
+            const inside_index = try waitForSuggestion(wb, controller, "inside", 15_000);
+            const after_folder = try editor.model.getLineContent(1);
+            defer after_folder.deinit();
+            try std.testing.expectEqualStrings("import x from \"./folder/\";", after_folder.items);
+            try std.testing.expect(controller.model.select(inside_index));
+            enter = .{ .key = .enter };
+            try std.testing.expect(try controller.handleKey(&enter, 0));
+            const after_inside = try editor.model.getLineContent(1);
+            defer after_inside.deinit();
+            try std.testing.expectEqualStrings("import x from \"./folder/inside\";", after_inside.items);
+
+            controller.cancel();
+            try editor.setCursorPosition(Position.init(1, editor.model.getLineMaxColumn(1)));
+            try editor.typeCharacter("\n");
+            try editor.setCursorPosition(Position.init(2, 1));
+            for ("import y from \"@lib") |ch| {
+                var single = [_]u8{ch};
+                try editor.typeCharacter(&single);
+            }
+            try editor.typeCharacter("/");
+            const mapping_index = try waitForSuggestion(wb, controller, "util", 15_000);
+            try std.testing.expect(controller.model.select(mapping_index));
+            enter = .{ .key = .enter };
+            try std.testing.expect(try controller.handleKey(&enter, 0));
+            const after_mapping = try editor.model.getLineContent(2);
+            defer after_mapping.deinit();
+            try std.testing.expectEqualStrings("import y from \"@lib/util\"", after_mapping.items);
+        }
+
+        test "Gallery integration: Path Autocomplete completes and inserts workspace paths" {
+            if (!build_options.host_integration) return error.SkipZigTest;
+            const extra_files = [_]GalleryFixtureFile{
+                .{ .path = "src/folder/inside.js", .contents = "export default 2;\n" },
+                .{ .path = "src/alias/aliased.js", .contents = "export default 3;\n" },
+                .{ .path = "src/lib/util.js", .contents = "export default 4;\n" },
+            };
+            const settings =
+                "{\"path-autocomplete.pathMappings\":{\"@lib\":\"${folder}/src/lib\"}}";
+            try verifyGalleryWorkflow(
+                "ionutvmi.path-autocomplete",
+                "src/main.js",
+                "import x from \".\";\n",
+                null,
+                settings,
+                .{},
+                &extra_files,
+                verifyPathAutocomplete,
             );
         }
 
