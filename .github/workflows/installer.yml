@@ -2,9 +2,9 @@ name: Git Bash installer
 
 on:
   push:
-    paths: ['scripts/install.sh', 'scripts/publish-nightly.sh', 'scripts/e2e/test_installer.py', 'scripts/e2e/test_publish_nightly.py', '.github/workflows/installer.yml']
+    paths: ['scripts/install.sh', 'scripts/publish-nightly.sh', 'scripts/package-nuget.py', 'scripts/verify-nuget.py', 'Packaging/NUGET-README.md', 'scripts/e2e/test_installer.py', 'scripts/e2e/test_publish_nightly.py', 'scripts/e2e/test_package_nuget.py', '.github/workflows/installer.yml']
   pull_request:
-    paths: ['scripts/install.sh', 'scripts/publish-nightly.sh', 'scripts/e2e/test_installer.py', 'scripts/e2e/test_publish_nightly.py', '.github/workflows/installer.yml']
+    paths: ['scripts/install.sh', 'scripts/publish-nightly.sh', 'scripts/package-nuget.py', 'scripts/verify-nuget.py', 'Packaging/NUGET-README.md', 'scripts/e2e/test_installer.py', 'scripts/e2e/test_publish_nightly.py', 'scripts/e2e/test_package_nuget.py', '.github/workflows/installer.yml']
 
 concurrency:
   group: installer-${{ github.ref }}
@@ -36,3 +36,4 @@ jobs:
       - uses: actions/checkout@v5
       - run: python3 scripts/e2e/test_installer.py
       - run: python3 scripts/e2e/test_publish_nightly.py
+      - run: python3 scripts/e2e/test_package_nuget.py
