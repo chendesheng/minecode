@@ -8,7 +8,10 @@
 // Named commands reuse the default key actions. Insert-mode edits delegate
 // to the editor's keyboard input and track its changes. Smart Tab uses the
 // editor's Tab action after text, in place of Helix's syntax-tree motion.
-// Symbol and diagnostic navigation delegate to registered editor actions.
+// Language features, pickers and split navigation use registered editor and
+// workbench actions. The host has a single clipboard for both + and *.
+// Recorded macros retain named commands alongside physical keys so a custom
+// binding can be replayed without synthesizing the Helix default key.
 // Helix's ui::raw_regex_prompt uses the status InputBox for edits and the
 // model matcher for regexes. The host exposes vertical view lines for abort
 // and a status message in place of Helix's invalid-regex popup.
@@ -195,9 +198,109 @@ pub const Command = enum {
     goto_implementation,
     goto_next_diag,
     goto_prev_diag,
+    hover,
+    completion,
+    signature_help,
+    rename_symbol,
+    code_action,
+    symbol_picker,
+    workspace_symbol_picker,
+    global_search,
+    file_picker,
+    file_explorer,
+    command_palette,
+    goto_next_buffer,
+    goto_previous_buffer,
+    goto_file,
+    jump_forward,
+    jump_backward,
+    save_selection,
+    jump_view_left,
+    jump_view_right,
+    jump_view_up,
+    jump_view_down,
+    hsplit,
+    vsplit,
+    rotate_view,
+    wclose,
+    insert_tab,
+    commit_undo_checkpoint,
+    toggle_line_comments,
+    toggle_block_comments,
+    record_macro,
+    replay_macro,
+    yank_to_clipboard,
+    yank_to_primary_clipboard,
+    yank_joined,
+    yank_joined_to_clipboard,
+    yank_joined_to_primary_clipboard,
+    yank_main_selection_to_clipboard,
+    yank_main_selection_to_primary_clipboard,
+    replace_selections_with_clipboard,
+    replace_selections_with_primary_clipboard,
+    paste_clipboard_after,
+    paste_clipboard_before,
+    paste_primary_clipboard_after,
+    paste_primary_clipboard_before,
+    rotate_selections_first,
+    rotate_selections_last,
+    reverse_selection_contents,
+    move_prev_word_end,
+    move_prev_long_word_end,
+    goto_line_end_newline,
 
     pub fn label(self: Command) []const u8 {
         return switch (self) {
+            .hover => "Show docs for item under cursor",
+            .completion => "Invoke completion popup",
+            .signature_help => "Show signature help",
+            .rename_symbol => "Rename symbol",
+            .code_action => "Perform code action",
+            .symbol_picker => "Open symbol picker",
+            .workspace_symbol_picker => "Open workspace symbol picker",
+            .global_search => "Global search in workspace folder",
+            .file_picker => "Open file picker",
+            .file_explorer => "Open file explorer in workspace root",
+            .command_palette => "Open command palette",
+            .goto_next_buffer => "Goto next buffer",
+            .goto_previous_buffer => "Goto previous buffer",
+            .goto_file => "Goto files/URLs in selections",
+            .jump_forward => "Jump forward on jumplist",
+            .jump_backward => "Jump backward on jumplist",
+            .save_selection => "Save current selection to jumplist",
+            .jump_view_left => "Jump to left split",
+            .jump_view_right => "Jump to right split",
+            .jump_view_up => "Jump to split above",
+            .jump_view_down => "Jump to split below",
+            .hsplit => "Horizontal bottom split",
+            .vsplit => "Vertical right split",
+            .rotate_view => "Goto next window",
+            .wclose => "Close window",
+            .insert_tab => "Insert tab char",
+            .commit_undo_checkpoint => "Commit changes to new checkpoint",
+            .toggle_line_comments => "Line comment/uncomment selections",
+            .toggle_block_comments => "Block comment/uncomment selections",
+            .record_macro => "Record macro",
+            .replay_macro => "Replay macro",
+            .yank_to_clipboard => "Yank selections to clipboard",
+            .yank_to_primary_clipboard => "Yank selections to primary clipboard",
+            .yank_joined => "Join and yank selections",
+            .yank_joined_to_clipboard => "Join and yank selections to clipboard",
+            .yank_joined_to_primary_clipboard => "Join and yank selections to primary clipboard",
+            .yank_main_selection_to_clipboard => "Yank main selection to clipboard",
+            .yank_main_selection_to_primary_clipboard => "Yank main selection to primary clipboard",
+            .replace_selections_with_clipboard => "Replace selections by clipboard content",
+            .replace_selections_with_primary_clipboard => "Replace selections by primary clipboard",
+            .paste_clipboard_after => "Paste clipboard after selections",
+            .paste_clipboard_before => "Paste clipboard before selections",
+            .paste_primary_clipboard_after => "Paste primary clipboard after selections",
+            .paste_primary_clipboard_before => "Paste primary clipboard before selections",
+            .rotate_selections_first => "Make the first selection your primary one",
+            .rotate_selections_last => "Make the last selection your primary one",
+            .reverse_selection_contents => "Reverse selections contents",
+            .move_prev_word_end => "Move to end of previous word",
+            .move_prev_long_word_end => "Move to end of previous long word",
+            .goto_line_end_newline => "Goto newline at line end",
             .move_char_left => "Move left",
             .move_char_right => "Move right",
             .move_visual_line_down => "Move down",
@@ -396,11 +499,10 @@ const LastMotion = union(enum) {
     bracket_next,
     bracket_prev,
 };
-const RecordedKey = struct { key: ui.Key, mods: ui.Modifiers };
+const MacroStep = union(enum) { event: KeyInputEvent, command: Command };
 
 const RegisterEntry = struct {
     text: []u8,
-    linewise: bool,
 };
 
 const Register = struct {
@@ -426,7 +528,7 @@ const Register = struct {
         for (entries) |entry| {
             const copy = try allocator.dupe(u8, entry.text);
             errdefer allocator.free(copy);
-            try self.entries.append(self.allocator, .{ .text = copy, .linewise = entry.linewise });
+            try self.entries.append(self.allocator, .{ .text = copy });
         }
     }
 
@@ -436,7 +538,7 @@ const Register = struct {
         for (self.entries.items) |entry| {
             const text = try allocator.dupe(u8, entry.text);
             errdefer allocator.free(text);
-            try copy.entries.append(copy.allocator, .{ .text = text, .linewise = entry.linewise });
+            try copy.entries.append(copy.allocator, .{ .text = text });
         }
         return copy;
     }
@@ -555,7 +657,6 @@ pub const HelixEngine = struct {
     pending_text_object: ?bool = null,
     surround: ?SurroundState = null,
     last_motion: ?LastMotion = null,
-    last_macro: ?usize = null,
     command_line: CommandLine,
     last_search: std.ArrayList(u8),
     search_is_regex: bool = true,
@@ -594,9 +695,9 @@ pub const HelixEngine = struct {
     insert_group: bool = false,
     registers: *Registers,
     owns_registers: bool = false,
-    macros: [26]?ArrayList(RecordedKey) = std.mem.zeroes([26]?ArrayList(RecordedKey)),
+    macros: [27]?ArrayList(MacroStep) = @splat(null),
     macro_recording: ?usize = null,
-    macro_depth: usize = 0,
+    macro_active: [27]bool = @splat(false),
     replaying: bool = false,
     pending_buf: [96]u8 = undefined,
 
@@ -654,7 +755,7 @@ pub const HelixEngine = struct {
         self.insert_ranges.deinit(self.allocator);
         for (&self.macros) |*macro| {
             if (macro.*) |*list| {
-                clearRecordedKeys(self.allocator, list);
+                clearMacroSteps(self.allocator, list);
                 list.deinit(self.allocator);
                 macro.* = null;
             }
@@ -762,7 +863,17 @@ pub const HelixEngine = struct {
 
     pub fn executeCommand(self: *HelixEngine, command: Command) !void {
         try self.syncStoreFromEditorIfNeeded();
+        if (self.macro_recording) |index| {
+            if (!self.replaying and command != .record_macro) {
+                try self.macros[index].?.append(self.allocator, .{ .command = command });
+            }
+        }
         errdefer self.editor_closed = false;
+        try self.dispatchNamedCommand(command);
+        try self.finishCommand(false);
+    }
+
+    fn dispatchNamedCommand(self: *HelixEngine, command: Command) !void {
         if (self.mode == .insert) {
             // Named insert edits need the same range tracking and undo
             // group as physical keys. Editor motions keep point selections.
@@ -774,6 +885,12 @@ pub const HelixEngine = struct {
                 .page_up => .{ .key = .{ .key = .page_up } },
                 .page_down => .{ .key = .{ .key = .page_down } },
                 .goto_line_start => .{ .key = .{ .key = .home } },
+                .goto_line_end_newline => .{ .key = .{ .key = .end } },
+                .insert_tab,
+                .commit_undo_checkpoint,
+                .completion,
+                .signature_help,
+                .hover,
                 .smart_tab,
                 .insert_newline,
                 .insert_register,
@@ -788,7 +905,7 @@ pub const HelixEngine = struct {
             };
             if (input) |insert| {
                 _ = try self.handleInsert(insert);
-                return self.finishCommand(false);
+                return;
             }
             if (command != .normal_mode and command != .exit_select_mode) try self.finishInsert();
         }
@@ -797,7 +914,6 @@ pub const HelixEngine = struct {
             else => self.desired_column = null,
         }
         try self.dispatchCommand(command);
-        try self.finishCommand(false);
     }
 
     pub fn handleKey(self: *HelixEngine, event: *const KeyInputEvent) !bool {
@@ -1814,7 +1930,7 @@ pub const HelixEngine = struct {
             },
             .tab => {
                 self.desired_column = null;
-                try self.jumpHistory(true, self.takeCount());
+                try self.dispatchCommand(.jump_forward);
                 return true;
             },
             .insert, .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12, .backtab, .paste_start, .paste_end => return false,
@@ -1823,6 +1939,38 @@ pub const HelixEngine = struct {
 
     fn dispatchCommand(self: *HelixEngine, command: Command) !void {
         switch (command) {
+            .hover => _ = try self.commands.execute("editor.action.showHover"),
+            .completion => _ = try self.commands.execute("editor.action.triggerSuggest"),
+            .signature_help => _ = try self.commands.execute("editor.action.triggerParameterHints"),
+            .rename_symbol => _ = try self.commands.execute("editor.action.rename"),
+            .code_action => _ = try self.commands.execute("editor.action.codeAction"),
+            .symbol_picker => _ = try self.commands.execute("workbench.action.gotoSymbol"),
+            .workspace_symbol_picker => _ = try self.commands.execute("workbench.action.showAllSymbols"),
+            .global_search => _ = try self.commands.execute("workbench.action.findInFiles"),
+            .file_picker => _ = try self.commands.execute("workbench.action.quickOpen"),
+            .file_explorer => _ = try self.commands.execute("workbench.view.explorer"),
+            .command_palette => _ = try self.commands.execute("workbench.action.showCommands"),
+            .goto_next_buffer => try self.window.switchTab(@intCast(self.takeCount())),
+            .goto_previous_buffer => try self.window.switchTab(-@as(isize, @intCast(self.takeCount()))),
+            .goto_file => try self.gotoFileUnderCursor(),
+            .jump_forward => try self.jumpHistory(true, self.takeCount()),
+            .jump_backward => try self.jumpHistory(false, self.takeCount()),
+            .save_selection => self.recordJump(),
+            .jump_view_left => _ = try self.commands.execute("workbench.action.navigateLeft"),
+            .jump_view_right => _ = try self.commands.execute("workbench.action.navigateRight"),
+            .jump_view_up => _ = try self.commands.execute("workbench.action.navigateUp"),
+            .jump_view_down => _ = try self.commands.execute("workbench.action.navigateDown"),
+            .hsplit => _ = try self.commands.execute("workbench.action.splitEditorDown"),
+            .vsplit => _ = try self.commands.execute("workbench.action.splitEditorRight"),
+            .rotate_view => _ = try self.commands.execute("workbench.action.navigateEditorGroups"),
+            .wclose => try self.closeActiveGroup(),
+            .insert_tab => try self.insertTab(),
+            .commit_undo_checkpoint => try self.commitUndoCheckpoint(),
+            .toggle_line_comments => try self.toggleComments(),
+            .toggle_block_comments => try self.toggleBlockComments(),
+            .record_macro => try self.toggleMacroRecording(),
+            .replay_macro => try self.replayMacro(self.takeCount()),
+            .goto_line_end_newline => try self.gotoLineBoundary(.newline, self.extendMode()),
             .goto_line_start => try self.gotoLineBoundary(.start, self.extendMode()),
             .goto_line_end => try self.gotoLineBoundary(.end, self.extendMode()),
             .goto_first_nonwhitespace => try self.gotoLineBoundary(.first_nonwhitespace, self.extendMode()),
@@ -1912,8 +2060,10 @@ pub const HelixEngine = struct {
             .ensure_selections_forward => try self.ensureSelectionsForward(),
             .remove_primary_selection => try self.removePrimary(),
             .copy_selection_on_prev_line => try self.copySelection(false),
-            .rotate_selection_contents_backward => try self.rotateSelectionContents(false, self.takeOptionalCount()),
-            .rotate_selection_contents_forward => try self.rotateSelectionContents(true, self.takeOptionalCount()),
+            .rotate_selections_first, .rotate_selections_last => try self.selectExtreme(command == .rotate_selections_last),
+            .reverse_selection_contents => try self.reorderSelectionContents(.reverse, self.takeOptionalCount()),
+            .rotate_selection_contents_backward => try self.reorderSelectionContents(.backward, self.takeOptionalCount()),
+            .rotate_selection_contents_forward => try self.reorderSelectionContents(.forward, self.takeOptionalCount()),
             .shrink_to_line_bounds => try self.shrinkToLineBounds(),
             .join_selections_space => try self.joinSelections(true),
             .remove_selections => try self.beginPrompt(.remove_selections),
@@ -1924,10 +2074,15 @@ pub const HelixEngine = struct {
             .delete_selection_noyank => try self.deleteSelections(false),
             .change_selection => try self.changeSelections(true),
             .change_selection_noyank => try self.changeSelections(false),
-            .yank => try self.yankSelections(),
-            .paste_after => try self.paste(true, self.takeCount()),
-            .paste_before => try self.paste(false, self.takeCount()),
-            .replace_with_yanked => try self.replaceWithYanked(self.takeCount()),
+            .yank, .yank_joined => try self.yankSelections(self.takeRegister(), if (command == .yank) .all else .joined),
+            .yank_to_clipboard, .yank_to_primary_clipboard => try self.yankSelections(self.clipboardRegister(command == .yank_to_primary_clipboard), .all),
+            .yank_joined_to_clipboard, .yank_joined_to_primary_clipboard => try self.yankSelections(self.clipboardRegister(command == .yank_joined_to_primary_clipboard), .joined),
+            .yank_main_selection_to_clipboard, .yank_main_selection_to_primary_clipboard => try self.yankSelections(self.clipboardRegister(command == .yank_main_selection_to_primary_clipboard), .primary),
+            .paste_after, .paste_before => try self.paste(self.takeRegister(), command == .paste_after, self.takeCount()),
+            .paste_clipboard_after, .paste_clipboard_before => try self.paste(self.clipboardRegister(false), command == .paste_clipboard_after, self.takeCount()),
+            .paste_primary_clipboard_after, .paste_primary_clipboard_before => try self.paste(self.clipboardRegister(true), command == .paste_primary_clipboard_after, self.takeCount()),
+            .replace_with_yanked => try self.replaceWithYanked(self.takeRegister(), self.takeCount()),
+            .replace_selections_with_clipboard, .replace_selections_with_primary_clipboard => try self.replaceWithYanked(self.clipboardRegister(command == .replace_selections_with_primary_clipboard), self.takeCount()),
             .replace => self.pending_replace = true,
             .switch_case => try self.switchCase(.toggle),
             .switch_to_lowercase => try self.switchCase(.lower),
@@ -1950,8 +2105,8 @@ pub const HelixEngine = struct {
             .extend_to_first_nonwhitespace => try self.gotoLineBoundary(.first_nonwhitespace, true),
             .search_next, .extend_search_next => try self.searchAgain(self.takeCount(), true, command == .extend_search_next),
             .search_prev, .extend_search_prev => try self.searchAgain(self.takeCount(), false, command == .extend_search_prev),
-            .extend_prev_long_word_end => try self.wordMotion(.prev_end, true, true, self.takeCount()),
-            .extend_prev_word_end => try self.wordMotion(.prev_end, false, true, self.takeCount()),
+            .move_prev_long_word_end, .extend_prev_long_word_end => try self.wordMotion(.prev_end, true, command == .extend_prev_long_word_end, self.takeCount()),
+            .move_prev_word_end, .extend_prev_word_end => try self.wordMotion(.prev_end, false, command == .extend_prev_word_end, self.takeCount()),
             .find_next_char, .extend_next_char => self.pending_find = .{ .char = 0, .forward = true, .till = false, .extend = command == .extend_next_char },
             .find_prev_char, .extend_prev_char => self.pending_find = .{ .char = 0, .forward = false, .till = false, .extend = command == .extend_prev_char },
             .find_till_char, .extend_till_char => self.pending_find = .{ .char = 0, .forward = true, .till = true, .extend = command == .extend_till_char },
@@ -2081,8 +2236,8 @@ pub const HelixEngine = struct {
             '<' => try self.dispatchCommand(.unindent),
             '=' => try self.dispatchCommand(.format_selections),
             'J' => try self.dispatchCommand(.join_selections),
-            'q' => try self.replayMacro(self.takeCount()),
-            'Q' => try self.toggleMacroRecording(),
+            'q' => try self.dispatchCommand(.replay_macro),
+            'Q' => try self.dispatchCommand(.record_macro),
             '"' => try self.dispatchCommand(.select_register),
             else => {},
         }
@@ -2100,11 +2255,11 @@ pub const HelixEngine = struct {
                 // action routes the stop to the native window.
                 _ = try self.commands.execute("workbench.action.suspend");
             },
-            's' => self.recordJump(),
+            's' => try self.dispatchCommand(.save_selection),
             'c' => try self.dispatchCommand(.toggle_comments),
             'r' => try self.dispatchCommand(.redo),
-            'o' => try self.jumpHistory(false, self.takeCount()),
-            'i' => try self.jumpHistory(true, self.takeCount()),
+            'o' => try self.dispatchCommand(.jump_backward),
+            'i' => try self.dispatchCommand(.jump_forward),
             'a' => try self.dispatchCommand(.increment),
             'x' => try self.dispatchCommand(.decrement),
             'd' => try self.dispatchCommand(.page_cursor_half_down),
@@ -2356,7 +2511,7 @@ pub const HelixEngine = struct {
         try self.setMovedSelections(selections);
     }
 
-    const LineBoundary = enum { start, end, first_nonwhitespace };
+    const LineBoundary = enum { start, end, newline, first_nonwhitespace };
 
     // Helix commands.rs: goto_line_start_impl, goto_line_end_impl and
     // goto_first_nonwhitespace_impl transform every range from its block cursor.
@@ -2369,6 +2524,7 @@ pub const HelixEngine = struct {
             const line = cursor.lineNumber;
             const target = switch (boundary) {
                 .start => Position.init(line, 1),
+                .newline => Position.init(line, model.getLineMaxColumn(line)),
                 .end => blk: {
                     const max_col = model.getLineMaxColumn(line);
                     if (max_col <= 1) break :blk Position.init(line, 1);
@@ -2565,6 +2721,11 @@ pub const HelixEngine = struct {
         return name;
     }
 
+    fn clipboardRegister(self: *HelixEngine, primary: bool) u8 {
+        self.selected_register = null;
+        return if (primary) '*' else '+';
+    }
+
     /// Helix `Registers::write`: a system register also writes the joined
     /// selection fragments to the host clipboard. Upstream writes the OS line
     /// ending; the engine normalizes fragments to LF, so LF is the separator.
@@ -2604,7 +2765,7 @@ pub const HelixEngine = struct {
         if (contents.len > 0) {
             const text = try self.allocator.dupe(u8, contents);
             errdefer self.allocator.free(text);
-            try register.entries.append(register.allocator, .{ .text = text, .linewise = hasTrailingLineEnding(contents) });
+            try register.entries.append(register.allocator, .{ .text = text });
         }
         return register;
     }
@@ -2802,6 +2963,15 @@ pub const HelixEngine = struct {
         items[0] = primary;
     }
 
+    fn selectExtreme(self: *HelixEngine, last: bool) !void {
+        const selections = try self.getSelections();
+        defer self.allocator.free(selections);
+        if (selections.len <= 1) return;
+        _ = documentOrder(selections);
+        if (last) primaryFirst(Selection, selections, selections.len - 1);
+        try self.setSelections(selections);
+    }
+
     fn rotatePrimary(self: *HelixEngine, forward: bool, count: usize) !void {
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
@@ -2916,18 +3086,20 @@ pub const HelixEngine = struct {
 
     /// Helix `rotate_selection_contents_*`: rotate the text fragments among
     /// the selections. Without a count the whole set is one group.
-    fn rotateSelectionContents(self: *HelixEngine, forward: bool, group_count: ?usize) !void {
+    fn reorderSelectionContents(self: *HelixEngine, strategy: enum { forward, backward, reverse }, group_count: ?usize) !void {
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
         const normalized = try self.normalizeSelections(selections);
         defer self.allocator.free(normalized);
         if (normalized.len <= 1) return;
 
+        const primary = documentOrder(normalized);
         const ranges = try self.allocator.alloc(Range, normalized.len);
         defer self.allocator.free(ranges);
         const texts = try self.allocator.alloc([]u8, normalized.len);
+        var initialized: usize = 0;
         defer {
-            for (texts) |text| self.allocator.free(text);
+            for (texts[0..initialized]) |text| self.allocator.free(text);
             self.allocator.free(texts);
         }
         for (normalized, 0..) |selection, index| {
@@ -2938,6 +3110,7 @@ pub const HelixEngine = struct {
                 selection.endColumn,
             );
             texts[index] = try self.rangeText(ranges[index]);
+            initialized += 1;
         }
 
         var edits: ArrayList(PendingEdit) = .empty;
@@ -2950,13 +3123,19 @@ pub const HelixEngine = struct {
             const count = end - start;
             for (start..end) |index| {
                 const local = index - start;
-                const source = if (forward)
-                    start + (local + count - 1) % count
-                else
-                    start + (local + 1) % count;
-                try edits.append(self.allocator, .{ .range = ranges[index], .text = texts[source] });
+                const source = switch (strategy) {
+                    .forward => start + (local + count - 1) % count,
+                    .backward => start + (local + 1) % count,
+                    .reverse => end - 1 - local,
+                };
+                try edits.append(self.allocator, .{
+                    .range = ranges[index],
+                    .text = texts[source],
+                    .reverse_selection = normalized[index].getDirection() == .RTL,
+                });
             }
         }
+        primaryFirst(PendingEdit, edits.items, primary);
         self.beginUndoGroup();
         defer self.endUndoGroup();
         try self.applyEditBatch(edits.items, .inserted_range);
@@ -2966,23 +3145,30 @@ pub const HelixEngine = struct {
     // Registers and editing
     // ------------------------------------------------------------------
 
-    fn setRegisterFromRanges(self: *HelixEngine, selections: []const Selection, ranges: []const Range, texts: *std.ArrayList([]u8)) !bool {
-        if (selections.len != ranges.len) return false;
-        var entries: ArrayList(RegisterEntry) = .empty;
-        defer entries.deinit(self.allocator);
-        for (selections, 0..) |selection, index| {
-            const range = ranges[index];
+    fn setRegisterFromRanges(self: *HelixEngine, register: u8, ranges: []const Range, joined: bool) !bool {
+        if (register == '_') return false;
+        var fragments = Register.init(self.allocator);
+        defer fragments.deinit(self.allocator);
+        try fragments.entries.ensureTotalCapacity(self.allocator, ranges.len);
+        for (ranges) |range| {
             if (range.isEmpty()) continue;
-            const text = try self.rangeText(range);
-            errdefer self.allocator.free(text);
-            try texts.append(self.allocator, text);
-            try entries.append(self.allocator, .{ .text = text, .linewise = self.isLinewiseSelection(selection) });
+            fragments.entries.appendAssumeCapacity(.{ .text = try self.rangeText(range) });
         }
-        if (entries.items.len == 0) return false;
-        const register = self.takeRegister();
-        try self.writeSystemRegister(register, entries.items);
-        try self.registers.set(register, entries.items);
-        return register != '_';
+        if (fragments.entries.items.len == 0) return false;
+        // A joined yank stores one entry even when pasted at many cursors.
+        var combined: ArrayList(u8) = .empty;
+        defer combined.deinit(self.allocator);
+        const entries: []const RegisterEntry = if (joined) blk: {
+            const eol: []const u8 = if (self.editor.model.getEOL() == .CRLF) "\r\n" else "\n";
+            for (fragments.entries.items) |entry| {
+                if (combined.items.len != 0) try combined.appendSlice(self.allocator, eol);
+                try combined.appendSlice(self.allocator, entry.text);
+            }
+            break :blk &.{.{ .text = combined.items }};
+        } else fragments.entries.items;
+        try self.writeSystemRegister(register, entries);
+        try self.registers.set(register, entries);
+        return true;
     }
 
     fn deleteSelections(self: *HelixEngine, yank: bool) !void {
@@ -2996,23 +3182,15 @@ pub const HelixEngine = struct {
         defer edits.deinit(self.allocator);
         var ranges: std.ArrayList(Range) = .empty;
         defer ranges.deinit(self.allocator);
-        var range_selections: std.ArrayList(Selection) = .empty;
-        defer range_selections.deinit(self.allocator);
-        var texts: std.ArrayList([]u8) = .empty;
-        defer {
-            for (texts.items) |text| self.allocator.free(text);
-            texts.deinit(self.allocator);
-        }
 
         for (normalized) |selection| {
             const range = try self.effectiveRange(selection);
             if (range.isEmpty()) continue;
             try ranges.append(self.allocator, range);
-            try range_selections.append(self.allocator, selection);
             try edits.append(self.allocator, .{ .range = range, .text = "" });
         }
         if (yank) {
-            _ = try self.setRegisterFromRanges(range_selections.items, ranges.items, &texts);
+            _ = try self.setRegisterFromRanges(self.takeRegister(), ranges.items, false);
         }
         if (edits.items.len > 0) {
             self.beginUndoGroup();
@@ -3039,23 +3217,15 @@ pub const HelixEngine = struct {
         defer edits.deinit(self.allocator);
         var ranges: std.ArrayList(Range) = .empty;
         defer ranges.deinit(self.allocator);
-        var range_selections: std.ArrayList(Selection) = .empty;
-        defer range_selections.deinit(self.allocator);
-        var texts: std.ArrayList([]u8) = .empty;
-        defer {
-            for (texts.items) |text| self.allocator.free(text);
-            texts.deinit(self.allocator);
-        }
 
         for (normalized) |selection| {
             const range = try self.effectiveRange(selection);
             if (range.isEmpty()) continue;
             try ranges.append(self.allocator, range);
-            try range_selections.append(self.allocator, selection);
             try edits.append(self.allocator, .{ .range = range, .text = "" });
         }
         if (yank) {
-            _ = try self.setRegisterFromRanges(range_selections.items, ranges.items, &texts);
+            _ = try self.setRegisterFromRanges(self.takeRegister(), ranges.items, false);
         }
 
         var all_linewise = normalized.len > 0;
@@ -3101,7 +3271,7 @@ pub const HelixEngine = struct {
         keep = true;
     }
 
-    fn yankSelections(self: *HelixEngine) !void {
+    fn yankSelections(self: *HelixEngine, name: u8, kind: enum { all, joined, primary }) !void {
         defer self.exitSelectMode();
         const selections = try self.getSelections();
         defer self.allocator.free(selections);
@@ -3109,22 +3279,22 @@ pub const HelixEngine = struct {
         defer self.allocator.free(normalized);
         try self.rememberSelections(normalized);
 
+        // Helix yanks fragments in document order. Minecode keeps the
+        // primary range at index zero, including when it is the last one.
+        if (normalized.len == 0) return;
+        const selected = if (kind == .primary) normalized[0..1] else normalized;
+        _ = documentOrder(selected);
         var ranges: std.ArrayList(Range) = .empty;
         defer ranges.deinit(self.allocator);
-        for (normalized) |selection| {
+        for (selected) |selection| {
             try ranges.append(self.allocator, try self.effectiveRange(selection));
         }
-        var texts: std.ArrayList([]u8) = .empty;
-        defer {
-            for (texts.items) |text| self.allocator.free(text);
-            texts.deinit(self.allocator);
-        }
-        if (try self.setRegisterFromRanges(normalized, ranges.items, &texts)) self.editor.flashRanges(ranges.items);
+        if (try self.setRegisterFromRanges(name, ranges.items, kind == .joined)) self.editor.flashRanges(ranges.items);
     }
 
-    fn paste(self: *HelixEngine, after: bool, count: usize) !void {
+    fn paste(self: *HelixEngine, name: u8, after: bool, count: usize) !void {
         defer self.exitSelectMode();
-        var loaded = (try self.readRegister(self.takeRegister())) orelse return;
+        var loaded = (try self.readRegister(name)) orelse return;
         defer loaded.deinit(self.allocator);
         const register = &loaded;
         if (register.entries.items.len == 0) return;
@@ -3191,19 +3361,9 @@ pub const HelixEngine = struct {
         return output;
     }
 
-    fn withTrailingNewline(self: *HelixEngine, text: []const u8, trailing: bool) ![]u8 {
-        var output: std.ArrayList(u8) = .empty;
-        errdefer output.deinit(self.allocator);
-        try output.appendSlice(self.allocator, text);
-        if (trailing and (output.items.len == 0 or output.items[output.items.len - 1] != '\n')) {
-            try output.append(self.allocator, '\n');
-        }
-        return output.toOwnedSlice(self.allocator);
-    }
-
-    fn replaceWithYanked(self: *HelixEngine, count: usize) !void {
+    fn replaceWithYanked(self: *HelixEngine, name: u8, count: usize) !void {
         defer self.exitSelectMode();
-        var loaded = (try self.readRegister(self.takeRegister())) orelse return;
+        var loaded = (try self.readRegister(name)) orelse return;
         defer loaded.deinit(self.allocator);
         const register = &loaded;
         if (register.entries.items.len == 0) return;
@@ -3219,20 +3379,18 @@ pub const HelixEngine = struct {
             for (owned.items) |text| self.allocator.free(text);
             owned.deinit(self.allocator);
         }
+        const primary = documentOrder(normalized);
+        try owned.ensureTotalCapacity(self.allocator, normalized.len);
         for (normalized, 0..) |selection, index| {
-            const entry = register.entries.items[if (register.entries.items.len == 1) 0 else @min(index, register.entries.items.len - 1)];
-            var range = try self.effectiveRange(selection);
-            if (entry.linewise) {
-                const lines = helixSelection.lineRange(selection);
-                range = try self.linewiseRange(lines.first, lines.last - lines.first + 1);
-            }
-            const repeated = try self.repeatText(entry.text, count);
-            const text = try self.withTrailingNewline(repeated, entry.linewise);
-            self.allocator.free(repeated);
-            try owned.append(self.allocator, text);
-            try edits.append(self.allocator, .{ .range = range, .text = text });
+            const entry = register.entries.items[@min(index, register.entries.items.len - 1)];
+            const range = try self.effectiveRange(selection);
+            if (range.isEmpty()) continue;
+            const text = try self.repeatText(entry.text, count);
+            owned.appendAssumeCapacity(text);
+            try edits.append(self.allocator, .{ .range = range, .text = text, .reverse_selection = selection.getDirection() == .RTL });
         }
         if (edits.items.len == 0) return;
+        if (primary < edits.items.len) primaryFirst(PendingEdit, edits.items, primary);
         self.beginUndoGroup();
         defer self.endUndoGroup();
         try self.applyEditBatch(edits.items, .inserted_range);
@@ -3712,12 +3870,12 @@ pub const HelixEngine = struct {
             'u' => try self.dispatchCommand(.kill_to_line_start),
             'k' => try self.dispatchCommand(.kill_to_line_end),
             'r' => try self.dispatchCommand(.insert_register),
-            's' => try self.commitUndoCheckpoint(),
+            's' => try self.dispatchCommand(.commit_undo_checkpoint),
             'd' => try self.dispatchCommand(.delete_char_forward),
             'h' => try self.dispatchCommand(.delete_char_backward),
             'j' => try self.dispatchCommand(.insert_newline),
             'c' => try self.finishInsert(),
-            'x' => _ = try self.commands.execute("editor.action.triggerSuggest"),
+            'x' => try self.dispatchCommand(.completion),
             else => return false,
         }
         return true;
@@ -3730,6 +3888,15 @@ pub const HelixEngine = struct {
             else => return false,
         }
         return true;
+    }
+
+    fn insertTab(self: *HelixEngine) !void {
+        const options = self.editor.model.getOptions();
+        if (!options.insertSpaces) return self.editor.insertText("\t");
+        const spaces = try self.allocator.alloc(u8, options.indentSize);
+        defer self.allocator.free(spaces);
+        @memset(spaces, ' ');
+        try self.editor.insertText(spaces);
     }
 
     fn commitUndoCheckpoint(self: *HelixEngine) !void {
@@ -4070,57 +4237,68 @@ pub const HelixEngine = struct {
     // Macros
     // ------------------------------------------------------------------
 
+    // Keep the default @ macro independent of the named a-z macros.
+    fn takeMacroIndex(self: *HelixEngine) usize {
+        const name = self.takeRegister();
+        return if (name >= 'a' and name <= 'z') name - 'a' else 26;
+    }
+
     fn toggleMacroRecording(self: *HelixEngine) !void {
         if (self.macro_recording) |_| {
             self.macro_recording = null;
             return;
         }
-        const name = self.selected_register orelse self.last_macro orelse 0;
-        self.selected_register = null;
-        const index: usize = if (name >= 'a' and name <= 'z') name - 'a' else 0;
+        const index = self.takeMacroIndex();
         if (self.macros[index]) |*list| {
-            clearRecordedKeys(self.allocator, list);
+            clearMacroSteps(self.allocator, list);
         } else {
             self.macros[index] = .empty;
         }
         self.macro_recording = index;
-        self.last_macro = index;
     }
 
-    fn replayMacro(self: *HelixEngine, count: usize) !void {
-        const name = self.selected_register orelse self.last_macro orelse 0;
-        self.selected_register = null;
-        const index: usize = if (name >= 'a' and name <= 'z') name - 'a' else 0;
+    fn replayMacro(self: *HelixEngine, count: usize) anyerror!void {
+        const index = self.takeMacroIndex();
         const list = self.macros[index] orelse return;
-        if (self.macro_depth >= 100) return;
-        self.macro_depth += 1;
-        defer self.macro_depth -= 1;
+        if (self.macro_active[index]) {
+            self.window.setMessage("Helix: macro already playing");
+            return;
+        }
+        self.macro_active[index] = true;
+        defer self.macro_active[index] = false;
+        const was_replaying = self.replaying;
         self.replaying = true;
-        defer self.replaying = false;
+        defer self.replaying = was_replaying;
         var remaining = @max(count, 1);
         replay: while (remaining > 0) : (remaining -= 1) {
             for (list.items) |recorded| {
-                var event = KeyInputEvent{ .key = recorded.key, .mods = recorded.mods };
-                _ = try self.dispatchKey(&event);
+                const count_digit = switch (recorded) {
+                    .event => |event| blk: {
+                        const digit = isCountDigitEvent(&event, self.count_active);
+                        _ = try self.dispatchKey(&event);
+                        break :blk digit;
+                    },
+                    .command => |command| blk: {
+                        try self.dispatchNamedCommand(command);
+                        break :blk false;
+                    },
+                };
                 // A recorded close command destroys the editor mid-macro; the
                 // outer handleKey owns the post-key reconciliation, so no
                 // later recorded key may run against the freed editor.
                 if (self.editor_closed) break :replay;
+                try self.finishCommand(count_digit);
             }
         }
-        self.last_macro = index;
     }
 
     fn recordMacroKey(self: *HelixEngine, event: *const KeyInputEvent) !void {
         const index = self.macro_recording orelse return;
         if (self.macros[index] == null) self.macros[index] = .empty;
-        var recorded = RecordedKey{ .key = event.key, .mods = event.mods };
-        if (event.key == .text) {
-            const copy = try self.allocator.dupe(u8, event.key.text);
-            errdefer self.allocator.free(copy);
-            recorded.key = .{ .text = copy };
-        }
-        try self.macros[index].?.append(self.allocator, recorded);
+        var recorded = KeyInputEvent{ .key = event.key, .mods = event.mods };
+        if (event.key == .text) recorded.key = .{ .text = try self.allocator.dupe(u8, event.key.text) };
+        errdefer if (recorded.key == .text) self.allocator.free(recorded.key.text);
+        try self.macros[index].?.append(self.allocator, .{ .event = recorded });
     }
 
     // ------------------------------------------------------------------
@@ -4510,9 +4688,9 @@ pub const HelixEngine = struct {
         } else if (std.mem.eql(u8, command, "bd") or std.mem.eql(u8, command, "bc") or std.mem.eql(u8, command, "bclose")) {
             try self.closeActiveEditor();
         } else if (std.mem.eql(u8, command, "sp")) {
-            _ = try self.commands.execute("workbench.action.splitEditorDown");
+            try self.dispatchCommand(.hsplit);
         } else if (std.mem.eql(u8, command, "vsp")) {
-            _ = try self.commands.execute("workbench.action.splitEditorRight");
+            try self.dispatchCommand(.vsplit);
         } else if (std.mem.eql(u8, command, "noh")) {
             self.last_search.clearRetainingCapacity();
         } else if (std.mem.eql(u8, command, "$")) {
@@ -4652,9 +4830,9 @@ pub const HelixEngine = struct {
             'y' => try self.dispatchCommand(.goto_type_definition),
             'r' => try self.dispatchCommand(.goto_reference),
             'i' => try self.dispatchCommand(.goto_implementation),
-            'f' => try self.gotoFileUnderCursor(),
-            'n' => try self.window.switchTab(@intCast(self.takeCount())),
-            'p' => try self.window.switchTab(-@as(isize, @intCast(self.takeCount()))),
+            'f' => try self.dispatchCommand(.goto_file),
+            'n' => try self.dispatchCommand(.goto_next_buffer),
+            'p' => try self.dispatchCommand(.goto_previous_buffer),
             'v' => {
                 if (self.last_selections.items.len > 0) try self.setNormalizedSelections(self.last_selections.items);
             },
@@ -5068,14 +5246,14 @@ pub const HelixEngine = struct {
             .escape => self.finishMinor(),
             .char => |char| {
                 switch (char) {
-                    'w', 'W' => _ = try self.commands.execute("workbench.action.navigateEditorGroups"),
+                    'w', 'W' => try self.dispatchCommand(.rotate_view),
                     'v' => _ = try self.commands.execute("workbench.action.splitEditorRight"),
                     's' => _ = try self.commands.execute("workbench.action.splitEditorDown"),
-                    'h' => _ = try self.commands.execute("workbench.action.navigateLeft"),
-                    'l' => _ = try self.commands.execute("workbench.action.navigateRight"),
-                    'j' => _ = try self.commands.execute("workbench.action.navigateDown"),
-                    'k' => _ = try self.commands.execute("workbench.action.navigateUp"),
-                    'q', 'c' => try self.closeActiveGroup(),
+                    'h' => try self.dispatchCommand(.jump_view_left),
+                    'l' => try self.dispatchCommand(.jump_view_right),
+                    'j' => try self.dispatchCommand(.jump_view_down),
+                    'k' => try self.dispatchCommand(.jump_view_up),
+                    'q', 'c' => try self.dispatchCommand(.wclose),
                     'o' => _ = try self.commands.execute("workbench.action.closeOtherEditors"),
                     '=' => _ = try self.commands.execute("workbench.action.evenEditorWidths"),
                     else => self.window.setMessage("Helix: window command unavailable"),
@@ -5098,21 +5276,21 @@ pub const HelixEngine = struct {
             .escape => self.finishMinor(),
             .char => |char| {
                 switch (char) {
-                    'f', 'F' => _ = try self.commands.execute("workbench.action.quickOpen"),
+                    'f', 'F' => try self.dispatchCommand(.file_picker),
                     'b' => _ = try self.commands.execute("workbench.action.quickOpen"),
-                    'e' => _ = try self.commands.execute("workbench.view.explorer"),
-                    's' => _ = try self.commands.execute("workbench.action.gotoSymbol"),
-                    'S' => _ = try self.commands.execute("workbench.action.showAllSymbols"),
-                    '/' => _ = try self.commands.execute("workbench.action.findInFiles"),
+                    'e' => try self.dispatchCommand(.file_explorer),
+                    's' => try self.dispatchCommand(.symbol_picker),
+                    'S' => try self.dispatchCommand(.workspace_symbol_picker),
+                    '/' => try self.dispatchCommand(.global_search),
                     'd' => _ = try self.commands.execute("workbench.panel.markers"),
                     'D' => _ = try self.commands.execute("workbench.panel.markers"),
-                    'a' => _ = try self.commands.execute("editor.action.codeAction"),
-                    'r' => _ = try self.commands.execute("editor.action.rename"),
-                    'k' => _ = try self.commands.execute("editor.action.showHover"),
+                    'a' => try self.dispatchCommand(.code_action),
+                    'r' => try self.dispatchCommand(.rename_symbol),
+                    'k' => try self.dispatchCommand(.hover),
                     'h' => _ = try self.commands.execute("editor.action.findReferences"),
-                    'c' => try self.toggleComments(),
-                    'C' => try self.toggleBlockComments(),
-                    '?' => _ = try self.commands.execute("workbench.action.showCommands"),
+                    'c' => try self.dispatchCommand(if (event.mods.alt) .toggle_line_comments else .toggle_comments),
+                    'C' => try self.dispatchCommand(.toggle_block_comments),
+                    '?' => try self.dispatchCommand(.command_palette),
                     'w' => {
                         self.minor_select = self.extendMode();
                         self.mode = .window_mode;
@@ -5350,8 +5528,22 @@ pub const HelixEngine = struct {
     }
 
     fn toggleBlockComments(self: *HelixEngine) !void {
+        const service = self.editor.model.bracketPairs().languageConfigurationService;
+        if (service.resolved(self.editor.language_id)) |configuration| {
+            if (configuration.comments) |comments| {
+                if (comments.blockCommentStartToken == null and comments.lineCommentToken != null) return self.toggleComments();
+            }
+        }
         defer self.exitSelectMode();
-        try self.applyLineCommand("editor.action.blockComment");
+        const selections = try self.getSelections();
+        defer self.allocator.free(selections);
+        const normalized = try self.normalizeSelections(selections);
+        defer self.allocator.free(normalized);
+        try self.rememberSelections(normalized);
+        self.beginUndoGroup();
+        defer self.endUndoGroup();
+        try self.setSelections(normalized);
+        _ = try self.commands.execute("editor.action.blockComment");
     }
 
     fn applyLineCommand(self: *HelixEngine, command: []const u8) !void {
@@ -6078,9 +6270,9 @@ pub const HelixEngine = struct {
     }
 };
 
-fn clearRecordedKeys(allocator: Allocator, list: *ArrayList(RecordedKey)) void {
+fn clearMacroSteps(allocator: Allocator, list: *ArrayList(MacroStep)) void {
     for (list.items) |recorded| {
-        if (recorded.key == .text) allocator.free(recorded.key.text);
+        if (recorded == .event and recorded.event.key == .text) allocator.free(recorded.event.key.text);
     }
     list.clearRetainingCapacity();
 }

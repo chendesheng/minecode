@@ -1495,3 +1495,170 @@ test "Helix: 1,000-cursor motions, regex select, edits, and insert typing" {
         try std.testing.expectEqualStrings(expected_line, last_line.items);
     }
 }
+
+test "Helix: named language, picker and window commands use the registered actions" {
+    const cases = [_]struct { Command, []const u8 }{
+        .{ .hover, "editor.action.showHover" },
+        .{ .rename_symbol, "editor.action.rename" },
+        .{ .code_action, "editor.action.codeAction" },
+        .{ .symbol_picker, "workbench.action.gotoSymbol" },
+        .{ .workspace_symbol_picker, "workbench.action.showAllSymbols" },
+        .{ .global_search, "workbench.action.findInFiles" },
+        .{ .file_picker, "workbench.action.quickOpen" },
+        .{ .file_explorer, "workbench.view.explorer" },
+        .{ .command_palette, "workbench.action.showCommands" },
+        .{ .jump_view_left, "workbench.action.navigateLeft" },
+        .{ .jump_view_right, "workbench.action.navigateRight" },
+        .{ .jump_view_up, "workbench.action.navigateUp" },
+        .{ .jump_view_down, "workbench.action.navigateDown" },
+        .{ .hsplit, "workbench.action.splitEditorDown" },
+        .{ .vsplit, "workbench.action.splitEditorRight" },
+        .{ .rotate_view, "workbench.action.navigateEditorGroups" },
+        .{ .toggle_line_comments, "editor.action.commentLine" },
+        .{ .toggle_block_comments, "editor.action.blockComment" },
+    };
+    for (cases) |case| {
+        const h = try Harness.init(std.testing.allocator, "abc");
+        defer h.deinit();
+        try h.engine.executeCommand(case[0]);
+        try std.testing.expectEqualStrings(case[1], h.commands.last.?);
+    }
+
+    const h = try Harness.init(std.testing.allocator, "abc");
+    defer h.deinit();
+    try h.engine.executeCommand(.insert_mode);
+    try h.engine.executeCommand(.completion);
+    try std.testing.expectEqualStrings("editor.action.triggerSuggest", h.commands.last.?);
+    try std.testing.expectEqual(Mode.insert, h.mode());
+    try h.engine.executeCommand(.signature_help);
+    try std.testing.expectEqualStrings("editor.action.triggerParameterHints", h.commands.last.?);
+    try std.testing.expectEqual(Mode.insert, h.mode());
+}
+
+test "Helix: named navigation passes counts, history and file selections to the host" {
+    const h = try Harness.init(std.testing.allocator, "other.txt");
+    defer h.deinit();
+    try h.engine.executeCommand(.save_selection);
+    try std.testing.expectEqual(@as(usize, 1), h.history.records);
+    try h.sendChar('2');
+    try h.engine.executeCommand(.jump_backward);
+    try h.engine.executeCommand(.jump_forward);
+    try std.testing.expectEqual(@as(usize, 2), h.history.back);
+    try std.testing.expectEqual(@as(usize, 1), h.history.forward);
+    try h.sendChar('3');
+    try h.engine.executeCommand(.goto_previous_buffer);
+    try std.testing.expectEqual(@as(isize, -3), h.window.tab_delta);
+    try h.engine.executeCommand(.goto_next_buffer);
+    try std.testing.expectEqual(@as(isize, 1), h.window.tab_delta);
+    try h.engine.executeCommand(.select_all);
+    try h.engine.executeCommand(.goto_file);
+    try std.testing.expectEqualStrings("other.txt", h.window.opened_path.?);
+    try h.engine.executeCommand(.wclose);
+    try std.testing.expect(h.window.closed_group);
+}
+
+test "Helix: clipboard yanks distinguish primary, separate and joined fragments" {
+    const cases = [_]struct { u8, Command, Command, Command }{
+        .{ '+', .yank_to_clipboard, .yank_joined_to_clipboard, .yank_main_selection_to_clipboard },
+        .{ '*', .yank_to_primary_clipboard, .yank_joined_to_primary_clipboard, .yank_main_selection_to_primary_clipboard },
+    };
+    for (cases) |case| {
+        const h = try Harness.init(std.testing.allocator, "a bb");
+        defer h.deinit();
+        try h.engine.setSelections(&.{ Selection.init(1, 1, 1, 2), Selection.init(1, 3, 1, 5) });
+        try h.engine.executeCommand(.rotate_selections_last);
+        try h.engine.executeCommand(case[3]);
+        try std.testing.expectEqualStrings("bb", h.clipboard.value());
+        try h.engine.executeCommand(case[1]);
+        try std.testing.expectEqualStrings("a\nbb", h.clipboard.value());
+        try std.testing.expectEqual(@as(usize, 2), h.engine.registers.named.get(case[0]).?.entries.items.len);
+        try h.engine.executeCommand(case[2]);
+        try std.testing.expectEqualStrings("a\nbb", h.clipboard.value());
+        try std.testing.expectEqual(@as(usize, 1), h.engine.registers.named.get(case[0]).?.entries.items.len);
+        try h.engine.executeCommand(.rotate_selections_first);
+        try h.engine.executeCommand(case[3]);
+        try std.testing.expectEqualStrings("a", h.clipboard.value());
+        try h.engine.executeCommand(.yank_joined);
+        const entries = h.engine.registers.unnamed.entries.items;
+        try std.testing.expectEqual(@as(usize, 1), entries.len);
+        try std.testing.expectEqualStrings("a\nbb", entries[0].text);
+    }
+}
+
+test "Helix: named clipboard edits read the same live register as explicit keys" {
+    const cases = [_]struct { Command, u8, u8 }{
+        .{ .paste_clipboard_before, '+', 'P' },
+        .{ .paste_clipboard_after, '+', 'p' },
+        .{ .replace_selections_with_clipboard, '+', 'R' },
+        .{ .paste_primary_clipboard_before, '*', 'P' },
+        .{ .paste_primary_clipboard_after, '*', 'p' },
+        .{ .replace_selections_with_primary_clipboard, '*', 'R' },
+    };
+    for (cases) |case| {
+        const keyed = try Harness.init(std.testing.allocator, "abc");
+        defer keyed.deinit();
+        const named = try Harness.init(std.testing.allocator, "abc");
+        defer named.deinit();
+        for ([_]*Harness{ keyed, named }) |h| {
+            try h.clipboard.set("é");
+            try h.sendChar('l');
+        }
+        try keyed.sendChar('"');
+        try keyed.sendChar(case[1]);
+        try keyed.sendChar(case[2]);
+        try named.engine.executeCommand(case[0]);
+        const value = try keyed.value();
+        defer std.testing.allocator.free(value);
+        try std.testing.expect(std.mem.indexOf(u8, value, "é") != null);
+        try named.expectValue(value);
+        try std.testing.expectEqual(try keyed.firstSelection(), try named.firstSelection());
+    }
+}
+
+// These commands need custom mappings that the default-key cassette format
+// cannot express. Checked with hx 25.07.1 using Z for reversal, V/G for the
+// two previous-word ends and Ctrl-k for the insert checkpoint.
+test "Helix: named reversal respects count groups and a noninitial primary" {
+    const h = try Harness.init(std.testing.allocator, "a bb ccc dddd\n");
+    defer h.deinit();
+    try h.engine.setSelections(&.{
+        Selection.init(1, 3, 1, 5),
+        Selection.init(1, 1, 1, 2),
+        Selection.init(1, 6, 1, 9),
+        Selection.init(1, 10, 1, 14),
+    });
+    try h.sendChar('2');
+    try h.engine.executeCommand(.reverse_selection_contents);
+    try h.expectValue("bb a dddd ccc\n");
+    try h.engine.executeCommand(.undo);
+    try h.engine.executeCommand(.reverse_selection_contents);
+    try h.expectValue("dddd ccc bb a\n");
+}
+
+test "Helix: named previous word ends distinguish punctuation" {
+    const cases = [_]struct { Command, []const u8 }{
+        .{ .move_prev_word_end, "foo bar-\n" },
+        .{ .move_prev_long_word_end, "foo\n" },
+    };
+    for (cases) |case| {
+        const h = try Harness.init(std.testing.allocator, "foo bar-baz\n");
+        defer h.deinit();
+        try h.engine.executeCommand(.goto_line_end);
+        try h.engine.executeCommand(case[0]);
+        try h.engine.executeCommand(.delete_selection);
+        try h.expectValue(case[1]);
+    }
+}
+
+test "Helix: a named insert checkpoint seals the preceding undo group" {
+    const h = try Harness.init(std.testing.allocator, "abc\n");
+    defer h.deinit();
+    try h.engine.executeCommand(.insert_mode);
+    try h.sendChar('X');
+    try h.engine.executeCommand(.commit_undo_checkpoint);
+    try std.testing.expectEqual(Mode.insert, h.mode());
+    try h.sendChar('Y');
+    try h.send(.escape);
+    try h.engine.executeCommand(.undo);
+    try h.expectValue("Xabc\n");
+}

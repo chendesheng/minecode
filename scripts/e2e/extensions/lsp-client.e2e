@@ -1,4 +1,4 @@
-settings {"workbench.colorCustomizations":{"tree.indentGuidesStroke":"#12ab34"}}
+settings {"workbench.editor.useModal":"off","editor.autoClosingBrackets":"never","editor.autoClosingQuotes":"never","workbench.colorCustomizations":{"tree.indentGuidesStroke":"#12ab34"}}
 install-extension fixtures/lsp-language-features.vsix
 file source.txt "alpha(1)é\n  beta\n}\n"
 file target.txt "first line\nsecond line\n  target symbol\n"
@@ -43,6 +43,23 @@ expect-all
     expect screen(.status) "Ln 3, Col 3"
 end
 
+# Bind Helix language commands before enabling the extension.
+type Ctrl+P ">Open Keyboard Shortcuts (JSON)"
+expect screen(.picker) "Preferences: Open Keyboard Shortcuts (JSON)"
+type Enter
+expect screen(:2) "keybindings.json"
+type Ctrl+A "["
+type "{\"key\":\"z\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.hover\"},"
+type "{\"key\":\"s\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.symbol_picker\"},"
+type "{\"key\":\"w\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.workspace_symbol_picker\"},"
+type "{\"key\":\"a\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.code_action\"},"
+type "{\"key\":\"r\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.rename_symbol\"},"
+type "{\"key\":\"j\",\"when\":\"editorTextFocus && helix.mode == insert\",\"command\":\"helix.completion\"},"
+type "{\"key\":\"k\",\"when\":\"editorTextFocus && helix.mode == insert\",\"command\":\"helix.signature_help\"}"
+type "]"
+type Ctrl+S
+expect screen(:2) "keybindings.json ×"
+
 # Helix `<Space>k` presents the asynchronously delivered LSP hover without
 # any pointer movement or subsequent input.
 type Alt+Q
@@ -51,6 +68,11 @@ settings {"helix.enabled":true}
 launch source.txt
 expect screen(.status) " NOR "
 expect screen(.status) "⚠ 1" --timeout 30
+type "gg"
+type "z"
+expect screen(.editor) "Mock hover: // mock save"
+type Escape
+expect-not screen(.editor) "Mock hover: // mock save"
 type "gg" Space "k"
 expect screen(.editor) "Mock hover: // mock save"
 type Escape
@@ -83,6 +105,38 @@ expect-all
 end
 type Escape
 expect-not screen(.editor) "Mock hover: // nested edit"
+
+# Both pickers receive their symbols from the same server.
+type "s"
+expect screen(.picker) "alpha"
+expect screen(.picker) "beta"
+type Escape
+expect-not screen(.picker) "beta"
+type "w"
+type "MockWorkspace"
+expect screen(.picker) "MockWorkspaceSymbol"
+type Escape
+expect-not screen(.picker) "MockWorkspaceSymbol"
+
+# Request suggestions and parameter hints without leaving Insert mode.
+type "gg"
+type "i"
+expect screen(.status) " INS "
+type "j"
+expect screen() "mockCompletion"
+expect screen(.status) " INS "
+type Escape
+expect-not screen() "mockCompletion"
+expect screen(.status) " NOR "
+type "i"
+type "k"
+expect screen() "alpha(value: number)"
+expect screen(.status) " INS "
+type Escape
+expect screen(.status) " NOR "
+# A mouse navigation cancels the hint even when the server always returns one.
+click .editor, text="}"
+expect-not screen() "alpha(value: number)"
 
 # The Outline view renders the nested LSP document symbols from the fixture.
 type Ctrl+P ">Focus Outline"
@@ -118,3 +172,19 @@ expect screen(.sidebar, on-row="alpha") "▸"
 type Right
 expect screen(.sidebar, on-row="alpha") "▾"
 expect screen(.sidebar) "beta"
+
+# The mock quick fix and rename both replace the first five characters.
+click .editor, text="alpha(1)"
+type "gg"
+type "a"
+expect screen(.editor) "fixed"
+type "gg"
+type "r"
+expect screen(.editor) "Enter: Rename"
+type Ctrl+A "omega" Enter
+expect screen(.editor) "omega"
+expect-not screen(.editor) "fixed"
+# The inline parameter label splits the first line on screen. Check the
+# underlying text after the mock server's will-save edit.
+type ":w" Enter
+expect file("source.txt") equals "// mock save\nomegack save\n// nested edit\nalpha(1)é\n  beta\n}\n"

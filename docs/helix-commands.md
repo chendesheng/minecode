@@ -1,6 +1,6 @@
 # Helix command checklist
 
-Minecode registers **150 of 305** static commands from [Helix 25.07.1](https://github.com/helix-editor/helix/blob/a05c151bb6e8e9c65ec390b0ae2afe7a5efd619b/helix-term/src/commands.rs#L300-L606).
+Minecode registers **200 of 305** static commands from [Helix 25.07.1](https://github.com/helix-editor/helix/blob/a05c151bb6e8e9c65ec390b0ae2afe7a5efd619b/helix-term/src/commands.rs#L300-L606).
 
 A checked command is available in [keybindings.json](helix-keybindings.md) while Helix is active. Prefix the name with `helix.`, as in `helix.flip_selections`. An unchecked command may still work through a default key.
 
@@ -42,9 +42,9 @@ When updating this list, compare the [Helix command enum](../src/vs/editor/contr
 - [x] `rotate_selections_backward`
 - [x] `rotate_selection_contents_forward`
 - [x] `rotate_selection_contents_backward`
-- [ ] `reverse_selection_contents`
-- [ ] `rotate_selections_first`
-- [ ] `rotate_selections_last`
+- [x] `reverse_selection_contents`
+- [x] `rotate_selections_first`
+- [x] `rotate_selections_last`
 
 ## Line selection
 
@@ -123,11 +123,11 @@ When updating this list, compare the [Helix command enum](../src/vs/editor/contr
 - [x] `move_next_word_start`
 - [x] `move_prev_word_start`
 - [x] `move_next_word_end`
-- [ ] `move_prev_word_end`
+- [x] `move_prev_word_end`
 - [x] `move_next_long_word_start`
 - [x] `move_prev_long_word_start`
 - [x] `move_next_long_word_end`
-- [ ] `move_prev_long_word_end`
+- [x] `move_prev_long_word_end`
 - [ ] `move_next_sub_word_start`
 - [ ] `move_prev_sub_word_start`
 - [ ] `move_next_sub_word_end`
@@ -150,13 +150,13 @@ When updating this list, compare the [Helix command enum](../src/vs/editor/contr
 - [x] `search_selection`
 - [x] `search_selection_detect_word_boundaries`
 - [ ] `make_search_word_bounded`
-- [ ] `global_search`
+- [x] `global_search`
 
 ## File, line and buffer navigation
 
 - [x] `goto_file_start`
 - [ ] `goto_file_end`
-- [ ] `goto_file`
+- [x] `goto_file`
 - [ ] `goto_file_hsplit`
 - [ ] `goto_file_vsplit`
 - [x] `goto_window_top`
@@ -170,9 +170,9 @@ When updating this list, compare the [Helix command enum](../src/vs/editor/contr
 - [x] `goto_line_start`
 - [x] `goto_line_end`
 - [x] `goto_column`
-- [ ] `goto_next_buffer`
-- [ ] `goto_previous_buffer`
-- [ ] `goto_line_end_newline`
+- [x] `goto_next_buffer`
+- [x] `goto_previous_buffer`
+- [x] `goto_line_end_newline`
 - [x] `goto_first_nonwhitespace`
 
 ## Structural navigation
@@ -194,9 +194,9 @@ When updating this list, compare the [Helix command enum](../src/vs/editor/contr
 
 ## Jump history
 
-- [ ] `jump_forward`
-- [ ] `jump_backward`
-- [ ] `save_selection`
+- [x] `jump_forward`
+- [x] `jump_backward`
+- [x] `save_selection`
 
 ## Paging, scrolling and view alignment
 
@@ -217,22 +217,22 @@ When updating this list, compare the [Helix command enum](../src/vs/editor/contr
 
 ## Windows and splits
 
-- [ ] `jump_view_right`
-- [ ] `jump_view_left`
-- [ ] `jump_view_up`
-- [ ] `jump_view_down`
+- [x] `jump_view_right`
+- [x] `jump_view_left`
+- [x] `jump_view_up`
+- [x] `jump_view_down`
 - [ ] `swap_view_right`
 - [ ] `swap_view_left`
 - [ ] `swap_view_up`
 - [ ] `swap_view_down`
 - [ ] `transpose_view`
-- [ ] `rotate_view`
+- [x] `rotate_view`
 - [ ] `rotate_view_reverse`
-- [ ] `hsplit`
+- [x] `hsplit`
 - [ ] `hsplit_new`
-- [ ] `vsplit`
+- [x] `vsplit`
 - [ ] `vsplit_new`
-- [ ] `wclose`
+- [x] `wclose`
 - [ ] `wonly`
 
 ## Editing and case conversion
@@ -253,7 +253,7 @@ When updating this list, compare the [Helix command enum](../src/vs/editor/contr
 ## Insert mode editing and tab stops
 
 - [x] `smart_tab`
-- [ ] `insert_tab`
+- [x] `insert_tab`
 - [x] `insert_newline`
 - [x] `delete_char_backward`
 - [x] `delete_char_forward`
@@ -272,8 +272,8 @@ When updating this list, compare the [Helix command enum](../src/vs/editor/contr
 - [x] `join_selections`
 - [x] `join_selections_space`
 - [x] `toggle_comments`
-- [ ] `toggle_line_comments`
-- [ ] `toggle_block_comments`
+- [x] `toggle_line_comments`
+- [x] `toggle_block_comments`
 
 ## Undo and redo
 
@@ -281,62 +281,62 @@ When updating this list, compare the [Helix command enum](../src/vs/editor/contr
 - [x] `redo`
 - [ ] `earlier`
 - [ ] `later`
-- [ ] `commit_undo_checkpoint`
+- [x] `commit_undo_checkpoint`
 
 ## Registers, clipboard and pasting
 
 - [x] `yank`
-- [ ] `yank_to_clipboard`
-- [ ] `yank_to_primary_clipboard`
-- [ ] `yank_joined`
-- [ ] `yank_joined_to_clipboard`
-- [ ] `yank_main_selection_to_clipboard`
-- [ ] `yank_joined_to_primary_clipboard`
-- [ ] `yank_main_selection_to_primary_clipboard`
+- [x] `yank_to_clipboard`
+- [x] `yank_to_primary_clipboard`
+- [x] `yank_joined`
+- [x] `yank_joined_to_clipboard`
+- [x] `yank_main_selection_to_clipboard`
+- [x] `yank_joined_to_primary_clipboard`
+- [x] `yank_main_selection_to_primary_clipboard`
 - [x] `replace_with_yanked`
-- [ ] `replace_selections_with_clipboard`
-- [ ] `replace_selections_with_primary_clipboard`
+- [x] `replace_selections_with_clipboard`
+- [x] `replace_selections_with_primary_clipboard`
 - [x] `paste_after`
 - [x] `paste_before`
-- [ ] `paste_clipboard_after`
-- [ ] `paste_clipboard_before`
-- [ ] `paste_primary_clipboard_after`
-- [ ] `paste_primary_clipboard_before`
+- [x] `paste_clipboard_after`
+- [x] `paste_clipboard_before`
+- [x] `paste_primary_clipboard_after`
+- [x] `paste_primary_clipboard_before`
 - [x] `select_register`
 - [x] `insert_register`
 - [ ] `copy_between_registers`
 
 ## Pickers, file explorers and command palette
 
-- [ ] `file_picker`
+- [x] `file_picker`
 - [ ] `file_picker_in_current_buffer_directory`
 - [ ] `file_picker_in_current_directory`
-- [ ] `file_explorer`
+- [x] `file_explorer`
 - [ ] `file_explorer_in_current_buffer_directory`
 - [ ] `file_explorer_in_current_directory`
 - [ ] `buffer_picker`
 - [ ] `jumplist_picker`
-- [ ] `symbol_picker`
+- [x] `symbol_picker`
 - [ ] `changed_file_picker`
-- [ ] `workspace_symbol_picker`
+- [x] `workspace_symbol_picker`
 - [ ] `diagnostics_picker`
 - [ ] `workspace_diagnostics_picker`
 - [ ] `last_picker`
-- [ ] `command_palette`
+- [x] `command_palette`
 
 ## Language services and symbol navigation
 
-- [ ] `code_action`
+- [x] `code_action`
 - [ ] `select_references_to_symbol_under_cursor`
 - [x] `goto_definition`
 - [x] `goto_declaration`
 - [x] `goto_type_definition`
 - [x] `goto_implementation`
 - [x] `goto_reference`
-- [ ] `signature_help`
-- [ ] `completion`
-- [ ] `hover`
-- [ ] `rename_symbol`
+- [x] `signature_help`
+- [x] `completion`
+- [x] `hover`
+- [x] `rename_symbol`
 
 ## Diagnostics and changes
 
@@ -360,8 +360,8 @@ When updating this list, compare the [Helix command enum](../src/vs/editor/contr
 
 ## Macros and no-op
 
-- [ ] `record_macro`
-- [ ] `replay_macro`
+- [x] `record_macro`
+- [x] `replay_macro`
 - [ ] `no_op`
 
 ## Debugging

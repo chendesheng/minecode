@@ -40,7 +40,7 @@ Use the `helix.` prefix with each name below. The commands are available while t
 
 ### Selection manipulation
 
-`align_selections`, `collapse_selection`, `copy_selection_on_next_line`, `copy_selection_on_prev_line`, `ensure_selections_forward`, `extend_line_below`, `extend_to_line_bounds`, `flip_selections`, `format_selections`, `join_selections`, `join_selections_space`, `keep_primary_selection`, `keep_selections`, `merge_consecutive_selections`, `merge_selections`, `remove_primary_selection`, `remove_selections`, `rotate_selection_contents_backward`, `rotate_selection_contents_forward`, `rotate_selections_backward`, `rotate_selections_forward`, `select_all`, `select_regex`, `shrink_to_line_bounds`, `split_selection`, `split_selection_on_newline`, `toggle_comments`, `trim_selections`
+`align_selections`, `collapse_selection`, `copy_selection_on_next_line`, `copy_selection_on_prev_line`, `ensure_selections_forward`, `extend_line_below`, `extend_to_line_bounds`, `flip_selections`, `format_selections`, `join_selections`, `join_selections_space`, `keep_primary_selection`, `keep_selections`, `merge_consecutive_selections`, `merge_selections`, `remove_primary_selection`, `remove_selections`, `rotate_selection_contents_backward`, `rotate_selection_contents_forward`, `rotate_selections_backward`, `rotate_selections_forward`, `rotate_selections_first`, `rotate_selections_last`, `reverse_selection_contents`, `select_all`, `select_regex`, `shrink_to_line_bounds`, `split_selection`, `split_selection_on_newline`, `toggle_comments`, `toggle_line_comments`, `toggle_block_comments`, `trim_selections`
 
 ### Selection extension
 
@@ -52,13 +52,27 @@ Use the `helix.` prefix with each name below. The commands are available while t
 
 ### Movement
 
-`move_char_left`, `move_char_right`, `move_visual_line_down`, `move_visual_line_up`, `move_next_word_start`, `move_prev_word_start`, `move_next_word_end`, `move_next_long_word_start`, `move_prev_long_word_start`, `move_next_long_word_end`, `move_line_up`, `move_line_down`
+`move_char_left`, `move_char_right`, `move_visual_line_down`, `move_visual_line_up`, `move_next_word_start`, `move_prev_word_start`, `move_next_word_end`, `move_prev_word_end`, `move_next_long_word_start`, `move_prev_long_word_start`, `move_next_long_word_end`, `move_prev_long_word_end`, `move_line_up`, `move_line_down`
 
 ### Navigation
 
-`goto_file_start`, `goto_last_line`, `goto_line_start`, `goto_line_end`, `goto_first_nonwhitespace`, `goto_line`, `goto_column`, `goto_window_top`, `goto_window_center`, `goto_window_bottom`, `goto_last_modification`
+`goto_file_start`, `goto_last_line`, `goto_line_start`, `goto_line_end`, `goto_line_end_newline`, `goto_first_nonwhitespace`, `goto_line`, `goto_column`, `goto_window_top`, `goto_window_center`, `goto_window_bottom`, `goto_last_modification`
 
 Counts work with personal bindings. For example, if you bind `b` to `helix.goto_column` in Normal mode, `3b` moves to column 3.
+
+### Files, buffers and jump history
+
+`goto_next_buffer`, `goto_previous_buffer`, `goto_file`, `jump_forward`, `jump_backward`, `save_selection`
+
+Buffers use editor tabs. Jumps and saved positions use Minecode’s navigation history.
+
+### Windows, pickers and search
+
+`jump_view_left`, `jump_view_right`, `jump_view_up`, `jump_view_down`, `hsplit`, `vsplit`, `rotate_view`, `wclose`
+
+`global_search`, `file_picker`, `file_explorer`, `command_palette`
+
+These commands use Minecode’s editor groups, Quick Open, Explorer, command palette and workspace search. Horizontal splits open below and vertical splits open to the right.
 
 ### Scrolling and view alignment
 
@@ -72,22 +86,30 @@ Character finds wait for the next character. Search opens a prompt for the patte
 
 ### Editing and registers
 
-`delete_selection`, `delete_selection_noyank`, `change_selection`, `change_selection_noyank`, `yank`, `paste_after`, `paste_before`, `replace_with_yanked`, `replace`, `add_newline_above`, `add_newline_below`, `increment`, `decrement`, `select_register`
+`delete_selection`, `delete_selection_noyank`, `change_selection`, `change_selection_noyank`, `yank`, `paste_after`, `paste_before`, `replace_with_yanked`, `replace`, `add_newline_above`, `add_newline_below`, `increment`, `decrement`, `select_register`, `record_macro`, `replay_macro`
 
 `replace` waits for the replacement character. The `_noyank` commands preserve the current register.
 
+Macros record physical keys and named Helix commands. Use the default macro or select a register from a through z before recording and replaying.
+
+### Clipboard and joined yanks
+
+`yank_to_clipboard`, `yank_to_primary_clipboard`, `yank_joined`, `yank_joined_to_clipboard`, `yank_joined_to_primary_clipboard`, `yank_main_selection_to_clipboard`, `yank_main_selection_to_primary_clipboard`, `replace_selections_with_clipboard`, `replace_selections_with_primary_clipboard`, `paste_clipboard_after`, `paste_clipboard_before`, `paste_primary_clipboard_after`, `paste_primary_clipboard_before`
+
+Both system registers (`+` and `*`) share the terminal clipboard. A regular yank keeps separate fragments for a matching multi-selection paste. A joined yank stores one string separated by line endings. A main-selection yank copies only the primary selection.
+
 ### Insert mode editing
 
-`smart_tab`, `insert_newline`, `delete_char_backward`, `delete_char_forward`, `delete_word_backward`, `delete_word_forward`, `kill_to_line_start`, `kill_to_line_end`, `insert_register`
+`smart_tab`, `insert_tab`, `commit_undo_checkpoint`, `insert_newline`, `delete_char_backward`, `delete_char_forward`, `delete_word_backward`, `delete_word_forward`, `kill_to_line_start`, `kill_to_line_end`, `insert_register`
 
-Use `editorTextFocus && helix.mode == insert` for these bindings. Register insertion waits for the register name. Smart Tab uses the editor’s Tab action after text because syntax-tree movement is unavailable.
+Use `editorTextFocus && helix.mode == insert` for these bindings. Register insertion waits for the register name. `insert_tab` inserts one indentation unit. `commit_undo_checkpoint` starts a new undo group without leaving Insert mode. Smart Tab uses the editor’s Tab action after text because syntax-tree movement is unavailable.
 
 ### Case, indentation and undo history
 
 `switch_case`, `switch_to_lowercase`, `switch_to_uppercase`, `indent`, `unindent`, `undo`, `redo`
 
-### Symbols and diagnostics
+### Language services, symbols and diagnostics
 
-`goto_definition`, `goto_declaration`, `goto_type_definition`, `goto_reference`, `goto_implementation`, `goto_next_diag`, `goto_prev_diag`
+`goto_definition`, `goto_declaration`, `goto_type_definition`, `goto_reference`, `goto_implementation`, `goto_next_diag`, `goto_prev_diag`, `hover`, `completion`, `signature_help`, `rename_symbol`, `code_action`, `symbol_picker`, `workspace_symbol_picker`
 
 These commands call Minecode’s editor actions. Results depend on the active language provider and available diagnostics.
