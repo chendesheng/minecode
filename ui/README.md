@@ -178,7 +178,9 @@ into one frame and writes the ANSI diff.
   suspends
   to the worker and the completion resumes on the window thread,
   so the cache, terminal upload and layout are touched safely; a plain
-  `std.Io` loads inline. The painter uploads lazily and declares the kitty
+  `std.Io` loads inline. On Windows the loader converts a decoded file URL
+  such as `file:///D:/icons/logo.png` to `D:\icons\logo.png` before lookup.
+  The painter uploads lazily and declares the kitty
   placement for the box's rendered grid. Remote fetching can be overridden by
   the host (`Store.remote_fetch`) to keep proxy, deadline and trust policy in
   the platform's request service; the host returns status, headers and body so

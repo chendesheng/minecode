@@ -26,6 +26,8 @@
 //! (`net/http_cache.zig`): fresh responses are served with their `Age`, stale
 //! ones are revalidated with `If-None-Match`/`If-Modified-Since`, and a 304
 //! updates the stored headers. File paths and `data:` URLs are handled here.
+//! Like WebKit's URL::fileSystemPath, decode file URLs before converting
+//! drive paths to native Windows paths. Plain paths bypass URL conversion.
 
 const std = @import("std");
 const Io = std.Io;
@@ -676,7 +678,8 @@ pub const Store = struct {
         if (std.mem.startsWith(u8, src, "data:")) return try allocator.dupe(u8, src);
         if (isRemote(src)) return try allocator.dupe(u8, src);
         var raw = src;
-        if (std.mem.startsWith(u8, raw, "file://")) {
+        const file_url = std.mem.startsWith(u8, raw, "file://");
+        if (file_url) {
             raw = raw["file://".len..];
             if (std.mem.startsWith(u8, raw, "localhost/")) raw = raw["localhost".len..];
         } else if (hasScheme(raw)) {
@@ -688,10 +691,16 @@ pub const Store = struct {
         const percent_decoded = try percentDecode(allocator, raw);
         defer allocator.free(percent_decoded);
         if (percent_decoded.len == 0) return null;
-        if (self.base_path.len == 0 or std.fs.path.isAbsolute(percent_decoded)) {
-            return try std.fs.path.resolve(allocator, &.{percent_decoded});
+        var path: []const u8 = percent_decoded;
+        if (@import("builtin").os.tag == .windows and file_url and path[0] == '/' and
+            std.fs.path.parsePathWindows(u8, path[1..]).kind == .drive_absolute)
+        {
+            path = path[1..];
         }
-        return try std.fs.path.resolve(allocator, &.{ self.base_path, percent_decoded });
+        if (self.base_path.len == 0 or std.fs.path.isAbsolute(path)) {
+            return try std.fs.path.resolve(allocator, &.{path});
+        }
+        return try std.fs.path.resolve(allocator, &.{ self.base_path, path });
     }
 };
 

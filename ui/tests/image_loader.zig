@@ -120,6 +120,18 @@ test "image loader: fits images into the available cell grid" {
     try std.testing.expectEqual(ui.image.FittedCells{ .width = 297, .height = 297 }, cells(100_000, 100_000, 1, 1, 1000));
 }
 
+test "image loader: local file URLs resolve to native drive paths on Windows" {
+    const store = try ui.ImageStore.init(std.testing.allocator, null, "");
+    defer store.deinit();
+    const expected = if (@import("builtin").os.tag == .windows) "D:\\extensions\\test icon.png" else "/D:/extensions/test icon.png";
+    for ([_][]const u8{
+        "file:///D:/extensions/test%20icon.png",
+        "file://localhost/D%3A/extensions/test%20icon.png?size=16#logo",
+    }) |url| {
+        try std.testing.expectEqualStrings(expected, (try store.keyFor(url)).?);
+    }
+}
+
 test "image loader: reads a file, uploads it and paints placeholders" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
