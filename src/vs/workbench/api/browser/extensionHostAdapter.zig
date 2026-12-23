@@ -3995,6 +3995,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                     const self: *@This() = @ptrCast(@alignCast(context));
                     self.complete = true;
                     if (result) |list| {
+                        defer list.dispose();
                         for (list.items) |item| if (std.mem.eql(u8, item.label, "Double")) {
                             self.found = true;
                         };
@@ -5059,6 +5060,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                     const self: *@This() = @ptrCast(@alignCast(context));
                     self.complete = true;
                     if (result) |list| {
+                        defer list.dispose();
                         for (list.items) |item| {
                             if (std.mem.eql(u8, item.label, "Twice")) self.found = true;
                         }
@@ -5732,6 +5734,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                     const self: *@This() = @ptrCast(@alignCast(context));
                     self.complete = true;
                     if (result) |list| {
+                        defer list.dispose();
                         for (list.items) |item| {
                             if (std.mem.startsWith(u8, item.label, self.expected)) self.found = true;
                         }
@@ -6057,6 +6060,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 const support: @import("../../contrib/snippets/browser/snippetCompletionProvider.zig").SnippetCompletionProvider = .{ .service = service };
                 const provider = support.interface();
                 const snippets = try provider.provide_completion_items(provider.context, scratch.allocator(), model.interface(), .{ .lineNumber = 1, .column = 1 }, .{}, @import("../../../base/common/cancellation.zig").CancellationToken.None);
+                defer snippets.dispose();
                 try std.testing.expectEqualStrings("fixture-prefix", snippets.items[0].label);
             }
             // Replace the inactive extension in place. Its removed extension
@@ -7229,7 +7233,10 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 symbols: ?usize = null,
                 fn completions(context: *anyopaque, _: *anyopaque, result: anyerror!@import("../../../editor/common/languages/completion.zig").CompletionList) void {
                     const self: *@This() = @ptrCast(@alignCast(context));
-                    self.completion_items = if (result) |list| list.items.len else |_| 0;
+                    if (result) |list| {
+                        defer list.dispose();
+                        self.completion_items = list.items.len;
+                    } else |_| self.completion_items = 0;
                 }
                 fn documentSymbols(context: *anyopaque, symbols: []const @import("../../../editor/common/languages.zig").DocumentSymbol) void {
                     const self: *@This() = @ptrCast(@alignCast(context));
@@ -7707,10 +7714,12 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const Deferred = struct {
                 highlight_count: ?usize = null,
                 completion_item: ?@import("../../../editor/common/languages/completion.zig").CompletionItem = null,
+                completion_list: ?@import("../../../editor/common/languages/completion.zig").CompletionList = null,
                 symbol_name: ?[]const u8 = null,
                 fn completions(context: *anyopaque, _: *anyopaque, result: anyerror!@import("../../../editor/common/languages/completion.zig").CompletionList) void {
                     const self: *@This() = @ptrCast(@alignCast(context));
                     if (result) |list| {
+                        self.completion_list = list;
                         for (list.items) |item| if (std.mem.eql(u8, item.label, "mockCompletion")) {
                             self.completion_item = item;
                             break;
@@ -7727,6 +7736,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 }
             };
             var deferred_result: Deferred = .{};
+            defer if (deferred_result.completion_list) |list| list.dispose();
             const completion_providers = try features.completion_provider.ordered(a, model, false);
             var request_completion: ?@import("../../../editor/common/languages/completion.zig").CompletionRequest = null;
             for (completion_providers) |provider| if (provider.provide_completion_items_deferred) |request| {
@@ -9071,6 +9081,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                     const self: *@This() = @ptrCast(@alignCast(context));
                     self.completion = false;
                     if (result) |list| {
+                        defer list.dispose();
                         for (list.items) |item| if (std.mem.eql(u8, item.label, "init")) {
                             self.completion = true;
                             break;
@@ -9436,6 +9447,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                                 const self: *@This() = @ptrCast(@alignCast(context));
                                 self.completion_found = false;
                                 if (result) |list| {
+                                    defer list.dispose();
                                     for (list.items) |item| if (std.mem.eql(u8, item.label, "answer")) {
                                         self.completion_found = true;
                                         break;
@@ -9800,6 +9812,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                         .{},
                         token,
                     ) catch continue;
+                    defer list.dispose();
                     for (list.items) |item| {
                         if (std.mem.indexOf(u8, item.label, "toFixed") != null) {
                             found_completion = true;
@@ -10141,6 +10154,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                         time_compat.sleepMillis(io, 10);
                     }
                     const items = try (probe.result orelse return error.BuiltinCompletionTimeout);
+                    defer items.dispose();
                     for (items.items) |item| {
                         if (std.mem.indexOf(u8, item.insert_text, expected) != null) return;
                     }
