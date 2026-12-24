@@ -37,3 +37,37 @@ test "MainThreadWorkspace: empty and multi-root workspace data" {
     const args = [_]rpc.Arg{ .{ .json = .{ .array = std.json.Array.init(scratch) } }, .{ .json = .{ .array = std.json.Array.init(scratch) } } };
     try std.testing.expect(!try workspace_actor.checkExists(io, a, scratch, &args, CancellationToken.Cancelled));
 }
+
+test "MainThreadWorkspace: findFiles searches every root and honors cancellation" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "first");
+    try tmp.dir.createDirPath(io, "second");
+    try tmp.dir.writeFile(io, .{ .sub_path = "first/one.txt", .data = "one" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "second/two.txt", .data = "two" });
+    const first = try tmp.dir.realPathFileAlloc(io, "first", a);
+    const second = try tmp.dir.realPathFileAlloc(io, "second", a);
+    const roots = [_][]const u8{ first, second };
+    var args = [_]rpc.Arg{
+        .{ .json = .null },
+        .{ .json = try std.json.parseFromSliceLeaky(std.json.Value, a, "{}", .{}) },
+    };
+    const found = try workspace_actor.findFiles(io, allocator, a, &roots, &args, null);
+    try std.testing.expectEqual(@as(usize, 2), found.array.items.len);
+    var saw_one = false;
+    var saw_two = false;
+    for (found.array.items) |item| {
+        const path = try uri.fsPath(try std.Uri.parse(try uri.encodedResourceFromJson(a, item)), a);
+        if (std.mem.endsWith(u8, path, "one.txt")) saw_one = true;
+        if (std.mem.endsWith(u8, path, "two.txt")) saw_two = true;
+    }
+    try std.testing.expect(saw_one and saw_two);
+
+    const cancelled = try workspace_actor.findFiles(io, allocator, a, &roots, &args, CancellationToken.Cancelled);
+    try std.testing.expect(cancelled == .null);
+}

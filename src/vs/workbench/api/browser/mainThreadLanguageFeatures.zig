@@ -20,6 +20,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
 const protocol = @import("../common/extHost.protocol.zig");
+const ext_host_proxy = @import("../common/extHostProxy.zig");
 const proxyIdentifier = @import("../../services/extensions/common/proxyIdentifier.zig");
 const cancellation = @import("../../../base/common/cancellation.zig");
 const CancellationToken = cancellation.CancellationToken;
@@ -123,6 +124,10 @@ const CodeLensCommandRequest = struct {
     document: *EditorDocument,
     commands: *CommandRegistry,
     execution: code_lens_model.Execution,
+    /// Provider contexts captured when the command begins. Provider
+    /// unregistration only cancels commands that may still call that
+    /// provider's extension-host adapter.
+    provider_contexts: std.ArrayList(*anyopaque) = .empty,
     cleanup: WindowDispatch.Task,
     channel: ?*rpc.RpcProtocol = null,
     request_id: u32 = 0,
@@ -137,6 +142,7 @@ const CodeLensCommandRequest = struct {
     fn run(self: *CodeLensCommandRequest) !void {
         const providers = try self.owner.features.code_lens_provider.ordered(self.owner.allocator, self.document.model, false);
         defer self.owner.allocator.free(providers);
+        for (providers) |provider| try self.provider_contexts.append(self.owner.allocator, provider.context);
         const command = self.commands.get("_executeCodeLensProvider") orelse return error.CommandNotFound;
         const args: code_lens_model.ExecuteCodeLensProviderArgs = .{ .execution = &self.execution, .providers = providers };
         try command.executeWithArgument(@import("../../../platform/commands/common/commands.zig").CommandArgument.from(code_lens_model.ExecuteCodeLensProviderArgs, &args));
@@ -189,9 +195,17 @@ const CodeLensCommandRequest = struct {
             _ = self.owner.code_lens_commands.swapRemove(index);
             break;
         }
+        self.provider_contexts.deinit(self.owner.allocator);
         self.execution.deinit();
         self.document.release();
         self.owner.allocator.destroy(self);
+    }
+
+    fn usesProviderContext(self: *const CodeLensCommandRequest, context: *anyopaque) bool {
+        for (self.provider_contexts.items) |candidate| {
+            if (candidate == context) return true;
+        }
+        return false;
     }
 
     fn cancel(self: *CodeLensCommandRequest) void {
@@ -201,6 +215,10 @@ const CodeLensCommandRequest = struct {
 };
 
 pub const InlineProvider = @import("../../../editor/common/languages/inlineCompletions.zig").Provider;
+pub const InlineCompletionChange = struct {
+    handle: u32,
+    hint: ?std.json.Value = null,
+};
 
 const hover_model = @import("../../../editor/contrib/hover/browser/getHover.zig");
 const occurrence_model = @import("../../../editor/contrib/wordHighlighter/browser/wordHighlighter.zig");
@@ -677,6 +695,8 @@ pub const MainThreadLanguageFeatures = struct {
     folding_events: std.AutoHashMap(u32, *FoldingState),
     semantic_events: std.AutoHashMap(u32, *SemanticState),
     inlay_events: std.AutoHashMap(u32, *InlayState),
+    inline_completion_changes: @import("../../../base/common/event.zig").Emitter(InlineCompletionChange),
+    inline_completions_on_did_change: std.AutoHashMap(u32, void),
     code_lens_commands: std.ArrayList(*CodeLensCommandRequest) = .empty,
     model_position_commands: std.ArrayList(*ModelPositionCommandRequest) = .empty,
     code_action_commands: std.ArrayList(*CodeActionCommandRequest) = .empty,
@@ -694,11 +714,21 @@ pub const MainThreadLanguageFeatures = struct {
             .folding_events = .init(allocator),
             .semantic_events = .init(allocator),
             .inlay_events = .init(allocator),
+            .inline_completion_changes = .init(allocator),
+            .inline_completions_on_did_change = std.AutoHashMap(u32, void).init(allocator),
         };
     }
 
     pub fn inlineProviders(self: *MainThreadLanguageFeatures) *@import("../../../editor/common/languageFeatureRegistry.zig").LanguageFeatureRegistry(InlineProvider) {
         return &self.features.inline_completions_provider;
+    }
+
+    pub fn inlineCompletionChanges(self: *MainThreadLanguageFeatures) *@import("../../../base/common/event.zig").Emitter(InlineCompletionChange) {
+        return &self.inline_completion_changes;
+    }
+
+    pub fn supportsInlineCompletionOnDidChange(self: *const MainThreadLanguageFeatures, handle: u32) bool {
+        return self.inline_completions_on_did_change.contains(handle);
     }
 
     pub fn deinit(self: *MainThreadLanguageFeatures) void {
@@ -715,6 +745,8 @@ pub const MainThreadLanguageFeatures = struct {
         self.folding_events.deinit();
         self.semantic_events.deinit();
         self.inlay_events.deinit();
+        self.inline_completion_changes.deinit();
+        self.inline_completions_on_did_change.deinit();
         self.completion_cache_liveness.invalidate();
     }
 
@@ -776,14 +808,15 @@ pub const MainThreadLanguageFeatures = struct {
     }
 
     fn destroyRegistration(self: *MainThreadLanguageFeatures, registration: *Registration) void {
-        if (registration.code_lens_state != null) {
+        if (registration.code_lens_state) |state| {
             var index = self.code_lens_commands.items.len;
             while (index != 0) {
                 index -= 1;
                 const request = self.code_lens_commands.items[index];
-                if (!request.execution.finished) request.cancel();
+                if (shouldCancelCodeLensCommand(request, state)) request.cancel();
             }
         }
+        _ = self.inline_completions_on_did_change.remove(registration.handle);
         if (registration.disposable) |disposable| disposable.dispose();
         if (registration.workspace_symbol_state) |state| state.releaseLastResult();
         if (registration.inlay_state) |state| {
@@ -853,6 +886,16 @@ pub const MainThreadLanguageFeatures = struct {
                 if (delay == .integer and delay.integer >= 0) provider.debounce_delay_ms = @intCast(@min(delay.integer, std.math.maxInt(u32)));
             }
             registration.disposable = try self.features.inline_completions_provider.register(selector, provider);
+            // The extension host uses this flag to decide whether to emit
+            // onDidChange; it is separate from supportsHandleEvents.
+            if (boolArg(args, 10)) try self.inline_completions_on_did_change.put(handle, {});
+            return .empty;
+        }
+        if (std.mem.eql(u8, method, "$emitInlineCompletionsChange")) {
+            const handle = handleArg(args) orelse return error.InvalidArguments;
+            if (!self.inline_completions_on_did_change.contains(handle)) return .empty;
+            const hint: ?std.json.Value = if (jsonArg(args, 1)) |value| if (value == .object) value else null else null;
+            try self.inline_completion_changes.fire(.{ .handle = handle, .hint = hint });
             return .empty;
         }
         if (std.mem.eql(u8, method, "$registerHoverProvider")) return self.registerHover(args, arena);
@@ -904,7 +947,7 @@ pub const MainThreadLanguageFeatures = struct {
 
         const kind = methodKind(method);
         if (kind == .request) return .{ .err = .{ .name = "Unsupported", .message = method } };
-        return .empty;
+        return ext_host_proxy.unsupportedActorReply(protocol.MainThreadLanguageFeatures.nid, method, arena);
     }
 
     fn registerHover(self: *MainThreadLanguageFeatures, args: []const rpc.Arg, arena: Allocator) !rpc.HandlerReply {
@@ -2611,6 +2654,10 @@ fn methodKind(method: []const u8) protocol.MethodKind {
     return .notification;
 }
 
+fn shouldCancelCodeLensCommand(request: *const CodeLensCommandRequest, state: *CodeLensState) bool {
+    return !request.execution.finished and request.usesProviderContext(@ptrCast(state));
+}
+
 fn handleArg(args: []const rpc.Arg) ?u32 {
     if (args.len == 0 or args[0] != .json or args[0].json != .integer) return null;
     if (args[0].json.integer < 0) return null;
@@ -2885,10 +2932,14 @@ fn parseCompletionItem(allocator: Allocator, object: std.json.ObjectMap, default
     var commit: std.ArrayList([]const u8) = .empty;
     if (object.get("k")) |value| {
         if (value == .string) {
-            for (value.string) |ch| {
-                const single = try allocator.alloc(u8, 1);
-                single[0] = ch;
-                try commit.append(allocator, single);
+            // Upstream uses Array.from(commitCharacters), which splits the
+            // joined string into Unicode code points, not UTF-8 bytes.
+            var offset: usize = 0;
+            while (offset < value.string.len) {
+                const length = std.unicode.utf8ByteSequenceLength(value.string[offset]) catch 1;
+                const end = @min(offset + length, value.string.len);
+                try commit.append(allocator, try allocator.dupe(u8, value.string[offset..end]));
+                offset = end;
             }
         }
     }
@@ -3598,3 +3649,19 @@ const SignatureHelpState = struct {
         return send(proxy.context, "$provideSignatureHelp", &arguments, .{ .context = pending, .callback = Pending.ready });
     }
 };
+
+test "mainThreadLanguageFeatures: CodeLens command cancellation is scoped to its providers" {
+    const allocator = std.testing.allocator;
+    var state: CodeLensState = undefined;
+    var other_state: CodeLensState = undefined;
+    var request: CodeLensCommandRequest = undefined;
+    request.provider_contexts = .empty;
+    defer request.provider_contexts.deinit(allocator);
+    try request.provider_contexts.append(allocator, @ptrCast(&other_state));
+    request.execution = undefined;
+    request.execution.finished = false;
+    try std.testing.expect(!shouldCancelCodeLensCommand(&request, &state));
+    try std.testing.expect(shouldCancelCodeLensCommand(&request, &other_state));
+    request.execution.finished = true;
+    try std.testing.expect(!shouldCancelCodeLensCommand(&request, &other_state));
+}

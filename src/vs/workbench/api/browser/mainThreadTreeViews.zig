@@ -49,9 +49,16 @@ pub const MainThreadTreeViews = struct {
             return .empty;
         }
         if (eq(method, "$refresh")) {
-            // The shared tree retains item identities by handle across root
-            // refresh, including loaded expanded branches.
-            try view.refresh();
+            const items = arg(args, 1);
+            if (items == .object and items.object.count() > 0) {
+                try refreshItems(view, items);
+            } else {
+                // Root refresh (undefined map) and maps whose entries no
+                // longer exist both fall back to `viewer.refresh()` upstream.
+                // The shared tree retains item identities by handle across
+                // root refresh, including loaded expanded branches.
+                try view.refresh();
+            }
             return .empty;
         }
         if (eq(method, "$setMessage")) {
@@ -217,6 +224,60 @@ pub const MainThreadTreeViews = struct {
         self.proxy.execute(self.proxy.context, command.id, command.arguments) catch |err| std.log.warn("Tree command {s}: {s}", .{ command.id, @errorName(err) });
     }
 };
+
+/// Port of `MainThreadTreeViews.$refresh` through
+/// `TreeViewDataProvider.getItemsToRefresh` and `TreeView.refresh`: refresh
+/// only existing items, update their data in place and ask the shared tree to
+/// update those item nodes rather than replacing the whole root.
+pub fn refreshItems(view: *tree.CustomTreeView, items: Value) !void {
+    if (items != .object) return;
+    var to_refresh: std.ArrayList(*tree.Item) = .empty;
+    defer to_refresh.deinit(view.allocator);
+    const keys = items.object.keys();
+    const values = items.object.values();
+    for (keys, values) |handle, dto| {
+        const current = view.items.get(handle) orelse continue;
+        const new_handle = string(field(dto, "handle")) orelse handle;
+        const data = parseItem(dto, new_handle);
+        try current.update(data);
+        if (eq(new_handle, handle) or !try renameItem(view, current, handle, new_handle)) {
+            try to_refresh.append(view.allocator, current);
+        } else if (data.parent_handle) |parent_handle| {
+            if (view.items.get(parent_handle)) |parent| try to_refresh.append(view.allocator, parent);
+        }
+    }
+    if (to_refresh.items.len == 0) {
+        try view.refresh();
+        return;
+    }
+    if (!view.body_visible) {
+        // Upstream queues `elementsToRefresh` on the viewer while hidden. The
+        // ported viewer only tracks a whole-tree `needs_refresh` flag, so
+        // showing it falls back to a root refresh.
+        view.needs_refresh = true;
+        view.host.changed(view.host.context);
+        return;
+    }
+    for (to_refresh.items) |item| {
+        if (!view.tree.hasNode(item)) continue;
+        _ = view.tree.updateChildren(item, true, true) catch |err| {
+            std.log.scoped(.tree_views).warn("Tree refresh failed: {s}", .{@errorName(err)});
+            continue;
+        };
+    }
+    view.host.changed(view.host.context);
+}
+
+fn renameItem(view: *tree.CustomTreeView, item: *tree.Item, old_handle: []const u8, new_handle: []const u8) !bool {
+    if (view.items.contains(new_handle)) return false;
+    const owned = try view.allocator.dupe(u8, new_handle);
+    errdefer view.allocator.free(owned);
+    _ = view.items.remove(old_handle);
+    view.allocator.free(item.handle);
+    item.handle = owned;
+    try view.items.putNoClobber(view.allocator, owned, item);
+    return true;
+}
 
 fn parseItem(dto: Value, handle: []const u8) tree.ItemData {
     const label = field(field(dto, "label"), "label");

@@ -111,6 +111,33 @@ pub fn Tests(comptime ViewType: type) type {
             try std.testing.expect(!controller.model.hasPendingTrigger());
         }
 
+        test "SuggestController: CJK punctuation triggers without splitting its UTF-8 bytes" {
+            const allocator = std.testing.allocator;
+            const editor = try editor_all.createFromText(allocator, std.testing.io, "", "test.txt", 40, 8);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            try editor.setCursorPosition(Position.init(1, 1));
+            var provider = StaticProvider{ .items = &.{.{
+                .label = "fullwidth",
+                .insert_text = "。ok",
+                .commit_characters = &.{"。"},
+            }} };
+            var providers = [_]completion.CompletionItemProvider{provider.interface()};
+            providers[0].trigger_characters = &.{"。"};
+            var harness = makeHarness(editor);
+            const controller = try makeController(allocator, editor, &harness, &providers);
+            defer controller.deinit();
+
+            try editor.typeCharacter("。");
+            try std.testing.expect(controller.isOpen());
+            try std.testing.expectEqual(@import("../../browser/suggestModel.zig").Trigger.character, controller.model.trigger);
+            try std.testing.expectEqual(@as(usize, 1), controller.model.completionModel().?.count());
+            try std.testing.expectEqualStrings("fullwidth", controller.model.completionModel().?.selected().?.label);
+            try std.testing.expect(controller.model.hasCommitCharacterText("。"));
+        }
+
         test "SuggestController: Escape dismisses and focus change cancels" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;

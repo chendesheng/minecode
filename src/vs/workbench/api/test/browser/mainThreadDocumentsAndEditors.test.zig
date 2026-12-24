@@ -4,6 +4,7 @@ const editor_all = @import("../../../../editor/editor.all.zig");
 const std = @import("std");
 const documents = @import("../../browser/mainThreadDocumentsAndEditors.zig");
 const std_uri = @import("../../../../base/common/stdUri.zig");
+const Range = @import("../../../../editor/common/core/range.zig").Range;
 
 test "documentsAndEditors: the document resource is the model URI" {
     const allocator = std.testing.allocator;
@@ -91,4 +92,42 @@ test "documentsAndEditors: in-process language clients see restored and live doc
     var later = try resolver.createResolvedModelReference(try std.Uri.parse("test:/after.md"), "after.md", "", true);
     defer later.dispose();
     try std.testing.expectEqual(2, client.count);
+}
+
+test "documentsAndEditors: stable editor ids, zero-based columns and real viewport ranges" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var editor = try editor_all.createFromText(allocator, io, "first\nsecond\nthird\n", "visible.txt", 40, 8);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const data = try documents.editorAddData(
+        a,
+        "editor-7",
+        editor.model,
+        .{ .tab_size = 4, .indent_size = 4, .insert_spaces = true },
+        &.{},
+        Range.init(2, 1, 2, editor.model.getLineMaxColumn(2)),
+        0,
+    );
+    try std.testing.expectEqualStrings("editor-7", data.object.get("id").?.string);
+    try std.testing.expectEqual(@as(i64, 0), data.object.get("editorPosition").?.integer);
+    const visible = data.object.get("visibleRanges").?.array.items;
+    try std.testing.expectEqual(@as(usize, 1), visible.len);
+    try std.testing.expectEqual(@as(i64, 2), visible[0].object.get("startLineNumber").?.integer);
+    try std.testing.expectEqual(@as(i64, 2), visible[0].object.get("endLineNumber").?.integer);
+
+    const added = [_]std.json.Value{data};
+    const removed = [_][]const u8{"editor-old"};
+    const delta = try documents.editorStateDelta(a, &added, &removed, true, "editor-7");
+    try std.testing.expectEqualStrings("editor-old", delta.object.get("removedEditors").?.array.items[0].string);
+    try std.testing.expectEqualStrings("editor-7", delta.object.get("addedEditors").?.array.items[0].object.get("id").?.string);
+    try std.testing.expectEqualStrings("editor-7", delta.object.get("newActiveEditor").?.string);
+
+    const only_removed = try documents.editorStateDelta(a, &.{}, &removed, true, null);
+    try std.testing.expect(only_removed.object.get("newActiveEditor").? == .null);
 }

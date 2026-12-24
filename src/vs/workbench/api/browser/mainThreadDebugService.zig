@@ -1,6 +1,6 @@
 // Port of src/vs/workbench/api/browser/mainThreadDebugService.ts.
 // Main-thread bridge for extension-host debug adapters and providers used by
-// Run Without Debugging and test runners. Interactive debug UI is not ported.
+// debug launches/attaches and test runners. Interactive debug UI is not ported.
 const std = @import("std");
 const ext_host_proxy = @import("../common/extHostProxy.zig");
 const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
@@ -91,7 +91,9 @@ pub const MainThreadDebugService = struct {
         if (eq(method, "$startDebugging")) {
             const config = arg(args, 1);
             const options = arg(args, 2);
-            if (config != .object or (!boolean(config, "noDebug") and !boolean(options, "noDebug"))) return .{ .json = .{ .bool = false } };
+            // The debug service has no launch.json configuration manager yet,
+            // so only an explicit configuration object can be started.
+            if (config != .object) return .{ .json = .{ .bool = false } };
             const work = try self.allocator.create(StartRequest);
             errdefer self.allocator.destroy(work);
             work.* = .{ .owner = self, .arena = .init(self.allocator), .folder = undefined, .config = undefined, .options = undefined };
@@ -223,7 +225,7 @@ pub const MainThreadDebugService = struct {
         fn run(self: *StartRequest, channel: *rpc.RpcProtocol, id: u32) void {
             defer self.destroy();
             const result = self.launch() catch |err| blk: {
-                std.log.scoped(.debug_service).warn("No-debug launch failed: {s}", .{@errorName(err)});
+                std.log.scoped(.debug_service).warn("Debug launch failed: {s}", .{@errorName(err)});
                 break :blk false;
             };
             channel.sendReply(id, .{ .json = .{ .bool = result } });
@@ -233,7 +235,19 @@ pub const MainThreadDebugService = struct {
             const actor = self.owner;
             const a = self.arena.allocator();
             const kind = string(self.config, "type") orelse return error.MissingDebugType;
-            try self.config.object.put(a, "noDebug", .{ .bool = true });
+            // Upstream `DebugService.createSession`: options.noDebug only ever
+            // sets the flag; the resolved configuration keeps its original
+            // launch/attach request, noDebug value and adapter options.
+            const options_no_debug = field(self.options, "noDebug");
+            if (options_no_debug == .bool and options_no_debug.bool) {
+                try self.config.object.put(a, "noDebug", .{ .bool = true });
+            } else if (options_no_debug == .null) {
+                if (string(self.options, "parentSessionID")) |parent_id| {
+                    if (actor.service.getById(parent_id)) |parent| {
+                        if (boolean(parent.configuration, "noDebug")) try self.config.object.put(a, "noDebug", .{ .bool = true });
+                    }
+                }
+            }
             try actor.host.activate(actor.host.context, a, "onDebug");
             try actor.host.activate(actor.host.context, a, try std.fmt.allocPrint(a, "onDebugResolve:{s}", .{kind}));
             const provider_handles = try a.dupe(i64, actor.providers.keys());

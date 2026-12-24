@@ -31,12 +31,29 @@ pub fn parseSelector(arena: Allocator, value: std.json.Value) !selector_mod.Sele
                 if (pattern_value == .string) {
                     filter.pattern = .{ .string = try arena.dupe(u8, pattern_value.string) };
                 } else if (pattern_value == .object) {
-                    const text = if (pattern_value.object.get("pattern")) |pattern_text| if (pattern_text == .string) pattern_text.string else "" else "";
-                    const base_value = pattern_value.object.get("baseUri");
-                    const base = if (base_value) |base_json| blk: {
-                        const components = std_uri.componentsFromJson(base_json, arena) catch break :blk "";
-                        break :blk components.path;
-                    } else "";
+                    const pattern_object = pattern_value.object;
+                    const text = if (pattern_object.get("pattern")) |pattern_text| if (pattern_text == .string) pattern_text.string else "" else "";
+                    // IRelativePatternDto carries `base` as the extension
+                    // host's native fsPath. Prefer it over UriComponents.path:
+                    // on Windows the URI path uses `/C:/...` while selector
+                    // candidates use `C:\...`.
+                    var base: []const u8 = "";
+                    if (pattern_object.get("base")) |base_json| {
+                        if (base_json == .string) base = try arena.dupe(u8, base_json.string);
+                    } else if (pattern_object.get("baseUri")) |base_json| {
+                        const components = try std_uri.componentsFromJson(base_json, arena);
+                        const base_uri: std.Uri = .{
+                            .scheme = components.scheme,
+                            .user = null,
+                            .password = null,
+                            .host = if (components.authority.len > 0) .{ .raw = components.authority } else null,
+                            .port = null,
+                            .path = .{ .raw = components.path },
+                            .query = if (components.query.len > 0) .{ .raw = components.query } else null,
+                            .fragment = if (components.fragment.len > 0) .{ .raw = components.fragment } else null,
+                        };
+                        base = try arena.dupe(u8, try std_uri.fsPath(base_uri, arena));
+                    }
                     filter.pattern = .{ .relative = .{ .base = base, .pattern = try arena.dupe(u8, text) } };
                 }
             }
@@ -44,4 +61,21 @@ pub fn parseSelector(arena: Allocator, value: std.json.Value) !selector_mod.Sele
         },
         else => return .{ .language = "" },
     }
+}
+
+test "extHostTypeConverters: relative pattern selector uses the DTO native base" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const value = try std.json.parseFromSliceLeaky(std.json.Value, a,
+        \\{"pattern":{"base":"C:\\Users\\me\\project","baseUri":{"$mid":1,"scheme":"file","authority":"","path":"/c:/Users/me/project","query":"","fragment":""},"pattern":"*.ts"}}
+    , .{});
+    const parsed = try parseSelector(a, value);
+    const candidate = selector_mod.Candidate{
+        .scheme = "file",
+        .fs_path = "C:\\Users\\me\\project\\a.ts",
+        .language = "typescript",
+        .synchronized = true,
+    };
+    try std.testing.expectEqual(@as(i32, 10), try selector_mod.score(a, parsed, candidate));
 }

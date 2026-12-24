@@ -112,7 +112,7 @@ pub const MainThreadDiagnostics = struct {
                 var data: std.ArrayList(markers.MarkerData) = .empty;
                 for (marker_values.array.items) |value| {
                     if (value != .object) continue;
-                    try data.append(arena, try markerDataFromJson(value.object, arena, self.ext_host_id, model));
+                    try data.append(arena, try markerDataFromJson(value.object, arena, self.ext_host_id, self.document_provider, model));
                 }
                 try self.marker_service.changeOne(owner, resource, data.items, .{ .is_truncated = is_truncated });
             }
@@ -150,12 +150,13 @@ pub const MainThreadDiagnostics = struct {
         for (self.pending.items) |item| {
             const resource = try resourceFromKey(scratch, item.key);
             const all = self.marker_service.read(scratch, .{ .resource = resource, .ignore_resource_filters = true }) catch continue;
+            const model = if (self.document_provider) |provider| provider.model_for(provider.context, resource) else null;
             var markers_json = std.json.Array.init(scratch);
             for (all) |marker| {
                 if (marker.origin) |origin| {
                     if (std.mem.eql(u8, origin, self.ext_host_id)) continue;
                 }
-                try markers_json.append(try markerToJson(scratch, marker));
+                try markers_json.append(try markerToJson(scratch, marker, self.document_provider, model));
             }
             var entry = std.json.Array.init(scratch);
             try entry.append(try componentsJson(scratch, resource));
@@ -252,7 +253,7 @@ fn markerDataFromMarker(marker: *const markers.Marker) markers.MarkerData {
     };
 }
 
-fn markerDataFromJson(object: std.json.ObjectMap, arena: Allocator, ext_host_id: []const u8, model: ?*TextModel) !markers.MarkerData {
+fn markerDataFromJson(object: std.json.ObjectMap, arena: Allocator, ext_host_id: []const u8, document_provider: ?DocumentProvider, model: ?*TextModel) !markers.MarkerData {
     const start_line: u32 = if (intValue(object.get("startLineNumber"))) |value| @intCast(value) else 1;
     const start_column: u32 = if (intValue(object.get("startColumn"))) |value| @intCast(value) else 1;
     const end_line: u32 = if (intValue(object.get("endLineNumber"))) |value| @intCast(value) else 1;
@@ -302,13 +303,19 @@ fn markerDataFromJson(object: std.json.ObjectMap, arena: Allocator, ext_host_id:
                 if (entry != .object) continue;
                 const resource = entry.object.get("resource") orelse continue;
                 const components = try std_uri.componentsFromJson(resource, arena);
+                const related_resource = markers.Resource{ .scheme = components.scheme, .authority = components.authority, .path = components.path, .query = components.query, .fragment = components.fragment };
+                const related_model = if (document_provider) |provider| provider.model_for(provider.context, related_resource) else null;
+                const related_start_line = markerCoordinate(entry.object, "startLineNumber");
+                const related_end_line = markerCoordinate(entry.object, "endLineNumber");
+                const related_start_column = markerCoordinate(entry.object, "startColumn");
+                const related_end_column = markerCoordinate(entry.object, "endColumn");
                 try values.append(arena, .{
-                    .resource = .{ .scheme = components.scheme, .authority = components.authority, .path = components.path, .query = components.query, .fragment = components.fragment },
+                    .resource = related_resource,
                     .message = try stringField(arena, entry.object, "message"),
-                    .start_line_number = markerCoordinate(entry.object, "startLineNumber"),
-                    .start_column = markerCoordinate(entry.object, "startColumn"),
-                    .end_line_number = markerCoordinate(entry.object, "endLineNumber"),
-                    .end_column = markerCoordinate(entry.object, "endColumn"),
+                    .start_line_number = related_start_line,
+                    .start_column = if (related_model) |value| columnForModel(value, related_start_line, related_start_column) else related_start_column,
+                    .end_line_number = related_end_line,
+                    .end_column = if (related_model) |value| columnForModel(value, related_end_line, related_end_column) else related_end_column,
                 });
             }
             result.related_information = try values.toOwnedSlice(arena);
@@ -328,14 +335,22 @@ fn columnForModel(model: *TextModel, line_number: u32, offset: u32) u32 {
     return @intCast(position_converter.columnForUtf16Offset(line.items, offset));
 }
 
-fn markerToJson(arena: Allocator, marker: *const markers.Marker) !std.json.Value {
+fn utf16ColumnForModel(model: ?*TextModel, line_number: u32, column: u32) u32 {
+    const value = model orelse return column;
+    if (line_number < 1 or line_number > value.getLineCount()) return column;
+    var line = value.getLineContent(line_number) catch return column;
+    defer line.deinit();
+    return @intCast(position_converter.utf16OffsetForColumn(line.items, column));
+}
+
+fn markerToJson(arena: Allocator, marker: *const markers.Marker, document_provider: ?DocumentProvider, model: ?*TextModel) !std.json.Value {
     var object: std.json.ObjectMap = .empty;
     try object.put(arena, "severity", .{ .integer = @intCast(marker.severity) });
     try object.put(arena, "message", .{ .string = try arena.dupe(u8, marker.message) });
     try object.put(arena, "startLineNumber", .{ .integer = @intCast(marker.start_line_number) });
-    try object.put(arena, "startColumn", .{ .integer = @intCast(marker.start_column) });
+    try object.put(arena, "startColumn", .{ .integer = @intCast(utf16ColumnForModel(model, marker.start_line_number, marker.start_column)) });
     try object.put(arena, "endLineNumber", .{ .integer = @intCast(marker.end_line_number) });
-    try object.put(arena, "endColumn", .{ .integer = @intCast(marker.end_column) });
+    try object.put(arena, "endColumn", .{ .integer = @intCast(utf16ColumnForModel(model, marker.end_line_number, marker.end_column)) });
     if (marker.source) |source| try object.put(arena, "source", .{ .string = try arena.dupe(u8, source) });
     if (marker.code) |code| {
         if (marker.code_target) |target| {
@@ -354,12 +369,13 @@ fn markerToJson(arena: Allocator, marker: *const markers.Marker) !std.json.Value
         var related = std.json.Array.init(arena);
         for (marker.related_information) |info| {
             var entry: std.json.ObjectMap = .empty;
+            const related_model = if (document_provider) |provider| provider.model_for(provider.context, info.resource) else null;
             try entry.put(arena, "resource", try componentsJson(arena, info.resource));
             try entry.put(arena, "message", .{ .string = try arena.dupe(u8, info.message) });
             try entry.put(arena, "startLineNumber", .{ .integer = info.start_line_number });
-            try entry.put(arena, "startColumn", .{ .integer = info.start_column });
+            try entry.put(arena, "startColumn", .{ .integer = @intCast(utf16ColumnForModel(related_model, info.start_line_number, info.start_column)) });
             try entry.put(arena, "endLineNumber", .{ .integer = info.end_line_number });
-            try entry.put(arena, "endColumn", .{ .integer = info.end_column });
+            try entry.put(arena, "endColumn", .{ .integer = @intCast(utf16ColumnForModel(related_model, info.end_line_number, info.end_column)) });
             try related.append(.{ .object = entry });
         }
         try object.put(arena, "relatedInformation", .{ .array = related });

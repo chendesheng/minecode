@@ -159,6 +159,21 @@ pub const MainThreadConfiguration = struct {
             overrides.scope_to_language = scope.bool;
         };
         const target = if (valueArg(args, 0)) |raw| if (raw == .integer) std.enums.fromInt(configuration.ConfigurationTarget, raw.integer) orelse return error.InvalidArguments else self.deriveTarget(key, overrides) else self.deriveTarget(key, overrides);
+        var effective_overrides = overrides;
+        if (self.service) |service| {
+            if (overrides.scope_to_language == null and overrides.override_identifier != null) {
+                const inspected = service.inspect(key, overrides);
+                const target_override = switch (target) {
+                    .MEMORY => inspected.memory_inspect.override_value,
+                    .WORKSPACE_FOLDER => inspected.workspace_folder_inspect.override_value,
+                    .WORKSPACE => inspected.workspace_inspect.override_value,
+                    .USER_REMOTE => inspected.user_remote_inspect.override_value,
+                    .APPLICATION, .DEFAULT => inspected.application_inspect.override_value,
+                    else => inspected.user_local_inspect.override_value,
+                };
+                if (target_override == null) effective_overrides.scope_to_language = false;
+            }
+        }
         if (target == .MEMORY) {
             if (value) |new_value| {
                 try self.setValue(key, new_value);
@@ -171,8 +186,8 @@ pub const MainThreadConfiguration = struct {
             return null;
         }
         const service = self.service orelse return error.ConfigurationReadOnly;
-        if (listener) |done| return service.requestUpdateResourceValue(key, value, overrides, target, done);
-        try service.updateResourceValue(key, value, overrides, target);
+        if (listener) |done| return service.requestUpdateResourceValue(key, value, effective_overrides, target, done);
+        try service.updateResourceValue(key, value, effective_overrides, target);
         return null;
     }
 

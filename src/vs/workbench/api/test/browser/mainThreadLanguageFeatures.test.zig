@@ -15,6 +15,7 @@ const Fake = struct {
     completion_command_id: ?[]const u8 = null,
     completion_command_ident: ?[]const u8 = null,
     completion_command_arguments_json: ?[]const u8 = null,
+    completion_commit_characters: ?[]const u8 = null,
     arena: std.heap.ArenaAllocator,
 
     fn request(context: *anyopaque, allocator: std.mem.Allocator, method: []const u8, args: []const rpc.Arg, token: ?@import("../../../../base/common/cancellation.zig").CancellationToken, timeout_ms: u32) anyerror!std.json.Value {
@@ -64,6 +65,7 @@ const Fake = struct {
             if (self.completion_command_arguments_json) |arguments| {
                 try item.put(self.arena.allocator(), "p", try std.json.parseFromSliceLeaky(std.json.Value, self.arena.allocator(), arguments, .{}));
             }
+            if (self.completion_commit_characters) |characters| try item.put(self.arena.allocator(), "k", .{ .string = characters });
             var items = std.json.Array.init(self.arena.allocator());
             try items.append(.{ .object = item });
             var object: std.json.ObjectMap = .empty;
@@ -202,6 +204,21 @@ test "mainThreadLanguageFeatures: completion registration and result conversion"
     try std.testing.expect(item.documentation_is_markdown);
     list.dispose();
     try std.testing.expectEqual(@as(?i64, 7), fake.released);
+
+    fake.completion_commit_characters = "。😀";
+    fake.released = null;
+    const unicode = try providers[0].provide_completion_items(
+        providers[0].context,
+        arena.allocator(),
+        model.model.interface(),
+        @import("../../../../editor/common/core/position.zig").Position.init(1, 1),
+        .{},
+        @import("../../../../base/common/cancellation.zig").CancellationToken.None,
+    );
+    defer unicode.dispose();
+    try std.testing.expectEqual(@as(usize, 2), unicode.items[0].commit_characters.len);
+    try std.testing.expectEqualStrings("。", unicode.items[0].commit_characters[0]);
+    try std.testing.expectEqualStrings("😀", unicode.items[0].commit_characters[1]);
 }
 
 test "mainThreadLanguageFeatures: completion items decode suggestion commands" {
@@ -834,4 +851,75 @@ test "mainThreadLanguageFeatures: linked ranges and color edits round-trip UTF-1
     try std.testing.expectEqualStrings("#f00", presentation.text_edit.?.text);
     try std.testing.expectEqual(info.range, presentation.text_edit.?.range);
     try std.testing.expectEqual(12, presentation.additional_text_edits[0].range.startColumn);
+}
+
+test "mainThreadLanguageFeatures: inline completion change events require supportsOnDidChange" {
+    const allocator = std.testing.allocator;
+    var features = LanguageFeaturesService.init(allocator);
+    defer features.deinit();
+    var fake = Fake{ .arena = std.heap.ArenaAllocator.init(allocator) };
+    defer fake.arena.deinit();
+    var actor = try MainThreadLanguageFeatures.init(allocator, &features, .{
+        .context = &fake,
+        .request = Fake.request,
+        .notify = Fake.notify,
+    });
+    defer actor.deinit();
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const scratch = arena.allocator();
+    const selector = try std.json.parseFromSliceLeaky(std.json.Value, scratch, "[{\"language\":\"typescript\"}]", .{});
+    const Receiver = struct {
+        count: usize = 0,
+        handle: u32 = 0,
+        data: ?[]const u8 = null,
+        fn changed(event: actor_mod.InlineCompletionChange, self: *@This()) !void {
+            self.count += 1;
+            self.handle = event.handle;
+            if (event.hint) |hint| if (hint == .object) if (hint.object.get("data")) |data| {
+                if (data == .string) self.data = data.string;
+            };
+        }
+    };
+    var receiver: Receiver = .{};
+    const listener = try actor.inlineCompletionChanges().listen(&receiver, Receiver.changed);
+    defer actor.inlineCompletionChanges().unlisten(listener);
+
+    var enabled_args = [_]rpc.Arg{
+        .{ .json = .{ .integer = 100 } },
+        .{ .json = selector },
+        .{ .json = .{ .bool = false } },
+        .{ .json = .{ .string = "fixture.ext" } },
+        .{ .json = .{ .string = "1.0.0" } },
+        .{ .json = .null },
+        .{ .json = .{ .array = std.json.Array.init(scratch) } },
+        .{ .json = .null },
+        .{ .json = .null },
+        .{ .json = .{ .array = std.json.Array.init(scratch) } },
+        .{ .json = .{ .bool = true } },
+    };
+    _ = try actor.invoke("$registerInlineCompletionsSupport", &enabled_args, null, scratch);
+    try std.testing.expect(actor.supportsInlineCompletionOnDidChange(100));
+
+    const hint = try std.json.parseFromSliceLeaky(std.json.Value, scratch, "{\"data\":\"changed\"}", .{});
+    var change_args = [_]rpc.Arg{ .{ .json = .{ .integer = 100 } }, .{ .json = hint } };
+    _ = try actor.invoke("$emitInlineCompletionsChange", &change_args, null, scratch);
+    try std.testing.expectEqual(@as(usize, 1), receiver.count);
+    try std.testing.expectEqual(@as(u32, 100), receiver.handle);
+    try std.testing.expectEqualStrings("changed", receiver.data.?);
+
+    var disabled_args = enabled_args;
+    disabled_args[0] = .{ .json = .{ .integer = 101 } };
+    disabled_args[10] = .{ .json = .{ .bool = false } };
+    _ = try actor.invoke("$registerInlineCompletionsSupport", &disabled_args, null, scratch);
+    try std.testing.expect(!actor.supportsInlineCompletionOnDidChange(101));
+    change_args[0] = .{ .json = .{ .integer = 101 } };
+    _ = try actor.invoke("$emitInlineCompletionsChange", &change_args, null, scratch);
+    try std.testing.expectEqual(@as(usize, 1), receiver.count);
+
+    _ = try actor.invoke("$unregister", &.{.{ .json = .{ .integer = 100 } }}, null, scratch);
+    try std.testing.expect(!actor.supportsInlineCompletionOnDidChange(100));
+    change_args[0] = .{ .json = .{ .integer = 100 } };
+    _ = try actor.invoke("$emitInlineCompletionsChange", &change_args, null, scratch);
+    try std.testing.expectEqual(@as(usize, 1), receiver.count);
 }

@@ -8,6 +8,7 @@ const types = @import("../../contrib/testing/common/testTypes.zig");
 const LiveTestResult = @import("../../contrib/testing/common/testResult.zig").LiveTestResult;
 const test_id = @import("../../contrib/testing/common/testId.zig");
 const Subscription = @import("../../../base/common/event.zig").SignalSubscription;
+const cancellation = @import("../../../base/common/cancellation.zig");
 const Window = @import("../../../base/common/windowDispatch.zig").Queue;
 const Allocator = std.mem.Allocator;
 const Value = types.Value;
@@ -73,10 +74,23 @@ pub const MainThreadTesting = struct {
     }
 
     pub fn invokeAsync(self: *MainThreadTesting, method: []const u8, args: []const rpc.Arg, arena: Allocator) !rpc.HandlerReply {
-        if (!eq(method, "$runTests") or self.window.scheduler == null) return self.invoke(method, args, arena);
+        return self.invokeAsyncWithToken(method, args, null, arena);
+    }
+
+    /// Caller-wired entry point matching upstream `$runTests(req, token)`.
+    /// `extensionHostAdapter.invokeTesting` currently discards the RPC token;
+    /// its actor handler should call this method and forward that token.
+    pub fn invokeAsyncWithToken(
+        self: *MainThreadTesting,
+        method: []const u8,
+        args: []const rpc.Arg,
+        token: ?cancellation.CancellationToken,
+        arena: Allocator,
+    ) !rpc.HandlerReply {
+        if (!eq(method, "$runTests") or self.window.scheduler == null) return self.invokeWithToken(method, args, token, arena);
         const request = try self.allocator.create(RunRequest);
         errdefer self.allocator.destroy(request);
-        request.* = .{ .owner = self, .arena = .init(self.allocator), .value = undefined };
+        request.* = .{ .owner = self, .arena = .init(self.allocator), .value = undefined, .token = token };
         errdefer request.arena.deinit();
         request.value = try types.clone(request.arena.allocator(), arg(args, 0));
         return .{ .deferred = .{ .context = request, .start = RunRequest.start } };
@@ -86,6 +100,7 @@ pub const MainThreadTesting = struct {
         owner: *MainThreadTesting,
         arena: std.heap.ArenaAllocator,
         value: Value,
+        token: ?cancellation.CancellationToken = null,
 
         fn start(context: *anyopaque, channel: *rpc.RpcProtocol, id: u32) void {
             const self: *RunRequest = @ptrCast(@alignCast(context));
@@ -97,7 +112,10 @@ pub const MainThreadTesting = struct {
 
         fn run(self: *RunRequest, channel: *rpc.RpcProtocol, id: u32) void {
             defer self.destroy();
-            const result = self.owner.service.runResolvedTests(self.arena.allocator(), self.value) catch |err| {
+            const result = (if (self.token) |token|
+                self.owner.runTestsWithToken(self.arena.allocator(), self.value, token)
+            else
+                self.owner.service.runResolvedTests(self.arena.allocator(), self.value)) catch |err| {
                 channel.sendReply(id, .{ .err = .{ .name = @errorName(err), .message = @errorName(err) } });
                 return;
             };
@@ -112,6 +130,16 @@ pub const MainThreadTesting = struct {
     };
 
     pub fn invoke(self: *MainThreadTesting, method: []const u8, args: []const rpc.Arg, arena: Allocator) !rpc.HandlerReply {
+        return self.invokeWithToken(method, args, null, arena);
+    }
+
+    pub fn invokeWithToken(
+        self: *MainThreadTesting,
+        method: []const u8,
+        args: []const rpc.Arg,
+        token: ?cancellation.CancellationToken,
+        arena: Allocator,
+    ) !rpc.HandlerReply {
         const service = self.service.interface();
         const first = arg(args, 0);
         if (eq(method, "$registerTestController")) {
@@ -160,7 +188,11 @@ pub const MainThreadTesting = struct {
             const controller = try text(first);
             if (self.service.results.get(try text(arg(args, 1)))) |run| {
                 const buffers: ?rpc.JsonWithBuffers = if (args.len > 2 and args[2] == .json_buffers) args[2].json_buffers else null;
-                for (try array(arg(args, 2))) |update| try applyRunUpdate(run, controller, update, buffers);
+                for (try array(arg(args, 2))) |update| {
+                    applyRunUpdate(run, controller, update, buffers) catch |err| {
+                        std.log.scoped(.testing).warn("Failed to apply test run update: {s}", .{@errorName(err)});
+                    };
+                }
             }
         } else if (eq(method, "$markTestRetired")) {
             for (self.service.results.runs.values()) |run| {
@@ -173,13 +205,54 @@ pub const MainThreadTesting = struct {
                 }
             }
         } else if (eq(method, "$runTests")) {
-            const result = try self.service.runResolvedTests(arena, first);
+            const result = if (token) |value| try self.runTestsWithToken(arena, first, value) else try self.service.runResolvedTests(arena, first);
             return .{ .json = .{ .string = result.id } };
         } else {
             return .{ .err = .{ .name = "Unsupported", .message = method } };
         }
         self.service.results.changed();
         return .empty;
+    }
+
+    /// Mirrors `TestService.runResolvedTests` with upstream's
+    /// `new CancellationTokenSource(parentToken)` linking: the local test
+    /// service method predates its optional token parameter. Once that method
+    /// accepts a parent token this can call it directly.
+    pub fn runTestsWithToken(
+        self: *MainThreadTesting,
+        arena: Allocator,
+        request: Value,
+        parent: cancellation.CancellationToken,
+    ) !*LiveTestResult {
+        const service = self.service;
+        const host = service.host orelse return error.ExtensionHostUnavailable;
+        const targets = types.field(request, "targets");
+        if (targets != .array) return error.InvalidTestRun;
+        const result = try service.results.createResolvedRun(request);
+        defer service.results.complete(result) catch {};
+        var source = try cancellation.CancellationTokenSource.initChild(self.allocator, parent);
+        defer source.deinit();
+        try service.ui_running_tests.put(self.allocator, result.id, &source);
+        defer _ = service.ui_running_tests.remove(result.id);
+        const token = try source.token();
+        var requests = std.json.Array.init(arena);
+        const excludes = types.field(request, "exclude");
+        for (targets.array.items) |target| {
+            var entry: std.json.ObjectMap = .empty;
+            const controller = types.string(target, "controllerId") orelse return error.InvalidTestRun;
+            if (!service.controllers.contains(controller)) continue;
+            try entry.put(arena, "runId", .{ .string = result.id });
+            try entry.put(arena, "controllerId", .{ .string = controller });
+            try entry.put(arena, "profileId", types.field(target, "profileId"));
+            try entry.put(arena, "testIds", types.field(target, "testIds"));
+            try entry.put(arena, "excludeExtIds", if (excludes == .array) excludes else .{ .array = std.json.Array.init(arena) });
+            try requests.append(.{ .object = entry });
+        }
+        const response = try host.run(host.context, arena, .{ .array = requests }, token);
+        if (response == .array) for (response.array.items) |entry| {
+            if (types.string(entry, "error")) |message| std.log.scoped(.testing).warn("Test run error: {s}", .{message});
+        };
+        return result;
     }
 
     fn applyRunUpdate(run: *LiveTestResult, controller: []const u8, update: Value, buffers: ?rpc.JsonWithBuffers) !void {

@@ -293,9 +293,10 @@ pub const SuggestModel = struct {
     fn onDidType(text: []const u8, self: *SuggestModel) !void {
         if (self.suspend_events or text.len == 0) return;
         // Upstream's onDidType listener handles completion-provider trigger
-        // characters; quick suggestions originate in the cursor listener.
-        const ch = text[text.len - 1];
-        if (try self.triggerCharacter(ch, time_compat.milliTimestamp(self.editor.clockIo()))) self.notifyChanged();
+        // characters; quick suggestions originate in the cursor listener. The
+        // event carries UTF-8 text, so take the last complete scalar instead
+        // of the last byte (which would split CJK punctuation or emoji).
+        if (try self.triggerCharacterText(lastCodePoint(text), time_compat.milliTimestamp(self.editor.clockIo()))) self.notifyChanged();
     }
 
     fn onFocusChanged(context: *anyopaque, event: *const ViewFocusChangedEvent) bool {
@@ -354,11 +355,17 @@ pub const SuggestModel = struct {
 
     /// Called after a printable character was inserted.
     pub fn onTypedCharacter(self: *SuggestModel, ch: u8, now_ms: i64) !bool {
-        if (self.suggest_on_trigger_characters and self.isProviderTriggerCharacter(ch)) {
+        var buffer = [_]u8{ch};
+        return self.onTypedCharacterText(buffer[0..1], now_ms);
+    }
+
+    pub fn onTypedCharacterText(self: *SuggestModel, ch: []const u8, now_ms: i64) !bool {
+        if (ch.len == 0) return false;
+        if (self.suggest_on_trigger_characters and self.isProviderTriggerCharacterText(ch)) {
             self.setDeadline(null);
             return try self.triggerNow(now_ms, .character, ch);
         }
-        if (isWordChar(ch)) {
+        if (isWordCharText(ch)) {
             if (self.open) {
                 try self.refilter();
                 return true;
@@ -451,7 +458,12 @@ pub const SuggestModel = struct {
     }
 
     pub fn triggerCharacter(self: *SuggestModel, ch: u8, now_ms: i64) !bool {
-        if (!self.suggest_on_trigger_characters or !self.isProviderTriggerCharacter(ch)) return false;
+        var buffer = [_]u8{ch};
+        return self.triggerCharacterText(buffer[0..1], now_ms);
+    }
+
+    pub fn triggerCharacterText(self: *SuggestModel, ch: []const u8, now_ms: i64) !bool {
+        if (ch.len == 0 or !self.suggest_on_trigger_characters or !self.isProviderTriggerCharacterText(ch)) return false;
         self.setDeadline(null);
         return try self.triggerNow(now_ms, .character, ch);
     }
@@ -517,9 +529,15 @@ pub const SuggestModel = struct {
     }
 
     pub fn hasCommitCharacter(self: *const SuggestModel, ch: u8) bool {
+        var buffer = [_]u8{ch};
+        return self.hasCommitCharacterText(buffer[0..1]);
+    }
+
+    pub fn hasCommitCharacterText(self: *const SuggestModel, ch: []const u8) bool {
+        if (ch.len == 0) return false;
         const item = self.selectedItem() orelse return false;
         for (item.commit_characters) |commit| {
-            if (commit.len > 0 and commit[0] == ch) return true;
+            if (std.mem.eql(u8, commit, ch)) return true;
         }
         return false;
     }
@@ -699,7 +717,7 @@ pub const SuggestModel = struct {
         self.resetSession();
     }
 
-    fn triggerNow(self: *SuggestModel, now_ms: i64, trigger: Trigger, trigger_character: ?u8) !bool {
+    fn triggerNow(self: *SuggestModel, now_ms: i64, trigger: Trigger, trigger_character: ?[]const u8) !bool {
         _ = now_ms;
         const position = self.editor.modelCursorPosition();
         var line = try self.editor.model.getLineContent(position.lineNumber);
@@ -723,9 +741,7 @@ pub const SuggestModel = struct {
             session.deinit();
         };
 
-        var trigger_buffer: [1]u8 = undefined;
-        if (trigger_character) |character| trigger_buffer[0] = character;
-        const trigger_text: ?[]const u8 = if (trigger_character != null) trigger_buffer[0..1] else null;
+        const trigger_text = trigger_character;
         for (self.active_providers, 0..) |provider, provider_index| {
             if (trigger_character) |ch| {
                 if (!provider.is_snippet_provider and !triggerCharIn(&.{provider}, ch)) continue;
@@ -906,7 +922,7 @@ pub const SuggestModel = struct {
         _ = self.arena.reset(.retain_capacity);
     }
 
-    fn isProviderTriggerCharacter(self: *SuggestModel, ch: u8) bool {
+    fn isProviderTriggerCharacterText(self: *SuggestModel, ch: []const u8) bool {
         if (self.registry) |registry| {
             const providers = registry.ordered(self.allocator, self.editor.model, false) catch return false;
             defer self.allocator.free(providers);
@@ -915,10 +931,10 @@ pub const SuggestModel = struct {
         return triggerCharIn(self.providers, ch);
     }
 
-    fn triggerCharIn(providers: []const completion.CompletionItemProvider, ch: u8) bool {
+    fn triggerCharIn(providers: []const completion.CompletionItemProvider, ch: []const u8) bool {
         for (providers) |provider| {
             for (provider.trigger_characters) |trigger| {
-                if (trigger.len == 1 and trigger[0] == ch) return true;
+                if (std.mem.eql(u8, trigger, ch)) return true;
             }
         }
         return false;
@@ -993,9 +1009,31 @@ pub fn isWordChar(ch: u8) bool {
     return std.ascii.isAlphanumeric(ch) or ch == '_';
 }
 
+fn isWordCharText(ch: []const u8) bool {
+    if (ch.len == 0) return false;
+    for (ch) |byte| if (!isWordChar(byte)) return false;
+    return true;
+}
+
+/// Slice of the final Unicode scalar in `text`, mirroring upstream's
+/// `lastChar` extraction (a surrogate pair stays together).
+pub fn lastCodePoint(text: []const u8) []const u8 {
+    if (text.len == 0) return text;
+    var start = text.len - 1;
+    while (start > 0 and (text[start] & 0xc0) == 0x80) start -= 1;
+    return text[start..];
+}
+
 test "suggestModel: word character trigger" {
     try std.testing.expect(isWordChar('a'));
     try std.testing.expect(isWordChar('_'));
     try std.testing.expect(isWordChar('1'));
     try std.testing.expect(!isWordChar('.'));
+}
+
+test "suggestModel: last code point keeps CJK punctuation and emoji intact" {
+    try std.testing.expectEqualStrings("。", lastCodePoint("你好。"));
+    try std.testing.expectEqualStrings("😀", lastCodePoint("a😀"));
+    try std.testing.expectEqualStrings("a", lastCodePoint("a"));
+    try std.testing.expectEqualStrings("", lastCodePoint(""));
 }

@@ -34,10 +34,6 @@ pub const ChangeSpec = struct {
     range_length: usize = 0,
 };
 
-/// The delta that adds the active document and its editor. The terminal has a
-/// single focused editor id (`"1"`) per active document, matching the adapter's
-/// earlier wire shape.
-///
 /// The document resource is the text model's URI, never the editor's path
 /// spelling: upstream identifies documents by URI, and the language-feature
 /// requests carry `model.uri()`. Using the raw path here made a relative
@@ -72,11 +68,21 @@ pub fn addedModelDelta(arena: Allocator, model: *TextModel, language_id: []const
     return .{ .object = delta };
 }
 
-pub fn addedEditorDelta(arena: Allocator, model: *TextModel, options: EditorOptions, initial_selections: []const Selection) !std.json.Value {
+/// Wire shape of one `ITextEditorAddData`. The id is the stable id owned by
+/// the main-thread editor mirror; `editorPosition` is the zero-based
+/// `EditorGroupColumn` (the extension host adds one to produce `ViewColumn`).
+pub fn editorAddData(
+    arena: Allocator,
+    id: []const u8,
+    model: *TextModel,
+    options: EditorOptions,
+    initial_selections: []const Selection,
+    visible_range: ?@import("../../../editor/common/core/range.zig").Range,
+    editor_position: usize,
+) !std.json.Value {
     const document_uri = try std_uri.jsonComponents(arena, model.uri());
-    var editors = std.json.Array.init(arena);
     var editor: std.json.ObjectMap = .empty;
-    try editor.put(arena, "id", .{ .string = "1" });
+    try editor.put(arena, "id", .{ .string = try arena.dupe(u8, id) });
     try editor.put(arena, "documentUri", document_uri);
     var editor_options: std.json.ObjectMap = .empty;
     try editor_options.put(arena, "tabSize", .{ .integer = @intCast(options.tab_size) });
@@ -87,21 +93,59 @@ pub fn addedEditorDelta(arena: Allocator, model: *TextModel, options: EditorOpti
     try editor_options.put(arena, "lineNumbers", .{ .integer = 1 });
     try editor.put(arena, "options", .{ .object = editor_options });
     try editor.put(arena, "selections", .{ .array = try selectionsJson(arena, model, initial_selections) });
-    try editor.put(arena, "visibleRanges", .{ .array = try visibleRangesJson(arena, model) });
-    try editor.put(arena, "editorPosition", .{ .integer = 1 });
-    try editors.append(.{ .object = editor });
+    try editor.put(arena, "visibleRanges", .{ .array = if (visible_range) |range| try visibleRangeJson(arena, model, range) else try visibleRangesJson(arena, model) });
+    try editor.put(arena, "editorPosition", .{ .integer = @intCast(editor_position) });
+    return .{ .object = editor };
+}
 
+pub fn addedEditorDelta(
+    arena: Allocator,
+    id: []const u8,
+    model: *TextModel,
+    options: EditorOptions,
+    initial_selections: []const Selection,
+    visible_range: ?@import("../../../editor/common/core/range.zig").Range,
+    editor_position: usize,
+) !std.json.Value {
+    var editors = std.json.Array.init(arena);
+    try editors.append(try editorAddData(arena, id, model, options, initial_selections, visible_range, editor_position));
     var delta: std.json.ObjectMap = .empty;
     try delta.put(arena, "addedEditors", .{ .array = editors });
-    try delta.put(arena, "newActiveEditor", .{ .string = "1" });
     return .{ .object = delta };
 }
 
 pub fn addDocumentDelta(arena: Allocator, model: *TextModel, language_id: []const u8, is_dirty: bool, options: EditorOptions, initial_selections: []const Selection) !std.json.Value {
-    var delta = try addedEditorDelta(arena, model, options, initial_selections);
+    var delta = try addedEditorDelta(arena, "1", model, options, initial_selections, null, 0);
     const documents = try addedModelDelta(arena, model, language_id, is_dirty);
     try delta.object.put(arena, "addedDocuments", documents.object.get("addedDocuments").?);
+    try delta.object.put(arena, "newActiveEditor", .{ .string = "1" });
     return delta;
+}
+
+/// Builds one `$acceptDocumentsAndEditorsDelta` from the diff between two
+/// editor snapshots. `new_active` is null only when the active editor became
+/// undefined; when `active_changed` is false the property is omitted so the
+/// extension host keeps its existing active editor.
+pub fn editorStateDelta(
+    arena: Allocator,
+    added_editors: []const std.json.Value,
+    removed_editors: []const []const u8,
+    active_changed: bool,
+    new_active: ?[]const u8,
+) !std.json.Value {
+    var delta: std.json.ObjectMap = .empty;
+    if (added_editors.len > 0) {
+        var added = std.json.Array.init(arena);
+        try added.appendSlice(added_editors);
+        try delta.put(arena, "addedEditors", .{ .array = added });
+    }
+    if (removed_editors.len > 0) {
+        var removed = std.json.Array.init(arena);
+        for (removed_editors) |id| try removed.append(.{ .string = try arena.dupe(u8, id) });
+        try delta.put(arena, "removedEditors", .{ .array = removed });
+    }
+    if (active_changed) try delta.put(arena, "newActiveEditor", if (new_active) |id| .{ .string = try arena.dupe(u8, id) } else .null);
+    return .{ .object = delta };
 }
 
 pub fn removedEditorDelta(arena: Allocator) !std.json.Value {

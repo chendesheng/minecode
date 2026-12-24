@@ -338,6 +338,12 @@ comptime {
     _ = @import("./vs/workbench/api/browser/mainThreadDiagnostics.zig");
     _ = @import("./vs/workbench/api/browser/mainThreadStorage.zig");
     _ = @import("./vs/workbench/api/browser/mainThreadStatusBar.zig");
+    _ = @import("./vs/workbench/api/browser/mainThreadDebugService.zig");
+    _ = @import("./vs/workbench/api/test/browser/mainThreadDebugService.test.zig");
+    _ = @import("./vs/workbench/api/browser/mainThreadTesting.zig");
+    _ = @import("./vs/workbench/api/test/browser/mainThreadTesting.test.zig");
+    _ = @import("./vs/workbench/api/browser/mainThreadTreeViews.zig");
+    _ = @import("./vs/workbench/api/test/browser/mainThreadTreeViews.test.zig");
     _ = @import("./vs/workbench/api/browser/mainThreadCommands.zig");
     _ = @import("./vs/workbench/api/browser/mainThreadConfiguration.zig");
     _ = @import("./vs/workbench/api/browser/mainThreadEditorTabs.zig");

@@ -1,7 +1,9 @@
 // Port of `src/vs/workbench/api/browser/mainThreadStorage.ts`.
 //
-// Terminal adaptation: the in-memory storage service is session-only, there is
-// no profile storage migration, no storage sync and no cross-window watcher.
+// Terminal adaptation: the workbench's persistent storage service owns the
+// data; there is no profile storage migration or settings sync. Shared
+// (profile) extension state changes are forwarded to ExtHostStorage, like the
+// upstream cross-window listener.
 // Raw extension state is stored as JSON text under the extension id, exactly
 // like `IExtensionStorageService.getExtensionStateRaw`/`setExtensionState`.
 const std = @import("std");
@@ -16,17 +18,45 @@ const StorageValue = storage_mod.StorageValue;
 
 pub const MainThreadStorage = struct {
     allocator: Allocator,
-    storage: *StorageService,
+    storage: storage_mod.IStorageService,
+    owned: ?*StorageService = null,
+    host: ?*@import("../../services/extensions/common/extensionHostManager.zig").HostManager = null,
+    watched_shared: std.StringHashMapUnmanaged(void) = .empty,
+    change_listener: ?usize = null,
 
     pub fn init(allocator: Allocator) !MainThreadStorage {
+        const owned = try StorageService.init(allocator);
+        errdefer owned.deinit();
         return .{
             .allocator = allocator,
-            .storage = try StorageService.init(allocator),
+            .storage = owned.api,
+            .owned = owned,
         };
     }
 
+    /// The application passes its shared workbench storage so extension state
+    /// has the same lifetime and persistence as every other workbench memento.
+    pub fn initWithStorage(allocator: Allocator, shared: storage_mod.IStorageService) MainThreadStorage {
+        return .{ .allocator = allocator, .storage = shared };
+    }
+
+    pub fn attachHost(self: *MainThreadStorage, host: *@import("../../services/extensions/common/extensionHostManager.zig").HostManager) !void {
+        self.host = host;
+        if (self.storage.on_did_change_value) |emitter| {
+            self.change_listener = try emitter.listen(self, onStorageChanged);
+        }
+    }
+
     pub fn deinit(self: *MainThreadStorage) void {
-        self.storage.deinit();
+        if (self.storage.on_did_change_value) |emitter| {
+            if (self.change_listener) |listener| emitter.unlisten(listener);
+        }
+        self.change_listener = null;
+        var watched = self.watched_shared.keyIterator();
+        while (watched.next()) |key| self.allocator.free(key.*);
+        self.watched_shared.deinit(self.allocator);
+        if (self.owned) |owned| owned.deinit();
+        self.owned = null;
     }
 
     pub fn invoke(
@@ -38,6 +68,11 @@ pub const MainThreadStorage = struct {
         if (std.mem.eql(u8, method, "$initializeExtensionStorage")) {
             const shared = boolArg(args, 0) orelse return error.InvalidArguments;
             const extension_id = stringArg(args, 1) orelse return error.InvalidArguments;
+            if (shared and !self.watched_shared.contains(extension_id)) {
+                const owned = try self.allocator.dupe(u8, extension_id);
+                errdefer self.allocator.free(owned);
+                try self.watched_shared.put(self.allocator, owned, {});
+            }
             const raw = self.storage.get(extension_id, scopeFor(shared), null);
             if (raw) |value| {
                 return .{ .json = .{ .string = try arena.dupe(u8, value) } };
@@ -65,7 +100,19 @@ pub const MainThreadStorage = struct {
 };
 
 fn scopeFor(shared: bool) StorageScope {
-    return if (shared) .application_shared else .profile;
+    return if (shared) .profile else .workspace;
+}
+
+fn onStorageChanged(event: storage_mod.IStorageValueChangeEvent, self: *MainThreadStorage) !void {
+    if (event.scope != .profile or !self.watched_shared.contains(event.key)) return;
+    const raw = self.storage.get(event.key, .profile, null) orelse return;
+    const host = self.host orelse return;
+    const actor = @import("../common/extHostProxy.zig").identifierFromEnum(@import("../common/extHost.protocol.zig").ExtHostContext.ExtHostStorage);
+    try host.notify(actor, "$acceptValue", &.{
+        .{ .json = .{ .bool = true } },
+        .{ .json = .{ .string = event.key } },
+        .{ .json = .{ .string = raw } },
+    });
 }
 
 fn methodKind(method: []const u8) protocol.MethodKind {
@@ -122,4 +169,32 @@ test "MainThreadStorage: mementos are stored per scope" {
         .{ .json = .{ .string = "vscode.typescript-language-features" } },
     };
     try std.testing.expectEqual(rpc.HandlerReply.empty, try actor.invoke("$initializeExtensionStorage", &shared_args, scratch));
+}
+
+test "MainThreadStorage: shared workbench storage survives adapter recreation" {
+    const allocator = std.testing.allocator;
+    var store = try StorageService.init(allocator);
+    defer store.deinit();
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const scratch = arena.allocator();
+    var set_args = [_]rpc.Arg{
+        .{ .json = .{ .bool = true } },
+        .{ .json = .{ .string = "publisher.extension" } },
+        .{ .json = .{ .object = .empty } },
+    };
+    {
+        var actor = MainThreadStorage.initWithStorage(allocator, store.api);
+        defer actor.deinit();
+        try std.testing.expectEqual(rpc.HandlerReply.empty, try actor.invoke("$setValue", &set_args, scratch));
+    }
+    try std.testing.expect(store.get("publisher.extension", .profile, null) != null);
+    var initialize_args = [_]rpc.Arg{
+        .{ .json = .{ .bool = true } },
+        .{ .json = .{ .string = "publisher.extension" } },
+    };
+    var actor = MainThreadStorage.initWithStorage(allocator, store.api);
+    defer actor.deinit();
+    const reply = try actor.invoke("$initializeExtensionStorage", &initialize_args, scratch);
+    try std.testing.expectEqualStrings("{}", reply.json.string);
 }

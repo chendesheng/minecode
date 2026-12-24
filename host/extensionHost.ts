@@ -5,8 +5,9 @@
 // trimmed service registrations, then hands the RPC stream to the unmodified
 // upstream `ExtensionHostMain`. It does not vendor VS Code sources.
 //
-// A deliberate divergence from the real bootstrap: the `natives` blocklist
-// and the process.exit/process.crash patches are not installed yet.
+// The upstream bootstrap guards are installed here: the `natives` module
+// blocklist and the process.exit/process.crash protection. The launcher's own
+// controlled exits use the captured nativeExit.
 
 import * as fs from 'node:fs';
 import * as net from 'node:net';
@@ -184,6 +185,64 @@ function installBunModuleHooksShim(): void {
 
 installBunModuleHooksShim();
 
+// Upstream `extensionHostProcess.ts`: block the "natives" module in every
+// extension, including nested NPM dependencies.
+function installNativesBlocklist(): void {
+	const moduleApi = nodeModule as unknown as { _load?: (...args: unknown[]) => unknown };
+	const originalLoad = moduleApi._load;
+	if (typeof originalLoad !== 'function') {
+		return;
+	}
+	moduleApi._load = function (this: unknown, request: string): unknown {
+		if (request === 'natives') {
+			throw new Error('Either the extension or an NPM dependency is using the [unsupported "natives" node module](https://go.microsoft.com/fwlink/?linkid=871887).');
+		}
+		return originalLoad.apply(this, arguments as unknown as unknown[]);
+	};
+}
+installNativesBlocklist();
+
+// Upstream `extensionHostProcess.ts`: capture the native exit before patching
+// process.exit so our own controlled exits keep working.
+const nativeExit = process.exit.bind(process) as (code?: number) => never;
+const nativeOn = process.on.bind(process) as unknown as (event: string, listener: (...args: any[]) => void) => unknown;
+
+function patchProcess(allowExit: boolean): void {
+	process.exit = function (code?: number) {
+		if (allowExit) {
+			nativeExit(code);
+		} else {
+			const err = new Error('An extension called process.exit() and this was prevented.');
+			console.warn(err.stack);
+		}
+	} as (code?: number) => never;
+
+	(process as unknown as { crash?: () => void }).crash = function () {
+		const err = new Error('An extension called process.crash() and this was prevented.');
+		console.warn(err.stack);
+	};
+
+	// See upstream `extensionHostProcess.ts`: child_process.spawn using
+	// process.execPath expects to run as a node process.
+	process.env['ELECTRON_RUN_AS_NODE'] = '1';
+
+	(process as unknown as { on: (event: string, listener: (...args: any[]) => void) => unknown }).on = function (event: string, listener: (...args: any[]) => void) {
+		if (event === 'uncaughtException') {
+			const actualListener = listener;
+			listener = function (...args: any[]) {
+				try {
+					return actualListener.apply(undefined, args);
+				} catch {
+					// Do not handle or print errors here: error handling can
+					// re-enter and overflow the stack. `extensionHostMain`
+					// annotates uncaught errors instead.
+				}
+			};
+		}
+		return nativeOn(event, listener);
+	};
+}
+
 // The standalone distribution can omit native spdlog (including CI's
 // script-free dependency install). Use the upstream RPC logger implementation in
 // that case, preserving the Node variant's logger registration notifications.
@@ -271,11 +330,11 @@ class FrameReader {
 		});
 		stream.on('end', () => {
 			log('input closed');
-			process.exit(0);
+			nativeExit(0);
 		});
 		stream.on('error', err => {
 			log(`read error: ${String(err)}`);
-			process.exit(1);
+			nativeExit(1);
 		});
 	}
 
@@ -284,7 +343,7 @@ class FrameReader {
 			const length = this._buffer.readUInt32BE(0);
 			if (length > MAX_FRAME) {
 				log(`received oversized frame (${length} bytes)`);
-				process.exit(1);
+				nativeExit(1);
 			}
 			if (this._buffer.length < 4 + length) {
 				return;
@@ -352,11 +411,11 @@ if (socketPath) {
 	inputStream = fs.createReadStream('', { fd: PIPE_IN_FD, autoClose: false });
 	inputStream.on('end', () => {
 		log('input closed');
-		process.exit(0);
+		nativeExit(0);
 	});
 	inputStream.on('error', (err: Error) => {
 		log(`read error: ${String(err)}`);
-		process.exit(1);
+		nativeExit(1);
 	});
 }
 const protocol = new HostProtocol(writer);
@@ -371,7 +430,7 @@ const reader = new FrameReader(inputStream, payload => {
 			initData = JSON.parse(Buffer.from(payload).toString('utf8'));
 		} catch (err) {
 			log(`invalid init data: ${String(err)}`);
-			process.exit(1);
+			nativeExit(1);
 			return;
 		}
 		start(initData);
@@ -391,11 +450,14 @@ const reader = new FrameReader(inputStream, payload => {
 writer.send(Uint8Array.of(2));
 
 function start(initData: IExtensionHostInitData): void {
+	// Match upstream `extensionHostProcess.ts`: only extension tests may call
+	// process.exit; ordinary extensions get a warning instead.
+	patchProcess(!!initData.environment.extensionTestsLocationURI);
 	const hostUtils = {
 		_serviceBrand: undefined,
 		pid: process.pid,
 		exit(code: number) {
-			process.exit(code);
+			nativeExit(code);
 		},
 		fsExists(path: string) {
 			return Promises.exists(path);
@@ -409,7 +471,7 @@ function start(initData: IExtensionHostInitData): void {
 		main = new ExtensionHostMain(protocol, initData, hostUtils, null);
 	} catch (err) {
 		log(`failed to create extension host: ${err instanceof Error ? err.stack ?? err.message : String(err)}`);
-		process.exit(1);
+		nativeExit(1);
 		return;
 	}
 

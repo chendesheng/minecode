@@ -2396,6 +2396,13 @@ pub const Editor = struct {
         self.refreshLayoutPreservingViewport() catch {};
     }
 
+    /// Extension API `TextEditor.options.lineNumbers` supports the on/off
+    /// forms through the terminal gutter. Relative and interval numbering are
+    /// not representable here and are rejected by the API adapter.
+    pub fn setLineNumbersVisible(self: *Editor, visible: bool) void {
+        self.setGutterOptions(visible, self.gutter_line_numbers_min_chars, self.gutter_folding);
+    }
+
     pub fn setFoldingOptions(self: *Editor, use_syntax: bool, maximum_regions: usize, fold_imports_by_default: bool) void {
         if (self.folding_controls) |c| c.configure(c.context, use_syntax, maximum_regions, fold_imports_by_default);
     }
@@ -5299,6 +5306,19 @@ pub const Editor = struct {
             try self.updateSelections(selections);
         }
         if (edits.len > 0 or cursors.len > 0) self.ensureCursorVisible();
+    }
+
+    /// TextEditor.edit's edit batch options: unlike `applyTextEdits`, the
+    /// undo-stop boundaries are controlled by the extension host request and
+    /// an empty edit batch still honors them.
+    pub fn applyTextEditsWithUndoOptions(self: *Editor, edits: []const TextEdit, undo_stop_before: bool, undo_stop_after: bool) !void {
+        if (self.read_only) return self.readOnlyEdit();
+        _ = self.view_event_dispatcher.beginEmitViewEvents();
+        defer self.view_event_dispatcher.endEmitViewEvents();
+        if (undo_stop_before) self.closeTypingGroup();
+        if (edits.len > 0) try self.pushTextEdits(edits, .{ .undo_stop_before = false });
+        if (undo_stop_after) self.closeTypingGroup();
+        if (edits.len > 0) self.ensureCursorVisible();
     }
 
     /// Applies a batch of edits and returns where each edit landed. The

@@ -10,6 +10,7 @@ const smart_selection = @import("../../../editor/contrib/smartSelect/browser/sma
 const std = @import("std");
 const builtin = @import("builtin");
 const ext_host_proxy = @import("../common/extHostProxy.zig");
+const api_coverage = @import("../common/extHostApiCoverage.zig");
 const build_options = @import("build_options");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -83,16 +84,23 @@ const TextEditorRevealType = @import("./mainThreadTextEditors.zig").TextEditorRe
 const EntryAccessor = statusbar_part.EntryAccessor;
 
 const ActiveDocument = struct {
+    owner: *Extensions,
     tab: *Tab,
-    dispose_listener: usize,
-    editor_dispose_listener: usize,
-    editor_model_listener: usize,
-    selection_listener: usize,
-    language_listener: usize,
+    dispose_listener: ?usize = null,
+    editor_dispose_listener: ?usize = null,
+    editor_model_listener: ?usize = null,
+    selection_listener: ?usize = null,
+    language_listener: ?usize = null,
     editor: *Editor,
     uri: []u8,
-    id: []const u8 = "1",
+    id: []u8,
     language_id: []u8,
+};
+
+const VisibleEditor = struct {
+    tab: *Tab,
+    editor: *Editor,
+    position: usize,
 };
 
 /// Source of a cursor-selection change, using upstream's
@@ -132,7 +140,12 @@ pub const Extensions = struct {
     user_data_dir: []u8,
     proposal_policy: manager.ProposalPolicy,
     product_config: ?std.json.Parsed(std.json.Value) = null,
-    active: ?ActiveDocument = null,
+    active: ?*ActiveDocument = null,
+    /// All text editors currently exposed through `window.visibleTextEditors`.
+    /// Records keep their id for as long as the underlying editor exists;
+    /// focus changes only send `newActiveEditor`, never remove/re-add it.
+    visible_editors: std.ArrayList(*ActiveDocument) = .empty,
+    next_editor_id: usize = 0,
     decoration_count: usize = 0,
     activated: bool = false,
     eager_start_request: ?u32 = null,
@@ -741,7 +754,8 @@ pub const Extensions = struct {
         errdefer self.inline_completions.deinit();
         self.message_service = .{ .allocator = allocator, .notification_service = services.notification, .dialog_service = services.dialog };
         errdefer self.message_service.deinit();
-        self.storage_actor = try MainThreadStorage.init(allocator);
+        self.storage_actor = MainThreadStorage.initWithStorage(allocator, services.storage);
+        try self.storage_actor.?.attachHost(self.host);
         errdefer self.storage_actor.?.deinit();
         self.statusbar_actor = try MainThreadStatusBar.init(allocator, services.common.statusbar, .{
             .context = self,
@@ -774,6 +788,9 @@ pub const Extensions = struct {
             .show_document = textEditorShowDocumentHost,
             .reveal = textEditorRevealHost,
             .get_model = textEditorModelHost,
+            .set_options = textEditorSetOptionsHost,
+            .show_editor = textEditorShowEditorHost,
+            .hide_editor = textEditorHideEditorHost,
             .code_editor_service = services.code_editor_service,
         });
         self.editor_tabs_actor = MainThreadEditorTabs.init(allocator, .{
@@ -912,7 +929,7 @@ pub const Extensions = struct {
         if (self.bulk_edit_actor) |*actor| actor.deinit();
         if (self.documents_actor) |*actor| actor.deinit();
         self.unregisterEditorListeners();
-        self.removeActiveDocument() catch {};
+        self.clearVisibleDocuments();
         if (self.text_editors_actor) |*actor| actor.deinit();
         self.models.deinit();
         if (self.diagnostics_actor) |actor| {
@@ -1167,6 +1184,9 @@ pub const Extensions = struct {
             } else if (nid == protocol.MainThreadLanguageModelTools.nid) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeToolInventory });
             }
+        }
+        for (api_coverage.implemented_main_thread_actors) |supported| {
+            if (self.host.rpc.actors[supported] == null) @panic("extension API coverage ledger lists an unregistered actor");
         }
     }
 
@@ -1574,9 +1594,9 @@ pub const Extensions = struct {
         return error.ExtensionHostUnavailable;
     }
 
-    fn invokeTesting(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
+    fn invokeTesting(context: *anyopaque, method: []const u8, args: []const rpc.Arg, token: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        if (self.testing_actor) |*actor| return actor.invokeAsync(method, args, arena);
+        if (self.testing_actor) |*actor| return actor.invokeAsyncWithToken(method, args, token, arena);
         return error.ExtensionHostUnavailable;
     }
 
@@ -1628,21 +1648,19 @@ pub const Extensions = struct {
         if (uri != .object) return false;
         const scheme = uri.object.get("scheme") orelse return false;
         if (scheme != .string) return false;
-        if (std.mem.eql(u8, scheme.string, "https") or std.mem.eql(u8, scheme.string, "http")) {
-            var arena = std.heap.ArenaAllocator.init(self.allocator);
-            defer arena.deinit();
-            const a = arena.allocator();
-            const components = try std_uri.componentsFromJson(uri, a);
-            if (components.authority.len == 0) return false;
-            const url = try std_uri.resourceKeyFromComponents(a, components);
-            for (url) |byte| if (byte < 32 or byte == 127) return false;
-            return @import("../../../base/common/windowDispatch.zig").workerCall(self.services.window.io, @import("../../../platform/opener/common/opener.zig").openExternal, .{ self.allocator, self.io, url }) catch false;
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const opener = @import("../../../platform/opener/common/opener.zig");
+        if (std.mem.eql(u8, scheme.string, "file")) {
+            const path = uriPath(uri) orelse return false;
+            return @import("../../../base/common/windowDispatch.zig").workerCall(self.services.window.io, opener.openExternalPath, .{ self.allocator, self.io, path }) catch false;
         }
-        if (!std.mem.eql(u8, scheme.string, "file")) return false;
-        const path = uriPath(uri) orelse return false;
-        self.services.common.editor_opening.openPathWithOptions(path, .{}) catch return false;
-        self.requestRender();
-        return true;
+        const components = try std_uri.componentsFromJson(uri, a);
+        const url = try std_uri.resourceKeyFromComponents(a, components);
+        for (url) |byte| if (byte < 32 or byte == 127) return false;
+        if (!opener.isExternalLink(url)) return false;
+        return @import("../../../base/common/windowDispatch.zig").workerCall(self.services.window.io, opener.openExternal, .{ self.allocator, self.io, url }) catch false;
     }
 
     fn extensionServiceWillActivateHost(context: *anyopaque, identifier: []const u8) !void {
@@ -1923,6 +1941,36 @@ pub const Extensions = struct {
         }
     };
 
+    const WorkspaceSaveRequest = struct {
+        owner: *Extensions,
+        document: *EditorDocument,
+        arena: std.heap.ArenaAllocator,
+        uri: std.json.Value = .null,
+        channel: ?*rpc.RpcProtocol = null,
+        id: u32 = 0,
+
+        fn start(context: *anyopaque, channel: *rpc.RpcProtocol, id: u32) void {
+            const self: *WorkspaceSaveRequest = @ptrCast(@alignCast(context));
+            self.channel = channel;
+            self.id = id;
+            self.document.requestSave(.{ .context = self, .complete = complete }) catch |err| complete(self, err);
+        }
+
+        fn complete(context: *anyopaque, result: anyerror!bool) void {
+            const self: *WorkspaceSaveRequest = @ptrCast(@alignCast(context));
+            const owner = self.owner;
+            if (self.channel) |channel| {
+                const saved = result catch false;
+                if (saved) channel.sendReply(self.id, .{ .json = self.uri }) else channel.sendReply(self.id, .empty);
+            }
+            const document = self.document;
+            self.arena.deinit();
+            owner.allocator.destroy(self);
+            document.release();
+            owner.requestRender();
+        }
+    };
+
     fn documentsSaveHost(context: *anyopaque, uri: std.json.Value) anyerror!rpc.HandlerReply {
         const self: *Extensions = @ptrCast(@alignCast(context));
         var scratch = std.heap.ArenaAllocator.init(self.allocator);
@@ -1930,7 +1978,11 @@ pub const Extensions = struct {
         const arena = scratch.allocator();
         const components = try std_uri.componentsFromJson(uri, arena);
         const key = try std_uri.resourceKeyFromComponents(arena, components);
-        const document = self.models.writableDocumentForResource(key) orelse return .{ .json = .{ .bool = false } };
+        // Upstream saves through ITextFileService for any synchronized
+        // document. A mounted code-editor view is not a precondition:
+        // extensions can open a document, edit it with a WorkspaceEdit and
+        // call TextDocument.save() in the background.
+        const document = self.models.documentForResource(key) orelse return .{ .json = .{ .bool = false } };
         const request = try self.allocator.create(DocumentSaveRequest);
         errdefer self.allocator.destroy(request);
         document.retain();
@@ -1940,14 +1992,22 @@ pub const Extensions = struct {
         return .{ .deferred = .{ .context = request, .start = DocumentSaveRequest.start } };
     }
 
-    fn textEditorModelHost(context: *anyopaque) ?*TextModel {
-        const self: *Extensions = @ptrCast(@alignCast(context));
-        return if (self.active) |active| active.editor.model else null;
+    fn visibleDocumentById(self: *Extensions, id: []const u8) ?*ActiveDocument {
+        for (self.visible_editors.items) |record| {
+            if (std.mem.eql(u8, record.id, id)) return record;
+        }
+        return null;
     }
 
-    fn textEditorSetSelectionsHost(context: *anyopaque, selections: []Selection) anyerror!void {
+    fn textEditorModelHost(context: *anyopaque, id: []const u8) ?*TextModel {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        const editor = if (self.active) |active| active.editor else return;
+        return if (self.visibleDocumentById(id)) |record| record.editor.model else null;
+    }
+
+    fn textEditorSetSelectionsHost(context: *anyopaque, id: []const u8, selections: []Selection) anyerror!void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        const record = self.visibleDocumentById(id) orelse return error.UnknownEditor;
+        const editor = record.editor;
         for (selections) |*selection| {
             selection.startColumn = columnFromUtf16ForModel(editor.model, selection.startLineNumber, selection.startColumn);
             selection.endColumn = columnFromUtf16ForModel(editor.model, selection.endLineNumber, selection.endColumn);
@@ -1956,16 +2016,17 @@ pub const Extensions = struct {
             editor.setSelections(selections) catch {};
             self.requestRender();
         }
-        self.captureSelections(editor);
+        if (self.active == record) self.captureSelections(editor);
     }
 
-    fn textEditorApplyEditsHost(context: *anyopaque, version: u32, edits: []const EditSpec) anyerror!void {
-        _ = version;
+    fn textEditorApplyEditsHost(context: *anyopaque, id: []const u8, version: u32, edits: []const EditSpec, options: @import("./mainThreadTextEditors.zig").EditOptions) anyerror!bool {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        const editor = if (self.active) |active| active.editor else return;
+        const record = self.visibleDocumentById(id) orelse return error.UnknownEditor;
+        if (record.editor.model.getVersionId() != version) return false;
         var arena_instance = std.heap.ArenaAllocator.init(self.allocator);
         defer arena_instance.deinit();
-        try self.applyEditSpecs(arena_instance.allocator(), editor, edits);
+        try self.applyEditSpecs(arena_instance.allocator(), record, edits, options);
+        return true;
     }
 
     fn textEditorShowDocumentHost(context: *anyopaque, uri: std.json.Value, options: std.json.Value) anyerror!?[]const u8 {
@@ -1986,29 +2047,99 @@ pub const Extensions = struct {
         self.syncActiveDocument() catch {};
         self.syncSelection() catch {};
         self.requestRender();
-        return "1";
+        return if (self.active) |active| active.id else null;
+    }
+
+    fn textEditorSetOptionsHost(context: *anyopaque, id: []const u8, options: std.json.Value) anyerror!void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        const record = self.visibleDocumentById(id) orelse return error.UnknownEditor;
+        if (options != .object) return error.InvalidArguments;
+        const fields = options.object;
+        const old_options = record.editor.model.getOptions();
+        var model_options: @import("../../../editor/common/model.zig").TextModelUpdateOptions = .{
+            .tabSize = null,
+            .indentSize = null,
+            .insertSpaces = null,
+            .trimAutoWhitespace = null,
+            .bracketColorizationOptions = null,
+        };
+        var auto_indent = false;
+        if (fields.get("tabSize")) |value| {
+            if (value == .integer and value.integer > 0) model_options.tabSize = @intCast(value.integer) else if (value == .string and std.mem.eql(u8, value.string, "auto")) auto_indent = true else return error.InvalidEditorOption;
+        }
+        if (fields.get("insertSpaces")) |value| {
+            if (value == .bool) model_options.insertSpaces = value.bool else if (value == .string and std.mem.eql(u8, value.string, "auto")) auto_indent = true else return error.InvalidEditorOption;
+        }
+        const detect_tab_size: usize = model_options.tabSize orelse old_options.tabSize;
+        const detect_insert_spaces: bool = model_options.insertSpaces orelse old_options.insertSpaces;
+        if (fields.get("indentSize")) |value| {
+            if (value == .integer and value.integer >= 0) {
+                model_options.indentSize = .{ .number = @intCast(value.integer) };
+            } else if (value == .string and std.mem.eql(u8, value.string, "tabSize")) {
+                model_options.indentSize = .{ .tabSize = 0 };
+            } else return error.InvalidEditorOption;
+        }
+        if (auto_indent) {
+            record.editor.model.detectIndentation(detect_insert_spaces, detect_tab_size);
+        } else {
+            record.editor.model.updateOptions(model_options);
+        }
+        if (fields.get("cursorStyle")) |value| {
+            if (value != .integer or value.integer < 1 or value.integer > 6) return error.InvalidEditorOption;
+            record.editor.setCursorStyleOverride(record, @fromBackingInt(@intCast(@as(u32, @intCast(value.integer)))));
+        }
+        if (fields.get("lineNumbers")) |value| {
+            if (value != .integer) return error.InvalidEditorOption;
+            switch (value.integer) {
+                0 => record.editor.setLineNumbersVisible(false),
+                1 => record.editor.setLineNumbersVisible(true),
+                else => return error.UnsupportedEditorOption,
+            }
+        }
+        self.requestRender();
+    }
+
+    fn textEditorShowEditorHost(context: *anyopaque, id: []const u8, _: std.json.Value) anyerror!void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        const record = self.visibleDocumentById(id) orelse return error.UnknownEditor;
+        for (self.editor_service.part.group_views.items) |pane| {
+            if (std.mem.indexOfScalar(*Tab, pane.tabs.items, record.tab) == null) continue;
+            if (self.editor_service.part.service.getGroup(pane.group.id)) |group| self.editor_service.part.service.activateGroup(group);
+            try pane.activateTab(record.tab);
+            self.syncActiveDocument() catch {};
+            self.requestRender();
+            return;
+        }
+        return error.UnknownEditor;
+    }
+
+    fn textEditorHideEditorHost(context: *anyopaque, id: []const u8) anyerror!void {
+        _ = context;
+        _ = id;
+        return error.Unsupported;
     }
 
     fn textEditorRevealHost(
         context: *anyopaque,
+        id: []const u8,
         range: RevealSpec,
         reveal_type: TextEditorRevealType,
     ) anyerror!void {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        if (self.active) |active| {
+        if (self.visibleDocumentById(id)) |record| {
             const vertical_type: view_events.VerticalRevealType = switch (reveal_type) {
                 .default => .Simple,
                 .in_center => .Center,
                 .in_center_if_outside_viewport => .CenterIfOutsideViewport,
                 .at_top => .Top,
             };
-            const start = std.math.clamp(range.start_line, 1, active.editor.model.getLineCount());
-            const end = std.math.clamp(range.end_line, start, active.editor.model.getLineCount());
-            _ = active.editor.revealRange(
-                Range.init(start, 1, end, active.editor.model.getLineMaxColumn(end)),
+            const start = std.math.clamp(range.start_line, 1, record.editor.model.getLineCount());
+            const end = std.math.clamp(range.end_line, start, record.editor.model.getLineCount());
+            _ = record.editor.revealRange(
+                Range.init(start, 1, end, record.editor.model.getLineMaxColumn(end)),
                 vertical_type,
             );
-        }
+        } else return error.UnknownEditor;
         self.sendVisibleRanges() catch {};
         self.requestRender();
     }
@@ -2354,39 +2485,40 @@ pub const Extensions = struct {
         self.syncTabs() catch {};
         return true;
     }
-    fn onActiveSelection(_: @import("../../../editor/common/cursorEvents.zig").ICursorSelectionChangedEvent, self: *Extensions) !void {
-        // MainThreadTextEditor subscribes to the editor's public model
-        // selection event, not the render/view event. Publish before any
-        // immediately following extension command reads activeTextEditor.
-        try self.syncSelectionFrom(self.selectionSource());
-    }
     fn updateVisibleRanges(context: *anyopaque, _: i64, _: bool) bool {
         const self: *Extensions = @ptrCast(@alignCast(context));
         self.sendVisibleRanges() catch {};
         return true;
     }
-    fn onActiveTabWillDispose(_: void, self: *Extensions) !void {
+    fn onVisibleTabWillDispose(_: void, record: *ActiveDocument) !void {
         // Do not wait for the next host pump: the editor and its listeners
         // are still alive at this point in the pane's disposal lifecycle.
-        self.removeActiveDocument() catch {};
+        try record.owner.removeVisibleDocument(record);
     }
-    fn onActiveEditorWillDispose(_: void, self: *Extensions) !void {
+    fn onVisibleEditorWillDispose(_: void, record: *ActiveDocument) !void {
         // A virtualized item can unmount while its input and text documents
         // remain open. Detach from the old code editor before it is released.
-        self.removeActiveDocument() catch {};
+        try record.owner.removeVisibleDocument(record);
     }
-    fn onActiveEditorWillChangeModel(_: @import("../../../editor/common/editorCommon.zig").IModelChangedEvent, self: *Extensions) !void {
+    fn onVisibleEditorWillChangeModel(_: @import("../../../editor/common/editorCommon.zig").IModelChangedEvent, record: *ActiveDocument) !void {
         // Dispose subscriptions to the outgoing model before the reusable
         // code editor's ViewModel and model reference are detached.
-        self.removeActiveDocument() catch {};
-        self.models_task.post();
+        const owner = record.owner;
+        try owner.removeVisibleDocument(record);
+        owner.models_task.post();
     }
-    fn onActiveLanguageChanged(event: ModelLanguageChangedEvent, self: *Extensions) !void {
-        const active = if (self.active) |*value| value else return;
-        const language = try self.allocator.dupe(u8, event.newLanguage);
-        self.allocator.free(active.language_id);
-        active.language_id = language;
-        self.activation_tracker.activateLanguage(self.host, event.newLanguage);
+    fn onVisibleSelectionChanged(_: @import("../../../editor/common/cursorEvents.zig").ICursorSelectionChangedEvent, record: *ActiveDocument) !void {
+        // The extension host already knows non-active selections it set by
+        // id. TUI-originated selection changes only belong to the active
+        // editor, matching MainThreadTextEditor's own selection mirror.
+        if (record != record.owner.active) return;
+        try record.owner.syncSelectionFrom(record.owner.selectionSource());
+    }
+    fn onVisibleLanguageChanged(event: ModelLanguageChangedEvent, record: *ActiveDocument) !void {
+        const language = try record.owner.allocator.dupe(u8, event.newLanguage);
+        record.owner.allocator.free(record.language_id);
+        record.language_id = language;
+        record.owner.activation_tracker.activateLanguage(record.owner.host, event.newLanguage);
     }
 
     fn requestRender(self: *Extensions) void {
@@ -2497,59 +2629,209 @@ pub const Extensions = struct {
         try self.models.synchronizeDocuments(documents.items);
     }
 
-    fn syncActiveDocument(self: *Extensions) !void {
-        const tab = self.editor_service.activeEditorPane() orelse {
-            if (self.active != null) try self.removeActiveDocument();
-            try self.syncDocumentModels();
-            return;
-        };
-        const editor = activeCodeEditorForTab(tab) orelse {
-            if (self.active != null) try self.removeActiveDocument();
-            try self.syncDocumentModels();
-            return;
-        };
-        if (self.active) |active| {
-            if (active.tab == tab and active.editor == editor) return;
-            try self.removeActiveDocument();
-        }
-        try self.syncDocumentModels();
+    fn appendVisibleEditor(self: *Extensions, visible: *std.ArrayList(VisibleEditor), tab: *Tab, editor: *Editor, position: usize) !void {
+        if (!editor.hasModel() or !editor.model.shouldSynchronizeModel()) return;
+        for (visible.items) |candidate| if (candidate.editor == editor) return;
+        try visible.append(self.allocator, .{ .tab = tab, .editor = editor, .position = position });
+    }
 
-        var arena_instance = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena_instance.deinit();
-        const arena = arena_instance.allocator();
-        const uri = try self.allocator.dupe(u8, try std_uri.fsPath(editor.model.uri(), arena));
+    fn appendVisibleTab(self: *Extensions, visible: *std.ArrayList(VisibleEditor), tab: *Tab, position: usize) !void {
+        if (tab.isImage() or tab.terminalInstance() != null) return;
+        if (tab.diff) |diff| {
+            // Both sides of a diff are independent code editors upstream and
+            // have always been separately addressable from extensions.
+            try self.appendVisibleEditor(visible, tab, diff.widget.original_editor, position);
+            try self.appendVisibleEditor(visible, tab, diff.widget.modified_editor, position);
+            return;
+        }
+        if (tab.multi_diff) |multi| {
+            const control = multi.widget.activeControl() orelse return;
+            try self.appendVisibleEditor(visible, tab, control.focusedEditor(), position);
+            return;
+        }
+        try self.appendVisibleEditor(visible, tab, tab.editor, position);
+    }
+
+    fn detachVisibleDocument(self: *Extensions, record: *ActiveDocument) void {
+        _ = self;
+        if (record.dispose_listener) |id| record.tab.unlistenWillDispose(id);
+        if (record.editor_dispose_listener) |id| record.editor.on_will_dispose.unlisten(id);
+        if (record.editor_model_listener) |id| record.editor.on_will_change_model.unlisten(id);
+        if (record.selection_listener) |id| record.editor.on_did_change_cursor_selection.unlisten(id);
+        if (record.language_listener) |id| record.editor.model.removeDidChangeLanguageListener(id);
+        record.dispose_listener = null;
+        record.editor_dispose_listener = null;
+        record.editor_model_listener = null;
+        record.selection_listener = null;
+        record.language_listener = null;
+    }
+
+    fn destroyVisibleDocument(self: *Extensions, record: *ActiveDocument) void {
+        self.detachVisibleDocument(record);
+        self.allocator.free(record.id);
+        self.allocator.free(record.uri);
+        self.allocator.free(record.language_id);
+        self.allocator.destroy(record);
+    }
+
+    fn createVisibleDocument(self: *Extensions, tab: *Tab, editor: *Editor) !*ActiveDocument {
+        const record = try self.allocator.create(ActiveDocument);
+        errdefer self.allocator.destroy(record);
+        const id = try std.fmt.allocPrint(self.allocator, "{d}", .{self.next_editor_id});
+        errdefer self.allocator.free(id);
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
+        const uri = try self.allocator.dupe(u8, try std_uri.fsPath(editor.model.uri(), scratch.allocator()));
         errdefer self.allocator.free(uri);
         const language = try self.allocator.dupe(u8, editor.languageId());
         errdefer self.allocator.free(language);
 
-        const language_ids = try editor.language_service.getRegisteredLanguageIds(arena);
-        var ids = std.json.Array.init(arena);
-        for (language_ids) |id| try ids.append(.{ .string = id });
-        try self.host.notify(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostLanguages), "$acceptLanguageIds", &.{.{ .json = .{ .array = ids } }});
+        record.* = .{ .owner = self, .tab = tab, .editor = editor, .uri = uri, .id = id, .language_id = language };
+        errdefer self.detachVisibleDocument(record);
+        record.dispose_listener = try tab.listenWillDispose(record, onVisibleTabWillDispose);
+        record.editor_dispose_listener = try editor.on_will_dispose.listen(record, onVisibleEditorWillDispose);
+        record.editor_model_listener = try editor.on_will_change_model.listen(record, onVisibleEditorWillChangeModel);
+        record.selection_listener = try editor.on_did_change_cursor_selection.listen(record, onVisibleSelectionChanged);
+        record.language_listener = try editor.model.listenDidChangeLanguage(record, onVisibleLanguageChanged);
+        self.next_editor_id += 1;
+        return record;
+    }
 
-        const selections = try editor.getSelections();
-        defer editor.allocator.free(selections);
-        const delta = try documents_and_editors.addedEditorDelta(arena, editor.model, .{
-            .tab_size = editor.cursor_config.tabSize,
-            .indent_size = editor.cursor_config.indentSize,
-            .insert_spaces = editor.cursor_config.insertSpaces,
-        }, selections);
-        const dispose_listener = try tab.listenWillDispose(self, onActiveTabWillDispose);
-        errdefer tab.unlistenWillDispose(dispose_listener);
-        const editor_dispose_listener = try editor.on_will_dispose.listen(self, onActiveEditorWillDispose);
-        errdefer editor.on_will_dispose.unlisten(editor_dispose_listener);
-        const editor_model_listener = try editor.on_will_change_model.listen(self, onActiveEditorWillChangeModel);
-        errdefer editor.on_will_change_model.unlisten(editor_model_listener);
-        const selection_listener = try editor.on_did_change_cursor_selection.listen(self, onActiveSelection);
-        errdefer editor.on_did_change_cursor_selection.unlisten(selection_listener);
-        const language_listener = try editor.model.listenDidChangeLanguage(self, onActiveLanguageChanged);
-        errdefer editor.model.removeDidChangeLanguageListener(language_listener);
-        try notifyModelMirror(self, .documents_and_editors, "$acceptDocumentsAndEditorsDelta", &.{.{ .json = delta }});
-        self.active = .{ .tab = tab, .dispose_listener = dispose_listener, .editor_dispose_listener = editor_dispose_listener, .editor_model_listener = editor_model_listener, .selection_listener = selection_listener, .language_listener = language_listener, .editor = editor, .uri = uri, .language_id = language };
-        self.setScrollListener(editor);
-        self.captureSelections(editor);
-        self.activation_tracker.activateLanguage(self.host, editor.languageId());
+    fn removeVisibleDocument(self: *Extensions, record: *ActiveDocument) !void {
+        const index = std.mem.indexOfScalar(*ActiveDocument, self.visible_editors.items, record) orelse return;
+        var arena_instance = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena_instance.deinit();
+        const arena = arena_instance.allocator();
+        const removed = [_][]const u8{try arena.dupe(u8, record.id)};
+        const was_active = self.active == record;
+        if (was_active) {
+            self.active = null;
+            self.setScrollListener(null);
+        }
+        _ = self.visible_editors.orderedRemove(index);
+        self.destroyVisibleDocument(record);
+        const delta = try documents_and_editors.editorStateDelta(arena, &.{}, &removed, was_active, null);
+        _ = self.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostDocumentsAndEditors), "$acceptDocumentsAndEditorsDelta", &.{.{ .json = delta }}, null, manager.noop_callback) catch {};
+        self.visible_ranges_task.schedule(null);
         self.requestRender();
+    }
+
+    fn clearVisibleDocuments(self: *Extensions) void {
+        self.active = null;
+        for (self.visible_editors.items) |record| self.destroyVisibleDocument(record);
+        self.visible_editors.clearRetainingCapacity();
+        self.visible_editors.deinit(self.allocator);
+        self.setScrollListener(null);
+    }
+
+    fn syncActiveDocument(self: *Extensions) !void {
+        try self.syncDocumentModels();
+
+        var visible: std.ArrayList(VisibleEditor) = .empty;
+        defer visible.deinit(self.allocator);
+        for (self.editor_service.part.group_views.items, 0..) |pane, position| {
+            if (pane.panes.activePane()) |tab| try self.appendVisibleTab(&visible, tab, position);
+        }
+
+        var arena_instance = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena_instance.deinit();
+        const arena = arena_instance.allocator();
+        var added: std.ArrayList(std.json.Value) = .empty;
+        defer added.deinit(self.allocator);
+        var removed: std.ArrayList([]const u8) = .empty;
+        defer removed.deinit(arena);
+        var active_changed = false;
+
+        var index: usize = 0;
+        while (index < self.visible_editors.items.len) {
+            const record = self.visible_editors.items[index];
+            var keep = false;
+            for (visible.items) |candidate| {
+                if (candidate.editor == record.editor) {
+                    keep = true;
+                    break;
+                }
+            }
+            if (keep) {
+                index += 1;
+                continue;
+            }
+            try removed.append(arena, try arena.dupe(u8, record.id));
+            if (self.active == record) {
+                active_changed = true;
+                self.active = null;
+            }
+            _ = self.visible_editors.orderedRemove(index);
+            self.destroyVisibleDocument(record);
+        }
+
+        for (visible.items) |candidate| {
+            var exists = false;
+            for (self.visible_editors.items) |record| {
+                if (record.editor == candidate.editor) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (exists) continue;
+            const record = self.createVisibleDocument(candidate.tab, candidate.editor) catch |err| return err;
+            self.visible_editors.append(self.allocator, record) catch |err| {
+                self.destroyVisibleDocument(record);
+                return err;
+            };
+            const selections = candidate.editor.getSelections() catch |err| return err;
+            defer candidate.editor.allocator.free(selections);
+            const data = try documents_and_editors.editorAddData(arena, record.id, candidate.editor.model, .{
+                .tab_size = candidate.editor.cursor_config.tabSize,
+                .indent_size = candidate.editor.cursor_config.indentSize,
+                .insert_spaces = candidate.editor.cursor_config.insertSpaces,
+            }, selections, currentVisibleRange(candidate.editor), candidate.position);
+            try added.append(self.allocator, data);
+        }
+
+        var next_active: ?*ActiveDocument = null;
+        if (self.editor_service.activeEditorPane()) |tab| {
+            if (activeCodeEditorForTab(tab)) |editor| {
+                for (self.visible_editors.items) |record| {
+                    if (record.editor == editor) {
+                        next_active = record;
+                        break;
+                    }
+                }
+            }
+        }
+        if (self.active != next_active) {
+            active_changed = true;
+            self.active = next_active;
+        }
+        if (active_changed) {
+            self.setScrollListener(if (next_active) |record| record.editor else null);
+            if (next_active) |record| self.captureSelections(record.editor);
+            if (next_active) |record| self.activation_tracker.activateLanguage(self.host, record.editor.languageId());
+        }
+
+        if (added.items.len > 0 or removed.items.len > 0 or active_changed) {
+            const delta = try documents_and_editors.editorStateDelta(
+                arena,
+                added.items,
+                removed.items,
+                active_changed,
+                if (next_active) |record| record.id else null,
+            );
+            try notifyModelMirror(self, .documents_and_editors, "$acceptDocumentsAndEditorsDelta", &.{.{ .json = delta }});
+        }
+        if (added.items.len > 0) {
+            if (next_active) |record| {
+                const language_ids = try record.editor.language_service.getRegisteredLanguageIds(arena);
+                var ids = std.json.Array.init(arena);
+                for (language_ids) |id| try ids.append(.{ .string = id });
+                try self.host.notify(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostLanguages), "$acceptLanguageIds", &.{.{ .json = .{ .array = ids } }});
+            }
+        }
+        if (added.items.len > 0 or removed.items.len > 0 or active_changed) {
+            self.visible_ranges_task.schedule(null);
+            self.requestRender();
+        }
     }
 
     fn textInputUri(input: *EditorInput) ?std.Uri {
@@ -2626,30 +2908,6 @@ pub const Extensions = struct {
         if (self.editor_tabs_actor) |*actor| try actor.sync(arena, specs.items);
     }
 
-    fn removeActiveDocument(self: *Extensions) !void {
-        const active = self.active orelse return;
-        if (self.text_editors_actor) |*actor| actor.clearEditor();
-        self.active = null;
-        self.visible_ranges_task.schedule(null);
-        active.tab.unlistenWillDispose(active.dispose_listener);
-        active.editor.on_will_dispose.unlisten(active.editor_dispose_listener);
-        active.editor.on_will_change_model.unlisten(active.editor_model_listener);
-        active.editor.on_did_change_cursor_selection.unlisten(active.selection_listener);
-        active.editor.model.removeDidChangeLanguageListener(active.language_listener);
-        self.setScrollListener(null);
-
-        defer self.allocator.free(active.uri);
-        defer self.allocator.free(active.language_id);
-
-        self.requestRender();
-        var arena_instance = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena_instance.deinit();
-        const arena = arena_instance.allocator();
-        const delta = try documents_and_editors.removedEditorDelta(arena);
-        var args = [_]rpc.Arg{.{ .json = delta }};
-        _ = self.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostDocumentsAndEditors), "$acceptDocumentsAndEditorsDelta", &args, null, manager.noop_callback) catch {};
-    }
-
     fn executeCommand(self: *Extensions, command: []const u8, command_args: []const std.json.Value) void {
         self.host.executeContributedCommand(command, command_args) catch {};
     }
@@ -2688,13 +2946,36 @@ pub const Extensions = struct {
 
     fn invokeWorkspace(context: *anyopaque, method: []const u8, args: []const rpc.Arg, token: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
         const self: *Extensions = @ptrCast(@alignCast(context));
+        if (std.mem.eql(u8, method, "$save")) {
+            if (args.len == 0 or args[0] != .json) return error.InvalidArguments;
+            const uri = args[0].json;
+            const options = if (args.len > 1 and args[1] == .json) args[1].json else null;
+            if (options) |value| if (value == .object) {
+                if (value.object.get("saveAs")) |save_as| if (save_as == .bool and save_as.bool) {
+                    return ext_host_proxy.unsupportedActorReply(protocol.MainThreadWorkspace.nid, method, arena);
+                };
+            };
+            const components = try std_uri.componentsFromJson(uri, arena);
+            const key = try std_uri.resourceKeyFromComponents(arena, components);
+            const document = self.models.documentForResource(key) orelse return .empty;
+            const request = try self.allocator.create(WorkspaceSaveRequest);
+            errdefer self.allocator.destroy(request);
+            request.* = .{ .owner = self, .document = document, .arena = .init(self.allocator) };
+            errdefer request.arena.deinit();
+            document.retain();
+            errdefer document.release();
+            request.uri = try rpc.cloneJsonValue(request.arena.allocator(), uri);
+            return .{ .deferred = .{ .context = request, .start = WorkspaceSaveRequest.start } };
+        }
         if (std.mem.eql(u8, method, "$saveAll")) return self.workspace_save_all.?.invoke(args);
         if (std.mem.eql(u8, method, "$checkExists")) {
             const exists = try @import("mainThreadWorkspace.zig").checkExists(self.io, self.allocator, arena, args, token);
             return .{ .json = .{ .bool = exists } };
         }
         if (std.mem.eql(u8, method, "$startFileSearch")) {
-            return .{ .json = try @import("mainThreadWorkspace.zig").findFiles(self.io, self.allocator, arena, self.services.workspaceFolderPath(), args) };
+            var roots: std.ArrayList([]const u8) = .empty;
+            for (self.services.workspace.workspaceFolders()) |folder| try roots.append(arena, folder.resource);
+            return .{ .json = try @import("mainThreadWorkspace.zig").findFiles(self.io, self.allocator, arena, roots.items, args, token) };
         }
         if (try @import("mainThreadWorkspace.zig").trustRequest(&self.trust_requests, arena, method, args)) |reply| return reply;
         return ext_host_proxy.unsupportedActorReply(protocol.MainThreadWorkspace.nid, method, arena);
@@ -2715,7 +2996,8 @@ pub const Extensions = struct {
         self.requestRender();
     }
 
-    fn applyEditSpecs(self: *Extensions, arena: Allocator, editor: *Editor, edits: []const EditSpec) !void {
+    fn applyEditSpecs(self: *Extensions, arena: Allocator, record: *ActiveDocument, edits: []const EditSpec, options: @import("./mainThreadTextEditors.zig").EditOptions) !void {
+        const editor = record.editor;
         var text_edits: std.ArrayList(TextEdit) = .empty;
         defer {
             for (text_edits.items) |edit| self.allocator.free(edit.text);
@@ -2733,23 +3015,28 @@ pub const Extensions = struct {
             errdefer self.allocator.free(copied);
             try text_edits.append(self.allocator, .{ .range = range, .text = copied });
         }
-        if (text_edits.items.len == 0) return;
-        try editor.applyTextEdits(text_edits.items, &.{});
-        try self.sendSelection(arena, .keyboard);
+        if (text_edits.items.len == 0 and options.set_end_of_line == null) return;
+        if (options.set_end_of_line) |eol| try editor.model.pushEOL(eol);
+        try editor.applyTextEditsWithUndoOptions(text_edits.items, options.undo_stop_before, options.undo_stop_after);
+        try self.sendSelectionFor(arena, record, .keyboard);
         self.requestRender();
     }
 
     fn sendSelection(self: *Extensions, arena: Allocator, source: SelectionSource) !void {
         const active = self.active orelse return;
-        const selections = try active.editor.getSelections();
-        defer active.editor.allocator.free(selections);
+        try self.sendSelectionFor(arena, active, source);
+    }
+
+    fn sendSelectionFor(self: *Extensions, arena: Allocator, record: *ActiveDocument, source: SelectionSource) !void {
+        const selections = try record.editor.getSelections();
+        defer record.editor.allocator.free(selections);
         const value = try documents_and_editors.editorPropertiesChanged(
             arena,
-            "1",
-            active.editor.model,
+            record.id,
+            record.editor.model,
             selections,
             source.wireName(),
-            currentVisibleRange(active.editor),
+            currentVisibleRange(record.editor),
         );
         if (value != .array or value.array.items.len < 2) return;
         var args = [_]rpc.Arg{
@@ -2758,7 +3045,7 @@ pub const Extensions = struct {
         };
         _ = self.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostEditors), "$acceptEditorPropertiesChanged", &args, null, manager.noop_callback) catch {};
         self.visible_ranges_task.schedule(null);
-        self.captureSelections(active.editor);
+        if (record == self.active) self.captureSelections(record.editor);
     }
 
     fn onEditorScroll(context: *anyopaque) void {
@@ -2780,18 +3067,19 @@ pub const Extensions = struct {
     }
 
     fn sendVisibleRanges(self: *Extensions) !void {
-        const active = self.active orelse return;
-        const range = currentVisibleRange(active.editor) orelse return;
         var arena_instance = std.heap.ArenaAllocator.init(self.allocator);
         defer arena_instance.deinit();
         const arena = arena_instance.allocator();
-        const value = try documents_and_editors.editorVisibleRangesChanged(arena, "1", active.editor.model, range);
-        if (value != .array or value.array.items.len < 2) return;
-        var args = [_]rpc.Arg{
-            .{ .json = value.array.items[0] },
-            .{ .json = value.array.items[1] },
-        };
-        _ = self.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostEditors), "$acceptEditorPropertiesChanged", &args, null, manager.noop_callback) catch {};
+        for (self.visible_editors.items) |record| {
+            const range = currentVisibleRange(record.editor) orelse continue;
+            const value = try documents_and_editors.editorVisibleRangesChanged(arena, record.id, record.editor.model, range);
+            if (value != .array or value.array.items.len < 2) continue;
+            var args = [_]rpc.Arg{
+                .{ .json = value.array.items[0] },
+                .{ .json = value.array.items[1] },
+            };
+            _ = self.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostEditors), "$acceptEditorPropertiesChanged", &args, null, manager.noop_callback) catch {};
+        }
         self.visible_ranges_task.schedule(null);
     }
 

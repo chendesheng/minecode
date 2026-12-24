@@ -203,16 +203,29 @@ pub fn checkExists(io: std.Io, allocator: std.mem.Allocator, arena: std.mem.Allo
     return false;
 }
 
-pub fn findFiles(io: std.Io, allocator: std.mem.Allocator, arena: std.mem.Allocator, workspace: ?[]const u8, args: []const rpc.Arg) !std.json.Value {
+pub fn findFiles(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    arena: std.mem.Allocator,
+    workspace_roots: []const []const u8,
+    args: []const rpc.Arg,
+    token: ?CancellationToken,
+) !std.json.Value {
     var result = std.json.Array.init(arena);
     if (args.len < 2 or args[0] != .json or args[1] != .json or args[1].json != .object) return error.InvalidArguments;
     const folder = args[0].json;
-    const root = if (folder == .object) blk: {
+    var roots: std.ArrayList([]const u8) = .empty;
+    defer roots.deinit(arena);
+    if (folder == .object) {
         if (!std.mem.eql(u8, string(folder, "scheme") orelse "", "file")) return .{ .array = result };
-        break :blk try std_uri.fsPath(try std.Uri.parse(try std_uri.encodedResourceFromJson(arena, folder)), arena);
-    } else workspace orelse ".";
+        try roots.append(arena, try std_uri.fsPath(try std.Uri.parse(try std_uri.encodedResourceFromJson(arena, folder)), arena));
+    } else {
+        for (workspace_roots) |root| try roots.append(arena, root);
+    }
+    // `workspace.findFiles` must search every folder, and an empty workspace
+    // must not fall back to the extension host's process working directory.
+    if (roots.items.len == 0) return .{ .array = result };
     const cwd = try std.Io.Dir.cwd().realPathFileAlloc(io, ".", arena);
-    const path = try std.fs.path.resolve(arena, &.{ cwd, root });
     const options = args[1].json;
     var excludes: std.ArrayList(glob.ExcludeEntry) = .empty;
     if (options.object.get("excludePattern")) |list| {
@@ -221,30 +234,45 @@ pub fn findFiles(io: std.Io, allocator: std.mem.Allocator, arena: std.mem.Alloca
         };
     }
     const limit = options.object.get("maxResults");
-    var query = try search.FileQuery.init(allocator, &.{.{ .resource = path, .name = std.fs.path.basename(path) }}, .{
-        .include_pattern = string(options, "includePattern"),
-        .file_pattern = string(options, "filePattern") orelse "",
-        .exclude_entries = excludes.items,
-        .max_results = if (limit != null and limit.? == .integer) std.math.cast(usize, limit.?.integer) orelse 0 else 0,
-        .should_glob_match_file_pattern = boolean(options, "shouldGlobSearch"),
-        .ignore_glob_case = boolean(options, "ignoreGlobCase"),
-        .ignore_symlinks = boolean(options, "ignoreSymlinks"),
-        .settings = .{
-            .use_ignore_files = !boolean(options, "disregardIgnoreFiles"),
-            .use_parent_ignore_files = !boolean(options, "disregardParentIgnoreFiles"),
-            .use_global_ignore_files = !boolean(options, "disregardGlobalIgnoreFiles"),
-        },
-    });
-    defer query.deinit();
-    var walker = try FileWalker.init(allocator, io, &query, "rg");
-    defer walker.deinit();
-    var found = try walker.walk();
-    defer found.deinit();
-    for (found.matches) |item| {
-        const absolute = try std.fs.path.join(arena, &.{ item.base, item.relative_path });
-        try result.append(try manager.fileUri(arena, absolute));
+    for (roots.items) |root| {
+        if (token) |cancel| if (cancel.isCancellationRequested()) return .null;
+        const path = try std.fs.path.resolve(arena, &.{ cwd, root });
+        var query = try search.FileQuery.init(allocator, &.{.{ .resource = path, .name = std.fs.path.basename(path) }}, .{
+            .include_pattern = string(options, "includePattern"),
+            .file_pattern = string(options, "filePattern") orelse "",
+            .exclude_entries = excludes.items,
+            .max_results = if (limit != null and limit.? == .integer) std.math.cast(usize, limit.?.integer) orelse 0 else 0,
+            .should_glob_match_file_pattern = boolean(options, "shouldGlobSearch"),
+            .ignore_glob_case = boolean(options, "ignoreGlobCase"),
+            .ignore_symlinks = boolean(options, "ignoreSymlinks"),
+            .settings = .{
+                .use_ignore_files = !boolean(options, "disregardIgnoreFiles"),
+                .use_parent_ignore_files = !boolean(options, "disregardParentIgnoreFiles"),
+                .use_global_ignore_files = !boolean(options, "disregardGlobalIgnoreFiles"),
+            },
+        });
+        defer query.deinit();
+        var walker = try FileWalker.init(allocator, io, &query, "rg");
+        defer walker.deinit();
+        var cancellation: ?@import("../../../base/common/lifecycle.zig").IDisposable = null;
+        if (token) |cancel| cancellation = cancel.onCancellationRequested(.from(FileWalker, &walker, cancelWalker)) catch null;
+        defer if (cancellation) |registration| registration.dispose();
+        var found = walker.walk() catch |err| switch (err) {
+            error.Canceled => return .null,
+            else => return err,
+        };
+        defer found.deinit();
+        if (token) |cancel| if (cancel.isCancellationRequested()) return .null;
+        for (found.matches) |item| {
+            const absolute = try std.fs.path.join(arena, &.{ item.base, item.relative_path });
+            try result.append(try manager.fileUri(arena, absolute));
+        }
     }
     return .{ .array = result };
+}
+
+fn cancelWalker(walker: *FileWalker) void {
+    walker.cancel();
 }
 
 fn string(value: std.json.Value, key: []const u8) ?[]const u8 {

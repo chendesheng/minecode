@@ -9,14 +9,49 @@ const Allocator = std.mem.Allocator;
 const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
 const protocol = @import("../common/extHost.protocol.zig");
 const statusbar = @import("../../services/statusbar/browser/statusbar.zig");
+const Command = @import("../../../editor/common/languages.zig").Command;
+const notification_mod = @import("../../../platform/notification/common/notification.zig");
+const Severity = @import("../../../base/common/severity.zig").Severity;
 const statusbar_part = @import("../../browser/parts/statusbar/statusbarPart.zig");
 const EntryAccessor = statusbar_part.EntryAccessor;
 const PriorityInput = statusbar_part.PriorityInput;
 const StatusbarService = statusbar_part.StatusbarService;
+const Value = std.json.Value;
 
 pub const RefreshCallback = struct {
     context: *anyopaque,
     callback: *const fn (context: *anyopaque) void,
+};
+
+/// Upstream `ICommandDto`. The command object is mutable state borrowed by
+/// the status-bar part, so all strings and arguments are owned per entry.
+const OwnedCommand = struct {
+    arena: std.heap.ArenaAllocator,
+    value: Command,
+
+    fn init(allocator: Allocator, raw: Value) !?OwnedCommand {
+        if (raw != .object) return null;
+        const id = raw.object.get("id") orelse return null;
+        if (id != .string) return null;
+        var arena = std.heap.ArenaAllocator.init(allocator);
+        errdefer arena.deinit();
+        const a = arena.allocator();
+        var command: Command = .{ .id = try a.dupe(u8, id.string) };
+        if (raw.object.get("title")) |title| {
+            if (title == .string) command.title = try a.dupe(u8, title.string);
+        }
+        if (raw.object.get("tooltip")) |tooltip| {
+            if (tooltip == .string) command.tooltip = try a.dupe(u8, tooltip.string);
+        }
+        if (raw.object.get("arguments")) |arguments| {
+            if (arguments != .null) command.arguments = try rpc.cloneJsonValue(a, arguments);
+        }
+        return .{ .arena = arena, .value = command };
+    }
+
+    fn deinit(self: *OwnedCommand) void {
+        self.arena.deinit();
+    }
 };
 
 pub const MainThreadStatusBar = struct {
@@ -33,6 +68,7 @@ pub const MainThreadStatusBar = struct {
         aria_label: []u8,
         role: ?[]u8,
         extension_id: ?[]u8,
+        command: ?OwnedCommand,
     };
 
     const OwnedFields = struct {
@@ -42,6 +78,7 @@ pub const MainThreadStatusBar = struct {
         aria_label: []u8,
         role: ?[]u8,
         extension_id: ?[]u8,
+        command: ?OwnedCommand,
     };
 
     pub fn init(
@@ -70,6 +107,7 @@ pub const MainThreadStatusBar = struct {
                 .aria_label = owned.aria_label,
                 .role = owned.role,
                 .extension_id = owned.extension_id,
+                .command = owned.command,
             });
             self.allocator.free(key);
         }
@@ -117,6 +155,7 @@ pub const MainThreadStatusBar = struct {
                 .role = fields.role,
                 .tooltip = fields.tooltip,
                 .extension_id = fields.extension_id,
+                .command = if (fields.command) |value| value.value else null,
             });
             freeFields(self.allocator, .{
                 .name = existing.name,
@@ -125,6 +164,7 @@ pub const MainThreadStatusBar = struct {
                 .aria_label = existing.aria_label,
                 .role = existing.role,
                 .extension_id = existing.extension_id,
+                .command = existing.command,
             });
             existing.name = fields.name;
             existing.text = fields.text;
@@ -132,6 +172,7 @@ pub const MainThreadStatusBar = struct {
             existing.aria_label = fields.aria_label;
             existing.role = fields.role;
             existing.extension_id = fields.extension_id;
+            existing.command = fields.command;
             return;
         }
 
@@ -144,6 +185,7 @@ pub const MainThreadStatusBar = struct {
             .role = fields.role,
             .tooltip = fields.tooltip,
             .extension_id = fields.extension_id,
+            .command = if (fields.command) |value| value.value else null,
         }, key, if (align_left) .left else .right, PriorityInput{ .number = priority });
         try self.entries.put(key, .{
             .accessor = accessor,
@@ -153,6 +195,7 @@ pub const MainThreadStatusBar = struct {
             .aria_label = fields.aria_label,
             .role = fields.role,
             .extension_id = fields.extension_id,
+            .command = fields.command,
         });
     }
 
@@ -167,6 +210,7 @@ pub const MainThreadStatusBar = struct {
                 .aria_label = owned.aria_label,
                 .role = owned.role,
                 .extension_id = owned.extension_id,
+                .command = owned.command,
             });
             self.allocator.free(entry.key);
         }
@@ -201,6 +245,8 @@ fn parseFields(allocator: Allocator, args: []const rpc.Arg) !MainThreadStatusBar
             if (value == .string) role = try allocator.dupe(u8, value.string);
         }
     }
+    var command = try OwnedCommand.init(allocator, if (args.len > 7) args[7].jsonValue() orelse .null else .null);
+    errdefer if (command) |*value| value.deinit();
     return .{
         .name = name,
         .text = text,
@@ -208,6 +254,7 @@ fn parseFields(allocator: Allocator, args: []const rpc.Arg) !MainThreadStatusBar
         .aria_label = aria_label,
         .role = role,
         .extension_id = extension_id,
+        .command = command,
     };
 }
 
@@ -218,6 +265,10 @@ fn freeFields(allocator: Allocator, fields: MainThreadStatusBar.OwnedFields) voi
     allocator.free(fields.aria_label);
     if (fields.role) |value| allocator.free(value);
     if (fields.extension_id) |value| allocator.free(value);
+    if (fields.command) |value| {
+        var command = value;
+        command.deinit();
+    }
 }
 
 fn methodKind(method: []const u8) protocol.MethodKind {
@@ -259,6 +310,9 @@ fn numberArg(args: []const rpc.Arg, index: usize) ?f64 {
 
 test "MainThreadStatusBar: sets, updates and disposes an entry" {
     const allocator = std.testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
     var service = try StatusbarService.init(allocator);
     defer service.deinit();
     var refreshed: usize = 0;
@@ -279,7 +333,7 @@ test "MainThreadStatusBar: sets, updates and disposes an entry" {
         .{ .json = .{ .string = "6.0.3" } },
         .{ .json = .null },
         .{ .json = .{ .bool = false } },
-        .{ .json = .null },
+        .{ .json = try std.json.parseFromSliceLeaky(Value, arena, "{\"id\":\"test.status.command\",\"title\":\"Run\",\"arguments\":[\"first\"]}", .{}) },
         .{ .json = .null },
         .{ .json = .null },
         .{ .json = .{ .bool = true } },
@@ -289,14 +343,99 @@ test "MainThreadStatusBar: sets, updates and disposes an entry" {
     try std.testing.expectEqual(rpc.HandlerReply.empty, try actor.invoke("$setEntry", &args, allocator));
     try std.testing.expectEqual(@as(usize, 1), service.model().entries().len);
     try std.testing.expectEqualStrings("6.0.3", service.model().entries()[0].item.text());
+    try std.testing.expectEqualStrings("test.status.command", service.model().entries()[0].item.command().?.id);
+    try std.testing.expectEqualStrings("first", service.model().entries()[0].item.command().?.arguments.?.array.items[0].string);
 
     args[4] = .{ .json = .{ .string = "6.0.4" } };
+    args[7] = .{ .json = try std.json.parseFromSliceLeaky(Value, arena, "{\"id\":\"test.status.updated\",\"title\":\"Run again\",\"arguments\":[\"second\"]}", .{}) };
     _ = try actor.invoke("$setEntry", &args, allocator);
     try std.testing.expectEqual(@as(usize, 1), service.model().entries().len);
     try std.testing.expectEqualStrings("6.0.4", service.model().entries()[0].item.text());
+    try std.testing.expectEqualStrings("test.status.updated", service.model().entries()[0].item.command().?.id);
+    try std.testing.expectEqualStrings("second", service.model().entries()[0].item.command().?.arguments.?.array.items[0].string);
+
+    args[7] = .{ .json = .null };
+    _ = try actor.invoke("$setEntry", &args, allocator);
+    try std.testing.expect(service.model().entries()[0].item.command() == null);
 
     var dispose = [_]rpc.Arg{.{ .json = .{ .string = "typescript.version" } }};
     _ = try actor.invoke("$disposeEntry", &dispose, allocator);
     try std.testing.expectEqual(@as(usize, 0), service.model().entries().len);
-    try std.testing.expectEqual(@as(usize, 3), refreshed);
+    try std.testing.expectEqual(@as(usize, 4), refreshed);
+}
+
+test "MainThreadStatusBar: forwarded command executes with its arguments" {
+    const allocator = std.testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var service = try StatusbarService.init(allocator);
+    defer service.deinit();
+    var actor = try MainThreadStatusBar.init(allocator, &service, null);
+    defer actor.deinit();
+
+    const args = [_]rpc.Arg{
+        .{ .json = .{ .string = "extension.entry" } },
+        .{ .json = .{ .string = "extension.entry" } },
+        .{ .json = .null },
+        .{ .json = .{ .string = "Extension" } },
+        .{ .json = .{ .string = "Run" } },
+        .{ .json = .null },
+        .{ .json = .{ .bool = false } },
+        .{ .json = try std.json.parseFromSliceLeaky(Value, arena, "{\"id\":\"test.status.run\",\"title\":\"Run\",\"arguments\":[\"argument\"]}", .{}) },
+        .{ .json = .null },
+        .{ .json = .null },
+        .{ .json = .{ .bool = true } },
+        .{ .json = .{ .integer = 1 } },
+        .{ .json = .null },
+    };
+    _ = try actor.invoke("$setEntry", &args, allocator);
+    const handle = service.model().entries()[0].handle;
+
+    const Executed = struct {
+        hits: usize = 0,
+        fn execute(context: *anyopaque, value: Command) anyerror!void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            if (value.arguments == null or value.arguments.? != .array or value.arguments.?.array.items.len != 1) return error.InvalidArguments;
+            if (value.arguments.?.array.items[0] != .string or !std.mem.eql(u8, value.arguments.?.array.items[0].string, "argument")) return error.InvalidArguments;
+            self.hits += 1;
+        }
+    };
+    var executed: Executed = .{};
+    service.setCommandServices(.{
+        .commands = .{ .context = &executed, .execute = Executed.execute },
+        .notifications = statusBarTestNotifications(),
+    });
+    try std.testing.expect(try service.main_part.executeEntry(handle));
+    try std.testing.expectEqual(@as(usize, 1), executed.hits);
+}
+
+fn statusBarTestNotifications() notification_mod.INotificationService {
+    return .{
+        .context = undefined,
+        .notify_fn = struct {
+            fn notify(_: *anyopaque, _: notification_mod.INotification) notification_mod.INotificationHandle {
+                unreachable;
+            }
+        }.notify,
+        .info_fn = struct {
+            fn noop(_: *anyopaque, _: notification_mod.NotificationMessage) void {}
+        }.noop,
+        .warn_fn = struct {
+            fn noop(_: *anyopaque, _: notification_mod.NotificationMessage) void {}
+        }.noop,
+        .error_fn = struct {
+            fn noop(_: *anyopaque, _: notification_mod.NotificationMessage) void {}
+        }.noop,
+        .prompt_fn = struct {
+            fn prompt(_: *anyopaque, _: Severity, _: notification_mod.NotificationMessage, _: []const notification_mod.IPromptChoice, _: ?notification_mod.IPromptOptions) notification_mod.INotificationHandle {
+                unreachable;
+            }
+        }.prompt,
+        .status_fn = struct {
+            fn status(_: *anyopaque, _: notification_mod.NotificationMessage, _: ?notification_mod.IStatusMessageOptions) notification_mod.IStatusHandle {
+                unreachable;
+            }
+        }.status,
+    };
 }

@@ -1,6 +1,7 @@
 // Terminal extension-host transport for inline completions. The active editor
 // borrows the transport. Its contribution owns scheduling, visibility and edits.
 const std = @import("std");
+const Allocator = std.mem.Allocator;
 const ext_host_proxy = @import("../common/extHostProxy.zig");
 const EditorService = @import("../../services/editor/browser/editorService.zig").EditorService;
 const EditorInput = @import("../../common/editor/editorInput.zig").EditorInput;
@@ -8,6 +9,7 @@ const configuration = @import("../../../platform/configuration/common/configurat
 const dispatch = @import("../../../base/common/windowDispatch.zig");
 const Position = @import("../../../editor/common/core/position.zig").Position;
 const Range = @import("../../../editor/common/core/range.zig").Range;
+const TextModel = @import("../../../editor/common/model/textModel.zig").TextModel;
 const features = @import("mainThreadLanguageFeatures.zig");
 const manager = @import("../../services/extensions/common/extensionHostManager.zig");
 const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
@@ -16,8 +18,12 @@ const proxy = ext_host_proxy.identifierFromEnum;
 const time = @import("../../../base/common/timeCompat.zig");
 const uri = @import("../../../base/common/stdUri.zig");
 const endpoint = proxy(protocol.ExtHostContext.ExtHostLanguageFeatures);
+const snippetParser = @import("../../../editor/contrib/snippet/browser/snippetParser.zig");
+const SnippetController2 = @import("../../../editor/contrib/snippet/browser/snippetController2.zig").SnippetController2;
 
 const Controller = @import("../../../editor/contrib/inlineCompletions/browser/controller/inlineCompletionsController.zig").InlineCompletionsController;
+
+const CancelReason = enum { accepted, rejected, ignored };
 
 pub const Session = struct {
     editors: EditorService,
@@ -32,6 +38,7 @@ pub const Session = struct {
     active_listener: ?usize = null,
     visible_listener: ?usize = null,
     provider_listener: ?usize = null,
+    change_listener: ?usize = null,
     controller: ?*Controller = null,
     request_task: dispatch.Task = .{},
     host: *manager.HostManager,
@@ -47,22 +54,40 @@ pub const Session = struct {
     command: ?std.json.Value = null,
     is_edit: bool = false,
     item_index: ?i64 = null,
+    change_hint_json: ?[]u8 = null,
+    force_automatic: bool = false,
+    pending_cancel_reason: ?CancelReason = null,
+    accepted_suggestion: bool = false,
+    shown_version: u32 = 0,
+    shown_language: ?[]const u8 = null,
+    snippet_template: ?[]const u8 = null,
+    snippet_preview: ?[]const u8 = null,
+    snippet_range: ?Range = null,
     pub fn start(self: *Session, actor: *features.MainThreadLanguageFeatures) !void {
         self.actor = actor;
         self.request_task = .{ .queue = self.window, .context = self, .run = onRequestDeadline };
         self.active_listener = try self.editors.onDidActiveEditorChange().listen(self, onActiveEditorChange);
         self.visible_listener = try self.editors.onDidVisibleEditorsChange().listen(self, onVisibleEditorsChange);
         self.provider_listener = try actor.inlineProviders().on_did_change.listen(self, onProvidersChanged);
+        self.change_listener = try actor.inlineCompletionChanges().listen(self, onInlineCompletionChange);
         try self.updateActiveEditor();
     }
 
     pub fn deinit(self: *Session) void {
+        if (self.change_listener) |listener| self.actor.?.inlineCompletionChanges().unlisten(listener);
+        self.change_listener = null;
         if (self.active_listener) |listener| self.editors.onDidActiveEditorChange().unlisten(listener);
         if (self.visible_listener) |listener| self.editors.onDidVisibleEditorsChange().unlisten(listener);
         if (self.provider_listener) |listener| self.actor.?.inlineProviders().on_did_change.unlisten(listener);
+        if (self.change_hint_json) |json| self.allocator().free(json);
+        self.change_hint_json = null;
         self.detachEditor();
         self.keys.deinit();
         self.arena.deinit();
+    }
+
+    fn allocator(self: *const Session) Allocator {
+        return self.arena.child_allocator;
     }
 
     fn detachEditor(self: *Session) void {
@@ -88,27 +113,78 @@ pub const Session = struct {
     }
     fn cancel(context: *anyopaque, accepting: bool) void {
         const self = from(context);
+        const reason = self.cancelReason(accepting);
+        self.pending_cancel_reason = null;
         self.request_task.schedule(null);
         if (self.pending) |id| self.host.rpc.cancel(id);
         self.pending = null;
         self.remaining = &.{};
         self.stale = true;
-        if (self.is_edit and !accepting and self.supports_events) {
-            if (self.list_id) |id| self.host.notify(endpoint, "$handleInlineCompletionRejection", &.{
-                .{ .json = .{ .integer = self.handle } }, .{ .json = .{ .integer = id } }, .{ .json = .{ .integer = self.item_index orelse 0 } },
-            }) catch {};
+        if (self.list_id) |id| {
+            if (self.supports_events) {
+                self.notifyEndOfLife(id, reason);
+                if (reason == .rejected) self.notifyRejection(id);
+            }
+            self.release(id);
         }
-        if (self.list_id) |id| self.release(id);
         self.list_id = null;
         self.command = null;
         self.is_edit = false;
         self.item_index = null;
         self.delay_handle = null;
+        self.accepted_suggestion = false;
+        self.shown_version = 0;
+        self.shown_language = null;
+        self.snippet_template = null;
+        self.snippet_preview = null;
+        self.snippet_range = null;
         _ = self.arena.reset(.retain_capacity);
+    }
+
+    fn cancelReason(self: *const Session, accepting: bool) CancelReason {
+        if (accepting or self.accepted_suggestion) return .accepted;
+        if (self.pending_cancel_reason) |reason| return reason;
+        // Escape calls controller.dismiss directly rather than passing a
+        // reason. A still-current, still-shown suggestion was therefore
+        // explicitly rejected; edited text, moved cursors, focus changes and
+        // provider refreshes are automatic cancellations and are ignored.
+        if (self.controller) |ctrl| {
+            if (ctrl.isCurrent() and ctrl.editor.model.getVersionId() == self.shown_version) {
+                if (self.shown_language == null or std.mem.eql(u8, self.shown_language.?, ctrl.editor.model.getLanguageId())) return .rejected;
+            }
+        }
+        return .ignored;
+    }
+
+    fn notifyEndOfLife(self: *Session, id: i64, reason: CancelReason) void {
+        var arena = std.heap.ArenaAllocator.init(self.allocator());
+        defer arena.deinit();
+        const a = arena.allocator();
+        const reason_json = endOfLifeReasonJson(a, reason) catch return;
+        self.host.notify(endpoint, "$handleInlineCompletionEndOfLifetime", &.{
+            .{ .json = .{ .integer = self.handle } },
+            .{ .json = .{ .integer = id } },
+            .{ .json = .{ .integer = self.item_index orelse 0 } },
+            .{ .json = .{ .object = reason_json } },
+        }) catch {};
+    }
+
+    fn notifyRejection(self: *Session, id: i64) void {
+        self.host.notify(endpoint, "$handleInlineCompletionRejection", &.{
+            .{ .json = .{ .integer = self.handle } },
+            .{ .json = .{ .integer = id } },
+            .{ .json = .{ .integer = self.item_index orelse 0 } },
+        }) catch {};
     }
 
     fn accepted(context: *anyopaque) !void {
         const self = from(context);
+        self.accepted_suggestion = true;
+        if (self.snippet_template) |template| {
+            if (self.snippet_preview) |preview| {
+                if (self.snippet_range) |range| try self.acceptSnippet(template, preview, range);
+            }
+        }
         if (self.command) |cmd| {
             if (cmd == .object) {
                 if (cmd.object.get("id")) |id| {
@@ -132,13 +208,30 @@ pub const Session = struct {
         self.dismiss();
     }
 
+    fn onInlineCompletionChange(change: features.InlineCompletionChange, self: *Session) !void {
+        if (!self.actor.?.supportsInlineCompletionOnDidChange(change.handle)) return;
+        const ctrl = self.controller orelse return;
+        if (!enabled(self.host_context) or !ctrl.isCurrent()) return;
+        // An active suggestion from another provider takes precedence, as in
+        // upstream InlineCompletionsModel's onDidChange subscription.
+        if (self.list_id != null and self.handle != change.handle) return;
+        if (self.change_hint_json) |old| self.allocator().free(old);
+        self.change_hint_json = null;
+        if (change.hint) |hint| self.change_hint_json = try std.json.Stringify.valueAlloc(self.allocator(), hint, .{});
+        self.force_automatic = true;
+        self.dismiss();
+        self.request_task.schedule(time.milliTimestamp(self.window.io));
+    }
+
     fn updateActiveEditor(self: *Session) !void {
         const next = self.editors.activeEditorPane();
 
         if (self.controller) |controller| {
             if (next) |tab| if (tab.editor == controller.editor and !tab.editor.read_only and !tab.isImage() and tab.terminal_control == null and tab.markdown_preview == null) return;
         }
+        self.pending_cancel_reason = .ignored;
         self.detachEditor();
+        self.pending_cancel_reason = null;
         const tab = next orelse return;
         if (tab.editor.read_only or tab.isImage() or tab.terminal_control != null or tab.markdown_preview != null) return;
         const controller = tab.editor.getContribution(Controller) orelse return;
@@ -147,7 +240,9 @@ pub const Session = struct {
     }
 
     pub fn dismiss(self: *Session) void {
+        self.pending_cancel_reason = .ignored;
         if (self.controller) |ctrl| ctrl.dismiss();
+        self.pending_cancel_reason = null;
     }
     fn hasRequest(context: *anyopaque) bool {
         const self = from(context);
@@ -179,7 +274,10 @@ pub const Session = struct {
             self.remaining = try self.actor.?.inlineProviders().ordered(a, editor.model, false);
         }
         self.stale = false;
-        if (self.remaining.len == 0) return;
+        if (self.remaining.len == 0) {
+            self.force_automatic = false;
+            return;
+        }
         const provider = self.remaining[0];
         if (provider.debounce_delay_ms) |delay| {
             if (delay > 0 and self.delay_handle != provider.handle) {
@@ -199,8 +297,15 @@ pub const Session = struct {
         uuid[8] = (uuid[8] & 0x3f) | 0x80;
         const hex = std.fmt.bytesToHex(uuid, .lower);
         const request_uuid = try std.fmt.allocPrint(a, "{s}-{s}-{s}-{s}-{s}", .{ hex[0..8], hex[8..12], hex[12..16], hex[16..20], hex[20..] });
+        var change_hint: ?std.json.Value = null;
+        if (self.change_hint_json) |json| {
+            change_hint = std.json.parseFromSliceLeaky(std.json.Value, a, json, .{}) catch null;
+            self.clearChangeHint();
+        }
         var ctx: std.json.ObjectMap = .empty;
-        try ctx.put(a, "triggerKind", .{ .integer = if (ctrl.explicit or ctrl.request_edits) 1 else 0 });
+        try ctx.put(a, "triggerKind", .{ .integer = inlineCompletionTriggerKind(ctrl.explicit and !self.force_automatic) });
+        self.force_automatic = false;
+        if (change_hint) |hint| try ctx.put(a, "changeHint", hint);
         try ctx.put(a, "requestUuid", .{ .string = request_uuid });
         try ctx.put(a, "includeInlineCompletions", .{ .bool = !ctrl.request_edits });
         try ctx.put(a, "includeInlineEdits", .{ .bool = ctrl.request_edits });
@@ -230,21 +335,33 @@ pub const Session = struct {
         if (self.stale or !ctrl.isCurrent()) return;
         const items = list.get("items") orelse return;
         if (items != .array) return;
+        const a = self.arena.allocator();
         for (items.array.items) |item| {
             if (item != .object) continue;
-            const text = item.object.get("insertText") orelse continue;
-            if (text != .string) continue;
+            const insert_value = item.object.get("insertText") orelse continue;
+            const text = (inlineCompletionInsertText(a, insert_value) catch continue) orelse continue;
+            var snippet_template: ?[]const u8 = null;
+            if (insert_value == .object) {
+                if (insert_value.object.get("snippet")) |snippet_value| {
+                    if (snippet_value == .string) snippet_template = a.dupe(u8, snippet_value.string) catch continue;
+                }
+            }
             const is_edit = if (item.object.get("isInlineEdit")) |edit| edit == .bool and edit.bool else false;
             if (is_edit != ctrl.request_edits) continue;
             const p = ctrl.position;
-            const range = if (item.object.get("range")) |raw| features.rangeFromJson(editor.model.interface(), raw) orelse continue else Range.init(p.lineNumber, p.column, p.lineNumber, p.column);
+            const range = if (item.object.get("range")) |raw| features.rangeFromJson(editor.model.interface(), raw) orelse continue else getDefaultRange(editor.model, p);
 
             const jump_position = if (item.object.get("jumpToPosition")) |raw| positionFromJson(editor.model, raw) else range.startPosition();
-            if (!ctrl.show(range, text.string, is_edit, jump_position)) continue;
+            if (!ctrl.show(range, text, is_edit, jump_position)) continue;
             self.remaining = &.{};
             self.is_edit = is_edit;
             self.list_id = id.integer;
             self.item_index = if (item.object.get("idx")) |index| if (index == .integer) index.integer else null else null;
+            self.shown_version = editor.model.getVersionId();
+            self.shown_language = a.dupe(u8, editor.model.getLanguageId()) catch null;
+            self.snippet_template = snippet_template;
+            self.snippet_preview = if (snippet_template != null) text else null;
+            self.snippet_range = if (snippet_template != null) range else null;
             if (is_edit) {
                 if (self.statusbar) |statusbar| {
                     var buffer: [160]u8 = undefined;
@@ -259,13 +376,31 @@ pub const Session = struct {
             }
             if (self.supports_events) {
                 if (item.object.get("idx")) |index| self.host.notify(endpoint, "$handleInlineCompletionDidShow", &.{
-                    .{ .json = .{ .integer = self.handle } }, .{ .json = id }, .{ .json = index }, .{ .json = text },
+                    .{ .json = .{ .integer = self.handle } }, .{ .json = id }, .{ .json = index }, .{ .json = .{ .string = text } },
                 }) catch {};
             }
             if (item.object.get("command")) |cmd| self.command = rpc.cloneJsonValue(self.arena.allocator(), cmd) catch null;
             self.request_frame(self.host_context);
             return;
         }
+    }
+
+    fn clearChangeHint(self: *Session) void {
+        if (self.change_hint_json) |json| self.allocator().free(json);
+        self.change_hint_json = null;
+    }
+
+    fn acceptSnippet(self: *Session, template: []const u8, preview: []const u8, range: Range) !void {
+        const editor = if (self.controller) |ctrl| ctrl.editor else return;
+        const snippet_controller = editor.getContribution(SnippetController2) orelse return;
+        const start_offset = editor.model.getOffsetAt(range.startPosition());
+        const end_position = editor.model.getPositionAt(start_offset + preview.len);
+        const inserted_range = Range.init(range.startLineNumber, range.startColumn, end_position.lineNumber, end_position.column);
+        // ghostText accepted the plain preview over `range`; replace that
+        // preview with a real snippet session at the original start.
+        try editor.replaceRange(inserted_range, "");
+        try editor.setCursorPosition(range.startPosition());
+        try snippet_controller.insert(template, .{ .undo_stop_before = false });
     }
 
     fn positionFromJson(model: *@import("../../../editor/common/model/textModel.zig").TextModel, value: std.json.Value) ?Position {
@@ -281,3 +416,160 @@ pub const Session = struct {
         return Position.init(line_number, @import("../common/positionConverter.zig").columnForUtf16Offset(content.items, offset));
     }
 };
+
+/// Upstream `provideInlineCompletions.ts#getDefaultRange`: replace the whole
+/// current word through the end of the line, or from the cursor to the end
+/// when there is no word at the position. Columns stay in UTF-8 editor units.
+pub fn getDefaultRange(model: *TextModel, position: Position) Range {
+    const max_column = model.getLineMaxColumn(position.lineNumber);
+    if (model.getWordAtPosition(position)) |word_value| {
+        var word = word_value;
+        defer word.deinit();
+        return Range.init(position.lineNumber, word.startColumn, position.lineNumber, max_column);
+    }
+    return Range.init(position.lineNumber, position.column, position.lineNumber, max_column);
+}
+
+/// Decodes an inline completion's `insertText`. Plain strings are copied;
+/// `{ snippet }` values use the ported snippet parser to produce the same
+/// plain-text preview as upstream's `snippet.toString()`.
+pub fn inlineCompletionInsertText(allocator: Allocator, value: std.json.Value) !?[]u8 {
+    return switch (value) {
+        .string => |text| try allocator.dupe(u8, text),
+        .object => |object| blk: {
+            const snippet_value = object.get("snippet") orelse break :blk null;
+            if (snippet_value != .string) break :blk null;
+            break :blk snippetParser.asInsertText(allocator, snippet_value.string) catch try allocator.dupe(u8, snippet_value.string);
+        },
+        else => null,
+    };
+}
+
+/// `InlineCompletionTriggerKind.Explicit` is only for an actual explicit
+/// invocation. Automatic next-edit requests (`request_edits`) remain
+/// Automatic, matching upstream.
+pub fn inlineCompletionTriggerKind(explicit: bool) i64 {
+    return if (explicit) 1 else 0;
+}
+
+fn endOfLifeReasonJson(allocator: Allocator, reason: CancelReason) !std.json.ObjectMap {
+    var result: std.json.ObjectMap = .empty;
+    try result.put(allocator, "kind", .{ .integer = switch (reason) {
+        .accepted => 0,
+        .rejected => 1,
+        .ignored => 2,
+    } });
+    if (reason == .ignored) try result.put(allocator, "userTypingDisagreed", .{ .bool = false });
+    return result;
+}
+
+test "inlineCompletionSession: explicit trigger kind is independent of next-edit request" {
+    try std.testing.expectEqual(@as(i64, 0), inlineCompletionTriggerKind(false));
+    try std.testing.expectEqual(@as(i64, 1), inlineCompletionTriggerKind(true));
+}
+
+test "inlineCompletionSession: snippet insertText has a plain preview instead of being skipped" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const value = try std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(),
+        \\{"snippet":"fn ${1:name}(${2:value}) {\n\t$0\n}"}
+    , .{});
+    const text = (try inlineCompletionInsertText(arena.allocator(), value)).?;
+    try std.testing.expectEqualStrings("fn name(value) {\n\t\n}", text);
+}
+
+test "inlineCompletionSession: default range covers the current word through line end" {
+    const TestModel = @import("../../../editor/test/common/port/testSupport.zig").TestModel;
+    const allocator = std.testing.allocator;
+    var test_model = try TestModel.init(allocator, "hello world", "typescript");
+    defer test_model.deinit();
+    try std.testing.expectEqual(Range.init(1, 1, 1, 12), getDefaultRange(test_model.model, Position.init(1, 3)));
+    try std.testing.expectEqual(Range.init(1, 7, 1, 12), getDefaultRange(test_model.model, Position.init(1, 12)));
+}
+
+test "inlineCompletionSession: snippet acceptance starts a real snippet session" {
+    const editor_all = @import("../../../editor/editor.all.zig");
+    const allocator = std.testing.allocator;
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "foo", "test.txt", 40, 8);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const Stub = struct {
+        fn enabled(_: *anyopaque) bool {
+            return true;
+        }
+        fn request(_: *anyopaque, _: i64) anyerror!void {}
+        fn cancel(_: *anyopaque, _: bool) void {}
+        fn accepted(_: *anyopaque) anyerror!void {}
+        fn refresh(_: *anyopaque) void {}
+        fn detach(_: *anyopaque) void {}
+    };
+    var context: u8 = 0;
+    var queue: @import("../../../base/common/windowDispatch.zig").Queue = .{ .io = std.testing.io };
+    var controller: Controller = .{ .editor = editor };
+    controller.transport = .{
+        .context = &context,
+        .window = &queue,
+        .enabled = Stub.enabled,
+        .request = Stub.request,
+        .cancel = Stub.cancel,
+        .accepted = Stub.accepted,
+        .refresh = Stub.refresh,
+        .detach = Stub.detach,
+    };
+    controller.explicit = true;
+    controller.version = editor.model.getVersionId();
+    controller.position = editor.modelCursorPosition();
+    var session: Session = undefined;
+    session.controller = &controller;
+    const range = Range.init(1, 1, 1, 4);
+    try editor.setCursorPosition(Position.init(1, 4));
+    // This is the state right after GhostText.accept inserted the preview.
+    try editor.replaceRange(range, "name(value)");
+    try session.acceptSnippet("${1:name}(${2:value})", "name(value)", range);
+    const line = try editor.model.getLineContent(1);
+    defer line.deinit();
+    try std.testing.expectEqualStrings("name(value)", line.items);
+    try std.testing.expect(editor.getContribution(SnippetController2).?.isInSnippet());
+}
+
+test "inlineCompletionSession: cancellation maps accepted, rejected and ignored reasons" {
+    const editor_all = @import("../../../editor/editor.all.zig");
+    const allocator = std.testing.allocator;
+    const editor = try editor_all.createFromText(allocator, std.testing.io, "foo", "test.txt", 40, 8);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    var controller: Controller = .{ .editor = editor };
+    var session: Session = undefined;
+    session.controller = &controller;
+    session.accepted_suggestion = false;
+    session.pending_cancel_reason = null;
+    session.shown_version = editor.model.getVersionId();
+    const language = editor.model.getLanguageId();
+    session.shown_language = language;
+    session.pending_cancel_reason = .rejected;
+    try std.testing.expectEqual(CancelReason.rejected, session.cancelReason(false));
+    session.pending_cancel_reason = .ignored;
+    try std.testing.expectEqual(CancelReason.ignored, session.cancelReason(false));
+    session.pending_cancel_reason = null;
+    session.accepted_suggestion = true;
+    try std.testing.expectEqual(CancelReason.accepted, session.cancelReason(true));
+    session.accepted_suggestion = false;
+    try editor.replaceRange(Range.init(1, 1, 1, 2), "x");
+    session.pending_cancel_reason = .ignored;
+    try std.testing.expectEqual(CancelReason.ignored, session.cancelReason(false));
+
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const accepted = try endOfLifeReasonJson(arena.allocator(), .accepted);
+    try std.testing.expectEqual(@as(i64, 0), accepted.get("kind").?.integer);
+    try std.testing.expect(accepted.get("userTypingDisagreed") == null);
+    const rejected = try endOfLifeReasonJson(arena.allocator(), .rejected);
+    try std.testing.expectEqual(@as(i64, 1), rejected.get("kind").?.integer);
+    const ignored = try endOfLifeReasonJson(arena.allocator(), .ignored);
+    try std.testing.expectEqual(@as(i64, 2), ignored.get("kind").?.integer);
+    try std.testing.expect(!ignored.get("userTypingDisagreed").?.bool);
+}
