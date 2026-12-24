@@ -15,7 +15,7 @@ public class ProbeTests
 CONTENT
 file Helper.cs "public static class Helper { }\n"
 file ProbeTests.csproj "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><IsTestProject>true</IsTestProject><IsPackable>false</IsPackable></PropertyGroup><ItemGroup><PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\"/><PackageReference Include=\"xunit\" Version=\"2.9.3\"/><PackageReference Include=\"xunit.runner.visualstudio\" Version=\"2.8.2\"/></ItemGroup></Project>\n"
-file global.json "{\"sdk\":{\"version\":\"10.0.100\",\"rollForward\":\"disable\"}}"
+file global.json "{\"sdk\":{\"version\":\"10.0.100\",\"rollForward\":\"latestFeature\"}}"
 file ProbeTests.sln <<CONTENT
 Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17

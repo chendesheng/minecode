@@ -12,7 +12,7 @@ public static List<int> MissingImport() => new();
 }
 CONTENT
 file App/Probe.csproj "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><ProjectReference Include=\"../Library/Library.csproj\"/></ItemGroup></Project>\n"
-file global.json "{\"sdk\":{\"version\":\"10.0.100\",\"rollForward\":\"disable\"}}"
+file global.json "{\"sdk\":{\"version\":\"10.0.100\",\"rollForward\":\"latestFeature\"}}"
 file Library/Library.csproj "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>\n"
 file Library/MathTools.cs <<CONTENT
 public static class MathTools

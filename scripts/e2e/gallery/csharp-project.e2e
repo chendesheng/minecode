@@ -28,7 +28,7 @@ internal static class SharedMarker
     public static string Read() => Context;
 }
 CONTENT
-file global.json "{\"sdk\":{\"version\":\"10.0.100\",\"rollForward\":\"disable\"}}"
+file global.json "{\"sdk\":{\"version\":\"10.0.100\",\"rollForward\":\"latestFeature\"}}"
 file Probe.sln <<CONTENT
 Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
