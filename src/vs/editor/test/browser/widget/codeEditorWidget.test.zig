@@ -505,6 +505,25 @@ test "CodeEditorWidget: setModel clears view focus when the model becomes null" 
     try std.testing.expect(!editor.hasViewFocus());
 }
 
+test "Editor: model disposal detaches the widget" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    const document = try EditorDocument.createFromText(a, io, "disposed.txt", "one\ntwo", try std.Uri.parse("test:/disposed.txt"));
+    defer document.release();
+    const editor = try editor_all.createDetached(a, io, 40, 10, .{});
+    defer {
+        editor.deinit();
+        a.destroy(editor);
+    }
+    try editor.setModel(document);
+    try std.testing.expect(editor.hasModel());
+    try std.testing.expectEqual(@as(usize, 1), document.views.items.len);
+
+    document.model._onWillDispose.fire({}) catch {};
+    try std.testing.expect(!editor.hasModel());
+    try std.testing.expectEqual(@as(usize, 0), document.views.items.len);
+}
+
 test "CodeEditorWidget: onVisible and onHide refresh the view focus state" {
     const allocator = std.testing.allocator;
     const editor = try editor_all.createFromText(allocator, std.testing.io, "one\ntwo", "visibility.txt", 40, 10);

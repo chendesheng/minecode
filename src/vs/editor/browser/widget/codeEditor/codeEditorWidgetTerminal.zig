@@ -551,6 +551,7 @@ pub const Editor = struct {
     /// One marker-decoration registration per editor view; repeated language
     /// feature attachment must not inflate the shared-model refcount.
     marker_model_registered: bool = false,
+    will_dispose_listener: ?usize = null,
 
     install_contributions: ?InstallContributions,
 
@@ -1251,6 +1252,15 @@ pub const Editor = struct {
         errdefer model.removeDidChangeInjectedTextListener(self.injected_text_listener_id);
         self.tokens_listener = try model.listenDidChangeTokens(self, tokensChangedCallback);
         errdefer self.tokens_listener.dispose();
+        // Upstream CodeEditorWidget._attachModel: if the model is disposed
+        // from under the editor, detach first so model-bound listeners and
+        // registrations (including marker decorations) are released while
+        // the model is still usable for removing them.
+        self.will_dispose_listener = try model.listenWillDispose(self, modelWillDisposeCallback);
+        errdefer {
+            model.unlistenWillDispose(self.will_dispose_listener.?);
+            self.will_dispose_listener = null;
+        }
         self.attached_view = try model.onBeforeAttached();
         errdefer if (self.attached_view) |view| {
             model.onBeforeDetached(view) catch {};
@@ -1959,6 +1969,10 @@ pub const Editor = struct {
         self.model.removeDidChangeDecorationsListener(self.decorations_listener_id);
         self.model.removeDidChangeInjectedTextListener(self.injected_text_listener_id);
         self.tokens_listener.dispose();
+        if (self.will_dispose_listener) |listener| {
+            self.model.unlistenWillDispose(listener);
+            self.will_dispose_listener = null;
+        }
         if (self.viewport_start) |*viewport_start| {
             viewport_start.dispose();
             self.viewport_start = null;
@@ -2033,6 +2047,13 @@ pub const Editor = struct {
     fn languageChangedCallback(e: ModelLanguageChangedEvent, editor: *Editor) !void {
         editor.refreshCursorOptions();
         editor.view_event_dispatcher.emitOutgoingEvent(.{ .ModelLanguageChanged = .{ .event = e } });
+    }
+
+    fn modelWillDisposeCallback(_: void, editor: *Editor) anyerror!void {
+        if (!editor.hasModel()) return;
+        editor.setModel(null) catch |err| {
+            std.log.scoped(.editor).err("detaching disposed model failed: {s}", .{@errorName(err)});
+        };
     }
 
     fn tokensChangedCallback(event: ModelTokensChangedEvent, editor: *Editor) !void {

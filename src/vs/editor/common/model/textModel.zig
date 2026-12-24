@@ -620,6 +620,16 @@ pub const TextModel = struct {
         try self._onWillDispose.event(callback);
     }
 
+    /// Context-bearing counterpart of upstream `onWillDispose: Event<void>`
+    /// for listeners that must unsubscribe when their editor detaches.
+    pub fn listenWillDispose(self: *TextModel, context: anytype, comptime callback: fn (e: void, ctx: @TypeOf(context)) anyerror!void) !usize {
+        return self._onWillDispose.listen(context, callback);
+    }
+
+    pub fn unlistenWillDispose(self: *TextModel, id: usize) void {
+        self._onWillDispose.unlisten(id);
+    }
+
     pub fn onDidChangeOptions(self: *TextModel, callback: fn (ModelOptionsChangedEvent) void) !void {
         try self._onDidChangeOptions.event(callback);
     }

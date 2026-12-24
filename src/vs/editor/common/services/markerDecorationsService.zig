@@ -129,6 +129,8 @@ const ModelEntry = struct {
     model: *TextModel,
     key: []u8,
     decorations: *MarkerDecorations,
+    service: *MarkerDecorationsService,
+    model_dispose_listener: ?usize = null,
     /// Number of editor views attached to this model. Split editors share the
     /// model, so the second registration must not replace the first and the
     /// first close must not remove the decorations for the other pane.
@@ -224,14 +226,7 @@ pub const MarkerDecorationsService = struct {
         if (self.added) |listener| listener.dispose();
         if (self.removed) |listener| listener.dispose();
         if (self.listener) |listener| self.marker_service.on_marker_changed.unlisten(listener);
-        for (self.models.items) |entry| {
-            entry.decorations.deinit();
-            var resource = entry.decorations.resource_value;
-            resource.deinit(self.allocator);
-            self.allocator.destroy(entry.decorations);
-            self.allocator.free(entry.key);
-            self.allocator.destroy(entry);
-        }
+        for (self.models.items) |entry| self.destroyEntry(entry);
         self.models.deinit(self.allocator);
         var suppressed = self.suppressed.valueIterator();
         while (suppressed.next()) |list| {
@@ -262,10 +257,37 @@ pub const MarkerDecorationsService = struct {
         errdefer self.allocator.destroy(decorations);
         decorations.* = MarkerDecorations.init(self.allocator, model, key, resource);
         errdefer decorations.deinit();
-        entry.* = .{ .model = model, .key = key, .decorations = decorations, .refs = 1 };
+        entry.* = .{ .model = model, .key = key, .decorations = decorations, .service = self, .refs = 1 };
         try self.models.append(self.allocator, entry);
         errdefer _ = self.models.pop();
+        // Terminal adaptation: some embedded editors can register a model
+        // outside the model-service collection. Observe the model itself so
+        // its decorations are removed before the model is freed.
+        entry.model_dispose_listener = try model.listenWillDispose(entry, onRegisteredModelWillDispose);
+        errdefer {
+            if (entry.model_dispose_listener) |listener| model.unlistenWillDispose(listener);
+            entry.model_dispose_listener = null;
+        }
         try self.updateEntry(entry);
+    }
+
+    fn onRegisteredModelWillDispose(_: void, entry: *ModelEntry) anyerror!void {
+        const service = entry.service;
+        if (std.mem.indexOfScalar(*ModelEntry, service.models.items, entry)) |index| {
+            _ = service.models.orderedRemove(index);
+        }
+        service.destroyEntry(entry);
+    }
+
+    fn destroyEntry(self: *MarkerDecorationsService, entry: *ModelEntry) void {
+        if (entry.model_dispose_listener) |listener| entry.model.unlistenWillDispose(listener);
+        entry.model_dispose_listener = null;
+        entry.decorations.deinit();
+        var resource = entry.decorations.resource_value;
+        resource.deinit(self.allocator);
+        self.allocator.destroy(entry.decorations);
+        self.allocator.free(entry.key);
+        self.allocator.destroy(entry);
     }
 
     pub fn unregisterModel(self: *MarkerDecorationsService, model: *TextModel) void {
@@ -277,12 +299,7 @@ pub const MarkerDecorationsService = struct {
                 entry.refs -= 1;
                 return;
             }
-            entry.decorations.deinit();
-            var resource = entry.decorations.resource_value;
-            resource.deinit(self.allocator);
-            self.allocator.destroy(entry.decorations);
-            self.allocator.free(entry.key);
-            self.allocator.destroy(entry);
+            self.destroyEntry(entry);
             _ = self.models.orderedRemove(index);
             return;
         }

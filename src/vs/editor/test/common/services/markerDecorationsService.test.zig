@@ -55,6 +55,26 @@ test "markerDecorationsService: applies and removes decorations" {
     service.unregisterModel(model.model);
 }
 
+test "markerDecorationsService: model disposal releases its registration" {
+    const allocator = std.testing.allocator;
+    var model = try TestModel.init(allocator, "one\ntwo", "plaintext");
+    var marker_service = MarkerService.init(allocator);
+    defer marker_service.deinit();
+    var service = try MarkerDecorationsService.init(allocator, &marker_service);
+    defer service.deinit();
+    try service.registerModel(model.model);
+    const resource = try markers.Resource.fromUri(allocator, model.model.uri());
+    defer {
+        var owned = resource;
+        owned.deinit(allocator);
+    }
+    try marker_service.changeOne("test", resource, &.{markerData(1, markers.MarkerSeverity.Error)}, null);
+    try std.testing.expectEqual(@as(usize, 1), service.models.items.len);
+
+    model.deinit();
+    try std.testing.expectEqual(@as(usize, 0), service.models.items.len);
+}
+
 test "markerDecorationsService: limit and suppression" {
     const allocator = std.testing.allocator;
     var text: std.ArrayList(u8) = .empty;
