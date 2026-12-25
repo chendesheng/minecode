@@ -355,6 +355,7 @@ comptime {
     _ = @import("./vs/workbench/api/browser/mainThreadDocuments.zig");
     _ = @import("./vs/workbench/api/browser/mainThreadSaveParticipant.zig");
     _ = @import("./vs/workbench/api/browser/mainThreadTextEditors.zig");
+    _ = @import("./vs/workbench/api/browser/terminalCompletionSession.zig");
     _ = @import("./vs/workbench/api/common/configurationExtensionPoint.zig");
     _ = @import("./vs/workbench/api/common/positionConverter.zig");
     _ = @import("./vs/workbench/api/test/browser/mainThreadLanguageFeatures.test.zig");

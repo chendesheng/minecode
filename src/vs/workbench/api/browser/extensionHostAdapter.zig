@@ -850,6 +850,8 @@ pub const Extensions = struct {
             .on_will_activate = extensionServiceWillActivateHost,
             .on_did_activate = extensionServiceActivatedHost,
             .as_browser_uri = extensionServiceBrowserUriHost,
+            .get_extension = extensionServiceGetExtensionHost,
+            .activate_extension = extensionServiceActivateExtensionHost,
         } };
         try self.accounts.init(allocator, services.common.commands, services.common.quick_input, services.common.statusbar.interface(), self.host, services.window, self.descriptions, services.storage, &.{});
         errdefer self.accounts.deinit();
@@ -1349,6 +1351,9 @@ pub const Extensions = struct {
         owner: *Extensions,
         request_id: u32,
         callback: rpc.ReplyCallback,
+        late_release_method: ?[]const u8 = null,
+        late_release_field: []const u8 = "cacheId",
+        late_release_handle: i64 = 0,
 
         fn complete(context: *anyopaque, reply: rpc.Reply) void {
             const self: *AsyncActorRequest = @ptrCast(@alignCast(context));
@@ -1359,10 +1364,52 @@ pub const Extensions = struct {
         }
         fn cancel(context: *anyopaque) void {
             const self: *AsyncActorRequest = @ptrCast(@alignCast(context));
-            self.owner.host.rpc.cancel(self.request_id);
-            self.owner.allocator.destroy(self);
+            const owner = self.owner;
+            const request_id = self.request_id;
+            if (self.late_release_method != null) {
+                owner.host.rpc.setLateReplyRelease(request_id, .{ .context = self, .callback = releaseLateReply });
+                owner.host.rpc.cancel(request_id);
+                // If the protocol was already disposed, `canceled_releases`
+                // did not store `self`; free it now so nothing leaks.
+                if (!owner.host.rpc.canceled_releases.contains(request_id)) {
+                    owner.allocator.destroy(self);
+                }
+                return;
+            }
+            owner.host.rpc.cancel(request_id);
+            owner.allocator.destroy(self);
+        }
+        fn releaseLateReply(context: *anyopaque, reply: rpc.Reply) void {
+            const self: *AsyncActorRequest = @ptrCast(@alignCast(context));
+            const owner = self.owner;
+            const method = self.late_release_method;
+            const field = self.late_release_field;
+            const handle = self.late_release_handle;
+            owner.allocator.destroy(self);
+            if (owner.disposing or owner.host.rpc.disposed) return;
+            const release_method = method orelse return;
+            const value = reply.jsonValue() orelse return;
+            if (value != .object) return;
+            const cid = value.object.get(field) orelse return;
+            if (cid != .integer) return;
+            owner.host.notify(
+                ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostLanguageFeatures),
+                release_method,
+                &.{ .{ .json = .{ .integer = handle } }, .{ .json = .{ .integer = cid.integer } } },
+            ) catch {};
         }
     };
+
+    fn lateReleaseSpec(actor: protocol.ExtHostContext, method: []const u8) ?struct { []const u8, []const u8 } {
+        if (actor != .ExtHostLanguageFeatures) return null;
+        if (std.mem.eql(u8, method, "$provideCompletionItems")) return .{ "$releaseCompletionItems", "x" };
+        if (std.mem.eql(u8, method, "$provideCodeLenses")) return .{ "$releaseCodeLenses", "cacheId" };
+        if (std.mem.eql(u8, method, "$provideCodeActions")) return .{ "$releaseCodeActions", "cacheId" };
+        if (std.mem.eql(u8, method, "$provideDocumentLinks")) return .{ "$releaseDocumentLinks", "cacheId" };
+        if (std.mem.eql(u8, method, "$provideInlayHints")) return .{ "$releaseInlayHints", "cacheId" };
+        if (std.mem.eql(u8, method, "$provideSignatureHelp")) return .{ "$releaseSignatureHelp", "id" };
+        return null;
+    }
 
     fn languageFeaturesRequestAsync(context: *anyopaque, method: []const u8, args: []const rpc.Arg, callback: rpc.ReplyCallback) !@import("../../../base/common/lifecycle.zig").IDisposable {
         return requestActorAsync(context, protocol.ExtHostContext.ExtHostLanguageFeatures, method, args, callback);
@@ -1381,6 +1428,13 @@ pub const Extensions = struct {
         const pending = try self.allocator.create(AsyncActorRequest);
         errdefer self.allocator.destroy(pending);
         pending.* = .{ .owner = self, .request_id = 0, .callback = callback };
+        if (lateReleaseSpec(actor, method)) |spec| {
+            if (args.len > 0 and args[0] == .json and args[0].json == .integer) {
+                pending.late_release_method = spec[0];
+                pending.late_release_field = spec[1];
+                pending.late_release_handle = args[0].json.integer;
+            }
+        }
         pending.request_id = try self.host.call(ext_host_proxy.identifierFromEnum(actor), method, args, @import("../../../base/common/cancellation.zig").CancellationToken.None, .{ .context = pending, .callback = AsyncActorRequest.complete });
         return .{ .context = pending, .disposeFn = AsyncActorRequest.cancel };
     }
@@ -1900,6 +1954,27 @@ pub const Extensions = struct {
         return uri;
     }
 
+    fn extensionServiceGetExtensionHost(context: *anyopaque, identifier: []const u8, arena: Allocator) anyerror!?std.json.Value {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        for (self.descriptions) |*description| {
+            if (std.ascii.eqlIgnoreCase(description.identifier, identifier)) {
+                return try manager.extensionDescriptionJson(arena, description, self.proposal_policy);
+            }
+        }
+        return null;
+    }
+
+    fn extensionServiceActivateExtensionHost(context: *anyopaque, identifier: std.json.Value, reason: std.json.Value) anyerror!void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        _ = try self.host.call(
+            ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService),
+            "$activate",
+            &.{ .{ .json = identifier }, .{ .json = reason } },
+            null,
+            manager.noop_callback,
+        );
+    }
+
     fn editorTabsNotifyHost(context: *anyopaque, method: []const u8, model: std.json.Value) anyerror!void {
         const self: *Extensions = @ptrCast(@alignCast(context));
         var args = [_]rpc.Arg{.{ .json = model }};
@@ -2222,13 +2297,33 @@ pub const Extensions = struct {
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const resource = try std.Uri.parse(try std_uri.encodedResourceFromJson(arena.allocator(), uri));
+
+        var open_options: @import("../../services/editor/common/editorService.zig").OpenOptions = .{};
+        if (options == .object) {
+            if (options.object.get("preserveFocus")) |v| if (v == .bool) {
+                open_options.preserve_focus = v.bool;
+            };
+            if (options.object.get("pinned")) |v| if (v == .bool) {
+                open_options.pinned = v.bool;
+            };
+            if (options.object.get("position")) |v| if (v == .integer) {
+                if (v.integer == -2) {
+                    open_options.preferred_group = .side;
+                } else if (v.integer >= 0) {
+                    const panes = self.editor_service.part.orderedViews(arena.allocator()) catch &.{};
+                    const col: usize = @intCast(v.integer);
+                    if (col < panes.len) open_options.preferred_group = .{ .specific = panes[col].group.id };
+                }
+            };
+        }
+
         if (std.mem.eql(u8, resource.scheme, "file")) {
-            try self.services.common.editor_opening.openPathWithOptions(path, .{});
+            try self.services.common.editor_opening.openPathWithOptions(path, open_options);
         } else {
             const reference = try self.services.text_model_service.acquireModelReference(resource);
             const input = try TextResourceEditorInput.initFromReference(self.allocator, reference, std.fs.path.basename(path));
             defer input.destroy();
-            try self.editor_service.interface().openTextResource(input, .active);
+            try self.editor_service.interface().openTextResource(input, if (open_options.preferred_group == .side) .side else .active);
         }
         if (self.editor_service.activeEditorPane()) |tab| applyShowDocumentSelection(tab.editor, options);
         self.syncActiveDocument() catch {};
@@ -2301,9 +2396,19 @@ pub const Extensions = struct {
     }
 
     fn textEditorHideEditorHost(context: *anyopaque, id: []const u8) anyerror!void {
-        _ = context;
-        _ = id;
-        return error.Unsupported;
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        const record = self.visibleDocumentById(id) orelse return error.UnknownEditor;
+        const opening = self.editor_service.opening orelse return error.Unavailable;
+        const group_actions = opening.group_actions;
+        for (self.editor_service.part.group_views.items) |pane| {
+            if (std.mem.indexOfScalar(*Tab, pane.tabs.items, record.tab) == null) continue;
+            var targets = [_]*Tab{record.tab};
+            try pane.closeEditorsWithOptions(&targets, group_actions.dialog_service.*, group_actions.closeContext(), .{});
+            self.syncActiveDocument() catch {};
+            self.requestRender();
+            return;
+        }
+        return error.UnknownEditor;
     }
 
     fn textEditorRevealHost(
@@ -3179,7 +3284,7 @@ pub const Extensions = struct {
         if (text_edits.items.len == 0 and options.set_end_of_line == null) return;
         if (options.set_end_of_line) |eol| try editor.model.pushEOL(eol);
         try editor.applyTextEditsWithUndoOptions(text_edits.items, options.undo_stop_before, options.undo_stop_after);
-        try self.sendSelectionFor(arena, record, .keyboard);
+        try self.sendSelectionFor(arena, record, .command);
         self.requestRender();
     }
 

@@ -16,6 +16,8 @@ pub const Host = struct {
     on_will_activate: *const fn (context: *anyopaque, identifier: []const u8) anyerror!void,
     on_did_activate: *const fn (context: *anyopaque, identifier: []const u8, times: ActivationTimes) anyerror!void,
     as_browser_uri: *const fn (context: *anyopaque, uri: std.json.Value) std.json.Value,
+    get_extension: ?*const fn (context: *anyopaque, identifier: []const u8, arena: Allocator) anyerror!?std.json.Value = null,
+    activate_extension: ?*const fn (context: *anyopaque, identifier: std.json.Value, reason: std.json.Value) anyerror!void = null,
 };
 
 pub const MainThreadExtensionService = struct {
@@ -51,8 +53,22 @@ pub const MainThreadExtensionService = struct {
             return .{ .json = self.host.as_browser_uri(self.host.context, uri) };
         }
         if (std.mem.eql(u8, method, "$getExtension")) {
-            // The host resolves extension descriptions from its local registry;
-            // this actor is not on that path in the terminal.
+            const id_value = valueArg(args, 0) orelse return .empty;
+            const id = if (id_value == .string) id_value.string else if (id_value == .object) blk: {
+                const v = id_value.object.get("value") orelse return .empty;
+                break :blk if (v == .string) v.string else return .empty;
+            } else return .empty;
+            if (self.host.get_extension) |lookup| {
+                if (try lookup(self.host.context, id, arena)) |desc| return .{ .json = desc };
+            }
+            return .empty;
+        }
+        if (std.mem.eql(u8, method, "$activateExtension")) {
+            const id_value = valueArg(args, 0) orelse return error.InvalidArguments;
+            const reason = valueArg(args, 1) orelse std.json.Value.null;
+            if (self.host.activate_extension) |activate| {
+                try activate(self.host.context, id_value, reason);
+            }
             return .empty;
         }
         if (std.mem.eql(u8, method, "$onExtensionActivationError") or std.mem.eql(u8, method, "$onExtensionRuntimeError")) {

@@ -40,10 +40,24 @@ pub const MainThreadDocumentContentProviders = struct {
             const uri_value = jsonArg(args, 0) orelse return error.InvalidArguments;
             const content = jsonArg(args, 1) orelse return error.InvalidArguments;
             if (content != .string) return error.InvalidArguments;
+            const encoded = try std_uri.encodedResourceFromJson(self.allocator, uri_value);
+            errdefer self.allocator.free(encoded);
+            // Cancel any in-flight update for the same virtual URI so stale
+            // content cannot overwrite a newer change.
+            var index: usize = self.updates.items.len;
+            while (index > 0) {
+                index -= 1;
+                const existing = self.updates.items[index];
+                if (std.mem.eql(u8, existing.encoded, encoded)) {
+                    existing.pending.dispose();
+                    existing.channel.sendReply(existing.request_id, .empty);
+                    _ = self.updates.swapRemove(index);
+                    existing.destroy();
+                }
+            }
             const request = try self.allocator.create(UpdateRequest);
             errdefer self.allocator.destroy(request);
-            request.* = .{ .owner = self, .encoded = try std_uri.encodedResourceFromJson(self.allocator, uri_value) };
-            errdefer self.allocator.free(request.encoded);
+            request.* = .{ .owner = self, .encoded = encoded };
             request.text = try self.allocator.dupe(u8, content.string);
             errdefer self.allocator.free(request.text);
             try self.updates.append(self.allocator, request);

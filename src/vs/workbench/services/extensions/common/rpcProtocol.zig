@@ -180,6 +180,7 @@ const PendingReply = struct {
     callback: ReplyCallback,
     cancel_listener: ?@import("../../../../base/common/lifecycle.zig").IDisposable = null,
     cancel_context: ?*CancelContext = null,
+    late_reply_release: ?ReplyCallback = null,
 };
 
 const CancelHandler = struct {
@@ -213,6 +214,7 @@ pub const RpcProtocol = struct {
     transport: Transport,
     actors: [172]?ActorHandler = @splat(null),
     pending: std.AutoHashMap(u32, PendingReply),
+    canceled_releases: std.AutoHashMap(u32, ReplyCallback),
     cancel_handlers: std.AutoHashMap(u32, *CancelHandler),
     /// API-owned protocol fallback; services never import the generated table.
     unsupported_reply: UnsupportedReplyHook = defaultUnsupportedReply,
@@ -230,6 +232,7 @@ pub const RpcProtocol = struct {
             .transport = transport,
             .io = io,
             .pending = std.AutoHashMap(u32, PendingReply).init(allocator),
+            .canceled_releases = std.AutoHashMap(u32, ReplyCallback).init(allocator),
             .cancel_handlers = std.AutoHashMap(u32, *CancelHandler).init(allocator),
         };
     }
@@ -237,6 +240,7 @@ pub const RpcProtocol = struct {
     pub fn deinit(self: *RpcProtocol) void {
         self.dispose();
         self.pending.deinit();
+        self.canceled_releases.deinit();
         self.cancel_handlers.deinit();
     }
 
@@ -264,6 +268,11 @@ pub const RpcProtocol = struct {
             pending.callback.call(.{ .err = canceledError() });
         }
         self.pending.clearRetainingCapacity();
+        var releases = self.canceled_releases.iterator();
+        while (releases.next()) |entry| {
+            entry.value_ptr.call(.{ .err = canceledError() });
+        }
+        self.canceled_releases.clearRetainingCapacity();
         var cancels = self.cancel_handlers.iterator();
         while (cancels.next()) |entry| {
             entry.value_ptr.*.finish(self.allocator);
@@ -351,10 +360,23 @@ pub const RpcProtocol = struct {
         self.cancelWithWire(request_id, false);
     }
 
+    /// Attaches an optional cleanup callback to a pending request. If the
+    /// request is cancelled locally before its reply arrives, a late reply
+    /// will invoke `release` so cache-bearing RPCs can still release remote
+    /// extension-host caches (`$release*`).
+    pub fn setLateReplyRelease(self: *RpcProtocol, request_id: u32, release: ReplyCallback) void {
+        if (self.pending.getPtr(request_id)) |entry| {
+            entry.late_reply_release = release;
+        }
+    }
+
     fn cancelWithWire(self: *RpcProtocol, request_id: u32, send_wire: bool) void {
         if (self.pending.fetchRemove(request_id)) |entry| {
             if (entry.value.cancel_listener) |listener| listener.dispose();
             if (entry.value.cancel_context) |context| self.allocator.destroy(context);
+            if (entry.value.late_reply_release) |release| {
+                if (!self.disposed) self.canceled_releases.put(request_id, release) catch {};
+            }
         }
         if (send_wire and !self.disposed) self.sendControl(.cancel, request_id);
     }
@@ -683,10 +705,15 @@ pub const RpcProtocol = struct {
     }
 
     fn receiveReply(self: *RpcProtocol, request_id: u32, reply: Reply) void {
-        const entry = self.pending.fetchRemove(request_id) orelse return;
-        if (entry.value.cancel_listener) |listener| listener.dispose();
-        if (entry.value.cancel_context) |context| self.allocator.destroy(context);
-        entry.value.callback.call(reply);
+        if (self.pending.fetchRemove(request_id)) |entry| {
+            if (entry.value.cancel_listener) |listener| listener.dispose();
+            if (entry.value.cancel_context) |context| self.allocator.destroy(context);
+            entry.value.callback.call(reply);
+            return;
+        }
+        if (self.canceled_releases.fetchRemove(request_id)) |release| {
+            release.value.call(reply);
+        }
     }
 
     fn receiveCancel(self: *RpcProtocol, request_id: u32) void {

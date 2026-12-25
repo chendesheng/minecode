@@ -409,3 +409,42 @@ test "RpcProtocol fires responsive state transitions on timeout and acknowledge"
     try std.testing.expectEqual(@as(usize, 2), spy.transitions.items.len);
     try std.testing.expectEqual(rpc.ResponsiveState.responsive, spy.transitions.items[1]);
 }
+
+test "RpcProtocol invokes late-reply release callback after local cancel" {
+    var capture = Capture.init(std.testing.allocator);
+    defer capture.deinit();
+    var protocol = rpc.RpcProtocol.init(std.testing.allocator, std.testing.io, capture.transport());
+    defer protocol.deinit();
+
+    const State = struct {
+        normal_called: bool = false,
+        released_cache_id: i64 = -1,
+        fn normal(ctx: *anyopaque, _: rpc.Reply) void {
+            @as(*@This(), @ptrCast(@alignCast(ctx))).normal_called = true;
+        }
+        fn release(ctx: *anyopaque, reply: rpc.Reply) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            if (reply == .json and reply.json == .object) {
+                if (reply.json.object.get("cacheId")) |cid| if (cid == .integer) {
+                    self.released_cache_id = cid.integer;
+                };
+            }
+        }
+    };
+    var state = State{};
+    const id = try protocol.call(.{ .nid = 106, .sid = "ExtHostLanguageFeatures" }, "$provideCodeLenses", &.{}, null, .{ .context = &state, .callback = State.normal });
+    protocol.setLateReplyRelease(id, .{ .context = &state, .callback = State.release });
+    protocol.cancel(id);
+
+    var frame: std.ArrayList(u8) = .empty;
+    defer frame.deinit(std.testing.allocator);
+    try frame.append(std.testing.allocator, @backingInt(rpc.MessageType.reply_ok_json));
+    try appendU32(&frame, id);
+    const json = "{\"cacheId\":99,\"lenses\":[]}";
+    try appendU32(&frame, @intCast(json.len));
+    try frame.appendSlice(std.testing.allocator, json);
+
+    protocol.receive(frame.items);
+    try std.testing.expect(!state.normal_called);
+    try std.testing.expectEqual(@as(i64, 99), state.released_cache_id);
+}
