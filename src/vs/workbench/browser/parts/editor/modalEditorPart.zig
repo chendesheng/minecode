@@ -237,9 +237,7 @@ pub fn ModalEditorPart(comptime GroupView: type) type {
                 .color = fg,
                 .background = bg,
             });
-            try header.label.setStyle(.{ .width = .{ .cells = @floatFromInt(b.width -| 12) } });
             try header.label.setTextContent(if (view.activeTab()) |tab| tab.input.getName() else "");
-            try header.actions.setStyle(.{ .left = .{ .cells = @floatFromInt(b.width -| 9) } });
             try header.actions.setTextContent(if (self.maximized) " ↗  ▣  × " else " ↗  □  × ");
         }
 

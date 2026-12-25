@@ -13,9 +13,31 @@ pub const Class = enum(u16) {
 };
 
 pub const styles = [_]ui.Style{
-    .{ .position = .absolute, .height = .{ .cells = 1 }, .overflow = .hidden, .white_space = .pre },
-    .{ .position = .absolute, .top = .{ .cells = 0 }, .left = .{ .cells = 2 }, .height = .{ .cells = 1 }, .bold = true, .overflow = .hidden, .text_overflow = .ellipsis },
-    .{ .position = .absolute, .top = .{ .cells = 0 }, .width = .{ .cells = 9 }, .height = .{ .cells = 1 }, .pointer = .pointer, .white_space = .pre },
+    .{
+        .position = .absolute,
+        .height = .{ .cells = 1 },
+        .display = .flex,
+        .align_items = .center,
+        .padding = .{ .left = 2 },
+        .gap = .{ .column = 1 },
+        .overflow = .hidden,
+        .white_space = .pre,
+    },
+    .{
+        .flex_grow = 1,
+        .min_width = .{ .cells = 0 },
+        .height = .{ .cells = 1 },
+        .bold = true,
+        .overflow = .hidden,
+        .text_overflow = .ellipsis,
+    },
+    .{
+        .flex_shrink = 0,
+        .width = .{ .cells = 9 },
+        .height = .{ .cells = 1 },
+        .pointer = .pointer,
+        .white_space = .pre,
+    },
     .{
         .position = .absolute,
         .top = .{ .cells = 0 },
