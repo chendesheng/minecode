@@ -4,7 +4,7 @@
 
 comptime {
     _ = @import("./vs/workbench/test/electron-browser/extensionHostRuntime.test.zig").Tests(@import("./vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench);
-    _ = @import("./vs/workbench/api/browser/extensionHostAdapter.zig").Tests(
+    _ = @import("./vs/workbench/api/test/browser/extensionHostAdapter.test.zig").Tests(
         @import("./vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench,
         @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createHandle,
     );

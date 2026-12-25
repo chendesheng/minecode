@@ -107,7 +107,7 @@ comptime {
     _ = @import("./tui/app.test.zig");
     _ = @import("./vs/workbench/contrib/files/browser/pager.zig");
     _ = @import("./extensions/git/src/patch.zig");
-    _ = @import("./vs/workbench/api/browser/extensionHostAdapter.zig").Tests(@import("./vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createHandle);
+    _ = @import("./vs/workbench/api/test/browser/extensionHostAdapter.test.zig").Tests(@import("./vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createHandle);
     _ = @import("extensions/helix/test/helixExtension.test.zig").Tests(@import("./vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createHandle);
     _ = @import("extensions/helix/test/helixRuntime.test.zig").Tests(@import("./vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createHandle);
     _ = @import("extensions/helix/test/helixWindowCassette.test.zig").Tests(@import("./vs/workbench/electron-browser/terminalHost.zig").TerminalWorkbench, @import("./vs/editor/standalone/browser/terminalEditorView.zig").View.createHandle);
