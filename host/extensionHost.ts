@@ -15,7 +15,10 @@ import * as path from 'node:path';
 import nodeModule from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ExtensionHostMain } from '../vscode/src/vs/workbench/api/common/extensionHostMain.js';
+import { VSBuffer } from '../vscode/src/vs/base/common/buffer.js';
+import { isCancellationError, isSigPipeError, onUnexpectedError, onUnexpectedExternalError, PendingMigrationError } from '../vscode/src/vs/base/common/errors.js';
 import type { IMessagePassingProtocol } from '../vscode/src/vs/base/parts/ipc/common/ipc.js';
+import { BufferedEmitter, ChunkStream } from '../vscode/src/vs/base/parts/ipc/common/ipc.net.js';
 import { ExtHostConnectionType, IPCExtHostConnection, readExtHostConnection } from '../vscode/src/vs/workbench/services/extensions/common/extensionHostEnv.js';
 import type { IExtensionHostInitData } from '../vscode/src/vs/workbench/services/extensions/common/extensionHostProtocol.js';
 import { Promises } from '../vscode/src/vs/base/node/pfs.js';
@@ -76,6 +79,7 @@ function installBunModuleHooksShim(): void {
 	if (typeof moduleApi.registerHooks !== 'function') {
 		const hooks: Hook[] = [];
 		const virtualSources = new Map<string, string>();
+		const virtualKeysByUrl = new Map<string, string>();
 		const defaultResolution = {};
 		const namespace = 'minecode-bun-module-hooks';
 		let nextVirtualId = 0;
@@ -93,13 +97,22 @@ function installBunModuleHooksShim(): void {
 						if (hooks.length === 0) {
 							return undefined;
 						}
-						const importer = args.importer;
-						const parentURL = importer
-							? (importer.startsWith('file:') || importer.startsWith('data:') || importer.startsWith('node:')
-								? importer
-								: pathToFileURL(path.resolve(importer)).href)
-							: pathToFileURL(path.resolve(args.resolveDir ?? process.cwd())).href;
-						const context: ResolveContext = { conditions: args.conditions ?? [], importAttributes: {}, parentURL };
+						let computedParentURL: string | undefined;
+						const context: ResolveContext = {
+							conditions: args.conditions ?? [],
+							importAttributes: {},
+							get parentURL(): string {
+								if (computedParentURL === undefined) {
+									const importer = args.importer;
+									computedParentURL = importer
+										? (importer.startsWith('file:') || importer.startsWith('data:') || importer.startsWith('node:')
+											? importer
+											: pathToFileURL(path.resolve(importer)).href)
+										: pathToFileURL(path.resolve(args.resolveDir ?? process.cwd())).href;
+								}
+								return computedParentURL;
+							},
+						};
 						for (let index = hooks.length - 1; index >= 0; index--) {
 							const hook = hooks[index];
 							if (!hook.active || !hook.resolve) {
@@ -111,17 +124,22 @@ function installBunModuleHooksShim(): void {
 							}
 							const url = result.url;
 							if (url.startsWith('data:')) {
-								const comma = url.indexOf(',');
-								if (comma >= 0) {
+								let key = virtualKeysByUrl.get(url);
+								if (key === undefined) {
+									const comma = url.indexOf(',');
+									if (comma < 0) {
+										continue;
+									}
 									const metadata = url.slice(5, comma);
 									const payload = url.slice(comma + 1);
 									const source = /;base64/i.test(metadata)
 										? Buffer.from(payload, 'base64').toString('utf8')
 										: decodeURIComponent(payload);
-									const key = `virtual:${nextVirtualId++}`;
+									key = `virtual:${nextVirtualId++}`;
 									virtualSources.set(key, source);
-									return { path: key, namespace };
+									virtualKeysByUrl.set(url, key);
 								}
+								return { path: key, namespace };
 							}
 							if (url.startsWith('file:')) {
 								return { path: fileURLToPath(url) };
@@ -145,6 +163,10 @@ function installBunModuleHooksShim(): void {
 			return {
 				deregister() {
 					hook.active = false;
+					const idx = hooks.indexOf(hook);
+					if (idx >= 0) {
+						hooks.splice(idx, 1);
+					}
 				},
 			};
 		};
@@ -243,6 +265,17 @@ function patchProcess(allowExit: boolean): void {
 	};
 }
 
+// Upstream `extensionHostProcess.ts`: Node 21+ defines `globalThis.navigator`,
+// which breaks extensions that test `typeof navigator !== 'undefined'` to
+// distinguish browser vs Node runtimes.
+Object.defineProperty(globalThis, 'navigator', {
+	configurable: true,
+	get: () => {
+		onUnexpectedExternalError(new PendingMigrationError('navigator is now a global in nodejs, please see https://aka.ms/vscode-extensions/navigator for additional info on this error.'));
+		return undefined;
+	}
+});
+
 // The standalone distribution can omit native spdlog (including CI's
 // script-free dependency install). Use the upstream RPC logger implementation in
 // that case, preserving the Node variant's logger registration notifications.
@@ -278,59 +311,124 @@ function log(message: string): void {
 	}
 }
 
+interface WritableFrameStream {
+	write(chunk: Uint8Array, callback?: (error?: Error | null) => void): boolean;
+	on(event: string, listener: (...args: any[]) => void): unknown;
+	once(event: string, listener: (...args: any[]) => void): unknown;
+	cork?(): void;
+	uncork?(): void;
+}
+
 class FrameWriter {
-	private readonly _stream: { write(chunk: Buffer, callback?: (error?: Error | null) => void): boolean };
-	private readonly _pending: Buffer[] = [];
-	private _writing = false;
+	private readonly _stream: WritableFrameStream;
+	private _pending: Uint8Array[] = [];
+	private _head = 0;
+	private _waitingDrain = false;
+	private _flushScheduled = false;
+	private _drainResolvers: Array<() => void> = [];
 
-	constructor(stream: { write(chunk: Buffer, callback?: (error?: Error | null) => void): boolean; on(event: 'error', listener: (err: Error) => void): unknown }) {
+	constructor(stream: WritableFrameStream) {
 		this._stream = stream;
-		this._stream.on('error', err => log(`write error: ${String(err)}`));
-	}
-
-	send(payload: Uint8Array | { buffer: Uint8Array; byteLength: number }): void {
-		const bytes = payload instanceof Uint8Array ? payload : payload.buffer;
-		if (bytes.byteLength > MAX_FRAME) {
-			log(`refusing oversized frame (${bytes.byteLength} bytes)`);
-			return;
-		}
-		const frame = Buffer.allocUnsafe(4 + bytes.byteLength);
-		frame.writeUInt32BE(bytes.byteLength, 0);
-		frame.set(bytes, 4);
-		this._pending.push(frame);
-		this._flush();
-	}
-
-	private _flush(): void {
-		if (this._writing) {
-			return;
-		}
-		const next = this._pending.shift();
-		if (!next) {
-			return;
-		}
-		this._writing = true;
-		this._stream.write(next, () => {
-			this._writing = false;
+		this._stream.on('error', err => {
+			log(`write error: ${String(err)}`);
+			this._resolveDrain();
+		});
+		this._stream.on('drain', () => {
+			this._waitingDrain = false;
 			this._flush();
 		});
 	}
+
+	send(payload: VSBuffer | Uint8Array | { buffer: Uint8Array; byteLength: number }): void {
+		const bytes = payload instanceof Uint8Array ? payload : payload.buffer;
+		if (bytes.byteLength > MAX_FRAME) {
+			log(`refusing oversized frame (${bytes.byteLength} bytes)`);
+			throw new Error(`Extension host frame exceeds maximum size (${bytes.byteLength} > ${MAX_FRAME})`);
+		}
+		const header = Buffer.allocUnsafe(4);
+		header.writeUInt32BE(bytes.byteLength, 0);
+		this._pending.push(header, bytes);
+		if (!this._waitingDrain && !this._flushScheduled) {
+			this._flushScheduled = true;
+			queueMicrotask(() => {
+				this._flushScheduled = false;
+				this._flush();
+			});
+		}
+	}
+
+	drain(): Promise<void> {
+		this._flush();
+		if (this._head >= this._pending.length && !this._waitingDrain) {
+			return Promise.resolve();
+		}
+		return new Promise<void>(resolve => {
+			this._drainResolvers.push(resolve);
+		});
+	}
+
+	private _flush(): void {
+		if (this._waitingDrain || this._head >= this._pending.length) {
+			if (!this._waitingDrain) {
+				this._resolveDrain();
+			}
+			return;
+		}
+		this._stream.cork?.();
+		try {
+			while (this._head < this._pending.length) {
+				const chunk = this._pending[this._head++];
+				const ok = this._stream.write(chunk);
+				if (!ok) {
+					this._waitingDrain = true;
+					break;
+				}
+			}
+		} finally {
+			this._stream.uncork?.();
+		}
+		if (this._head >= this._pending.length) {
+			this._pending.length = 0;
+			this._head = 0;
+			if (!this._waitingDrain) {
+				this._resolveDrain();
+			}
+		} else if (this._head >= 64 && this._head * 2 >= this._pending.length) {
+			this._pending = this._pending.slice(this._head);
+			this._head = 0;
+		}
+	}
+
+	private _resolveDrain(): void {
+		if (this._drainResolvers.length === 0) {
+			return;
+		}
+		const resolvers = this._drainResolvers;
+		this._drainResolvers = [];
+		for (const resolve of resolvers) {
+			resolve();
+		}
+	}
 }
 
+// Port of upstream `ChunkStream`-based framing: avoids quadratic Buffer.concat
+// reassembly and always dispatches exact `VSBuffer` slices (not raw Node
+// `Buffer` slabs) into `RPCProtocol`.
 class FrameReader {
-	private _buffer: Buffer = Buffer.alloc(0);
-	private readonly _onFrame: (payload: Uint8Array) => void;
+	private readonly _chunks = new ChunkStream();
+	private _expectedLength = -1;
+	private readonly _onFrame: (payload: VSBuffer) => void;
 
-	constructor(stream: { on(event: string, listener: (...args: any[]) => void): unknown }, onFrame: (payload: Uint8Array) => void) {
+	constructor(stream: { on(event: string, listener: (...args: any[]) => void): unknown }, onFrame: (payload: VSBuffer) => void) {
 		this._onFrame = onFrame;
-		stream.on('data', (chunk: Buffer | string) => {
-			const data = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
-			this._buffer = this._buffer.length === 0 ? data : Buffer.concat([this._buffer, data]);
+		stream.on('data', (chunk: Buffer | Uint8Array | string) => {
+			const data = typeof chunk === 'string' ? VSBuffer.fromString(chunk) : VSBuffer.wrap(chunk);
+			this._chunks.acceptChunk(data);
 			this._drain();
 		});
 		stream.on('end', () => {
 			log('input closed');
-			nativeExit(0);
+			onTerminate('renderer closed the connection');
 		});
 		stream.on('error', err => {
 			log(`read error: ${String(err)}`);
@@ -339,17 +437,23 @@ class FrameReader {
 	}
 
 	private _drain(): void {
-		while (this._buffer.length >= 4) {
-			const length = this._buffer.readUInt32BE(0);
-			if (length > MAX_FRAME) {
-				log(`received oversized frame (${length} bytes)`);
-				nativeExit(1);
+		while (true) {
+			if (this._expectedLength < 0) {
+				if (this._chunks.byteLength < 4) {
+					return;
+				}
+				this._expectedLength = this._chunks.read(4).readUInt32BE(0);
+				if (this._expectedLength > MAX_FRAME) {
+					log(`received oversized frame (${this._expectedLength} bytes)`);
+					nativeExit(1);
+				}
 			}
-			if (this._buffer.length < 4 + length) {
+			if (this._chunks.byteLength < this._expectedLength) {
 				return;
 			}
-			const payload = this._buffer.subarray(4, 4 + length);
-			this._buffer = this._buffer.subarray(4 + length);
+			const length = this._expectedLength;
+			this._expectedLength = -1;
+			const payload = this._chunks.read(length);
 			this._onFrame(payload);
 		}
 	}
@@ -357,42 +461,46 @@ class FrameReader {
 
 class HostProtocol implements IMessagePassingProtocol {
 	private readonly _writer: FrameWriter;
-	private readonly _listeners = new Set<(message: Uint8Array) => void>();
+	private readonly _onMessage = new BufferedEmitter<VSBuffer>();
+	private _terminating = false;
 	private _disposed = false;
+
+	readonly onMessage = this._onMessage.event;
 
 	constructor(writer: FrameWriter) {
 		this._writer = writer;
 	}
 
-	send(message: Uint8Array): void {
-		if (!this._disposed) {
+	send(message: VSBuffer): void {
+		if (!this._disposed && !this._terminating) {
 			this._writer.send(message);
 		}
 	}
 
-	onMessage(listener: (message: Uint8Array) => void): { dispose(): void } {
-		this._listeners.add(listener);
-		return {
-			dispose: () => {
-				this._listeners.delete(listener);
-			}
-		};
+	drain(): Promise<void> {
+		return this._writer.drain();
 	}
 
-	dispatch(message: Uint8Array): void {
-		if (this._disposed) {
+	beginTerminate(): void {
+		this._terminating = true;
+	}
+
+	dispatch(message: VSBuffer): void {
+		if (this._disposed || this._terminating) {
 			return;
 		}
-		for (const listener of this._listeners) {
-			listener(message);
-		}
+		this._onMessage.fire(message);
 	}
 
 	dispose(): void {
 		this._disposed = true;
-		this._listeners.clear();
+		this._onMessage.dispose();
 	}
 }
+
+let onTerminate = function (_reason: string): void {
+	nativeExit(0);
+};
 
 const socketArg = process.argv.indexOf('--socket');
 const connection = process.env[IPCExtHostConnection.ENV_KEY] ? readExtHostConnection(process.env) : undefined;
@@ -400,23 +508,14 @@ const socketPath = connection?.type === ExtHostConnectionType.IPC
 	? connection.pipeName
 	: socketArg >= 0 ? process.argv[socketArg + 1] : process.env.VSCODE_EXTENSION_HOST_SOCKET;
 let writer: FrameWriter;
-let inputStream: { on(event: string, listener: (...args: any[]) => void): unknown; on(event: 'end', listener: () => void): unknown };
+let inputStream: { on(event: string, listener: (...args: any[]) => void): unknown };
 if (socketPath) {
 	const socket = net.createConnection(socketPath);
-	socket.on('error', err => log(`socket error: ${String(err)}`));
 	writer = new FrameWriter(socket);
 	inputStream = socket;
 } else {
 	writer = new FrameWriter(fs.createWriteStream('', { fd: PIPE_OUT_FD, autoClose: false }));
 	inputStream = fs.createReadStream('', { fd: PIPE_IN_FD, autoClose: false });
-	inputStream.on('end', () => {
-		log('input closed');
-		nativeExit(0);
-	});
-	inputStream.on('error', (err: Error) => {
-		log(`read error: ${String(err)}`);
-		nativeExit(1);
-	});
 }
 const protocol = new HostProtocol(writer);
 let main: ExtensionHostMain | null = null;
@@ -427,7 +526,7 @@ const reader = new FrameReader(inputStream, payload => {
 		initialized = true;
 		let initData: IExtensionHostInitData;
 		try {
-			initData = JSON.parse(Buffer.from(payload).toString('utf8'));
+			initData = JSON.parse(payload.toString());
 		} catch (err) {
 			log(`invalid init data: ${String(err)}`);
 			nativeExit(1);
@@ -439,20 +538,42 @@ const reader = new FrameReader(inputStream, payload => {
 
 	// The bootstrap filters Terminate before the RPC layer sees it. A
 	// Terminate payload is a single byte with value 3.
-	if (payload.length === 1 && payload[0] === 3) {
-		main?.terminate('Extension host terminated by the workbench');
+	if (payload.byteLength === 1 && payload.buffer[0] === 3) {
+		protocol.beginTerminate();
+		onTerminate('Extension host terminated by the workbench');
 		return;
 	}
 	protocol.dispatch(payload);
 });
 
 // Ready is sent before the init data is read, and Initialized afterwards.
-writer.send(Uint8Array.of(2));
+writer.send(VSBuffer.wrap(Uint8Array.of(2)));
 
 function start(initData: IExtensionHostInitData): void {
 	// Match upstream `extensionHostProcess.ts`: only extension tests may call
 	// process.exit; ordinary extensions get a warning instead.
 	patchProcess(!!initData.environment.extensionTestsLocationURI);
+
+	if (initData.parentPid) {
+		let epermErrors = 0;
+		const watchdog = setInterval(() => {
+			try {
+				process.kill(initData.parentPid, 0);
+				epermErrors = 0;
+			} catch (err: any) {
+				if (err && err.code === 'EPERM') {
+					epermErrors++;
+					if (epermErrors >= 3) {
+						onTerminate(`parent process ${initData.parentPid} does not exist anymore (3 x EPERM): ${err.message}`);
+					}
+				} else {
+					onTerminate(`parent process ${initData.parentPid} does not exist anymore: ${err?.message ?? String(err)}`);
+				}
+			}
+		}, 1000);
+		watchdog.unref?.();
+	}
+
 	const hostUtils = {
 		_serviceBrand: undefined,
 		pid: process.pid,
@@ -469,6 +590,7 @@ function start(initData: IExtensionHostInitData): void {
 
 	try {
 		main = new ExtensionHostMain(protocol, initData, hostUtils, null);
+		onTerminate = (reason: string) => main?.terminate(reason);
 	} catch (err) {
 		log(`failed to create extension host: ${err instanceof Error ? err.stack ?? err.message : String(err)}`);
 		nativeExit(1);
@@ -476,14 +598,44 @@ function start(initData: IExtensionHostInitData): void {
 	}
 
 	log(`initialized pid=${process.pid}`);
-	writer.send(Uint8Array.of(1));
+	writer.send(VSBuffer.wrap(Uint8Array.of(1)));
 }
 
-process.on('unhandledRejection', err => {
-	log(`unhandled rejection: ${err instanceof Error ? err.stack ?? err.message : String(err)}`);
+// Upstream `extensionHostProcess.ts`: forward unhandled rejections (after a 1s
+// grace window for late `.catch()`) and uncaught exceptions through
+// `onUnexpectedError` so `ExtensionHostMain`'s ErrorHandler attributes them.
+const unhandledPromises: Promise<unknown>[] = [];
+nativeOn('unhandledRejection', (reason: unknown, promise: Promise<unknown>) => {
+	unhandledPromises.push(promise);
+	setTimeout(() => {
+		const idx = unhandledPromises.indexOf(promise);
+		if (idx >= 0) {
+			promise.catch(e => {
+				const currentIdx = unhandledPromises.indexOf(promise);
+				if (currentIdx >= 0) {
+					unhandledPromises.splice(currentIdx, 1);
+				}
+				if (!isCancellationError(e)) {
+					log(`unhandled rejection: ${e instanceof Error ? e.stack ?? e.message : String(e)}`);
+					if (reason) {
+						onUnexpectedError(reason);
+					}
+				}
+			});
+		}
+	}, 1000);
 });
-process.on('uncaughtException', err => {
-	log(`uncaught exception: ${err instanceof Error ? err.stack ?? err.message : String(err)}`);
+nativeOn('rejectionHandled', (promise: Promise<unknown>) => {
+	const idx = unhandledPromises.indexOf(promise);
+	if (idx >= 0) {
+		unhandledPromises.splice(idx, 1);
+	}
+});
+nativeOn('uncaughtException', (err: unknown) => {
+	if (!isSigPipeError(err)) {
+		log(`uncaught exception: ${err instanceof Error ? err.stack ?? err.message : String(err)}`);
+		onUnexpectedError(err);
+	}
 });
 
 void reader;

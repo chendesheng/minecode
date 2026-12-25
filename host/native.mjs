@@ -1,14 +1,20 @@
 // Keep machine-local paths and target binaries out of the portable host bundle.
-import { existsSync, symlinkSync } from 'node:fs';
+import { lstatSync, symlinkSync, unlinkSync } from 'node:fs';
 import { cp, readdir } from 'node:fs/promises';
 import path from 'node:path';
 
 export function linkHostModules() {
     // The upstream require interceptor resolves appRoot/node_modules directly.
     const link = path.join(import.meta.dirname, 'dist', 'node_modules');
-    if (!existsSync(link)) {
-        symlinkSync(path.join(import.meta.dirname, 'node_modules'), link, process.platform === 'win32' ? 'junction' : 'dir');
+    const target = path.join(import.meta.dirname, 'node_modules');
+    try {
+        const stat = lstatSync(link);
+        if (!stat.isSymbolicLink()) return;
+        unlinkSync(link);
+    } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
     }
+    symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir');
 }
 
 export async function stageMsal(source, extensions) {
