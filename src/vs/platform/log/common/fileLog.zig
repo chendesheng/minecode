@@ -143,7 +143,14 @@ pub const FileLoggerService = struct {
     allocator: Allocator,
     files: @import("../../files/common/files.zig").IFileService,
     loggers: std.StringHashMap(*ResourceLogger),
+    default_level: log.LogLevel = log.DEFAULT_LOG_LEVEL,
     on_did_change_loggers: @import("../../../base/common/event.zig").Emitter(void),
+    on_did_change_log_level: @import("../../../base/common/event.zig").Emitter(LogLevelChange),
+
+    pub const LogLevelChange = struct {
+        resource: ?std.Uri = null,
+        level: log.LogLevel,
+    };
 
     pub const Options = struct {
         id: ?[]const u8 = null,
@@ -167,7 +174,14 @@ pub const FileLoggerService = struct {
     const uri_util = @import("../../../base/common/stdUri.zig");
 
     pub fn init(allocator: Allocator, io: Io, files: @import("../../files/common/files.zig").IFileService) FileLoggerService {
-        return .{ .allocator = allocator, .io = io, .files = files, .loggers = .init(allocator), .on_did_change_loggers = .init(allocator) };
+        return .{
+            .allocator = allocator,
+            .io = io,
+            .files = files,
+            .loggers = .init(allocator),
+            .on_did_change_loggers = .init(allocator),
+            .on_did_change_log_level = .init(allocator),
+        };
     }
 
     pub fn clear(self: *FileLoggerService) void {
@@ -181,6 +195,7 @@ pub const FileLoggerService = struct {
         self.clear();
         self.loggers.deinit();
         self.on_did_change_loggers.deinit();
+        self.on_did_change_log_level.deinit();
     }
 
     fn destroy(self: *FileLoggerService, logger: *ResourceLogger) void {
@@ -263,14 +278,23 @@ pub const FileLoggerService = struct {
         return logger.options.level;
     }
 
+    /// Updates the default log level and notifies observers.
+    pub fn setDefaultLogLevel(self: *FileLoggerService, level: log.LogLevel) void {
+        if (self.default_level == level) return;
+        self.default_level = level;
+        self.on_did_change_log_level.fire(.{ .resource = null, .level = level }) catch {};
+    }
+
     /// Updates a registered resource logger's level. Returns false when the
     /// resource has no logger. Changes notify logger observers so the Output
-    /// view's level context and menu state refresh.
+    /// view's level context and menu state refresh and the extension host is
+    /// updated via `$setLogLevel`.
     pub fn setLogLevel(self: *FileLoggerService, resource: std.Uri, level: log.LogLevel) !bool {
         const logger = (try self.getLogger(resource)) orelse return false;
         if (logger.options.level == level) return true;
         logger.options.level = level;
         self.on_did_change_loggers.fire({}) catch {};
+        self.on_did_change_log_level.fire(.{ .resource = logger.resource, .level = level }) catch {};
         return true;
     }
 

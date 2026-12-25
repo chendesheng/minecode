@@ -299,6 +299,9 @@ comptime {
 }
 comptime {
     _ = @import("./vs/workbench/api/test/browser/mainThreadWorkspace.test.zig");
+    _ = @import("./vs/workbench/api/test/browser/mainThreadClipboard.test.zig");
+    _ = @import("./vs/workbench/api/test/browser/mainThreadTheming.test.zig");
+    _ = @import("./vs/workbench/api/test/browser/mainThreadConsole.test.zig");
     _ = @import("./vs/workbench/api/test/browser/mainThreadDocumentsAndEditors.test.zig");
     _ = @import("./vs/workbench/api/test/browser/mainThreadDocumentContentProviders.test.zig");
     _ = @import("./vs/workbench/api/test/browser/mainThreadMessageService.test.zig");

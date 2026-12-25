@@ -61,6 +61,11 @@ const MainThreadDocumentContentProviders = @import("./mainThreadDocumentContentP
 const MainThreadDiagnostics = @import("./mainThreadDiagnostics.zig").MainThreadDiagnostics;
 const MainThreadStorage = @import("./mainThreadStorage.zig").MainThreadStorage;
 const MainThreadStatusBar = @import("./mainThreadStatusBar.zig").MainThreadStatusBar;
+const MainThreadClipboard = @import("./mainThreadClipboard.zig").MainThreadClipboard;
+const MainThreadLoggerService = @import("./mainThreadLogService.zig").MainThreadLoggerService;
+const MainThreadTheming = @import("./mainThreadTheming.zig").MainThreadTheming;
+const MainThreadConsole = @import("./mainThreadConsole.zig").MainThreadConsole;
+const MainThreadTelemetry = @import("./mainThreadTelemetry.zig").MainThreadTelemetry;
 
 const TerminalInstance = @import("../../contrib/terminal/browser/terminalInstance.zig").TerminalInstance;
 const MainThreadCommands = @import("./mainThreadCommands.zig").MainThreadCommands;
@@ -180,6 +185,10 @@ pub const Extensions = struct {
     file_events_actor: ?@import("mainThreadFileSystemEventService.zig").MainThreadFileSystemEventService = null,
     file_system_actor: @import("mainThreadFileSystem.zig").MainThreadFileSystem,
     output_actor: ?@import("mainThreadOutputService.zig").MainThreadOutputService = null,
+    logger_actor: ?MainThreadLoggerService = null,
+    clipboard_actor: ?MainThreadClipboard = null,
+    theming_actor: ?MainThreadTheming = null,
+    telemetry_actor: ?MainThreadTelemetry = null,
     languages_actor: ?@import("mainThreadLanguages.zig").MainThreadLanguages = null,
     quick_diff_actor: ?MainThreadQuickDiff = null,
     quick_open_actor: ?MainThreadQuickOpen = null,
@@ -276,6 +285,9 @@ pub const Extensions = struct {
     fn attachActorListeners(self: *Extensions) !void {
         try self.task_actor.attach();
         if (self.output_actor) |*actor| try actor.attach();
+        if (self.logger_actor) |*actor| try actor.attach();
+        if (self.theming_actor) |*actor| try actor.attach();
+        if (self.telemetry_actor) |*actor| try actor.attach();
         if (self.file_events_actor) |*actor| try actor.attach();
         if (self.testing_actor) |*actor| try actor.attach();
         if (self.scm_actor) |*actor| try actor.attach();
@@ -844,6 +856,12 @@ pub const Extensions = struct {
         errdefer self.languages_actor.?.deinit();
         self.output_actor = .init(allocator, services.output_service, services.views, .{ .context = self, .set_visible_channel = setVisibleOutputChannel });
         errdefer self.output_actor.?.deinit();
+        self.logger_actor = MainThreadLoggerService.init(services.logger_service, .{ .context = self, .set_log_level = setLogLevel });
+        errdefer self.logger_actor.?.deinit();
+        self.clipboard_actor = MainThreadClipboard.init(services.common.clipboard);
+        self.theming_actor = MainThreadTheming.init(services.theme_service, .{ .context = self, .on_color_theme_change = onColorThemeChange });
+        errdefer self.theming_actor.?.deinit();
+        self.telemetry_actor = MainThreadTelemetry.init(.{ .context = self, .initialize_level = initializeTelemetryLevel });
         self.file_events_actor = .init(allocator, services.file_service, .{ .context = self, .notify = notifyFileEvents });
         errdefer self.file_events_actor.?.deinit();
         self.progress_actor = .init(allocator, services.progress_service, .{ .context = self, .cancel = cancelProgress });
@@ -948,6 +966,8 @@ pub const Extensions = struct {
         if (self.language_features_actor) |*actor| actor.deinit();
         if (self.languages_actor) |*actor| actor.deinit();
         if (self.output_actor) |*actor| actor.deinit();
+        if (self.logger_actor) |*actor| actor.deinit();
+        if (self.theming_actor) |*actor| actor.deinit();
         if (self.file_events_actor) |*actor| actor.deinit();
         if (self.progress_actor) |*actor| actor.deinit();
         self.services.logger_service.clear();
@@ -1241,6 +1261,10 @@ pub const Extensions = struct {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeExtensionService });
             } else if (nid == protocol.MainThreadClipboard.nid) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeClipboard });
+            } else if (nid == protocol.MainThreadConsole.nid) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeConsole });
+            } else if (nid == protocol.MainThreadTelemetry.nid) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeTelemetry });
             } else if (nid == protocol.MainThreadMessageService.nid) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeMessages });
             } else if (nid == protocol.MainThreadWorkspace.nid) {
@@ -1466,10 +1490,54 @@ pub const Extensions = struct {
         return .{ .err = .{ .name = "Unavailable", .message = method } };
     }
 
+    fn setLogLevel(context: *anyopaque, level: @import("../../../platform/log/common/log.zig").LogLevel, resource: ?std.Uri) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        const actor = ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostLogLevelServiceShape);
+        if (resource) |uri| {
+            var arena = std.heap.ArenaAllocator.init(self.allocator);
+            defer arena.deinit();
+            const json_uri = try std_uri.jsonComponents(arena.allocator(), uri);
+            try self.host.notify(actor, "$setLogLevel", &.{ .{ .json = .{ .integer = @backingInt(level) } }, .{ .json = json_uri } });
+        } else {
+            try self.host.notify(actor, "$setLogLevel", &.{.{ .json = .{ .integer = @backingInt(level) } }});
+        }
+    }
+
+    fn onColorThemeChange(context: *anyopaque, scheme: []const u8) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        try self.host.notify(
+            ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostTheming),
+            "$onColorThemeChange",
+            &.{.{ .json = .{ .string = scheme } }},
+        );
+    }
+
+    fn initializeTelemetryLevel(context: *anyopaque, level: i64, supports_telemetry: bool) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        var product_config: std.json.ObjectMap = .empty;
+        try product_config.put(arena.allocator(), "usage", .{ .bool = false });
+        try product_config.put(arena.allocator(), "error", .{ .bool = false });
+        try self.host.notify(
+            ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostTelemetry),
+            "$initializeTelemetryLevel",
+            &.{ .{ .json = .{ .integer = level } }, .{ .json = .{ .bool = supports_telemetry } }, .{ .json = .{ .object = product_config } } },
+        );
+    }
+
     fn invokeLogger(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        var actor = @import("mainThreadLogService.zig").MainThreadLoggerService{ .service = self.services.logger_service };
-        return actor.invoke(method, args, arena);
+        if (self.logger_actor) |*actor| return actor.invoke(method, args, arena);
+        return ext_host_proxy.unsupportedActorReply(protocol.MainThreadLogger.nid, method, arena);
+    }
+
+    fn invokeConsole(_: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
+        return MainThreadConsole.invoke(method, args, arena);
+    }
+
+    fn invokeTelemetry(_: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
+        return MainThreadTelemetry.invoke(method, args, arena);
     }
 
     fn invokeLanguages(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, _: Allocator) anyerror!rpc.HandlerReply {
@@ -2239,6 +2307,18 @@ pub const Extensions = struct {
 
     fn boot(self: *Extensions, runtime_dir: []const u8) !void {
         try self.host.expectControl(2, manager.startup_timeout_ms);
+        try self.runBootSequence(runtime_dir, false);
+    }
+
+    /// Cooperative WorkerIo fiber version of `boot`: expects that the worker
+    /// already consumed `Ready (2)` and yields through `expectControlAwait` /
+    /// `requestAwait` so the TUI event loop stays responsive while the host
+    /// finishes initializing.
+    fn bootAsync(self: *Extensions, runtime_dir: []const u8) !void {
+        try self.runBootSequence(runtime_dir, true);
+    }
+
+    fn runBootSequence(self: *Extensions, runtime_dir: []const u8, is_async: bool) !void {
         var arena_instance = std.heap.ArenaAllocator.init(self.allocator);
         defer arena_instance.deinit();
         const arena = arena_instance.allocator();
@@ -2256,8 +2336,13 @@ pub const Extensions = struct {
             .parent_pid = @intCast(manager.currentProcessId()),
         });
         try self.host.sendInitData(init_data);
-        try self.host.expectControl(1, manager.startup_timeout_ms);
+        if (is_async) {
+            try self.host.expectControlAwait(self.services.window, 1, manager.startup_timeout_ms);
+        } else {
+            try self.host.expectControl(1, manager.startup_timeout_ms);
+        }
         try self.attachActorListeners();
+        if (is_async) try self.attachWindowListeners();
 
         const file_resource: std.Uri = .{ .scheme = "file", .path = .{ .raw = "/dummy" } };
         try self.host.notify(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostFileSystemInfo), "$acceptProviderInfos", &.{
@@ -2265,8 +2350,15 @@ pub const Extensions = struct {
             .{ .json = .{ .integer = self.services.file_service.getCapabilities(file_resource) } },
         });
 
-        const workspace_args = [_]rpc.Arg{ .{ .json = workspace }, .{ .json = .{ .bool = @import("mainThreadWorkspace.zig").workspaceTrusted(self.io, self.services.workspace) } } };
-        try self.callAndWait(
+        // Workspace folders may have changed while awaiting Initialized.
+        const current_workspace = if (is_async)
+            try @import("mainThreadWorkspace.zig").workspaceData(arena, self.io, self.services.workspace)
+        else
+            workspace;
+        const workspace_args = [_]rpc.Arg{ .{ .json = current_workspace }, .{ .json = .{ .bool = @import("mainThreadWorkspace.zig").workspaceTrusted(self.io, self.services.workspace) } } };
+        try self.bootBarrier(
+            arena,
+            is_async,
             ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostWorkspace),
             "$initializeWorkspace",
             &workspace_args,
@@ -2276,7 +2368,9 @@ pub const Extensions = struct {
 
         const configuration_data = try self.services.configurationData(arena);
         var config_args = [_]rpc.Arg{.{ .json = if (configuration_data == .null) try emptyConfig(arena) else configuration_data }};
-        try self.callAndWait(
+        try self.bootBarrier(
+            arena,
+            is_async,
             ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostConfiguration),
             "$initializeConfiguration",
             &config_args,
@@ -2320,92 +2414,32 @@ pub const Extensions = struct {
         if (self.views_extension_point) |*point| point.enableActivation();
     }
 
-    /// Cooperative WorkerIo fiber version of `boot`: expects that the worker
-    /// already consumed `Ready (2)` and yields through `expectControlAwait` /
-    /// `requestAwait` so the TUI event loop stays responsive while the host
-    /// finishes initializing.
-    fn bootAsync(self: *Extensions, runtime_dir: []const u8) !void {
-        var arena_instance = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena_instance.deinit();
-        const arena = arena_instance.allocator();
-        const cwd = try std.Io.Dir.cwd().realPathFileAlloc(self.io, ".", arena);
-        const workspace = try @import("mainThreadWorkspace.zig").workspaceData(arena, self.io, self.services.workspace);
-        const init_data = try manager.buildInitData(arena, .{
-            .host_script = "",
-            .log_level = self.services.log_level,
-            .extensions = self.extension_ptrs,
-            .proposal_policy = self.proposal_policy,
-            .workspace_data = workspace,
-            .workspace_name = "workspace",
-            .user_data_dir = self.user_data_dir,
-            .app_root = try std.fs.path.resolve(arena, &.{ cwd, runtime_dir }),
-            .parent_pid = @intCast(manager.currentProcessId()),
-        });
-        try self.host.sendInitData(init_data);
-        try self.host.expectControlAwait(self.services.window, 1, manager.startup_timeout_ms);
-        try self.attachActorListeners();
-        try self.attachWindowListeners();
-
-        const file_resource: std.Uri = .{ .scheme = "file", .path = .{ .raw = "/dummy" } };
-        try self.host.notify(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostFileSystemInfo), "$acceptProviderInfos", &.{
-            .{ .json = try std_uri.jsonComponents(arena, file_resource) },
-            .{ .json = .{ .integer = self.services.file_service.getCapabilities(file_resource) } },
-        });
-
-        // Workspace folders may have changed while the window awaited Initialized.
-        const current_workspace = try @import("mainThreadWorkspace.zig").workspaceData(arena, self.io, self.services.workspace);
-        const workspace_args = [_]rpc.Arg{ .{ .json = current_workspace }, .{ .json = .{ .bool = @import("mainThreadWorkspace.zig").workspaceTrusted(self.io, self.services.workspace) } } };
-        _ = self.host.requestAwait(
-            self.services.window,
-            arena,
-            ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostWorkspace),
-            "$initializeWorkspace",
-            &workspace_args,
-            null,
-            5_000,
-        ) catch |err| switch (err) {
-            error.RequestFailed => return error.InitializeWorkspaceRejected,
-            else => return err,
-        };
-
-        const configuration_data = try self.services.configurationData(arena);
-        var config_args = [_]rpc.Arg{.{ .json = if (configuration_data == .null) try emptyConfig(arena) else configuration_data }};
-        _ = self.host.requestAwait(
-            self.services.window,
-            arena,
-            ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostConfiguration),
-            "$initializeConfiguration",
-            &config_args,
-            null,
-            5_000,
-        ) catch |err| switch (err) {
-            error.RequestFailed => return error.InitializeConfigurationRejected,
-            else => return err,
-        };
-
-        if (self.configuration_actor) |*actor| try actor.bindConfiguration(self.services.common.configuration, self.services.workspace);
-        try self.syncDocumentModels();
-
-        var delta: std.json.ObjectMap = .empty;
-        try delta.put(arena, "versionId", .{ .integer = 1 });
-        try delta.put(arena, "toRemove", .{ .array = std.json.Array.init(arena) });
-        try delta.put(arena, "toAdd", .{ .array = std.json.Array.init(arena) });
-        try delta.put(arena, "addActivationEvents", .{ .object = .empty });
-        try delta.put(arena, "myToRemove", .{ .array = std.json.Array.init(arena) });
-        try delta.put(arena, "myToAdd", .{ .array = std.json.Array.init(arena) });
-        var start_args = [_]rpc.Arg{.{ .json = .{ .object = delta } }};
-        if (self.terminal_actor) |*actor| try actor.attach();
-        self.eager_start_request = try self.host.call(
-            ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostExtensionService),
-            "$startExtensionHost",
-            &start_args,
-            null,
-            .{ .context = self, .callback = onEagerStartComplete },
-        );
-
-        try self.syncActiveDocument();
-        try self.syncTabs();
-        if (self.views_extension_point) |*point| point.enableActivation();
+    fn bootBarrier(
+        self: *Extensions,
+        arena: Allocator,
+        is_async: bool,
+        identifier: proxyIdentifier.ProxyIdentifier,
+        method: []const u8,
+        args: []const rpc.Arg,
+        timeout_ms: u32,
+        rejected: anyerror,
+    ) !void {
+        if (is_async) {
+            _ = self.host.requestAwait(
+                self.services.window,
+                arena,
+                identifier,
+                method,
+                args,
+                null,
+                timeout_ms,
+            ) catch |err| switch (err) {
+                error.RequestFailed => return rejected,
+                else => return err,
+            };
+        } else {
+            try self.callAndWait(identifier, method, args, timeout_ms, rejected);
+        }
     }
 
     fn onEagerStartComplete(context: *anyopaque, reply: rpc.Reply) void {
@@ -2984,21 +3018,9 @@ pub const Extensions = struct {
     }
 
     fn invokeClipboard(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
-        if (!std.mem.eql(u8, method, "$writeText")) return ext_host_proxy.unsupportedActorReply(protocol.MainThreadClipboard.nid, method, arena);
         const self: *Extensions = @ptrCast(@alignCast(context));
-        if (args.len != 1 or args[0] != .json or args[0].json != .string) return error.InvalidClipboardText;
-        const value = args[0].json.string;
-        const output = std.Io.File.stdout();
-        if (!try output.isTty(self.io)) return error.TerminalClipboardUnavailable;
-        const encoder = std.base64.standard.Encoder;
-        const prefix = "\x1b]52;c;";
-        const size = encoder.calcSize(value.len);
-        const sequence = try arena.alloc(u8, prefix.len + size + 1);
-        @memcpy(sequence[0..prefix.len], prefix);
-        _ = encoder.encode(sequence[prefix.len..][0..size], value);
-        sequence[sequence.len - 1] = 7;
-        try output.writeStreamingAll(self.io, sequence);
-        return .empty;
+        if (self.clipboard_actor) |*actor| return actor.invoke(method, args, arena);
+        return ext_host_proxy.unsupportedActorReply(protocol.MainThreadClipboard.nid, method, arena);
     }
 
     fn invokeMessages(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {

@@ -55,3 +55,60 @@ test "MainThreadLogger: unformatted output preserves byte offsets and metadata" 
     try std.testing.expect((try loggers.getLogger(uri)) == null);
     try std.testing.expectEqualStrings("helloé\n", try files.readFileUri(a, uri));
 }
+
+test "MainThreadLogger: setLogLevel pushes updates and respects default log level" {
+    const allocator = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const path = try std.fs.path.join(a, &.{ root, "level.log" });
+    const uri: std.Uri = .{ .scheme = "file", .path = .{ .raw = path } };
+    const resource = rpc.Arg{ .json = try std_uri.jsonComponents(a, uri) };
+    var disk = DiskFileSystemProvider.init(allocator, io);
+    defer disk.deinit();
+    var files = ProviderFileService.init(allocator);
+    defer files.deinit();
+    const registration = try files.registerProvider("file", disk.interface());
+    defer registration.dispose();
+    var loggers = FileLoggerService.init(allocator, io, files.interface());
+    defer loggers.deinit();
+
+    const LogLevel = @import("../../../../platform/log/common/log.zig").LogLevel;
+    const Spy = struct {
+        calls: usize = 0,
+        last_level: LogLevel = .off,
+        had_resource: bool = false,
+
+        fn setLevel(context: *anyopaque, level: LogLevel, res: ?std.Uri) anyerror!void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.calls += 1;
+            self.last_level = level;
+            self.had_resource = res != null;
+        }
+    };
+    var spy = Spy{};
+    var actor = actor_mod.MainThreadLoggerService.init(&loggers, .{ .context = &spy, .set_log_level = Spy.setLevel });
+    defer actor.deinit();
+    try actor.attach();
+
+    // Omitted logLevel uses service.default_level (.info), not .trace.
+    const opts = rpc.Arg{ .json = try std.json.parseFromSliceLeaky(std.json.Value, a, "{\"id\":\"lvl\"}", .{}) };
+    try std.testing.expect((try actor.invoke("$createLogger", &.{ resource, opts }, a)) == .empty);
+    try std.testing.expectEqual(LogLevel.info, (try loggers.getLogLevel(uri)).?);
+
+    // Changing resource log level notifies the extension host.
+    try std.testing.expect(try loggers.setLogLevel(uri, .debug));
+    try std.testing.expectEqual(@as(usize, 1), spy.calls);
+    try std.testing.expectEqual(LogLevel.debug, spy.last_level);
+    try std.testing.expect(spy.had_resource);
+
+    // Changing default log level notifies with null resource.
+    loggers.setDefaultLogLevel(.warning);
+    try std.testing.expectEqual(@as(usize, 2), spy.calls);
+    try std.testing.expectEqual(LogLevel.warning, spy.last_level);
+    try std.testing.expect(!spy.had_resource);
+}

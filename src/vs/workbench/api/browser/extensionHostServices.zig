@@ -62,6 +62,7 @@ pub const Services = struct {
     /// service. Null keeps the extension host usable in narrow unit fixtures.
     secrets: ?*secrets.SecretStorageService = null,
     storage: storage.IStorageService,
+    theme_service: ?@import("../../../platform/theme/common/themeService.zig").IThemeService = null,
 
     pub fn workspaceFolderPath(self: Services) ?[]const u8 {
         const folders = self.workspace.getWorkspace().folders.items;

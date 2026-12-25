@@ -1643,6 +1643,7 @@ pub const TerminalWorkbench = struct {
             .terminal_completions = &self.terminal_controller.suggest.service,
             .secrets = self.secrets_service,
             .storage = self.storage_service.api,
+            .theme_service = if (self.theme_controller.theme_service) |service| service.interface() else null,
         };
     }
 
