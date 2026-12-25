@@ -40,6 +40,7 @@ const IEditorHoverParticipant = hoverTypes.IEditorHoverParticipant;
 const IEditorHoverRenderContext = hoverTypes.IEditorHoverRenderContext;
 const getHover = @import("./getHover.zig");
 const markdown = @import("../../../common/markdown/markdownTerminalRenderer.zig");
+const markdown_dom = @import("../../../common/markdown/markdownDomRenderer.zig");
 const opener_mod = @import("../../../../platform/opener/common/opener.zig");
 const std_uri = @import("../../../../base/common/stdUri.zig");
 const URI = @import("../../../../base/common/uri.zig").URI;
@@ -668,84 +669,74 @@ pub fn buildMarkdownContents(contents: []const markdown.Content, doc: *ui.Docume
 }
 
 pub fn buildMarkdownContentsWithLinks(contents: []const markdown.Content, doc: *ui.Document, parent: *ui.Node, width: usize, top: usize, opener: ?Opener, on_toggle: ?markdown.Dom.Toggle) !usize {
-    var scratch = std.heap.ArenaAllocator.init(doc.allocator);
-    defer scratch.deinit();
-    const allocator = scratch.allocator();
+    const arena = doc.arena.allocator();
+    const container = try doc.createElement(.div);
+    try container.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = @floatFromInt(top) },
+        .width = .{ .percent = 100 },
+        .display = .flex,
+        .flex_direction = .column,
+        .gap = .{ .row = 1 },
+    });
+    _ = try parent.appendChild(container);
 
-    var row = top;
-    var links: LinkRenderer = .{ .opener = opener };
-    for (contents, 0..) |content, content_index| {
-        if (content_index > 0) row += 1; // blank separator between hover rows
-        var renderer: markdown.Dom = .{ .on_toggle = on_toggle };
-        for (content.lines) |line| {
-            if (!line.visible()) continue;
-            links.previous_target = null;
-            var joins: std.ArrayList(ui.text_selection.Join) = .empty;
-            const rows: []const []const markdown.Span = if (line.rule or line.no_wrap)
-                &.{line.spans}
-            else
-                try markdown.wrapLineWithJoins(allocator, line, width, &joins);
-            for (rows, 0..) |wrapped, index| {
-                const spans = if (index == 0) wrapped else try std.mem.concat(allocator, markdown.Span, &.{ line.continuation, wrapped });
-                const mounted = try renderer.mount(parent, line, spans, rowStyle(row, line), rule_color);
-                row += 1;
-                if (line.rule) continue;
-                try mounted.markSelectable(spans, .{
-                    .join = if (index < joins.items.len) joins.items[index] else .newline,
-                    .synthetic_prefix = if (index == 0) 0 else line.indent,
-                });
-                links.node = null;
-                var inlines: markdown.Mounted.Inlines = .{};
-                for (mounted.spans) |span| {
-                    const dest = try inlines.destination(mounted, span) orelse continue;
-                    if (links.node != null and links.node.?.parent != dest) links.node = null;
-                    try links.append(doc, dest, span);
-                }
-            }
-        }
+    var link_handler: ?markdown_dom.LinkHandler = null;
+    if (opener) |value| {
+        const bridge = try arena.create(HoverLinkBridge);
+        bridge.* = .{ .opener = value, .allocator = doc.allocator };
+        link_handler = .{ .context = bridge, .open = HoverLinkBridge.open };
     }
-    return row - top;
+    var toggle_handler: ?markdown_dom.ToggleHandler = null;
+    if (on_toggle) |value| {
+        const bridge = try arena.create(HoverToggleBridge);
+        bridge.* = .{ .toggle = value };
+        toggle_handler = .{ .context = bridge, .toggled = HoverToggleBridge.toggled };
+    }
+
+    for (contents) |*content| {
+        var mounted = try markdown_dom.renderContent(doc.allocator, doc, container, content, .{
+            .divider = rule_color,
+            .code_background = null,
+            .link_handler = link_handler,
+            .link_filter = if (opener != null) isActionableHoverLinkFilter else null,
+            .link_index_attribute = if (opener != null) "data-markdown-hover-link" else null,
+            .toggle_handler = toggle_handler,
+            .mount_closed_details = true,
+        });
+        defer mounted.deinit();
+    }
+
+    if (doc.defaultView()) |win| {
+        win.ensureLayout() catch {};
+        const h = container.boundingRect().h.snap();
+        if (h > 0) return h;
+    }
+    return heightMarkdownContents(doc.allocator, contents, width);
 }
 
-// Like the browser markdown renderer, link labels carry their destination
-// independently of text layout. The terminal uses a focusable anchor,
-// with a single keyboard stop for a link that wraps onto multiple rows.
-const LinkRenderer = struct {
-    opener: ?Opener,
-    previous_target: ?[]const u8 = null,
-    node: ?*ui.Node = null,
-    index: usize = 0,
+fn isActionableHoverLinkFilter(href: []const u8) bool {
+    return markdown.isActionableHoverLink(href, true);
+}
 
-    fn append(self: *LinkRenderer, doc: *ui.Document, row: *ui.Node, span: markdown.Span) !void {
-        if (span.text.len == 0 and span.role != .break_) return;
-        if (self.opener) |opener| if (span.link) |target| {
-            // Hover parsing only attaches link metadata to actionable links,
-            // so a command target here has already passed the trust check.
-            if (markdown.isActionableHoverLink(target, true)) {
-                const same = if (self.previous_target) |last| std.mem.eql(u8, last, target) else false;
-                if (!same or self.node == null) {
-                    if (!same) self.index += 1;
-                    const link = try doc.createElement(.a);
-                    try link.setAttribute("href", target);
-                    var buffer: [32]u8 = undefined;
-                    try link.setAttribute("data-markdown-hover-link", try std.fmt.bufPrint(&buffer, "{d}", .{self.index}));
-                    try link.setStyle(.{ .pointer = .pointer });
-                    link.setFocusable(!same);
-                    const arena = doc.arena.allocator();
-                    const action = try arena.create(OpenMarkdownLink);
-                    action.* = .{ .opener = opener, .target = try arena.dupe(u8, target) };
-                    try link.addEventListener(.{ .context = action, .click = OpenMarkdownLink.click, .key_down = OpenMarkdownLink.key });
-                    _ = try row.appendChild(link);
-                    self.node = link;
-                }
-                _ = try self.node.?.appendChild(try span.createContent(doc));
-                self.previous_target = target;
-                return;
-            }
-        };
-        _ = try row.appendChild(try span.createNode(doc));
-        self.previous_target = null;
-        self.node = null;
+const HoverLinkBridge = struct {
+    opener: Opener,
+    allocator: Allocator,
+
+    fn open(context: *anyopaque, href: []const u8) void {
+        const self: *const HoverLinkBridge = @ptrCast(@alignCast(context));
+        const action = OpenMarkdownLink{ .opener = self.opener, .target = href };
+        action.openWithAllocator(self.allocator);
+    }
+};
+
+const HoverToggleBridge = struct {
+    toggle: markdown.Dom.Toggle,
+
+    fn toggled(context: *anyopaque, _: *markdown.Details, _: bool) void {
+        const self: *const HoverToggleBridge = @ptrCast(@alignCast(context));
+        self.toggle.changed(self.toggle.context);
     }
 };
 
@@ -753,28 +744,13 @@ const OpenMarkdownLink = struct {
     opener: Opener,
     target: []const u8,
 
-    fn click(context: ?*anyopaque, event: *ui.MouseEvent) void {
-        const self: *OpenMarkdownLink = @ptrCast(@alignCast(context orelse return));
-        event.preventDefault();
-        event.stopPropagation();
-        self.open(event.target orelse return);
-    }
-
-    fn key(context: ?*anyopaque, event: *ui.KeyEvent) void {
-        if (event.key != .enter and !(event.key == .char and event.key.char == ' ')) return;
-        const self: *OpenMarkdownLink = @ptrCast(@alignCast(context orelse return));
-        event.preventDefault();
-        event.stopPropagation();
-        self.open(event.target orelse return);
-    }
-
-    fn open(self: *const OpenMarkdownLink, node: *ui.Node) void {
+    fn openWithAllocator(self: *const OpenMarkdownLink, allocator: Allocator) void {
         const command_prefix = "command:";
         if (self.target.len >= command_prefix.len and std.ascii.eqlIgnoreCase(self.target[0..command_prefix.len], command_prefix)) {
             self.opener.openUrl(self.target, .{ .allow_commands = true }) catch {};
             return;
         }
-        var parsed = URI.parse(node.ownerDocument().allocator, self.target, true) catch return;
+        var parsed = URI.parse(allocator, self.target, true) catch return;
         defer parsed.deinit();
         const resource: std_uri.Components = .{
             .scheme = parsed.scheme,
@@ -789,20 +765,6 @@ const OpenMarkdownLink = struct {
         } else self.opener.open(resource, null);
     }
 };
-
-fn rowStyle(row: usize, line: markdown.Line) ui.Style {
-    return .{
-        .position = .absolute,
-        .left = .{ .cells = 0 },
-        .top = .{ .cells = @floatFromInt(row) },
-        .width = .{ .percent = 100 },
-        .height = .{ .cells = 1 },
-        .white_space = .pre,
-        .overflow = .hidden,
-        .text_align = line.text_align,
-        .background = line.background,
-    };
-}
 
 fn resolveHoverColor(context: *anyopaque, id: []const u8) ?ui.Color {
     const participant: *MarkdownHoverParticipant = @ptrCast(@alignCast(context));
@@ -843,9 +805,13 @@ test "markdown hover: rows carry HTML alignment and background" {
     defer window.deinit();
     const doc = window.document();
     const parent = try doc.createElement(.div);
-    const line = markdown.Line{ .text_align = .center, .background = .{ .r = 1, .g = 2, .b = 3 } };
-    var renderer: markdown.Dom = .{};
-    const row = (try renderer.mount(parent, line, &.{}, rowStyle(0, line), rule_color)).outer;
+    doc.setRoot(parent);
+    var lines = [_]markdown.Line{.{ .text_align = .center, .background = .{ .r = 1, .g = 2, .b = 3 }, .spans = &.{.{ .text = "ok" }} }};
+    var content = markdown.Content{ .arena = std.heap.ArenaAllocator.init(testing.allocator), .lines = &lines };
+    defer content.arena.deinit();
+    var mounted = try markdown_dom.renderContent(testing.allocator, doc, parent, &content, .{ .divider = rule_color });
+    defer mounted.deinit();
+    const row = mounted.root.firstChild().?;
     try testing.expectEqual(ui.TextAlign.center, row.style().text_align.?);
     try testing.expectEqual(ui.Color{ .r = 1, .g = 2, .b = 3 }, row.style().background.?);
 }
@@ -859,13 +825,11 @@ test "markdown hover: ordered and nested list items own their rows" {
     const doc = window.document();
     const parent = try doc.createElement(.div);
     _ = try buildMarkdownContents(&.{content}, doc, parent, 24, 0);
-    const ol = parent.firstChild().?;
-    try testing.expect(ol.tag() == .ol);
+    const ol = descendant(parent, .ol).?;
     try testing.expectEqualStrings("9", ol.getAttribute("start").?);
     const first = ol.firstChild().?;
     try testing.expect(first.tag() == .li);
-    const nested = first.firstChild().?.nextSibling().?;
-    try testing.expect(nested.tag() == .ul);
+    const nested = descendant(first, .ul).?;
     try testing.expect(nested.firstChild().?.tag() == .li);
     const second = first.nextSibling().?;
     try testing.expect(second.tag() == .li);

@@ -69,6 +69,10 @@ pub const RenderOptions = struct {
     active_block_id: u32 = 0,
     active_line_border: ?ui.Color = null,
     link_handler: ?LinkHandler = null,
+    /// Optional predicate restricting which `href` values become interactive `<a>` links.
+    link_filter: ?*const fn ([]const u8) bool = null,
+    /// Optional 1-based attribute stamped on each interactive `<a>` element.
+    link_index_attribute: ?[]const u8 = null,
     toggle_handler: ?ToggleHandler = null,
     copy_button: ?CodeCopyOptions = null,
     image_resolver: ?ImageResolver = null,
@@ -332,6 +336,7 @@ const Builder = struct {
     quote_stack: std.ArrayList(*ui.Node) = .empty,
     dl_node: ?*ui.Node = null,
     open_code: ?OpenCode = null,
+    link_index: usize = 0,
 
     fn deinit(self: *Builder) void {
         if (self.open_code) |*code| code.text.deinit(self.allocator);
@@ -736,13 +741,19 @@ const Builder = struct {
             }
             var dest = parent;
             if (span.link) |href| {
-                if (href.len > 0) {
+                const allowed = href.len > 0 and (self.options.link_filter == null or self.options.link_filter.?(href));
+                if (allowed) {
                     if (active_link != null and std.mem.eql(u8, active_link.?.href, href)) {
                         dest = active_link.?.node;
                     } else {
+                        self.link_index += 1;
                         const a = try self.doc.createElement(.a);
                         try a.addClass(css.Class.markdown_link);
                         try a.setAttribute("href", href);
+                        if (self.options.link_index_attribute) |attr| {
+                            var buf: [24]u8 = undefined;
+                            try a.setAttribute(attr, std.fmt.bufPrint(&buf, "{d}", .{self.link_index}) catch unreachable);
+                        }
                         a.setFocusable(true);
                         if (self.options.link_handler) |handler| {
                             const ctx = try self.doc.arena.allocator().create(LinkListenerCtx);
