@@ -517,13 +517,24 @@ pub const CustomTreeView = struct {
 
         if (message_rows > 0) {
             const message_node = self.message_node orelse blk: {
-                const node = try createCellRun(doc, root);
+                const node = try createFlexSpan(doc, root);
                 self.message_node = node;
                 break :blk node;
             };
-            _ = try setCellRun(message_node, 1, 0, width -| 1, message, .{ .fg = tree_message_foreground });
+            try message_node.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = 0 },
+                .width = .{ .percent = 100 },
+                .height = .{ .cells = 1 },
+                .padding = .{ .left = 1 },
+                .white_space = .pre,
+                .overflow = .hidden,
+                .color = tree_message_foreground,
+            });
+            try message_node.setTextContent(message);
         } else if (self.message_node) |node| {
-            try hideCellRun(node);
+            try hideFlexSpan(node);
         }
 
         const rows = height -| message_rows;
@@ -705,17 +716,20 @@ pub const CustomTreeView = struct {
             .top = .{ .cells = 0 },
             .width = .{ .percent = 100 },
             .height = .{ .percent = 100 },
+            .display = .flex,
+            .align_items = .center,
+            .padding = .{ .left = 1 },
             .overflow = .hidden,
         });
         _ = try container.appendChild(surface);
         template.* = .{
             .row = container,
             .surface = surface,
-            .guides = try createCellRun(doc, surface),
-            .twistie = try createCellRun(doc, surface),
-            .checkbox = try createCellRun(doc, surface),
-            .label = try createCellRun(doc, surface),
-            .description = try createCellRun(doc, surface),
+            .guides = try createFlexSpan(doc, surface),
+            .twistie = try createFlexSpan(doc, surface),
+            .checkbox = try createFlexSpan(doc, surface),
+            .label = try createFlexSpan(doc, surface),
+            .description = try createFlexSpan(doc, surface),
         };
         return @ptrCast(template);
     }
@@ -738,11 +752,6 @@ pub const CustomTreeView = struct {
         const leaf = elements[elements.len - 1];
         const item = leaf.element orelse return;
 
-        const width_f = switch (template.row.style().width orelse .auto) {
-            .cells => |value| value,
-            else => 0,
-        };
-        const width: usize = @intFromFloat(@max(0, width_f));
         const row_bg = if (details.selected)
             (if (details.focused) tree_selected_background else tree_inactive_selected_background)
         else if (details.hovered)
@@ -755,40 +764,59 @@ pub const CustomTreeView = struct {
             .top = .{ .cells = 0 },
             .width = .{ .percent = 100 },
             .height = .{ .percent = 100 },
+            .display = .flex,
+            .align_items = .center,
+            .padding = .{ .left = 1 },
             .overflow = .hidden,
             .background = row_bg,
+            .color = tree_row_foreground,
         });
 
-        // The row template is retained across paints; clear every field before
-        // rebinding it to the current element.
-        try hideCellRun(template.guides);
-        try hideCellRun(template.twistie);
-        try hideCellRun(template.checkbox);
-        try hideCellRun(template.label);
-        try hideCellRun(template.description);
-
-        const base = DomTextStyle{ .fg = tree_row_foreground };
-        const right = width;
-        if (details.render_indent_guides and row_data.depth > 1 and right > 1) {
-            const guides_width = @min((row_data.depth -| 1) * 2, right - 1);
-            var guides: std.ArrayList(u8) = .empty;
-            defer guides.deinit(self.allocator);
-            for (0..row_data.depth -| 1) |_| {
-                try guides.appendSlice(self.allocator, "│ ");
+        const indent_levels = row_data.depth -| 1;
+        if (indent_levels > 0) {
+            try template.guides.setStyle(.{
+                .width = .{ .cells = @floatFromInt(indent_levels * 2) },
+                .flex_shrink = 0,
+                .white_space = .pre,
+                .overflow = .hidden,
+                .color = tree_row_foreground,
+            });
+            if (details.render_indent_guides) {
+                var guides: std.ArrayList(u8) = .empty;
+                defer guides.deinit(self.allocator);
+                for (0..indent_levels) |_| try guides.appendSlice(self.allocator, "│ ");
+                try template.guides.setTextContent(guides.items);
+            } else {
+                try template.guides.setTextContent("");
             }
-            _ = try setCellRun(template.guides, 1, 0, guides_width, guides.items, base);
+        } else {
+            try hideFlexSpan(template.guides);
         }
-        var x: usize = @min(right, 1 + (row_data.depth -| 1) * 2);
-        if (x >= right) return;
-        _ = try setCellRun(template.twistie, x, 0, right - x, if (leaf.has_children)
+
+        try template.twistie.setStyle(.{
+            .width = .{ .cells = 2 },
+            .flex_shrink = 0,
+            .white_space = .pre,
+            .overflow = .hidden,
+            .color = tree_row_foreground,
+        });
+        try template.twistie.setTextContent(if (leaf.has_children)
             icon_presentation.disclosureGlyph(self.icons, !row_data.collapsed)
         else
-            " ", base);
-        x = @min(right, x + 2);
-        if (item.data.checked) |checked| if (x < right) {
-            _ = try setCellRun(template.checkbox, x, 0, right - x, if (checked) "☑" else "☐", base);
-            x = @min(right, x + 2);
-        };
+            " ");
+
+        if (item.data.checked) |checked| {
+            try template.checkbox.setStyle(.{
+                .width = .{ .cells = 2 },
+                .flex_shrink = 0,
+                .white_space = .pre,
+                .overflow = .hidden,
+                .color = tree_row_foreground,
+            });
+            try template.checkbox.setTextContent(if (checked) "☑" else "☐");
+        } else {
+            try hideFlexSpan(template.checkbox);
+        }
 
         var label_text: std.ArrayList(u8) = .empty;
         defer label_text.deinit(self.allocator);
@@ -803,95 +831,39 @@ pub const CustomTreeView = struct {
             }
             label = label_text.items;
         }
-        x += try setCellRun(template.label, x, 0, right - x, label, base);
-        if (x < right and item.data.description.len > 0) {
-            _ = try setCellRun(template.description, x + 1, 0, right - x - 1, item.data.description, .{ .fg = tree_description_foreground });
+        try template.label.setStyle(.{
+            .flex_shrink = 1,
+            .min_width = .{ .cells = 0 },
+            .white_space = .pre,
+            .overflow = .hidden,
+            .color = tree_row_foreground,
+        });
+        try template.label.setTextContent(label);
+
+        if (item.data.description.len > 0) {
+            try template.description.setStyle(.{
+                .padding = .{ .left = 1 },
+                .flex_shrink = 1,
+                .min_width = .{ .cells = 0 },
+                .white_space = .pre,
+                .overflow = .hidden,
+                .color = tree_description_foreground,
+            });
+            try template.description.setTextContent(item.data.description);
+        } else {
+            try hideFlexSpan(template.description);
         }
     }
 };
 
-/// One styled run of cells for the DOM row body. Colors and attributes are the
-/// same terminal theme end states the cell renderer used.
-const DomTextStyle = struct {
-    fg: ui.Color,
-    bg: ?ui.Color = null,
-    bold: bool = false,
-    underline: bool = false,
-    strikethrough: bool = false,
-};
-
-/// Creates one retained absolutely positioned text run.
-fn createCellRun(doc: *ui.Document, parent: *ui.Node) !*ui.Node {
+fn createFlexSpan(doc: *ui.Document, parent: *ui.Node) !*ui.Node {
     const span = try doc.createElement(.span);
-    _ = try span.appendChild(try doc.createText(""));
     _ = try parent.appendChild(span);
     return span;
 }
 
-fn hideCellRun(span: *ui.Node) !void {
+fn hideFlexSpan(span: *ui.Node) !void {
     try span.setStyle(.{ .display = .none });
-}
-
-/// Updates a retained text run and returns the cells it used. The tree row is
-/// a cell layout: indentation, twisties and labels are placed by this view, and
-/// the DOM span is clipped to the accepted cells.
-fn setCellRun(
-    span: *ui.Node,
-    left: usize,
-    top: usize,
-    width: usize,
-    text: []const u8,
-    paint: DomTextStyle,
-) !usize {
-    const clipped = trimRightToFit(text, width);
-    const used = textWidth(clipped);
-    if (used == 0) {
-        try hideCellRun(span);
-        return 0;
-    }
-    try span.setStyle(.{
-        .position = .absolute,
-        .left = .{ .cells = @floatFromInt(left) },
-        .top = .{ .cells = @floatFromInt(top) },
-        .width = .{ .cells = @floatFromInt(used) },
-        .height = .{ .cells = 1 },
-        .white_space = .pre,
-        .overflow = .hidden,
-        .background = paint.bg,
-    });
-    const text_node = span.firstChild() orelse return error.MissingCellRunText;
-    try text_node.setTextContent(clipped);
-    try text_node.setStyle(.{
-        .color = paint.fg,
-        .bold = paint.bold,
-        .underline = paint.underline,
-        .strikethrough = paint.strikethrough,
-    });
-    return used;
-}
-
-fn textWidth(text: []const u8) usize {
-    var width: usize = 0;
-    var offset: usize = 0;
-    while (offset < text.len) {
-        const decoded = ui.dom.decodeAt(text, offset);
-        width += ui.dom.defaultMeasureWidth(decoded.cp);
-        offset += decoded.len;
-    }
-    return width;
-}
-
-fn trimRightToFit(text: []const u8, width: usize) []const u8 {
-    var remaining = width;
-    var offset: usize = 0;
-    while (offset < text.len) {
-        const decoded = ui.dom.decodeAt(text, offset);
-        const cells = ui.dom.defaultMeasureWidth(decoded.cp);
-        if (cells > remaining) break;
-        remaining -= cells;
-        offset += decoded.len;
-    }
-    return text[0..offset];
 }
 
 const tree_row_foreground = ui.Color{ .r = 204, .g = 204, .b = 204 };
