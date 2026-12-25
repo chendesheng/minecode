@@ -476,24 +476,18 @@ pub const QuickPickWidget = struct {
         const border = self.styles.widget_border;
         const frame = try doc.createElement(.div);
         frame.setPointerEvents(false);
-        var frame_style = ui.Style{
+        try frame.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
             .width = .{ .cells = @floatFromInt(layout.width) },
             .height = .{ .cells = @floatFromInt(layout.height) },
             .overflow = .hidden,
-        };
-        if (self.caps.has(.round)) {
-            // Two cells maps to the 32/256-cell native stroke the cell painter
-            // used for the rounded frame.
-            frame_style.border = ui.EdgeDecl.all(2);
-            frame_style.border_style = .rounded;
-            frame_style.border_color = border;
-        }
-        try frame.setStyle(frame_style);
+            .border = ui.EdgeDecl.all(2),
+            .border_style = .rounded,
+            .border_color = border,
+        });
         _ = try root.appendChild(frame);
-        if (!self.caps.has(.round)) try buildGlyphFrame(doc, frame, layout.width, layout.height, border);
     }
 
     fn buildInput(
@@ -1689,31 +1683,6 @@ fn rowButtonCount(entry: model.Item, show: bool, width: usize) usize {
         if (show or button.always_visible) count += 1;
     }
     return @min(count, (width -| 3) / 3);
-}
-
-fn glyphLine(allocator: Allocator, left: []const u8, middle: []const u8, right: []const u8, count: usize) ![]u8 {
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(allocator);
-    try out.appendSlice(allocator, left);
-    for (0..count) |_| try out.appendSlice(allocator, middle);
-    try out.appendSlice(allocator, right);
-    return out.toOwnedSlice(allocator);
-}
-
-/// Box-drawing frame used when the terminal has no native rounded cell border.
-fn buildGlyphFrame(doc: *ui.Document, frame: *ui.Node, width: usize, height: usize, color: ui.Color) !void {
-    if (width < 2 or height < 2) return;
-    const allocator = doc.allocator;
-    const top = try glyphLine(allocator, "╭", "─", "╮", width - 2);
-    defer allocator.free(top);
-    const bottom = try glyphLine(allocator, "╰", "─", "╯", width - 2);
-    defer allocator.free(bottom);
-    _ = try addTextSpan(doc, frame, 0, 0, width, top, .{ .fg = color }, &.{});
-    _ = try addTextSpan(doc, frame, 0, height - 1, width, bottom, .{ .fg = color }, &.{});
-    for (1..height - 1) |row| {
-        _ = try addTextSpan(doc, frame, 0, row, 1, "│", .{ .fg = color }, &.{});
-        _ = try addTextSpan(doc, frame, width - 1, row, 1, "│", .{ .fg = color }, &.{});
-    }
 }
 
 const ProgressGeometry = struct {

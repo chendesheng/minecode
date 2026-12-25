@@ -493,15 +493,11 @@ pub const FilePicker = struct {
         const y = self.rect.y.snap();
         const colors = frameColors(self.theme);
         const frame = try doc.createElement(.div);
-        var frame_style = frameStyle(x, y, width, height, colors.background);
-        if (cell_borders) {
-            frame_style.border = .all(1);
-            frame_style.border_style = .rounded;
-            frame_style.border_color = colors.border;
-        }
+        const frame_style = frameStyle(x, y, width, height, colors.background);
         try frame.setStyle(frame_style);
+        try frame.setDecoration(.{ .rounded_frame = .{ .color = colors.border, .background = colors.background } });
         _ = try layer.appendChild(frame);
-        if (!cell_borders) try buildGlyphFrame(doc, frame, width, height, colors.border);
+        _ = cell_borders;
 
         const body_width = width -| 2;
         const inner_width = ui.ScrollView.contentWidth(body_width, height -| 2, self.tree.count());
@@ -861,15 +857,11 @@ pub const OutlinePicker = struct {
         const y = self.rect.y.snap();
         const colors = frameColors(self.theme);
         const frame = try doc.createElement(.div);
-        var frame_style = frameStyle(x, y, width, height, colors.background);
-        if (cell_borders) {
-            frame_style.border = .all(1);
-            frame_style.border_style = .rounded;
-            frame_style.border_color = colors.border;
-        }
+        const frame_style = frameStyle(x, y, width, height, colors.background);
         try frame.setStyle(frame_style);
+        try frame.setDecoration(.{ .rounded_frame = .{ .color = colors.border, .background = colors.background } });
         _ = try layer.appendChild(frame);
-        if (!cell_borders) try buildGlyphFrame(doc, frame, width, height, colors.border);
+        _ = cell_borders;
 
         const body_width = width -| 2;
         const inner_width = ui.ScrollView.contentWidth(body_width, height -| 2, self.tree.count());
@@ -1959,36 +1951,6 @@ fn ellipsisTextSpan(
     label_style.white_space = .pre;
     try span.setStyle(label_style);
     return span;
-}
-
-/// Mirrors the old cell `paintRoundedFrame` for the sizes the picker renders:
-/// a full `─` top/bottom row with rounded corners and `│` sides.
-fn buildGlyphFrame(doc: *ui.Document, frame: *ui.Node, width: usize, height: usize, color: ui.Color) !void {
-    if (width < 2 or height < 2) return;
-    const allocator = doc.allocator;
-    var top: std.ArrayList(u8) = .empty;
-    defer top.deinit(allocator);
-    try top.appendSlice(allocator, "╭");
-    try appendHorizontal(&top, allocator, width - 2);
-    try top.appendSlice(allocator, "╮");
-    var bottom: std.ArrayList(u8) = .empty;
-    defer bottom.deinit(allocator);
-    try bottom.appendSlice(allocator, "╰");
-    try appendHorizontal(&bottom, allocator, width - 2);
-    try bottom.appendSlice(allocator, "╯");
-    _ = try textSpan(doc, frame, 0, 0, top.items, .{ .color = color });
-    _ = try textSpan(doc, frame, 0, height - 1, bottom.items, .{ .color = color });
-    if (height > 2) {
-        for (1..height - 1) |row| {
-            _ = try textSpan(doc, frame, 0, row, "│", .{ .color = color });
-            _ = try textSpan(doc, frame, width - 1, row, "│", .{ .color = color });
-        }
-    }
-}
-
-fn appendHorizontal(out: *std.ArrayList(u8), allocator: Allocator, count: usize) !void {
-    var index: usize = 0;
-    while (index < count) : (index += 1) try out.appendSlice(allocator, "─");
 }
 
 /// Mirrors the old `drawTextClipped`: keep every codepoint that fits and add
