@@ -66,6 +66,10 @@ const MainThreadLoggerService = @import("./mainThreadLogService.zig").MainThread
 const MainThreadTheming = @import("./mainThreadTheming.zig").MainThreadTheming;
 const MainThreadConsole = @import("./mainThreadConsole.zig").MainThreadConsole;
 const MainThreadTelemetry = @import("./mainThreadTelemetry.zig").MainThreadTelemetry;
+const MainThreadDecorations = @import("./mainThreadDecorations.zig").MainThreadDecorations;
+const MainThreadLocalization = @import("./mainThreadLocalization.zig").MainThreadLocalization;
+const MainThreadUrls = @import("./mainThreadUrls.zig").MainThreadUrls;
+const MainThreadDialogs = @import("./mainThreadDialogs.zig").MainThreadDialogs;
 
 const TerminalInstance = @import("../../contrib/terminal/browser/terminalInstance.zig").TerminalInstance;
 const MainThreadCommands = @import("./mainThreadCommands.zig").MainThreadCommands;
@@ -195,6 +199,10 @@ pub const Extensions = struct {
     clipboard_actor: ?MainThreadClipboard = null,
     theming_actor: ?MainThreadTheming = null,
     telemetry_actor: ?MainThreadTelemetry = null,
+    decorations_actor: ?MainThreadDecorations = null,
+    localization_actor: ?MainThreadLocalization = null,
+    urls_actor: ?MainThreadUrls = null,
+    dialogs_actor: ?MainThreadDialogs = null,
     languages_actor: ?@import("mainThreadLanguages.zig").MainThreadLanguages = null,
     quick_diff_actor: ?MainThreadQuickDiff = null,
     quick_open_actor: ?MainThreadQuickOpen = null,
@@ -900,6 +908,14 @@ pub const Extensions = struct {
         self.theming_actor = MainThreadTheming.init(services.theme_service, .{ .context = self, .on_color_theme_change = onColorThemeChange });
         errdefer self.theming_actor.?.deinit();
         self.telemetry_actor = MainThreadTelemetry.init(.{ .context = self, .initialize_level = initializeTelemetryLevel });
+        self.decorations_actor = MainThreadDecorations.init(allocator, services.decorations_service, .{ .context = self, .request = decorationsRequestAsync });
+        errdefer self.decorations_actor.?.deinit();
+        self.localization_actor = MainThreadLocalization.init(services.file_service);
+        self.urls_actor = MainThreadUrls.init(allocator, .{ .context = self, .handle_external_uri = handleExternalUri });
+        errdefer self.urls_actor.?.deinit();
+        self.dialogs_actor = MainThreadDialogs.init(allocator, services.quick_access.interface());
+        self.dialogs_actor.?.default_dir = services.workspaceFolderPath();
+        errdefer self.dialogs_actor.?.deinit();
         self.file_events_actor = .init(allocator, services.file_service, .{ .context = self, .notify = notifyFileEvents });
         errdefer self.file_events_actor.?.deinit();
         self.progress_actor = .init(allocator, services.progress_service, .{ .context = self, .cancel = cancelProgress });
@@ -1010,6 +1026,9 @@ pub const Extensions = struct {
         if (self.output_actor) |*actor| actor.deinit();
         if (self.logger_actor) |*actor| actor.deinit();
         if (self.theming_actor) |*actor| actor.deinit();
+        if (self.decorations_actor) |*actor| actor.deinit();
+        if (self.urls_actor) |*actor| actor.deinit();
+        if (self.dialogs_actor) |*actor| actor.deinit();
         if (self.file_events_actor) |*actor| actor.deinit();
         if (self.progress_actor) |*actor| actor.deinit();
         self.services.logger_service.clear();
@@ -1307,6 +1326,14 @@ pub const Extensions = struct {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeConsole });
             } else if (nid == protocol.MainThreadTelemetry.nid) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeTelemetry });
+            } else if (nid == protocol.MainThreadDecorations.nid) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeDecorations });
+            } else if (nid == protocol.MainThreadLocalization.nid) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeLocalization });
+            } else if (nid == protocol.MainThreadUrls.nid) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeUrls });
+            } else if (nid == protocol.MainThreadDialogs.nid) {
+                self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeDialogs });
             } else if (nid == protocol.MainThreadMessageService.nid) {
                 self.host.setActor(.{ .nid = nid, .sid = entry.sid }, .{ .context = self, .invoke = invokeMessages });
             } else if (nid == protocol.MainThreadWorkspace.nid) {
@@ -1421,6 +1448,19 @@ pub const Extensions = struct {
 
     fn documentContentRequestAsync(context: *anyopaque, method: []const u8, args: []const rpc.Arg, callback: rpc.ReplyCallback) !@import("../../../base/common/lifecycle.zig").IDisposable {
         return requestActorAsync(context, protocol.ExtHostContext.ExtHostDocumentContentProviders, method, args, callback);
+    }
+
+    fn decorationsRequestAsync(context: *anyopaque, method: []const u8, args: []const rpc.Arg, callback: rpc.ReplyCallback) !@import("../../../base/common/lifecycle.zig").IDisposable {
+        return requestActorAsync(context, protocol.ExtHostContext.ExtHostDecorations, method, args, callback);
+    }
+
+    fn handleExternalUri(context: *anyopaque, handle: u32, uri: std.json.Value) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        try self.host.notify(
+            ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostUrls),
+            "$handleExternalUri",
+            &.{ .{ .json = .{ .integer = handle } }, .{ .json = uri } },
+        );
     }
 
     pub fn requestActorAsync(context: *anyopaque, actor: protocol.ExtHostContext, method: []const u8, args: []const rpc.Arg, callback: rpc.ReplyCallback) !@import("../../../base/common/lifecycle.zig").IDisposable {
@@ -1633,6 +1673,34 @@ pub const Extensions = struct {
 
     fn invokeTelemetry(_: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
         return MainThreadTelemetry.invoke(method, args, arena);
+    }
+
+    fn invokeDecorations(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        if (self.decorations_actor) |*actor| return actor.invoke(method, args, arena);
+        return ext_host_proxy.unsupportedActorReply(protocol.MainThreadDecorations.nid, method, arena);
+    }
+
+    fn invokeLocalization(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        if (self.localization_actor) |*actor| return actor.invoke(method, args, arena);
+        return ext_host_proxy.unsupportedActorReply(protocol.MainThreadLocalization.nid, method, arena);
+    }
+
+    fn invokeUrls(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        if (self.urls_actor) |*actor| return actor.invoke(method, args, arena);
+        return ext_host_proxy.unsupportedActorReply(protocol.MainThreadUrls.nid, method, arena);
+    }
+
+    fn invokeDialogs(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        if (self.dialogs_actor) |*actor| {
+            actor.default_dir = self.services.workspaceFolderPath();
+            self.requestRender();
+            return actor.invoke(method, args, arena);
+        }
+        return ext_host_proxy.unsupportedActorReply(protocol.MainThreadDialogs.nid, method, arena);
     }
 
     fn acceptLanguageIds(context: *anyopaque, language_ids: []const []const u8) !void {

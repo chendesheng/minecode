@@ -8,16 +8,16 @@ const protocol = @import("./extHost.protocol.zig");
 
 /// Main-context actors with a registered handler in `extensionHostAdapter.zig`.
 pub const implemented_main_thread_actors = [_]u8{
-    1,  2,  7,  9,  10, 12, 13, 14, 16, 18, 19, 20, 22, 23, 24, 26, 27, 28,
-    29, 30, 31, 32, 35, 36, 37, 38, 40, 42, 51, 52, 53, 54, 55, 58, 59, 75,
+    1,  2,  7,  9,  10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 22, 23, 24, 26, 27, 28,
+    29, 30, 31, 32, 35, 36, 37, 38, 40, 42, 48, 51, 52, 53, 54, 55, 58, 59, 75, 76,
 };
 
 /// Main-context actors with methods but no handler yet. These requests fail
 /// and notifications are reported as unsupported by the RPC fallback.
 pub const explicitly_unimplemented_main_thread_actors = [_]u8{
-    3,  4,  5,  6,  8,  11, 15, 17, 21, 25, 33, 34, 39, 43, 44, 45, 46,
-    47, 48, 49, 50, 56, 57, 60, 61, 62, 63, 64, 65, 66, 67, 70, 71, 72,
-    73, 74, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89,
+    3,  4,  5,  6,  8,  11, 21, 25, 33, 34, 39, 43, 44, 45, 46, 47,
+    49, 50, 56, 57, 60, 61, 62, 63, 64, 65, 66, 67, 70, 71, 72, 73,
+    74, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89,
 };
 
 /// Zero-method main-context actors that only push notifications to the
@@ -75,6 +75,6 @@ test "extension API coverage ledger partitions the pinned main-thread protocol" 
     try std.testing.expectEqual(@as(usize, 3), expected_push_only);
     try std.testing.expectEqual(expected_method_bearing, implemented_main_thread_actors.len + explicitly_unimplemented_main_thread_actors.len);
     try std.testing.expectEqual(expected_push_only, implemented_push_only_main_thread_actors.len + explicitly_unimplemented_push_only_main_thread_actors.len);
-    try std.testing.expectEqual(@as(usize, 36), implemented_main_thread_actors.len);
-    try std.testing.expectEqual(@as(usize, 50), explicitly_unimplemented_main_thread_actors.len);
+    try std.testing.expectEqual(@as(usize, 40), implemented_main_thread_actors.len);
+    try std.testing.expectEqual(@as(usize, 46), explicitly_unimplemented_main_thread_actors.len);
 }

@@ -1645,6 +1645,7 @@ pub const TerminalWorkbench = struct {
             .storage = self.storage_service.api,
             .theme_service = if (self.theme_controller.theme_service) |service| service.interface() else null,
             .language_catalog = self.language_catalog,
+            .decorations_service = &self.decorations_service,
         };
     }
 
