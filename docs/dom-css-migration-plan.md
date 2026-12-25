@@ -318,9 +318,11 @@ block / inline layout + `text_overflow: .ellipsis` + `*_css.zig` sheets:
 ### Phase 5: Editor Core Virtualization & Automated Boundary Enforcement
 
 1. **Editor view parts**:
-   - Move `terminalEditorView.zig`'s `status_right_box` to flex and replace
-     `editorScrollbar.zig`'s `█`/`▀`/`▄` glyph strings with styled CSS bars /
-     overview marker `div`s.
+   - Move `terminalEditorView.zig`'s `status_right_box` to flex.
+   - Preserve half-cell thumb precision in `editorScrollbar.zig` (using `█`/`▀`/`▄`
+     half-height blocks on the terminal backend so the thumb stays accurate to
+     half-row resolution; if abstracted into `ui/`, keep the terminal backend's
+     half-block renderer while letting a desktop backend draw sub-pixel rects).
    - Encapsulate partial-subtree virtualization behind a `ui` virtual-viewport
      contract instead of `BoxTree.setAutoInvalidate(false)` in `src/`.
 2. **CI Guardrail (`zig build check-workbench`)**:
