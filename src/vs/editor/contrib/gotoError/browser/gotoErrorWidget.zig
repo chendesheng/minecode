@@ -255,16 +255,32 @@ pub const MessageWidget = struct {
         const container = try doc.createElement(.div);
         try container.addClass(css.Class.descriptioncontainer);
         if (self.stale) try container.addClass(css.Class.stale);
-        try container.setStyle(.{ .top = .{ .cells = 0 }, .left = .{ .cells = 0 }, .width = .{ .percent = 100 }, .height = .{ .percent = 100 } });
+        try container.setStyle(.{
+            .top = .{ .cells = 0 },
+            .left = .{ .cells = 0 },
+            .width = .{ .percent = 100 },
+            .height = .{ .percent = 100 },
+            .overflow = .hidden,
+        });
         _ = try body.appendChild(container);
         const label = try std.fmt.allocPrint(self.owner.allocator, "{s}: {s} at {d}:{d}.", .{ markers.MarkerSeverity.toString(marker.severity), marker.message, marker.start_line_number, marker.start_column });
         defer self.owner.allocator.free(label);
         try container.setAttribute("aria-label", label);
+
+        const content = try doc.createElement(.div);
+        try content.setStyle(.{
+            .display = .flex,
+            .flex_direction = .column,
+            .width = .{ .cells = @floatFromInt(@max(self.width, self.longest)) },
+            .translate_x = -@as(f32, @floatFromInt(self.scroll_left)),
+            .translate_y = -@as(f32, @floatFromInt(self.scroll_top)),
+        });
+        _ = try container.appendChild(content);
+
         var lines = std.mem.splitScalar(u8, marker.message, '\n');
-        var index: usize = 0;
-        while (lines.next()) |line| : (index += 1) {
+        while (lines.next()) |line| {
             const last = lines.index == null;
-            const row = (try self.createRow(container, index)) orelse continue;
+            const row = try createRow(content);
             try addText(row, line, null);
             if (last) {
                 if (marker.source) |source| {
@@ -278,10 +294,9 @@ pub const MessageWidget = struct {
                 }
             }
         }
-        if (marker.related_information.len > 0) index += 1;
+        if (marker.related_information.len > 0) _ = try createRow(content);
         for (marker.related_information) |info| {
-            defer index += 1;
-            const row = (try self.createRow(container, index)) orelse continue;
+            const row = try createRow(content);
             const name = try relatedLabel(self.owner.allocator, info);
             defer self.owner.allocator.free(name);
             try self.addLink(row, name, .filename, info.resource, Position.init(info.start_line_number, info.start_column));
@@ -289,10 +304,9 @@ pub const MessageWidget = struct {
         }
     }
 
-    fn createRow(self: *MessageWidget, parent: *ui.Node, index: usize) !?*ui.Node {
-        if (index < self.scroll_top or index >= self.scroll_top + self.height) return null;
+    fn createRow(parent: *ui.Node) !*ui.Node {
         const child = try parent.ownerDocument().createElement(.div);
-        try child.setStyle(.{ .position = .absolute, .left = .{ .cells = @floatCast(-@as(f64, @floatFromInt(self.scroll_left))) }, .top = .{ .cells = @floatFromInt(index - self.scroll_top) }, .width = .{ .cells = @floatFromInt(@max(self.width, self.longest)) }, .height = .{ .cells = 1 }, .white_space = .pre });
+        try child.setStyle(.{ .height = .{ .cells = 1 }, .flex_shrink = 0, .white_space = .pre });
         _ = try parent.appendChild(child);
         return child;
     }
