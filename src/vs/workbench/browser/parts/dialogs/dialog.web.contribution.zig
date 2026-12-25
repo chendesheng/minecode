@@ -1,7 +1,6 @@
 // Port of src/vs/workbench/browser/parts/dialogs/dialog.web.contribution.ts.
-// The native cell dialog consumes the first item in DialogsModel and closes
-// it before displaying the next. Input and frame composition remain at the
-// terminal boundary.
+// The modal DOM dialog consumes the first item in DialogsModel and closes
+// it before displaying the next.
 const std = @import("std");
 const ui = @import("ui");
 const DialogsModel = @import("../../../common/dialogs.zig").DialogsModel;
@@ -9,7 +8,7 @@ const BrowserDialogHandler = @import("dialogHandler.zig").BrowserDialogHandler;
 const ThemeColors = @import("../../themeColors.zig").ThemeColors;
 
 pub const DialogHandlerContribution = struct {
-    pub const overlay_z_index: i32 = 200;
+    pub const overlay_z_index: i32 = ui.dialog.overlay_z_index;
 
     allocator: std.mem.Allocator,
     model: *DialogsModel,
@@ -18,7 +17,6 @@ pub const DialogHandlerContribution = struct {
     current_id: ?usize = null,
     window: ?*ui.Window = null,
     pointer: ?*ui.Pointer = null,
-    overlay: ?ui.Window.OverlayRegistration = null,
     cursor_provider: ?ui.Window.CursorRegistration = null,
     will_show: usize,
     did_show: usize,
@@ -85,14 +83,7 @@ pub const DialogHandlerContribution = struct {
 
     fn mountOverlay(self: *DialogHandlerContribution) !void {
         const window = self.window orelse return;
-        if (self.overlay == null) {
-            self.overlay = try window.addOverlay(.{
-                .context = self,
-                .paint = paintOverlay,
-                .z_index = overlay_z_index,
-                .modal = true,
-            });
-        }
+        if (self.current) |dialog| try dialog.mount(window.document());
         if (self.cursor_provider == null) {
             self.cursor_provider = window.addCursorProvider(.{
                 .context = self,
@@ -103,10 +94,7 @@ pub const DialogHandlerContribution = struct {
     }
 
     fn detachOverlay(self: *DialogHandlerContribution) void {
-        if (self.overlay) |reg| {
-            self.overlay = null;
-            if (self.window) |window| window.removeOverlay(reg);
-        }
+        if (self.current) |dialog| dialog.unmount();
         if (self.cursor_provider) |reg| {
             self.cursor_provider = null;
             if (self.window) |window| window.removeCursorProvider(reg);
@@ -118,9 +106,10 @@ pub const DialogHandlerContribution = struct {
         return if (self.current != null) .suppress else .pass;
     }
 
-    fn paintOverlay(context: *anyopaque, target: ui.Window.OverlayTarget) anyerror!void {
-        const self: *DialogHandlerContribution = @ptrCast(@alignCast(context));
-        if (self.current) |dialog| target.paintDialog(dialog);
+    pub fn renderForPresentation(self: *DialogHandlerContribution) void {
+        const dialog = self.current orelse return;
+        const window = self.window orelse return;
+        dialog.mount(window.document()) catch {};
     }
 
     fn processDialogs(self: *DialogHandlerContribution) !void {
@@ -134,21 +123,28 @@ pub const DialogHandlerContribution = struct {
         if (first) |item| {
             const dialog = try self.handler.show(self.allocator, item.args);
             errdefer dialog.deinit();
-            try self.mountOverlay();
             self.current = dialog;
             self.current_id = item.id;
+            errdefer {
+                self.current = null;
+                self.current_id = null;
+            }
+            try self.mountOverlay();
         }
     }
 
     pub fn setThemeColors(self: *DialogHandlerContribution, palette: ?*const ThemeColors) void {
         self.handler.setThemeColors(palette);
-        if (self.current) |dialog| dialog.theme = self.handler.theme;
+        if (self.current) |dialog| {
+            dialog.theme = self.handler.theme;
+            dialog.syncDom() catch {};
+        }
     }
 
     pub fn handleKey(self: *DialogHandlerContribution, event: *ui.KeyEvent) bool {
         const dialog = self.current orelse return false;
         switch (dialog.handleKey(event)) {
-            .none => {},
+            .none => dialog.syncDom() catch {},
             .activate => |index| self.close(index),
             .cancel => self.close(null),
         }
@@ -157,7 +153,11 @@ pub const DialogHandlerContribution = struct {
 
     pub fn handleMouse(self: *DialogHandlerContribution, event: *ui.MouseEvent) bool {
         const dialog = self.current orelse return false;
-        if (dialog.handleMouse(event)) |index| self.close(index);
+        if (dialog.handleMouse(event)) |index| {
+            self.close(index);
+        } else {
+            dialog.syncDom() catch {};
+        }
         return true;
     }
 

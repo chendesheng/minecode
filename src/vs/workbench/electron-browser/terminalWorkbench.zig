@@ -2461,6 +2461,7 @@ pub const TerminalWorkbench = struct {
         self.statusbar.main_part.renderForPresentation();
         self.editor_drop_target.renderForPresentation();
         self.quick_access.renderForPresentation();
+        self.dialog_handler.renderForPresentation();
     }
 
     pub fn resize(self: *TerminalWorkbench, cols: usize, rows: usize) !void {

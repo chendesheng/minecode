@@ -466,6 +466,10 @@ pub const Document = struct {
     /// Listeners registered on the owning window. The event path invokes the
     /// window outside the document, so they share the document's generation.
     window_listeners: std.ArrayList(event.ListenerEntry) = .empty,
+    /// Active DOM modal layers (e.g. Dialog, ContextMenu). Checked by `Window`
+    /// so pointer hit testing treats the document as modal without needing a
+    /// `CellGrid` overlay callback.
+    modal_layers: std.ArrayList(*Node) = .empty,
     /// The owning `ui.Window`, set when that window exposes the document.
     /// Stored without a type dependency so the document stays independent of
     /// window construction; use `ui.windowOf(document)` for the typed view.
@@ -664,9 +668,30 @@ pub const Document = struct {
         self.pool_512.deinit(self.allocator);
         self.document_listeners.deinit(self.allocator);
         self.window_listeners.deinit(self.allocator);
+        self.modal_layers.deinit(self.allocator);
         self.images.deinit();
         self.class_styles.deinit(self.allocator);
         self.arena.deinit();
+    }
+
+    pub fn hasModalLayer(self: *const Document) bool {
+        return self.modal_layers.items.len > 0;
+    }
+
+    pub fn addModalLayer(self: *Document, node: *Node) !void {
+        for (self.modal_layers.items) |existing| {
+            if (existing == node) return;
+        }
+        try self.modal_layers.append(self.allocator, node);
+    }
+
+    pub fn removeModalLayer(self: *Document, node: *Node) void {
+        for (self.modal_layers.items, 0..) |existing, index| {
+            if (existing == node) {
+                _ = self.modal_layers.orderedRemove(index);
+                return;
+            }
+        }
     }
 
     /// Attaches or replaces the kitty runtime used for `src` images. The store
@@ -713,6 +738,7 @@ pub const Document = struct {
         self.active_element = null;
         self.text_cursor = null;
         self.hover_target = null;
+        self.modal_layers.clearRetainingCapacity();
         self.pointer_capture = null;
         self.text_selection = .{};
         self.selected_text_rows = 0;

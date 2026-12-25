@@ -556,8 +556,9 @@ pub const Window = struct {
     }
 
     /// Terminal counterpart of Document.activeModalDialog. The painter
-    /// owns the top layer, including menus rendered outside the DOM.
+    /// owns the top layer, including modal DOM layers and legacy overlays.
     pub fn hasModalOverlay(self: *const Window) bool {
+        if (self.doc.hasModalLayer()) return true;
         var layers = std.mem.reverseIterator(self.overlays.items);
         while (layers.next()) |entry| if (entry.layer.modal) return true;
         return false;
