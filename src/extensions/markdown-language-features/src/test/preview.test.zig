@@ -370,16 +370,23 @@ pub fn Tests(comptime terminal_workbench: type, comptime createView: anytype) ty
             try std.testing.expectEqualStrings("shot.png", placement.url);
             try std.testing.expect(preview.images.entryForSrc("shot.png") != null);
             const preview_tree = preview.content_root.?;
+            const ImgWalker = struct {
+                fn collect(root_node: *ui.Node, count: *usize, tree_x: f64, p: anytype) !void {
+                    var child = root_node.firstChild();
+                    while (child) |node| : (child = node.next) {
+                        if (node.isElement() and node.tag() == .img) {
+                            count.* += 1;
+                            const rect = node.boundingRect();
+                            try std.testing.expectEqual(tree_x + @as(f64, @floatFromInt(1 + p.col)), rect.floatX());
+                            try std.testing.expectEqual(@as(f64, @floatFromInt(p.cols)), rect.floatW());
+                            try std.testing.expectEqual(@as(f64, @floatFromInt(p.rows)), rect.floatH());
+                        }
+                        try collect(node, count, tree_x, p);
+                    }
+                }
+            };
             var image_nodes: usize = 0;
-            var child = preview_tree.firstChild();
-            while (child) |node| : (child = node.next) {
-                if (!node.isElement() or node.tag() != .img) continue;
-                image_nodes += 1;
-                const rect = node.boundingRect();
-                try std.testing.expectEqual(preview_tree.boundingRect().floatX() + @as(f64, @floatFromInt(1 + placement.col)), rect.floatX());
-                try std.testing.expectEqual(@as(f64, @floatFromInt(placement.cols)), rect.floatW());
-                try std.testing.expectEqual(@as(f64, @floatFromInt(placement.rows)), rect.floatH());
-            }
+            try ImgWalker.collect(preview_tree, &image_nodes, preview_tree.boundingRect().floatX(), placement);
             try std.testing.expectEqual(@as(usize, 1), image_nodes);
         }
 

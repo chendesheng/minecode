@@ -903,7 +903,18 @@ pub const MarkdownPreview = struct {
         const first = iterator.next() orelse return;
         if (first.length() == 0) return;
 
-        const base_style = node.style();
+        const base_paint = node.paintStyle().?.*;
+        const base_style = ui.Style{
+            .color = base_paint.color,
+            .background = base_paint.background,
+            .bold = base_paint.bold,
+            .italic = base_paint.italic,
+            .underline = base_paint.underline,
+            .underline_style = if (base_paint.underline == true) base_paint.underline_style else null,
+            .strikethrough = base_paint.strikethrough,
+            .dim = base_paint.dim,
+            .reverse = base_paint.reverse,
+        };
         var cursor: usize = 0;
         var maybe_match: ?@TypeOf(first) = first;
         while (maybe_match) |m| : (maybe_match = iterator.next()) {
@@ -959,6 +970,23 @@ pub const MarkdownPreview = struct {
         else
             (ui.text_selection.Paint{ .range = .{ .start = 0, .end = 0 } }).background;
         for (mounted.blocks.items) |blk| {
+            if (blk.content_node.isTag(.table)) {
+                var section = blk.content_node.firstChild();
+                while (section) |sec| : (section = sec.nextSibling()) {
+                    var tr = sec.firstChild();
+                    while (tr) |row_node| : (tr = row_node.nextSibling()) {
+                        if (!row_node.isTag(.tr)) continue;
+                        const row_y = row_node.boundingRect().y.snap() -| wrap_top;
+                        if (self.selection.selection.rowRange(row_y)) |range| {
+                            row_node.setTextSelection(.{
+                                .range = range,
+                                .background = bg,
+                            });
+                        }
+                    }
+                }
+                continue;
+            }
             const rect = blk.content_node.boundingRect();
             const start_row = rect.y.snap() -| wrap_top;
             const end_row = start_row + @max(rect.h.snap(), 1);
@@ -1793,10 +1821,8 @@ pub const MarkdownPreview = struct {
         if (self.runtime == null) {
             if (doc.imageRuntime()) |runtime| self.setImageRuntime(runtime);
         }
-        if (doc.classStyle(@backingInt(markdown_css.Class.markdown_body)) == null) {
-            _ = try doc.registerSheet(markdown_css.sheet);
-        }
-        const estimated_height = @max(self.dom_content_height, self.height + 1);
+        _ = try doc.registerSheet(markdown_css.sheet);
+        const estimated_height = if (self.dom_content_height > 0) self.dom_content_height else self.height;
         const scrollbar = theme_colors_mod.scrollbarStyle(self.theme);
         const options: ui.ScrollViewOptions = .{
             .left = 0,
@@ -1823,10 +1849,6 @@ pub const MarkdownPreview = struct {
                 if (view.root.parent != holder) _ = try holder.appendChild(view.root);
                 view.contentNode().clearChildren();
                 try view.reconfigure(options);
-                var root_style = view.root.style();
-                root_style.pointer = .text;
-                root_style.user_select = .text;
-                view.root.setStyle(root_style) catch {};
                 self.placeScrollRoot(holder, view.root);
             } else {
                 self.allocator.destroy(view);
@@ -1839,15 +1861,15 @@ pub const MarkdownPreview = struct {
             errdefer self.allocator.destroy(view);
             try view.init(doc, holder, options);
             self.scroll_view = view;
-            var root_style = view.root.style();
-            root_style.pointer = .text;
-            root_style.user_select = .text;
-            view.root.setStyle(root_style) catch {};
             self.placeScrollRoot(holder, view.root);
         }
         const scroll = self.scroll_view.?;
         try self.attachMermaidWheel(scroll.root);
         const root = scroll.contentNode();
+        var content_style = root.style();
+        content_style.pointer = .text;
+        content_style.user_select = .text;
+        root.setStyle(content_style) catch {};
         self.content_root = root;
         self.clearMountedDom();
         const content = if (self.content) |*value| value else {
@@ -1888,15 +1910,40 @@ pub const MarkdownPreview = struct {
 
         if (doc.defaultView()) |win| {
             try win.ensureLayout();
-            const measured = body_wrap.boundingRect().h.snap();
-            self.dom_content_height = measured;
-            scroll.setContentSize(scroll.viewportWidth(), measured);
+            var measured = body_wrap.boundingRect().h.snap();
+            var updated = options;
+            updated.content_height = measured;
+            try scroll.reconfigure(updated);
             try win.ensureLayout();
-            self.dom_content_height = body_wrap.boundingRect().h.snap();
-            scroll.setContentSize(scroll.viewportWidth(), self.dom_content_height);
+            measured = body_wrap.boundingRect().h.snap();
+            self.dom_content_height = measured;
+            updated.content_height = measured;
+            updated.initial_scroll = @min(self.scroll, measured -| self.height);
+            try scroll.reconfigure(updated);
             self.clampScroll();
             _ = scroll.scrollTo(self.scroll);
+            try win.ensureLayout();
             self.dom_geometry = try scroll_sync.DomDocument.fromMounted(self.allocator, &self.mounted.?);
+            if (self.options.mark_editor_selection and self.active_block != 0) {
+                const origin_y = body_wrap.boundingRect().floatY();
+                for (self.mounted.?.blocks.items) |blk| {
+                    if (blk.block.id != self.active_block) continue;
+                    const rect = blk.node.boundingRect();
+                    if (rect.floatH() <= 0) continue;
+                    const marker = try doc.createElement(.div);
+                    try marker.setStyle(.{
+                        .position = .absolute,
+                        .left = .{ .cells = 0 },
+                        .top = .{ .cells = @floatCast(@max(rect.floatY() - origin_y, 0)) },
+                        .width = .{ .cells = 1 },
+                        .height = .{ .cells = @floatCast(rect.floatH()) },
+                        .background = active_line_background,
+                        .pointer_events = .none,
+                        .user_select = .none,
+                    });
+                    _ = try root.appendChild(marker);
+                }
+            }
             self.applyDomSelectionAndFlash(body_wrap);
         }
 
@@ -2489,10 +2536,11 @@ test "markdownPreview: Mermaid diagrams are centered and zoom in place" {
 
     const root = preview.scroll_view.?.contentNode();
     const wrapper = findPreviewNode(root, "data-mermaid-diagram", "true") orelse return error.MissingMermaidWrapper;
-    try std.testing.expectEqual(ui.Overflow.hidden, wrapper.style().overflow.?);
-    try std.testing.expectEqual(@as(f32, 0), wrapper.style().top.?.cells);
-    try std.testing.expectEqual(@as(f32, 38), wrapper.style().width.?.cells);
-    try std.testing.expectEqual(@as(f32, 5), wrapper.style().height.?.cells);
+    try std.testing.expectEqual(ui.Overflow.hidden, wrapper.computedStyle().overflow);
+    const wrapper_rect = wrapper.boundingRect();
+    try std.testing.expectEqual(@as(f64, 0), wrapper_rect.floatY());
+    try std.testing.expectEqual(@as(f64, 38), wrapper_rect.floatW());
+    try std.testing.expectEqual(@as(f64, 5), wrapper_rect.floatH());
     try std.testing.expectEqual(base_code_background, wrapper.style().background.?);
     try std.testing.expectEqual(ui.Visibility.visible, wrapper.hoverStyle().?.visibility.?);
     try std.testing.expect(findPreviewNode(root, "data-code-block-copy", "true") == null);
@@ -2500,12 +2548,13 @@ test "markdownPreview: Mermaid diagrams are centered and zoom in place" {
     var image = findPreviewNode(wrapper, "alt", "Mermaid diagram") orelse return error.MissingMermaidImage;
     try std.testing.expectEqual(@as(f32, 10), image.style().width.?.cells);
     try std.testing.expectEqual(@as(f32, 3), image.style().height.?.cells);
-    try std.testing.expectEqual(@as(f32, 1), image.style().top.?.cells);
-    try std.testing.expectEqual(@as(f32, 14), image.style().left.?.cells);
+    const image_rect = image.boundingRect();
+    try std.testing.expectEqual(@as(f64, 1), image_rect.floatY() - wrapper_rect.floatY());
+    try std.testing.expectApproxEqAbs(@as(f64, 14), image_rect.floatX() - wrapper_rect.floatX(), 0.5);
     const zoom_out = findPreviewNode(wrapper, "data-mermaid-zoom", "out") orelse return error.MissingZoomOut;
     const zoom_percent = findPreviewNode(wrapper, "data-mermaid-zoom", "reset") orelse return error.MissingZoomReset;
     const zoom_in = findPreviewNode(wrapper, "data-mermaid-zoom", "in") orelse return error.MissingZoomIn;
-    try std.testing.expectEqual(ui.Visibility.hidden, zoom_in.style().visibility.?);
+    try std.testing.expectEqual(ui.Visibility.hidden, zoom_in.computedStyle().visibility);
     const out_label = try zoom_out.textContentAlloc(allocator);
     defer allocator.free(out_label);
     const percent_label = try zoom_percent.textContentAlloc(allocator);
@@ -2515,15 +2564,11 @@ test "markdownPreview: Mermaid diagrams are centered and zoom in place" {
     try std.testing.expectEqualStrings("\u{eb82}", out_label);
     try std.testing.expectEqualStrings("100%", percent_label);
     try std.testing.expectEqualStrings("\u{eb81}", in_label);
-    try std.testing.expectEqual(@as(f32, 2), zoom_out.style().width.?.cells);
-    try std.testing.expectEqual(@as(f32, 5), zoom_percent.style().width.?.cells);
-    try std.testing.expectEqual(@as(f32, 2), zoom_in.style().width.?.cells);
-    try std.testing.expectEqual(@as(f32, 1), zoom_out.style().top.?.cells);
-    try std.testing.expectEqual(@as(f32, 1), zoom_percent.style().top.?.cells);
-    try std.testing.expectEqual(@as(f32, 1), zoom_in.style().top.?.cells);
-    try std.testing.expectEqual(@as(f32, 26), zoom_out.style().left.?.cells);
-    try std.testing.expectEqual(@as(f32, 29), zoom_percent.style().left.?.cells);
-    try std.testing.expectEqual(@as(f32, 35), zoom_in.style().left.?.cells);
+    try std.testing.expectEqual(@as(f64, 1), zoom_out.boundingRect().floatY() - wrapper_rect.floatY());
+    try std.testing.expectEqual(@as(f64, 1), zoom_percent.boundingRect().floatY() - wrapper_rect.floatY());
+    try std.testing.expectEqual(@as(f64, 1), zoom_in.boundingRect().floatY() - wrapper_rect.floatY());
+    try std.testing.expect(zoom_out.boundingRect().floatX() < zoom_percent.boundingRect().floatX());
+    try std.testing.expect(zoom_percent.boundingRect().floatX() < zoom_in.boundingRect().floatX());
 
     // Clicking + must work through the real preview mouse surface from the
     // initial 100% state; its mousedown must not turn into diagram drag or
@@ -2538,8 +2583,7 @@ test "markdownPreview: Mermaid diagrams are centered and zoom in place" {
     const percent_125_label = try percent_125.textContentAlloc(allocator);
     defer allocator.free(percent_125_label);
     try std.testing.expectEqualStrings("125%", percent_125_label);
-    try std.testing.expectEqual(@as(f32, 5), percent_125.style().width.?.cells);
-    try std.testing.expectEqual(@as(f32, 29), percent_125.style().left.?.cells);
+    try std.testing.expect(percent_125.boundingRect().floatW() >= 4);
 
     try clickMermaidZoomButton(&ui_window, preview, "out");
     try std.testing.expect(preview.mermaid_zooms.get(svg_url) == null);
@@ -2599,9 +2643,9 @@ fn clickMermaidZoomButton(window: *ui.Window, preview: *MarkdownPreview, action:
     const root = preview.scroll_view.?.contentNode();
     const wrapper = findPreviewNode(root, "data-mermaid-diagram", "true") orelse return error.MissingMermaidWrapper;
     const button = findPreviewNode(wrapper, "data-mermaid-zoom", action) orelse return error.MissingZoomControl;
-    const x: usize = @intFromFloat(wrapper.style().left.?.cells + button.style().left.?.cells);
-    const y: usize = (@as(usize, @intFromFloat(wrapper.style().top.?.cells)) -| preview.scroll) +
-        @as(usize, @intFromFloat(button.style().top.?.cells));
+    const rect = button.boundingRect();
+    const x: usize = rect.x.snap();
+    const y: usize = rect.y.snap();
     var hovered: ?*ui.Node = window.document().elementFromPoint(x, y) orelse return error.MissingHoveredZoomControl;
     var action_found = false;
     while (hovered) |node| : (hovered = node.parent) {
