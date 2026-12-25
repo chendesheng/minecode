@@ -351,7 +351,7 @@ pub const Controller = struct {
             self.tree_find.query[0..self.tree_find.query_len]
         else
             self.list_search.query[0..self.list_search.query_len];
-        doc.text_cursor = .{ .owner = input, .column = dom_text.textCellWidth(query) };
+        doc.setTextCaret(input, .{ .column = dom_text.textCellWidth(query) });
     }
 
     fn hideTitle(self: *Controller, restore: bool) void {

@@ -398,6 +398,15 @@ fn rarePoolSetNext(item: *NodeRareData, next: ?*NodeRareData) void {
 
 const max_pool_retain_bytes: usize = 4 * 1024 * 1024;
 
+/// Caret specification published by a focused DOM control (editor, terminal,
+/// or custom text input) in its own content-box coordinates.
+pub const TextCaret = struct {
+    column: usize,
+    row: usize = 0,
+    shape: @import("../terminal/screen.zig").CursorShape = .bar,
+    blinking: bool = true,
+};
+
 pub const Document = struct {
     allocator: std.mem.Allocator,
     arena: std.heap.ArenaAllocator,
@@ -1038,6 +1047,20 @@ pub const Document = struct {
     pub fn clearTextCursor(self: *Document, owner: *Node) void {
         if (self.text_cursor) |cursor| {
             if (cursor.owner == owner) self.text_cursor = null;
+        }
+    }
+
+    pub fn setTextCaret(self: *Document, owner: *Node, caret: ?TextCaret) void {
+        if (caret) |value| {
+            self.text_cursor = .{
+                .owner = owner,
+                .column = value.column,
+                .row = value.row,
+                .shape = value.shape,
+                .blinking = value.blinking,
+            };
+        } else {
+            self.clearTextCursor(owner);
         }
     }
 

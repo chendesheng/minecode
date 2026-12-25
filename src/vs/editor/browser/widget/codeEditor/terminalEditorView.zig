@@ -28,7 +28,7 @@ pub const Cell = struct {
 
 /// Hardware-cursor shape and blink state exposed to the workbench cursor sync.
 pub const CursorStyle = struct {
-    shape: ui.screen.CursorShape,
+    shape: ui.CursorShape,
     blinking: bool,
 };
 

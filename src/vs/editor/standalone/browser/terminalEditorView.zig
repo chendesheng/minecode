@@ -400,7 +400,7 @@ pub const View = struct {
     /// Absolute terminal column of the primary caret.
     cursor_col: usize = 0,
     /// Presentation of the primary caret for the terminal hardware cursor.
-    cursor_shape: ui.screen.CursorShape = .block,
+    cursor_shape: ui.CursorShape = .block,
     cursor_blinking: bool = true,
     cursor_visible: bool = true,
     /// Width of the rightmost cells reserved for the combined overview ruler
@@ -2171,7 +2171,7 @@ pub const View = struct {
 
     pub const CursorPresentation = struct {
         cell: Cell,
-        shape: ui.screen.CursorShape,
+        shape: ui.CursorShape,
         blinking: bool,
     };
 
@@ -2215,13 +2215,12 @@ pub const View = struct {
         // the hardware cursor so the cell colors are not overpainted.
         if (self.editor.cursorColorsOverride() != null and self.cursor_shape == .block) return doc.clearTextCursor(root);
         const cell = self.localCursorCell() orelse return doc.clearTextCursor(root);
-        doc.text_cursor = .{
-            .owner = root,
+        doc.setTextCaret(root, .{
             .row = cell.row,
             .column = cell.col,
             .shape = self.cursor_shape,
             .blinking = self.cursor_blinking,
-        };
+        });
     }
 
     fn localCursorCell(self: *View) ?Cell {
@@ -3325,7 +3324,7 @@ fn applyCursorColorOverride(
     }
 }
 
-fn cursorShapeOf(style: editor_options.TextEditorCursorStyle) ui.screen.CursorShape {
+fn cursorShapeOf(style: editor_options.TextEditorCursorStyle) ui.CursorShape {
     return switch (style) {
         .Line, .LineThin => .bar,
         .Block, .BlockOutline => .block,

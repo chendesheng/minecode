@@ -106,7 +106,7 @@ pub fn publishCursor(emulator: *const TerminalEmulator, owner: *ui.Node, left: u
     if (doc.focusedElement() != owner) return;
     const rect = ui.Rect.fromFloats(@floatFromInt(left), @floatFromInt(top), @floatFromInt(width), @floatFromInt(height));
     const cursor = cursorCell(emulator, rect) orelse return doc.clearTextCursor(owner);
-    doc.text_cursor = .{ .owner = owner, .column = cursor.col, .row = cursor.row, .shape = .block };
+    doc.setTextCaret(owner, .{ .column = cursor.col, .row = cursor.row, .shape = .block });
 }
 
 /// Reports the shell cursor in the supplied rectangle when visible in the viewport.
