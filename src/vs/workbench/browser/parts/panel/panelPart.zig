@@ -136,12 +136,12 @@ pub const PanelPart = struct {
     /// Window deadline used by the upstream 800 ms drag-over activation.
     activation_task: window_mod.Task = .{},
     drag_pointer: ?*ui.Pointer = null,
-    /// Tab drag session and the current insert target. The session owns the
-    /// cell drag image; the part owns the target/insertion feedback.
+    /// Tab drag session and the current insert target. The part owns the
+    /// DOM drag ghost node and the target/insertion feedback.
     drag: CompositeDrag = .{},
     drag_target: ?DragTarget = null,
-    drag_overlay_window: ?*ui.Window = null,
-    drag_overlay: ?ui.Window.OverlayRegistration = null,
+    drag_ghost: ?*ui.Node = null,
+    drag_ghost_width: usize = 0,
     /// The tab pressed by the current mouse gesture (activation on release,
     /// like the browser action bar's click).
     pressed_tab: ?[]const u8 = null,
@@ -1032,7 +1032,7 @@ pub const PanelPart = struct {
         if (self.dragActive()) {
             if (self.drag_pointer) |pointer| pointer.* = .default;
         }
-        self.unmountDragOverlay();
+        self.destroyDragGhost();
         self.pressed_tab = null;
         self.activation_task.schedule(null);
         const had_target = self.drag_target != null;
@@ -1044,30 +1044,68 @@ pub const PanelPart = struct {
         }
     }
 
-    fn mountDragOverlay(self: *PanelPart) void {
-        if (self.drag_overlay != null) return;
-        const parent = self.base.parent orelse return;
-        const window = ui.Window.windowOf(parent.ownerDocument()) orelse return;
-        self.drag_overlay = window.addOverlay(.{
-            .context = self,
-            .paint = paintDragOverlay,
+    fn createDragGhost(self: *PanelPart, source: *ui.Node) void {
+        self.destroyDragGhost();
+        const doc = source.ownerDocument();
+        const root = doc.root orelse return;
+        const width = @min(source.boundingRect().w.snap(), doc.cols);
+        if (width == 0) return;
+
+        const ghost = doc.createElement(.div) catch return;
+        errdefer ghost.remove();
+        const source_style = source.style();
+        const title_bg = if (self.base.title_area) |area| area.style().background else null;
+        ghost.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .cells = @floatFromInt(width) },
+            .height = .{ .cells = 1 },
             .z_index = 300,
+            .pointer_events = .none,
+            .display = .flex,
+            .flex_direction = .row,
+            .align_items = .center,
+            .overflow = .hidden,
+            .padding = source_style.padding,
+            .background = source_style.background orelse title_bg,
+            .color = source_style.color,
         }) catch return;
-        self.drag_overlay_window = window;
-    }
 
-    fn unmountDragOverlay(self: *PanelPart) void {
-        const reg = self.drag_overlay orelse return;
-        self.drag_overlay = null;
-        if (self.drag_overlay_window) |window| window.removeOverlay(reg);
-        self.drag_overlay_window = null;
-    }
-
-    fn paintDragOverlay(context: *anyopaque, target: ui.Window.OverlayTarget) anyerror!void {
-        const self: *PanelPart = @ptrCast(@alignCast(context));
-        if (self.drag.dragImage(target.cols(), target.rows(), true)) |drag| {
-            try target.paintDragImage(drag);
+        var child = source.firstChild();
+        while (child) |item| : (child = item.nextSibling()) {
+            if (!item.isElement()) continue;
+            if (item.style().position == .absolute) continue;
+            const span = doc.createElement(.span) catch return;
+            span.setStyle(item.style()) catch return;
+            if (item.firstChild()) |text_node| {
+                if (text_node.kind() == .text) {
+                    _ = span.appendText(text_node.textData()) catch return;
+                }
+            }
+            _ = ghost.appendChild(span) catch return;
         }
+        _ = root.appendChild(ghost) catch return;
+        self.drag_ghost = ghost;
+        self.drag_ghost_width = width;
+        self.positionDragGhost();
+    }
+
+    fn positionDragGhost(self: *PanelPart) void {
+        const ghost = self.drag_ghost orelse return;
+        const doc = ghost.ownerDocument();
+        const origin = self.drag.dragImageOrigin(doc.cols, doc.rows, self.drag_ghost_width, 1, true);
+        var style = ghost.style();
+        style.left = .{ .cells = @floatFromInt(origin.x) };
+        style.top = .{ .cells = @floatFromInt(origin.y) };
+        if (!std.meta.eql(style, ghost.style())) ghost.setStyle(style) catch {};
+    }
+
+    fn destroyDragGhost(self: *PanelPart) void {
+        const ghost = self.drag_ghost orelse return;
+        self.drag_ghost = null;
+        self.drag_ghost_width = 0;
+        ghost.remove();
     }
 
     /// Host for `ui.DragSession`: maps the pointer to the upstream insert
@@ -1128,11 +1166,11 @@ pub const PanelPart = struct {
         switch (event.kind) {
             .dragstart => {
                 self.pressed_tab = null;
-                if (self.titleNode(event.source.id)) |node| event.data_transfer.setDragImage(node, 0, 0);
-                self.mountDragOverlay();
+                if (self.titleNode(event.source.id)) |node| self.createDragGhost(node);
                 self.base.fireChange() catch {};
             },
-            .dragenter, .drag => {},
+            .drag => self.positionDragGhost(),
+            .dragenter => {},
             .dragover => {
                 const target = event.target orelse {
                     self.clearDragTarget();
@@ -1168,7 +1206,7 @@ pub const PanelPart = struct {
                 self.clearDragTarget();
             },
             .dragend => {
-                self.unmountDragOverlay();
+                self.destroyDragGhost();
                 self.pressed_tab = null;
                 self.clearDragTarget();
                 self.base.fireChange() catch {};
@@ -2139,11 +2177,12 @@ test "panelPart: a tab drag reorders, paints feedback and persists the order" {
     var moved = ui.MouseEvent{ .kind = .move, .button = .left, .x = start_x + 3, .y = 0 };
     try std.testing.expect(part.handleDragMouse(&moved));
     try std.testing.expect(part.dragActive());
-    const drag_image = part.drag.data_transfer.image orelse return error.MissingDragImage;
+    const ghost = part.drag_ghost orelse return error.MissingDragGhost;
+    try window.ensureLayout();
     const source_bounds = part.title_nodes.items[0].node.boundingRect();
-    try std.testing.expectEqual(source_bounds.w.snap(), drag_image.cols);
-    try std.testing.expectEqual(@as(usize, 1), drag_image.rows);
-    const drag_row = try drag_image.rowText(allocator, 0);
+    try std.testing.expectEqual(source_bounds.w.snap(), ghost.boundingRect().w.snap());
+    try std.testing.expectEqual(@as(usize, 1), ghost.boundingRect().h.snap());
+    const drag_row = try ghost.textContentAlloc(allocator);
     defer allocator.free(drag_row);
     try std.testing.expect(std.mem.indexOf(u8, drag_row, "PROBLEMS") != null);
 
