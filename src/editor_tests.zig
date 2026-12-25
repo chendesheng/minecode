@@ -58,6 +58,7 @@ comptime {
     _ = @import("./vs/editor/common/tokenizationRegistry.zig");
     _ = @import("./vs/editor/common/tokens/common.zig");
     _ = @import("./vs/editor/common/tokens/lineTokens.zig");
+    _ = @import("./vs/editor/common/markdown/markdownDomRenderer.zig");
     _ = @import("./vs/editor/common/tokens/contiguousTokensStore.zig");
     _ = @import("./vs/editor/common/tokens/contiguousTokensEditing.zig");
     _ = @import("./vs/editor/common/tokens/sparseMultilineTokens.zig");
