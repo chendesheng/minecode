@@ -1951,6 +1951,12 @@ pub const ExtensionEditor = struct {
         const template = if (self.template) |*value| value else return;
         const layer = template.document_layer orelse return;
         const doc = layer.ownerDocument();
+        if (self.image_runtime == null) {
+            if (doc.imageRuntime()) |runtime| {
+                self.image_runtime = runtime;
+                self.images.setRuntime(runtime);
+            }
+        }
         if (self.viewport == 0) {
             layer.clearChildren();
             return;

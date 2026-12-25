@@ -235,6 +235,10 @@ pub const Window = struct {
         self.box_tree.markFullRebuild();
     }
 
+    pub fn imageRuntime(self: *const Window) ?*image_mod.Runtime {
+        return self.doc.imageRuntime();
+    }
+
     /// Sets the base path used to resolve relative image sources.
     pub fn setImageBasePath(self: *Window, base_path: []const u8) !void {
         try self.doc.setImageBasePath(base_path);

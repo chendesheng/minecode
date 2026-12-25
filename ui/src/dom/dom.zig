@@ -710,6 +710,10 @@ pub const Document = struct {
         self.images.setRuntime(runtime);
     }
 
+    pub fn imageRuntime(self: *const Document) ?*kitty.Runtime {
+        return self.images.imageRuntime();
+    }
+
     /// Sets the base path for relative `src` values. Cached sources are
     /// dropped because their resolved keys change.
     pub fn setImageBasePath(self: *Document, base_path: []const u8) !void {

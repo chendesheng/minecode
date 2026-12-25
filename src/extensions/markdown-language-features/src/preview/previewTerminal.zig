@@ -1790,6 +1790,9 @@ pub const MarkdownPreview = struct {
         const button_hover_background = if (self.theme) |palette| palette.colorOptional("toolbar.hoverBackground") else null;
         const holder = self.body.element orelse return;
         const doc = holder.ownerDocument();
+        if (self.runtime == null) {
+            if (doc.imageRuntime()) |runtime| self.setImageRuntime(runtime);
+        }
         if (doc.classStyle(@backingInt(markdown_css.Class.markdown_body)) == null) {
             _ = try doc.registerSheet(markdown_css.sheet);
         }
