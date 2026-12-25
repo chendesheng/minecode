@@ -426,7 +426,7 @@ pub const Controller = struct {
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(x -| bounds.x.snap()) },
             .top = .{ .cells = @floatFromInt(y -| bounds.y.snap()) },
-            .width = .{ .cells = @floatFromInt(width) },
+            .width = .{ .cells = @floatFromInt(width -| 1) },
             .height = .{ .cells = 1 },
             .display = .flex,
             .align_items = .center,
@@ -436,8 +436,11 @@ pub const Controller = struct {
         });
         if (created) {
             const prefix_node = try doc.createElement(.div);
+            _ = try prefix_node.appendChild(try doc.createText(""));
             const input_node = try doc.createElement(.input);
+            _ = try input_node.appendChild(try doc.createText(""));
             const status_node = try doc.createElement(.div);
+            _ = try status_node.appendChild(try doc.createText(""));
             _ = try bar.appendChild(prefix_node);
             _ = try bar.appendChild(input_node);
             _ = try bar.appendChild(status_node);
@@ -453,30 +456,35 @@ pub const Controller = struct {
             .white_space = .pre,
             .color = foreground,
         });
-        try prefix_node.setTextContent(prefix_text);
+        try prefix_node.firstChild().?.setTextContent(prefix_text);
 
         const input_node = self.input_node.?;
+        const caret_width = ui.text.width(query) + 1;
         try input_node.setStyle(.{
-            .flex_shrink = 1,
+            .width = .{ .cells = @floatFromInt(caret_width) },
+            .flex_shrink = 0,
             .min_width = .{ .cells = 0 },
+            .height = .{ .cells = 1 },
             .white_space = .pre,
             .overflow = .hidden,
             .color = foreground,
         });
-        try input_node.setTextContent(query);
+        try input_node.firstChild().?.setTextContent(query);
 
         const status_node = self.status_node.?;
         if (status_text.len > 0) {
             try status_node.setStyle(.{
-                .flex_shrink = 0,
+                .flex_shrink = 1,
+                .min_width = .{ .cells = 0 },
                 .padding = .{ .left = 1 },
                 .white_space = .pre,
                 .overflow = .hidden,
                 .color = .{ .r = 150, .g = 150, .b = 150 },
             });
-            try status_node.setTextContent(status_text);
+            try status_node.firstChild().?.setTextContent(status_text);
         } else {
             try status_node.setStyle(.{ .display = .none });
+            try status_node.firstChild().?.setTextContent("");
         }
     }
 
