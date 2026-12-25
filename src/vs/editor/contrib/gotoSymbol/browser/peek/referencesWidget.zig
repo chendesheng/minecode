@@ -1676,7 +1676,6 @@ pub const ReferenceWidget = struct {
         else
             result_bg;
         const row_fg = if (details.selected) selection_fg else line_fg;
-        const width = if (self.tree_width > 0) self.tree_width else 40;
         try template.surface.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
@@ -1690,44 +1689,66 @@ pub const ReferenceWidget = struct {
         const indent_width = (depth -| 1) * tree.options.indent;
         switch (item.*) {
             .file => |file| {
-                try template.file_surface.setStyle(.{ .display = .flex });
+                try template.file_surface.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .cells = 0 },
+                    .top = .{ .cells = 0 },
+                    .width = .{ .percent = 100 },
+                    .height = .{ .percent = 100 },
+                    .display = .flex,
+                    .align_items = .center,
+                    .padding = .{ .left = @floatFromInt(indent_width), .right = 1 },
+                    .overflow = .hidden,
+                });
                 try template.ref_surface.setStyle(.{ .display = .none });
-                const indent_cells = @min(indent_width, width);
                 try hideNode(template.file_indent);
                 const glyph = icon_presentation.disclosureGlyph(if (theme) |t| t.iconPresenter() else null, !collapsed);
-                try setRun(template.twistie, indent_cells, @min(1, width -| indent_cells), glyph, row_fg, false, false, null);
+                try setFlexSlot(template.twistie, 2, 0, glyph, row_fg, false, null);
                 const name = references_tree.resourceBasename(self.render_arena.allocator(), file.uri) catch "";
                 const dir_label = self.uriRelativeDirectory(self.render_arena.allocator(), file.uri) catch "";
-                const digits = countDigits(file.children.len);
-                const badge_w = digits + 2;
-                const badge_x = if (width > badge_w + 1) width - badge_w - 1 else 0;
-                const count_visible = width >= badge_w + 3;
-                const name_x = indent_cells +| 2;
-                if (name_x >= width) {
-                    try hideNode(template.filename);
-                    try hideNode(template.dirname);
-                    try hideNode(template.count);
-                    return;
-                }
-                const dir_text = if (dir_label.len > 0) dir_label else "";
-                const dir_w = if (dir_text.len > 0) @max(ui.text.width(dir_text), 1) else 0;
-                const name_room = (if (count_visible) badge_x -| 1 else width) -| name_x;
-                const name_w = @min(@max(ui.text.width(name), 1), name_room);
-                try setRun(template.filename, name_x, name_w, name, row_fg, false, false, null);
-                if (dir_w > 0) {
-                    const dir_x = name_x + name_w + 1;
-                    const dir_room = (if (count_visible) badge_x -| 1 else width) -| dir_x;
-                    if (dir_room > 0) {
-                        try setRun(template.dirname, dir_x, @min(dir_w, dir_room), dir_text, if (details.selected) selection_fg else self.color("peekViewResult.lineForeground", .{ 140, 140, 140 }), false, false, null);
-                    } else try hideNode(template.dirname);
+                const has_dir = dir_label.len > 0;
+                try template.filename.setStyle(.{
+                    .display = .block,
+                    .flex_grow = if (has_dir) 0 else 1,
+                    .flex_shrink = 1,
+                    .min_width = .{ .cells = 0 },
+                    .height = .{ .cells = 1 },
+                    .white_space = .pre,
+                    .overflow = .hidden,
+                    .text_overflow = .ellipsis,
+                    .color = row_fg,
+                });
+                try template.filename.firstChild().?.setTextContent(name);
+                if (has_dir) {
+                    try template.dirname.setStyle(.{
+                        .display = .block,
+                        .flex_grow = 1,
+                        .flex_shrink = 1,
+                        .min_width = .{ .cells = 0 },
+                        .padding = .{ .left = 1 },
+                        .height = .{ .cells = 1 },
+                        .white_space = .pre,
+                        .overflow = .hidden,
+                        .text_overflow = .ellipsis,
+                        .color = if (details.selected) selection_fg else self.color("peekViewResult.lineForeground", .{ 140, 140, 140 }),
+                    });
+                    try template.dirname.firstChild().?.setTextContent(dir_label);
                 } else try hideNode(template.dirname);
-                if (count_visible) {
-                    const badge_fg = self.color("badge.foreground", .{ 255, 255, 255 });
-                    const badge_bg = self.colorOver("badge.background", .{ 77, 77, 77 }, result_bg);
-                    var count_buf: [32]u8 = undefined;
-                    const count_text = std.fmt.bufPrint(&count_buf, " {d} ", .{file.children.len}) catch " ";
-                    try setRun(template.count, badge_x, badge_w, count_text, badge_fg, false, false, badge_bg);
-                } else try hideNode(template.count);
+
+                const badge_fg = self.color("badge.foreground", .{ 255, 255, 255 });
+                const badge_bg = self.colorOver("badge.background", .{ 77, 77, 77 }, result_bg);
+                var count_buf: [32]u8 = undefined;
+                const count_text = std.fmt.bufPrint(&count_buf, " {d} ", .{file.children.len}) catch " ";
+                try template.count.setStyle(.{
+                    .display = .block,
+                    .flex_shrink = 0,
+                    .margin = .{ .left = .{ .cells = 1 } },
+                    .height = .{ .cells = 1 },
+                    .white_space = .pre,
+                    .color = badge_fg,
+                    .background = badge_bg,
+                });
+                try template.count.firstChild().?.setTextContent(count_text);
             },
             .reference => |reference| {
                 try template.file_surface.setStyle(.{ .display = .none });
@@ -1737,17 +1758,12 @@ pub const ReferenceWidget = struct {
                     .top = .{ .cells = 0 },
                     .width = .{ .percent = 100 },
                     .height = .{ .percent = 100 },
-                    .display = .block,
+                    .display = .flex,
+                    .align_items = .center,
+                    .padding = .{ .left = @floatFromInt(indent_width) },
+                    .overflow = .hidden,
                     .background = row_bg,
                 });
-                const x = @min(indent_width, width);
-                const available = width -| x;
-                if (available == 0) {
-                    try hideNode(template.before);
-                    try hideNode(template.inside);
-                    try hideNode(template.after);
-                    return;
-                }
                 const preview = if (reference.parent.getPreview(reference)) |file_preview|
                     file_preview.preview(self.render_arena.allocator(), reference.range(), 8) catch null
                 else
@@ -1761,28 +1777,16 @@ pub const ReferenceWidget = struct {
                         const before_text = sanitized[0..start];
                         const inside_text = sanitized[start..end];
                         const after_text = sanitized[end..];
-                        const before_w = ui.text.width(before_text);
-                        const inside_w = ui.text.width(inside_text);
-                        const after_w = ui.text.width(after_text);
                         const match_bg = self.colorOver("peekViewResult.matchHighlightBackground", .{ 97, 54, 26 }, row_bg);
                         const match_fg = file_fg;
-                        var cursor = x;
-                        var remaining = available;
-                        if (before_text.len > 0 and remaining > 0) {
-                            const w = @min(before_w, remaining);
-                            try setRun(template.before, cursor, w, before_text, row_fg, false, false, null);
-                            cursor += before_w;
-                            remaining -|= before_w;
+                        if (before_text.len > 0) {
+                            try setFlexInline(template.before, before_text, row_fg, false, null, false);
                         } else try hideNode(template.before);
-                        if (inside_text.len > 0 and remaining > 0) {
-                            const w = @min(inside_w, remaining);
-                            try setRun(template.inside, cursor, w, inside_text, if (details.selected) match_fg else match_fg, true, false, match_bg);
-                            cursor += inside_w;
-                            remaining -|= inside_w;
+                        if (inside_text.len > 0) {
+                            try setFlexInline(template.inside, inside_text, match_fg, true, match_bg, false);
                         } else try hideNode(template.inside);
-                        if (after_text.len > 0 and remaining > 0) {
-                            const w = @min(after_w, remaining);
-                            try setRun(template.after, cursor, w, after_text, row_fg, false, false, null);
+                        if (after_text.len > 0) {
+                            try setFlexInline(template.after, after_text, row_fg, false, null, true);
                         } else try hideNode(template.after);
                         return;
                     }
@@ -1792,32 +1796,46 @@ pub const ReferenceWidget = struct {
                 const range = reference.range();
                 const label = std.fmt.bufPrint(&label_buf, "{s}:{d}:{d}", .{ name, range.startLineNumber + 1, range.startColumn + 1 }) catch name;
                 try hideNode(template.before);
-                try hideNode(template.inside);
                 try hideNode(template.after);
-                try setRun(template.inside, x, available, label, row_fg, false, false, null);
+                try setFlexInline(template.inside, label, row_fg, false, null, true);
             },
         }
     }
 };
 
-fn setRun(node: *ui.Node, left: usize, width: usize, text: []const u8, color: ui.Color, bold: bool, dim: bool, background: ?ui.Color) !void {
-    if (width == 0 or text.len == 0) {
+fn setFlexSlot(node: *ui.Node, width: usize, pad_left: usize, text: []const u8, color: ui.Color, bold: bool, background: ?ui.Color) !void {
+    try node.setStyle(.{
+        .display = .block,
+        .width = .{ .cells = @floatFromInt(width) },
+        .flex_shrink = 0,
+        .padding = if (pad_left > 0) .{ .left = @floatFromInt(pad_left) } else null,
+        .height = .{ .cells = 1 },
+        .white_space = .pre,
+        .overflow = .hidden,
+        .color = color,
+        .bold = bold,
+        .background = background,
+    });
+    const text_node = node.firstChild() orelse return;
+    try text_node.setTextContent(text);
+}
+
+fn setFlexInline(node: *ui.Node, text: []const u8, color: ui.Color, bold: bool, background: ?ui.Color, tail: bool) !void {
+    if (text.len == 0) {
         try hideNode(node);
         return;
     }
     try node.setStyle(.{
         .display = .block,
-        .position = .absolute,
-        .left = .{ .cells = @floatFromInt(left) },
-        .top = .{ .cells = 0 },
-        .width = .{ .cells = @floatFromInt(width) },
+        .flex_grow = if (tail) 1 else 0,
+        .flex_shrink = if (tail) 1 else 0,
+        .min_width = if (tail) .{ .cells = 0 } else null,
         .height = .{ .cells = 1 },
         .white_space = .pre,
         .overflow = .hidden,
-        .text_overflow = .ellipsis,
+        .text_overflow = if (tail) .ellipsis else null,
         .color = color,
         .bold = bold,
-        .dim = dim,
         .background = background,
     });
     const text_node = node.firstChild() orelse return;
@@ -1836,13 +1854,6 @@ fn sanitizePreview(allocator: std.mem.Allocator, value: []const u8) ![]u8 {
     return result;
 }
 
-fn countDigits(value: usize) usize {
-    var count: usize = 1;
-    var remaining = value;
-    while (remaining >= 10) : (remaining /= 10) count += 1;
-    return count;
-}
-
 fn createRowDiv(doc: *ui.Document, parent: *ui.Node) !*ui.Node {
     const node = try doc.createElement(.div);
     _ = try parent.appendChild(node);
@@ -1852,8 +1863,6 @@ fn createRowDiv(doc: *ui.Document, parent: *ui.Node) !*ui.Node {
 fn createRowSpan(doc: *ui.Document, parent: *ui.Node) !*ui.Node {
     const node = try doc.createElement(.span);
     try node.setStyle(.{
-        .position = .absolute,
-        .top = .{ .cells = 0 },
         .height = .{ .cells = 1 },
         .white_space = .pre,
         .overflow = .hidden,
