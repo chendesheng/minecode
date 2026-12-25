@@ -72,11 +72,11 @@ pub const ViewContentWidgets = struct {
     entries: std.ArrayList(ContentWidgetEntry),
     next_entries: std.ArrayList(ContentWidgetEntry),
     doc: ?*ui.Document = null,
-    tree: ?*ui.BoxTree = null,
+    window: ?*ui.Window = null,
 
     pub const RenderTarget = struct {
         doc: *ui.Document,
-        tree: *ui.BoxTree,
+        window: *ui.Window,
         root: *ui.Node,
         overflow: ?*ui.Node,
         allow_overflow: bool,
@@ -123,7 +123,7 @@ pub const ViewContentWidgets = struct {
     fn renderPart(part: *ViewPart, _: *rendering.RestrictedRenderingContext) anyerror!void {
         const self: *ViewContentWidgets = @fieldParentPtr("base", part);
         const target = self.target orelse return;
-        try self.render(target.doc, target.tree, target.root, target.overflow, target.allow_overflow, target.text_right);
+        try self.render(target.doc, target.window, target.root, target.overflow, target.allow_overflow, target.text_right);
         if (target.host) |retained| {
             for (self.entries.items) |entry| {
                 if (entry.reused) {
@@ -163,7 +163,7 @@ pub const ViewContentWidgets = struct {
         self.entries.clearRetainingCapacity();
         self.next_entries.clearRetainingCapacity();
         self.doc = null;
-        self.tree = null;
+        self.window = null;
     }
 
     pub fn add(self: *ViewContentWidgets, widget: IContentWidget) !void {
@@ -230,14 +230,14 @@ pub const ViewContentWidgets = struct {
     pub fn render(
         self: *ViewContentWidgets,
         doc: *ui.Document,
-        tree: *ui.BoxTree,
+        window: *ui.Window,
         root: *ui.Node,
         overflowing_root: ?*ui.Node,
         allow_overflow: bool,
         text_right: usize,
     ) !void {
         self.doc = doc;
-        self.tree = tree;
+        self.window = window;
         self.next_entries.clearRetainingCapacity();
         if (text_right == 0) {
             self.removeAllEntries();
@@ -360,7 +360,7 @@ pub const ViewContentWidgets = struct {
 
     fn removeEntry(self: *ViewContentWidgets, entry: ContentWidgetEntry) void {
         if (entry.widget.on_before_node_removed) |notify| notify(entry.widget.context);
-        if (self.tree) |tree| tree.removeSubtree(entry.container);
+        if (self.window) |window| window.removeLayoutSubtree(entry.container);
         entry.container.remove();
     }
 

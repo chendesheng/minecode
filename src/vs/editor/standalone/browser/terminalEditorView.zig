@@ -736,31 +736,9 @@ pub const View = struct {
     }
 
     /// Deepest painted node in the zone layer under a surface coordinate.
-    /// Uses the solved box tree because DOM nodes do not carry geometry.
     fn zoneAt(self: *View, x: usize, y: usize) ?*ui.Node {
         const root = self.zone_content_root orelse return null;
-        const tree = self.renderSurface().box_tree;
-        const box = tree.find(root) orelse return null;
-        return zoneBoxAt(box, @floatFromInt(x), @floatFromInt(y), false);
-    }
-
-    fn zoneBoxAt(box: *const ui.LayoutBox, x: f64, y: f64, allow_self: bool) ?*ui.Node {
-        if (box.kind() == .element and box.styleConst().display == .none) return null;
-        if (box.isText()) return if (rectHasPoint(box.rect, x, y)) box.owner else null;
-        const inside = rectHasPoint(box.rect, x, y);
-        var child = box.lastChild();
-        while (child) |current| : (child = current.previousSibling()) {
-            if (rectHasPoint(current.rect, x, y)) {
-                if (zoneBoxAt(current, x, y, true)) |hit| return hit;
-            }
-        }
-        return if (allow_self and inside) box.owner else null;
-    }
-
-    fn rectHasPoint(rect: ui.Rect, x: f64, y: f64) bool {
-        return rect.floatW() > 0 and rect.floatH() > 0 and
-            x >= rect.floatX() and x < rect.floatX() + rect.floatW() and
-            y >= rect.floatY() and y < rect.floatY() + rect.floatH();
+        return self.renderSurface().hitTestSubtree(root, x, y);
     }
 
     // UI listeners use document coordinates, while the editor mouse target
@@ -1436,7 +1414,7 @@ pub const View = struct {
         self.line_scroll_text_height = text_height;
         const target = self.line_scroll.scrollLeft();
         if ((geometry_changed or target != self.line_scroll_applied) and !self.needs_full_box_rebuild) {
-            self.renderSurface().box_tree.markFullRebuild();
+            self.renderSurface().markFullRebuild();
             self.needs_full_box_rebuild = true;
         }
         self.line_scroll_applied = target;
@@ -2394,13 +2372,12 @@ pub const View = struct {
         // Reserve or release the glyph-margin cell before the frame computes
         // its gutter and wrapping geometry.
         self.terminal_view_host.prepareFrame();
-        const tree = self.renderSurface().box_tree;
-        const restore_invalidation = tree.auto_invalidate;
-        if (self.mount != null) {
-            if (tree.needs_rebuild) self.needs_full_box_rebuild = true;
-            tree.setAutoInvalidate(false);
-        }
-        defer if (self.mount != null) tree.setAutoInvalidate(restore_invalidation);
+        const surface = self.renderSurface();
+        const layout_batch = if (self.mount != null) surface.beginManualLayoutBatch() else null;
+        if (layout_batch) |batch| if (batch.had_pending_rebuild) {
+            self.needs_full_box_rebuild = true;
+        };
+        defer if (layout_batch) |batch| surface.endManualLayoutBatch(batch);
         try self.synchronizeViewport();
         const editor = self.editor;
         editor.setScrollbarWidth(overviewRulerWidth(editor));
@@ -2553,8 +2530,7 @@ pub const View = struct {
         // A full box solve rebuilds every box from the DOM; only incremental
         // frames need the explicit retained-part operations.
         var chrome_host = editorBrowser.RetainedViewPartHost{
-            .tree = tree,
-            .doc = doc,
+            .window = surface,
         };
         if (top <= total) {
             const scrollbar = self.terminal_view_host.viewRef().scrollbarPart();
@@ -2587,7 +2563,7 @@ pub const View = struct {
             const content = self.terminal_view_host.viewRef().contentWidgets();
             content.target = .{
                 .doc = doc,
-                .tree = tree,
+                .window = surface,
                 .root = self.content_widgets_root orelse return error.DocumentRootMissing,
                 .overflow = self.overflowing_content_widgets_root,
                 .allow_overflow = self.terminal_view_host.options.get(.allowOverflow),
@@ -2600,7 +2576,7 @@ pub const View = struct {
             const overlays = self.terminal_view_host.viewRef().overlayWidgets();
             overlays.target = .{
                 .doc = doc,
-                .tree = tree,
+                .window = surface,
                 .root = self.overlay_widgets_root orelse return error.DocumentRootMissing,
                 .overflow = self.overflowing_overlay_widgets_root,
                 .allow_overflow = self.terminal_view_host.options.get(.allowOverflow),
@@ -2709,14 +2685,12 @@ pub const View = struct {
     /// their children, moved lines translate, removed lines were dropped by
     /// `viewLineDisposed`.
     fn syncBoxes(self: *View, doc: *ui.Document) !void {
-        const tree = self.renderSurface().box_tree;
+        const surface = self.renderSurface();
         if (self.needs_full_box_rebuild) {
             if (self.mount != null) {
-                tree.markFullRebuild();
+                surface.markFullRebuild();
             } else {
-                try tree.rebuild(doc);
-                try @import("ui").layout.layoutTree(tree, doc);
-                tree.setAutoInvalidate(false);
+                try surface.rebuildAndLayoutManual();
             }
             self.needs_full_box_rebuild = false;
             self.perf.full_box_solves += 1;
@@ -2742,39 +2716,26 @@ pub const View = struct {
         const end = lines.windowEnd();
         if (start == 0 or end < start) return;
 
+        const origin_y: f64 = @floatFromInt(self.top_inset_rows + if (self.mount) |mount| mount.y else 0);
         var line_number = start;
         while (line_number <= end) : (line_number += 1) {
             const line = lines.lineAt(line_number);
             const node = line.dom_node orelse continue;
-            const existing = tree.find(node);
-            if (existing == null) {
-                const added = (try tree.addSubtree(node)) orelse {
+            const outcome = try surface.syncElementSubtree(node, origin_y + line.paintedTop(), line.takeChildrenDirty());
+            switch (outcome) {
+                .added => self.perf.line_added += 1,
+                .rebuilt => self.perf.line_rebuilt += 1,
+                .translated => self.perf.line_translated += 1,
+                .needs_full_rebuild => {
                     self.needs_full_box_rebuild = true;
                     return;
-                };
-                try @import("ui").layout.layoutSubtree(tree, doc, added);
-                self.perf.line_added += 1;
-            } else if (line.takeChildrenDirty()) {
-                const box = try tree.rebuildSubtree(node) orelse {
-                    self.needs_full_box_rebuild = true;
-                    return;
-                };
-                // `rebuildSubtree` refreshes the element style and inherited
-                // pointer itself; a zero-delta translate would repeat the
-                // class cascade and walk the subtree for nothing.
-                try @import("ui").layout.layoutSubtree(tree, doc, box);
-                self.perf.line_rebuilt += 1;
-            } else {
-                const origin_y: f64 = @floatFromInt(self.top_inset_rows + if (self.mount) |mount| mount.y else 0);
-                const dy = origin_y + line.paintedTop() - existing.?.rect.floatY();
-                _ = tree.translateSubtree(node, ui.LayoutUnit.zero, ui.LayoutUnit.fromFloat(dy));
-                self.perf.line_translated += 1;
+                },
             }
         }
 
         // Bound scratch allocations from incremental box changes. A
         // standalone view can also reclaim its private DOM arena.
-        if (tree.arena.queryCapacity() > 32 * 1024 * 1024) {
+        if (surface.layoutScratchCapacity() > 32 * 1024 * 1024) {
             self.needs_full_box_rebuild = true;
         }
         if (self.mount == null and doc.arena.queryCapacity() > 64 * 1024 * 1024) {
@@ -2816,8 +2777,7 @@ fn overviewRulerWidth(editor: *const Editor) usize {
 fn viewLineDisposed(context: *anyopaque, line: *ViewLine) void {
     const self: *View = @ptrCast(@alignCast(context));
     if (line.dom_node) |node| {
-        const surface = self.renderSurface();
-        surface.box_tree.removeSubtree(node);
+        self.renderSurface().removeLayoutSubtree(node);
         node.remove();
         line.dom_node = null;
     }
@@ -2847,9 +2807,10 @@ fn updateStatus(
         return;
     }
 
+    _ = cols;
     const signature = statusSignature(view);
     if (view.status_bar == null) {
-        try createStatusRow(view, doc, root, rows, cols);
+        try createStatusRow(view, doc, root, rows);
         view.status_signature = signature;
         view.status_active = true;
         if (host) |retained| try retained.rebuildSubtree(root);
@@ -2859,7 +2820,7 @@ fn updateStatus(
     var changed = false;
     const bar = view.status_bar.?;
     if (!view.status_active) {
-        try bar.setStyleField(.display, .block);
+        try bar.setStyleField(.display, .flex);
         view.status_active = true;
         changed = true;
     }
@@ -2874,20 +2835,12 @@ fn updateStatus(
         view.status_signature = signature;
         changed = true;
     }
-    if (view.status_right_box) |right_box| {
-        const left = cols -| view.status_right_len;
-        const current_left = if (right_box.style().left) |dimension| dimension.cells else null;
-        if (current_left != @as(f32, @floatFromInt(left))) {
-            try right_box.setStyleField(.left, .{ .cells = @floatFromInt(left) });
-            changed = true;
-        }
-    }
     if (changed) {
         if (host) |retained| try retained.rebuildSubtree(root);
     }
 }
 
-fn createStatusRow(view: *View, doc: *ui.Document, root: *ui.Node, rows: usize, cols: usize) !void {
+fn createStatusRow(view: *View, doc: *ui.Document, root: *ui.Node, rows: usize) !void {
     view.status_row = rows - 1;
     const bar = try doc.createElement(.div);
     try bar.setStyle(.{
@@ -2896,20 +2849,31 @@ fn createStatusRow(view: *View, doc: *ui.Document, root: *ui.Node, rows: usize, 
         .top = .{ .cells = @floatFromInt(view.status_row) },
         .width = .{ .percent = 100 },
         .height = .{ .cells = 1 },
+        .display = .flex,
+        .justify_content = .space_between,
+        .align_items = .center,
         .white_space = .pre,
         .overflow = .hidden,
         .reverse = true,
     });
 
+    const left_box = try doc.createElement(.div);
+    try left_box.setStyle(.{
+        .flex_grow = 1,
+        .min_width = .{ .cells = 0 },
+        .height = .{ .cells = 1 },
+        .overflow = .hidden,
+        .white_space = .pre,
+    });
     const left = try doc.createText(view.status_left[0..view.status_left_len]);
-    _ = try bar.appendChild(left);
+    _ = try left_box.appendChild(left);
+    _ = try bar.appendChild(left_box);
     view.status_left_text = left;
 
     const right_box = try doc.createElement(.div);
     try right_box.setStyle(.{
-        .position = .absolute,
-        .left = .{ .cells = @floatFromInt(cols -| view.status_right_len) },
-        .top = .{ .cells = 0 },
+        .flex_shrink = 0,
+        .height = .{ .cells = 1 },
         .white_space = .pre,
     });
     const right = try doc.createText(view.status_right[0..view.status_right_len]);

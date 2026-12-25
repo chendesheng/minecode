@@ -376,6 +376,144 @@ pub const Window = struct {
         self.backing.frame.invalidate();
     }
 
+    pub const ManualLayoutBatch = struct {
+        previous_auto_invalidate: bool,
+        had_pending_rebuild: bool,
+    };
+
+    pub const SubtreeSyncOutcome = enum {
+        added,
+        rebuilt,
+        translated,
+        needs_full_rebuild,
+    };
+
+    /// Marks the window's layout tree for a full rebuild on the next layout pass.
+    pub fn markFullRebuild(self: *Window) void {
+        self.box_tree.markFullRebuild();
+    }
+
+    /// Suspends automatic per-mutation invalidation during a virtualized view's
+    /// manual subtree sync, returning prior state for `endManualLayoutBatch`.
+    pub fn beginManualLayoutBatch(self: *Window) ManualLayoutBatch {
+        const state = ManualLayoutBatch{
+            .previous_auto_invalidate = self.box_tree.auto_invalidate,
+            .had_pending_rebuild = self.box_tree.needs_rebuild,
+        };
+        self.box_tree.setAutoInvalidate(false);
+        return state;
+    }
+
+    pub fn endManualLayoutBatch(self: *Window, state: ManualLayoutBatch) void {
+        self.box_tree.setAutoInvalidate(state.previous_auto_invalidate);
+    }
+
+    /// Performs a full box rebuild + layout and disables auto-invalidation for
+    /// standalone virtualized views that incrementally sync line subtrees.
+    pub fn rebuildAndLayoutManual(self: *Window) !void {
+        try self.box_tree.rebuild(&self.doc);
+        try layout.layoutTree(self.box_tree, &self.doc);
+        self.box_tree.setAutoInvalidate(false);
+    }
+
+    /// Incrementally adds, rebuilds, or vertically translates a single element
+    /// subtree inside a manual layout batch.
+    pub fn syncElementSubtree(self: *Window, node: *dom.Node, expected_y: f64, children_dirty: bool) !SubtreeSyncOutcome {
+        const existing = self.box_tree.find(node);
+        if (existing == null) {
+            const added = (try self.box_tree.addSubtree(node)) orelse return .needs_full_rebuild;
+            try layout.layoutSubtree(self.box_tree, &self.doc, added);
+            return .added;
+        }
+        if (children_dirty) {
+            const rebuilt = (try self.box_tree.rebuildSubtree(node)) orelse return .needs_full_rebuild;
+            try layout.layoutSubtree(self.box_tree, &self.doc, rebuilt);
+            return .rebuilt;
+        }
+        const dy = expected_y - existing.?.rect.floatY();
+        _ = self.box_tree.translateSubtree(node, style.LayoutUnit.zero, style.LayoutUnit.fromFloat(dy));
+        return .translated;
+    }
+
+    /// Removes a disposed element's layout subtree during incremental sync.
+    pub fn removeLayoutSubtree(self: *Window, node: *dom.Node) void {
+        self.box_tree.removeSubtree(node);
+    }
+
+    /// Builds and lays out a newly attached DOM node's subtree. Returns false
+    /// when a parent box is missing and a full rebuild is required.
+    pub fn addLayoutSubtree(self: *Window, node: *dom.Node) !bool {
+        const added = (try self.box_tree.addSubtree(node)) orelse return false;
+        try layout.layoutSubtree(self.box_tree, &self.doc, added);
+        return true;
+    }
+
+    /// Rebuilds and lays out a retained node's subtree from its current DOM.
+    /// Returns false when the node has no layout box and a full rebuild is needed.
+    pub fn rebuildLayoutSubtree(self: *Window, node: *dom.Node) !bool {
+        const rebuilt = (try self.box_tree.rebuildSubtree(node)) orelse return false;
+        try layout.layoutSubtree(self.box_tree, &self.doc, rebuilt);
+        return true;
+    }
+
+    /// Shifts a retained subtree vertically without rebuilding its boxes.
+    pub fn translateLayoutSubtree(self: *Window, node: *dom.Node, dy: f64) bool {
+        return self.box_tree.translateSubtree(node, style.LayoutUnit.zero, style.LayoutUnit.fromFloat(dy));
+    }
+
+    /// Returns the laid-out per-line text fragment rectangles for `node`
+    /// (DOM `Element.getClientRects()` equivalent for wrapped inline links).
+    pub fn inlineClientRects(self: *const Window, allocator: std.mem.Allocator, node: *dom.Node) ![]style.Rect {
+        const root_box = self.box_tree.find(node) orelse return &.{};
+        const text_box = firstTextBox(root_box) orelse return &.{};
+        const fragments = text_box.asTextConst().text_fragments;
+        if (fragments.len == 0) return &.{};
+        const rects = try allocator.alloc(style.Rect, fragments.len);
+        for (fragments, 0..) |fragment, i| {
+            rects[i] = style.Rect.fromFloats(fragment.x.toFloat(), fragment.y.toFloat(), fragment.width.toFloat(), 1);
+        }
+        return rects;
+    }
+
+    fn firstTextBox(current_box: *const box.LayoutBox) ?*const box.LayoutBox {
+        if (current_box.isText()) return current_box;
+        var child = current_box.firstChild();
+        while (child) |value| : (child = value.nextSibling()) {
+            if (firstTextBox(value)) |found| return found;
+        }
+        return null;
+    }
+
+    /// Current arena capacity of the layout tree, for bounding scratch memory.
+    pub fn layoutScratchCapacity(self: *const Window) usize {
+        return self.box_tree.arena.queryCapacity();
+    }
+
+    /// Deepest painted node inside `root`'s subtree at `(col, row)`, or null.
+    pub fn hitTestSubtree(self: *const Window, root: *dom.Node, col: usize, row: usize) ?*dom.Node {
+        const b = self.box_tree.find(root) orelse return null;
+        return hitTestBoxSubtree(b, @floatFromInt(col), @floatFromInt(row), false);
+    }
+
+    fn hitTestBoxSubtree(current_box: *const box.LayoutBox, x: f64, y: f64, allow_self: bool) ?*dom.Node {
+        if (current_box.kind() == .element and current_box.styleConst().display == .none) return null;
+        const inside = rectContainsPoint(current_box.rect, x, y);
+        if (current_box.isText()) return if (inside) current_box.owner else null;
+        var child = current_box.lastChild();
+        while (child) |c| : (child = c.previousSibling()) {
+            if (rectContainsPoint(c.rect, x, y)) {
+                if (hitTestBoxSubtree(c, x, y, true)) |hit| return hit;
+            }
+        }
+        return if (allow_self and inside) current_box.owner else null;
+    }
+
+    fn rectContainsPoint(rect: style.Rect, x: f64, y: f64) bool {
+        return rect.floatW() > 0 and rect.floatH() > 0 and
+            x >= rect.floatX() and x < rect.floatX() + rect.floatW() and
+            y >= rect.floatY() and y < rect.floatY() + rect.floatH();
+    }
+
     pub fn pointerShapes(self: *const Window) bool {
         return self.pointer_shapes;
     }

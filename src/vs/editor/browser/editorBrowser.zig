@@ -720,8 +720,7 @@ pub const IContentWidget = struct {
 /// only the changed subtree is rebuilt and laid out. `failed` tells the view
 /// that a parent box was missing and it must fall back to a full box solve.
 pub const RetainedViewPartHost = struct {
-    tree: *ui.BoxTree,
-    doc: *ui.Document,
+    window: *ui.Window,
     failed: bool = false,
     ops: Ops = .{},
 
@@ -738,18 +737,17 @@ pub const RetainedViewPartHost = struct {
 
     /// Drops the box subtree of a node that is about to be destroyed.
     pub fn removeSubtree(self: *RetainedViewPartHost, node: *ui.Node) void {
-        self.tree.removeSubtree(node);
+        self.window.removeLayoutSubtree(node);
         self.ops.removed += 1;
     }
 
     /// Builds the box for a newly attached DOM node and lays it out.
     pub fn addSubtree(self: *RetainedViewPartHost, node: *ui.Node) !void {
-        const box = (try self.tree.addSubtree(node)) orelse {
+        if (!try self.window.addLayoutSubtree(node)) {
             self.failed = true;
             return;
-        };
+        }
         self.ops.added += 1;
-        try ui.layout.layoutSubtree(self.tree, self.doc, box);
     }
 
     /// Rebuilds a retained node's box children from its current DOM, refreshes
@@ -757,17 +755,16 @@ pub const RetainedViewPartHost = struct {
     /// time) and lays it out. `rebuildSubtree` performs the refresh itself, so
     /// no zero-delta translation is needed here (terminal adapter cleanup).
     pub fn rebuildSubtree(self: *RetainedViewPartHost, node: *ui.Node) !void {
-        const box = (try self.tree.rebuildSubtree(node)) orelse {
+        if (!try self.window.rebuildLayoutSubtree(node)) {
             self.failed = true;
             return;
-        };
+        }
         self.ops.rebuilt += 1;
-        try ui.layout.layoutSubtree(self.tree, self.doc, box);
     }
 
     /// Shifts a retained subtree by a row delta without rebuilding its boxes.
     pub fn translateSubtree(self: *RetainedViewPartHost, node: *ui.Node, dy: f64) void {
-        if (self.tree.translateSubtree(node, ui.LayoutUnit.zero, ui.LayoutUnit.fromFloat(dy))) {
+        if (self.window.translateLayoutSubtree(node, dy)) {
             self.ops.translated += 1;
         } else {
             self.failed = true;

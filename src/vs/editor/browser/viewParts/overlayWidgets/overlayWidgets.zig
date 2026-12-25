@@ -40,12 +40,12 @@ pub const ViewOverlayWidgets = struct {
     allocator: Allocator,
     widgets: std.ArrayList(IOverlayWidget),
     entries: std.ArrayList(WidgetRect),
-    tree: ?*ui.BoxTree = null,
+    window: ?*ui.Window = null,
     view_layout: ?@import("../../../common/viewModel.zig").IViewLayout = null,
 
     pub const RenderTarget = struct {
         doc: *ui.Document,
-        tree: *ui.BoxTree,
+        window: *ui.Window,
         root: *ui.Node,
         overflow: ?*ui.Node,
         allow_overflow: bool,
@@ -71,7 +71,7 @@ pub const ViewOverlayWidgets = struct {
     fn renderPart(part: *ViewPart, ctx: *rendering.RestrictedRenderingContext) anyerror!void {
         const self: *ViewOverlayWidgets = @fieldParentPtr("base", part);
         const target = self.target orelse return;
-        try self.renderRetainedWithOverflow(target.doc, target.root, target.overflow, target.allow_overflow, target.cols, @intFromFloat(ctx.viewportHeight), target.tree, target.host);
+        try self.renderRetainedWithOverflow(target.doc, target.root, target.overflow, target.allow_overflow, target.cols, @intFromFloat(ctx.viewportHeight), target.window, target.host);
     }
 
     pub fn init(allocator: Allocator) ViewOverlayWidgets {
@@ -119,7 +119,7 @@ pub const ViewOverlayWidgets = struct {
                 for (self.entries.items, 0..) |entry, entry_index| {
                     if (entry.widget_context != widget.context) continue;
                     _ = self.entries.orderedRemove(entry_index);
-                    if (self.tree) |tree| tree.removeSubtree(entry.node);
+                    if (self.window) |window| window.removeLayoutSubtree(entry.node);
                     entry.node.remove();
                     break;
                 }
@@ -137,7 +137,7 @@ pub const ViewOverlayWidgets = struct {
         }
         if (leaving_document) {
             self.entries.clearRetainingCapacity();
-            self.tree = null;
+            self.window = null;
         }
     }
 
@@ -168,7 +168,7 @@ pub const ViewOverlayWidgets = struct {
     }
 
     pub fn renderRetained(self: *ViewOverlayWidgets, doc: *ui.Document, root: *ui.Node, cols: usize, editor_height: usize, host: ?*editorBrowser.RetainedViewPartHost) !void {
-        return self.renderRetainedWithOverflow(doc, root, null, false, cols, editor_height, if (host) |current| current.tree else null, host);
+        return self.renderRetainedWithOverflow(doc, root, null, false, cols, editor_height, if (host) |current| current.window else null, host);
     }
 
     pub fn renderRetainedWithOverflow(
@@ -179,10 +179,10 @@ pub const ViewOverlayWidgets = struct {
         allow_overflow: bool,
         cols: usize,
         editor_height: usize,
-        tree: ?*ui.BoxTree,
+        window: ?*ui.Window,
         host: ?*editorBrowser.RetainedViewPartHost,
     ) !void {
-        self.tree = tree;
+        self.window = window;
         var old = self.entries;
         self.entries = .empty;
         defer old.deinit(self.allocator);
