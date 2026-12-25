@@ -46,7 +46,6 @@ const title_control = @import("editorTitleControl.zig");
 
 const decorations = @import("../../../services/decorations/common/decorations.zig");
 const ResourceLabel = @import("../../labels.zig").ResourceLabel;
-const PaintStyle = ui.cell.PaintStyle;
 
 pub const TabInfo = struct {
     label: []const u8,
@@ -95,59 +94,59 @@ pub const DrawOptions = struct {
 /// The terminal tab strip's hit rectangle; the group view keeps this cache.
 pub const Hit = group_contract.TabHit;
 
-const base_strip_background = PaintStyle{
-    .fg = ui.cell.packColor(.{ .r = 190, .g = 190, .b = 190 }),
-    .bg = ui.cell.packColor(.{ .r = 37, .g = 37, .b = 38 }),
+const base_strip_background = ui.Style{
+    .color = .{ .r = 190, .g = 190, .b = 190 },
+    .background = .{ .r = 37, .g = 37, .b = 38 },
 };
-const base_active_style = PaintStyle{
-    .fg = ui.cell.packColor(.{ .r = 245, .g = 245, .b = 245 }),
-    .bg = ui.cell.packColor(.{ .r = 30, .g = 30, .b = 30 }),
-    .attrs = ui.cell.Attr.bold,
+const base_active_style = ui.Style{
+    .color = .{ .r = 245, .g = 245, .b = 245 },
+    .background = .{ .r = 30, .g = 30, .b = 30 },
+    .bold = true,
 };
-const base_inactive_group_active_style = PaintStyle{
-    .fg = ui.cell.packColor(.{ .r = 205, .g = 205, .b = 205 }),
-    .bg = ui.cell.packColor(.{ .r = 45, .g = 45, .b = 45 }),
+const base_inactive_group_active_style = ui.Style{
+    .color = .{ .r = 205, .g = 205, .b = 205 },
+    .background = .{ .r = 45, .g = 45, .b = 45 },
 };
-const base_inactive_style = PaintStyle{
-    .fg = ui.cell.packColor(.{ .r = 150, .g = 150, .b = 150 }),
-    .bg = ui.cell.packColor(.{ .r = 37, .g = 37, .b = 38 }),
+const base_inactive_style = ui.Style{
+    .color = .{ .r = 150, .g = 150, .b = 150 },
+    .background = .{ .r = 37, .g = 37, .b = 38 },
 };
-const base_hover_style = PaintStyle{
-    .fg = ui.cell.packColor(.{ .r = 235, .g = 235, .b = 235 }),
-    .bg = ui.cell.packColor(.{ .r = 31, .g = 31, .b = 31 }),
+const base_hover_style = ui.Style{
+    .color = .{ .r = 235, .g = 235, .b = 235 },
+    .background = .{ .r = 31, .g = 31, .b = 31 },
 };
-const base_unfocused_hover_style = PaintStyle{
-    .fg = ui.cell.packColor(.{ .r = 205, .g = 205, .b = 205 }),
-    .bg = ui.cell.packColor(.{ .r = 45, .g = 45, .b = 45 }),
+const base_unfocused_hover_style = ui.Style{
+    .color = .{ .r = 205, .g = 205, .b = 205 },
+    .background = .{ .r = 45, .g = 45, .b = 45 },
 };
-const base_separator_style = PaintStyle{
-    .fg = ui.cell.packColor(.{ .r = 70, .g = 70, .b = 70 }),
-    .bg = ui.cell.packColor(.{ .r = 37, .g = 37, .b = 38 }),
+const base_separator_style = ui.Style{
+    .color = .{ .r = 70, .g = 70, .b = 70 },
+    .background = .{ .r = 37, .g = 37, .b = 38 },
 };
-const base_last_pinned_style = PaintStyle{
-    .fg = ui.cell.packColor(.{ .r = 204, .g = 195, .b = 195 }),
-    .bg = ui.cell.packColor(.{ .r = 37, .g = 37, .b = 38 }),
+const base_last_pinned_style = ui.Style{
+    .color = .{ .r = 204, .g = 195, .b = 195 },
+    .background = .{ .r = 37, .g = 37, .b = 38 },
 };
-const base_dirty_style = PaintStyle{
-    .fg = ui.cell.packColor(.{ .r = 230, .g = 170, .b = 70 }),
-    .attrs = ui.cell.Attr.bold,
+const base_dirty_style = ui.Style{
+    .color = .{ .r = 230, .g = 170, .b = 70 },
+    .bold = true,
 };
-const base_title_action_style = PaintStyle{
-    .fg = ui.cell.packColor(.{ .r = 150, .g = 150, .b = 150 }),
-    .bg = ui.cell.packColor(.{ .r = 37, .g = 37, .b = 38 }),
+const base_title_action_style = ui.Style{
+    .color = .{ .r = 150, .g = 150, .b = 150 },
+    .background = .{ .r = 37, .g = 37, .b = 38 },
 };
-const base_title_action_hover_style = PaintStyle{
-    .fg = ui.cell.packColor(.{ .r = 235, .g = 235, .b = 235 }),
-    .bg = ui.cell.packColor(.{ .r = 55, .g = 55, .b = 58 }),
+const base_title_action_hover_style = ui.Style{
+    .color = .{ .r = 235, .g = 235, .b = 235 },
+    .background = .{ .r = 55, .g = 55, .b = 58 },
 };
-const base_title_action_active_style = PaintStyle{
-    .fg = ui.cell.packColor(.{ .r = 245, .g = 245, .b = 245 }),
-    .bg = ui.cell.packColor(.{ .r = 45, .g = 75, .b = 105 }),
-    .attrs = ui.cell.Attr.bold,
+const base_title_action_active_style = ui.Style{
+    .color = .{ .r = 245, .g = 245, .b = 245 },
+    .background = .{ .r = 45, .g = 75, .b = 105 },
+    .bold = true,
 };
 /// Upstream `tab.dragAndDropBorder`; the default is the active tab foreground.
-const base_drop_style = PaintStyle{
-    .fg = ui.cell.packColor(.{ .r = 245, .g = 245, .b = 245 }),
+const base_drop_style = ui.Style{
+    .color = .{ .r = 245, .g = 245, .b = 245 },
 };
 
 fn textWidth(text: []const u8) usize {
@@ -650,10 +649,10 @@ fn tabInfoWithLabel(tab: *const Tab, palette: ?*const theme_colors_mod.ThemeColo
 }
 
 /// The themed strip background (upstream `editorGroupHeader.tabsBackground`).
-pub fn stripBackground(palette: ?*const theme_colors_mod.ThemeColors) PaintStyle {
+pub fn stripBackground(palette: ?*const theme_colors_mod.ThemeColors) ui.Style {
     if (palette) |colors| return .{
-        .fg = ui.cell.packColor(colors.color("tab.inactiveForeground", .{ 190, 190, 190 })),
-        .bg = ui.cell.packColor(colors.color("editorGroupHeader.tabsBackground", .{ 37, 37, 38 })),
+        .color = colors.color("tab.inactiveForeground", .{ 190, 190, 190 }),
+        .background = colors.color("editorGroupHeader.tabsBackground", .{ 37, 37, 38 }),
     };
     return base_strip_background;
 }
@@ -699,7 +698,7 @@ pub const TabDom = struct {
     }
 
     /// One row background fill; `fillRect`'s cell equivalent.
-    fn fill(self: *TabDom, col: usize, width: usize, paint: PaintStyle) !void {
+    fn fill(self: *TabDom, col: usize, width: usize, paint: ui.Style) !void {
         if (self.height == 0 or col >= self.width) return;
         const visible = @min(width, self.width - col);
         if (visible == 0) return;
@@ -711,27 +710,27 @@ pub const TabDom = struct {
             .width = .{ .cells = @floatFromInt(visible) },
             .height = .{ .cells = 1 },
             .overflow = .hidden,
-            .background = if (paint.bg == 0) null else ui.cell.unpackColor(paint.bg),
-            .color = if (paint.fg == 0) null else ui.cell.unpackColor(paint.fg),
-            .bold = paint.attrs & ui.cell.Attr.bold != 0,
-            .italic = paint.attrs & ui.cell.Attr.italic != 0,
-            .underline = paint.attrs & ui.cell.Attr.underline != 0,
-            .strikethrough = paint.attrs & ui.cell.Attr.strikethrough != 0,
-            .dim = paint.attrs & ui.cell.Attr.dim != 0,
-            .reverse = paint.attrs & ui.cell.Attr.inverse != 0,
+            .background = paint.background,
+            .color = paint.color,
+            .bold = paint.bold,
+            .italic = paint.italic,
+            .underline = paint.underline,
+            .strikethrough = paint.strikethrough,
+            .dim = paint.dim,
+            .reverse = paint.reverse,
         });
         _ = try self.root.appendChild(node);
     }
 
     /// One glyph at `col`; `grid.putCodepoint`'s cell equivalent.
-    fn glyph(self: *TabDom, col: usize, codepoint: u21, paint: PaintStyle) !void {
+    fn glyph(self: *TabDom, col: usize, codepoint: u21, paint: ui.Style) !void {
         if (self.height == 0 or col >= self.width) return;
         var buffer: [4]u8 = undefined;
         const length = std.unicode.utf8Encode(codepoint, &buffer) catch return;
         try self.glyphText(col, buffer[0..length], paint);
     }
 
-    fn glyphText(self: *TabDom, col: usize, value: []const u8, paint: PaintStyle) !void {
+    fn glyphText(self: *TabDom, col: usize, value: []const u8, paint: ui.Style) !void {
         if (value.len == 0 or self.height == 0 or col >= self.width) return;
         const span = try self.doc.createElement(.span);
         try span.setStyle(.{
@@ -752,7 +751,7 @@ pub const TabDom = struct {
     /// One inline label line clipped at `max_cells`; returns the cells the
     /// text occupies, like the cell painter's `drawLabel`. The shared text
     /// ellipsis draws the trailing marker; a one-cell line clips its grapheme.
-    fn label(self: *TabDom, col: usize, value: []const u8, max_cells: usize, paint: PaintStyle) !usize {
+    fn label(self: *TabDom, col: usize, value: []const u8, max_cells: usize, paint: ui.Style) !usize {
         const limit = @min(max_cells, self.width -| col);
         const width = textWidth(value);
         if (value.len > 0 and limit > 0 and self.height > 0 and col < self.width) {
@@ -766,14 +765,14 @@ pub const TabDom = struct {
                 .white_space = .pre,
                 .overflow = .hidden,
                 .text_overflow = .ellipsis,
-                .color = if (paint.fg == 0) null else ui.cell.unpackColor(paint.fg),
-                .background = if (paint.bg == 0) null else ui.cell.unpackColor(paint.bg),
-                .bold = paint.attrs & ui.cell.Attr.bold != 0,
-                .italic = paint.attrs & ui.cell.Attr.italic != 0,
-                .underline = paint.attrs & ui.cell.Attr.underline != 0,
-                .strikethrough = paint.attrs & ui.cell.Attr.strikethrough != 0,
-                .dim = paint.attrs & ui.cell.Attr.dim != 0,
-                .reverse = paint.attrs & ui.cell.Attr.inverse != 0,
+                .color = paint.color,
+                .background = paint.background,
+                .bold = paint.bold,
+                .italic = paint.italic,
+                .underline = paint.underline,
+                .strikethrough = paint.strikethrough,
+                .dim = paint.dim,
+                .reverse = paint.reverse,
             });
             _ = try span.appendChild(try self.doc.createText(value));
             _ = try self.root.appendChild(span);
@@ -832,7 +831,7 @@ pub const TabDom = struct {
         layout_cols: usize,
         hits: []const Hit,
         drop_index: usize,
-        style: PaintStyle,
+        style: ui.Style,
         cell_borders: bool,
     ) !void {
         if (hits.len == 0 or layout_cols == 0) return;
@@ -841,7 +840,7 @@ pub const TabDom = struct {
         if (boundary.cell < self.x or boundary.cell >= strip_end) return;
 
         if (cell_borders) {
-            try self.borderSegment(boundary.cell - self.x, boundary.segment, ui.cell.unpackColor(style.fg));
+            try self.borderSegment(boundary.cell - self.x, boundary.segment, style.color orelse .{ .r = 245, .g = 245, .b = 245 });
             return;
         }
 
@@ -853,7 +852,7 @@ pub const TabDom = struct {
             cell = boundary.free_cell;
         }
         if (cell < self.x or cell >= strip_end) return;
-        try self.glyph(cell - self.x, 0x258F, .{ .fg = style.fg });
+        try self.glyph(cell - self.x, 0x258F, .{ .color = style.color });
     }
 
     /// Builds the strip under `root` and fills `hits` with the visible tab
@@ -889,56 +888,56 @@ pub const TabDom = struct {
         var description_color: ui.Color = .{ .r = 150, .g = 150, .b = 150 };
         if (palette) |colors| {
             active_style = .{
-                .fg = ui.cell.packColor(colors.color("tab.activeForeground", .{ 245, 245, 245 })),
-                .bg = ui.cell.packColor(colors.color("tab.activeBackground", .{ 30, 30, 30 })),
-                .attrs = ui.cell.Attr.bold,
+                .color = colors.color("tab.activeForeground", .{ 245, 245, 245 }),
+                .background = colors.color("tab.activeBackground", .{ 30, 30, 30 }),
+                .bold = true,
             };
             inactive_group_active_style = .{
-                .fg = ui.cell.packColor(colors.color("tab.unfocusedActiveForeground", .{ 205, 205, 205 })),
-                .bg = ui.cell.packColor(colors.color("tab.unfocusedActiveBackground", .{ 45, 45, 45 })),
+                .color = colors.color("tab.unfocusedActiveForeground", .{ 205, 205, 205 }),
+                .background = colors.color("tab.unfocusedActiveBackground", .{ 45, 45, 45 }),
             };
             inactive_style = .{
-                .fg = ui.cell.packColor(colors.color("tab.inactiveForeground", .{ 150, 150, 150 })),
-                .bg = ui.cell.packColor(colors.color("tab.inactiveBackground", .{ 37, 37, 38 })),
+                .color = colors.color("tab.inactiveForeground", .{ 150, 150, 150 }),
+                .background = colors.color("tab.inactiveBackground", .{ 37, 37, 38 }),
             };
             hover_style = .{
-                .fg = ui.cell.packColor(colors.color("tab.hoverForeground", .{ 235, 235, 235 })),
-                .bg = ui.cell.packColor(colors.color("tab.hoverBackground", .{ 31, 31, 31 })),
+                .color = colors.color("tab.hoverForeground", .{ 235, 235, 235 }),
+                .background = colors.color("tab.hoverBackground", .{ 31, 31, 31 }),
             };
             unfocused_hover_style = .{
-                .fg = ui.cell.packColor(colors.color("tab.unfocusedHoverForeground", .{ 205, 205, 205 })),
-                .bg = ui.cell.packColor(colors.color("tab.unfocusedHoverBackground", .{ 45, 45, 45 })),
+                .color = colors.color("tab.unfocusedHoverForeground", .{ 205, 205, 205 }),
+                .background = colors.color("tab.unfocusedHoverBackground", .{ 45, 45, 45 }),
             };
             separator_style = .{
-                .fg = ui.cell.packColor(colors.color("tab.border", .{ 37, 37, 38 })),
-                .bg = ui.cell.packColor(colors.color("editorGroupHeader.tabsBackground", .{ 37, 37, 38 })),
+                .color = colors.color("tab.border", .{ 37, 37, 38 }),
+                .background = colors.color("editorGroupHeader.tabsBackground", .{ 37, 37, 38 }),
             };
             last_pinned_style = .{
-                .fg = ui.cell.packColor(colors.color("tab.lastPinnedBorder", .{ 204, 195, 195 })),
-                .bg = ui.cell.packColor(colors.color("editorGroupHeader.tabsBackground", .{ 37, 37, 38 })),
+                .color = colors.color("tab.lastPinnedBorder", .{ 204, 195, 195 }),
+                .background = colors.color("editorGroupHeader.tabsBackground", .{ 37, 37, 38 }),
             };
             const top_id = if (options.group_active) "tab.activeBorderTop" else "tab.unfocusedActiveBorderTop";
             if (colors.rawColor(top_id)) |raw| {
                 if (raw.a > 0.001) active_top_color = colors.compositeColor(raw);
             }
             dirty_style = .{
-                .fg = ui.cell.packColor(colors.color("gitDecoration.modifiedResourceForeground", .{ 230, 170, 70 })),
-                .attrs = ui.cell.Attr.bold,
+                .color = colors.color("gitDecoration.modifiedResourceForeground", .{ 230, 170, 70 }),
+                .bold = true,
             };
             title_action_style = .{
-                .fg = ui.cell.packColor(colors.color("tab.inactiveForeground", .{ 150, 150, 150 })),
-                .bg = ui.cell.packColor(colors.color("editorGroupHeader.tabsBackground", .{ 37, 37, 38 })),
+                .color = colors.color("tab.inactiveForeground", .{ 150, 150, 150 }),
+                .background = colors.color("editorGroupHeader.tabsBackground", .{ 37, 37, 38 }),
             };
             title_action_hover_style = .{
-                .fg = ui.cell.packColor(colors.color("tab.activeForeground", .{ 235, 235, 235 })),
-                .bg = ui.cell.packColor(colors.color("toolbar.hoverBackground", .{ 55, 55, 58 })),
+                .color = colors.color("tab.activeForeground", .{ 235, 235, 235 }),
+                .background = colors.color("toolbar.hoverBackground", .{ 55, 55, 58 }),
             };
             title_action_active_style = .{
-                .fg = ui.cell.packColor(colors.color("tab.activeForeground", .{ 255, 255, 255 })),
-                .bg = ui.cell.packColor(colors.color("toolbar.activeBackground", .{ 75, 75, 78 })),
+                .color = colors.color("tab.activeForeground", .{ 255, 255, 255 }),
+                .background = colors.color("toolbar.activeBackground", .{ 75, 75, 78 }),
             };
             drop_style = .{
-                .fg = ui.cell.packColor(colors.color("tab.dragAndDropBorder", .{ 245, 245, 245 })),
+                .color = colors.color("tab.dragAndDropBorder", .{ 245, 245, 245 }),
             };
             description_color = colors.color("descriptionForeground", .{ 150, 150, 150 });
         }
@@ -1012,17 +1011,17 @@ pub const TabDom = struct {
 
             const is_active = index == active;
             const hovered = options.hovered == index;
-            const paint = if (is_active)
+            const paint: ui.Style = if (is_active)
                 (if (options.group_active) active_style else inactive_group_active_style)
             else if (hovered)
                 (if (options.group_active) hover_style else unfocused_hover_style)
             else if (tab.selected)
-                (if (palette) |colors| PaintStyle{
-                    .fg = ui.cell.packColor(colors.color("tab.selectedForeground", .{ 245, 245, 245 })),
-                    .bg = ui.cell.packColor(colors.color("tab.selectedBackground", .{ 55, 55, 61 })),
-                } else PaintStyle{
-                    .fg = ui.cell.packColor(.{ .r = 245, .g = 245, .b = 245 }),
-                    .bg = ui.cell.packColor(.{ .r = 55, .g = 55, .b = 61 }),
+                (if (palette) |colors| ui.Style{
+                    .color = colors.color("tab.selectedForeground", .{ 245, 245, 245 }),
+                    .background = colors.color("tab.selectedBackground", .{ 55, 55, 61 }),
+                } else ui.Style{
+                    .color = .{ .r = 245, .g = 245, .b = 245 },
+                    .background = .{ .r = 55, .g = 55, .b = 61 },
                 })
             else
                 inactive_style;
@@ -1046,16 +1045,16 @@ pub const TabDom = struct {
                 if (tab.icon_text) |text| {
                     const cells = textWidth(text);
                     _ = try tab_view.label(cursor, text, cells, .{
-                        .fg = ui.cell.packColor(tab.icon_fg orelse .{ .r = 204, .g = 204, .b = 204 }),
-                        .bg = paint.bg,
+                        .color = tab.icon_fg orelse .{ .r = 204, .g = 204, .b = 204 },
+                        .background = paint.background,
                     });
                     cursor += cells;
                     try tab_view.glyph(cursor, ' ', paint);
                     cursor += 1;
                 } else if (tab.icon) |icon| {
                     try tab_view.glyph(cursor, icon.glyph, .{
-                        .fg = ui.cell.packColor(icon.color),
-                        .bg = paint.bg,
+                        .color = icon.color,
+                        .background = paint.background,
                     });
                     cursor += 1;
                     try tab_view.glyph(cursor, ' ', paint);
@@ -1070,12 +1069,12 @@ pub const TabDom = struct {
                 col + tab_width -| reserved_close -| 1;
             const label_cells = label_end -| cursor;
             var label_paint = decorateLabel(paint, tab.decoration, palette);
-            if (!tab.pinned) label_paint.attrs |= ui.cell.Attr.italic;
+            if (!tab.pinned) label_paint.italic = true;
             const drawn = try tab_view.label(cursor, tab.label, label_cells, label_paint);
             if (drawn == textWidth(tab.label) and tab.description.len > 0 and cursor + drawn + 1 < label_end) {
                 const desc_start = cursor + drawn + 1;
                 const desc_cells = label_end - desc_start;
-                const desc_paint = decorateLabel(.{ .fg = ui.cell.packColor(description_color), .bg = paint.bg }, tab.decoration, palette);
+                const desc_paint = decorateLabel(.{ .color = description_color, .background = paint.background }, tab.decoration, palette);
                 _ = try tab_view.label(desc_start, tab.description, desc_cells, desc_paint);
             }
 
@@ -1088,10 +1087,10 @@ pub const TabDom = struct {
                     else
                         icon_presentation.codicon(codicons.Codicon.close, "×");
                     const close_text = resolvedIconText(palette, close_icon);
-                    const close_paint = if (tab.dirty and !hovered)
-                        PaintStyle{ .fg = dirty_style.fg, .bg = paint.bg, .attrs = dirty_style.attrs }
+                    const close_paint: ui.Style = if (tab.dirty and !hovered)
+                        .{ .color = dirty_style.color, .background = paint.background, .bold = dirty_style.bold }
                     else
-                        PaintStyle{ .fg = paint.fg, .bg = paint.bg };
+                        .{ .color = paint.color, .background = paint.background };
                     var close = try tab_view.item(close_col, 1, "button");
                     try close.root.setAttribute("data-close", "");
                     try close.root.setAttribute("aria-label", "Close");
@@ -1128,7 +1127,7 @@ pub const TabDom = struct {
                 const width: usize = if (dropdown) 5 else 3;
                 const hovered = if (options.toolbar_hovered) |id| std.mem.eql(u8, id, action.id()) else false;
                 var paint = if (action.checked() == true) title_action_active_style else if (hovered) title_action_hover_style else title_action_style;
-                if (!action.enabled()) paint.fg = inactive_style.fg;
+                if (!action.enabled()) paint.color = inactive_style.color;
                 var control = try self.item(start, width, "button");
                 try control.root.setAttribute("aria-label", action.label());
                 if (!action.enabled()) {
@@ -1227,16 +1226,16 @@ pub fn drawDragImage(
             if (tab.icon_text) |text| {
                 const cells = textWidth(text);
                 _ = try dom.label(cursor, text, cells, .{
-                    .fg = ui.cell.packColor(tab.icon_fg orelse .{ .r = 204, .g = 204, .b = 204 }),
-                    .bg = paint.bg,
+                    .color = tab.icon_fg orelse .{ .r = 204, .g = 204, .b = 204 },
+                    .background = paint.background,
                 });
                 cursor += cells;
                 try dom.glyph(cursor, ' ', paint);
                 cursor += 1;
             } else if (tab.icon) |icon| {
                 try dom.glyph(cursor, icon.glyph, .{
-                    .fg = ui.cell.packColor(icon.color),
-                    .bg = paint.bg,
+                    .color = icon.color,
+                    .background = paint.background,
                 });
                 cursor += 1;
                 try dom.glyph(cursor, ' ', paint);
@@ -1247,7 +1246,7 @@ pub fn drawDragImage(
         const label_end = if (image.close_button_left) width -| 1 else width -| reserved_close -| 1;
         const label_cells = label_end -| cursor;
         var label_paint = decorateLabel(paint, tab.decoration, palette);
-        if (!tab.pinned) label_paint.attrs |= ui.cell.Attr.italic;
+        if (!tab.pinned) label_paint.italic = true;
         _ = try dom.label(cursor, tab.label, label_cells, label_paint);
         // The strip shows the close action on the active, hovered or dirty tab;
         // the drag image has no hover, so it mirrors the active/dirty states.
@@ -1258,14 +1257,14 @@ pub fn drawDragImage(
             else
                 icon_presentation.codicon(codicons.Codicon.close, "×");
             const close_text = resolvedIconText(palette, close_icon);
-            const close_paint = if (tab.dirty)
-                PaintStyle{
-                    .fg = ui.cell.packColor(if (palette) |colors| colors.color("gitDecoration.modifiedResourceForeground", .{ 230, 170, 70 }) else .{ .r = 230, .g = 170, .b = 70 }),
-                    .bg = paint.bg,
-                    .attrs = ui.cell.Attr.bold,
+            const close_paint: ui.Style = if (tab.dirty)
+                .{
+                    .color = if (palette) |colors| colors.color("gitDecoration.modifiedResourceForeground", .{ 230, 170, 70 }) else .{ .r = 230, .g = 170, .b = 70 },
+                    .background = paint.background,
+                    .bold = true,
                 }
             else
-                PaintStyle{ .fg = paint.fg, .bg = paint.bg };
+                .{ .color = paint.color, .background = paint.background };
             _ = try dom.label(close_col, close_text, 1, close_paint);
         }
         return;
@@ -1273,7 +1272,7 @@ pub fn drawDragImage(
 
     const fg: ui.Color = if (palette) |colors| colors.color("list.activeSelectionForeground", .{ 255, 255, 255 }) else .{ .r = 255, .g = 255, .b = 255 };
     const bg: ui.Color = if (palette) |colors| colors.color("list.activeSelectionBackground", .{ 4, 57, 94 }) else .{ .r = 4, .g = 57, .b = 94 };
-    const paint: PaintStyle = .{ .fg = ui.cell.packColor(fg), .bg = ui.cell.packColor(bg) };
+    const paint: ui.Style = .{ .color = fg, .background = bg };
     try dom.fill(0, width, paint);
     _ = try dom.label(1, image.label, width -| 1, paint);
     if (cell_borders) {
@@ -1286,15 +1285,15 @@ pub fn drawDragImage(
     }
 }
 
-fn decorateLabel(base: PaintStyle, decoration: decorations.IDecorationData, palette: ?*const theme_colors_mod.ThemeColors) PaintStyle {
+fn decorateLabel(base: ui.Style, decoration: decorations.IDecorationData, palette: ?*const theme_colors_mod.ThemeColors) ui.Style {
     var paint = base;
-    if (decoration.strikethrough) paint.attrs |= ui.cell.Attr.strikethrough;
+    if (decoration.strikethrough) paint.strikethrough = true;
     if (decoration.color) |id| {
         if (palette) |colors| {
-            if (colors.colorOptional(id)) |color| paint.fg = ui.cell.packColor(color);
+            if (colors.colorOptional(id)) |color| paint.color = color;
         } else {
             // The unthemed terminal uses the dark listErrorForeground default.
-            paint.fg = ui.cell.packColor(.{ .r = 248, .g = 128, .b = 112 });
+            paint.color = .{ .r = 248, .g = 128, .b = 112 };
         }
     }
     return paint;
@@ -1303,39 +1302,39 @@ fn decorateLabel(base: PaintStyle, decoration: decorations.IDecorationData, pale
 /// The tab's strip colors, reduced to the states a drag image can show: the
 /// dragged tab is active or an inactive selected tab. Unfocused-group hover
 /// variants are irrelevant because the drag starts in the focused group.
-fn dragTabPaint(tab: TabInfo, active: bool, palette: ?*const theme_colors_mod.ThemeColors) PaintStyle {
+fn dragTabPaint(tab: TabInfo, active: bool, palette: ?*const theme_colors_mod.ThemeColors) ui.Style {
     if (palette) |colors| {
         if (active) return .{
-            .fg = ui.cell.packColor(colors.color("tab.activeForeground", .{ 245, 245, 245 })),
-            .bg = ui.cell.packColor(colors.color("tab.activeBackground", .{ 30, 30, 30 })),
-            .attrs = ui.cell.Attr.bold,
+            .color = colors.color("tab.activeForeground", .{ 245, 245, 245 }),
+            .background = colors.color("tab.activeBackground", .{ 30, 30, 30 }),
+            .bold = true,
         };
         if (tab.selected) return .{
-            .fg = ui.cell.packColor(colors.color("tab.selectedForeground", .{ 245, 245, 245 })),
-            .bg = ui.cell.packColor(colors.color("tab.selectedBackground", .{ 55, 55, 61 })),
+            .color = colors.color("tab.selectedForeground", .{ 245, 245, 245 }),
+            .background = colors.color("tab.selectedBackground", .{ 55, 55, 61 }),
         };
         return .{
-            .fg = ui.cell.packColor(colors.color("tab.inactiveForeground", .{ 150, 150, 150 })),
-            .bg = ui.cell.packColor(colors.color("tab.inactiveBackground", .{ 37, 37, 38 })),
+            .color = colors.color("tab.inactiveForeground", .{ 150, 150, 150 }),
+            .background = colors.color("tab.inactiveBackground", .{ 37, 37, 38 }),
         };
     }
     if (active) return base_active_style;
     if (tab.selected) return .{
-        .fg = ui.cell.packColor(.{ .r = 245, .g = 245, .b = 245 }),
-        .bg = ui.cell.packColor(.{ .r = 55, .g = 55, .b = 61 }),
+        .color = .{ .r = 245, .g = 245, .b = 245 },
+        .background = .{ .r = 55, .g = 55, .b = 61 },
     };
     return base_inactive_style;
 }
 
-fn textPaint(paint: PaintStyle) ui.Style {
+fn textPaint(paint: ui.Style) ui.Style {
     return .{
-        .color = if (paint.fg == 0) null else ui.cell.unpackColor(paint.fg),
-        .bold = paint.attrs & ui.cell.Attr.bold != 0,
-        .italic = paint.attrs & ui.cell.Attr.italic != 0,
-        .underline = paint.attrs & ui.cell.Attr.underline != 0,
-        .strikethrough = paint.attrs & ui.cell.Attr.strikethrough != 0,
-        .dim = paint.attrs & ui.cell.Attr.dim != 0,
-        .reverse = paint.attrs & ui.cell.Attr.inverse != 0,
+        .color = paint.color,
+        .bold = paint.bold,
+        .italic = paint.italic,
+        .underline = paint.underline,
+        .strikethrough = paint.strikethrough,
+        .dim = paint.dim,
+        .reverse = paint.reverse,
     };
 }
 
@@ -1435,8 +1434,8 @@ pub fn redraw(pane: TabStrip, doc: *ui.Document, options: RedrawOptions) !void {
         .width = .{ .cells = @floatFromInt(tab_dom.width) },
         .height = .{ .cells = 1 },
         .overflow = .hidden,
-        .background = if (background.bg == 0) null else ui.cell.unpackColor(background.bg),
-        .color = if (background.fg == 0) null else ui.cell.unpackColor(background.fg),
+        .background = background.background,
+        .color = background.color,
     };
     if (!std.meta.eql(root.style(), root_style)) try root.setStyle(root_style);
 

@@ -43,7 +43,7 @@ const Strip = struct {
             .width = .{ .cells = @floatFromInt(cols) },
             .height = .{ .cells = 1 },
             .overflow = .hidden,
-            .background = ui.cell.unpackColor(tabs_control.stripBackground(null).bg),
+            .background = tabs_control.stripBackground(null).background,
         });
         dom_doc.setRoot(root);
         return .{ .allocator = allocator, .surface = surface, .root = root };
