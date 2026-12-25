@@ -399,6 +399,8 @@ pub const BulkEditTree = struct {
             .top = .{ .cells = 0 },
             .width = .{ .percent = 100 },
             .height = .{ .percent = 100 },
+            .display = .flex,
+            .align_items = .center,
             .overflow = .hidden,
         });
         const twistie = try createBulkSpan(doc, surface);
@@ -443,50 +445,32 @@ pub const BulkEditTree = struct {
             bg = self.color("list.hoverBackground", .{ 42, 45, 46 });
         }
         const dim = element.isDisabled(self.operations);
+        const pad_left = 1 + (node.depth -| 1) * 2;
         try template.surface.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
             .width = .{ .percent = 100 },
             .height = .{ .percent = 100 },
+            .display = .flex,
+            .align_items = .center,
+            .padding = .{ .left = @floatFromInt(pad_left) },
             .overflow = .hidden,
             .background = bg,
             .color = fg,
         });
 
         for (template.runs) |run| try hideBulkSpan(run);
-        var x: usize = 1 + (node.depth -| 1) * 2;
-        if (x >= width) {
-            try hideBulkSpan(template.twistie);
-            try hideBulkSpan(template.check);
-            try hideBulkSpan(template.line);
-            return;
-        }
-        if (node.collapsible) {
-            const glyph = @import("../../../../browser/themeColors.zig").treeTwistie(self.theme, !node.collapsed);
-            try setBulkSpan(template.twistie, x, 1, glyph, fg, dim, false);
-        } else {
-            try hideBulkSpan(template.twistie);
-        }
-        x += 2;
-        if (x >= width) {
-            try hideBulkSpan(template.check);
-            try hideBulkSpan(template.line);
-            return;
-        }
+        try setBulkSlot(template.twistie, 2, if (node.collapsible)
+            @import("../../../../browser/themeColors.zig").treeTwistie(self.theme, !node.collapsed)
+        else
+            " ", fg, dim);
         var check_buffer: [4]u8 = undefined;
         const check_text = check_buffer[0..(std.unicode.utf8Encode(if (element.isChecked(self.operations)) '☑' else '☐', &check_buffer) catch 0)];
-        try setBulkSpan(template.check, x, 1, check_text, fg, dim, false);
-        x += 2;
-        if (x >= width) {
-            try hideBulkSpan(template.line);
-            return;
-        }
+        try setBulkSlot(template.check, 2, check_text, fg, dim);
         try template.line.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = @floatFromInt(x) },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = @floatFromInt(width -| x) },
+            .flex_grow = 1,
+            .min_width = .{ .cells = 0 },
             .height = .{ .cells = 1 },
             .white_space = .pre,
             .overflow = .hidden,
@@ -555,19 +539,15 @@ fn hideBulkSpan(span: *ui.Node) !void {
     try span.setStyle(.{ .display = .none });
 }
 
-fn setBulkSpan(span: *ui.Node, left: usize, width: usize, text: []const u8, color: ui.Color, dim: bool, strikethrough: bool) !void {
-    if (width == 0 or text.len == 0) return hideBulkSpan(span);
+fn setBulkSlot(span: *ui.Node, width: usize, text: []const u8, color: ui.Color, dim: bool) !void {
     try span.setStyle(.{
-        .position = .absolute,
-        .left = .{ .cells = @floatFromInt(left) },
-        .top = .{ .cells = 0 },
         .width = .{ .cells = @floatFromInt(width) },
+        .flex_shrink = 0,
         .height = .{ .cells = 1 },
-        .white_space = .nowrap,
+        .white_space = .pre,
         .overflow = .hidden,
         .color = color,
         .dim = dim,
-        .strikethrough = strikethrough,
     });
     try span.firstChild().?.setTextContent(text);
 }
