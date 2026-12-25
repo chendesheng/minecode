@@ -6,7 +6,7 @@
 //! raw RGBA (`f=32`):
 //!
 //!  * a PNG file is passed through unchanged (its IHDR gives the dimensions);
-//!  * BMP/ICO/JPEG/TIFF are decoded by MagickWand, converted to PNG for a
+//!  * BMP/ICO/JPEG/TIFF/WebP are decoded by MagickWand, converted to PNG for a
 //!    compact upload, with a raw-RGBA fallback when the PNG encoder fails for
 //!    a recoverable reason;
 //!  * animated GIFs keep the root and compressed source for bounded replay.
@@ -17,10 +17,11 @@
 //!  * static SVG is rasterized once at intrinsic size by LunaSVG, with
 //!    installed fonts and no external image references. Browser scripting,
 //!    filters and animation are unavailable. Zoom scales the resulting PNG;
-//!  * WebP and AVIF report an unsupported-format message.
+//!  * AVIF reports an unsupported-format message.
 //!
-//! ICO and TIFF files show their first image. This module only decodes bytes;
-//! the image loader in `ui/src/image/loader.zig` decides where they come from.
+//! ICO, TIFF and animated WebP files show their first image. This module only
+//! decodes bytes; the image loader in `ui/src/image/loader.zig` decides where
+//! they come from.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -121,6 +122,10 @@ pub fn isGif(bytes: []const u8) bool {
     return bytes.len >= 6 and (std.mem.eql(u8, bytes[0..6], "GIF87a") or std.mem.eql(u8, bytes[0..6], "GIF89a"));
 }
 
+pub fn isWebp(bytes: []const u8) bool {
+    return bytes.len >= 12 and std.mem.eql(u8, bytes[0..4], "RIFF") and std.mem.eql(u8, bytes[8..12], "WEBP");
+}
+
 pub const Size = struct { width: usize, height: usize };
 
 /// Reads the IHDR dimensions from a PNG file without decoding pixels.
@@ -136,7 +141,6 @@ pub fn pngSize(bytes: []const u8) ?Size {
 /// Recognises formats this port cannot display. Returning a distinct error lets
 /// the UI show "format not supported" instead of "image is corrupt".
 pub fn unsupportedFormat(bytes: []const u8) bool {
-    if (bytes.len >= 12 and std.mem.eql(u8, bytes[0..4], "RIFF") and std.mem.eql(u8, bytes[8..12], "WEBP")) return true;
     if (bytes.len >= 12 and std.mem.eql(u8, bytes[4..8], "ftyp")) {
         const brand = bytes[8..12];
         if (std.mem.eql(u8, brand, "avif") or std.mem.eql(u8, brand, "avis")) return true;
@@ -144,7 +148,7 @@ pub fn unsupportedFormat(bytes: []const u8) bool {
     return false;
 }
 
-const Format = enum { bmp, gif, ico, jpeg, png, tiff };
+const Format = enum { bmp, gif, ico, jpeg, png, tiff, webp };
 
 /// Restricts the decoder to the formats this build registered. MagickWand's
 /// generic blob autodetection is wider, so an arbitrary byte string reaches
@@ -154,6 +158,7 @@ fn formatOf(bytes: []const u8) ?Format {
     if (bytes.len >= 6 and (std.mem.eql(u8, bytes[0..6], "GIF87a") or std.mem.eql(u8, bytes[0..6], "GIF89a"))) return .gif;
     if (bytes.len >= 3 and bytes[0] == 0xFF and bytes[1] == 0xD8 and bytes[2] == 0xFF) return .jpeg;
     if (isPng(bytes)) return .png;
+    if (isWebp(bytes)) return .webp;
     if (bytes.len >= 4) {
         if (std.mem.eql(u8, bytes[0..4], "\x00\x00\x01\x00")) return .ico;
         if (std.mem.eql(u8, bytes[0..4], "II*\x00") or std.mem.eql(u8, bytes[0..4], "MM\x00*")) return .tiff;

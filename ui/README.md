@@ -5,11 +5,11 @@ by the `minecode` workbench. It has no dependency on the editor.
 
 The public module starts at [src/ui.zig](src/ui.zig). [tests/](tests/) holds the unit and stress suites and their fixtures. Runnable scenes live in [examples/](examples/) and benchmarks in [bench/](bench/).
 
-The image path builds LunaSVG, ImageMagick 7 and pinned JPEG/PNG/TIFF/zlib
+The image path builds LunaSVG, ImageMagick 7 and pinned JPEG/PNG/TIFF/WebP/zlib
 sources from git submodules. Initialize them before building:
 
 ```sh
-git submodule update --init --depth 1 ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff ui/third_party/lunasvg
+git submodule update --init --depth 1 ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff ui/third_party/libwebp ui/third_party/lunasvg
 ```
 
 Versions, generated configuration headers and the cross-target checks are
@@ -163,8 +163,10 @@ into one frame and writes the ANSI diff.
   against the document's base path, reads or fetches it (file, `data:` and
   `http(s)`) and caches the result per document. The shared decoder in
   `ui/src/image/decode.zig` passes PNG through unchanged. MagickWand handles
-  JPEG, BMP and the first image in ICO and TIFF files. For animated GIFs the
-  asynchronous DOM path publishes the first frame immediately. For visible
+  JPEG, WebP, BMP and the first image in ICO, animated WebP and TIFF files.
+  WebP lossless, lossy and alpha decoding comes from the pinned libwebp
+  dependency. For animated GIFs the asynchronous DOM path publishes the first
+  frame immediately. For visible
   images MagickWand composites one scene at a time, honoring frame offsets,
   transparency and disposal. Libpng encodes changed rectangles. The window
   schedules updates using the GIF delays and loop count, and edits a single

@@ -95,8 +95,8 @@ is included in `licenses/zlob-LICENSE`. [zlob project](https://github.com/dmtrKo
 - License: ImageMagick License (see `licenses/ImageMagick-LICENSE`)
 - Use: pinned git submodule (`ui/third_party/ImageMagick`) providing the
   MagickWand/MagickCore image decoder. Version 7.1.2-36, commit `dcec873`,
-  built as Q8 with HDRI disabled and only the BMP, GIF, ICON, JPEG, PNG and TIFF
-  coders registered. Initialize with
+  built as Q8 with HDRI disabled and only the BMP, GIF, ICON, JPEG, PNG, TIFF
+  and WEBP coders registered. Initialize with
   `git submodule update --init --depth 1 ui/third_party/ImageMagick`.
 
 ## LunaSVG and PlutoVG
@@ -128,6 +128,14 @@ is included in `licenses/zlob-LICENSE`. [zlob project](https://github.com/dmtrKo
 - Use: pinned git submodule (`ui/third_party/libtiff`) providing the TIFF codec
   for MagickWand. Version 4.7.2, commit `d01a94b`, built against the pinned zlib
   and libjpeg-turbo without optional codecs.
+
+## libwebp
+
+- Project: <https://github.com/webmproject/libwebp>
+- License: BSD-3-Clause (see `licenses/libwebp-COPYING` and `licenses/libwebp-PATENTS`)
+- Use: pinned git submodule (`ui/third_party/libwebp`) providing lossless,
+  lossy and alpha WebP decoding, plus animated-file demux/mux support, for
+  MagickWand. Version 1.6.0, commit `4fa2191`.
 
 ## zlib
 

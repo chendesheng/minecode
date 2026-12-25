@@ -13,6 +13,6 @@ runs:
     - name: Initialize native submodules
       shell: bash
       run: |
-        deps=(third_party/oniguruma ui/third_party/{ImageMagick,zlib,libpng,libjpeg-turbo,libtiff,lunasvg})
+        deps=(third_party/oniguruma ui/third_party/{ImageMagick,zlib,libpng,libjpeg-turbo,libtiff,libwebp,lunasvg})
         git submodule update --init --depth 1 --jobs 4 "${deps[@]}" ||
           git submodule update --init --depth 1 "${deps[@]}"

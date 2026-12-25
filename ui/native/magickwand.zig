@@ -3,11 +3,11 @@
 //! The sources are pinned git submodules under `third_party/`. The generated
 //! configuration headers in `native/config/<target>/` were produced from those
 //! sources with Q8, HDRI disabled, no modules and no external delegates except
-//! JPEG, PNG, TIFF and zlib. Keeping the target headers here makes the
+//! JPEG, PNG, TIFF, WebP and zlib. Keeping the target headers here makes the
 //! editor, library tests, examples and release builds share one C build.
 //!
 //! Only the coders the terminal preview needs are registered. BMP, GIF and ICO
-//! use MagickCore itself. JPEG, PNG and TIFF use the pinned codec
+//! use MagickCore itself. JPEG, PNG, TIFF and WebP use the pinned codec
 //! libraries. Nothing is loaded from the host at run time.
 
 const std = @import("std");
@@ -63,6 +63,7 @@ pub fn addBinding(
     const zlib_root = b.path("third_party/zlib");
     const png_root = b.path("third_party/libpng");
     const jpeg_root = b.path("third_party/libjpeg-turbo");
+    const webp_root = b.path("third_party/libwebp");
 
     const zlib = b.addLibrary(.{
         .name = "minecode_zlib",
@@ -155,6 +156,24 @@ pub fn addBinding(
     tiff.root_module.linkLibrary(zlib);
     tiff.root_module.linkLibrary(jpeg);
 
+    const webp = b.addLibrary(.{
+        .name = "minecode_webp",
+        .linkage = .static,
+        .root_module = b.createModule(.{ .target = target, .optimize = native_optimize, .link_libc = true }),
+    });
+    webp.root_module.addCSourceFiles(.{
+        .root = webp_root,
+        .files = &webp_sources,
+        .flags = &.{ "-std=gnu11", "-DHAVE_CONFIG_H=1" },
+    });
+    webp.root_module.addIncludePath(b.path("native/config/libwebp"));
+    webp.root_module.addIncludePath(webp_root);
+    webp.root_module.addIncludePath(b.path("third_party/libwebp/src"));
+    if (target.result.os.tag != .windows) {
+        webp.root_module.linkSystemLibrary("m", .{});
+        webp.root_module.linkSystemLibrary("pthread", .{});
+    }
+
     const core = b.addLibrary(.{
         .name = "minecode_MagickCore",
         .linkage = .static,
@@ -182,10 +201,13 @@ pub fn addBinding(
     core.root_module.addIncludePath(b.path("third_party/libjpeg-turbo/src"));
     core.root_module.addIncludePath(b.path(b.fmt("native/config/{s}/tiff", .{key})));
     core.root_module.addIncludePath(b.path("third_party/libtiff/libtiff"));
+    core.root_module.addIncludePath(webp_root);
+    core.root_module.addIncludePath(b.path("third_party/libwebp/src"));
     core.root_module.linkLibrary(zlib);
     core.root_module.linkLibrary(png);
     core.root_module.linkLibrary(jpeg);
     core.root_module.linkLibrary(tiff);
+    core.root_module.linkLibrary(webp);
     if (target.result.os.tag == .windows) {
         core.root_module.linkSystemLibrary("ws2_32", .{});
         core.root_module.linkSystemLibrary("advapi32", .{});
@@ -230,6 +252,8 @@ pub fn addBinding(
     translate.addIncludePath(b.path("third_party/libjpeg-turbo/src"));
     translate.addIncludePath(b.path(b.fmt("native/config/{s}/tiff", .{key})));
     translate.addIncludePath(b.path("third_party/libtiff/libtiff"));
+    translate.addIncludePath(webp_root);
+    translate.addIncludePath(b.path("third_party/libwebp/src"));
     for (core_macros) |macro| translate.defineCMacro(macro.name, macro.value);
 
     const module = translate.createModule();
@@ -249,6 +273,8 @@ const core_macros = [_]Macro{
     .{ .name = "MAGICKCORE_JPEG_DELEGATE", .value = "1" },
     .{ .name = "MAGICKCORE_PNG_DELEGATE", .value = "1" },
     .{ .name = "MAGICKCORE_TIFF_DELEGATE", .value = "1" },
+    .{ .name = "MAGICKCORE_WEBP_DELEGATE", .value = "1" },
+    .{ .name = "MAGICKCORE_WEBPMUX_DELEGATE", .value = "1" },
     .{ .name = "MAGICKCORE_ZLIB_DELEGATE", .value = "1" },
     .{ .name = "_LIB", .value = "1" },
 };
@@ -261,6 +287,8 @@ const core_flags = [_][]const u8{
     "-DMAGICKCORE_JPEG_DELEGATE=1",
     "-DMAGICKCORE_PNG_DELEGATE=1",
     "-DMAGICKCORE_TIFF_DELEGATE=1",
+    "-DMAGICKCORE_WEBP_DELEGATE=1",
+    "-DMAGICKCORE_WEBPMUX_DELEGATE=1",
     "-DMAGICKCORE_ZLIB_DELEGATE=1",
     "-D_LIB=1",
 };
@@ -417,6 +445,7 @@ const magick_coder_sources = [_][]const u8{
     "coders/png.c",
     "coders/psd.c",
     "coders/tiff.c",
+    "coders/webp.c",
 };
 
 const magick_wand_sources = [_][]const u8{
@@ -532,4 +561,77 @@ const magick_core_sources = [_][]const u8{
 const magick_core_sources_windows = magick_core_sources ++ [_][]const u8{
     "MagickCore/nt-base.c",
     "MagickCore/nt-feature.c",
+};
+
+const webp_sources = [_][]const u8{
+    "src/dec/alpha_dec.c",
+    "src/dec/buffer_dec.c",
+    "src/dec/frame_dec.c",
+    "src/dec/idec_dec.c",
+    "src/dec/io_dec.c",
+    "src/dec/quant_dec.c",
+    "src/dec/tree_dec.c",
+    "src/dec/vp8_dec.c",
+    "src/dec/vp8l_dec.c",
+    "src/dec/webp_dec.c",
+    "src/dsp/alpha_processing.c",
+    "src/dsp/cost.c",
+    "src/dsp/cpu.c",
+    "src/dsp/dec.c",
+    "src/dsp/dec_clip_tables.c",
+    "src/dsp/enc.c",
+    "src/dsp/filters.c",
+    "src/dsp/lossless.c",
+    "src/dsp/lossless_enc.c",
+    "src/dsp/rescaler.c",
+    "src/dsp/ssim.c",
+    "src/dsp/upsampling.c",
+    "src/dsp/yuv.c",
+    "src/utils/bit_reader_utils.c",
+    "src/utils/bit_writer_utils.c",
+    "src/utils/color_cache_utils.c",
+    "src/utils/filters_utils.c",
+    "src/utils/huffman_encode_utils.c",
+    "src/utils/huffman_utils.c",
+    "src/utils/palette.c",
+    "src/utils/quant_levels_dec_utils.c",
+    "src/utils/quant_levels_utils.c",
+    "src/utils/random_utils.c",
+    "src/utils/rescaler_utils.c",
+    "src/utils/thread_utils.c",
+    "src/utils/utils.c",
+    "src/enc/alpha_enc.c",
+    "src/enc/analysis_enc.c",
+    "src/enc/backward_references_cost_enc.c",
+    "src/enc/backward_references_enc.c",
+    "src/enc/config_enc.c",
+    "src/enc/cost_enc.c",
+    "src/enc/filter_enc.c",
+    "src/enc/frame_enc.c",
+    "src/enc/histogram_enc.c",
+    "src/enc/iterator_enc.c",
+    "src/enc/near_lossless_enc.c",
+    "src/enc/picture_csp_enc.c",
+    "src/enc/picture_enc.c",
+    "src/enc/picture_psnr_enc.c",
+    "src/enc/picture_rescale_enc.c",
+    "src/enc/picture_tools_enc.c",
+    "src/enc/predictor_enc.c",
+    "src/enc/quant_enc.c",
+    "src/enc/syntax_enc.c",
+    "src/enc/token_enc.c",
+    "src/enc/tree_enc.c",
+    "src/enc/vp8l_enc.c",
+    "src/enc/webp_enc.c",
+    "src/demux/anim_decode.c",
+    "src/demux/demux.c",
+    "src/mux/anim_encode.c",
+    "src/mux/muxedit.c",
+    "src/mux/muxinternal.c",
+    "src/mux/muxread.c",
+    "sharpyuv/sharpyuv.c",
+    "sharpyuv/sharpyuv_cpu.c",
+    "sharpyuv/sharpyuv_csp.c",
+    "sharpyuv/sharpyuv_dsp.c",
+    "sharpyuv/sharpyuv_gamma.c",
 };

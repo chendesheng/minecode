@@ -76,10 +76,81 @@ test "mediaImage: BMP is decoded and re-encoded as PNG" {
 }
 
 test "mediaImage: unsupported formats are distinguished from corrupt data" {
-    try std.testing.expect(unsupportedFormat("RIFF\x00\x00\x00\x00WEBPVP8 "));
     try std.testing.expect(unsupportedFormat("\x00\x00\x00\x18ftypavif"));
-    try std.testing.expectError(error.UnsupportedFormat, decode(std.testing.allocator, "RIFF\x00\x00\x00\x00WEBPVP8 "));
+    try std.testing.expect(!unsupportedFormat("RIFF\x00\x00\x00\x00WEBPVP8 "));
+    try std.testing.expectError(error.UnsupportedFormat, decode(std.testing.allocator, "\x00\x00\x00\x18ftypavif"));
+    try std.testing.expectError(
+        if (mediaImage.magickwand_available) error.CorruptImage else error.UnsupportedFormat,
+        decode(std.testing.allocator, "RIFF\x00\x00\x00\x00WEBPVP8 "),
+    );
     try std.testing.expectError(error.CorruptImage, decode(std.testing.allocator, "not an image at all"));
+}
+
+test "mediaImage: lossless WebP preserves color and alpha" {
+    try requireMagickWand();
+    const fixture = @embedFile("fixtures/rgba-lossless.webp");
+    var decoded = try decode(std.testing.allocator, fixture);
+    defer decoded.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 2), decoded.width);
+    try std.testing.expectEqual(@as(usize, 2), decoded.height);
+    var image = try pngPixels(std.testing.allocator, &decoded);
+    defer image.deinit(std.testing.allocator);
+    try std.testing.expectEqualSlices(u8, &.{
+        255, 0,   0,   255,
+        0,   255, 0,   255,
+        0,   0,   255, 255,
+        255, 255, 255, 128,
+    }, image.rgba);
+}
+
+test "mediaImage: lossy WebP decodes with alpha" {
+    try requireMagickWand();
+    const fixture = @embedFile("fixtures/rgba-lossy.webp");
+    var decoded = try decode(std.testing.allocator, fixture);
+    defer decoded.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 16), decoded.width);
+    try std.testing.expectEqual(@as(usize, 16), decoded.height);
+    var image = try pngPixels(std.testing.allocator, &decoded);
+    defer image.deinit(std.testing.allocator);
+    try expectApproxRgba(&.{ 255, 0, 2, 255 }, image.rgba[(3 * 16 + 3) * 4 ..][0..4], 4);
+    try expectApproxRgba(&.{ 0, 255, 1, 255 }, image.rgba[(3 * 16 + 12) * 4 ..][0..4], 4);
+    try expectApproxRgba(&.{ 0, 1, 253, 255 }, image.rgba[(12 * 16 + 3) * 4 ..][0..4], 4);
+    try expectApproxRgba(&.{ 255, 255, 255, 128 }, image.rgba[(12 * 16 + 12) * 4 ..][0..4], 4);
+}
+
+test "mediaImage: lossless WebP preserves a transparent border" {
+    try requireMagickWand();
+    const fixture = @embedFile("fixtures/transparent-border.webp");
+    var decoded = try decode(std.testing.allocator, fixture);
+    defer decoded.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 4), decoded.width);
+    try std.testing.expectEqual(@as(usize, 4), decoded.height);
+    var image = try pngPixels(std.testing.allocator, &decoded);
+    defer image.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(u8, 0), image.rgba[3]);
+    try std.testing.expectEqual(@as(u8, 0), image.rgba[(3 * 4 + 3) * 4 + 3]);
+    try std.testing.expectEqualSlices(u8, &.{ 255, 0, 0, 255 }, image.rgba[(1 * 4 + 1) * 4 ..][0..4]);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 255, 0, 255 }, image.rgba[(1 * 4 + 2) * 4 ..][0..4]);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 0, 255, 128 }, image.rgba[(2 * 4 + 1) * 4 ..][0..4]);
+    try std.testing.expectEqualSlices(u8, &.{ 255, 255, 255, 128 }, image.rgba[(2 * 4 + 2) * 4 ..][0..4]);
+}
+
+test "mediaImage: animated WebP shows its first frame" {
+    try requireMagickWand();
+    const fixture = @embedFile("fixtures/two-frame.webp");
+    var decoded = try decode(std.testing.allocator, fixture);
+    defer decoded.deinit(std.testing.allocator);
+    try std.testing.expect(decoded.animation == null);
+    try std.testing.expectEqual(@as(usize, 2), decoded.width);
+    try std.testing.expectEqual(@as(usize, 2), decoded.height);
+    var image = try pngPixels(std.testing.allocator, &decoded);
+    defer image.deinit(std.testing.allocator);
+    try std.testing.expectEqualSlices(u8, &.{
+        255, 0, 0, 255,
+        255, 0, 0, 255,
+        255, 0, 0, 255,
+        255, 0, 0, 255,
+    }, image.rgba);
 }
 
 test "mediaImage: SVG uses its viewBox and preserves transparency" {

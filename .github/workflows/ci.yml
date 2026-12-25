@@ -349,7 +349,7 @@ jobs:
           # submodule pinned by that revision, which git archive omits.
           git clone --shared --no-checkout . "$reference"
           git -C "$reference" checkout --detach "$revision"
-          for path in ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff ui/third_party/lunasvg; do
+          for path in ui/third_party/libwcwidth ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff ui/third_party/libwebp ui/third_party/lunasvg; do
             if git -C "$reference" ls-tree HEAD "$path" | grep -q '^160000 '; then
               git -C "$reference" submodule update --init --depth 1 "$path"
             fi

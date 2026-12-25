@@ -42,7 +42,7 @@ curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/chendesh
 # requires Zig 0.17+
 git clone https://github.com/chendesheng/minecode.git
 cd minecode
-git submodule update --init --depth 1 vscode third_party/oniguruma ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff ui/third_party/lunasvg
+git submodule update --init --depth 1 vscode third_party/oniguruma ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff ui/third_party/libwebp ui/third_party/lunasvg
 scripts/install.sh --local # install ReleaseFast without debug info to ~/.local
 ```
 

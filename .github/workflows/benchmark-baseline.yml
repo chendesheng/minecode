@@ -37,7 +37,7 @@ jobs:
         with:
           fetch-depth: 1
       - name: Initialize native UI submodules
-        run: git submodule update --init --depth 1 ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff ui/third_party/lunasvg
+        run: git submodule update --init --depth 1 ui/third_party/ImageMagick ui/third_party/zlib ui/third_party/libpng ui/third_party/libjpeg-turbo ui/third_party/libtiff ui/third_party/libwebp ui/third_party/lunasvg
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1

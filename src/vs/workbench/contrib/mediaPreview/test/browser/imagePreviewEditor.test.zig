@@ -90,8 +90,8 @@ test "imagePreviewEditor: reports read, format, LFS and empty failures" {
     try std.testing.expectEqualStrings(message_read_error, unreadable.message.?);
     try std.testing.expect(!unreadable.hasImage());
 
-    var webp = FakeHost{ .contents = "RIFF\x00\x00\x00\x00WEBPVP8 " };
-    const unsupported = try createEditor(&webp);
+    var avif = FakeHost{ .contents = "\x00\x00\x00\x18ftypavif" };
+    const unsupported = try createEditor(&avif);
     defer unsupported.deinit();
     try std.testing.expectEqualStrings(message_unsupported, unsupported.message.?);
 
@@ -104,6 +104,20 @@ test "imagePreviewEditor: reports read, format, LFS and empty failures" {
     const empty_editor = try createEditor(&empty);
     defer empty_editor.deinit();
     try std.testing.expectEqualStrings(message_empty, empty_editor.message.?);
+}
+
+test "imagePreviewEditor: decodes WebP images and reports their size" {
+    if (!mediaImage.magickwand_available) return error.SkipZigTest;
+    const fixture = @embedFile("../common/fixtures/rgba-lossless.webp");
+    var fake = FakeHost{ .contents = fixture };
+    const editor = try createEditor(&fake);
+    defer editor.deinit();
+    try std.testing.expect(editor.hasImage());
+    try std.testing.expectEqual(@as(usize, 2), editor.naturalSize().?.width);
+    try std.testing.expectEqual(@as(usize, 2), editor.naturalSize().?.height);
+    try std.testing.expectEqual(fixture.len, editor.file_size.?);
+    try std.testing.expectEqual(@as(usize, 2), fake.shown_width);
+    try std.testing.expectEqual(@as(usize, 2), fake.shown_height);
 }
 
 test "imagePreviewEditor: SVG reports intrinsic dimensions and original file size" {

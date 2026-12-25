@@ -55,6 +55,7 @@ const test_png = [_]u8{
 };
 
 const test_jpeg = @embedFile("testdata/photo.jpg").*;
+const test_webp = @embedFile("testdata/transparent-border.webp").*;
 const test_two_frame_gif = @embedFile("testdata/two-frame.gif").*;
 const test_loop_gif = @embedFile("testdata/loop.gif").*;
 const test_repeat_gif = @embedFile("testdata/repeat.gif").*;
@@ -73,6 +74,12 @@ fn writeTestJpeg(dir: std.Io.Dir, io: std.Io, path: []const u8) !void {
     var file = try dir.createFile(io, path, .{});
     defer file.close(io);
     try file.writeStreamingAll(io, &test_jpeg);
+}
+
+fn writeTestWebp(dir: std.Io.Dir, io: std.Io, path: []const u8) !void {
+    var file = try dir.createFile(io, path, .{});
+    defer file.close(io);
+    try file.writeStreamingAll(io, &test_webp);
 }
 
 fn writeTestGif(dir: std.Io.Dir, io: std.Io, path: []const u8) !void {
@@ -386,6 +393,56 @@ test "image loader: a JPEG file is decoded by MagickWand and uploaded" {
     const rect = img.boundingRect();
     try std.testing.expectEqual(@as(f64, 1), rect.floatW());
     try std.testing.expectEqual(@as(f64, 1), rect.floatH());
+    const grid = surface.grid();
+    try std.testing.expectEqual(@as(u32, placeholder_codepoint), grid.cluster[grid.index(0, 0)]);
+}
+
+test "image loader: a WebP file is decoded with alpha and uploaded" {
+    if (!ui.image_decode.magickwand_available) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var decoded = try ui.image_decode.decode(allocator, &test_webp);
+    defer decoded.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 4), decoded.width);
+    try std.testing.expectEqual(@as(usize, 4), decoded.height);
+    try std.testing.expect(decoded.payload == .png);
+    try std.testing.expectEqual([4]u8{ 0, 0, 0, 0 }, try pngPixel(allocator, decoded.payload.bytes(), 0, 0));
+    try std.testing.expectEqual([4]u8{ 255, 0, 0, 255 }, try pngPixel(allocator, decoded.payload.bytes(), 1, 1));
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try writeTestWebp(tmp.dir, io, "border.webp");
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const base = try dirPath(tmp.dir, io, &path_buffer);
+
+    var runtime = ui.image.Runtime.init(allocator);
+    defer runtime.deinit();
+    runtime.setProtocol(.unicode_placeholders);
+    var surface = try Surface.init(allocator, .{
+        .cols = 8,
+        .rows = 4,
+        .image_runtime = &runtime,
+        .image_base_path = base,
+    });
+    defer surface.deinit();
+    const doc = surface.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .position = .absolute,
+        .width = .{ .percent = 100 },
+        .height = .{ .percent = 100 },
+    });
+    doc.setRoot(root);
+    const img = try doc.createElement(.img);
+    try img.setAttribute("alt", "border");
+    try img.setSrc("border.webp", io);
+    _ = try root.appendChild(img);
+    try surface.paintFrame();
+
+    const entry = doc.images.entryForSrc("border.webp") orelse return error.TestExpectedImageEntry;
+    try std.testing.expectEqual(@as(usize, 4), entry.width_px);
+    try std.testing.expectEqual(@as(usize, 4), entry.height_px);
+    try std.testing.expect(entry.uploaded);
     const grid = surface.grid();
     try std.testing.expectEqual(@as(u32, placeholder_codepoint), grid.cluster[grid.index(0, 0)]);
 }
