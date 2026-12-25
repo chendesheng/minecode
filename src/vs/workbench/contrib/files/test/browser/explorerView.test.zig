@@ -1203,7 +1203,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             var out: std.Io.Writer.Allocating = .init(allocator);
             defer out.deinit();
             try renderFrame(wb, &out.writer);
-            const query = wb.list_search_controller.label.node.?.firstChild().?.nextSibling().?;
+            const query = wb.list_search_controller.input_node.?;
             try std.testing.expect(wb.ui_window.document().focusedElement() == query);
             try std.testing.expect(wb.ui_window.document().text_cursor.?.owner == query);
             const caret = Desktop.cursorCell(wb) orelse return error.MissingSearchCursor;

@@ -130,6 +130,8 @@ test "breadcrumbsPicker: file tree expands folders inline" {
     // The DOM subtree has one frame and one text span per visible glyph/label.
     const layer = file_picker.rootNode() orelse return error.TestUnexpectedResult;
     const frame = layer.firstChild() orelse return error.TestUnexpectedResult;
+    _ = frame.retain();
+    defer frame.release();
     try std.testing.expect(frame.next == null);
     const icon_col = std.mem.indexOfScalar(u32, grid.cluster[grid.index(0, frame_y + 1)..][0..grid.cols], 0xE65D) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(frame_x + 3, icon_col);
@@ -222,6 +224,8 @@ test "breadcrumbsPicker: dispatched DOM targets drive hover and activation" {
     const frame_y = ui.cell.snap(file_picker.rect.y);
     const layer = file_picker.rootNode() orelse return error.TestUnexpectedResult;
     const frame = layer.firstChild() orelse return error.TestUnexpectedResult;
+    _ = frame.retain();
+    defer frame.release();
     const target = findText(frame, "b.txt") orelse return error.TestUnexpectedResult;
 
     // A real window dispatch supplies the hit text node; the picker renders
@@ -343,6 +347,8 @@ test "breadcrumbsPicker: selection defers DOM refresh until presentation" {
     try host_picker.renderDom(window.document().root.?, false);
     const layer = host_picker.file.?.rootNode() orelse return error.TestUnexpectedResult;
     const frame = layer.firstChild() orelse return error.TestUnexpectedResult;
+    _ = frame.retain();
+    defer frame.release();
 
     const selected = host_picker.file.?.tree.renderedItem(1) orelse return error.TestUnexpectedResult;
     host_picker.file.?.tree.setSelectionElement(selected);
@@ -619,6 +625,7 @@ test "breadcrumbsPicker: cell borders round the DOM frame" {
 
     // Switching back to glyph corners reuses the retained layer and rebuilds
     // its frame content.
+    surface.setCellBorders(false);
     try file_picker.renderDom(surface.document().root.?, false);
     try surface.paintFrame();
     try std.testing.expectEqual(@as(u32, '╭'), grid.cluster[grid.index(x, y)]);

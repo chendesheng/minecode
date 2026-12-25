@@ -224,14 +224,14 @@ test "paneCompositePart: deregistering the last composite hides its retained mes
     _ = try part.openPaneComposite("empty", false);
     const placement = CompositeLayout{ .content = ui.Rect.fromFloats(0, 1, 30, 3), .focused = false, .palette = null };
     part.layoutComposite(&panel.base, placement, null);
-    const message = panel.base.placeholder.node orelse return error.MissingEmptyMessage;
+    const message = panel.base.placeholder orelse return error.MissingEmptyMessage;
     try std.testing.expect(message.style().display == null);
     try part.removePaneComposite("empty");
     try std.testing.expect(!part.isVisible());
     try std.testing.expect(message.style().display == .none);
     try part.addPaneComposite(.{ .id = "replacement", .name = "Replacement" });
     _ = try part.openPaneComposite("replacement", false);
-    try std.testing.expectEqual(message, panel.base.placeholder.node.?);
+    try std.testing.expectEqual(message, panel.base.placeholder.?);
     try std.testing.expect(message.style().display == null);
 }
 

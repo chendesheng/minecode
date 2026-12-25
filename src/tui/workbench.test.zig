@@ -2593,7 +2593,7 @@ test "Workbench: wheel scrolls the terminal viewport without moving focus" {
 }
 
 fn collectImageNodes(node: *ui.Node, out: []*ui.Node, count: *usize) void {
-    if (node.isElement() and node.tag() == .img and count.* < out.len) {
+    if (node.isElement() and node.tag() == .img and node.imageContent() != null and count.* < out.len) {
         out[count.*] = node;
         count.* += 1;
     }
@@ -2727,19 +2727,18 @@ test "Workbench: extension detail shows README images" {
     const logo_grid = workbench.ui_window.grid();
     try std.testing.expectEqual(ui.image.placeholder_codepoint, logo_grid.cluster[logo_grid.index(logo_rect.x.snap(), logo_rect.y.snap())]);
     collectImageNodes(detail.template.?.content, &image_node_list, &image_nodes);
-    for (image_node_list[0..image_nodes]) |candidate| {
-        try std.testing.expectEqual(@as(f64, @floatFromInt(placement.cols)), candidate.boundingRect().floatW());
-        try std.testing.expectEqual(@as(f64, @floatFromInt(placement.rows)), candidate.boundingRect().floatH());
-        const grid = workbench.ui_window.grid();
-        const x = candidate.boundingRect().x.snap();
-        const y = candidate.boundingRect().y.snap();
-        try std.testing.expectEqual(marker_x, x - 2);
-        try std.testing.expectEqual(@as(u32, '•'), grid.cluster[grid.index(x - 2, y)]);
-        for (0..2) |col| try std.testing.expectEqual(ui.image.placeholder_codepoint, grid.cluster[grid.index(x + col, y)]);
-        for (" Linux Ctrl+P", 0..) |ch, col| try std.testing.expectEqual(ch, grid.cluster[grid.index(x + 2 + col, y)]);
-        try std.testing.expect(grid.attrs[grid.index(x + 3, y)] & ui.cell.Attr.underline != 0);
-    }
     try std.testing.expectEqual(@as(usize, 1), image_nodes);
+    const candidate = image_node_list[0];
+    try std.testing.expectEqual(@as(f64, @floatFromInt(placement.cols)), candidate.boundingRect().floatW());
+    try std.testing.expectEqual(@as(f64, @floatFromInt(placement.rows)), candidate.boundingRect().floatH());
+    const grid = workbench.ui_window.grid();
+    const x = candidate.boundingRect().x.snap();
+    const y = candidate.boundingRect().y.snap();
+    try std.testing.expectEqual(marker_x, x - 2);
+    try std.testing.expectEqual(@as(u32, '•'), grid.cluster[grid.index(x - 2, y)]);
+    for (0..2) |col| try std.testing.expectEqual(ui.image.placeholder_codepoint, grid.cluster[grid.index(x + col, y)]);
+    for (" Linux Ctrl+P", 0..) |ch, col| try std.testing.expectEqual(ch, grid.cluster[grid.index(x + 2 + col, y)]);
+    try std.testing.expect(grid.attrs[grid.index(x + 3, y)] & ui.cell.Attr.underline != 0);
 
     // Changing the cell metrics alone must reflow the same README. The
     // authored icon is now three columns by two rows, then one cell.
@@ -5470,7 +5469,7 @@ test "Workbench: switching to the terminal view creates a terminal before paint"
     try std.testing.expect(try wb.openPanelContainer(TERMINAL_CONTAINER_ID));
     try std.testing.expectEqual(@as(usize, 1), service.count());
     try std.testing.expect(wb.terminal_controller.service == service);
-    const message = wb.panel_part.base.placeholder.node orelse return error.MissingEmptyMessage;
+    const message = wb.panel_part.base.placeholder orelse return error.MissingEmptyMessage;
     try std.testing.expect(message.style().display == .none);
     try wb.resize(96, 32);
     try std.testing.expect(wb.geometry().panelShown());
@@ -5508,7 +5507,7 @@ test "Workbench: list-search and empty-view host overlays render through DOM" {
     const text = try frameText(allocator, wb.ui_window.grid());
     defer allocator.free(text);
     try std.testing.expect(std.mem.indexOf(u8, text, "/abc") != null);
-    const search_label = wb.list_search_controller.label.node.?;
+    const search_label = wb.list_search_controller.title_bar.?;
     const content = wb.sidebar_part.pane.content_area.?;
     try std.testing.expect(content.parent == wb.layout.getContainer(.sidebar));
     try std.testing.expect(search_label.parent == content);
@@ -5525,7 +5524,7 @@ test "Workbench: list-search and empty-view host overlays render through DOM" {
     try std.testing.expectEqualStrings("abd", search_segment.nextSibling().?.firstChild().?.textData());
     out.clearRetainingCapacity();
     try renderFrame(wb, &out.writer);
-    try std.testing.expect(wb.list_search_controller.label.node.? == search_label);
+    try std.testing.expect(wb.list_search_controller.title_bar.? == search_label);
     try std.testing.expect(search_label.firstChild().? == search_segment);
     try std.testing.expect(std.mem.indexOf(u8, out.written(), "/abd") != null);
 
@@ -5536,8 +5535,8 @@ test "Workbench: list-search and empty-view host overlays render through DOM" {
     try wb.sidebar_part.pane.addPaneComposite(.{ .id = "phase6-placeholder", .name = "Empty" });
     try std.testing.expect(try wb.sidebar_part.openPaneComposite("phase6-placeholder"));
     try std.testing.expect(previous.parent == null);
-    const empty = wb.sidebar_part.base.placeholder.node orelse return error.MissingEmptyMessage;
-    try std.testing.expectEqualStrings("Nothing to show here", empty.firstChild().?.firstChild().?.textData());
+    const empty = wb.sidebar_part.base.placeholder orelse return error.MissingEmptyMessage;
+    try std.testing.expectEqualStrings("Nothing to show here", empty.firstChild().?.textData());
     const Probe = struct {
         fn layout(_: *anyopaque, _: *ui.Node, _: @import("../vs/workbench/browser/parts/paneCompositePart.zig").CompositeLayout) !bool {
             return true;
@@ -5547,19 +5546,19 @@ test "Workbench: list-search and empty-view host overlays render through DOM" {
     try std.testing.expectEqual(.none, empty.style().display.?);
     wb.sidebar_part.pane.unregisterBody("phase6-placeholder");
     try std.testing.expect(empty.style().display == null);
-    try std.testing.expect(wb.sidebar_part.base.placeholder.node.? == empty);
+    try std.testing.expect(wb.sidebar_part.base.placeholder.? == empty);
     out.clearRetainingCapacity();
     try renderFrame(wb, &out.writer);
     const placeholder = try frameText(allocator, wb.ui_window.grid());
     defer allocator.free(placeholder);
     try std.testing.expect(std.mem.indexOf(u8, placeholder, "Nothing to show here") != null);
-    try std.testing.expect(wb.sidebar_part.base.placeholder.node.?.parent == wb.layout.getContainer(.sidebar));
-    try std.testing.expect(wb.list_search_controller.label.node.? == search_label);
-    try std.testing.expect(wb.list_search_controller.label.node.?.style().display == .none);
-    const placeholder_node = wb.sidebar_part.base.placeholder.node.?;
+    try std.testing.expect(wb.sidebar_part.base.placeholder.?.parent == wb.layout.getContainer(.sidebar));
+    try std.testing.expect(wb.list_search_controller.title_bar.? == search_label);
+    try std.testing.expect(wb.list_search_controller.title_bar.?.style().display == .none);
+    const placeholder_node = wb.sidebar_part.base.placeholder.?;
     out.clearRetainingCapacity();
     try renderFrame(wb, &out.writer);
-    try std.testing.expect(wb.sidebar_part.base.placeholder.node.? == placeholder_node);
+    try std.testing.expect(wb.sidebar_part.base.placeholder.? == placeholder_node);
 }
 
 test "Remaining commands: clipboard and caret edits use model undo and UTF-8 ranges" {

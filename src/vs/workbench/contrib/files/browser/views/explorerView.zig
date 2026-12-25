@@ -3506,6 +3506,7 @@ test "explorer tree sidebar: sticky rows use a header tint and a themed bottom b
     try std.testing.expect(painted.attrs[painted.index(0, 2)] & ui.cell.Attr.underline != 0);
     try std.testing.expectEqual(@as(u16, 0), painted.attrs[painted.index(0, 1)] & ui.cell.Attr.underline);
     try std.testing.expectEqual(@as(u16, 0), painted.attrs[painted.index(0, 3)] & ui.cell.Attr.underline);
+    ui_window.setCellBorders(true);
     try sidebar.render(ui.Rect.fromFloats(0, 0, 32, 8), true, .{
         .show_header = false,
         .cell_borders = true,
@@ -3527,9 +3528,11 @@ test "explorer tree sidebar: sticky rows use a header tint and a themed bottom b
     // a theme without the id draws no separator at all: no cell border and no
     // underline fallback on the pinned rows.
     sidebar.setThemeColors(null);
+    ui_window.setCellBorders(false);
     try sidebar.render(ui.Rect.fromFloats(0, 0, 32, 8), true, .{ .show_header = false });
     try ui_window.paintFrame();
     try std.testing.expectEqual(@as(u16, 0), ui_window.grid().attrs[ui_window.grid().index(0, 2)] & ui.cell.Attr.underline);
+    ui_window.setCellBorders(true);
     try sidebar.render(ui.Rect.fromFloats(0, 0, 32, 8), true, .{
         .show_header = false,
         .cell_borders = true,
