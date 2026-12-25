@@ -46,7 +46,7 @@ pub const RenderHost = struct {
     on_contents_changed: ?*const fn (context: ?*anyopaque) void = null,
     set_minimum_dimensions: ?*const fn (context: ?*anyopaque, width: usize, height: usize) void = null,
     focus: ?*const fn (context: ?*anyopaque) void = null,
-    clipboard: ?@import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService = null,
+    copy_button: ?HoverCopyButton = null,
     keybinding_label: ?*const fn (context: ?*anyopaque, command_id: []const u8) ?[]const u8 = null,
     keybinding_context: ?*anyopaque = null,
 };
@@ -136,7 +136,7 @@ pub const RenderedContentHover = struct {
             const parts = try render(participant.context, &render_context, owned.items);
             for (parts) |part| {
                 var rendered_part = part;
-                rendered_part.can_copy = host.clipboard != null and participant.hide_copy_button != true;
+                rendered_part.can_copy = host.copy_button != null and participant.hide_copy_button != true;
                 try rendered.append(allocator, rendered_part);
             }
         }
@@ -258,7 +258,7 @@ pub const RenderedContentHover = struct {
                 }
             }
             if (copy_width > 0) {
-                try HoverCopyButton.build(doc, element, width - copy_width, focused_part == index, self.host.clipboard, part.accessible_content);
+                try self.host.copy_button.?.build(doc, element, width - copy_width, focused_part == index, index, part.accessible_content);
             }
             row += height;
         }

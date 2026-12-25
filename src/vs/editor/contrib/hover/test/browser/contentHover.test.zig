@@ -282,6 +282,10 @@ test "content hover: no scrollbar does not grow the box" {
 test "content hover copy control: paint only on part hover or focus" {
     const a = std.testing.allocator;
     const Copy = @import("../../browser/hoverCopyButton.zig").HoverCopyButton;
+    var clipboard = @import("../../../../../platform/clipboard/browser/clipboardService.zig").ClipboardService.init(a);
+    defer clipboard.deinit();
+    var feedback: ui.CopyButton.State = .{ .theme = @import("../../../../common/editorTheme.zig").copyButtonTheme(null) };
+    const copy = Copy{ .clipboard = clipboard.interface(), .feedback = &feedback };
     const css = @import("../../browser/hover_css.zig");
     var window = try ui.Window.init(a, .{ .cols = 16, .rows = 3 });
     defer window.deinit();
@@ -294,8 +298,11 @@ test "content hover copy control: paint only on part hover or focus" {
     try part.setStyle(.{ .position = .relative, .width = .{ .cells = 10 }, .height = .{ .cells = 1 } });
     _ = try root.appendChild(part);
     _ = try part.appendChild(try doc.createText("type"));
-    try Copy.build(doc, part, 8, false, null, "");
+    try copy.build(doc, part, 8, false, 0, "");
     const button = part.lastChild().?;
+    try std.testing.expectEqualStrings("button", button.getAttribute("role").?);
+    try std.testing.expectEqualStrings("Copy", button.getAttribute("aria-label").?);
+    try std.testing.expectEqual(0, button.tabIndex());
     try std.testing.expectEqual(ui.Pointer.pointer, button.computedStyle().pointer);
     try window.paintFrame();
     const hidden = try window.grid().rowText(a, 0);
@@ -307,14 +314,39 @@ test "content hover copy control: paint only on part hover or focus" {
     const hovered = try window.grid().rowText(a, 0);
     defer a.free(hovered);
     try std.testing.expect(std.mem.indexOf(u8, hovered, "⧉") != null);
+    var click: ui.MouseEvent = .{ .kind = .click, .button = .left, .x = 8, .y = 0 };
+    doc.dispatchMouse(button, &click);
+    try std.testing.expect(clipboard.text == null);
+    try std.testing.expect(!button.hasAttribute("data-copied"));
 
     _ = doc.setHoverTarget(null);
     button.remove();
-    try Copy.build(doc, part, 8, true, null, "");
+    try copy.build(doc, part, 8, true, 0, "type");
+    try std.testing.expect(doc.focus(part.lastChild().?));
     try window.paintFrame();
     const focused = try window.grid().rowText(a, 0);
     defer a.free(focused);
     try std.testing.expect(std.mem.indexOf(u8, focused, "⧉") != null);
+    _ = doc.dispatchKey(.{ .char = ' ' }, .{});
+    try std.testing.expectEqualStrings("type", clipboard.text.?);
+    try window.paintFrame();
+    try std.testing.expect(std.mem.indexOfScalar(u32, window.grid().cluster, '✓') != null);
+    doc.blur();
+    try window.paintFrame();
+    try std.testing.expect(std.mem.indexOfScalar(u32, window.grid().cluster, '⧉') != null);
+
+    const Failed = struct {
+        fn write(_: *anyopaque, _: []const u8) !void {
+            return error.ClipboardUnavailable;
+        }
+    };
+    var failed = copy;
+    failed.clipboard.write_text = Failed.write;
+    part.lastChild().?.remove();
+    try failed.build(doc, part, 8, true, 0, "other");
+    doc.dispatchMouse(part.lastChild().?, &click);
+    try window.paintFrame();
+    try std.testing.expect(std.mem.indexOfScalar(u32, window.grid().cluster, '⧉') != null);
 }
 
 test "content hover: actionable link labels determine width and open file positions" {
@@ -895,6 +927,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             const window = try TestWindow.init(a, io, &.{path}, 100, 26);
             defer window.deinit();
             const wb = window.workbench;
+            wb.theme_controller.applyThemeSettings();
             try wb.language_extensions.enable();
             const editor = wb.activeTab().?.editor;
             var frame: std.Io.Writer.Allocating = .init(a);
@@ -924,10 +957,38 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             var part = Find.node(root, "data-hover-part", "0") orelse return error.MissingHoverPart;
             var copy = Find.node(part, "data-hover-copy", "true") orelse return error.MissingCopyButton;
             try std.testing.expectEqual(.hidden, copy.computedStyle().visibility);
-            _ = part.ownerDocument().setHoverTarget(part);
-            var click: ui.MouseEvent = .{ .kind = .click, .button = .left, .x = 0, .y = 0 };
-            copy.ownerDocument().dispatchMouse(copy, &click);
+            const copy_rect = copy.boundingRect();
+            const x = copy_rect.x.snap();
+            const y = copy_rect.y.snap();
+            const pointer = TestWindow.dispatchWindowPointer;
+            try pointer(wb, .{ .kind = .move, .x = x - 1, .y = y });
+            try renderFrame(wb, &frame.writer);
+            const hovered = wb.ui_window.grid();
+            const pos = hovered.index(x, y);
+            const glyph = pos + (std.mem.indexOfScalar(u32, hovered.cluster[pos..][0..2], '\u{ebcc}') orelse return error.MissingCopyIcon);
+            const normal = hovered.fg[glyph];
+            try pointer(wb, .{ .kind = .move, .x = x, .y = y });
+            try pointer(wb, .{ .kind = .down, .button = .left, .x = x, .y = y });
+            try renderFrame(wb, &frame.writer);
+            try pointer(wb, .{ .kind = .up, .button = .left, .x = x, .y = y });
             try std.testing.expectEqualStrings(first_content, wb.clipboard_service.text orelse return error.NoClipboardAfterPointerCopy);
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expectEqual(@as(u32, '\u{eab2}'), wb.ui_window.grid().cluster[glyph]);
+            try std.testing.expectEqual(ui.cell.packColor(.{ .r = 0x73, .g = 0xc9, .b = 0x91 }), wb.ui_window.grid().fg[glyph]);
+            try pointer(wb, .{ .kind = .move, .x = x - 1, .y = y });
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expectEqual(@as(u32, '\u{eab2}'), wb.ui_window.grid().cluster[glyph]);
+            try pointer(wb, .{ .kind = .move, .x = x, .y = y });
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expectEqual(@as(u32, '\u{eab2}'), wb.ui_window.grid().cluster[glyph]);
+            // The popup border lies outside the provider's hover part.
+            try pointer(wb, .{ .kind = .move, .x = x + copy_rect.w.snap(), .y = y });
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expectEqual(@as(u32, ' '), wb.ui_window.grid().cluster[glyph]);
+            try pointer(wb, .{ .kind = .move, .x = x, .y = y });
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expectEqual(@as(u32, '\u{ebcc}'), wb.ui_window.grid().cluster[glyph]);
+            try std.testing.expectEqual(normal, wb.ui_window.grid().fg[glyph]);
 
             controller.hideContentHover();
             var extra: Provider = .{ .contents = &.{.{ .value = "Second provider documentation" }} };
@@ -944,6 +1005,10 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             part = Find.node(root, "data-hover-part", "1") orelse return error.MissingHoverPart;
             copy = Find.node(part, "data-hover-copy", "true") orelse return error.MissingCopyButton;
             try std.testing.expectEqual(.visible, copy.computedStyle().visibility);
+            const rect = copy.boundingRect();
+            const grid = wb.ui_window.grid();
+            const start = grid.index(rect.x.snap(), rect.y.snap());
+            try std.testing.expect(std.mem.indexOfScalar(u32, grid.cluster[start..][0..2], '\u{ebcc}') != null);
             try std.testing.expect(part.ownerDocument().focus(part));
             _ = part.ownerDocument().dispatchKey(.tab, .{});
             try std.testing.expectEqual(copy, part.ownerDocument().activeElement().?);

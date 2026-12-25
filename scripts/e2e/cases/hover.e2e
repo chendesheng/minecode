@@ -12,7 +12,7 @@ type Escape Alt+Q
 expect app() stopped
 
 # A genuine language-service result is displayed without the synthetic fallback.
-settings {"json.schemas":[{"fileMatch":["**/hover-document.json"],"schema":{"type":"object","properties":{"hoverFeature":{"type":"string","markdownDescription":"Provider-supplied documentation. [Reference](https://example.invalid/very/long/markdown/hover/link/destination)"},"readyCheck":{"type":"boolean"}}}}]}
+settings {"workbench.iconMode":"nerd","json.schemas":[{"fileMatch":["**/hover-document.json"],"schema":{"type":"object","properties":{"hoverFeature":{"type":"string","markdownDescription":"Provider-supplied documentation. [Reference](https://example.invalid/very/long/markdown/hover/link/destination)"},"readyCheck":{"type":"boolean"}}}}]}
 file hover-document.json <<JSON
 {
   "hoverFeature": "example",
@@ -22,7 +22,7 @@ JSON
 launch hover-document.json
 expect screen(.editor) "hoverFeature"
 # A schema diagnostic proves the native JSON service completed initialization.
-expect screen(.status) "⚠ 1" --timeout 30
+expect screen(.status) " 1" --timeout 30
 type Ctrl+Home Down Right Right Right Right
 type Ctrl+P ">Show or Focus Hover"
 expect screen(.picker) "Show or focus the editor hover"
@@ -32,9 +32,16 @@ expect-not screen(.editor) "json · Other"
 expect-not screen(.editor) "[Copy]"
 expect screen(.editor) "Reference"
 expect-not screen(.editor) "https://example.invalid/"
-click .editor, text="Provider-supplied documentation"
-expect screen(.editor) "⧉"
-click .editor, text="⧉"
+expect-not screen(.editor) ""
+hover .editor, text="Provider-supplied documentation"
+expect screen(.editor) ""
+hover .editor, text=""
+click .editor, text=""
+expect screen(.editor) "" --fg "#73c991"
+hover .editor, text="Provider-supplied documentation"
+expect screen(.editor) "" --fg "#73c991"
+hover .editor, text=""
+expect screen(.editor) "" --fg "#73c991"
 type Escape
 expect-not screen(.editor) "Provider-supplied documentation"
 type Alt+Q

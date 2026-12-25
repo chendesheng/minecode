@@ -60,6 +60,7 @@ pub const ContentHoverWidgetWrapper = struct {
     host: HoverWidgetWrapperHost,
     sticky: bool,
     widget: *ContentHoverWidget,
+    copy_feedback: @import("ui").CopyButton.State = .{ .theme = @import("../../../common/editorTheme.zig").copyButtonTheme(null) },
     computer: ContentHoverComputer,
     operation: HoverOperation(ContentHoverComputerOptions, IHoverPart),
     current_result: ?ContentHoverResult = null,
@@ -232,13 +233,14 @@ pub const ContentHoverWidgetWrapper = struct {
 
     fn showHover(self: *ContentHoverWidgetWrapper) void {
         const result = &(self.current_result orelse return);
+        self.copy_feedback.copied = null;
         const render_host = RenderHost{
             .context = self,
             .hide = renderHide,
             .on_contents_changed = renderContentsChanged,
             .set_minimum_dimensions = renderSetMinimumDimensions,
             .focus = renderFocus,
-            .clipboard = self.host.clipboard,
+            .copy_button = if (self.host.clipboard) |clipboard| .{ .clipboard = clipboard, .feedback = &self.copy_feedback } else null,
             .keybinding_label = self.host.keybinding_label,
             .keybinding_context = self.host.keybinding_context,
         };

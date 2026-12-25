@@ -121,6 +121,7 @@ pub const MountedHover = struct {
     fn onTheme(theme: ?Theme, self: *MountedHover) !void {
         self.marker_hover_participant.setThemeColors(theme);
         self.hover.setTheme(theme_mod.hoverTheme(theme));
+        self.hover.widget().copy_feedback.theme = theme_mod.copyButtonTheme(theme);
         const bg = if (theme) |colors| theme_mod.optionalColor(colors, "textCodeBlock.background") else null;
         self.hover_participant.setCodeBackground(bg);
         self.hover_participant.setTheme(theme);
