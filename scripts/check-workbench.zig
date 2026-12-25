@@ -385,11 +385,14 @@ fn checkFramebufferBoundary(path: []const u8, source: [:0]const u8, ok: *bool) v
     const is_test_file = isTestPath(path);
     const has_inline_tests = std.mem.indexOf(u8, source, "test ") != null;
     const standalone_preview = std.mem.startsWith(u8, path, "src/vs/editor/standalone/");
+    const terminal_host = std.mem.startsWith(u8, path, "src/vs/workbench/electron-browser/");
+    const vt_renderer = std.mem.eql(u8, path, "src/vs/workbench/contrib/terminal/browser/terminalRenderer.zig");
     const imports_ui = std.mem.indexOf(u8, source, "@import(\"ui\")") != null;
     var tokens = std.zig.Tokenizer.init(source);
     var inline_test = false;
     var test_braces: usize = 0;
     var previous_tag: std.zig.Token.Tag = .eof;
+    var previous_ident: []const u8 = "";
     var pending: ?std.zig.Token = null;
     while (true) {
         const token = pending orelse tokens.next();
@@ -403,6 +406,7 @@ fn checkFramebufferBoundary(path: []const u8, source: [:0]const u8, ok: *bool) v
             if (test_braces == 0) inline_test = false;
         }
 
+        const in_production = !is_test_file and !inline_test;
         var violation: ?[]const u8 = null;
         if (token.tag == .identifier) {
             if (std.mem.eql(u8, text, "CellGrid")) {
@@ -414,6 +418,16 @@ fn checkFramebufferBoundary(path: []const u8, source: [:0]const u8, ok: *bool) v
                 std.mem.eql(u8, text, "presentMut"))
             {
                 violation = "explicit framebuffer paint target";
+            } else if (std.mem.eql(u8, text, "paintBar")) {
+                violation = "retired direct terminal overlay API";
+            } else if (in_production and !terminal_host and imports_ui and std.mem.eql(u8, text, "cell_border")) {
+                violation = "terminal cell_border protocol access outside host";
+            } else if (in_production and imports_ui and (std.mem.eql(u8, text, "box_tree") or std.mem.eql(u8, text, "BoxTree") or std.mem.eql(u8, text, "setAutoInvalidate"))) {
+                violation = "internal layout BoxTree access outside ui.Window";
+            } else if (in_production and imports_ui and !vt_renderer and (std.mem.eql(u8, text, "packColor") or std.mem.eql(u8, text, "unpackColor"))) {
+                violation = "terminal packed cell color helper outside VT renderer";
+            } else if (in_production and imports_ui and previous_tag == .period and std.mem.eql(u8, previous_ident, "cell") and std.mem.eql(u8, text, "PaintStyle")) {
+                violation = "terminal cell PaintStyle outside ui/";
             } else if (std.mem.eql(u8, text, "paintFrame") and
                 !is_test_file and !inline_test and !has_inline_tests and !standalone_preview)
             {
@@ -430,6 +444,11 @@ fn checkFramebufferBoundary(path: []const u8, source: [:0]const u8, ok: *bool) v
         if (violation) |what| {
             std.log.err("framebuffer boundary: {s}:{d}: {s}", .{ path, lineOf(source, token.loc.start), what });
             ok.* = false;
+        }
+        if (token.tag == .identifier) {
+            previous_ident = text;
+        } else if (token.tag != .period) {
+            previous_ident = "";
         }
         previous_tag = token.tag;
     }
