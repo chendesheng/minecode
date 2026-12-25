@@ -89,7 +89,7 @@ pub const SecretStorageService = struct {
             std.log.scoped(.secrets).warn("secret storage unreadable: {s}", .{@errorName(err)});
             return;
         } orelse return;
-        defer self.allocator.free(bytes);
+        defer erase(self.allocator, bytes);
         const parsed = std.json.parseFromSlice(Persisted, self.allocator, bytes, .{
             .allocate = .alloc_always,
             .ignore_unknown_fields = true,
@@ -202,7 +202,7 @@ pub const SecretStorageService = struct {
             list[index] = .{ .scope = entry.scope, .key = entry.key, .value = entry.value };
         }
         const bytes = try std.json.Stringify.valueAlloc(self.allocator, Persisted{ .entries = list }, .{});
-        defer self.allocator.free(bytes);
+        defer erase(self.allocator, bytes);
         try backend.save(backend.context, bytes);
     }
 };
@@ -218,7 +218,7 @@ pub const MemoryBackend = struct {
     }
 
     pub fn deinit(self: *MemoryBackend) void {
-        if (self.document) |document| self.allocator.free(document);
+        if (self.document) |document| erase(self.allocator, document);
         self.document = null;
     }
 
@@ -234,7 +234,7 @@ pub const MemoryBackend = struct {
     fn save(context: *anyopaque, bytes: []const u8) anyerror!void {
         const self: *MemoryBackend = @ptrCast(@alignCast(context));
         const copy = try self.allocator.dupe(u8, bytes);
-        if (self.document) |document| self.allocator.free(document);
+        if (self.document) |document| erase(self.allocator, document);
         self.document = copy;
     }
 };

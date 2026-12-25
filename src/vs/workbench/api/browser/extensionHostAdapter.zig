@@ -298,6 +298,7 @@ pub const Extensions = struct {
     /// that same handshake barrier (the first payload must be init JSON).
     fn attachActorListeners(self: *Extensions) !void {
         try self.task_actor.attach();
+        try self.secret_state.attach(self.host);
         if (self.output_actor) |*actor| try actor.attach();
         if (self.logger_actor) |*actor| try actor.attach();
         if (self.theming_actor) |*actor| try actor.attach();

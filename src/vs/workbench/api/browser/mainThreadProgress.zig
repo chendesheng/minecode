@@ -15,6 +15,7 @@ pub const MainThreadProgress = struct {
         actor: *MainThreadProgress,
         handle: i64,
         task: *service_mod.ProgressService.Task,
+        pending_fraction: f64 = 0,
     };
     pub const Host = struct {
         context: *anyopaque,
@@ -42,8 +43,13 @@ pub const MainThreadProgress = struct {
             if (args.len < 2 or args[1] != .json or args[1].json != .object) return error.InvalidArguments;
             const opts = args[1].json.object;
             const location = opts.get("location") orelse return error.InvalidArguments;
-            if (location != .integer) return error.UnsupportedProgressLocation;
-            const parsed = std.enums.fromInt(progress.ProgressLocation, location.integer) orelse return error.UnsupportedProgressLocation;
+            const parsed: progress.ProgressLocation = switch (location) {
+                .integer => |n| std.enums.fromInt(progress.ProgressLocation, n) orelse return error.UnsupportedProgressLocation,
+                // Upstream accepts a string `viewId` location for view-scoped
+                // progress; fall back to `.Window` in the terminal status bar.
+                .string => .Window,
+                else => return error.UnsupportedProgressLocation,
+            };
             const title = stringField(opts, "title");
             const source: ?@import("../../../platform/notification/common/notification.zig").INotificationSource = if (opts.get("source")) |source| blk: {
                 if (source == .object) break :blk .{ .id = stringField(source.object, "id") orelse "", .label = stringField(source.object, "label") orelse "" };
@@ -69,7 +75,13 @@ pub const MainThreadProgress = struct {
             const step = args[1].json.object;
             const increment: ?i64 = if (step.get("increment")) |value| switch (value) {
                 .integer => value.integer,
-                .float => |number| if (std.math.isFinite(number) and number >= 0 and number <= 100) @intFromFloat(number) else null,
+                .float => |number| blk: {
+                    if (!std.math.isFinite(number) or number < 0 or number > 100) break :blk null;
+                    entry.pending_fraction += number;
+                    const whole: i64 = @intFromFloat(@floor(entry.pending_fraction));
+                    entry.pending_fraction -= @floatFromInt(whole);
+                    break :blk whole;
+                },
                 else => null,
             } else null;
             try entry.task.report(stringField(step, "message"), increment);

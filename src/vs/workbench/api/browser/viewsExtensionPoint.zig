@@ -207,7 +207,7 @@ pub const ViewsExtensionPoint = struct {
             if (value != .array) continue;
             // The native built-in view container IDs are their existing aliases.
             const custom_id = try std.fmt.allocPrint(a, "workbench.view.extension.{s}", .{container_key});
-            const container_id: []const u8 = if (eq(container_key, "explorer") or eq(container_key, "scm")) container_key else custom_id;
+            const container_id: []const u8 = if (eq(container_key, "explorer") or eq(container_key, "scm") or eq(container_key, "debug") or eq(container_key, "test") or eq(container_key, "remote")) container_key else custom_id;
             const container = self.service.view_descriptor_service.registry.get(container_id) orelse self.service.view_descriptor_service.registry.get("explorer") orelse continue;
             if (container.location == .auxiliary_bar) continue;
             for (value.array.items, 0..) |item, index| {

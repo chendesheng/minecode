@@ -62,6 +62,8 @@ pub const MainThreadStatusBar = struct {
 
     const OwnedEntry = struct {
         accessor: EntryAccessor,
+        align_left: bool,
+        priority: f64,
         name: []u8,
         text: []u8,
         tooltip: ?[]u8,
@@ -69,6 +71,7 @@ pub const MainThreadStatusBar = struct {
         role: ?[]u8,
         extension_id: ?[]u8,
         command: ?OwnedCommand,
+        kind: statusbar.StatusbarEntryKind = .standard,
     };
 
     const OwnedFields = struct {
@@ -79,6 +82,7 @@ pub const MainThreadStatusBar = struct {
         role: ?[]u8,
         extension_id: ?[]u8,
         command: ?OwnedCommand,
+        kind: statusbar.StatusbarEntryKind = .standard,
     };
 
     pub fn init(
@@ -148,15 +152,33 @@ pub const MainThreadStatusBar = struct {
         const priority = numberArg(args, 11) orelse 0;
 
         if (self.entries.getPtr(entry_id)) |existing| {
-            existing.accessor.update(.{
-                .name = fields.name,
-                .text = fields.text,
-                .aria_label = fields.aria_label,
-                .role = fields.role,
-                .tooltip = fields.tooltip,
-                .extension_id = fields.extension_id,
-                .command = if (fields.command) |value| value.value else null,
-            });
+            if (existing.align_left != align_left or existing.priority != priority) {
+                existing.accessor.dispose();
+                const entry_key = self.entries.getKey(entry_id).?;
+                existing.accessor = try self.statusbar.addEntry(.{
+                    .name = fields.name,
+                    .text = fields.text,
+                    .aria_label = fields.aria_label,
+                    .role = fields.role,
+                    .tooltip = fields.tooltip,
+                    .extension_id = fields.extension_id,
+                    .kind = fields.kind,
+                    .command = if (fields.command) |value| value.value else null,
+                }, entry_key, if (align_left) .left else .right, PriorityInput{ .number = priority });
+                existing.align_left = align_left;
+                existing.priority = priority;
+            } else {
+                existing.accessor.update(.{
+                    .name = fields.name,
+                    .text = fields.text,
+                    .aria_label = fields.aria_label,
+                    .role = fields.role,
+                    .tooltip = fields.tooltip,
+                    .extension_id = fields.extension_id,
+                    .kind = fields.kind,
+                    .command = if (fields.command) |value| value.value else null,
+                });
+            }
             freeFields(self.allocator, .{
                 .name = existing.name,
                 .text = existing.text,
@@ -165,6 +187,7 @@ pub const MainThreadStatusBar = struct {
                 .role = existing.role,
                 .extension_id = existing.extension_id,
                 .command = existing.command,
+                .kind = existing.kind,
             });
             existing.name = fields.name;
             existing.text = fields.text;
@@ -173,6 +196,7 @@ pub const MainThreadStatusBar = struct {
             existing.role = fields.role;
             existing.extension_id = fields.extension_id;
             existing.command = fields.command;
+            existing.kind = fields.kind;
             return;
         }
 
@@ -185,10 +209,13 @@ pub const MainThreadStatusBar = struct {
             .role = fields.role,
             .tooltip = fields.tooltip,
             .extension_id = fields.extension_id,
+            .kind = fields.kind,
             .command = if (fields.command) |value| value.value else null,
         }, key, if (align_left) .left else .right, PriorityInput{ .number = priority });
         try self.entries.put(key, .{
             .accessor = accessor,
+            .align_left = align_left,
+            .priority = priority,
             .name = fields.name,
             .text = fields.text,
             .tooltip = fields.tooltip,
@@ -196,6 +223,7 @@ pub const MainThreadStatusBar = struct {
             .role = fields.role,
             .extension_id = fields.extension_id,
             .command = fields.command,
+            .kind = fields.kind,
         });
     }
 
@@ -247,6 +275,7 @@ fn parseFields(allocator: Allocator, args: []const rpc.Arg) !MainThreadStatusBar
     }
     var command = try OwnedCommand.init(allocator, if (args.len > 7) args[7].jsonValue() orelse .null else .null);
     errdefer if (command) |*value| value.deinit();
+    const kind = parseBackgroundKind(if (args.len > 9) args[9].jsonValue() orelse .null else .null);
     return .{
         .name = name,
         .text = text,
@@ -255,7 +284,20 @@ fn parseFields(allocator: Allocator, args: []const rpc.Arg) !MainThreadStatusBar
         .role = role,
         .extension_id = extension_id,
         .command = command,
+        .kind = kind,
     };
+}
+
+fn parseBackgroundKind(value: Value) statusbar.StatusbarEntryKind {
+    if (value != .object) return .standard;
+    const id_val = value.object.get("id") orelse return .standard;
+    if (id_val != .string) return .standard;
+    if (std.mem.eql(u8, id_val.string, "statusBarItem.errorBackground")) return .@"error";
+    if (std.mem.eql(u8, id_val.string, "statusBarItem.warningBackground")) return .warning;
+    if (std.mem.eql(u8, id_val.string, "statusBarItem.prominentBackground")) return .prominent;
+    if (std.mem.eql(u8, id_val.string, "statusBarItem.remoteBackground")) return .remote;
+    if (std.mem.eql(u8, id_val.string, "statusBarItem.offlineBackground")) return .offline;
+    return .standard;
 }
 
 fn freeFields(allocator: Allocator, fields: MainThreadStatusBar.OwnedFields) void {

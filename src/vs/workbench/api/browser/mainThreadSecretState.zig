@@ -1,7 +1,6 @@
-// Bridge for extension `context.secrets` over the platform secret store.
-// The previous session-only map lived here; persistence now belongs to
-// `vs/platform/secrets`, so this file only maps extension ids to a scope and
-// notifies the extension host.
+// Port of `src/vs/workbench/api/browser/mainThreadSecretState.ts`.
+// Maps extension IDs to `"extension:<id>"` scopes in `SecretStorageService`
+// and forwards `onDidChangeSecret` notifications to `ExtHostSecretState`.
 const std = @import("std");
 const ext_host_proxy = @import("../common/extHostProxy.zig");
 const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
@@ -13,9 +12,37 @@ const A = std.mem.Allocator;
 
 pub const SecretState = struct {
     secrets: ?*secrets.SecretStorageService = null,
+    host: ?*manager.HostManager = null,
+    listener: ?usize = null,
+
+    pub fn attach(self: *SecretState, host: *manager.HostManager) !void {
+        self.host = host;
+        const store = self.secrets orelse return;
+        if (self.listener == null) {
+            self.listener = try store.onDidChangeSecret.listen(self, onSecretChanged);
+        }
+    }
 
     pub fn deinit(self: *SecretState) void {
+        if (self.listener) |id| {
+            if (self.secrets) |store| store.onDidChangeSecret.unlisten(id);
+            self.listener = null;
+        }
+        self.host = null;
         self.secrets = null;
+    }
+
+    fn onSecretChanged(change: secrets.Change, self: *SecretState) !void {
+        const host = self.host orelse return;
+        const prefix = "extension:";
+        if (!std.mem.startsWith(u8, change.scope, prefix)) return;
+        const ext = change.scope[prefix.len..];
+        var arena = std.heap.ArenaAllocator.init(host.allocator);
+        defer arena.deinit();
+        var event: std.json.ObjectMap = .empty;
+        try event.put(arena.allocator(), "extensionId", .{ .string = ext });
+        try event.put(arena.allocator(), "key", .{ .string = change.key });
+        try host.notify(proxy(protocol.ExtHostContext.ExtHostSecretState), "$onDidChangePassword", &.{.{ .json = .{ .object = event } }});
     }
 
     pub fn invoke(self: *SecretState, host: *manager.HostManager, method: []const u8, args: []const rpc.Arg, arena: A) !rpc.HandlerReply {
@@ -36,11 +63,15 @@ pub const SecretState = struct {
             try store.set(scope, key, value);
         } else if (std.mem.eql(u8, method, "$deletePassword")) {
             try store.remove(scope, key);
-        } else return error.UnsupportedSecretStateOperation;
-        var event: std.json.ObjectMap = .empty;
-        try event.put(arena, "extensionId", .{ .string = ext });
-        try event.put(arena, "key", .{ .string = key });
-        try host.notify(proxy(protocol.ExtHostContext.ExtHostSecretState), "$onDidChangePassword", &.{.{ .json = .{ .object = event } }});
+        } else return ext_host_proxy.unsupportedActorReply(protocol.MainThreadSecretState.nid, method, arena);
+        // When `attach` subscribed to `onDidChangeSecret`, `store.set`/`remove`
+        // already notified the host. Only notify directly if unattached.
+        if (self.listener == null) {
+            var event: std.json.ObjectMap = .empty;
+            try event.put(arena, "extensionId", .{ .string = ext });
+            try event.put(arena, "key", .{ .string = key });
+            try host.notify(proxy(protocol.ExtHostContext.ExtHostSecretState), "$onDidChangePassword", &.{.{ .json = .{ .object = event } }});
+        }
         return .empty;
     }
 

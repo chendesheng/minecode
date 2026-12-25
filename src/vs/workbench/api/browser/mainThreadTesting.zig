@@ -142,6 +142,7 @@ pub const MainThreadTesting = struct {
     ) !rpc.HandlerReply {
         const service = self.service.interface();
         const first = arg(args, 0);
+        var results_changed = false;
         if (eq(method, "$registerTestController")) {
             try service.registerTestController(try text(first), try text(arg(args, 1)), try number(arg(args, 2)));
         } else if (eq(method, "$updateController")) {
@@ -152,8 +153,11 @@ pub const MainThreadTesting = struct {
             try service.publishDiff(try text(first), try array(arg(args, 1)));
         } else if (eq(method, "$subscribeToDiffs")) {
             if (self.diff_listener) |listener| listener.dispose();
-            self.diff_listener = try service.collection.on_did_process_diff.listenDisposable(self, diffChanged);
+            self.diff_listener = null;
+            // Send the initial snapshot before subscribing to live diffs so
+            // incremental diffs cannot arrive before the baseline reviver diff.
             try diffChanged(try service.collection.reviverDiff(arena), self);
+            self.diff_listener = try service.collection.on_did_process_diff.listenDisposable(self, diffChanged);
         } else if (eq(method, "$unsubscribeFromDiffs")) {
             if (self.diff_listener) |listener| listener.dispose();
             self.diff_listener = null;
@@ -167,23 +171,31 @@ pub const MainThreadTesting = struct {
             self.service.profiles.remove(try text(first), try number(arg(args, 1)));
         } else if (eq(method, "$startedExtensionTestRun")) {
             _ = try self.service.results.createExtensionRun(&self.service.profiles, first);
+            results_changed = true;
         } else if (eq(method, "$startedTestRunTask")) {
             if (self.service.results.get(try text(first))) |run| try run.addTask(arg(args, 1));
+            results_changed = true;
         } else if (eq(method, "$finishedTestRunTask")) {
             if (self.service.results.get(try text(first))) |run| try run.completeTask(try text(arg(args, 1)));
+            results_changed = true;
         } else if (eq(method, "$finishedExtensionTestRun")) {
             if (self.service.results.get(try text(first))) |run| try self.service.results.complete(run);
+            results_changed = true;
         } else if (eq(method, "$addTestsToRun")) {
-            if (self.service.results.get(try text(arg(args, 1)))) |run| try run.addTests(try text(first), try array(arg(args, 2)));
+            if (self.service.results.get(try text(first))) |run| try run.addTests(try text(arg(args, 1)), try array(arg(args, 2)));
+            results_changed = true;
         } else if (eq(method, "$updateTestStateInRun")) {
             if (self.service.results.get(try text(first))) |run| try run.updateState(try text(arg(args, 1)), try text(arg(args, 2)), try state(arg(args, 3)), optionalNumber(arg(args, 4)));
+            results_changed = true;
         } else if (eq(method, "$appendTestMessagesInRun")) {
             if (self.service.results.get(try text(first))) |run| try run.appendMessages(try text(arg(args, 1)), try text(arg(args, 2)), try array(arg(args, 3)));
+            results_changed = true;
         } else if (eq(method, "$appendOutputToRun")) {
             if (self.service.results.get(try text(first))) |run| {
                 const bytes = if (args.len > 2 and args[2] == .buffer) args[2].buffer else try text(arg(args, 2));
                 try run.appendOutput(try text(arg(args, 1)), bytes, arg(args, 3), text(arg(args, 4)) catch null);
             }
+            results_changed = true;
         } else if (eq(method, "$applyTestRunUpdates")) {
             const controller = try text(first);
             if (self.service.results.get(try text(arg(args, 1)))) |run| {
@@ -194,6 +206,7 @@ pub const MainThreadTesting = struct {
                     };
                 }
             }
+            results_changed = true;
         } else if (eq(method, "$markTestRetired")) {
             for (self.service.results.runs.values()) |run| {
                 for (run.items.values()) |*item| {
@@ -204,13 +217,14 @@ pub const MainThreadTesting = struct {
                     }
                 }
             }
+            results_changed = true;
         } else if (eq(method, "$runTests")) {
             const result = if (token) |value| try self.runTestsWithToken(arena, first, value) else try self.service.runResolvedTests(arena, first);
             return .{ .json = .{ .string = result.id } };
         } else {
             return .{ .err = .{ .name = "Unsupported", .message = method } };
         }
-        self.service.results.changed();
+        if (results_changed) self.service.results.changed();
         return .empty;
     }
 

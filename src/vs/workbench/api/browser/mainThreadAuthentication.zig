@@ -73,6 +73,10 @@ pub const Accounts = struct {
                 request.invalidated = true;
             };
             self.service.unregister(id);
+            self.host.notify(actor, "$onDidUnregisterAuthenticationProvider", &.{.{ .json = first }}) catch {};
+        } else if (std.mem.eql(u8, method, "$removeSession")) {
+            const session_id = if (args.len > 1 and args[1] == .json and args[1].json == .string) args[1].json.string else return error.InvalidArguments;
+            try self.host.notify(actor, "$removeSession", &.{ .{ .json = first }, .{ .json = .{ .string = session_id } } });
         } else if (std.mem.eql(u8, method, "$getAccounts")) {
             return self.beginQuery(id, .accounts);
         } else if (std.mem.eql(u8, method, "$ensureProvider")) {

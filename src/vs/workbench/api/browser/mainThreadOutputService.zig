@@ -28,6 +28,11 @@ pub const MainThreadOutputService = struct {
 
     pub fn attach(self: *MainThreadOutputService) !void {
         self.visible_listener = try self.service.on_visible_channel.listen(self, onVisibleChannel);
+        if (self.service.visible) {
+            if (self.service.active) |channel| {
+                try self.host.set_visible_channel(self.host.context, channel.descriptor.id);
+            }
+        }
     }
 
     pub fn deinit(self: *MainThreadOutputService) void {
