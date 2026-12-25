@@ -834,6 +834,18 @@ pub const WorkerIo = struct {
         return true;
     }
 
+    /// Request cancellation of the current tasks without waiting for their
+    /// workers. Later tasks can use the same group. Its owner must still
+    /// await or cancel the group before releasing the tasks' backing data.
+    pub fn cancelCurrentTasks(serial: Io, group: *Io.Group) void {
+        std.debug.assert(isWorkerIo(serial));
+        const self = fromOpaque(serial.userdata);
+        self.assertOwner();
+        const token = group.token.load(.acquire) orelse return;
+        const state: *GroupState = @ptrCast(@alignCast(token));
+        state.cancelMembers(self);
+    }
+
     const GroupState = struct {
         group: *Io.Group,
         head: ?*Task = null,
@@ -842,6 +854,10 @@ pub const WorkerIo = struct {
 
         fn requestCancel(self: *GroupState, scheduler: *Self) void {
             self.canceled = true;
+            self.cancelMembers(scheduler);
+        }
+
+        fn cancelMembers(self: *GroupState, scheduler: *Self) void {
             scheduler.beginEnqueueBatch();
             defer scheduler.endEnqueueBatch(true);
             var task = self.head;

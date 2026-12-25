@@ -64,6 +64,30 @@ test "WorkerIo nested save RPC and timer keep the same owner thread" {
     try std.testing.expectEqual(@as(u8, 3), model.phase);
 }
 
+test "WorkerIo cancelCurrentTasks returns before joining and leaves later tasks runnable" {
+    var runtime = try WorkerIo.init(std.testing.allocator, std.testing.io, .{});
+    defer runtime.deinit();
+    const io = runtime.io();
+    var group: Io.Group = .init;
+    defer group.cancel(io);
+    const Task = struct {
+        fn run(serial: Io, canceled: *?bool) Io.Cancelable!void {
+            errdefer canceled.* = true;
+            try serial.checkCancel();
+            canceled.* = false;
+        }
+    };
+    var first: ?bool = null;
+    var second: ?bool = null;
+    try group.concurrent(io, Task.run, .{ io, &first });
+    WorkerIo.cancelCurrentTasks(io, &group);
+    try std.testing.expect(first == null);
+    try group.concurrent(io, Task.run, .{ io, &second });
+    try group.await(io);
+    try std.testing.expectEqual(true, first.?);
+    try std.testing.expectEqual(false, second.?);
+}
+
 test "WorkerIo cancellation interrupts a suspended timer and groups join" {
     var runtime = try WorkerIo.init(std.testing.allocator, std.testing.io, .{});
     defer runtime.deinit();
