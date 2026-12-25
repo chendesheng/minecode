@@ -330,3 +330,55 @@ block / inline layout + `text_overflow: .ellipsis` + `*_css.zig` sheets:
      import or call `ui.cell`, `ui.cell_border`, `ui.ansi`, `ui.screen`,
      `ui.image.Runtime`, `Window.addOverlay`, `Node.setDecoration`, or
      `domText`.
+
+---
+
+## Implementation Status
+
+All five phases have been implemented on `main` in small atomic commits:
+
+- **Phase 1 (Complete)**: Removed all direct `CellGrid` painting outside
+  `ui/src/render/`. `PanelPart` tab drag ghosts, `ui.Dialog`, and
+  `ui.ContextMenu` render through DOM + CSS; `Window.addOverlay`,
+  `OverlayTarget`, `DragSession.paintImage`, and `ScrollView.paintBar` are
+  deleted.
+- **Phase 2 (Complete)**: Added `markdown_css.zig` + `markdownDomRenderer.zig`,
+  migrated `scroll-sync.zig`, Markdown preview (`previewTerminal.zig`),
+  `extensionEditor.zig`, `markdownHoverParticipant.zig`,
+  `markerHoverParticipant.zig`, `suggestWidgetDetails.zig`, and
+  `messageController.zig` to semantic DOM + CSS, and centralized the kitty
+  `max_grid_cells` cap in `ui/src/terminal/image.zig`.
+- **Phase 3 (Complete for non-host `src/`)**: Removed `ui.cell.PaintStyle` /
+  `packColor` / `unpackColor` (except `terminalRenderer.zig`'s VT ABI color
+  unpacking), exposed `ui.CursorShape` + `Node.setTextCaret`, moved protocol
+  border capability branching (`cell_border.Capabilities`, `Segment`, `Joint`)
+  into `ui/src/render/decoration.zig` (`hairline`, `indent_guide`,
+  `graph_connector`, `rounded_frame`, `rounded_focus_ring`, `focus_ring`,
+  `progress_underline`), deleted `buildGlyphFrame` in pickers, and exposed
+  `imageRuntime` via `ui.Window`/`ui.Document`.
+- **Phase 4 (Complete for targeted chrome/lists/overlays)**: Retired
+  `domText.zig` and `treeView.zig`'s `setCellRun`; converted `treeView`,
+  `outlinePane`, `markersView`, `bulkEditTree`, `bulkEditPane`,
+  `multiDiffEditorFileList`, `referencesWidget`, `modalEditorPart`,
+  `gotoErrorWidget`, `contentHoverStatusBar`, `accessibleView`, and
+  `extensionsViews` to flex/block DOM layout.
+- **Phase 5 (Complete)**: Converted `terminalEditorView.zig`'s fallback status
+  row to flex (`justify_content: .space_between`), preserved half-height block
+  thumbs (`█`/`▀`/`▄`) in `editorScrollbar.zig`, encapsulated all `BoxTree`
+  virtualization/hit-testing/inline-fragment queries behind `ui.Window`
+  methods (`editorBrowser.zig`, `terminalEditorView.zig`, `contentWidgets.zig`,
+  `overlayWidgets.zig`, `panelPart.zig`, `notificationsList.zig`), and extended
+  `scripts/check-workbench.zig` (`zig build check-workbench`) to enforce these
+  boundaries in CI.
+
+### Intentional Terminal Boundaries Remaining
+- `src/vs/editor/browser/viewParts/editorScrollbar/editorScrollbar.zig`:
+  retains `█`/`▀`/`▄` half-height block glyphs for vertical thumb accuracy on
+  the terminal backend.
+- `src/vs/workbench/contrib/terminal/browser/terminalRenderer.zig`: unpacks
+  packed VT cell colors from `terminalVtAbi` into `ui.Style`.
+- `src/vs/workbench/electron-browser/` and `src/tui/`: host startup/terminal
+  capability wiring (`cell_border` reply parsing, terminal I/O loop).
+- Virtualized row/view-line containers (`listView`, `viewLine`, `diffEditor`,
+  `quickInputList`) continue to position virtualized viewport slices by scroll
+  offset while delegating internal chrome/row layout to CSS flex/block.
