@@ -325,17 +325,32 @@ pub const BulkEditPane = struct {
             .top = .{ .cells = 0 },
             .width = .{ .percent = 100 },
             .height = .{ .percent = 100 },
+            .display = .flex,
+            .flex_direction = .column,
+            .padding = .{ .left = 1 },
             .pointer_events = .none,
         });
         chrome.clearChildren();
         if (self.session) |session| {
-            if (session.tree_view == null) try appendTextSpan(doc, chrome, 0, 1, width -| 1, self.status, .{ .color = fg });
+            if (session.tree_view == null) {
+                try appendStatusLine(doc, chrome, self.status, fg);
+            }
+            const footer = try doc.createElement(.div);
+            try footer.setStyle(.{
+                .display = .flex,
+                .align_items = .center,
+                .gap = .{ .column = 2 },
+                .height = .{ .cells = 1 },
+                .margin = .{ .top = .auto },
+                .pointer_events = .none,
+            });
+            _ = try chrome.appendChild(footer);
             const enabled = session.operations.checked.checked_count > 0 and session.provider.failure == null;
             const button_bg: ui.Color = if (palette) |colors| colors.color("button.background", .{ 0, 122, 204 }) else .{ .r = 0, .g = 122, .b = 204 };
-            try appendTextSpan(doc, chrome, height - 1, 1, @min(7, width -| 1), " Apply ", .{ .color = fg, .background = button_bg, .dim = !enabled, .button = .{ .pane = self, .apply = true } });
-            try appendTextSpan(doc, chrome, height - 1, 10, @min(9, width -| 10), " Discard ", .{ .color = fg, .button = .{ .pane = self, .apply = false } });
+            try appendActionButton(doc, footer, self, true, " Apply ", fg, button_bg, !enabled);
+            try appendActionButton(doc, footer, self, false, " Discard ", fg, null, false);
         } else {
-            try appendTextSpan(doc, chrome, 0, 1, width -| 1, "Invoke a refactoring to preview changes.", .{ .color = fg });
+            try appendStatusLine(doc, chrome, "Invoke a refactoring to preview changes.", fg);
         }
     }
 
@@ -397,45 +412,45 @@ pub const BulkEditPane = struct {
     }
 };
 
-const TextOptions = struct {
-    button: ?struct { pane: *BulkEditPane, apply: bool } = null,
-    color: ui.Color,
-    background: ?ui.Color = null,
-    dim: bool = false,
-};
+fn appendStatusLine(doc: *ui.Document, parent: *ui.Node, text: []const u8, color: ui.Color) !void {
+    if (text.len == 0) return;
+    const span = try doc.createElement(.span);
+    try span.setStyle(.{
+        .height = .{ .cells = 1 },
+        .white_space = .pre,
+        .overflow = .hidden,
+        .text_overflow = .ellipsis,
+        .color = color,
+    });
+    _ = try span.appendText(text);
+    _ = try parent.appendChild(span);
+}
 
-fn appendTextSpan(
+fn appendActionButton(
     doc: *ui.Document,
     parent: *ui.Node,
-    top: usize,
-    left: usize,
-    width: usize,
+    pane: *BulkEditPane,
+    apply: bool,
     text: []const u8,
-    options: TextOptions,
+    color: ui.Color,
+    background: ?ui.Color,
+    dim: bool,
 ) !void {
-    if (width == 0 or text.len == 0) return;
-    const span = try doc.createElement(if (options.button != null) .button else .span);
-    if (options.button) |button| {
-        try span.setAttribute("id", if (button.apply) "refactorPreview.apply" else "refactorPreview.discard");
-        try span.setDisabled(options.dim);
-        try span.addEventListener(.{ .context = button.pane, .click = BulkEditPane.onButtonClick });
-    }
-    try span.setStyle(.{
-        .position = .absolute,
-        .pointer = if (options.button != null and !options.dim) .pointer else null,
-        .left = .{ .cells = @floatFromInt(left) },
-        .top = .{ .cells = @floatFromInt(top) },
-        .width = .{ .cells = @floatFromInt(width) },
+    const button = try doc.createElement(.button);
+    try button.setAttribute("id", if (apply) "refactorPreview.apply" else "refactorPreview.discard");
+    try button.setDisabled(dim);
+    try button.addEventListener(.{ .context = pane, .click = BulkEditPane.onButtonClick });
+    try button.setStyle(.{
+        .flex_shrink = 0,
         .height = .{ .cells = 1 },
-        .white_space = .nowrap,
+        .white_space = .pre,
         .overflow = .hidden,
-        .pointer_events = if (options.button != null) .auto else null,
+        .pointer = if (!dim) .pointer else null,
+        .pointer_events = .auto,
+        .color = color,
+        .background = background,
+        .dim = dim,
     });
-    const value = try span.appendText(text);
-    try value.setStyle(.{
-        .color = options.color,
-        .background = options.background,
-        .dim = options.dim,
-    });
-    _ = try parent.appendChild(span);
+    _ = try button.appendText(text);
+    _ = try parent.appendChild(button);
 }
