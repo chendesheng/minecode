@@ -29,6 +29,8 @@ pub const Decoration = union(enum) {
     indent_guide: struct { color: Color },
     graph_connector: struct { glyph: u21, color: Color },
     rounded_frame: struct { color: Color, background: Color },
+    rounded_focus_ring: Color,
+    progress_underline: Color,
     underline: Color,
     dim,
 
@@ -132,6 +134,32 @@ pub const Decoration = union(enum) {
                     }
                 } else if (std.meta.eql(bounds, rect)) {
                     grid.paintRoundedFrame(rect, .{ .fg = cell.packColor(o.color), .bg = cell.packColor(o.background) });
+                }
+            },
+            .rounded_focus_ring => |color| {
+                if (native and caps.has(.round) and std.meta.eql(bounds, rect)) {
+                    if (cell.RoundedCellFrame.capture(grid, rect)) |frame| {
+                        frame.paint(grid, caps, .{ .rgb = color });
+                    }
+                }
+            },
+            .progress_underline => |color| {
+                if (native) {
+                    grid.addBorderHorizontalSpan(bottom - 1, left, right, Segment.bottom, .{
+                        .width = 48,
+                        .color = .{ .rgb = color },
+                        .placement = .centered,
+                        .layer = .below_text,
+                    });
+                } else {
+                    const packed_fg = cell.packColor(color);
+                    for (top..bottom) |y| {
+                        for (left..right) |x| {
+                            const at = grid.index(x, y);
+                            grid.attrs[at] |= cell.Attr.underline;
+                            grid.fg[at] = packed_fg;
+                        }
+                    }
                 }
             },
             .outline => |o| {

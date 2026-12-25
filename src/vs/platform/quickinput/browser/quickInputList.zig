@@ -129,7 +129,6 @@ pub const QuickPickWidget = struct {
     styles: Styles = .{},
     colors: Styles = .{},
     icon_presenter: ?icon_presentation.IIconPresenter = null,
-    caps: ui.cell_border.Capabilities = .{},
     open_to_bottom: bool = false,
     focused_action: ?usize = null,
     list_focused: bool = false,
@@ -421,21 +420,17 @@ pub const QuickPickWidget = struct {
             }
         }
         try self.buildInput(doc, root, inner_x, inner_y, text_width, layout.header_rows > 0);
-        if (self.caps.has(.round)) {
-            const focus = try doc.createElement(.div);
-            focus.setPointerEvents(false);
-            try focus.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = @floatFromInt(inner_x) },
-                .top = .{ .cells = @floatFromInt(inner_y) },
-                .width = .{ .cells = @floatFromInt(filter_width) },
-                .height = .{ .cells = 1 },
-                .border = ui.EdgeDecl.all(2),
-                .border_style = .rounded,
-                .border_color = self.styles.focus_border,
-            });
-            _ = try root.appendChild(focus);
-        }
+        const focus = try doc.createElement(.div);
+        focus.setPointerEvents(false);
+        try focus.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(inner_x) },
+            .top = .{ .cells = @floatFromInt(inner_y) },
+            .width = .{ .cells = @floatFromInt(filter_width) },
+            .height = .{ .cells = 1 },
+        });
+        try focus.setDecoration(.{ .rounded_focus_ring = self.styles.focus_border });
+        _ = try root.appendChild(focus);
 
         const list_view = try self.configureListScrollView(doc, root, picker, layout, inner_y);
         try self.buildList(doc, root, picker, layout, inner_y, list_view);
@@ -739,7 +734,7 @@ pub const QuickPickWidget = struct {
         if (is_active) try row.setAttribute("aria-selected", "true");
         _ = try root.appendChild(row);
 
-        if (index > 0 and picker.items.items[index - 1] == .separator and index != picker.rows.items[0] and self.caps.has(.pen)) {
+        if (index > 0 and picker.items.items[index - 1] == .separator and index != picker.rows.items[0]) {
             const line = try doc.createElement(.div);
             try line.setStyle(.{
                 .position = .absolute,
@@ -747,9 +742,8 @@ pub const QuickPickWidget = struct {
                 .top = .{ .cells = @floatFromInt(row_top) },
                 .width = .{ .cells = @floatFromInt(row_width) },
                 .height = .{ .cells = 1 },
-                .border = .{ .top = 1 },
-                .border_color = self.styles.picker_group_border,
             });
+            try line.setDecoration(.{ .hairline = .{ .edge = .top, .color = self.styles.picker_group_border } });
             _ = try root.appendChild(line);
         }
 
@@ -894,20 +888,14 @@ pub const QuickPickWidget = struct {
         const step = self.progress_frame orelse return;
         const geometry = progressGeometry(layout, step) orelse return;
         const node = try doc.createElement(.div);
-        var node_style = ui.Style{
+        try node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(geometry.x) },
             .top = .{ .cells = @floatFromInt(geometry.y) },
             .width = .{ .cells = @floatFromInt(geometry.width) },
             .height = .{ .cells = 1 },
-        };
-        if (self.caps.has(.pen)) {
-            // The cell-border stroke width is derived from the border width;
-            // three cells maps to the 48/256-cell pen the cell painter used.
-            node_style.border = .{ .bottom = 3 };
-            node_style.border_color = self.progressColor();
-        } else try node.setDecoration(.{ .underline = self.progressColor() });
-        try node.setStyle(node_style);
+        });
+        try node.setDecoration(.{ .progress_underline = self.progressColor() });
         node.setPointerEvents(false);
         try node.setAttribute("data-part", "progress");
         _ = try root.appendChild(node);
@@ -935,8 +923,6 @@ pub const QuickPickWidget = struct {
         fp.addInt(layout.inset);
         fp.addInt(layout.header_rows);
         fp.addInt(layout.footer_rows);
-        fp.addU64(self.caps.version);
-        fp.addU64(self.caps.features);
         fp.addColor(self.colors.background);
         fp.addColor(self.colors.foreground);
         fp.addColor(self.colors.dim_foreground);
@@ -1773,8 +1759,6 @@ fn countPart(node: *ui.Node, part: []const u8) usize {
 }
 
 fn renderTestWidget(widget: *QuickPickWidget, window: *ui.Window, picker: *QuickPick, now: i64) !Layout {
-    window.setCellBorders(widget.caps.has(.pen));
-    window.border_capabilities = widget.caps;
     const layout = try widget.render(window.document().root.?, picker, now);
     try window.paintFrame();
     return layout;
@@ -1909,7 +1893,9 @@ test "QuickPickWidget: renders input, items, separators and active row" {
     try std.testing.expectEqual(ui.Pointer.pointer, widget.pointerAt(&picker, layout.x + 1, layout.y + 2));
     try std.testing.expectEqual(ui.Pointer.default, widget.pointerAt(&picker, 0, 0));
 
-    widget.caps = ui.cell_border.parseReply("\x1bP1+bcell-border;ok;1;pen,rect,round,outside,radius\x1b\\").?;
+    const caps = ui.cell_border.parseReply("\x1bP1+bcell-border;ok;1;pen,rect,round,outside,radius\x1b\\").?;
+    window.setCellBorders(caps.has(.pen));
+    window.border_capabilities = caps;
     _ = try renderTestWidget(widget, &window, &picker, clock.milliTimestamp(picker.io));
     const joint = ui.cell_border.Joint;
     try std.testing.expect(window.grid().borderSetAt(layout.x, layout.y).joints & joint.top_left != 0);
@@ -2261,7 +2247,9 @@ test "QuickPickWidget: DOM rows, checkbox, keycaps, progress and scrollbar" {
         }
     };
     widget.file_icon_provider = .{ .context = undefined, .resolve = Icons.resolve };
-    widget.caps = ui.cell_border.parseReply("\x1bP1+bcell-border;ok;1;pen,rect,round,outside,radius\x1b\\").?;
+    const caps = ui.cell_border.parseReply("\x1bP1+bcell-border;ok;1;pen,rect,round,outside,radius\x1b\\").?;
+    window.setCellBorders(caps.has(.pen));
+    window.border_capabilities = caps;
 
     const now = picker.busy_since_ms + 1000;
     const layout = try renderTestWidget(widget, &window, &picker, now);
