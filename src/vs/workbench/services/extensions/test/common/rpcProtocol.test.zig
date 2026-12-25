@@ -278,3 +278,87 @@ test "unimplemented named actors distinguish requests from notifications" {
     try std.testing.expectEqualStrings("MainThreadQuickOpen.$show is not implemented", request.err.message);
     try std.testing.expect(ext_host_proxy.unsupportedActorReply(protocol.MainThreadWorkspace.nid, "$registerCanonicalUriProvider", arena.allocator()) == .empty);
 }
+
+test "cloneJsonValue does not leak cloned arrays on non-arena allocators" {
+    const allocator = std.testing.allocator;
+    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, "{\"a\":[1,\"two\",[3,4]],\"b\":true}", .{});
+    defer parsed.deinit();
+    const cloned = try rpc.cloneJsonValue(allocator, parsed.value);
+    defer rpc.freeJsonValue(allocator, cloned);
+    try std.testing.expectEqual(@as(usize, 3), cloned.object.get("a").?.array.items.len);
+    try std.testing.expectEqualStrings("two", cloned.object.get("a").?.array.items[1].string);
+}
+
+test "reply_ok_json_with_buffers retains side-table buffers and strips undefined refs" {
+    var capture = Capture.init(std.testing.allocator);
+    defer capture.deinit();
+    var protocol = rpc.RpcProtocol.init(std.testing.allocator, std.testing.io, capture.transport());
+    defer protocol.deinit();
+
+    const State = struct {
+        saw_buffers: bool = false,
+        saw_missing: bool = true,
+        bytes: [4]u8 = undefined,
+        fn callback(context: *anyopaque, reply: rpc.Reply) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            switch (reply) {
+                .json_buffers => |jb| {
+                    self.saw_missing = jb.value.object.contains("missing");
+                    if (jb.resolve(jb.value.object.get("bin").?)) |buf| {
+                        if (buf.len == 4) {
+                            @memcpy(&self.bytes, buf);
+                            self.saw_buffers = true;
+                        }
+                    }
+                },
+                else => {},
+            }
+        }
+    };
+    var state = State{};
+    const id = try protocol.call(.{ .nid = 10, .sid = "MainThreadCommands" }, "$get", &.{}, null, .{ .context = &state, .callback = State.callback });
+
+    var frame: std.ArrayList(u8) = .empty;
+    defer frame.deinit(std.testing.allocator);
+    try frame.append(std.testing.allocator, @backingInt(rpc.MessageType.reply_ok_json_with_buffers));
+    try appendU32(&frame, id);
+    try appendU32(&frame, 1);
+    const json = "{\"bin\":{\"$$ref$$\":0},\"missing\":{\"$$ref$$\":-1}}";
+    try appendU32(&frame, @intCast(json.len));
+    try frame.appendSlice(std.testing.allocator, json);
+    try appendU32(&frame, 4);
+    try frame.appendSlice(std.testing.allocator, &.{ 0xde, 0xad, 0xbe, 0xef });
+
+    protocol.receive(frame.items);
+    try std.testing.expect(state.saw_buffers);
+    try std.testing.expect(!state.saw_missing);
+    try std.testing.expectEqualSlices(u8, &.{ 0xde, 0xad, 0xbe, 0xef }, &state.bytes);
+}
+
+test "malformed RPC reply fails pending caller instead of hanging" {
+    var capture = Capture.init(std.testing.allocator);
+    defer capture.deinit();
+    var protocol = rpc.RpcProtocol.init(std.testing.allocator, std.testing.io, capture.transport());
+    defer protocol.deinit();
+
+    const State = struct {
+        failed: bool = false,
+        fn callback(context: *anyopaque, reply: rpc.Reply) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.failed = (reply == .err);
+        }
+    };
+    var state = State{};
+    const id = try protocol.call(.{ .nid = 10, .sid = "MainThreadCommands" }, "$get", &.{}, null, .{ .context = &state, .callback = State.callback });
+
+    var frame: std.ArrayList(u8) = .empty;
+    defer frame.deinit(std.testing.allocator);
+    try frame.append(std.testing.allocator, @backingInt(rpc.MessageType.reply_ok_json));
+    try appendU32(&frame, id);
+    try appendU32(&frame, 3);
+    try frame.appendSlice(std.testing.allocator, "{bad"); // truncated/invalid JSON
+
+    protocol.receive(frame.items);
+    try std.testing.expect(state.failed);
+    try std.testing.expectEqual(@as(usize, 0), protocol.pending.count());
+}

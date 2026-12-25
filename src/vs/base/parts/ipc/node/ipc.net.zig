@@ -61,7 +61,8 @@ pub const Server = struct {
     pub fn accept(self: *Server, io: Io, timeout_ms: u32) !Connection {
         if (windows) return .{ .stream = try self.listener.accept(timeout_ms) };
         var poll_fds = [_]std.posix.pollfd{.{ .fd = self.listener.socket.handle, .events = std.posix.POLL.IN, .revents = 0 }};
-        if (try std.posix.poll(&poll_fds, @intCast(timeout_ms)) == 0) return error.Timeout;
+        const clamped_timeout: i32 = @intCast(@min(timeout_ms, std.math.maxInt(i32)));
+        if (try std.posix.poll(&poll_fds, clamped_timeout) == 0) return error.Timeout;
         return .{ .stream = try self.listener.accept(io) };
     }
 
@@ -119,7 +120,7 @@ pub const Connection = struct {
 
     pub fn writeAll(self: Connection, io: Io, bytes: []const u8) !void {
         if (windows) return self.stream.writeAll(bytes);
-        var buffer: [4096]u8 = undefined;
+        var buffer: [16 * 1024]u8 = undefined;
         var writer = self.stream.writer(io, &buffer);
         try writer.interface.writeAll(bytes);
         try writer.interface.flush();

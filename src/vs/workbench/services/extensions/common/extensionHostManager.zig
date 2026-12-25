@@ -221,7 +221,9 @@ const SendContext = struct {
 
     fn send(context: *anyopaque, payload: []const u8) void {
         const self: *SendContext = @ptrCast(@alignCast(context));
-        self.write(payload) catch {};
+        self.write(payload) catch {
+            self.owner.setEof();
+        };
     }
 
     fn write(self: *SendContext, payload: []const u8) !void {
@@ -348,6 +350,7 @@ pub const HostManager = struct {
     sender: *SendContext,
     rpc: rpcProtocol.RpcProtocol,
     queue: std.ArrayList([]u8),
+    queue_head: usize = 0,
     queue_mutex: std.Io.Mutex = .init,
     frame_ready: std.Io.Condition = .init,
     reader: ?std.Thread = null,
@@ -419,9 +422,10 @@ pub const HostManager = struct {
             .stream = self.stream,
             .io = self.io,
             .owner = self,
-            // Transport frames have no window lifetime. Keep the detached
-            // producer/consumer allocation independent of the RPC allocator.
-            .writer = .{ .allocator = std.heap.page_allocator, .io = self.io, .sink = .{ .context = self.sender, .write = SendContext.writeDetached, .failed = SendContext.failed } },
+            // Transport frames have no window lifetime. Use smp_allocator
+            // instead of page_allocator so frames don't trigger per-message
+            // VM syscalls while staying independent of the RPC allocator.
+            .writer = .{ .allocator = std.heap.smp_allocator, .io = self.io, .sink = .{ .context = self.sender, .write = SendContext.writeDetached, .failed = SendContext.failed } },
         };
         try self.sender.writer.start();
         errdefer {
@@ -443,7 +447,7 @@ pub const HostManager = struct {
         self.rpc.deinit();
         self.server.deinit(self.io);
         self.allocator.destroy(self.sender);
-        for (self.queue.items) |frame| self.allocator.free(frame);
+        for (self.queue.items[self.queue_head..]) |frame| self.allocator.free(frame);
         self.queue.deinit(self.allocator);
         var events = self.requested_activation_events.keyIterator();
         while (events.next()) |event| self.allocator.free(event.*);
@@ -475,6 +479,7 @@ pub const HostManager = struct {
     }
 
     fn readerLoop(self: *HostManager) void {
+        const max_retained_buffer: usize = 1024 * 1024;
         var buffer: std.ArrayList(u8) = .empty;
         defer buffer.deinit(self.allocator);
         var chunk: [16 * 1024]u8 = undefined;
@@ -482,21 +487,43 @@ pub const HostManager = struct {
             const count = self.stream.read(self.io, &chunk) catch break;
             if (count == 0) break;
             buffer.appendSlice(self.allocator, chunk[0..count]) catch break;
-            while (buffer.items.len >= 4) {
-                const length = std.mem.readInt(u32, buffer.items[0..4], .big);
+            var read_offset: usize = 0;
+            var oom = false;
+            while (buffer.items.len - read_offset >= 4) {
+                const length = std.mem.readInt(u32, buffer.items[read_offset..][0..4], .big);
                 if (length > max_frame_size) {
                     self.setEof();
                     return;
                 }
-                if (buffer.items.len < 4 + length) break;
-                const payload = self.allocator.dupe(u8, buffer.items[4 .. 4 + length]) catch break;
+                if (buffer.items.len - read_offset < 4 + length) break;
+                const payload = self.allocator.dupe(u8, buffer.items[read_offset + 4 .. read_offset + 4 + length]) catch {
+                    oom = true;
+                    break;
+                };
                 self.queue_mutex.lockUncancelable(self.io);
-                self.queue.append(self.allocator, payload) catch self.allocator.free(payload);
+                self.queue.append(self.allocator, payload) catch {
+                    self.queue_mutex.unlock(self.io);
+                    self.allocator.free(payload);
+                    oom = true;
+                    break;
+                };
                 self.notifyReady();
                 self.queue_mutex.unlock(self.io);
-                const consumed = 4 + length;
-                std.mem.copyForwards(u8, buffer.items[0 .. buffer.items.len - consumed], buffer.items[consumed..]);
-                buffer.shrinkRetainingCapacity(buffer.items.len - consumed);
+                read_offset += 4 + length;
+            }
+            if (oom) break;
+            if (read_offset > 0) {
+                const remaining = buffer.items.len - read_offset;
+                if (remaining == 0) {
+                    if (buffer.capacity > max_retained_buffer) {
+                        buffer.clearAndFree(self.allocator);
+                    } else {
+                        buffer.clearRetainingCapacity();
+                    }
+                } else {
+                    std.mem.copyForwards(u8, buffer.items[0..remaining], buffer.items[read_offset..]);
+                    buffer.shrinkRetainingCapacity(remaining);
+                }
             }
         }
         self.setEof();
@@ -523,7 +550,7 @@ pub const HostManager = struct {
         defer self.queue_mutex.unlock(self.io);
         self.ready_task = task;
         if (task) |ready| {
-            if (self.queue.items.len != 0 or self.eof) ready.post();
+            if (self.queue_head < self.queue.items.len or self.eof) ready.post();
         }
     }
 
@@ -549,8 +576,18 @@ pub const HostManager = struct {
     fn popFrame(self: *HostManager) ?[]u8 {
         self.queue_mutex.lockUncancelable(self.io);
         defer self.queue_mutex.unlock(self.io);
-        if (self.queue.items.len == 0) return null;
-        const frame = self.queue.orderedRemove(0);
+        if (self.queue_head >= self.queue.items.len) return null;
+        const frame = self.queue.items[self.queue_head];
+        self.queue_head += 1;
+        if (self.queue_head == self.queue.items.len) {
+            self.queue.clearRetainingCapacity();
+            self.queue_head = 0;
+        } else if (self.queue_head >= 64 and self.queue_head * 2 >= self.queue.items.len) {
+            const remaining = self.queue.items.len - self.queue_head;
+            std.mem.copyForwards([]u8, self.queue.items[0..remaining], self.queue.items[self.queue_head..]);
+            self.queue.shrinkRetainingCapacity(remaining);
+            self.queue_head = 0;
+        }
         return frame;
     }
 
@@ -592,7 +629,7 @@ pub const HostManager = struct {
         self.queue_mutex.lockUncancelable(self.io);
         defer self.queue_mutex.unlock(self.io);
         if (std.Io.Timestamp.now(self.io, .awake).nanoseconds >= deadline.raw.nanoseconds) return ExtensionHostError.HostTimeout;
-        while (self.queue.items.len == 0) {
+        while (self.queue_head >= self.queue.items.len) {
             if (canceled) |flag| if (flag.load(.acquire)) return error.Canceled;
             if (self.window_disconnected or self.eof) return ExtensionHostError.HostExited;
             self.frame_ready.waitTimeout(self.io, &self.queue_mutex, .{ .deadline = deadline }) catch |err| switch (err) {
@@ -683,8 +720,6 @@ pub const HostManager = struct {
 
     /// Sends init data as the first unframed-type payload after `Ready`.
     pub fn sendInitData(self: *HostManager, init_data: std.json.Value) !void {
-        var out: std.ArrayList(u8) = .empty;
-        defer out.deinit(self.allocator);
         var writer: std.Io.Writer.Allocating = .init(self.allocator);
         defer writer.deinit();
         try std.json.Stringify.value(init_data, .{}, &writer.writer);
@@ -727,15 +762,16 @@ pub const HostManager = struct {
         var slot: AwaitSlot = .{
             .owner = self,
             .io = window.io,
-            .arena = std.heap.ArenaAllocator.init(allocator),
+            .allocator = allocator,
+            .token = effective_token,
         };
-        defer slot.arena.deinit();
         const listener = try effective_token.onCancellationRequested(cancellation.CancellationListener.from(AwaitSlot, &slot, AwaitSlot.canceled));
         defer listener.dispose();
         slot.id = try self.rpc.call(identifier, method, args, token, .{ .context = &slot, .callback = AwaitSlot.callback });
         slot.next = self.awaiting;
         self.awaiting = &slot;
         defer slot.detach();
+        errdefer if (slot.has_value) rpcProtocol.freeJsonValue(allocator, slot.value);
 
         const deadline = std.Io.Clock.Timestamp.fromNow(window.io, .{ .clock = .awake, .raw = .fromMilliseconds(timeout_ms) });
         while (!slot.event.isSet()) {
@@ -749,7 +785,7 @@ pub const HostManager = struct {
         try effective_token.throwIfCancellationRequested();
         if (slot.exited) return ExtensionHostError.HostExited;
         if (slot.failed) return error.RequestFailed;
-        return rpcProtocol.cloneJsonValue(allocator, slot.value);
+        return slot.value;
     }
 
     fn failAwaiters(self: *HostManager) void {
@@ -864,9 +900,11 @@ const AwaitSlot = struct {
     next: ?*AwaitSlot = null,
     io: std.Io,
     id: u32 = undefined,
-    arena: std.heap.ArenaAllocator,
+    allocator: Allocator,
+    token: @import("../../../../base/common/cancellation.zig").CancellationToken,
     event: std.Io.Event = .unset,
     value: std.json.Value = .null,
+    has_value: bool = false,
     done: bool = false,
     failed: bool = false,
     exited: bool = false,
@@ -875,10 +913,21 @@ const AwaitSlot = struct {
         const self: *AwaitSlot = @ptrCast(@alignCast(context));
         self.done = true;
         defer self.event.set(self.io);
+        if (self.token.isCancellationRequested()) return;
         switch (reply) {
-            .json => |value| self.value = rpcProtocol.cloneJsonValue(self.arena.allocator(), value) catch {
-                self.failed = true;
-                return;
+            .json => |value| {
+                self.value = rpcProtocol.cloneJsonValue(self.allocator, value) catch {
+                    self.failed = true;
+                    return;
+                };
+                self.has_value = true;
+            },
+            .json_buffers => |value| {
+                self.value = rpcProtocol.cloneJsonValue(self.allocator, value.value) catch {
+                    self.failed = true;
+                    return;
+                };
+                self.has_value = true;
             },
             .empty => {},
             else => self.failed = true,
@@ -899,7 +948,15 @@ const AwaitSlot = struct {
             }
             link = &slot.next;
         }
-        if (!self.done) owner.rpc.cancel(self.id);
+        if (!self.done) {
+            // If `token` was cancelled, `rpc.call`'s cancellation listener
+            // already sent `.cancel` on the wire.
+            if (self.token.state != null and self.token.isCancellationRequested()) {
+                owner.rpc.dropPending(self.id);
+            } else {
+                owner.rpc.cancel(self.id);
+            }
+        }
         self.owner = null;
     }
 };
@@ -916,6 +973,10 @@ const SyncSlot = struct {
         self.done = true;
         switch (reply) {
             .json => |value| self.value = rpcProtocol.cloneJsonValue(self.arena.allocator(), value) catch {
+                self.failed = true;
+                return;
+            },
+            .json_buffers => |value| self.value = rpcProtocol.cloneJsonValue(self.arena.allocator(), value.value) catch {
                 self.failed = true;
                 return;
             },
@@ -1080,13 +1141,17 @@ pub fn buildInitData(
     return .{ .object = root };
 }
 
-fn appendActivation(allocator: std.mem.Allocator, events: *std.ArrayList([]const u8), prefix: []const u8, value: []const u8) !void {
+fn appendActivation(allocator: std.mem.Allocator, seen: *std.StringHashMapUnmanaged(void), events: *std.ArrayList([]const u8), prefix: []const u8, value: []const u8) !void {
     if (value.len == 0) return;
-    for (events.items) |event| {
-        if (std.mem.startsWith(u8, event, prefix) and std.mem.eql(u8, event[prefix.len..], value)) return;
+    const owned = try std.mem.concat(allocator, u8, &.{ prefix, value });
+    errdefer allocator.free(owned);
+    const entry = try seen.getOrPut(allocator, owned);
+    if (entry.found_existing) {
+        allocator.free(owned);
+        return;
     }
-    try events.ensureUnusedCapacity(allocator, 1);
-    events.appendAssumeCapacity(try std.mem.concat(allocator, u8, &.{ prefix, value }));
+    errdefer _ = seen.remove(owned);
+    try events.append(allocator, owned);
 }
 
 pub fn readExtensionDescription(allocator: Allocator, io: std.Io, extension_path: []const u8) !ExtensionDescription {
@@ -1113,25 +1178,30 @@ pub fn readExtensionDescription(allocator: Allocator, io: std.Io, extension_path
     var events: std.ArrayList([]const u8) = .empty;
     defer events.deinit(allocator);
     errdefer for (events.items) |event| allocator.free(event);
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    defer seen.deinit(allocator);
     if (object.get("activationEvents")) |explicit| {
         if (explicit == .array) for (explicit.array.items) |event| {
-            if (event == .string) try appendActivation(allocator, &events, "", event.string);
+            if (event == .string) try appendActivation(allocator, &seen, &events, "", event.string);
         };
     }
-    if (object.get("contributes")) |points| {
+    // Upstream `implicitActivationEvents.ts`: declarative-only extensions
+    // without a `main` or `browser` entrypoint never receive implicit events.
+    const has_entrypoint = object.contains("main") or object.contains("browser");
+    if (has_entrypoint) if (object.get("contributes")) |points| {
         if (points == .object) {
             if (points.object.get("languages")) |languages| {
                 if (languages == .array) for (languages.array.items) |language| {
                     if (language != .object or !language.object.contains("configuration")) continue;
                     const id = language.object.get("id") orelse continue;
-                    if (id == .string) try appendActivation(allocator, &events, "onLanguage:", id.string);
+                    if (id == .string) try appendActivation(allocator, &seen, &events, "onLanguage:", id.string);
                 };
             }
             if (points.object.get("authentication")) |providers| {
                 if (providers == .array) for (providers.array.items) |provider| {
                     if (provider != .object) continue;
                     const id = provider.object.get("id") orelse continue;
-                    if (id == .string) try appendActivation(allocator, &events, "onAuthenticationRequest:", id.string);
+                    if (id == .string) try appendActivation(allocator, &seen, &events, "onAuthenticationRequest:", id.string);
                 };
             }
             if (points.object.get("terminal")) |terminal| {
@@ -1139,7 +1209,7 @@ pub fn readExtensionDescription(allocator: Allocator, io: std.Io, extension_path
                     if (profiles == .array) for (profiles.array.items) |profile| {
                         if (profile != .object) continue;
                         const id = profile.object.get("id") orelse continue;
-                        if (id == .string) try appendActivation(allocator, &events, "onTerminalProfile:", id.string);
+                        if (id == .string) try appendActivation(allocator, &seen, &events, "onTerminalProfile:", id.string);
                     };
                 };
             }
@@ -1147,11 +1217,31 @@ pub fn readExtensionDescription(allocator: Allocator, io: std.Io, extension_path
                 if (commands == .array) for (commands.array.items) |command| {
                     if (command != .object) continue;
                     const id = command.object.get("command") orelse continue;
-                    if (id == .string) try appendActivation(allocator, &events, "onCommand:", id.string);
+                    if (id == .string) try appendActivation(allocator, &seen, &events, "onCommand:", id.string);
+                };
+            }
+            if (points.object.get("views")) |views| {
+                if (views == .object) {
+                    var iter = views.object.iterator();
+                    while (iter.next()) |entry| {
+                        if (entry.value_ptr.* != .array) continue;
+                        for (entry.value_ptr.array.items) |view| {
+                            if (view != .object) continue;
+                            const id = view.object.get("id") orelse continue;
+                            if (id == .string) try appendActivation(allocator, &seen, &events, "onView:", id.string);
+                        }
+                    }
+                }
+            }
+            if (points.object.get("taskDefinitions")) |defs| {
+                if (defs == .array) for (defs.array.items) |def| {
+                    if (def != .object) continue;
+                    const task_type = def.object.get("type") orelse continue;
+                    if (task_type == .string) try appendActivation(allocator, &seen, &events, "onTaskType:", task_type.string);
                 };
             }
         }
-    }
+    };
     const path_copy = try allocator.dupe(u8, extension_path);
     errdefer allocator.free(path_copy);
     return .{

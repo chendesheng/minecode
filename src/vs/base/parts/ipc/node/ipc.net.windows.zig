@@ -29,6 +29,7 @@ extern "kernel32" fn ConnectNamedPipe(HANDLE, *Overlapped) callconv(.winapi) BOO
 extern "kernel32" fn CreateFileW([*:0]const u16, DWORD, DWORD, ?*anyopaque, DWORD, DWORD, ?HANDLE) callconv(.winapi) HANDLE;
 extern "kernel32" fn CreateEventW(?*anyopaque, BOOL, BOOL, ?[*:0]const u16) callconv(.winapi) ?HANDLE;
 extern "kernel32" fn SetEvent(HANDLE) callconv(.winapi) BOOL;
+extern "kernel32" fn ResetEvent(HANDLE) callconv(.winapi) BOOL;
 extern "kernel32" fn WaitForSingleObject(HANDLE, DWORD) callconv(.winapi) DWORD;
 extern "kernel32" fn WaitForMultipleObjects(DWORD, [*]const HANDLE, BOOL, DWORD) callconv(.winapi) DWORD;
 extern "kernel32" fn ReadFile(HANDLE, [*]u8, DWORD, ?*DWORD, *Overlapped) callconv(.winapi) BOOL;
@@ -64,6 +65,10 @@ pub const Listener = struct {
         const handle = self.handle orelse return error.ListenerClosed;
         const stop = try event();
         errdefer w.CloseHandle(stop);
+        const read_event = try event();
+        errdefer w.CloseHandle(read_event);
+        const write_event = try event();
+        errdefer w.CloseHandle(write_event);
         const ready = try event();
         defer w.CloseHandle(ready);
         var operation: Overlapped = .{ .h_event = ready };
@@ -72,16 +77,21 @@ pub const Listener = struct {
             .IO_PENDING => {
                 const result = WaitForSingleObject(ready, timeout_ms);
                 if (result != 0) {
-                    cancelAndJoin(handle, &operation);
-                    return if (result == wait_timeout) error.Timeout else error.PipeConnectFailed;
+                    _ = CancelIoEx(handle, &operation);
+                    var transferred: DWORD = 0;
+                    const completed = GetOverlappedResult(handle, &operation, &transferred, .TRUE).toBool();
+                    if (!completed) {
+                        return if (result == wait_timeout) error.Timeout else error.PipeConnectFailed;
+                    }
+                } else {
+                    var transferred: DWORD = 0;
+                    if (!GetOverlappedResult(handle, &operation, &transferred, .FALSE).toBool()) return error.PipeConnectFailed;
                 }
-                var transferred: DWORD = 0;
-                if (!GetOverlappedResult(handle, &operation, &transferred, .FALSE).toBool()) return error.PipeConnectFailed;
             },
             else => return error.PipeConnectFailed,
         };
         self.handle = null;
-        return .{ .handle = handle, .stop = stop };
+        return .{ .handle = handle, .stop = stop, .read_event = read_event, .write_event = write_event };
     }
 
     pub fn close(self: *Listener) void {
@@ -93,6 +103,8 @@ pub const Listener = struct {
 pub const Pipe = struct {
     handle: HANDLE,
     stop: HANDLE,
+    read_event: HANDLE,
+    write_event: HANDLE,
 
     // Client side used by native interop tests; the production child uses
     // Node.js net.createConnection with the same endpoint.
@@ -102,7 +114,13 @@ pub const Pipe = struct {
         const handle = CreateFileW(wide, generic_read_write, 0, null, open_existing, overlapped_flag, null);
         if (handle == w.INVALID_HANDLE_VALUE) return error.PipeConnectFailed;
         errdefer w.CloseHandle(handle);
-        return .{ .handle = handle, .stop = try event() };
+        const stop = try event();
+        errdefer w.CloseHandle(stop);
+        const read_event = try event();
+        errdefer w.CloseHandle(read_event);
+        const write_event = try event();
+        errdefer w.CloseHandle(write_event);
+        return .{ .handle = handle, .stop = stop, .read_event = read_event, .write_event = write_event };
     }
 
     fn closed(err: w.Win32Error) bool {
@@ -115,8 +133,8 @@ pub const Pipe = struct {
     fn transfer(self: Pipe, buffer: anytype, comptime writing: bool) !usize {
         if (buffer.len == 0) return 0;
         if (WaitForSingleObject(self.stop, 0) == 0) return 0;
-        const ready = try event();
-        defer w.CloseHandle(ready);
+        const ready = if (writing) self.write_event else self.read_event;
+        _ = ResetEvent(ready);
         var operation: Overlapped = .{ .h_event = ready };
         const length: DWORD = @intCast(@min(buffer.len, std.math.maxInt(DWORD)));
         const ok = if (writing)
@@ -170,5 +188,7 @@ pub const Pipe = struct {
     pub fn close(self: Pipe) void {
         w.CloseHandle(self.handle);
         w.CloseHandle(self.stop);
+        w.CloseHandle(self.read_event);
+        w.CloseHandle(self.write_event);
     }
 };

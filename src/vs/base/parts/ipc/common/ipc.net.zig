@@ -1,10 +1,14 @@
 // Port of the buffered ProtocolWriter in `src/vs/base/parts/ipc/common/ipc.net.ts`.
 // Native socket/pipe writes may block. The producer owns framing; this writer
-// copies the frame into an ordered queue and an owned worker Io task drains it.
-// Closing the underlying transport interrupts the detached writer before join.
+// appends framed bytes into a double-buffered queue and an owned worker Io task
+// swaps and coalesces pending writes into contiguous sink writes without
+// per-frame allocations. Closing the underlying transport interrupts the
+// detached writer before join.
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
+
+const max_retained_capacity: usize = 1024 * 1024;
 
 pub const ProtocolWriter = struct {
     allocator: Allocator,
@@ -13,7 +17,8 @@ pub const ProtocolWriter = struct {
     mutex: Io.Mutex = .init,
     available: Io.Condition = .init,
     drained: Io.Event = .is_set,
-    queue: std.ArrayList([]u8) = .empty,
+    pending: std.ArrayList(u8) = .empty,
+    writing: std.ArrayList(u8) = .empty,
     worker: ?Io.Future(void) = null,
     stopped: bool = false,
 
@@ -27,17 +32,17 @@ pub const ProtocolWriter = struct {
         self.worker = try self.io.concurrent(run, .{self});
     }
 
-    /// Copies the producer's borrowed frame before returning. No transport
-    /// I/O is performed on the caller's thread.
+    /// Copies the producer's borrowed frame into the pending buffer before
+    /// returning. Multiple frames queued while the sink is busy coalesce into a
+    /// single contiguous write. No transport I/O runs on the caller's thread.
     pub fn write(self: *ProtocolWriter, header: []const u8, body: []const u8) !void {
-        const bytes = try self.allocator.alloc(u8, try std.math.add(usize, header.len, body.len));
-        errdefer self.allocator.free(bytes);
-        @memcpy(bytes[0..header.len], header);
-        @memcpy(bytes[header.len..], body);
+        const total = try std.math.add(usize, header.len, body.len);
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
         if (self.stopped) return error.BrokenPipe;
-        try self.queue.append(self.allocator, bytes);
+        try self.pending.ensureUnusedCapacity(self.allocator, total);
+        self.pending.appendSliceAssumeCapacity(header);
+        self.pending.appendSliceAssumeCapacity(body);
         self.drained.reset();
         self.available.signal(self.io);
     }
@@ -62,29 +67,35 @@ pub const ProtocolWriter = struct {
         self.stop();
         if (self.worker) |*worker| worker.await(self.io);
         self.worker = null;
-        for (self.queue.items) |bytes| self.allocator.free(bytes);
-        self.queue.deinit(self.allocator);
+        self.pending.deinit(self.allocator);
+        self.writing.deinit(self.allocator);
     }
 
-    fn take(self: *ProtocolWriter) ?[]u8 {
+    fn takeBatch(self: *ProtocolWriter) bool {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
-        while (self.queue.items.len == 0 and !self.stopped)
+        while (self.pending.items.len == 0 and !self.stopped)
             self.available.waitUncancelable(self.io, &self.mutex);
-        if (self.stopped) return null;
-        return self.queue.orderedRemove(0);
+        if (self.stopped) return false;
+        self.writing.clearRetainingCapacity();
+        std.mem.swap(std.ArrayList(u8), &self.pending, &self.writing);
+        return true;
     }
 
     fn run(self: *ProtocolWriter) void {
-        while (self.take()) |bytes| {
-            defer self.allocator.free(bytes);
-            self.sink.write(self.sink.context, bytes) catch {
+        while (self.takeBatch()) {
+            self.sink.write(self.sink.context, self.writing.items) catch {
                 self.stop();
                 self.sink.failed(self.sink.context);
                 return;
             };
+            if (self.writing.capacity > max_retained_capacity) {
+                self.writing.clearAndFree(self.allocator);
+            } else {
+                self.writing.clearRetainingCapacity();
+            }
             self.mutex.lockUncancelable(self.io);
-            if (self.queue.items.len == 0) self.drained.set(self.io);
+            if (self.pending.items.len == 0) self.drained.set(self.io);
             self.mutex.unlock(self.io);
         }
     }

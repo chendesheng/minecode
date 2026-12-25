@@ -90,6 +90,7 @@ pub const DeferredReply = struct {
 pub const HandlerReply = union(enum) {
     deferred: DeferredReply,
     json: std.json.Value,
+    json_buffers: JsonWithBuffers,
     empty,
     buffer: []const u8,
     err: HandlerError,
@@ -108,9 +109,18 @@ fn defaultUnsupportedReply(nid: u8, method: []const u8, arena: Allocator) Handle
 
 pub const Reply = union(enum) {
     json: std.json.Value,
+    json_buffers: JsonWithBuffers,
     empty,
     buffer: []const u8,
     err: HandlerError,
+
+    pub fn jsonValue(self: Reply) ?std.json.Value {
+        return switch (self) {
+            .json => |value| value,
+            .json_buffers => |value| value.value,
+            else => null,
+        };
+    }
 };
 
 pub const ReplyCallback = struct {
@@ -265,53 +275,76 @@ pub const RpcProtocol = struct {
         }
         if (method.len > 255) return error.MethodNameTooLong;
 
-        const serialized = try self.serializeRequestArguments(args);
-        defer self.allocator.free(serialized.payload);
+        var needs_mixed = false;
+        for (args) |arg| {
+            switch (arg) {
+                .buffer, .undefined, .json_buffers => needs_mixed = true,
+                .json => {},
+            }
+        }
+        if (needs_mixed and args.len > 255) return error.TooManyArguments;
 
         const id = self.nextRequestId();
+        var writer: std.Io.Writer.Allocating = .init(self.allocator);
+        defer writer.deinit();
+
+        const message_type: MessageType = if (needs_mixed)
+            (if (token == null) .request_mixed_args else .request_mixed_args_with_cancellation)
+        else if (token == null)
+            .request_json_args
+        else
+            .request_json_args_with_cancellation;
+        try writeHeaderWriter(&writer, message_type, id);
+        try writer.writer.writeByte(identifier.nid);
+        try writeShortStringWriter(&writer, method);
+        try writeRequestArgumentsWriter(&writer, args, needs_mixed);
+
         var listener: ?@import("../../../../base/common/lifecycle.zig").IDisposable = null;
         var cancel_context: ?*CancelContext = null;
         errdefer if (listener) |l| l.dispose();
         errdefer if (cancel_context) |context| self.allocator.destroy(context);
 
         if (token) |tok| {
-            const context = try self.allocator.create(CancelContext);
-            context.* = .{ .protocol = self, .id = id };
-            cancel_context = context;
-            listener = tok.onCancellationRequested(cancellation.CancellationListener.from(CancelContext, context, CancelContext.onCancel)) catch |err| {
-                self.allocator.destroy(context);
-                cancel_context = null;
-                return err;
-            };
+            // Skip allocating a listener when `token` is `CancellationToken.None`
+            // (no backing MutableToken); the wire header still carries the
+            // cancellation flag so the remote side supplies a CancellationToken.
+            if (tok.state != null) {
+                const context = try self.allocator.create(CancelContext);
+                context.* = .{ .protocol = self, .id = id };
+                cancel_context = context;
+                listener = tok.onCancellationRequested(cancellation.CancellationListener.from(CancelContext, context, CancelContext.onCancel)) catch |err| {
+                    self.allocator.destroy(context);
+                    cancel_context = null;
+                    return err;
+                };
+            }
         }
 
         try self.pending.put(id, .{ .callback = callback, .cancel_listener = listener, .cancel_context = cancel_context });
 
-        var message: std.ArrayList(u8) = .empty;
-        defer message.deinit(self.allocator);
-        const message_type: MessageType = if (serialized.mixed)
-            (if (token == null) .request_mixed_args else .request_mixed_args_with_cancellation)
-        else if (token == null)
-            .request_json_args
-        else
-            .request_json_args_with_cancellation;
-        try writeHeader(self.allocator, &message, message_type, id);
-        try message.append(self.allocator, identifier.nid);
-        try writeShortString(self.allocator, &message, method);
-        try message.appendSlice(self.allocator, serialized.payload);
         self.onWillSendRequest();
-        self.transport.send(message.items);
+        self.transport.send(writer.written());
         return id;
     }
 
     /// Cancels a pending request and drops its callback. Late replies are
     /// ignored by `receiveReply`.
     pub fn cancel(self: *RpcProtocol, request_id: u32) void {
+        self.cancelWithWire(request_id, true);
+    }
+
+    /// Drops a pending request without sending a redundant wire cancel frame
+    /// (used when a `CancellationToken` listener already sent `.cancel`).
+    pub fn dropPending(self: *RpcProtocol, request_id: u32) void {
+        self.cancelWithWire(request_id, false);
+    }
+
+    fn cancelWithWire(self: *RpcProtocol, request_id: u32, send_wire: bool) void {
         if (self.pending.fetchRemove(request_id)) |entry| {
             if (entry.value.cancel_listener) |listener| listener.dispose();
             if (entry.value.cancel_context) |context| self.allocator.destroy(context);
         }
-        if (!self.disposed) self.sendControl(.cancel, request_id);
+        if (send_wire and !self.disposed) self.sendControl(.cancel, request_id);
     }
 
     /// Sends a notification-shaped call. The upstream protocol still assigns
@@ -333,65 +366,54 @@ pub const RpcProtocol = struct {
 
     fn sendControl(self: *RpcProtocol, message_type: MessageType, request_id: u32) void {
         if (self.disposed) return;
-        var message: std.ArrayList(u8) = .empty;
-        defer message.deinit(self.allocator);
-        writeHeader(self.allocator, &message, message_type, request_id) catch return;
-        self.transport.send(message.items);
+        var bytes: [5]u8 = undefined;
+        bytes[0] = @backingInt(message_type);
+        std.mem.writeInt(u32, bytes[1..5], request_id, .big);
+        self.transport.send(&bytes);
     }
 
-    fn writeHeader(list_allocator: std.mem.Allocator, out: *std.ArrayList(u8), message_type: MessageType, request_id: u32) !void {
-        try out.append(list_allocator, @backingInt(message_type));
-        try writeU32(list_allocator, out, request_id);
+    fn writeHeaderWriter(writer: *std.Io.Writer.Allocating, message_type: MessageType, request_id: u32) !void {
+        var bytes: [5]u8 = undefined;
+        bytes[0] = @backingInt(message_type);
+        std.mem.writeInt(u32, bytes[1..5], request_id, .big);
+        try writer.writer.writeAll(&bytes);
     }
 
-    const SerializedArgs = struct {
-        payload: []u8,
-        mixed: bool,
-    };
-
-    fn serializeRequestArguments(self: *RpcProtocol, args: []const Arg) !SerializedArgs {
-        var needs_mixed = false;
+    fn writeRequestArgumentsWriter(writer: *std.Io.Writer.Allocating, args: []const Arg, mixed: bool) !void {
+        if (!mixed) {
+            const len_pos = writer.written().len;
+            try writer.writer.writeAll(&.{ 0, 0, 0, 0 });
+            const json_start = writer.written().len;
+            try writer.writer.writeByte('[');
+            for (args, 0..) |arg, i| {
+                if (i != 0) try writer.writer.writeByte(',');
+                try std.json.Stringify.value(arg.json, .{}, &writer.writer);
+            }
+            try writer.writer.writeByte(']');
+            const json_len = std.math.cast(u32, writer.written().len - json_start) orelse return error.StringTooLong;
+            std.mem.writeInt(u32, writer.written()[len_pos..][0..4], json_len, .big);
+            return;
+        }
+        try writer.writer.writeByte(@intCast(args.len));
         for (args) |arg| {
             switch (arg) {
-                .buffer, .undefined, .json_buffers => needs_mixed = true,
-                .json => {},
+                .json => |value| {
+                    try writer.writer.writeByte(1);
+                    try writeLongJsonWriter(writer, value);
+                },
+                .buffer => |bytes| {
+                    try writer.writer.writeByte(2);
+                    try writeBufferWriter(writer, bytes);
+                },
+                .json_buffers => |value| {
+                    try writer.writer.writeByte(3);
+                    try writeU32Writer(writer, std.math.cast(u32, value.buffers.len) orelse return error.InvalidMessage);
+                    try writeLongJsonWriter(writer, value.value);
+                    for (value.buffers) |bytes| try writeBufferWriter(writer, bytes);
+                },
+                .undefined => try writer.writer.writeByte(4),
             }
         }
-        var out: std.ArrayList(u8) = .empty;
-        errdefer out.deinit(self.allocator);
-        if (!needs_mixed) {
-            var json_array = std.json.Array.init(self.allocator);
-            defer json_array.deinit();
-            try json_array.ensureTotalCapacity(args.len);
-            for (args) |arg| {
-                json_array.appendAssumeCapacity(arg.json);
-            }
-            const value = std.json.Value{ .array = json_array };
-            try writeLongJson(self.allocator, &out, value);
-        } else {
-            if (args.len > 255) return error.TooManyArguments;
-            try out.append(self.allocator, @intCast(args.len));
-            for (args) |arg| {
-                switch (arg) {
-                    .json => |value| {
-                        try out.append(self.allocator, 1);
-                        try writeLongJson(self.allocator, &out, value);
-                    },
-                    .buffer => |bytes| {
-                        try out.append(self.allocator, 2);
-                        try writeBuffer(self.allocator, &out, bytes);
-                    },
-                    .json_buffers => |value| {
-                        try out.append(self.allocator, 3);
-                        try writeU32(self.allocator, &out, std.math.cast(u32, value.buffers.len) orelse return error.InvalidMessage);
-                        try writeLongJson(self.allocator, &out, value.value);
-                        for (value.buffers) |bytes| try writeBuffer(self.allocator, &out, bytes);
-                    },
-                    .undefined => try out.append(self.allocator, 4),
-                }
-            }
-        }
-        return .{ .payload = try out.toOwnedSlice(self.allocator), .mixed = needs_mixed };
     }
 
     pub fn receive(self: *RpcProtocol, payload: []const u8) void {
@@ -410,41 +432,74 @@ pub const RpcProtocol = struct {
             .reply_ok_empty => self.receiveReply(request_id, .empty),
             .reply_ok_vs_buffer => {
                 var offset: usize = 5;
-                const bytes = readBuffer(payload, &offset) orelse return;
+                const bytes = readBuffer(payload, &offset) orelse {
+                    self.receiveReply(request_id, .{ .err = decodeError() });
+                    return;
+                };
                 self.receiveReply(request_id, .{ .buffer = bytes });
             },
             .reply_ok_json => {
                 var offset: usize = 5;
-                const json = readLongString(payload, &offset) orelse return;
+                const json = readLongString(payload, &offset) orelse {
+                    self.receiveReply(request_id, .{ .err = decodeError() });
+                    return;
+                };
                 var arena = std.heap.ArenaAllocator.init(self.allocator);
                 defer arena.deinit();
-                const value = std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), json, .{}) catch return;
+                const value = std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), json, .{}) catch {
+                    self.receiveReply(request_id, .{ .err = decodeError() });
+                    return;
+                };
                 self.receiveReply(request_id, .{ .json = value });
             },
             .reply_ok_json_with_buffers => {
                 var offset: usize = 5;
-                if (offset + 4 > payload.len) return;
+                if (offset + 4 > payload.len) {
+                    self.receiveReply(request_id, .{ .err = decodeError() });
+                    return;
+                }
                 const buffer_count = std.mem.readInt(u32, payload[offset..][0..4], .big);
                 offset += 4;
-                const json = readLongString(payload, &offset) orelse return;
+                const json = readLongString(payload, &offset) orelse {
+                    self.receiveReply(request_id, .{ .err = decodeError() });
+                    return;
+                };
                 var arena = std.heap.ArenaAllocator.init(self.allocator);
                 defer arena.deinit();
-                const value = std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), json, .{}) catch return;
-                var buffers: std.ArrayList([]const u8) = .empty;
-                defer buffers.deinit(self.allocator);
-                var index: u32 = 0;
-                while (index < buffer_count) : (index += 1) {
-                    const bytes = readBuffer(payload, &offset) orelse return;
-                    buffers.append(self.allocator, bytes) catch return;
+                const a = arena.allocator();
+                var value = std.json.parseFromSliceLeaky(std.json.Value, a, json, .{}) catch {
+                    self.receiveReply(request_id, .{ .err = decodeError() });
+                    return;
+                };
+                stripUndefinedReferences(&value);
+                const buffers = a.alloc([]const u8, buffer_count) catch {
+                    self.receiveReply(request_id, .{ .err = decodeError() });
+                    return;
+                };
+                for (buffers) |*bytes| {
+                    bytes.* = readBuffer(payload, &offset) orelse {
+                        self.receiveReply(request_id, .{ .err = decodeError() });
+                        return;
+                    };
                 }
-                self.receiveReply(request_id, .{ .json = value });
+                if (buffer_count == 0) {
+                    self.receiveReply(request_id, .{ .json = value });
+                } else {
+                    self.receiveReply(request_id, .{ .json_buffers = .{ .value = value, .buffers = buffers } });
+                }
             },
             .reply_err_error => {
                 var offset: usize = 5;
-                const json = readLongString(payload, &offset) orelse return;
+                const json = readLongString(payload, &offset) orelse {
+                    self.receiveReply(request_id, .{ .err = decodeError() });
+                    return;
+                };
                 var arena = std.heap.ArenaAllocator.init(self.allocator);
                 defer arena.deinit();
-                const value = std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), json, .{}) catch return;
+                const value = std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), json, .{}) catch {
+                    self.receiveReply(request_id, .{ .err = decodeError() });
+                    return;
+                };
                 self.receiveReply(request_id, .{ .err = errorFromJson(value) });
             },
             .reply_err_empty => self.receiveReply(request_id, .{ .err = canceledError() }),
@@ -454,14 +509,26 @@ pub const RpcProtocol = struct {
     fn receiveRequest(self: *RpcProtocol, payload: []const u8, request_id: u32, with_cancellation: bool) void {
         if (self.cancel_handlers.contains(request_id)) return;
         var offset: usize = 5;
-        if (offset >= payload.len) return;
+        if (offset >= payload.len) {
+            self.sendControl(.acknowledged, request_id);
+            self.sendReply(request_id, .{ .err = decodeError() });
+            return;
+        }
         const nid = payload[offset];
         offset += 1;
-        const method = readShortString(payload, &offset) orelse return;
+        const method = readShortString(payload, &offset) orelse {
+            self.sendControl(.acknowledged, request_id);
+            self.sendReply(request_id, .{ .err = decodeError() });
+            return;
+        };
 
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
-        const args = decodeRequestArgs(payload, &offset, arena.allocator(), payload[0] == @backingInt(MessageType.request_mixed_args) or payload[0] == @backingInt(MessageType.request_mixed_args_with_cancellation)) catch return;
+        const args = decodeRequestArgs(payload, &offset, arena.allocator(), payload[0] == @backingInt(MessageType.request_mixed_args) or payload[0] == @backingInt(MessageType.request_mixed_args_with_cancellation)) catch |err| {
+            self.sendControl(.acknowledged, request_id);
+            self.sendReply(request_id, .{ .err = .{ .name = @errorName(err), .message = "Failed to decode RPC request arguments" } });
+            return;
+        };
 
         const token = if (with_cancellation) self.createCancelHandler(request_id) catch null else null;
 
@@ -554,41 +621,53 @@ pub const RpcProtocol = struct {
         // Like the upstream promise handlers, release cancellation state only
         // when the invocation settles, including deferred replies.
         defer self.finishReceivedRequest(request_id);
-        var message: std.ArrayList(u8) = .empty;
-        defer message.deinit(self.allocator);
         switch (reply) {
             .deferred => unreachable,
             .empty => {
-                writeHeader(self.allocator, &message, .reply_ok_empty, request_id) catch return;
+                self.sendControl(.reply_ok_empty, request_id);
+                return;
             },
-            .buffer => |bytes| {
-                writeHeader(self.allocator, &message, .reply_ok_vs_buffer, request_id) catch return;
-                writeBuffer(self.allocator, &message, bytes) catch return;
-            },
-            .json => |value| writeReplyJson(self.allocator, &message, request_id, value) catch return,
             .err => |handler_error| {
                 if (handler_error.name.len == 0 and handler_error.message.len == 0) {
-                    writeHeader(self.allocator, &message, .reply_err_empty, request_id) catch return;
-                } else {
-                    writeHeader(self.allocator, &message, .reply_err_error, request_id) catch return;
-                    var error_arena = std.heap.ArenaAllocator.init(self.allocator);
-                    defer error_arena.deinit();
-                    var error_object: std.json.ObjectMap = .empty;
-                    error_object.put(error_arena.allocator(), "$isError", .{ .bool = true }) catch return;
-                    error_object.put(error_arena.allocator(), "name", .{ .string = handler_error.name }) catch return;
-                    error_object.put(error_arena.allocator(), "message", .{ .string = handler_error.message }) catch return;
-                    error_object.put(error_arena.allocator(), "stack", .{ .string = handler_error.stack }) catch return;
-                    error_object.put(error_arena.allocator(), "noTelemetry", .{ .bool = handler_error.no_telemetry }) catch return;
-                    writeLongJson(self.allocator, &message, .{ .object = error_object }) catch return;
+                    self.sendControl(.reply_err_empty, request_id);
+                    return;
                 }
             },
+            else => {},
         }
-        self.transport.send(message.items);
-    }
-
-    fn writeReplyJson(list_allocator: std.mem.Allocator, out: *std.ArrayList(u8), request_id: u32, value: std.json.Value) !void {
-        writeHeader(list_allocator, out, .reply_ok_json, request_id) catch return;
-        try writeLongJson(list_allocator, out, value);
+        var writer: std.Io.Writer.Allocating = .init(self.allocator);
+        defer writer.deinit();
+        switch (reply) {
+            .deferred, .empty => unreachable,
+            .buffer => |bytes| {
+                writeHeaderWriter(&writer, .reply_ok_vs_buffer, request_id) catch return;
+                writeBufferWriter(&writer, bytes) catch return;
+            },
+            .json => |value| {
+                writeHeaderWriter(&writer, .reply_ok_json, request_id) catch return;
+                writeLongJsonWriter(&writer, value) catch return;
+            },
+            .json_buffers => |value| {
+                writeHeaderWriter(&writer, .reply_ok_json_with_buffers, request_id) catch return;
+                const count = std.math.cast(u32, value.buffers.len) orelse return;
+                writeU32Writer(&writer, count) catch return;
+                writeLongJsonWriter(&writer, value.value) catch return;
+                for (value.buffers) |bytes| writeBufferWriter(&writer, bytes) catch return;
+            },
+            .err => |handler_error| {
+                writeHeaderWriter(&writer, .reply_err_error, request_id) catch return;
+                var error_arena = std.heap.ArenaAllocator.init(self.allocator);
+                defer error_arena.deinit();
+                var error_object: std.json.ObjectMap = .empty;
+                error_object.put(error_arena.allocator(), "$isError", .{ .bool = true }) catch return;
+                error_object.put(error_arena.allocator(), "name", .{ .string = handler_error.name }) catch return;
+                error_object.put(error_arena.allocator(), "message", .{ .string = handler_error.message }) catch return;
+                error_object.put(error_arena.allocator(), "stack", .{ .string = handler_error.stack }) catch return;
+                error_object.put(error_arena.allocator(), "noTelemetry", .{ .bool = handler_error.no_telemetry }) catch return;
+                writeLongJsonWriter(&writer, .{ .object = error_object }) catch return;
+            },
+        }
+        self.transport.send(writer.written());
     }
 
     fn receiveReply(self: *RpcProtocol, request_id: u32, reply: Reply) void {
@@ -632,13 +711,21 @@ fn canceledError() HandlerError {
     return .{ .name = "Canceled", .message = "Canceled" };
 }
 
+fn decodeError() HandlerError {
+    return .{ .name = "Error", .message = "Failed to decode RPC message" };
+}
+
 fn errorFromJson(value: std.json.Value) HandlerError {
-    if (value != .object) return canceledError();
-    const object = value.object;
-    const name = if (object.get("name")) |item| if (item == .string) item.string else "Error" else "Error";
-    const message = if (object.get("message")) |item| if (item == .string) item.string else "" else "";
-    const stack = if (object.get("stack")) |item| if (item == .string) item.string else "" else "";
-    return .{ .name = name, .message = message, .stack = stack };
+    return switch (value) {
+        .string => |message| .{ .name = "Error", .message = message },
+        .object => |object| .{
+            .name = if (object.get("name")) |item| if (item == .string) item.string else "Error" else "Error",
+            .message = if (object.get("message")) |item| if (item == .string) item.string else "" else "",
+            .stack = if (object.get("stack")) |item| if (item == .string) item.string else "" else "",
+            .no_telemetry = if (object.get("noTelemetry")) |item| item == .bool and item.bool else false,
+        },
+        else => canceledError(),
+    };
 }
 
 fn bufferReference(value: std.json.Value) ?i64 {
@@ -660,7 +747,7 @@ fn stripUndefinedReferences(value: *std.json.Value) void {
             while (index < object.count()) {
                 const entry = &object.values()[index];
                 if (bufferReference(entry.*) == -1) {
-                    _ = object.orderedRemove(object.keys()[index]);
+                    _ = object.swapRemove(object.keys()[index]);
                 } else {
                     stripUndefinedReferences(entry);
                     index += 1;
@@ -683,33 +770,91 @@ pub fn cloneJsonValue(allocator: Allocator, value: std.json.Value) !std.json.Val
         .number_string => |v| .{ .number_string = try allocator.dupe(u8, v) },
         .string => |v| .{ .string = try allocator.dupe(u8, v) },
         .array => |array| blk: {
-            const out = try allocator.alloc(std.json.Value, array.items.len);
-            for (array.items, 0..) |item, index| out[index] = try cloneJsonValue(allocator, item);
             var result = std.json.Array.init(allocator);
-            try result.appendSlice(out);
+            errdefer {
+                for (result.items) |item| freeJsonValue(allocator, item);
+                result.deinit();
+            }
+            try result.ensureTotalCapacity(array.items.len);
+            for (array.items) |item| result.appendAssumeCapacity(try cloneJsonValue(allocator, item));
             break :blk .{ .array = result };
         },
         .object => |object| blk: {
             var out: std.json.ObjectMap = .empty;
+            errdefer {
+                var iter = out.iterator();
+                while (iter.next()) |entry| {
+                    allocator.free(entry.key_ptr.*);
+                    freeJsonValue(allocator, entry.value_ptr.*);
+                }
+                out.deinit(allocator);
+            }
+            try out.ensureTotalCapacity(allocator, @intCast(object.count()));
             var iterator = object.iterator();
             while (iterator.next()) |entry| {
-                try out.put(allocator, try allocator.dupe(u8, entry.key_ptr.*), try cloneJsonValue(allocator, entry.value_ptr.*));
+                const key = try allocator.dupe(u8, entry.key_ptr.*);
+                errdefer allocator.free(key);
+                const cloned = try cloneJsonValue(allocator, entry.value_ptr.*);
+                out.putAssumeCapacity(key, cloned);
             }
             break :blk .{ .object = out };
         },
     };
 }
 
+pub fn freeJsonValue(allocator: Allocator, value: std.json.Value) void {
+    switch (value) {
+        .null, .bool, .integer, .float => {},
+        .number_string => |v| allocator.free(v),
+        .string => |v| allocator.free(v),
+        .array => |array| {
+            for (array.items) |item| freeJsonValue(allocator, item);
+            var owned = array;
+            owned.deinit();
+        },
+        .object => |object| {
+            var owned = object;
+            var iterator = owned.iterator();
+            while (iterator.next()) |entry| {
+                allocator.free(entry.key_ptr.*);
+                freeJsonValue(allocator, entry.value_ptr.*);
+            }
+            owned.deinit(allocator);
+        },
+    }
+}
+
+fn writeU32Writer(writer: *std.Io.Writer.Allocating, value: u32) !void {
+    var bytes: [4]u8 = undefined;
+    std.mem.writeInt(u32, &bytes, value, .big);
+    try writer.writer.writeAll(&bytes);
+}
+
+fn writeShortStringWriter(writer: *std.Io.Writer.Allocating, text: []const u8) !void {
+    if (text.len > 255) return error.MethodNameTooLong;
+    try writer.writer.writeByte(@intCast(text.len));
+    try writer.writer.writeAll(text);
+}
+
+fn writeBufferWriter(writer: *std.Io.Writer.Allocating, bytes: []const u8) !void {
+    if (bytes.len > std.math.maxInt(u32)) return error.BufferTooLong;
+    try writeU32Writer(writer, @intCast(bytes.len));
+    try writer.writer.writeAll(bytes);
+}
+
+fn writeLongJsonWriter(writer: *std.Io.Writer.Allocating, value: std.json.Value) !void {
+    const len_pos = writer.written().len;
+    try writer.writer.writeAll(&.{ 0, 0, 0, 0 });
+    const json_start = writer.written().len;
+    try std.json.Stringify.value(value, .{}, &writer.writer);
+    const json_len = std.math.cast(u32, writer.written().len - json_start) orelse return error.StringTooLong;
+    std.mem.writeInt(u32, writer.written()[len_pos..][0..4], json_len, .big);
+}
+
 fn writeU32(list_allocator: std.mem.Allocator, out: *std.ArrayList(u8), value: u32) !void {
     var bytes: [4]u8 = undefined;
     std.mem.writeInt(u32, &bytes, value, .big);
     try out.appendSlice(list_allocator, &bytes);
-}
-
-fn writeShortString(list_allocator: std.mem.Allocator, out: *std.ArrayList(u8), text: []const u8) !void {
-    if (text.len > 255) return error.MethodNameTooLong;
-    try out.append(list_allocator, @intCast(text.len));
-    try out.appendSlice(list_allocator, text);
 }
 
 fn writeLongString(list_allocator: std.mem.Allocator, out: *std.ArrayList(u8), text: []const u8) !void {
@@ -722,14 +867,6 @@ fn writeBuffer(list_allocator: std.mem.Allocator, out: *std.ArrayList(u8), bytes
     if (bytes.len > std.math.maxInt(u32)) return error.BufferTooLong;
     try writeU32(list_allocator, out, @intCast(bytes.len));
     try out.appendSlice(list_allocator, bytes);
-}
-
-fn writeLongJson(list_allocator: std.mem.Allocator, out: *std.ArrayList(u8), value: std.json.Value) !void {
-    var writer: std.Io.Writer.Allocating = .init(list_allocator);
-    defer writer.deinit();
-    try std.json.Stringify.value(value, .{}, &writer.writer);
-    const text = writer.written();
-    try writeLongString(list_allocator, out, text);
 }
 
 fn readShortString(payload: []const u8, offset: *usize) ?[]const u8 {
