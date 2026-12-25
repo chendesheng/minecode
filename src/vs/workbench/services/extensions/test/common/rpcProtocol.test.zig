@@ -362,3 +362,50 @@ test "malformed RPC reply fails pending caller instead of hanging" {
     try std.testing.expect(state.failed);
     try std.testing.expectEqual(@as(usize, 0), protocol.pending.count());
 }
+
+test "RpcProtocol fires responsive state transitions on timeout and acknowledge" {
+    var capture = Capture.init(std.testing.allocator);
+    defer capture.deinit();
+    var protocol = rpc.RpcProtocol.init(std.testing.allocator, std.testing.io, capture.transport());
+    defer protocol.deinit();
+
+    const Spy = struct {
+        requests_notified: usize = 0,
+        transitions: std.ArrayList(rpc.ResponsiveState) = .empty,
+        allocator: std.mem.Allocator,
+
+        fn onSent(ctx: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.requests_notified += 1;
+        }
+        fn onResponsive(ctx: *anyopaque, state: rpc.ResponsiveState) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.transitions.append(self.allocator, state) catch {};
+        }
+    };
+    var spy = Spy{ .allocator = std.testing.allocator };
+    defer spy.transitions.deinit(std.testing.allocator);
+    protocol.on_request_sent = .{ .context = &spy, .callback = Spy.onSent };
+    protocol.on_responsive_change = .{ .context = &spy, .callback = Spy.onResponsive };
+
+    const noop = struct {
+        fn cb(_: *anyopaque, _: rpc.Reply) void {}
+    }.cb;
+    const id = try protocol.call(.{ .nid = 10, .sid = "MainThreadCommands" }, "$ping", &.{}, null, .{ .context = &spy, .callback = noop });
+    try std.testing.expectEqual(@as(usize, 1), spy.requests_notified);
+    try std.testing.expect(protocol.checkUnresponsive(protocol.unresponsive_deadline));
+    try std.testing.expectEqual(@as(usize, 0), spy.transitions.items.len);
+
+    // Passing the deadline transitions to unresponsive once.
+    try std.testing.expect(!protocol.checkUnresponsive(protocol.unresponsive_deadline + 1));
+    try std.testing.expectEqual(@as(usize, 1), spy.transitions.items.len);
+    try std.testing.expectEqual(rpc.ResponsiveState.unresponsive, spy.transitions.items[0]);
+
+    // Receiving an acknowledge frame transitions back to responsive.
+    var ack: [5]u8 = undefined;
+    ack[0] = @backingInt(rpc.MessageType.acknowledged);
+    std.mem.writeInt(u32, ack[1..5], id, .big);
+    protocol.receive(&ack);
+    try std.testing.expectEqual(@as(usize, 2), spy.transitions.items.len);
+    try std.testing.expectEqual(rpc.ResponsiveState.responsive, spy.transitions.items[1]);
+}

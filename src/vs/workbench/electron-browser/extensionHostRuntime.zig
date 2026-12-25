@@ -29,8 +29,10 @@ pub const RuntimeHost = struct {
 };
 
 const process_log = @import("../../platform/log/common/processLog.zig");
-const ProposalPolicy = @import("../services/extensions/common/extensionHostManager.zig").ProposalPolicy;
+const manager = @import("../services/extensions/common/extensionHostManager.zig");
+const ProposalPolicy = manager.ProposalPolicy;
 const Extension = @import("../services/extensions/common/extensionsRegistry.zig").Extension;
+const time_compat = @import("../../base/common/timeCompat.zig");
 
 /// NativeExtensionService starts a local process for this window. The Zig
 /// adapter can also start from the built-in catalog after a scan failure.
@@ -141,6 +143,9 @@ pub const ExtensionHostRuntime = struct {
     proposal_policy: ProposalPolicy = .{},
     description_listener: ?SignalSubscription = null,
     reconcile_task: dispatch.Task = .{},
+    crash_task: dispatch.Task = .{},
+    crash_tracker: abstract.ExtensionHostCrashTracker = .{},
+    cached_runtime_path: ?[]u8 = null,
     pending_snapshot: ?abstract.RuntimeInventory = null,
     pending_start: ?*Extensions.AsyncStart = null,
     on_start_context: ?*anyopaque = null,
@@ -162,12 +167,36 @@ pub const ExtensionHostRuntime = struct {
         try self.service.recordRuntime();
         self.on_will_stop = .init(self.runtime_host.allocator);
         self.reconcile_task = .{ .queue = self.runtime_host.api.window, .context = self, .run = reconcile };
+        self.crash_task = .{ .queue = self.runtime_host.api.window, .context = self, .run = handleUnexpectedExit };
         errdefer self.detach();
         self.extension_api = self.interface();
         _ = try self.runtime_host.services.set(extension_service.extension_service_id, &self.extension_api);
+        if (self.host.*) |host| {
+            host.on_unexpected_exit = .{ .context = self, .callback = onUnexpectedExit };
+        }
         try self.service.setRuntimeStatusService(if (self.host.*) |host| host.interface() else null);
         self.service.restart_host = .{ .context = self, .restart = restart };
         self.description_listener = try self.service.on_did_change_enabled_descriptions.listenSignal(self, descriptionsChanged);
+    }
+
+    /// Requests activation for `event`. If the extension host is currently
+    /// starting or restarting, queues the event so it replays immediately once
+    /// the host finishes booting.
+    pub fn activateByEvent(self: *ExtensionHostRuntime, event: []const u8) !void {
+        if (self.host.*) |host| {
+            try host.host.activateByEvent(event, 0);
+            return;
+        }
+        if (self.requested_events.contains(event)) return;
+        const owned = try self.runtime_host.allocator.dupe(u8, event);
+        errdefer self.runtime_host.allocator.free(owned);
+        try self.requested_events.put(self.runtime_host.allocator, owned, {});
+    }
+
+    fn resolvedRuntimePath(self: *ExtensionHostRuntime) ?[]const u8 {
+        if (self.cached_runtime_path) |path| return path;
+        self.cached_runtime_path = manager.resolveRuntimePath(self.runtime_host.allocator, self.runtime_host.api.common.io, null) catch null;
+        return self.cached_runtime_path;
     }
 
     /// Launches the local Node extension host asynchronously without blocking
@@ -182,13 +211,14 @@ pub const ExtensionHostRuntime = struct {
         if (self.pending_start != null or self.host.* != null or paths.len == 0) return;
         self.on_start_context = callback_context;
         self.on_start = callback;
-        self.pending_start = try Extensions.AsyncStart.start(
+        self.pending_start = try Extensions.AsyncStart.startWithRuntime(
             self.runtime_host.allocator,
             self.runtime_host.api.common.io,
             self.runtime_host.api,
             paths,
             self.user_data_dir,
             self.runtime_dir,
+            self.resolvedRuntimePath(),
             self.proposal_policy,
             self,
             onAsyncStartComplete,
@@ -202,11 +232,14 @@ pub const ExtensionHostRuntime = struct {
         self.restarting = false;
         if (started) |host| {
             self.host.* = host;
-            if (was_restarting) {
+            host.on_unexpected_exit = .{ .context = self, .callback = onUnexpectedExit };
+            if (self.requested_events.count() > 0) {
                 var events = self.requested_events.keyIterator();
                 while (events.next()) |event| host.host.activateByEvent(event.*, 0) catch |activation_err| {
                     std.log.warn("Extension activation replay failed: {s}", .{@errorName(activation_err)});
                 };
+            }
+            if (was_restarting) {
                 self.acceptRestartInventory();
                 std.log.info("extension host restarted", .{});
             }
@@ -250,6 +283,8 @@ pub const ExtensionHostRuntime = struct {
         self.on_will_stop = null;
         self.clearStopped();
         self.clearRestartInventory();
+        if (self.cached_runtime_path) |path| self.runtime_host.allocator.free(path);
+        self.cached_runtime_path = null;
         var events = self.requested_events.keyIterator();
         while (events.next()) |event| self.runtime_host.allocator.free(event.*);
         self.requested_events.deinit(self.runtime_host.allocator);
@@ -257,7 +292,11 @@ pub const ExtensionHostRuntime = struct {
         if (self.description_listener) |listener| listener.dispose();
         self.description_listener = null;
         self.reconcile_task.schedule(null);
-        if (self.host.*) |host| host.cancelDescriptionDelta(false);
+        self.crash_task.schedule(null);
+        if (self.host.*) |host| {
+            host.on_unexpected_exit = null;
+            host.cancelDescriptionDelta(false);
+        }
         if (self.pending_snapshot) |*snapshot| snapshot.deinit();
         self.pending_snapshot = null;
     }
@@ -266,18 +305,80 @@ pub const ExtensionHostRuntime = struct {
         self.reconcile_task.post();
     }
 
+    fn onUnexpectedExit(context: *anyopaque) void {
+        const self: *ExtensionHostRuntime = @ptrCast(@alignCast(context));
+        if (self.restarting) return;
+        self.crash_task.post();
+    }
+
+    fn handleUnexpectedExit(context: *anyopaque, now: i64, _: bool) bool {
+        const self: *ExtensionHostRuntime = @ptrCast(@alignCast(context));
+        if (self.restarting) return false;
+        const old_host = self.host.* orelse return false;
+        if (!old_host.host.hasEof() or old_host.host.stopped) return false;
+
+        const allocator = self.runtime_host.allocator;
+        const io = self.runtime_host.api.common.io;
+        var events = old_host.host.requested_activation_events.keyIterator();
+        while (events.next()) |event| {
+            if (self.requested_events.contains(event.*)) continue;
+            const owned = allocator.dupe(u8, event.*) catch continue;
+            self.requested_events.put(allocator, owned, {}) catch allocator.free(owned);
+        }
+        self.service.setRuntimeStatusService(null) catch {};
+        self.host.* = null;
+        old_host.deinit();
+
+        const timestamp = if (now > 0) now else time_compat.milliTimestamp(io);
+        self.crash_tracker.registerCrash(timestamp);
+        if (!self.crash_tracker.shouldAutomaticallyRestart(timestamp)) {
+            self.runtime_host.api.notification.err(.{ .text = "Extension host terminated unexpectedly 3 times within the last 5 minutes." });
+            self.runtime_host.ui_window.requestPresentation();
+            return true;
+        }
+
+        const paths = abstract.resolveEnabledPaths(allocator, io, self.service.enabledDescriptions(), self.runtime_dir) catch return true;
+        defer abstract.freePaths(allocator, paths);
+        if (paths.len == 0) return true;
+        std.log.warn("Extension host terminated unexpectedly; restarting automatically", .{});
+        self.restarting = true;
+        self.startAsync(paths, self.on_start_context, self.on_start) catch {
+            self.restarting = false;
+            self.runtime_host.api.notification.err(.{ .text = "Extension host terminated unexpectedly and failed to restart." });
+        };
+        self.runtime_host.ui_window.requestPresentation();
+        return true;
+    }
+
     fn reconcile(context: *anyopaque, _: i64, _: bool) bool {
         const self: *ExtensionHostRuntime = @ptrCast(@alignCast(context));
         if (self.restarting or self.pending_snapshot != null or self.pending_start != null) {
             self.queued = true;
             return false;
         }
-        const host = self.host.* orelse return false;
         const runtime = self.service.runtime orelse return false;
         if (!runtime.hasChanges(self.service.enabledDescriptions())) return false;
         const allocator = self.runtime_host.allocator;
-        const paths = abstract.resolveEnabledPaths(allocator, self.runtime_host.api.common.io, self.service.enabledDescriptions(), self.runtime_dir) catch return false;
+        const io = self.runtime_host.api.common.io;
+        const paths = abstract.resolveEnabledPaths(allocator, io, self.service.enabledDescriptions(), self.runtime_dir) catch return false;
         defer abstract.freePaths(allocator, paths);
+        const host = self.host.* orelse {
+            // 0 -> N hot-start: the workbench booted with no enabled extensions,
+            // and the user installed or enabled one during the session.
+            if (paths.len == 0) return false;
+            const script = std.fs.path.join(allocator, &.{ self.runtime_dir, "extensionHost.mjs" }) catch return false;
+            defer allocator.free(script);
+            std.Io.Dir.cwd().access(io, script, .{}) catch return false;
+            std.Io.Dir.cwd().createDirPath(io, self.user_data_dir) catch {};
+            self.restart_inventory = abstract.RuntimeInventory.init(allocator, self.service.enabledDescriptions()) catch return false;
+            self.restarting = true;
+            self.startAsync(paths, self.on_start_context, self.on_start) catch {
+                self.restarting = false;
+                self.clearRestartInventory();
+                return false;
+            };
+            return true;
+        };
         var snapshot = abstract.RuntimeInventory.init(allocator, self.service.enabledDescriptions()) catch return false;
         const result = host.applyDescriptionDelta(paths, .{ .context = self, .complete = deltaComplete }) catch {
             snapshot.deinit();

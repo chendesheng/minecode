@@ -171,6 +171,12 @@ pub const Extensions = struct {
     tabs_task: Task = .{},
     models_task: Task = .{},
     rpc_task: Task = .{},
+    responsive_task: Task = .{},
+    on_unexpected_exit: ?struct {
+        context: *anyopaque,
+        callback: *const fn (*anyopaque) void,
+    } = null,
+    unexpected_exit_notified: bool = false,
     active_pumps: usize = 0,
     pump_idle: std.Io.Event = .is_set,
     pump_requested: bool = false,
@@ -309,6 +315,7 @@ pub const Extensions = struct {
         paths: []ExtensionPath,
         user_data_dir: []u8,
         runtime_dir: []u8,
+        node_path: ?[]u8 = null,
         enabled_proposals: [][]u8,
         policy: manager.ProposalPolicy,
         context: *anyopaque,
@@ -338,6 +345,21 @@ pub const Extensions = struct {
             extension_paths: []const ExtensionPath,
             user_data_dir: []const u8,
             runtime_dir: []const u8,
+            policy: manager.ProposalPolicy,
+            context: *anyopaque,
+            callback: Callback,
+        ) !*AsyncStart {
+            return startWithRuntime(allocator, io, services, extension_paths, user_data_dir, runtime_dir, null, policy, context, callback);
+        }
+
+        pub fn startWithRuntime(
+            allocator: Allocator,
+            io: Io,
+            services: Services,
+            extension_paths: []const ExtensionPath,
+            user_data_dir: []const u8,
+            runtime_dir: []const u8,
+            node_path: ?[]const u8,
             policy: manager.ProposalPolicy,
             context: *anyopaque,
             callback: Callback,
@@ -372,6 +394,8 @@ pub const Extensions = struct {
             errdefer allocator.free(owned_data);
             const owned_runtime = try allocator.dupe(u8, runtime_dir);
             errdefer allocator.free(owned_runtime);
+            const owned_node_path = if (node_path) |path| try allocator.dupe(u8, path) else null;
+            errdefer if (owned_node_path) |path| allocator.free(path);
 
             const owned_proposals = try allocator.alloc([]u8, policy.enabled_extensions.len);
             var copied_proposals: usize = 0;
@@ -395,6 +419,7 @@ pub const Extensions = struct {
                 .paths = owned_paths,
                 .user_data_dir = owned_data,
                 .runtime_dir = owned_runtime,
+                .node_path = owned_node_path,
                 .enabled_proposals = owned_proposals,
                 .policy = effective_policy,
                 .context = context,
@@ -452,6 +477,7 @@ pub const Extensions = struct {
             const host_script = try std.fs.path.join(self.allocator, &.{ self.runtime_dir, "extensionHost.mjs" });
             defer self.allocator.free(host_script);
             const host = try manager.HostManager.startCancelable(self.allocator, .{
+                .node_path = self.node_path,
                 .host_script = host_script,
                 .extensions = extension_ptrs,
                 .workspace_name = "workspace",
@@ -628,6 +654,7 @@ pub const Extensions = struct {
             extension_service.freePaths(self.allocator, self.paths);
             self.allocator.free(self.user_data_dir);
             self.allocator.free(self.runtime_dir);
+            if (self.node_path) |path| self.allocator.free(path);
             for (self.enabled_proposals) |id| self.allocator.free(id);
             self.allocator.free(self.enabled_proposals);
             self.allocator.destroy(self);
@@ -746,6 +773,10 @@ pub const Extensions = struct {
         errdefer self.on_did_change_extensions_status.deinit();
         self.rpc_task = .{ .queue = services.window, .context = self, .run = dispatchRpc, .progress = true };
         errdefer self.rpc_task.schedule(null);
+        self.responsive_task = .{ .queue = services.window, .context = self, .run = dispatchResponsiveCheck };
+        errdefer self.responsive_task.schedule(null);
+        self.host.rpc.on_request_sent = .{ .context = self, .callback = scheduleResponsiveCheck };
+        self.host.rpc.on_responsive_change = .{ .context = self, .callback = onResponsiveStateChanged };
         self.restart_command_task = .{ .queue = services.window, .context = services.common.commands, .run = runRestartCommand, .progress = true };
         self.models_task = .{ .queue = services.window, .context = self, .run = updateModels, .progress = true };
         self.tabs_task = .{ .queue = services.window, .context = self, .run = updateTabs, .progress = true };
@@ -907,7 +938,11 @@ pub const Extensions = struct {
         // A window event may be suspended inside an RPC actor. Stop new
         // dispatches and finish those callbacks before disposing their actors.
         self.rpc_task.detach();
+        self.responsive_task.detach();
         self.restart_command_task.detach();
+        self.on_unexpected_exit = null;
+        self.host.rpc.on_request_sent = null;
+        self.host.rpc.on_responsive_change = null;
         self.host.disconnectWindow();
         self.pump_idle.waitUncancelable(self.services.window.io);
         self.activation_queries.cancel(self.services.window.io);
@@ -2635,6 +2670,29 @@ pub const Extensions = struct {
         return true;
     }
 
+    fn scheduleResponsiveCheck(context: *anyopaque) void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        if (self.disposing or self.responsive_task.detached) return;
+        const now = time_compat.milliTimestamp(self.services.window.io);
+        self.responsive_task.schedule(now + 1000);
+    }
+
+    fn dispatchResponsiveCheck(context: *anyopaque, now: i64, _: bool) bool {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        if (self.disposing) return false;
+        if (self.host.rpc.checkUnresponsive(now)) {
+            self.responsive_task.schedule(now + 1000);
+        }
+        return false;
+    }
+
+    fn onResponsiveStateChanged(_: *anyopaque, state: rpc.ResponsiveState) void {
+        switch (state) {
+            .unresponsive => std.log.warn("Extension host became unresponsive", .{}),
+            .responsive => std.log.info("Extension host became responsive again", .{}),
+        }
+    }
+
     fn dispatchRpc(context: *anyopaque, _: i64, _: bool) bool {
         const self: *Extensions = @ptrCast(@alignCast(context));
         return self.pump();
@@ -2667,7 +2725,13 @@ pub const Extensions = struct {
             }
         }
         const processed = self.host.pump();
-        if (self.host.hasEof()) self.cancelDescriptionDelta(true);
+        if (self.host.hasEof()) {
+            self.cancelDescriptionDelta(true);
+            if (!self.disposing and !self.host.stopped and !self.unexpected_exit_notified) {
+                self.unexpected_exit_notified = true;
+                if (self.on_unexpected_exit) |hook| hook.callback(hook.context);
+            }
+        }
         if (self.diagnostics_actor) |actor| actor.flush() catch {};
         if (self.accounts.changed) {
             self.accounts.changed = false;

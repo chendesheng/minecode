@@ -488,3 +488,56 @@ pub const activation_events_feature: feature_registry.Descriptor = .{
     .should_render = shouldRenderActivationEvents,
     .render = renderActivationEvents,
 };
+
+/// Port of `ExtensionHostCrashTracker` from
+/// `src/vs/workbench/services/extensions/common/abstractExtensionService.ts`.
+/// Tracks recent unexpected extension host exits over a rolling 5-minute window
+/// and allows automatic restart while fewer than 3 crashes have occurred.
+pub const ExtensionHostCrashTracker = struct {
+    pub const time_limit_ms: i64 = 5 * 60 * 1000;
+    pub const crash_limit: usize = 3;
+
+    timestamps: [crash_limit + 1]i64 = undefined,
+    len: usize = 0,
+
+    fn removeOldCrashes(self: *ExtensionHostCrashTracker, now_ms: i64) void {
+        const limit = now_ms - time_limit_ms;
+        var keep: usize = 0;
+        for (self.timestamps[0..self.len]) |ts| {
+            if (ts >= limit) {
+                self.timestamps[keep] = ts;
+                keep += 1;
+            }
+        }
+        self.len = keep;
+    }
+
+    pub fn registerCrash(self: *ExtensionHostCrashTracker, now_ms: i64) void {
+        self.removeOldCrashes(now_ms);
+        if (self.len < self.timestamps.len) {
+            self.timestamps[self.len] = now_ms;
+            self.len += 1;
+        } else {
+            std.mem.copyForwards(i64, self.timestamps[0 .. self.timestamps.len - 1], self.timestamps[1..]);
+            self.timestamps[self.timestamps.len - 1] = now_ms;
+        }
+    }
+
+    pub fn shouldAutomaticallyRestart(self: *ExtensionHostCrashTracker, now_ms: i64) bool {
+        self.removeOldCrashes(now_ms);
+        return self.len < crash_limit;
+    }
+};
+
+test "ExtensionHostCrashTracker: allows up to 2 automatic restarts in 5 minutes" {
+    var tracker = ExtensionHostCrashTracker{};
+    const base: i64 = 1_000_000;
+    tracker.registerCrash(base);
+    try std.testing.expect(tracker.shouldAutomaticallyRestart(base));
+    tracker.registerCrash(base + 10_000);
+    try std.testing.expect(tracker.shouldAutomaticallyRestart(base + 10_000));
+    tracker.registerCrash(base + 20_000);
+    try std.testing.expect(!tracker.shouldAutomaticallyRestart(base + 20_000));
+    // Once the first crash ages past the 5-minute window, auto-restart recovers.
+    try std.testing.expect(tracker.shouldAutomaticallyRestart(base + ExtensionHostCrashTracker.time_limit_ms + 1));
+}

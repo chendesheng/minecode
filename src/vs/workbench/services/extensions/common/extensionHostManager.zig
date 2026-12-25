@@ -16,6 +16,7 @@ pub const ProposalPolicy = @import("extensionsProposedApi.zig").Policy;
 const log = @import("../../../../platform/log/common/log.zig");
 const ipc = @import("../../../../base/parts/ipc/node/ipc.net.zig");
 const std_uri = @import("../../../../base/common/stdUri.zig");
+const time_compat = @import("../../../../base/common/timeCompat.zig");
 const Allocator = std.mem.Allocator;
 const rpcProtocol = @import("rpcProtocol.zig");
 const proxyIdentifier = @import("proxyIdentifier.zig");
@@ -113,6 +114,9 @@ pub const Options = struct {
     ext_host_extension_service: ?proxyIdentifier.ProxyIdentifier = null,
     /// API-layer protocol fallback for unimplemented actors.
     unsupported_reply: ?rpcProtocol.UnsupportedReplyHook = null,
+    /// Grace period after sending Terminate (3) before forcefully killing the
+    /// child process group, giving extensions time to run `deactivate()`.
+    shutdown_grace_ms: u32 = 1500,
 };
 
 const ResolvedRuntime = struct {
@@ -195,6 +199,16 @@ fn bunSupportsExtensionHost(allocator: Allocator, io: std.Io, executable: []cons
     if (!result.term.success()) return false;
     const version = parseVersionPrefix(result.stdout) orelse return false;
     return versionAtLeast(version, minimum_bun_version_parts);
+}
+
+/// Resolves the preferred extension-host runtime executable (`bun` >= 1.3.10
+/// if available on `PATH`, otherwise `node`). Callers that restart the host
+/// repeatedly can cache the returned path to avoid spawning `bun --version` on
+/// every restart.
+pub fn resolveRuntimePath(allocator: Allocator, io: std.Io, override: ?[]const u8) ![]u8 {
+    const resolved = try resolveHostRuntime(allocator, io, override);
+    if (resolved.owned) return @constCast(resolved.path);
+    return allocator.dupe(u8, resolved.path);
 }
 
 fn resolveHostRuntime(allocator: Allocator, io: std.Io, override: ?[]const u8) !ResolvedRuntime {
@@ -304,6 +318,9 @@ fn spawnHost(allocator: Allocator, io: std.Io, options: Options, endpoint: []con
         .stdin = .inherit,
         .stdout = .inherit,
         .stderr = .inherit,
+        // Own process group so child language servers spawned by extensions
+        // are terminated with the host instead of being orphaned.
+        .pgid = 0,
     });
 }
 
@@ -362,6 +379,7 @@ pub const HostManager = struct {
     window_disconnected: bool = false,
     started: bool = false,
     stopped: bool = false,
+    shutdown_grace_ms: u32 = 1500,
     requested_activation_events: std.StringHashMapUnmanaged(void) = .empty,
     ext_host_commands: ?proxyIdentifier.ProxyIdentifier = null,
     ext_host_extension_service: ?proxyIdentifier.ProxyIdentifier = null,
@@ -387,6 +405,7 @@ pub const HostManager = struct {
             .io = undefined,
             .ext_host_commands = options.ext_host_commands,
             .ext_host_extension_service = options.ext_host_extension_service,
+            .shutdown_grace_ms = options.shutdown_grace_ms,
         };
         self.io_state = std.Io.Threaded.init(std.heap.page_allocator, .{ .environ = processEnviron() });
         self.io = self.io_state.io();
@@ -463,7 +482,22 @@ pub const HostManager = struct {
             self.started = false;
             const terminate = [_]u8{3};
             self.sendRawFrame(&terminate) catch {};
-            self.sender.writer.flush(.{ .duration = .{ .raw = .fromMilliseconds(25), .clock = .awake } });
+            self.sender.writer.flush(.{ .duration = .{ .raw = .fromMilliseconds(50), .clock = .awake } });
+            // Wait up to `shutdown_grace_ms` for the extension host to finish
+            // running `deactivate()` and close the IPC socket cleanly before
+            // forcefully terminating its process group.
+            if (self.shutdown_grace_ms > 0) {
+                const deadline = time_compat.milliTimestamp(self.io) + self.shutdown_grace_ms;
+                self.queue_mutex.lockUncancelable(self.io);
+                defer self.queue_mutex.unlock(self.io);
+                while (!self.eof) {
+                    const remaining = deadline - time_compat.milliTimestamp(self.io);
+                    if (remaining <= 0) break;
+                    self.frame_ready.waitTimeout(self.io, &self.queue_mutex, .{
+                        .duration = .{ .raw = .fromMilliseconds(remaining), .clock = .awake },
+                    }) catch break;
+                }
+            }
         }
         self.sender.writer.stop();
         // Interrupt any in-flight read or write before joining either

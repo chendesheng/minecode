@@ -32,6 +32,16 @@ pub const MessageType = enum(u8) {
 
 pub const ResponsiveState = enum { responsive, unresponsive };
 
+pub const ResponsiveCallback = struct {
+    context: *anyopaque,
+    callback: *const fn (*anyopaque, ResponsiveState) void,
+};
+
+pub const ActivityCallback = struct {
+    context: *anyopaque,
+    callback: *const fn (*anyopaque) void,
+};
+
 pub const max_frame_size: usize = 64 * 1024 * 1024;
 const unresponsive_time_ms: i64 = 3 * 1000;
 
@@ -211,6 +221,8 @@ pub const RpcProtocol = struct {
     unacknowledged_count: u32 = 0,
     unresponsive_deadline: i64 = 0,
     responsive_state: ResponsiveState = .responsive,
+    on_responsive_change: ?ResponsiveCallback = null,
+    on_request_sent: ?ActivityCallback = null,
 
     pub fn init(allocator: Allocator, io: std.Io, transport: Transport) RpcProtocol {
         return .{
@@ -687,6 +699,7 @@ pub const RpcProtocol = struct {
     fn onWillSendRequest(self: *RpcProtocol) void {
         if (self.unacknowledged_count == 0) {
             self.unresponsive_deadline = time_compat.milliTimestamp(self.io) + unresponsive_time_ms;
+            if (self.on_request_sent) |hook| hook.callback(hook.context);
         }
         self.unacknowledged_count += 1;
     }
@@ -694,16 +707,26 @@ pub const RpcProtocol = struct {
     fn onDidReceiveAcknowledge(self: *RpcProtocol) void {
         self.unresponsive_deadline = time_compat.milliTimestamp(self.io) + unresponsive_time_ms;
         if (self.unacknowledged_count > 0) self.unacknowledged_count -= 1;
-        self.responsive_state = .responsive;
+        self.setResponsiveState(.responsive);
+    }
+
+    fn setResponsiveState(self: *RpcProtocol, next: ResponsiveState) void {
+        if (self.responsive_state == next) return;
+        self.responsive_state = next;
+        if (self.on_responsive_change) |hook| hook.callback(hook.context, next);
     }
 
     /// Advisory check, matching the upstream one-second scheduler. It never
-    /// fails or cancels a request by itself.
-    pub fn checkUnresponsive(self: *RpcProtocol, now_ms: i64) void {
-        if (self.unacknowledged_count == 0) return;
+    /// fails or cancels a request by itself. Returns true while unacknowledged
+    /// requests are still within the grace window and another check should be
+    /// scheduled.
+    pub fn checkUnresponsive(self: *RpcProtocol, now_ms: i64) bool {
+        if (self.unacknowledged_count == 0) return false;
         if (now_ms > self.unresponsive_deadline) {
-            self.responsive_state = .unresponsive;
+            self.setResponsiveState(.unresponsive);
+            return false;
         }
+        return true;
     }
 };
 
