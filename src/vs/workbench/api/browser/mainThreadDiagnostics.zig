@@ -32,16 +32,12 @@ pub const DocumentProvider = struct {
     model_for: *const fn (context: *anyopaque, resource: markers.Resource) ?*TextModel,
 };
 
-const Pending = struct {
-    key: []u8,
-};
-
 pub const MainThreadDiagnostics = struct {
     allocator: Allocator,
     marker_service: *MarkerService,
     proxy: HostProxy,
     active_owners: std.StringHashMap(void),
-    pending: std.ArrayList(Pending),
+    pending: std.StringArrayHashMapUnmanaged(void),
     document_provider: ?DocumentProvider = null,
     listener: ?@import("../../../base/common/event.zig").Emitter(MarkerChangeEvent).ListenerId = null,
     ext_host_id: []const u8 = "extHost1",
@@ -63,7 +59,7 @@ pub const MainThreadDiagnostics = struct {
     pub fn deinit(self: *MainThreadDiagnostics) void {
         if (self.listener) |listener| self.marker_service.on_marker_changed.unlisten(listener);
         self.clearOwnMarkers();
-        for (self.pending.items) |item| self.allocator.free(item.key);
+        for (self.pending.keys()) |key| self.allocator.free(key);
         self.pending.deinit(self.allocator);
         self.active_owners.deinit();
         self.allocator.destroy(self);
@@ -116,24 +112,19 @@ pub const MainThreadDiagnostics = struct {
                 }
                 try self.marker_service.changeOne(owner, resource, data.items, .{ .is_truncated = is_truncated });
             }
-            if (self.active_owners.getKey(owner) == null) {
-                try self.active_owners.put(try self.allocator.dupe(u8, owner), {});
-            }
+        }
+        if (self.active_owners.getKey(owner) == null) {
+            try self.active_owners.put(try self.allocator.dupe(u8, owner), {});
         }
         return .empty;
     }
 
     fn onMarkerChanged(event: MarkerChangeEvent, self: *MainThreadDiagnostics) !void {
         for (event.resources) |key| {
-            var already = false;
-            for (self.pending.items) |item| {
-                if (std.mem.eql(u8, item.key, key)) {
-                    already = true;
-                    break;
-                }
-            }
-            if (already) continue;
-            try self.pending.append(self.allocator, .{ .key = try self.allocator.dupe(u8, key) });
+            if (self.pending.contains(key)) continue;
+            const owned = try self.allocator.dupe(u8, key);
+            errdefer self.allocator.free(owned);
+            try self.pending.put(self.allocator, owned, {});
         }
     }
 
@@ -141,14 +132,14 @@ pub const MainThreadDiagnostics = struct {
     /// previous flush. Called once per TUI pump, reproducing upstream's
     /// microtask batching.
     pub fn flush(self: *MainThreadDiagnostics) !void {
-        if (self.pending.items.len == 0) return;
+        if (self.pending.count() == 0) return;
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const scratch = arena.allocator();
 
         var payload = std.json.Array.init(scratch);
-        for (self.pending.items) |item| {
-            const resource = try resourceFromKey(scratch, item.key);
+        for (self.pending.keys()) |key| {
+            const resource = try resourceFromKey(scratch, key);
             const all = self.marker_service.read(scratch, .{ .resource = resource, .ignore_resource_filters = true }) catch continue;
             const model = if (self.document_provider) |provider| provider.model_for(provider.context, resource) else null;
             var markers_json = std.json.Array.init(scratch);
@@ -168,7 +159,7 @@ pub const MainThreadDiagnostics = struct {
             var args = [_]rpc.Arg{.{ .json = .{ .array = payload } }};
             self.proxy.notify(self.proxy.context, "$acceptMarkersChange", &args) catch {};
         }
-        for (self.pending.items) |item| self.allocator.free(item.key);
+        for (self.pending.keys()) |key| self.allocator.free(key);
         self.pending.clearRetainingCapacity();
     }
 
@@ -178,36 +169,26 @@ pub const MainThreadDiagnostics = struct {
             const owner = entry.key_ptr.*;
             const all = self.marker_service.read(self.allocator, .{ .owner = owner }) catch continue;
             defer self.allocator.free(all);
-            // Group by resource key and remove only this host's markers.
-            var keys = std.StringHashMap(void).init(self.allocator);
-            defer keys.deinit();
+            // Match upstream `mainThreadDiagnostics.ts`: record every resource
+            // bucket first, then retain only markers from other origins so
+            // resources owned solely by this host are cleared with `changeOne(..., &.{})`.
+            var data_arena = std.heap.ArenaAllocator.init(self.allocator);
+            defer data_arena.deinit();
+            const scratch = data_arena.allocator();
+            var grouped: std.StringArrayHashMapUnmanaged(std.ArrayList(markers.MarkerData)) = .empty;
             for (all) |marker| {
+                const slot = grouped.getOrPut(scratch, marker.key) catch continue;
+                if (!slot.found_existing) slot.value_ptr.* = .empty;
                 if (marker.origin) |origin| {
                     if (std.mem.eql(u8, origin, self.ext_host_id)) continue;
                 }
-                keys.put(marker.key, {}) catch {};
+                const copied = markerDataFromMarkerCopy(scratch, marker) catch continue;
+                slot.value_ptr.append(scratch, copied) catch {};
             }
-            var iterator = keys.keyIterator();
-            while (iterator.next()) |key_ptr| {
-                const resource = resourceFromKey(self.allocator, key_ptr.*) catch continue;
-                defer {
-                    var owned = resource;
-                    owned.deinit(self.allocator);
-                }
-                // `changeOne` removes the old bucket before copying the new
-                // data, so the data must not borrow strings from `all`.
-                var data_arena = std.heap.ArenaAllocator.init(self.allocator);
-                defer data_arena.deinit();
-                var data: std.ArrayList(markers.MarkerData) = .empty;
-                defer data.deinit(self.allocator);
-                for (all) |marker| {
-                    if (!std.mem.eql(u8, marker.key, key_ptr.*)) continue;
-                    if (marker.origin) |origin| {
-                        if (std.mem.eql(u8, origin, self.ext_host_id)) continue;
-                    }
-                    data.append(self.allocator, markerDataFromMarkerCopy(data_arena.allocator(), marker) catch continue) catch {};
-                }
-                self.marker_service.changeOne(owner, resource, data.items, null) catch {};
+            var iterator = grouped.iterator();
+            while (iterator.next()) |bucket| {
+                const resource = resourceFromKey(scratch, bucket.key_ptr.*) catch continue;
+                self.marker_service.changeOne(owner, resource, bucket.value_ptr.items, null) catch {};
             }
         }
         var key_iterator = self.active_owners.keyIterator();
@@ -330,6 +311,8 @@ fn markerCoordinate(object: std.json.ObjectMap, name: []const u8) u32 {
 
 fn columnForModel(model: *TextModel, line_number: u32, offset: u32) u32 {
     if (line_number < 1 or line_number > model.getLineCount()) return offset;
+    if (offset <= 1) return 1;
+    if (!model.mightContainNonBasicASCII()) return @intCast(@min(model.getLineMaxColumn(line_number), offset));
     var line = model.getLineContent(line_number) catch return offset;
     defer line.deinit();
     return @intCast(position_converter.columnForUtf16Offset(line.items, offset));
@@ -338,6 +321,8 @@ fn columnForModel(model: *TextModel, line_number: u32, offset: u32) u32 {
 fn utf16ColumnForModel(model: ?*TextModel, line_number: u32, column: u32) u32 {
     const value = model orelse return column;
     if (line_number < 1 or line_number > value.getLineCount()) return column;
+    if (column <= 1) return 1;
+    if (!value.mightContainNonBasicASCII()) return @intCast(@min(value.getLineMaxColumn(line_number), column));
     var line = value.getLineContent(line_number) catch return column;
     defer line.deinit();
     return @intCast(position_converter.utf16OffsetForColumn(line.items, column));

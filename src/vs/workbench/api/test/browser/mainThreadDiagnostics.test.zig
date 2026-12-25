@@ -179,6 +179,39 @@ test "mainThreadDiagnostics: deinit after an owner clears its markers" {
     try std.testing.expectEqual(@as(usize, 0), list.len);
 }
 
+test "mainThreadDiagnostics: deinit clears resources owned solely by this host" {
+    const allocator = std.testing.allocator;
+    var marker_service = MarkerService.init(allocator);
+    defer marker_service.deinit();
+    var fake = Fake{ .allocator = allocator };
+    defer if (fake.last_payload_json) |json| allocator.free(json);
+    const actor = try MainThreadDiagnostics.init(allocator, &marker_service, .{
+        .context = &fake,
+        .notify = Fake.notify,
+    }, null);
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    const args_value = try std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(),
+        \\["lint",[[{"$mid":1,"scheme":"file","authority":"","path":"/only-ext","query":"","fragment":""},[{"severity":8,"message":"ext error","startLineNumber":1,"startColumn":1,"endLineNumber":1,"endColumn":4}]]]]
+    , .{});
+    const args = [_]rpc.Arg{ .{ .json = args_value.array.items[0] }, .{ .json = args_value.array.items[1] } };
+    _ = try actor.invoke("$changeMany", &args, arena.allocator());
+
+    const resource = markers.Resource{ .scheme = "file", .authority = "", .path = "/only-ext" };
+    try std.testing.expectEqual(@as(usize, 1), blk: {
+        const before = try marker_service.read(allocator, .{ .resource = resource });
+        defer allocator.free(before);
+        break :blk before.len;
+    });
+
+    actor.deinit();
+
+    const after = try marker_service.read(allocator, .{ .resource = resource });
+    defer allocator.free(after);
+    try std.testing.expectEqual(@as(usize, 0), after.len);
+}
+
 test "mainThreadDiagnostics: top-level and related columns convert both ways across non-BMP text" {
     const TestModel = @import("../../../../editor/test/common/port/testSupport.zig").TestModel;
     const allocator = std.testing.allocator;

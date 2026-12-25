@@ -10,8 +10,14 @@ const VSBuffer = @import("../../../base/common/buffer.zig").VSBuffer;
 const bulk = @import("../../../editor/browser/services/bulkEditService.zig");
 const Disposable = @import("../../../base/common/lifecycle.zig").IDisposable;
 const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
+const ext_host_proxy = @import("../common/extHostProxy.zig");
+const protocol = @import("../common/extHost.protocol.zig");
 
 pub fn reviveWorkspaceEditDto(a: Allocator, value: std.json.Value) !?languages.WorkspaceEdit {
+    return reviveWorkspaceEditDtoWithBuffers(a, value, null);
+}
+
+pub fn reviveWorkspaceEditDtoWithBuffers(a: Allocator, value: std.json.Value, buffers: ?rpc.JsonWithBuffers) !?languages.WorkspaceEdit {
     if (value == .null) return null;
     if (value != .object) return error.InvalidWorkspaceEdit;
     const edits = value.object.get("edits") orelse return .{};
@@ -57,10 +63,16 @@ pub fn reviveWorkspaceEditDto(a: Allocator, value: std.json.Value) !?languages.W
                 };
                 if (fields.get("contents")) |contents| if (contents == .object) {
                     const encoding = contents.object.get("type") orelse return error.InvalidWorkspaceEdit;
-                    if (encoding != .string or !std.mem.eql(u8, encoding.string, "base64")) return error.UnsupportedDataTransferFile;
-                    const data = contents.object.get("value") orelse return error.InvalidWorkspaceEdit;
-                    if (data != .string) return error.InvalidWorkspaceEdit;
-                    edit.options.contents = (try VSBuffer.fromBase64(a, data.string)).bytes;
+                    if (encoding != .string) return error.InvalidWorkspaceEdit;
+                    if (std.mem.eql(u8, encoding.string, "base64")) {
+                        const data = contents.object.get("value") orelse return error.InvalidWorkspaceEdit;
+                        if (data != .string) return error.InvalidWorkspaceEdit;
+                        edit.options.contents = (try VSBuffer.fromBase64(a, data.string)).bytes;
+                    } else if (buffers) |side_table| {
+                        if (side_table.resolve(contents.object.get("value") orelse .null)) |raw| {
+                            edit.options.contents = try a.dupe(u8, raw);
+                        } else return error.UnsupportedDataTransferFile;
+                    } else return error.UnsupportedDataTransferFile;
                 };
             };
             try result.append(a, .{ .file = edit });
@@ -163,16 +175,22 @@ pub const MainThreadBulkEdits = struct {
         self.requests.deinit(self.allocator);
     }
 
-    pub fn invoke(self: *MainThreadBulkEdits, method: []const u8, args: []const rpc.Arg) !rpc.HandlerReply {
-        if (!std.mem.eql(u8, method, "$tryApplyWorkspaceEdit")) return .empty;
-        if (args.len == 0 or args[0] != .json) return .{ .json = .{ .bool = false } };
+    pub fn invoke(self: *MainThreadBulkEdits, method: []const u8, args: []const rpc.Arg, arena: Allocator) !rpc.HandlerReply {
+        if (!std.mem.eql(u8, method, "$tryApplyWorkspaceEdit")) {
+            return ext_host_proxy.unsupportedActorReply(protocol.MainThreadBulkEdits.nid, method, arena);
+        }
+        if (args.len == 0) return .{ .json = .{ .bool = false } };
+        const value = args[0].jsonValue() orelse return .{ .json = .{ .bool = false } };
+        const buffers: ?rpc.JsonWithBuffers = switch (args[0]) {
+            .json_buffers => |jb| jb,
+            else => null,
+        };
         const request = try self.allocator.create(Request);
         errdefer self.allocator.destroy(request);
         request.* = .{ .owner = self, .arena = .init(self.allocator), .edit = undefined, .respect_auto_save = args.len > 2 and args[2] == .json and boolean(args[2].json), .undo_redo_group_id = if (args.len > 1 and args[1] == .json) integer(args[1].json) else null };
         errdefer request.arena.deinit();
-        const value = args[0].json;
         const dto = if (value == .object) value.object.get("value") orelse value else value;
-        request.edit = (try reviveWorkspaceEditDto(request.arena.allocator(), dto)) orelse .{};
+        request.edit = (try reviveWorkspaceEditDtoWithBuffers(request.arena.allocator(), dto, buffers)) orelse .{};
         try self.requests.append(self.allocator, request);
         return .{ .deferred = .{ .context = request, .start = Request.start } };
     }

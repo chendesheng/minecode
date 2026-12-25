@@ -95,6 +95,7 @@ const ActiveDocument = struct {
     uri: []u8,
     id: []u8,
     language_id: []u8,
+    last_visible_range: ?Range = null,
 };
 
 const VisibleEditor = struct {
@@ -213,8 +214,12 @@ pub const Extensions = struct {
     save_participant: @import("mainThreadSaveParticipant.zig").MainThreadSaveParticipant = undefined,
     save_participant_registered: bool = false,
     pending_document_saves: std.ArrayList(*DocumentSaveRequest) = .empty,
+    pending_workspace_saves: std.ArrayList(*WorkspaceSaveRequest) = .empty,
     trust_requests: @import("mainThreadWorkspace.zig").ResourceTrustRequests = undefined,
     workspace_save_all: ?@import("mainThreadWorkspace.zig").SaveAll = null,
+    workspace_queries: ?@import("mainThreadWorkspace.zig").WorkspaceQueries = null,
+    activation_queries: std.Io.Group = .init,
+    disposing: bool = false,
     text_editors_actor: ?MainThreadTextEditors = null,
     editor_tabs_actor: ?MainThreadEditorTabs = null,
     pending_tab_closes: std.ArrayList(*TabCloseRequest) = .empty,
@@ -731,6 +736,8 @@ pub const Extensions = struct {
         };
         self.workspace_save_all = .{ .allocator = allocator, .window = services.window, .editors = self.editor_service.interface() };
         errdefer self.workspace_save_all.?.deinit();
+        self.workspace_queries = .{ .allocator = allocator, .io = io, .window = services.window };
+        errdefer self.workspace_queries.?.deinit();
         errdefer self.on_did_change_extensions_status.deinit();
         self.rpc_task = .{ .queue = services.window, .context = self, .run = dispatchRpc, .progress = true };
         errdefer self.rpc_task.schedule(null);
@@ -885,12 +892,15 @@ pub const Extensions = struct {
     }
 
     pub fn deinit(self: *Extensions) void {
+        self.disposing = true;
         // A window event may be suspended inside an RPC actor. Stop new
         // dispatches and finish those callbacks before disposing their actors.
         self.rpc_task.detach();
         self.restart_command_task.detach();
         self.host.disconnectWindow();
         self.pump_idle.waitUncancelable(self.services.window.io);
+        self.activation_queries.cancel(self.services.window.io);
+        if (self.workspace_queries) |*queries| queries.deinit();
         self.cancelDescriptionDelta(false);
         if (self.workspace_listener) |listener| self.services.workspace.on_did_change_workspace_folders.unlisten(listener);
         if (self.save_participant_registered) self.services.text_files.removeDocumentSaveParticipant(&self.save_participant);
@@ -905,6 +915,12 @@ pub const Extensions = struct {
             request.document.cancelPendingSave();
         }
         self.pending_document_saves.deinit(self.allocator);
+        while (self.pending_workspace_saves.items.len != 0) {
+            const request = self.pending_workspace_saves.items[self.pending_workspace_saves.items.len - 1];
+            request.channel = null;
+            request.document.cancelPendingSave();
+        }
+        self.pending_workspace_saves.deinit(self.allocator);
         self.file_system_actor.deinit();
         if (self.window_actor) |*actor| actor.deinit();
         if (self.services.quick_access.isOpen()) self.services.quick_access.inputService().hide();
@@ -1089,20 +1105,75 @@ pub const Extensions = struct {
         // Upstream checks workspaceContains for newly added extensions only
         // when an already-requested or eager activation event did not match.
         const identifier_value = try allocator.dupe(u8, extension.identifier);
-        const event = reason orelse blk: {
+        if (reason == null) {
             if (!has_workspace_contains) return;
             const WorkspaceFolder = @import("../../../platform/workspace/common/workspace.zig").WorkspaceFolder;
+            const dispatch = @import("../../../base/common/windowDispatch.zig");
+            const workspace_contains = @import("../../services/extensions/common/workspaceContains.zig");
             const current = self.services.workspace.getWorkspace().folders.items;
+            if (self.services.window.scheduler != null) {
+                // Run workspaceContains in a window fiber so ripgrep runs on a
+                // background worker thread instead of freezing the main TUI thread.
+                const Job = struct {
+                    owner: *Extensions,
+                    arena: std.heap.ArenaAllocator,
+                    identifier: []const u8,
+                    folders: []WorkspaceFolder,
+                    events: [][]const u8,
+
+                    fn run(job: *@This()) void {
+                        const owner = job.owner;
+                        defer {
+                            job.arena.deinit();
+                            owner.allocator.destroy(job);
+                        }
+                        owner.services.window.io.checkCancel() catch return;
+                        const matched = dispatch.workerCall(
+                            owner.services.window.io,
+                            workspace_contains.checkActivateWorkspaceContainsExtension,
+                            .{ std.heap.smp_allocator, dispatch.backingIo(owner.io), job.folders, job.events },
+                        ) catch return;
+                        const activation_event = matched orelse return;
+                        defer std.heap.smp_allocator.free(activation_event);
+                        if (owner.disposing) return;
+                        owner.sendExtensionActivation(job.identifier, activation_event) catch {};
+                    }
+                };
+                const job = try self.allocator.create(Job);
+                errdefer self.allocator.destroy(job);
+                job.* = .{
+                    .owner = self,
+                    .arena = .init(self.allocator),
+                    .identifier = undefined,
+                    .folders = undefined,
+                    .events = undefined,
+                };
+                errdefer job.arena.deinit();
+                const ja = job.arena.allocator();
+                job.identifier = try ja.dupe(u8, extension.identifier);
+                job.folders = try ja.alloc(WorkspaceFolder, current.len);
+                for (current, job.folders) |folder, *copy| copy.* = try WorkspaceFolder.create(ja, folder.resource, folder.name, folder.index);
+                job.events = try ja.alloc([]const u8, extension.activation_events.len);
+                for (extension.activation_events, job.events) |value, *copy| copy.* = try ja.dupe(u8, value);
+                try self.activation_queries.concurrent(self.services.window.io, Job.run, .{job});
+                return;
+            }
             const folders = try allocator.alloc(WorkspaceFolder, current.len);
             for (current, folders) |folder, *copy| copy.* = try WorkspaceFolder.create(allocator, folder.resource, folder.name, folder.index);
             const events = try allocator.alloc([]const u8, extension.activation_events.len);
             for (extension.activation_events, events) |value, *copy| copy.* = try allocator.dupe(u8, value);
-            const dispatch = @import("../../../base/common/windowDispatch.zig");
-            const workspace_contains = @import("../../services/extensions/common/workspaceContains.zig");
             const result = (try dispatch.workerCall(self.services.window.io, workspace_contains.checkActivateWorkspaceContainsExtension, .{ self.allocator, dispatch.backingIo(self.io), folders, events })) orelse return;
             defer self.allocator.free(result);
-            break :blk try allocator.dupe(u8, result);
-        };
+            try self.sendExtensionActivation(identifier_value, result);
+            return;
+        }
+        try self.sendExtensionActivation(identifier_value, reason.?);
+    }
+
+    fn sendExtensionActivation(self: *Extensions, identifier_value: []const u8, event: []const u8) !void {
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const allocator = arena.allocator();
         const identifier = try manager.extensionIdentifierJson(allocator, identifier_value);
         var activation_reason: std.json.ObjectMap = .empty;
         try activation_reason.put(allocator, "startup", .{ .bool = false });
@@ -1356,10 +1427,10 @@ pub const Extensions = struct {
         return self.models.modelForResource(key);
     }
 
-    fn invokeBulkEdits(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, _: Allocator) anyerror!rpc.HandlerReply {
+    fn invokeBulkEdits(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
         const self: *Extensions = @ptrCast(@alignCast(context));
-        if (self.bulk_edit_actor) |*actor| return actor.invoke(method, args);
-        return .empty;
+        if (self.bulk_edit_actor) |*actor| return actor.invoke(method, args, arena);
+        return ext_host_proxy.unsupportedActorReply(protocol.MainThreadBulkEdits.nid, method, arena);
     }
 
     fn invokeDocumentContentProviders(context: *anyopaque, method: []const u8, args: []const rpc.Arg, token: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
@@ -1963,6 +2034,7 @@ pub const Extensions = struct {
                 const saved = result catch false;
                 if (saved) channel.sendReply(self.id, .{ .json = self.uri }) else channel.sendReply(self.id, .empty);
             }
+            if (std.mem.indexOfScalar(*WorkspaceSaveRequest, owner.pending_workspace_saves.items, self)) |index| _ = owner.pending_workspace_saves.swapRemove(index);
             const document = self.document;
             self.arena.deinit();
             owner.allocator.destroy(self);
@@ -2590,9 +2662,8 @@ pub const Extensions = struct {
 
     fn updateModels(context: *anyopaque, _: i64, _: bool) bool {
         const self: *Extensions = @ptrCast(@alignCast(context));
+        // `syncActiveDocument` already calls `syncDocumentModels` first.
         self.syncActiveDocument() catch {};
-        self.syncActiveDocument() catch {};
-        self.syncDocumentModels() catch {};
         return true;
     }
 
@@ -2965,17 +3036,17 @@ pub const Extensions = struct {
             document.retain();
             errdefer document.release();
             request.uri = try rpc.cloneJsonValue(request.arena.allocator(), uri);
+            try self.pending_workspace_saves.append(self.allocator, request);
             return .{ .deferred = .{ .context = request, .start = WorkspaceSaveRequest.start } };
         }
         if (std.mem.eql(u8, method, "$saveAll")) return self.workspace_save_all.?.invoke(args);
         if (std.mem.eql(u8, method, "$checkExists")) {
-            const exists = try @import("mainThreadWorkspace.zig").checkExists(self.io, self.allocator, arena, args, token);
-            return .{ .json = .{ .bool = exists } };
+            return self.workspace_queries.?.invokeCheckExists(args, token, arena);
         }
         if (std.mem.eql(u8, method, "$startFileSearch")) {
             var roots: std.ArrayList([]const u8) = .empty;
             for (self.services.workspace.workspaceFolders()) |folder| try roots.append(arena, folder.resource);
-            return .{ .json = try @import("mainThreadWorkspace.zig").findFiles(self.io, self.allocator, arena, roots.items, args, token) };
+            return self.workspace_queries.?.invokeFindFiles(roots.items, args, token, arena);
         }
         if (try @import("mainThreadWorkspace.zig").trustRequest(&self.trust_requests, arena, method, args)) |reply| return reply;
         return ext_host_proxy.unsupportedActorReply(protocol.MainThreadWorkspace.nid, method, arena);
@@ -3072,6 +3143,8 @@ pub const Extensions = struct {
         const arena = arena_instance.allocator();
         for (self.visible_editors.items) |record| {
             const range = currentVisibleRange(record.editor) orelse continue;
+            if (Range.equalsRange(record.last_visible_range, range)) continue;
+            record.last_visible_range = range;
             const value = try documents_and_editors.editorVisibleRangesChanged(arena, record.id, record.editor.model, range);
             if (value != .array or value.array.items.len < 2) continue;
             var args = [_]rpc.Arg{
@@ -3317,6 +3390,8 @@ fn uriPath(value: std.json.Value) ?[]const u8 {
 
 fn utf16ColumnForModel(model: *TextModel, line_number: usize, column: usize) usize {
     if (line_number < 1 or line_number > model.getLineCount()) return column;
+    if (column <= 1) return 1;
+    if (!model.mightContainNonBasicASCII()) return @min(model.getLineMaxColumn(line_number), column);
     var line = model.getLineContent(line_number) catch return column;
     defer line.deinit();
     return position_converter.utf16OffsetForColumn(line.items, column);
@@ -3324,6 +3399,8 @@ fn utf16ColumnForModel(model: *TextModel, line_number: usize, column: usize) usi
 
 fn columnFromUtf16ForModel(model: *TextModel, line_number: usize, offset: usize) usize {
     if (line_number < 1 or line_number > model.getLineCount()) return offset;
+    if (offset <= 1) return 1;
+    if (!model.mightContainNonBasicASCII()) return @min(model.getLineMaxColumn(line_number), offset);
     var line = model.getLineContent(line_number) catch return offset;
     defer line.deinit();
     return position_converter.columnForUtf16Offset(line.items, offset);

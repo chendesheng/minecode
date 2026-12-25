@@ -265,8 +265,7 @@ pub const MainThreadCommands = struct {
         }
         if (std.mem.eql(u8, method, "$fireCommandActivationEvent")) {
             const id = stringArg(args, 0) orelse return error.InvalidArguments;
-            var buffer: [256]u8 = undefined;
-            const event = std.fmt.bufPrint(&buffer, "onCommand:{s}", .{id}) catch return error.InvalidArguments;
+            const event = try std.fmt.allocPrint(arena, "onCommand:{s}", .{id});
             try self.activate(event);
             return .empty;
         }
@@ -280,7 +279,7 @@ pub const MainThreadCommands = struct {
                     const values = if (command_args == .array) command_args.array.items else &.{};
                     const registered = self.registrations.contains(id);
                     const retry = !registered and values.len > 0 and args.len > 2 and args[2] == .json and args[2].json == .bool and args[2].json.bool;
-                    if (args.len > 1 and args[1] == .json_buffers and !retry) return error.UnsupportedCommandBuffers;
+                    if (args.len > 1 and args[1] == .json_buffers and args[1].json_buffers.buffers.len > 0 and !retry) return error.UnsupportedCommandBuffers;
                     const request = try ActivationRequest.create(self, id, if (retry) &.{} else values, retry);
                     return .{ .deferred = .{ .context = request, .start = ActivationRequest.start } };
                 }

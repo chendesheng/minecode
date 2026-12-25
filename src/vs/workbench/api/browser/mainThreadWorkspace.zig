@@ -14,6 +14,139 @@ const WorkspaceContextService = @import("../../services/workspaces/common/worksp
 const workspace_trust = @import("../../services/workspaces/common/workspaceTrust.zig");
 const WorkspaceTrust = workspace_trust.WorkspaceTrustManagementService;
 const CancellationToken = @import("../../../base/common/cancellation.zig").CancellationToken;
+const window_dispatch = @import("../../../base/common/windowDispatch.zig");
+
+/// Deferred `$startFileSearch` / `$checkExists` runner so ripgrep executes on a
+/// background worker thread via a `WorkerIo` fiber instead of blocking the TUI
+/// event loop, matching `MainThreadFileSystem.invokeAsync`.
+pub const WorkspaceQueries = struct {
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    window: *window_dispatch.Queue,
+    requests: std.Io.Group = .init,
+    disposed: bool = false,
+
+    pub fn deinit(self: *WorkspaceQueries) void {
+        self.disposed = true;
+        self.requests.cancel(self.window.io);
+    }
+
+    pub fn invokeCheckExists(
+        self: *WorkspaceQueries,
+        args: []const rpc.Arg,
+        token: ?CancellationToken,
+        arena: std.mem.Allocator,
+    ) !rpc.HandlerReply {
+        if (self.window.scheduler == null) {
+            const exists = try checkExists(self.io, self.allocator, arena, args, token);
+            return .{ .json = .{ .bool = exists } };
+        }
+        const request = try Request.create(self, .check_exists, &.{}, args, token);
+        return .{ .deferred = .{ .context = request, .start = Request.start } };
+    }
+
+    pub fn invokeFindFiles(
+        self: *WorkspaceQueries,
+        workspace_roots: []const []const u8,
+        args: []const rpc.Arg,
+        token: ?CancellationToken,
+        arena: std.mem.Allocator,
+    ) !rpc.HandlerReply {
+        if (self.window.scheduler == null) {
+            return .{ .json = try findFiles(self.io, self.allocator, arena, workspace_roots, args, token) };
+        }
+        const request = try Request.create(self, .find_files, workspace_roots, args, token);
+        return .{ .deferred = .{ .context = request, .start = Request.start } };
+    }
+
+    const Kind = enum { check_exists, find_files };
+
+    const Request = struct {
+        owner: *WorkspaceQueries,
+        kind: Kind,
+        arena: std.heap.ArenaAllocator,
+        roots: []const []const u8,
+        args: []const rpc.Arg,
+        token: ?CancellationToken,
+
+        fn create(
+            owner: *WorkspaceQueries,
+            kind: Kind,
+            workspace_roots: []const []const u8,
+            args: []const rpc.Arg,
+            token: ?CancellationToken,
+        ) !*Request {
+            const self = try owner.allocator.create(Request);
+            errdefer owner.allocator.destroy(self);
+            self.* = .{
+                .owner = owner,
+                .kind = kind,
+                .arena = .init(owner.allocator),
+                .roots = &.{},
+                .args = &.{},
+                .token = token,
+            };
+            errdefer self.arena.deinit();
+            const a = self.arena.allocator();
+            const owned_roots = try a.alloc([]const u8, workspace_roots.len);
+            for (workspace_roots, owned_roots) |root, *dst| dst.* = try a.dupe(u8, root);
+            self.roots = owned_roots;
+            const owned_args = try a.alloc(rpc.Arg, args.len);
+            for (args, owned_args) |arg, *dst| dst.* = try arg.clone(a);
+            self.args = owned_args;
+            return self;
+        }
+
+        fn start(context: *anyopaque, channel: *rpc.RpcProtocol, id: u32) void {
+            const self: *Request = @ptrCast(@alignCast(context));
+            const owner = self.owner;
+            owner.requests.concurrent(owner.window.io, run, .{ self, channel, id }) catch {
+                channel.sendReply(id, .{ .err = .{ .name = "Unavailable", .message = "Workspace query could not be scheduled" } });
+                self.destroy();
+            };
+        }
+
+        fn run(self: *Request, channel: *rpc.RpcProtocol, id: u32) void {
+            const owner = self.owner;
+            defer self.destroy();
+            owner.window.io.checkCancel() catch {
+                if (!owner.disposed) channel.sendReply(id, .{ .err = .{ .name = "Canceled", .message = "Canceled" } });
+                return;
+            };
+            const worker_io = window_dispatch.backingIo(owner.io);
+            const reply: rpc.HandlerReply = switch (self.kind) {
+                .check_exists => blk: {
+                    const exists = window_dispatch.workerCall(owner.window.io, checkExists, .{
+                        worker_io,
+                        std.heap.smp_allocator,
+                        self.arena.allocator(),
+                        self.args,
+                        self.token,
+                    }) catch |err| break :blk .{ .err = .{ .name = @errorName(err), .message = @errorName(err) } };
+                    break :blk .{ .json = .{ .bool = exists } };
+                },
+                .find_files => blk: {
+                    const value = window_dispatch.workerCall(owner.window.io, findFiles, .{
+                        worker_io,
+                        std.heap.smp_allocator,
+                        self.arena.allocator(),
+                        self.roots,
+                        self.args,
+                        self.token,
+                    }) catch |err| break :blk .{ .err = .{ .name = @errorName(err), .message = @errorName(err) } };
+                    break :blk .{ .json = value };
+                },
+            };
+            if (!owner.disposed) channel.sendReply(id, reply);
+        }
+
+        fn destroy(self: *Request) void {
+            const allocator = self.owner.allocator;
+            self.arena.deinit();
+            allocator.destroy(self);
+        }
+    };
+};
 
 /// Deferred `$saveAll` uses the shared editor service and awaits its real
 /// model saves. The window fiber keeps UI and extension save participants live.
@@ -234,14 +367,17 @@ pub fn findFiles(
         };
     }
     const limit = options.object.get("maxResults");
+    const global_limit: usize = if (limit != null and limit.? == .integer) std.math.cast(usize, limit.?.integer) orelse 0 else 0;
     for (roots.items) |root| {
+        if (global_limit > 0 and result.items.len >= global_limit) break;
         if (token) |cancel| if (cancel.isCancellationRequested()) return .null;
+        const remaining_limit: usize = if (global_limit > 0) global_limit - result.items.len else 0;
         const path = try std.fs.path.resolve(arena, &.{ cwd, root });
         var query = try search.FileQuery.init(allocator, &.{.{ .resource = path, .name = std.fs.path.basename(path) }}, .{
             .include_pattern = string(options, "includePattern"),
             .file_pattern = string(options, "filePattern") orelse "",
             .exclude_entries = excludes.items,
-            .max_results = if (limit != null and limit.? == .integer) std.math.cast(usize, limit.?.integer) orelse 0 else 0,
+            .max_results = remaining_limit,
             .should_glob_match_file_pattern = boolean(options, "shouldGlobSearch"),
             .ignore_glob_case = boolean(options, "ignoreGlobCase"),
             .ignore_symlinks = boolean(options, "ignoreSymlinks"),

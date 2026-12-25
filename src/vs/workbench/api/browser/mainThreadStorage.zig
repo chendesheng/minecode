@@ -23,6 +23,7 @@ pub const MainThreadStorage = struct {
     host: ?*@import("../../services/extensions/common/extensionHostManager.zig").HostManager = null,
     watched_shared: std.StringHashMapUnmanaged(void) = .empty,
     change_listener: ?usize = null,
+    writing_self: bool = false,
 
     pub fn init(allocator: Allocator) !MainThreadStorage {
         const owned = try StorageService.init(allocator);
@@ -85,6 +86,8 @@ pub const MainThreadStorage = struct {
             const value = valueArg(args, 2) orelse return error.InvalidArguments;
             var output: std.Io.Writer.Allocating = .init(arena);
             try std.json.Stringify.value(value, .{}, &output.writer);
+            self.writing_self = true;
+            defer self.writing_self = false;
             try self.storage.store(extension_id, .{ .string = output.written() }, scopeFor(shared), .machine);
             return .empty;
         }
@@ -104,7 +107,7 @@ fn scopeFor(shared: bool) StorageScope {
 }
 
 fn onStorageChanged(event: storage_mod.IStorageValueChangeEvent, self: *MainThreadStorage) !void {
-    if (event.scope != .profile or !self.watched_shared.contains(event.key)) return;
+    if (self.writing_self or event.scope != .profile or !self.watched_shared.contains(event.key)) return;
     const raw = self.storage.get(event.key, .profile, null) orelse return;
     const host = self.host orelse return;
     const actor = @import("../common/extHostProxy.zig").identifierFromEnum(@import("../common/extHost.protocol.zig").ExtHostContext.ExtHostStorage);
@@ -197,4 +200,44 @@ test "MainThreadStorage: shared workbench storage survives adapter recreation" {
     defer actor.deinit();
     const reply = try actor.invoke("$initializeExtensionStorage", &initialize_args, scratch);
     try std.testing.expectEqualStrings("{}", reply.json.string);
+}
+
+test "MainThreadStorage: $setValue suppresses self-echoing onStorageChanged" {
+    const allocator = std.testing.allocator;
+    var store = try StorageService.init(allocator);
+    defer store.deinit();
+    var actor = MainThreadStorage.initWithStorage(allocator, store.api);
+    defer actor.deinit();
+    // Attach listener directly without a live HostManager; if writing_self
+    // did not suppress the callback, `onStorageChanged` would run during `$setValue`.
+    var echoed = false;
+    const Spy = struct {
+        flag: *bool,
+        actor: *MainThreadStorage,
+        fn onChange(event: storage_mod.IStorageValueChangeEvent, self: *@This()) !void {
+            if (!self.actor.writing_self and event.scope == .profile) self.flag.* = true;
+        }
+    };
+    var spy = Spy{ .flag = &echoed, .actor = &actor };
+    const listener = try store.api.on_did_change_value.?.listen(&spy, Spy.onChange);
+    defer store.api.on_did_change_value.?.unlisten(listener);
+
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const scratch = arena.allocator();
+    var init_args = [_]rpc.Arg{
+        .{ .json = .{ .bool = true } },
+        .{ .json = .{ .string = "publisher.ext" } },
+    };
+    _ = try actor.invoke("$initializeExtensionStorage", &init_args, scratch);
+    var set_args = [_]rpc.Arg{
+        .{ .json = .{ .bool = true } },
+        .{ .json = .{ .string = "publisher.ext" } },
+        .{ .json = .{ .object = .empty } },
+    };
+    _ = try actor.invoke("$setValue", &set_args, scratch);
+    try std.testing.expect(!echoed);
+    // External write outside `$setValue` IS observed.
+    try store.api.store("publisher.ext", .{ .string = "{\"k\":1}" }, .profile, .machine);
+    try std.testing.expect(echoed);
 }
