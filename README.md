@@ -9,10 +9,10 @@
 [![Live demo](https://img.shields.io/badge/live_demo-open-2ea44f?style=flat-square)](https://chendesheng.github.io/minecode/)
 [![Platforms](https://img.shields.io/badge/platform-linux_%7C_macos_%7C_windows-lightgrey?style=flat-square)](https://github.com/chendesheng/minecode/releases)
 
-![editor](docs/images/editor.png)
-![search](docs/images/search.png)
-![diff](docs/images/diff.png)
-![extension](docs/images/extension.png)
+![editor](docs/images/editor.webp)
+![search](docs/images/search.webp)
+![diff](docs/images/diff.webp)
+![extension](docs/images/extension.webp)
 </div>
 
 ## Quick start
