@@ -218,8 +218,12 @@ pub const EditorHoverStatusBar = struct {
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = @floatFromInt(top) },
-            .width = .{ .percent = 100 },
+            .width = .{ .cells = @floatFromInt(width) },
             .height = .{ .cells = @floatFromInt(height) },
+            .display = .flex,
+            .flex_wrap = .wrap,
+            .align_content = .flex_start,
+            .gap = .{ .column = 1 },
             .white_space = .pre,
             .background = self.theme.status_background,
             .user_select = .none,
@@ -229,13 +233,15 @@ pub const EditorHoverStatusBar = struct {
         _ = try parent.appendChild(row);
         self.node = row;
 
-        var column: usize = 0;
-        var row_offset: usize = 0;
         if (self.message) |message| {
-            const length = textWidth(message);
-            const left = advance(width, length, &column, &row_offset);
             const placeholder = try doc.createElement(.div);
-            try placeholder.setStyle(.{ .position = .absolute, .left = .{ .cells = @floatFromInt(left) }, .top = .{ .cells = @floatFromInt(row_offset) }, .width = .{ .cells = @floatFromInt(@min(length, width -| left)) }, .height = .{ .cells = 1 }, .overflow = .hidden });
+            try placeholder.setStyle(.{
+                .height = .{ .cells = 1 },
+                .max_width = .{ .percent = 100 },
+                .overflow = .hidden,
+                .white_space = .pre,
+                .flex_shrink = 0,
+            });
             _ = try placeholder.appendChild(try doc.createText(message));
             _ = try row.appendChild(placeholder);
         }
@@ -245,8 +251,6 @@ pub const EditorHoverStatusBar = struct {
             else
                 try doc.allocator.dupe(u8, action.label);
             defer doc.allocator.free(label);
-            const label_width = doc.measureText(label);
-            const left = advance(width, label_width, &column, &row_offset);
 
             const action_node = try doc.createElement(.button);
             try action_node.setAttribute("type", "button");
@@ -258,10 +262,7 @@ pub const EditorHoverStatusBar = struct {
             try action_node.setAttribute("data-hover-status-action", try std.fmt.bufPrint(&index_buffer, "{d}", .{index}));
             try action_node.setStyle(.{
                 .height = .{ .cells = 1 },
-                .position = .absolute,
-                .left = .{ .cells = @floatFromInt(left) },
-                .top = .{ .cells = @floatFromInt(row_offset) },
-                .width = .{ .cells = @floatFromInt(@min(label_width, width -| left)) },
+                .max_width = .{ .percent = 100 },
                 .overflow = .hidden,
                 .white_space = .pre,
                 .flex_shrink = 0,
