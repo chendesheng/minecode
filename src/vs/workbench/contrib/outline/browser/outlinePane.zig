@@ -796,12 +796,12 @@ pub const OutlinePane = struct {
     }
 
     fn appendMessage(self: *OutlinePane, doc: *ui.Document, root: *ui.Node, width: usize, message: []const u8) !*ui.Node {
+        _ = width;
         const node = try doc.createElement(.div);
         try node.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
-            .width = .{ .cells = @floatFromInt(width) },
             .height = .{ .cells = 1 },
             .padding = .{ .left = 1 },
             .white_space = .pre,
@@ -851,7 +851,7 @@ pub const OutlinePane = struct {
             .height = .{ .percent = 100 },
             .display = .flex,
             .align_items = .center,
-            .padding = .{ .left = 2, .right = 1 },
+            .padding = .{ .left = 2 },
             .overflow = .hidden,
         });
         const indent = try createDomRun(doc, surface);
@@ -894,11 +894,10 @@ pub const OutlinePane = struct {
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
-            .width = .{ .percent = 100 },
             .height = .{ .percent = 100 },
             .display = .flex,
             .align_items = .center,
-            .padding = .{ .left = 2, .right = 1 },
+            .padding = .{ .left = 2 },
             .overflow = .hidden,
             .background = paint.bg,
             .color = paint.fg,

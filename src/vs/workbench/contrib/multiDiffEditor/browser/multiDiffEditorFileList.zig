@@ -613,7 +613,6 @@ pub const MultiDiffEditorFileList = struct {
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
-            .width = .{ .percent = 100 },
             .height = .{ .percent = 100 },
             .display = .flex,
             .align_items = .center,

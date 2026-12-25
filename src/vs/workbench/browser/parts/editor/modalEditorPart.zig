@@ -233,7 +233,7 @@ pub fn ModalEditorPart(comptime GroupView: type) type {
             try header.root.setStyle(.{
                 .left = .{ .cells = @floatFromInt(b.x) },
                 .top = .{ .cells = @floatFromInt(b.y) },
-                .width = .{ .cells = @floatFromInt(b.width) },
+                .width = .{ .cells = @floatFromInt(b.width -| 2) },
                 .color = fg,
                 .background = bg,
             });

@@ -1054,11 +1054,15 @@ pub const PanelPart = struct {
         errdefer ghost.remove();
         const source_style = source.style();
         const title_bg = if (self.base.title_area) |area| area.style().background else null;
+        const pad_h: usize = if (source_style.padding) |p|
+            @intFromFloat(@max(0, (p.left orelse 0) + (p.right orelse 0)))
+        else
+            0;
         ghost.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
-            .width = .{ .cells = @floatFromInt(width) },
+            .width = .{ .cells = @floatFromInt(width -| pad_h) },
             .height = .{ .cells = 1 },
             .z_index = 300,
             .pointer_events = .none,

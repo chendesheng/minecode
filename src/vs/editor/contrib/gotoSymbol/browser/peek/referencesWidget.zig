@@ -1693,7 +1693,6 @@ pub const ReferenceWidget = struct {
                     .position = .absolute,
                     .left = .{ .cells = 0 },
                     .top = .{ .cells = 0 },
-                    .width = .{ .percent = 100 },
                     .height = .{ .percent = 100 },
                     .display = .flex,
                     .align_items = .center,
@@ -1720,19 +1719,20 @@ pub const ReferenceWidget = struct {
                 });
                 try template.filename.firstChild().?.setTextContent(name);
                 if (has_dir) {
+                    const spaced_dir = std.fmt.allocPrint(self.render_arena.allocator(), " {s}", .{dir_label}) catch dir_label;
                     try template.dirname.setStyle(.{
                         .display = .block,
+                        .width = .{ .cells = 0 },
                         .flex_grow = 1,
                         .flex_shrink = 1,
                         .min_width = .{ .cells = 0 },
-                        .padding = .{ .left = 1 },
                         .height = .{ .cells = 1 },
                         .white_space = .pre,
                         .overflow = .hidden,
                         .text_overflow = .ellipsis,
                         .color = if (details.selected) selection_fg else self.color("peekViewResult.lineForeground", .{ 140, 140, 140 }),
                     });
-                    try template.dirname.firstChild().?.setTextContent(dir_label);
+                    try template.dirname.firstChild().?.setTextContent(spaced_dir);
                 } else try hideNode(template.dirname);
 
                 const badge_fg = self.color("badge.foreground", .{ 255, 255, 255 });
@@ -1756,7 +1756,6 @@ pub const ReferenceWidget = struct {
                     .position = .absolute,
                     .left = .{ .cells = 0 },
                     .top = .{ .cells = 0 },
-                    .width = .{ .percent = 100 },
                     .height = .{ .percent = 100 },
                     .display = .flex,
                     .align_items = .center,

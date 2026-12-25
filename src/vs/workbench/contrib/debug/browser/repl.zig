@@ -80,46 +80,37 @@ pub const Repl = struct {
     ) !void {
         const root = try self.body.layout(x, y, width, height, background);
         const doc = root.ownerDocument();
-        const row = height - 1;
+        var root_style = root.style();
+        root_style.display = .flex;
+        root_style.align_items = .flex_end;
+        root_style.gap = .{ .column = 1 };
+        root_style.overflow = .hidden;
+        try root.setStyle(root_style);
         // Upstream `.repl-input-chevron` has 8px/6px horizontal padding; one
         // leading cell and a one-cell gap place the input text at cell 3.
-        const bar = root.firstChild() orelse blk: {
-            const created = try doc.createElement(.div);
-            _ = try root.appendChild(created);
-            break :blk created;
-        };
-        try bar.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = @floatFromInt(row) },
-            .width = .{ .cells = @floatFromInt(width) },
-            .height = .{ .cells = 1 },
-            .display = .flex,
-            .align_items = .center,
-            .padding = .{ .left = 1 },
-            .gap = .{ .column = 1 },
-            .overflow = .hidden,
-        });
-        const prompt_node = bar.firstChild() orelse blk: {
+        const prompt_node = root.firstChild() orelse blk: {
             const created = try doc.createElement(.span);
-            _ = try bar.appendChild(created);
+            _ = try root.appendChild(created);
             break :blk created;
         };
         try prompt_node.setStyle(.{
             .flex_shrink = 0,
+            .height = .{ .cells = 1 },
+            .margin = .{ .left = .{ .cells = 1 } },
             .white_space = .pre,
             .color = foreground,
         });
         try prompt_node.setTextContent(prompt);
         const placeholder_node = prompt_node.nextSibling() orelse blk: {
             const created = try doc.createElement(.span);
-            _ = try bar.appendChild(created);
+            _ = try root.appendChild(created);
             break :blk created;
         };
         if (focused) {
             try placeholder_node.setStyle(.{
                 .flex_grow = 1,
                 .min_width = .{ .cells = 0 },
+                .height = .{ .cells = 1 },
                 .white_space = .pre,
                 .overflow = .hidden,
                 .color = description,
