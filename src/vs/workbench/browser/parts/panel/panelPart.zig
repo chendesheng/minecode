@@ -1900,12 +1900,13 @@ fn titleActionIcon(icon: []const u8, checked: ?bool) ?icon_presentation.Icon {
 /// First column after the composite titles and their badges.
 pub fn titleContentEnd(part: *const PanelPart, rect: ui.Rect) usize {
     const x = rect.x.snap();
-    const root = part.base.title_area orelse return x;
-    const window = root.ownerDocument().defaultView() orelse return x;
+    if (part.base.title_area == null) return x;
     const last = part.title_nodes.getLastOrNull() orelse return x;
-    const box = window.box_tree.find(last.node) orelse return x;
-    const row = box.parent orelse return x;
-    return row.rect.right().min(box.rect.right()).snap();
+    const row = last.node.parent orelse return x;
+    const last_rect = last.node.boundingRect();
+    const row_rect = row.boundingRect();
+    if (last_rect.isEmpty() or row_rect.isEmpty()) return x;
+    return row_rect.right().min(last_rect.right()).snap();
 }
 
 const title_action_width: usize = 3;

@@ -263,15 +263,6 @@ pub const NotificationsList = struct {
         return view;
     }
 
-    fn firstTextBox(box: *const ui.LayoutBox) ?*const ui.LayoutBox {
-        if (box.kind() == .text) return box;
-        var child = box.firstChild();
-        while (child) |value| : (child = value.next) {
-            if (firstTextBox(value)) |found| return found;
-        }
-        return null;
-    }
-
     pub fn endFrame(self: *NotificationsList) !void {
         const root = self.dom_root orelse return;
         const window = root.ownerDocument().defaultView().?;
@@ -281,12 +272,12 @@ pub const NotificationsList = struct {
         // hit ordering relative to the row toolbar and buttons.
         var inserted: usize = 0;
         for (self.links.items) |link| {
-            const box = window.box_tree.find(link.node) orelse continue;
-            const text_box = firstTextBox(box) orelse continue;
-            for (text_box.asTextConst().text_fragments) |fragment| {
-                const x = fragment.x.toFloat();
-                const y = fragment.y.toFloat();
-                const right = @min(x + fragment.width.toFloat(), link.clip.floatRight());
+            const rects = try window.inlineClientRects(self.allocator, link.node);
+            defer self.allocator.free(rects);
+            for (rects) |fragment| {
+                const x = fragment.floatX();
+                const y = fragment.floatY();
+                const right = @min(x + fragment.floatW(), link.clip.floatRight());
                 if (y < link.clip.floatY() or y >= link.clip.floatBottom() or right <= x) continue;
                 try self.hits.insert(self.allocator, link.insertion_index + inserted, .{
                     .rect = ui.Rect.fromFloats(x, y, right - x, 1),
