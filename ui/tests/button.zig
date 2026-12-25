@@ -30,6 +30,46 @@ test "button activates on click, Enter and Space and cancels an outside release"
     try std.testing.expectEqual(@as(usize, 3), activations);
 }
 
+test "copy button keeps the parent's hover style and scopes feedback to one item across remounts" {
+    const t = std.testing;
+    var window = try ui.Window.init(t.allocator, .{ .cols = 18, .rows = 2 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    const background = ui.Color{ .r = 10, .g = 30, .b = 50 };
+    try root.setStyle(.{ .position = .relative, .height = .{ .cells = 2 } });
+    try root.setHoverStyle(.{ .background = background });
+    var state = ui.CopyButton.State{ .theme = .{ .copy = "C", .check = "Y" } };
+    const action = ui.CopyButton.Action{ .callback = struct {
+        fn copy(_: ?*anyopaque, button: *ui.CopyButton) void {
+            button.didCopy();
+        }
+    }.copy };
+    const options = ui.CopyButton.Options{ .state = &state, .index = 3, .visible = true };
+    const first = try ui.CopyButton.create(root, options, action);
+    try t.expect(doc.focus(first));
+    _ = doc.dispatchKey(.{ .text = " " }, .{});
+    try t.expectEqual(@as(?usize, 3), state.copied);
+    first.remove();
+    const replacement = try ui.CopyButton.create(root, options, action);
+    _ = try ui.CopyButton.create(root, .{ .state = &state, .index = 4, .left = 1 }, action);
+    _ = doc.setHoverTarget(root);
+    try window.paintFrame();
+    const grid = window.grid();
+    try t.expectEqual(ui.cell.packColor(background), grid.bg[0]);
+    try t.expectEqual(1, std.mem.countScalar(u32, grid.cluster, 'Y'));
+    try t.expectEqual(1, std.mem.countScalar(u32, grid.cluster, 'C'));
+    try t.expect(doc.focus(replacement));
+    doc.blur();
+    try t.expectEqual(@as(?usize, 3), state.copied);
+    ui.event.updateMouseTarget(doc, null, &.{ .kind = .move });
+    try t.expectEqual(null, state.copied);
+    _ = doc.setHoverTarget(root);
+    try window.paintFrame();
+    try t.expectEqual(2, std.mem.countScalar(u32, grid.cluster, 'C'));
+}
+
 test "window mouse events and forwarded copies have distinct origins" {
     var window = try ui.Window.init(std.testing.allocator, .{ .cols = 20, .rows = 4 });
     defer window.deinit();

@@ -5,13 +5,18 @@ const style = @import("../style/style.zig");
 
 pub const Button = struct {
     pub fn create(parent: *dom.Node, label: []const u8, normal: style.Style, hover: style.Color, action: dom.Listener) !*dom.Node {
+        return createWithText(parent, label, label, normal, hover, action);
+    }
+
+    /// Icon buttons use a descriptive accessible label and separate visible text.
+    pub fn createWithText(parent: *dom.Node, label: []const u8, text: []const u8, normal: style.Style, hover: ?style.Color, action: dom.Listener) !*dom.Node {
         const node = try parent.ownerDocument().createElement(.button);
         node.setFocusable(true);
         try node.setAttribute("role", "button");
         try node.setAttribute("aria-label", label);
         try node.setStyle(normal);
-        try node.setHoverStyle(.{ .background = hover });
-        try node.setTextContent(label);
+        if (hover) |background| try node.setHoverStyle(.{ .background = background });
+        try node.setTextContent(text);
         try node.addEventListener(action);
         try node.addEventListener(.{ .context = node, .key_down = onKey });
         _ = try parent.appendChild(node);
