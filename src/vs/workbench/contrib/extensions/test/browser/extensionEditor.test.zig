@@ -231,7 +231,7 @@ test "ExtensionEditor: markdown body is DOM with rules and pointer hits" {
     try std.testing.expectEqual(rule.?, (try surface.elementFromPoint(1, 1 + rule_row)).?);
 }
 
-test "ExtensionEditor: README code block padding aligns with the list body" {
+test "ExtensionEditor: README code block padding and copy button align with the list body" {
     const t = std.testing;
     const ExtensionEditor = @import("../../browser/extensionEditor.zig").ExtensionEditor;
     var enablement = try extensions_enablement.ExtensionEnablementService.init(t.allocator, null);
@@ -242,10 +242,13 @@ test "ExtensionEditor: README code block padding aligns with the list body" {
     defer input.deinit();
     var window = try ui.Window.init(t.allocator, .{ .cols = 48, .rows = 22 });
     defer window.deinit();
+    var clipboard = @import("../../../../../platform/clipboard/browser/clipboardService.zig").ClipboardService.init(t.allocator);
+    defer clipboard.deinit();
     const root = try window.document().createElement(.div);
     window.document().setRoot(root);
     const pane = try ExtensionEditor.init(t.allocator, t.io, service, input, null, null);
     defer pane.deinit();
+    pane.clipboard = clipboard.interface();
     pane.readme =
         \\- **Build from source**
         \\
@@ -286,13 +289,62 @@ test "ExtensionEditor: README code block padding aligns with the list body" {
         }
     }
 
-    // Remount with the top padding offscreen and select the first command.
+    // Hover the actual code text. Only that block's top-right button appears.
+    const buttons = try window.document().findAllByAttribute(t.allocator, "data-code-block-copy", "true");
+    defer t.allocator.free(buttons);
+    try t.expectEqual(blocks.len, buttons.len);
+    const pre = buttons[0].parent.?;
+    try t.expect(pre.isTag(.pre));
+    try t.expect(pre.parent.?.isTag(.li));
+    const code_node = pre.firstChild().?;
+    try t.expect(code_node.isTag(.code));
+    try t.expectEqual(buttons[0], code_node.nextSibling().?);
+    try t.expectEqual(grid.cols - 4, buttons[0].boundingRect().x.snap());
+    const copy_y = pane.content_top + blocks[0].start_row;
+    try t.expect(std.mem.indexOfScalar(u32, grid.cluster, '⧉') == null);
+    var pointer = ui.MouseEvent{ .kind = .move, .x = list_left + 1, .y = copy_y + 1 };
+    _ = try window.dispatchMouseAt(&pointer);
+    try window.paintFrame();
+    const hovered = window.grid();
+    try t.expectEqual(@as(usize, 1), std.mem.countScalar(u32, hovered.cluster, '⧉'));
+    try t.expect(code_node.contains(try window.elementFromPoint(pointer.x, pointer.y)));
+    const copy_cell = std.mem.indexOfScalar(u32, hovered.cluster, '⧉').?;
+    const copy_x = copy_cell % hovered.cols;
+    try t.expectEqual(copy_y, copy_cell / hovered.cols);
+    try t.expect(copy_x >= grid.cols - 4 and copy_x < grid.cols - 2);
+    pointer = .{ .kind = .move, .x = copy_x, .y = copy_y };
+    _ = try window.dispatchMouseAt(&pointer);
+    pointer = .{ .kind = .down, .button = .left, .x = copy_x, .y = copy_y };
+    _ = try window.dispatchMouseAt(&pointer);
+    try window.paintFrame();
+    pointer = .{ .kind = .up, .button = .left, .x = copy_x, .y = copy_y };
+    _ = try window.dispatchMouseAt(&pointer);
+    try t.expectEqualStrings(blocks[0].text, clipboard.text orelse return error.MissingCodeCopy);
+    try t.expect(!pane.selection.selection.dragging);
+
+    // Activation targets the owning block, even after clipping the rows.
+    var enter = ui.KeyEvent{ .key = .enter };
+    try t.expect(!buttons[1].dispatchEvent(&enter));
+    try t.expectEqualStrings("run", clipboard.text.?);
     const first_row = blocks[0].content_start_row;
+    try pane.layout(48, pane.content_top + first_row + 1);
+    try window.paintFrame();
+    try t.expect(pane.viewport < blocks[0].content_end_row);
+    const clipped = window.document().findByAttribute("data-code-block", "0") orelse return error.MissingCopyButton;
+    var space = ui.KeyEvent{ .key = .{ .char = ' ' } };
+    try t.expect(!clipped.dispatchEvent(&space));
+    try t.expectEqualStrings(blocks[0].text, clipboard.text.?);
+
+    // Remount with the top padding offscreen and select the first command.
     try pane.layout(48, 12);
     for (0..first_row) |_| try t.expect(try pane.handleKey(&.{ .key = .down }));
     try window.paintFrame();
+    pointer = .{ .kind = .move, .x = list_left + 1, .y = pane.content_top };
+    _ = try window.dispatchMouseAt(&pointer);
+    try window.paintFrame();
     try t.expectEqual(first_row, pane.scroll);
     const visible = window.grid();
+    try t.expect(std.mem.indexOfScalar(u32, visible.cluster, '⧉') == null);
     try t.expectEqual(page, visible.bg[visible.index(list_left - 1, pane.content_top)]);
     try t.expectEqual(code, visible.bg[visible.index(list_left, pane.content_top)]);
     var drag = ui.MouseEvent{ .kind = .down, .button = .left, .x = list_left + 1, .y = pane.content_top };
@@ -664,7 +716,8 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try tmp.dir.writeFile(io, .{ .sub_path = "user/pub.user-ext-1.0.0/package.json", .data =
                 \\{"name":"user-ext","publisher":"pub","version":"2.0.0","engines":{"vscode":"*"},"displayName":"User Ext","description":"User extension.","extensionDependencies":["pub.system-ext"]}
             });
-            try tmp.dir.writeFile(io, .{ .sub_path = "user/pub.user-ext-1.0.0/README.md", .data = "# User extension guide\n\nHello from README." });
+            const readme = "# User extension guide\n\nHello from README.\n\n```sh\ngit clone\n```";
+            try tmp.dir.writeFile(io, .{ .sub_path = "user/pub.user-ext-1.0.0/README.md", .data = readme });
             try tmp.dir.writeFile(io, .{ .sub_path = "user/pub.user-ext-1.0.0/CHANGELOG.md", .data = "# Changes\n\nVersion two." });
             var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
             const path_length = try tmp.dir.realPath(io, &path_buffer);
@@ -781,7 +834,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try std.testing.expectEqualStrings("pub.user-ext", @import("../../browser/extensionEditor.zig").fromTab(active).?.input.identifier);
             const detail = @import("../../browser/extensionEditor.zig").fromTab(active) orelse return error.TestUnexpectedResult;
             try std.testing.expectEqual(@as(*anyopaque, @ptrCast(detail)), active.interface().getControl().?);
-            try std.testing.expectEqualStrings("# User extension guide\n\nHello from README.", detail.readme);
+            try std.testing.expectEqualStrings(readme, detail.readme);
             // Select a substring of the rendered README instead of its Markdown
             // source. The existing clipboard service receives only that substring.
             try renderFrame(workbench, &out.writer);
@@ -813,6 +866,26 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try std.testing.expectEqualStrings("User Ext", workbench.clipboard_service.text.?);
             workbench.ui_window.document().text_selection.clear();
             try renderFrame(workbench, &out.writer);
+
+            // Exercise the actual workbench clipboard and timed copy feedback
+            // before switching tabs while the flash is still active.
+            const block = layout.code_blocks[0];
+            const body = detail.body.?.boundingRect();
+            const text_x = body.x.snap() + 2;
+            const text_y = body.y.snap() + detail.content_top + block.content_start_row - detail.scroll;
+            try dispatchWindowPointer(workbench, .{ .kind = .move, .x = text_x, .y = text_y });
+            try renderFrame(workbench, &out.writer);
+            const button = workbench.ui_window.document().findByAttribute("data-code-block-copy", "true") orelse return error.MissingCopyButton;
+            const copy_rect = button.boundingRect();
+            const copy_x = copy_rect.x.snap();
+            const copy_y = copy_rect.y.snap();
+            try dispatchWindowPointer(workbench, .{ .kind = .down, .button = .left, .x = copy_x, .y = copy_y });
+            try renderFrame(workbench, &out.writer);
+            try dispatchWindowPointer(workbench, .{ .kind = .up, .button = .left, .x = copy_x, .y = copy_y });
+            try std.testing.expectEqualStrings("git clone", workbench.clipboard_service.text.?);
+            try renderFrame(workbench, &out.writer);
+            const flashed = workbench.ui_window.grid();
+            try std.testing.expectEqual(ui.cell.packColor(detail.selection.feedback.?.colors.background), flashed.bg[flashed.index(text_x, text_y)]);
 
             try std.testing.expectEqual(@as(usize, 4), detail.template.?.navbar.actions.items.len);
             // Real clicks span frames. A redraw must preserve the pressed

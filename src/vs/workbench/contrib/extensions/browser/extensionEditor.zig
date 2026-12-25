@@ -13,8 +13,10 @@
 // wraps at widget boundaries and the navbar reserves a row for its border.
 // Sponsor and remote badges are not represented by the terminal model.
 // The shared Markdown document layout replaces the README/changelog webviews.
-// Each padded pre background spans the visible part of its block behind the
-// virtual text rows, leaving list markers and quote gutters outside it.
+// Minecode also uses the file preview's hover copy button for code blocks
+// in the extension document. Upstream's script-free details webview omits it.
+// The padded container owns its virtual rows, with list and quote gutters
+// extending outside its background.
 // Dependencies and extension packs use the same Markdown projection instead
 // of browser trees/grids. Terminal view helpers handle Markdown scrolling,
 // selection and theme changes. Local or gallery manifest/README/changelog data is displayed without
@@ -38,6 +40,7 @@ const features = @import("extensionFeaturesTab.zig");
 const list = @import("extensionsList.zig");
 const markdown = @import("../../../../editor/common/markdown/markdownTerminalRenderer.zig");
 const document = @import("../../../../../extensions/markdown-language-features/src/preview/documentRenderer.zig");
+const preview_dom = @import("../../../../../extensions/markdown-language-features/preview-src/index.zig");
 const mermaid_renderer = @import("../../../../../extensions/mermaid-markdown-features/preview-src/markdown/index.zig");
 const app_theme = @import("../../../../platform/theme/common/theme.zig");
 const theme = @import("../../../browser/themeColors.zig");
@@ -234,6 +237,7 @@ pub const ExtensionEditor = struct {
             if (self.icon_images) |icons| icons.setRemoteFetch(.{ .context = self, .fetch = fetchRemoteImage });
             self.images.setRemoteFetch(.{ .context = self, .fetch = fetchRemoteImage });
         }
+        self.selection.repaint_rows = .{ .context = self, .notify = flashChanged };
         self.setThemeColors(null);
         if (input.snapshot.state == .Uninstalled and window != null) try self.requestRemote();
         try self.update();
@@ -243,7 +247,6 @@ pub const ExtensionEditor = struct {
     }
 
     pub fn deinit(self: *ExtensionEditor) void {
-        self.selection.clear();
         if (self.listener) |listener| listener.dispose();
         if (self.tokenization_listener) |listener| {
             TokenizationRegistry.instance.unsubscribe(listener);
@@ -505,17 +508,18 @@ pub const ExtensionEditor = struct {
     }
 
     fn clearContent(self: *ExtensionEditor) void {
-        if (self.selection_area == .body) self.selection.clear();
         if (self.content_layout) |*document_layout| document_layout.deinit();
         self.content_layout = null;
+        // Cancelling a copy flash can synchronously notify the view.
+        if (self.selection_area == .body) self.selection.clear();
         if (self.content) |*content| content.deinit();
         self.content = null;
     }
 
     fn clearAdditionalDetails(self: *ExtensionEditor) void {
-        if (self.selection_area == .additional) self.selection.clear();
         if (self.additional_layout) |*document_layout| document_layout.deinit();
         self.additional_layout = null;
+        if (self.selection_area == .additional) self.selection.clear();
         if (self.additional_content) |*content| content.deinit();
         self.additional_content = null;
     }
@@ -1171,6 +1175,21 @@ pub const ExtensionEditor = struct {
         };
         self.renderTemplateSafe();
         self.renderActiveViewSafe();
+    }
+
+    fn flashChanged(context: *anyopaque) void {
+        const self: *ExtensionEditor = @ptrCast(@alignCast(context));
+        if (self.selectionDocument() != null) self.renderActiveViewSafe();
+    }
+
+    fn copyCodeBlock(self: *ExtensionEditor, index: usize) void {
+        const document_layout = if (self.content_layout) |*value| value else return;
+        const clipboard = self.clipboard orelse return;
+        if (self.selection_area != .body) {
+            self.selection.clear();
+            self.selection_area = .body;
+        }
+        preview_dom.copyCodeBlock(document_layout, index, clipboard, &self.selection);
     }
 
     fn selectionDocument(self: *ExtensionEditor) ?*document.Document {
@@ -1910,7 +1929,11 @@ pub const ExtensionEditor = struct {
         );
         const content = scroll.contentNode();
         const start = @min(self.scroll, layout_value.rows.len);
-        try renderSelectedDocumentDom(doc, content, layout_value, start, self.viewport, 0, start, document_width, fg, colors.dim, self.codeBackground(), if (self.selection_area == .body) &self.selection else &.{}, colors.active_selection);
+        const copy_button: ?preview_dom.CopyButton = if (self.clipboard != null) .{
+            .listener = preview_dom.copyListener(self, copyCodeBlock),
+            .hover_background = if (self.palette) |palette| palette.colorOptional("toolbar.hoverBackground") else null,
+        } else null;
+        try renderSelectedDocumentDom(doc, content, layout_value, start, self.viewport, 0, start, document_width, fg, colors.dim, self.codeBackground(), copy_button, if (self.selection_area == .body) &self.selection else &.{}, colors.active_selection);
         try self.appendImageNodes(doc, content, layout_value, start, self.viewport, 0);
     }
 
@@ -1954,7 +1977,7 @@ pub const ExtensionEditor = struct {
         for (0..self.viewport) |row| try appendGlyph(doc, layer, 0, row, '│', .{ .color = colors.dim });
         const content = scroll.contentNode();
         const start = @min(self.additional_scroll, layout_value.rows.len);
-        try renderSelectedDocumentDom(doc, content, layout_value, start, self.viewport, 0, start, additional_width, foreground, colors.dim, self.codeBackground(), if (self.selection_area == .additional) &self.selection else &.{}, colors.active_selection);
+        try renderSelectedDocumentDom(doc, content, layout_value, start, self.viewport, 0, start, additional_width, foreground, colors.dim, self.codeBackground(), null, if (self.selection_area == .additional) &self.selection else &.{}, colors.active_selection);
     }
 
     fn renderFeatureRows(self: *ExtensionEditor, colors: list.Colors, foreground: ui.Color, background: ui.Color, feature_width: usize) !void {
@@ -2428,58 +2451,48 @@ fn resolveExtensionMarkdownColor(context: *anyopaque, id: []const u8) ?ui.Color 
 /// Mount visible Markdown blocks using the same UI table geometry, inline
 /// formatting and selection columns as the file preview.
 pub fn renderDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const document.Document, scroll: usize, viewport: usize, left: usize, top: usize, width: usize, foreground: ui.Color, dim: ui.Color) !void {
-    return renderSelectedDocumentDom(doc, parent, layout, scroll, viewport, left, top, width, foreground, dim, null, &.{}, .{ .r = 38, .g = 79, .b = 120 });
+    return renderSelectedDocumentDom(doc, parent, layout, scroll, viewport, left, top, width, foreground, dim, null, null, &.{}, .{ .r = 38, .g = 79, .b = 120 });
 }
 
-fn renderSelectedDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const document.Document, scroll: usize, viewport: usize, left: usize, top: usize, width: usize, foreground: ui.Color, dim: ui.Color, code_background: ?ui.Color, selection: *const ui.text_selection.Projection, selection_color: ui.Color) !void {
+fn renderSelectedDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const document.Document, scroll: usize, viewport: usize, left: usize, top: usize, width: usize, foreground: ui.Color, dim: ui.Color, code_background: ?ui.Color, copy_button: ?preview_dom.CopyButton, selection: *const ui.text_selection.Projection, selection_color: ui.Color) !void {
     std.debug.assert(parent.ownerDocument() == doc);
     if (width == 0 or viewport == 0) return;
     const start = @min(scroll, layout.rows.len);
     const end = @min(layout.rows.len, start + viewport);
-    // DEFAULT_MARKDOWN_STYLES applies padding to the whole pre. The virtual
-    // rows include their list/quote prefixes for selection, so their origins
-    // differ from the block's left edge.
-    for (layout.code_blocks) |block| {
-        if (block.start_row >= end) break;
-        if (block.end_row <= start) continue;
-        const background = layout.rows[block.content_start_row].background orelse code_background orelse continue;
-        const block_width = width -| 2 -| block.indent;
-        if (block_width == 0) continue;
-        const first = @max(start, block.start_row);
-        const backdrop = try doc.createElement(.div);
-        try backdrop.setStyle(.{
-            .position = .absolute,
-            .left = cellsDim(left + 1 + block.indent),
-            .top = cellsDim(top + (first - start)),
-            .width = cellsDim(block_width),
-            .height = cellsDim(@min(end, block.end_row) - first),
-            .background = background,
-            .user_select = .none,
-        });
-        _ = try parent.appendChild(backdrop);
-    }
     var renderer: markdown.Dom = .{};
+    var blocks: preview_dom.CodeBlocks = .{
+        .left = left + 1,
+        .top = top,
+        .width = width -| 2,
+        .first_row = start,
+        .end_row = end,
+        .background = code_background,
+        .copy_button = copy_button,
+    };
     for (layout.rows[start..end], 0..) |row, index| {
-        if (row.padding) continue;
         const row_start = 1 + row.indent;
-        if (row_start >= width) continue;
-        const code = row.block.kind == .code_block;
+        const code = row.block.kind == .code_block and row.block.id != 0;
+        if (!code and row_start >= width) continue;
         const right_padding = if (code) document.code_block_padding else 0;
         const available = width -| row_start -| 1 -| right_padding;
-        const mounted = try renderer.mount(parent, row, row.spans, .{
+        const style: ui.Style = .{
             .position = .absolute,
-            .left = .{ .cells = @floatFromInt(left + row_start) },
-            .top = .{ .cells = @floatFromInt(top + index) },
-            .width = .{ .cells = @floatFromInt(available) },
-            .height = .{ .cells = 1 },
+            .left = cellsDim(left + row_start),
+            .top = cellsDim(top + index),
+            .width = cellsDim(available),
+            .height = cellsDim(1),
             .white_space = .pre,
             .overflow = .hidden,
             .text_overflow = .ellipsis,
             .text_align = row.text_align,
             .color = foreground,
-            .background = if (code) null else row.background,
+            .background = row.background,
             .user_select = .text,
-        }, dim);
+        };
+        const mounted = if (code)
+            try blocks.mountRow(&renderer, parent, layout, start + index, style, dim) orelse continue
+        else
+            try renderer.mount(parent, row, row.spans, style, dim);
         if (!row.rule) try selection.paintProjectedRow(mounted.outer, start + index, 0, available, selection_color, row.copy_info);
         try mounted.append();
     }
