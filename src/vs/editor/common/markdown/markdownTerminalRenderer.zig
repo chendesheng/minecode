@@ -26,6 +26,8 @@
 //!  * list and item nodes group projected rows with display: contents.
 //!    The UI list counters and markers are included in row text so that
 //!    offscreen wrapping, copy and hit testing use the same columns;
+//!  * document previews group the visible rows of a code block in one
+//!    pre > code pair. Each virtual line inside code is a positioned span;
 //!  * UI table boxes lay out the columns and paint the grid. Cells wrap at
 //!    browser break opportunities, and a word that cannot fit ends in the
 //!    shared text-overflow marker. The hover caps columns because it does not
@@ -432,8 +434,27 @@ pub const Dom = struct {
     }
 
     pub fn mount(self: *Dom, root: *ui.Node, row: anytype, spans: []const Span, geometry: ui.Style, divider: ui.Color) !Mounted {
-        const doc = root.ownerDocument();
         const parent = try self.parentFor(root, row);
+        const tag: ui.dom.Tag = if (row.rule) .hr else if (row.tag == .summary) .div else row.tag;
+        return self.mountRow(parent, tag, row, spans, geometry, divider);
+    }
+
+    /// Resolve the enclosing list item or disclosure once for a whole
+    /// pre > code block. The pre owns the background and the row positions.
+    pub fn mountCodeBlock(self: *Dom, root: *ui.Node, row: anytype, geometry: ui.Style) !*ui.Node {
+        const parent = try self.parentFor(root, row);
+        const pre = try root.ownerDocument().createElement(.pre);
+        try pre.setStyle(geometry);
+        _ = try parent.appendChild(pre);
+        return wrapper(pre, .code);
+    }
+
+    pub fn mountCodeRow(self: *Dom, code: *ui.Node, row: anytype, geometry: ui.Style, divider: ui.Color) !Mounted {
+        return self.mountRow(code, .span, row, row.spans, geometry, divider);
+    }
+
+    fn mountRow(self: *Dom, parent: *ui.Node, tag: ui.dom.Tag, row: anytype, spans: []const Span, geometry: ui.Style, divider: ui.Color) !Mounted {
+        const doc = parent.ownerDocument();
         var prefix_len: usize = 0;
         var inset: usize = 0;
         var quotes: usize = 0;
@@ -452,7 +473,6 @@ pub const Dom = struct {
             prefix_len += 1;
         }
         const decorated = quotes > 0 or inset > 0 or marker != null;
-        const tag: ui.dom.Tag = if (row.rule) .hr else if (row.tag == .summary) .div else row.tag;
         const outer = try doc.createElement(if (decorated) .div else tag);
         var outer_style = geometry;
         outer_style.border_color = divider;

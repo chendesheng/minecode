@@ -600,6 +600,10 @@ pub fn Tests(comptime terminal_workbench: type, comptime createView: anytype) ty
 
             // The button sits at the top-right corner of the padded code block.
             const container = copy.parent.?;
+            try std.testing.expect(container.isTag(.pre));
+            const code = container.firstChild().?;
+            try std.testing.expect(code.isTag(.code));
+            try std.testing.expectEqual(copy, code.nextSibling().?);
             const block_rect = container.boundingRect();
             const copy_rect = copy.boundingRect();
             try std.testing.expectEqual(block_rect.floatY(), copy_rect.floatY());
@@ -620,7 +624,7 @@ pub fn Tests(comptime terminal_workbench: type, comptime createView: anytype) ty
             // One-cell padding: the first glyph starts two cells inside the pane.
             try std.testing.expectEqual(@as(u32, 'c'), wb.ui_window.grid().cluster[wb.ui_window.grid().index(body_rect.x.snap() + 2, body_rect.y.snap() + code_top)]);
 
-            _ = copy.ownerDocument().setHoverTarget(container);
+            try dispatchWindowPointer(wb, .{ .kind = .move, .x = body_rect.x.snap() + 2, .y = body_rect.y.snap() + code_top });
             try renderFrame(wb, &frame.writer);
             try std.testing.expect(Find.rowWith(wb.ui_window.grid(), allocator, "⧉"));
 
