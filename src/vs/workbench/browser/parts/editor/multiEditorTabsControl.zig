@@ -800,8 +800,8 @@ pub const TabDom = struct {
     }
 
     /// The drop insertion boundary: a one-cell node whose left or right
-    /// protocol stroke marks upstream's `drop-target-left`/`right`.
-    fn borderSegment(self: *TabDom, col: usize, segment: u12, color: ui.Color) !void {
+    /// border marks upstream's `drop-target-left`/`right`.
+    fn borderSegment(self: *TabDom, col: usize, edge: DropEdge, color: ui.Color) !void {
         if (self.height == 0 or col >= self.width) return;
         const node = try self.doc.createElement(.div);
         try node.setStyle(.{
@@ -811,7 +811,7 @@ pub const TabDom = struct {
             .width = .{ .cells = 1 },
             .height = .{ .cells = 1 },
             .pointer_events = .none,
-            .border = if (segment == ui.cell_border.Segment.left)
+            .border = if (edge == .left)
                 .{ .left = border_stroke_cells }
             else
                 .{ .right = border_stroke_cells },
@@ -840,7 +840,7 @@ pub const TabDom = struct {
         if (boundary.cell < self.x or boundary.cell >= strip_end) return;
 
         if (cell_borders) {
-            try self.borderSegment(boundary.cell - self.x, boundary.segment, style.color orelse .{ .r = 245, .g = 245, .b = 245 });
+            try self.borderSegment(boundary.cell - self.x, boundary.edge, style.color orelse .{ .r = 245, .g = 245, .b = 245 });
             return;
         }
 
@@ -848,7 +848,7 @@ pub const TabDom = struct {
         // browser's 2px line. Between tabs it replaces the tab's leading padding;
         // at the end it uses the free cell after the last tab when there is one.
         var cell = boundary.cell;
-        if (boundary.segment == ui.cell_border.Segment.right and boundary.free_cell < strip_end) {
+        if (boundary.edge == .right and boundary.free_cell < strip_end) {
             cell = boundary.free_cell;
         }
         if (cell < self.x or cell >= strip_end) return;
@@ -1594,9 +1594,11 @@ pub fn dropIndexAt(hits: []const Hit, col: usize, tab_count: usize) usize {
     return tab_count;
 }
 
+const DropEdge = enum { left, right };
+
 const DropBoundary = struct {
     cell: usize,
-    segment: u12,
+    edge: DropEdge,
     /// The first free cell after the boundary, used by the glyph fallback.
     free_cell: usize,
 };
@@ -1606,7 +1608,7 @@ fn dropBoundary(hits: []const Hit, drop_index: usize) ?DropBoundary {
     if (drop_index < hits[0].index) {
         return .{
             .cell = hits[0].start,
-            .segment = ui.cell_border.Segment.left,
+            .edge = .left,
             .free_cell = hits[0].start,
         };
     }
@@ -1614,7 +1616,7 @@ fn dropBoundary(hits: []const Hit, drop_index: usize) ?DropBoundary {
         if (hit.index == drop_index) {
             return .{
                 .cell = hit.start,
-                .segment = ui.cell_border.Segment.left,
+                .edge = .left,
                 .free_cell = hit.start,
             };
         }
@@ -1624,7 +1626,7 @@ fn dropBoundary(hits: []const Hit, drop_index: usize) ?DropBoundary {
     if (last.end == 0) return null;
     return .{
         .cell = last.end - 1,
-        .segment = ui.cell_border.Segment.right,
+        .edge = .right,
         .free_cell = last.end,
     };
 }
