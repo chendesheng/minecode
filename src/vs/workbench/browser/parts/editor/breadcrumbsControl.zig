@@ -86,33 +86,33 @@ pub const Host = struct {
     open_editor_type_picker: ?*const fn (context: *anyopaque, anchor_x: usize, opening_press: bool) anyerror!void = null,
 };
 
-const base_background = ui.cell.PaintStyle{
-    .fg = ui.cell.packColor(.{ .r = 204, .g = 204, .b = 204 }),
-    .bg = ui.cell.packColor(.{ .r = 37, .g = 37, .b = 38 }),
+const base_background = ui.Style{
+    .color = .{ .r = 204, .g = 204, .b = 204 },
+    .background = .{ .r = 37, .g = 37, .b = 38 },
 };
-const base_inactive_background = ui.cell.PaintStyle{
-    .fg = ui.cell.packColor(.{ .r = 150, .g = 150, .b = 150 }),
-    .bg = ui.cell.packColor(.{ .r = 37, .g = 37, .b = 38 }),
+const base_inactive_background = ui.Style{
+    .color = .{ .r = 150, .g = 150, .b = 150 },
+    .background = .{ .r = 37, .g = 37, .b = 38 },
 };
-const base_focused_style = ui.cell.PaintStyle{
-    .fg = ui.cell.packColor(.{ .r = 255, .g = 255, .b = 255 }),
-    .bg = ui.cell.packColor(.{ .r = 37, .g = 37, .b = 38 }),
+const base_focused_style = ui.Style{
+    .color = .{ .r = 255, .g = 255, .b = 255 },
+    .background = .{ .r = 37, .g = 37, .b = 38 },
 };
-const base_focused_selected_style = ui.cell.PaintStyle{
-    .fg = ui.cell.packColor(.{ .r = 255, .g = 255, .b = 255 }),
-    .bg = ui.cell.packColor(.{ .r = 37, .g = 37, .b = 38 }),
+const base_focused_selected_style = ui.Style{
+    .color = .{ .r = 255, .g = 255, .b = 255 },
+    .background = .{ .r = 37, .g = 37, .b = 38 },
 };
-const base_hovered_style = ui.cell.PaintStyle{
-    .fg = ui.cell.packColor(.{ .r = 255, .g = 255, .b = 255 }),
-    .bg = ui.cell.packColor(.{ .r = 37, .g = 37, .b = 38 }),
+const base_hovered_style = ui.Style{
+    .color = .{ .r = 255, .g = 255, .b = 255 },
+    .background = .{ .r = 37, .g = 37, .b = 38 },
 };
-const base_separator_style = ui.cell.PaintStyle{
-    .fg = ui.cell.packColor(.{ .r = 204, .g = 204, .b = 204 }),
-    .bg = ui.cell.packColor(.{ .r = 37, .g = 37, .b = 38 }),
+const base_separator_style = ui.Style{
+    .color = .{ .r = 204, .g = 204, .b = 204 },
+    .background = .{ .r = 37, .g = 37, .b = 38 },
 };
-const base_icon_style = ui.cell.PaintStyle{
-    .fg = ui.cell.packColor(.{ .r = 180, .g = 180, .b = 180 }),
-    .bg = ui.cell.packColor(.{ .r = 37, .g = 37, .b = 38 }),
+const base_icon_style = ui.Style{
+    .color = .{ .r = 180, .g = 180, .b = 180 },
+    .background = .{ .r = 37, .g = 37, .b = 38 },
 };
 
 pub const BreadcrumbsControl = struct {
@@ -405,33 +405,34 @@ pub const BreadcrumbsControl = struct {
         var separator_style = base_separator_style;
         var icon_style = base_icon_style;
         if (self.theme) |colors| {
+            const bg = colors.color("breadcrumb.background", .{ 37, 37, 38 });
             background = .{
-                .fg = ui.cell.packColor(colors.color("breadcrumb.foreground", .{ 204, 204, 204 })),
-                .bg = ui.cell.packColor(colors.color("breadcrumb.background", .{ 37, 37, 38 })),
+                .color = colors.color("breadcrumb.foreground", .{ 204, 204, 204 }),
+                .background = bg,
             };
             inactive_background = .{
-                .fg = ui.cell.packColor(colors.color("descriptionForeground", .{ 150, 150, 150 })),
-                .bg = ui.cell.packColor(colors.color("breadcrumb.background", .{ 37, 37, 38 })),
+                .color = colors.color("descriptionForeground", .{ 150, 150, 150 }),
+                .background = bg,
             };
             focused_style = .{
-                .fg = ui.cell.packColor(colors.color("breadcrumb.focusForeground", .{ 255, 255, 255 })),
-                .bg = ui.cell.packColor(colors.color("breadcrumb.background", .{ 37, 37, 38 })),
+                .color = colors.color("breadcrumb.focusForeground", .{ 255, 255, 255 }),
+                .background = bg,
             };
             focused_selected_style = .{
-                .fg = ui.cell.packColor(colors.color("breadcrumb.activeSelectionForeground", .{ 255, 255, 255 })),
-                .bg = ui.cell.packColor(colors.color("breadcrumb.background", .{ 37, 37, 38 })),
+                .color = colors.color("breadcrumb.activeSelectionForeground", .{ 255, 255, 255 }),
+                .background = bg,
             };
             hovered_style = .{
-                .fg = ui.cell.packColor(colors.color("breadcrumb.focusForeground", .{ 255, 255, 255 })),
-                .bg = ui.cell.packColor(colors.color("breadcrumb.background", .{ 37, 37, 38 })),
+                .color = colors.color("breadcrumb.focusForeground", .{ 255, 255, 255 }),
+                .background = bg,
             };
             separator_style = .{
-                .fg = ui.cell.packColor(colors.color("breadcrumb.foreground", .{ 204, 204, 204 })),
-                .bg = ui.cell.packColor(colors.color("breadcrumb.background", .{ 37, 37, 38 })),
+                .color = colors.color("breadcrumb.foreground", .{ 204, 204, 204 }),
+                .background = bg,
             };
             icon_style = .{
-                .fg = ui.cell.packColor(colors.color("symbolIcon.fileForeground", .{ 180, 180, 180 })),
-                .bg = ui.cell.packColor(colors.color("breadcrumb.background", .{ 37, 37, 38 })),
+                .color = colors.color("symbolIcon.fileForeground", .{ 180, 180, 180 }),
+                .background = bg,
             };
         }
         const base = if (active_group) background else inactive_background;
@@ -469,7 +470,7 @@ pub const BreadcrumbsControl = struct {
             .width = .{ .cells = @floatFromInt(width) },
             .height = .{ .cells = 1 },
             .overflow = .hidden,
-            .background = ui.cell.unpackColor(base.bg),
+            .background = base.background,
         });
         row.clearChildren();
         self.editor_type_hit = null;
@@ -488,7 +489,7 @@ pub const BreadcrumbsControl = struct {
                 try self.widget.drawDom(doc, row, x, breadcrumbs_w, style, self.focused);
                 self.editor_type_hit = .{ .start = x + breadcrumbs_w, .end = x + breadcrumbs_w + button_w };
 
-                const btn_color = if (self.editor_type_hovered and active_group) focused_style.fg else base.fg;
+                const btn_color = if (self.editor_type_hovered and active_group) focused_style.color else base.color;
                 const btn = try doc.createElement(.div);
                 try btn.setStyle(.{
                     .position = .absolute,
@@ -500,13 +501,13 @@ pub const BreadcrumbsControl = struct {
                     .align_items = .center,
                     .white_space = .pre,
                     .overflow = .hidden,
-                    .background = ui.cell.unpackColor(base.bg),
+                    .background = base.background,
                     .pointer = .pointer,
                 });
                 // " " + label + " " + chevron + ": only the label clips; the
                 // chevron stays visible at the right edge.
                 const lead = try doc.createText(" ");
-                try lead.setStyle(.{ .color = ui.cell.unpackColor(btn_color) });
+                try lead.setStyle(.{ .color = btn_color });
                 _ = try btn.appendChild(lead);
                 const label_w = button_w - overhead;
                 if (label_w > 0) {
@@ -517,7 +518,7 @@ pub const BreadcrumbsControl = struct {
                         .white_space = .pre,
                         .overflow = .hidden,
                         .text_overflow = .ellipsis,
-                        .color = ui.cell.unpackColor(btn_color),
+                        .color = btn_color,
                     });
                     _ = try label_line.appendChild(try doc.createText(label));
                     _ = try btn.appendChild(label_line);
@@ -525,7 +526,7 @@ pub const BreadcrumbsControl = struct {
                 const suffix = try std.fmt.allocPrint(self.allocator, " {s} ", .{chevron});
                 defer self.allocator.free(suffix);
                 const tail = try doc.createText(suffix);
-                try tail.setStyle(.{ .color = ui.cell.unpackColor(btn_color) });
+                try tail.setStyle(.{ .color = btn_color });
                 _ = try btn.appendChild(tail);
                 _ = try row.appendChild(btn);
                 return;

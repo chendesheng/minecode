@@ -62,10 +62,10 @@ test "breadcrumbsWidget draws items, separators and hits" {
     try widget.setItems(&items);
     const style = Style{
         .background = .{},
-        .item = .{ .attrs = 0 },
-        .focused = .{ .attrs = ui.cell.Attr.underline },
-        .focused_selected = .{ .attrs = ui.cell.Attr.underline },
-        .hovered = .{ .attrs = ui.cell.Attr.underline },
+        .item = .{},
+        .focused = .{ .underline = true },
+        .focused_selected = .{ .underline = true },
+        .hovered = .{ .underline = true },
         .separator = .{},
         .icon = .{},
     };

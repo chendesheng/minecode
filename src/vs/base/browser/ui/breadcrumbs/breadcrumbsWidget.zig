@@ -15,7 +15,7 @@
 //   The 80% maximum item width from editortitlecontrol.css is measured in
 //   whole cells; overflowing icon labels use the UI text ellipsis.
 // - The separator is the cell glyph `>` instead of the codicon chevron.
-// - Hover/focus colors and the underline come from direct `PaintStyle`s. An
+// - Hover/focus colors and the underline come from `ui.Style`. An
 //   item's icon is either one Nerd Font file glyph with its own colour (the
 //   Explorer's table, supplied by the control) or pre-rendered symbol text.
 //
@@ -25,8 +25,6 @@
 const std = @import("std");
 const ui = @import("ui");
 const Emitter = @import("../../../common/event.zig").Emitter;
-
-const PaintStyle = ui.cell.PaintStyle;
 
 pub const ItemKind = enum { file, folder, symbol, placeholder };
 
@@ -62,15 +60,15 @@ pub const Hit = struct {
 };
 
 pub const Style = struct {
-    background: PaintStyle,
-    item: PaintStyle,
-    focused: PaintStyle,
-    focused_selected: PaintStyle,
-    hovered: PaintStyle,
-    separator: PaintStyle,
+    background: ui.Style,
+    item: ui.Style,
+    focused: ui.Style,
+    focused_selected: ui.Style,
+    hovered: ui.Style,
+    separator: ui.Style,
     /// Separator artwork centered in the three-cell separator slot.
     separator_text: []const u8 = " > ",
-    icon: PaintStyle,
+    icon: ui.Style,
 };
 
 pub const separator_width: usize = 3;
@@ -324,7 +322,7 @@ pub const BreadcrumbsWidget = struct {
             .initial_scroll_left = self.scroll.offset,
             .scrollbar = false,
             .handle_mouse_wheel = false,
-            .background = ui.cell.unpackColor(style.background.bg),
+            .background = style.background.background,
         });
         const root = viewport.contentNode();
         var col = paddingLeft(width);
@@ -357,11 +355,9 @@ pub const BreadcrumbsWidget = struct {
                         var buffer: [4]u8 = undefined;
                         const length = std.unicode.utf8Encode(icon.codepoint, &buffer) catch 0;
                         if (length > 0) {
-                            _ = try textSpan(doc, root, col, buffer[0..length], .{
-                                .fg = ui.cell.packColor(icon.color),
-                                .bg = style.icon.bg,
-                                .attrs = style.icon.attrs,
-                            }, null);
+                            var glyph_style = style.icon;
+                            glyph_style.color = icon.color;
+                            _ = try textSpan(doc, root, col, buffer[0..length], glyph_style, null);
                             icon_width = 1;
                         }
                     }
@@ -395,7 +391,7 @@ fn textSpan(
     parent: *ui.Node,
     left: usize,
     value: []const u8,
-    paint: PaintStyle,
+    paint: ui.Style,
     background: ?ui.Color,
 ) !*ui.Node {
     const span = try doc.createElement(.span);
@@ -408,11 +404,11 @@ fn textSpan(
         .overflow = .hidden,
         .background = background,
         .pointer = .pointer,
-        .color = ui.cell.unpackColor(paint.fg),
-        .bold = paint.attrs & ui.cell.Attr.bold != 0,
-        .italic = paint.attrs & ui.cell.Attr.italic != 0,
-        .dim = paint.attrs & ui.cell.Attr.dim != 0,
-        .underline = paint.attrs & ui.cell.Attr.underline != 0,
+        .color = paint.color,
+        .bold = paint.bold,
+        .italic = paint.italic,
+        .dim = paint.dim,
+        .underline = paint.underline,
     });
     _ = try span.appendChild(try doc.createText(value));
     _ = try parent.appendChild(span);
@@ -456,18 +452,18 @@ test "breadcrumbs widget: disabled hits, focus order and focused selection" {
         .height = .{ .cells = 1 },
     });
     doc.setRoot(root);
-    const red = PaintStyle{ .fg = ui.cell.packColor(.{ .r = 10, .g = 0, .b = 0 }) };
-    const green = PaintStyle{ .fg = ui.cell.packColor(.{ .r = 0, .g = 10, .b = 0 }) };
-    const blue = PaintStyle{ .fg = ui.cell.packColor(.{ .r = 0, .g = 0, .b = 10 }) };
-    const cyan = PaintStyle{ .fg = ui.cell.packColor(.{ .r = 0, .g = 10, .b = 10 }) };
+    const red = ui.Style{ .color = .{ .r = 10, .g = 0, .b = 0 } };
+    const green = ui.Style{ .color = .{ .r = 0, .g = 10, .b = 0 } };
+    const blue = ui.Style{ .color = .{ .r = 0, .g = 0, .b = 10 } };
+    const cyan = ui.Style{ .color = .{ .r = 0, .g = 10, .b = 10 } };
     const style = Style{
-        .background = PaintStyle{},
+        .background = .{},
         .item = red,
         .focused = green,
         .focused_selected = blue,
         .hovered = cyan,
-        .separator = PaintStyle{},
-        .icon = PaintStyle{},
+        .separator = .{},
+        .icon = .{},
     };
 
     widget.setFocused(0);
@@ -475,14 +471,14 @@ test "breadcrumbs widget: disabled hits, focus order and focused selection" {
     widget.hovered = 1;
     try widget.drawDom(doc, root, 0, 20, style, true);
     try surface.paintFrame();
-    try std.testing.expectEqual(blue.fg, surface.grid().fg[surface.grid().index(1, 0)]);
+    try std.testing.expectEqual(ui.cell.packColor(blue.color.?), surface.grid().fg[surface.grid().index(1, 0)]);
 
     widget.setSelection(null);
     widget.hovered = 0;
     root.clearChildren();
     try widget.drawDom(doc, root, 0, 20, style, true);
     try surface.paintFrame();
-    try std.testing.expectEqual(green.fg, surface.grid().fg[surface.grid().index(1, 0)]);
+    try std.testing.expectEqual(ui.cell.packColor(green.color.?), surface.grid().fg[surface.grid().index(1, 0)]);
 
     try std.testing.expect(widget.hitAt(0) == null);
     try std.testing.expectEqual(@as(?usize, 0), widget.hitAt(1));
