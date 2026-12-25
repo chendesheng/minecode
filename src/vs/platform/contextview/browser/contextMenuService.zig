@@ -35,7 +35,7 @@ pub const IContextMenuService = struct {
 pub const context_menu_service_id = @import("../../instantiation/common/instantiation.zig").ServiceIdentifier(IContextMenuService, "contextMenuService");
 
 pub const ContextMenuService = struct {
-    pub const overlay_z_index: i32 = 100;
+    pub const overlay_z_index: i32 = ui.contextmenu.overlay_z_index;
     pub const cursor_priority: i32 = 200;
 
     disposed: bool = false,
@@ -43,7 +43,6 @@ pub const ContextMenuService = struct {
     window: ?*ui.Window = null,
     focus: ?*Emitter(bool) = null,
     blur: ?@import("../../../base/common/event.zig").SignalSubscription = null,
-    overlay: ?ui.Window.OverlayRegistration = null,
     cursor_provider: ?ui.Window.CursorRegistration = null,
     theme: ui.ContextMenuTheme = .{},
     icons: ?IIconPresenter = null,
@@ -69,7 +68,10 @@ pub const ContextMenuService = struct {
         self.theme.radio_text = if (presenter) |p| p.resolveIcon(.{ .theme_icon = Codicon.circleFilled, .fallback = defaults.radio_text }) else defaults.radio_text;
         self.theme.submenu_text = if (presenter) |p| p.resolveIcon(.{ .theme_icon = Codicon.menuSubmenu, .fallback = defaults.submenu_text }) else defaults.submenu_text;
         if (self.current) |menu| {
-            if (menu.popup) |popup| popup.options.theme = self.theme;
+            if (menu.popup) |popup| {
+                popup.options.theme = self.theme;
+                popup.syncDom() catch {};
+            }
         }
     }
 
@@ -121,13 +123,8 @@ pub const ContextMenuService = struct {
         try window.addEventListener(self.listeners());
         errdefer self.detachOverlay();
         if (self.focus) |focus| self.blur = try focus.listenDisposable(self, onFocusChanged);
-        if (self.overlay == null) {
-            self.overlay = try window.addOverlay(.{
-                .context = self,
-                .paint = paintOverlay,
-                .z_index = overlay_z_index,
-                .modal = true,
-            });
+        if (self.current) |menu| {
+            if (menu.popup) |popup| try popup.mount(window.document());
         }
         if (self.cursor_provider == null) {
             self.cursor_provider = try window.addCursorProvider(.{
@@ -142,9 +139,8 @@ pub const ContextMenuService = struct {
         if (self.blur) |listener| listener.dispose();
         self.blur = null;
         if (self.window) |window| _ = window.removeEventListener(self.listeners());
-        if (self.overlay) |reg| {
-            self.overlay = null;
-            if (self.window) |window| window.removeOverlay(reg);
+        if (self.current) |menu| {
+            if (menu.popup) |popup| popup.unmount();
         }
         if (self.cursor_provider) |reg| {
             self.cursor_provider = null;
@@ -157,11 +153,11 @@ pub const ContextMenuService = struct {
         return if (self.current != null) .suppress else .pass;
     }
 
-    fn paintOverlay(context: *anyopaque, target: ui.Window.OverlayTarget) anyerror!void {
-        const self: *ContextMenuService = @ptrCast(@alignCast(context));
-        if (self.current) |menu| {
-            if (menu.popup) |popup| target.paintContextMenu(popup);
-        }
+    pub fn renderForPresentation(self: *ContextMenuService) void {
+        const menu = self.current orelse return;
+        const popup = menu.popup orelse return;
+        const window = self.window orelse return;
+        popup.mount(window.document()) catch {};
     }
 
     pub fn interface(self: *ContextMenuService) IContextMenuService {
@@ -215,8 +211,9 @@ pub const ContextMenuService = struct {
             menu.deinit();
             return;
         }
-        try self.mountOverlay();
         self.current = menu;
+        errdefer self.current = null;
+        try self.mountOverlay();
         menu.notifyFocus();
         if (self.current != menu) return;
         self.on_did_show_context_menu.fire({}) catch |err| self.errors.report(self.errors.context, err);
@@ -228,6 +225,7 @@ pub const ContextMenuService = struct {
 
     fn finish(self: *ContextMenuService, run_action: bool) void {
         const menu = self.current orelse return;
+        if (menu.popup) |popup| popup.unmount();
         self.current = null;
         self.detachOverlay();
         if (self.window) |window| window.requestPresentation();
@@ -241,7 +239,12 @@ pub const ContextMenuService = struct {
         const menu = self.current orelse return false;
         const mapped = if (menu.map_key) |map_key| map_key(menu.context, event.*) else event.*;
         menu.preview_activation = mapped.key == .enter and mapped.mods.ctrl;
-        if (menu.popup.?.handleKey(&mapped) == .closed) self.finish(true) else menu.notifyFocus();
+        if (menu.popup.?.handleKey(&mapped) == .closed) {
+            self.finish(true);
+        } else {
+            menu.popup.?.syncDom() catch {};
+            menu.notifyFocus();
+        }
         return true;
     }
 
@@ -254,7 +257,12 @@ pub const ContextMenuService = struct {
         }
         pointer.* = menu.popup.?.pointerAt(event.x, event.y);
         menu.preview_activation = false;
-        if (menu.popup.?.handleMouse(event) == .closed) self.finish(true) else menu.notifyFocus();
+        if (menu.popup.?.handleMouse(event) == .closed) {
+            self.finish(true);
+        } else {
+            menu.popup.?.syncDom() catch {};
+            menu.notifyFocus();
+        }
         return true;
     }
 };

@@ -1,6 +1,6 @@
-//! Native-style terminal context menu.
+//! Menu widget rendered through the UI library's DOM and CSS layout engine.
 //!
-//! Terminal adaptation of VS Code's native context-menu API in
+//! Adaptation of VS Code's context-menu API in
 //! `src/vs/base/parts/contextmenu/common/contextmenu.ts` and the
 //! `NativeContextMenuService` popup path:
 //!
@@ -11,15 +11,8 @@
 //!   adds the browser context view's rect anchoring (`layout2d` placement).
 //! - `popup(items, options, on_hide)` mirrors the native `popup` helper.
 //!
-//! There is no OS menu window here. Unlike the browser `Menu` widget, this
-//! context menu is **not part of the DOM** and does not take part in
-//! `Document` focus or event listeners. It paints into a host `CellGrid` like
-//! `Dialog` and the host routes key/mouse events to it while it is open.
-//!
-//! JavaScript closures have no direct Zig equivalent, so `click` and `on_hide`
-//! carry an explicit `context` pointer with the callback. The returned
-//! `*ContextMenu` handle is also a terminal necessity: the host must render it
-//! and feed it input because there is no native menu window.
+//! Each open menu level mounts as a rounded bordered flex-column DOM container
+//! on the owning `ui.Document` (`z_index = 2600`).
 //!
 //! Browser/OS-only behavior is omitted: no shadows or animations, no OS
 //! accessibility, no mnemonic/type-ahead handling, no submenu delay timer, and
@@ -27,15 +20,19 @@
 //! automatically.
 
 const std = @import("std");
+const box = @import("../layout/box.zig");
 const cell = @import("../render/cell.zig");
 const cell_border = @import("../render/cell_border.zig");
 const dom = @import("../dom/dom.zig");
 const event = @import("../dom/event.zig");
+const layout_mod = @import("../layout/layout.zig");
+const paint_mod = @import("../render/paint.zig");
 const style = @import("../style/style.zig");
 
 const Allocator = std.mem.Allocator;
 const CellGrid = cell.CellGrid;
-const PaintStyle = cell.PaintStyle;
+
+pub const overlay_z_index: i32 = 2600;
 
 /// The native `type` field of `IContextMenuItem`.
 pub const ItemType = enum { normal, separator, submenu, checkbox, radio };
@@ -140,18 +137,6 @@ const check_width: usize = 1;
 const check_gap: usize = 1;
 const label_offset: usize = left_padding + check_width + check_gap;
 const right_padding: usize = 1;
-const ellipsis: u21 = 0x2026;
-
-fn putText(grid: *CellGrid, x: usize, y: usize, text: []const u8, paint: cell.PaintStyle) void {
-    var offset: usize = 0;
-    var column = x;
-    while (offset < text.len) {
-        const decoded = dom.decodeAt(text, offset);
-        grid.putCodepoint(column, y, decoded.cp, 1, paint);
-        column += 1;
-        offset += decoded.len;
-    }
-}
 
 const LayoutRect = struct {
     x: usize = 0,
@@ -292,15 +277,64 @@ pub const ContextMenu = struct {
     viewport_cols: usize = 0,
     viewport_rows: usize = 0,
     pressed: Press = .none,
+    mounted_doc: ?*dom.Document = null,
+    mounted_generation: u64 = 0,
+    overlay_root: ?*dom.Node = null,
 
     pub fn deinit(self: *ContextMenu) void {
+        self.unmount();
         self.levels.deinit(self.allocator);
         self.arena.deinit();
         self.allocator.destroy(self);
     }
 
-    /// Paints the menu into a host grid. The caller composites this after its
-    /// normal UI paint and before ANSI encoding.
+    pub fn mount(self: *ContextMenu, doc: *dom.Document) !void {
+        if (self.mounted_doc == doc and self.mounted_generation == doc.generation and self.overlay_root != null) {
+            try self.syncDom();
+            return;
+        }
+        self.unmount();
+        const root = doc.root orelse return error.MissingDocumentRoot;
+        const layer = try doc.createElement(.div);
+        errdefer layer.remove();
+        try layer.setAttribute("role", "menu");
+        _ = try root.appendChild(layer);
+        try doc.addModalLayer(layer);
+        self.mounted_doc = doc;
+        self.mounted_generation = doc.generation;
+        self.overlay_root = layer;
+        try self.syncDom();
+    }
+
+    pub fn unmount(self: *ContextMenu) void {
+        if (self.mounted_doc) |doc| {
+            if (doc.generation == self.mounted_generation) {
+                if (self.overlay_root) |layer| {
+                    doc.removeModalLayer(layer);
+                    layer.remove();
+                }
+            }
+        }
+        self.mounted_doc = null;
+        self.mounted_generation = 0;
+        self.overlay_root = null;
+    }
+
+    pub fn syncDom(self: *ContextMenu) !void {
+        const doc = self.mounted_doc orelse return;
+        if (doc.generation != self.mounted_generation) {
+            self.mounted_doc = null;
+            self.overlay_root = null;
+            return;
+        }
+        const layer = self.overlay_root orelse return;
+        const win = doc.defaultView();
+        const cell_borders = if (win) |w| w.cellBorders() else false;
+        try self.buildDomInto(doc, layer, cell_borders);
+    }
+
+    /// Standalone render helper for unit tests and benchmarks: builds the
+    /// menu's DOM subtree into a scratch document and paints it through `ui`.
     pub fn render(self: *ContextMenu, grid: *CellGrid) void {
         self.renderWithBorderCapabilities(grid, .{});
     }
@@ -310,9 +344,38 @@ pub const ContextMenu = struct {
         grid: *CellGrid,
         caps: cell_border.Capabilities,
     ) void {
+        self.renderIntoGrid(grid, caps) catch {};
+    }
+
+    fn renderIntoGrid(self: *ContextMenu, grid: *CellGrid, caps: cell_border.Capabilities) !void {
         if (!self.open or self.levels.items.len == 0) return;
-        self.layout(grid.cols, grid.rows);
-        for (self.levels.items) |*level| self.paintLevel(grid, level, caps);
+        if (grid.cols == 0 or grid.rows == 0) return;
+        const cell_borders = caps.has(.round);
+
+        var doc = try dom.Document.init(self.allocator, .{ .cols = grid.cols, .rows = grid.rows });
+        defer doc.deinit();
+        var tree = try box.BoxTree.init(self.allocator);
+        defer tree.deinit();
+        tree.cell_borders = cell_borders;
+        doc.setGeometryProvider(tree.geometryProvider());
+        defer doc.setGeometryProvider(null);
+
+        const root = try doc.createElement(.div);
+        try root.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .percent = 100 },
+            .height = .{ .percent = 100 },
+        });
+        doc.setRoot(root);
+
+        const layer = try doc.createElement(.div);
+        _ = try root.appendChild(layer);
+        try self.buildDomInto(&doc, layer, cell_borders);
+        try tree.rebuild(&doc);
+        try layout_mod.layoutTree(&tree, &doc);
+        try paint_mod.paintTreeWithBorderCapabilities(&tree, &doc, grid, caps);
     }
 
     /// Consumes one key while the menu is open. Returns `.closed` only when the
@@ -424,6 +487,7 @@ pub const ContextMenu = struct {
         if (!self.open) return;
         self.open = false;
         self.pressed = .none;
+        self.unmount();
         self.levels.clearRetainingCapacity();
         if (self.on_hide) |hook| hook.callback(hook.context);
     }
@@ -529,94 +593,91 @@ pub const ContextMenu = struct {
     fn relayout(self: *ContextMenu) void {
         if (self.viewport_cols == 0 or self.viewport_rows == 0) return;
         self.layout(self.viewport_cols, self.viewport_rows);
+        if (self.mounted_doc != null) self.syncDom() catch {};
     }
 
-    fn paintLevel(
+    fn buildDomInto(
         self: *ContextMenu,
-        grid: *CellGrid,
+        doc: *dom.Document,
+        layer: *dom.Node,
+        cell_borders: bool,
+    ) !void {
+        layer.clearChildren();
+        try layer.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = 0 },
+            .width = .{ .percent = 100 },
+            .height = .{ .percent = 100 },
+            .z_index = overlay_z_index,
+        });
+        if (!self.open or self.levels.items.len == 0) return;
+        self.layout(doc.cols, doc.rows);
+        for (self.levels.items) |*level| try self.appendLevelDom(doc, layer, level, cell_borders);
+    }
+
+    fn appendLevelDom(
+        self: *const ContextMenu,
+        doc: *dom.Document,
+        layer: *dom.Node,
         level: *const Level,
-        caps: cell_border.Capabilities,
-    ) void {
+        cell_borders: bool,
+    ) !void {
         const rect = level.rect;
         if (rect.width == 0 or rect.height == 0) return;
-        if (rect.x >= grid.cols or rect.y >= grid.rows) return;
-        if (rect.x + rect.width > grid.cols or rect.y + rect.height > grid.rows) return;
+        if (rect.x >= doc.cols or rect.y >= doc.rows) return;
+        if (rect.x + rect.width > doc.cols or rect.y + rect.height > doc.rows) return;
 
-        const frame_rect: style.Rect = style.Rect.fromFloats(@floatFromInt(rect.x), @floatFromInt(rect.y), @floatFromInt(rect.width), @floatFromInt(rect.height));
-        const native_frame = if (caps.has(.round))
-            cell.RoundedCellFrame.capture(grid, frame_rect)
-        else
-            null;
+        const theme = self.options.theme;
+        const frame = try doc.createElement(.div);
+        try frame.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(rect.x) },
+            .top = .{ .cells = @floatFromInt(rect.y) },
+            .width = .{ .cells = @floatFromInt(level.inner_width) },
+            .height = .{ .cells = @floatFromInt(level.visible) },
+            .padding = if (cell_borders) style.EdgeDecl.all(border_cells) else null,
+            .border = style.EdgeDecl.all(border_cells),
+            .border_style = .rounded,
+            .border_color = theme.border,
+            .display = .flex,
+            .flex_direction = .column,
+            .background = theme.background,
+            .color = theme.foreground,
+            .overflow = .hidden,
+        });
+        _ = try layer.appendChild(frame);
 
-        const bg_paint = PaintStyle{
-            .fg = cell.packColor(self.options.theme.foreground),
-            .bg = cell.packColor(self.options.theme.background),
-        };
-        grid.clearLayoutBordersRect(frame_rect);
-        grid.fillLayoutRect(frame_rect, bg_paint);
-
-        const inner_x = rect.x + border_cells;
         var row_index: usize = 0;
         while (row_index < level.visible) : (row_index += 1) {
             const index = level.scroll_top + row_index;
             if (index >= level.items.len) break;
-            const y = rect.y + border_cells + row_index;
-            const item = &level.items[index];
-            self.paintItem(grid, level, item, index, inner_x, y);
-        }
-
-        const frame_paint = PaintStyle{
-            .fg = cell.packColor(self.options.theme.border),
-            .bg = cell.packColor(self.options.theme.background),
-        };
-        if (native_frame) |native| {
-            native.paint(grid, caps, .{ .rgb = self.options.theme.border });
-        } else {
-            grid.paintRoundedFrame(frame_rect, frame_paint);
+            try self.appendItemDom(doc, frame, level, &level.items[index], index);
         }
     }
 
-    fn paintItem(
-        self: *ContextMenu,
-        grid: *CellGrid,
+    fn appendItemDom(
+        self: *const ContextMenu,
+        doc: *dom.Document,
+        frame: *dom.Node,
         level: *const Level,
         item: *const Item,
         index: usize,
-        inner_x: usize,
-        y: usize,
-    ) void {
-        const selected = level.focused != null and level.focused.? == index;
+    ) !void {
         const theme = self.options.theme;
-        const bg = if (selected) theme.selection_background else theme.background;
-
         if (item.type == .separator) {
-            const width = level.inner_width -| 2;
-            if (width == 0) return;
-            const paint = PaintStyle{
-                .fg = cell.packColor(theme.separator),
-                .bg = cell.packColor(bg),
-            };
-            grid.fillGlyphSpan(
-                grid.index(inner_x + 1, y),
-                width,
-                '─',
-                1,
-                paint,
-                false,
-            );
+            const sep = try doc.createElement(.hr);
+            try sep.setStyle(.{
+                .height = .{ .cells = 1 },
+                .flex_shrink = 0,
+                .padding = .{ .left = 1, .right = 1 },
+                .border_color = theme.separator,
+            });
+            _ = try frame.appendChild(sep);
             return;
         }
 
-        if (selected) {
-            grid.fillRect(
-                @floatFromInt(inner_x),
-                @floatFromInt(y),
-                @floatFromInt(level.inner_width),
-                1,
-                .{ .fg = 0, .bg = cell.packColor(bg) },
-            );
-        }
-
+        const selected = level.focused != null and level.focused.? == index;
         const enabled = item.enabled;
         const fg = if (!enabled)
             theme.disabled
@@ -624,56 +685,81 @@ pub const ContextMenu = struct {
             theme.selection_foreground
         else
             theme.foreground;
-        const text_paint = PaintStyle{
-            .fg = cell.packColor(fg),
-            .bg = cell.packColor(bg),
-            .attrs = if (!enabled) cell.Attr.dim else 0,
-        };
 
+        const row = try doc.createElement(.div);
+        try row.setAttribute("role", "menuitem");
+        try row.setStyle(.{
+            .display = .flex,
+            .flex_direction = .row,
+            .align_items = .center,
+            .height = .{ .cells = 1 },
+            .flex_shrink = 0,
+            .padding = .{ .left = left_padding, .right = right_padding },
+            .background = if (selected) theme.selection_background else null,
+            .color = fg,
+            .dim = !enabled,
+            .pointer = if (enabled) .pointer else .default,
+            .overflow = .hidden,
+        });
+        _ = try frame.appendChild(row);
+
+        const indicator = try doc.createElement(.span);
+        try indicator.setStyle(.{
+            .width = .{ .cells = check_width + check_gap },
+            .height = .{ .cells = 1 },
+            .flex_shrink = 0,
+            .white_space = .pre,
+        });
         if (item.checked) {
-            putText(grid, inner_x + left_padding, y, if (item.type == .radio) theme.radio_text else theme.check_text, text_paint);
+            _ = try indicator.appendText(if (item.type == .radio) theme.radio_text else theme.check_text);
         }
+        _ = try row.appendChild(indicator);
+
+        const label = try doc.createElement(.span);
+        try label.setStyle(.{
+            .flex_grow = 1,
+            .flex_shrink = 1,
+            .height = .{ .cells = 1 },
+            .white_space = .nowrap,
+            .overflow = .hidden,
+            .text_overflow = .ellipsis,
+        });
+        if (item.label.len > 0) _ = try label.appendText(item.label);
+        _ = try row.appendChild(label);
 
         const submenu = item.submenu.len > 0;
         const accelerator_width = textWidth(item.accelerator);
-        var content_end = inner_x + level.inner_width -| right_padding;
-        var accelerator_x: ?usize = null;
-        if (submenu) {
-            const arrow_x = content_end -| 1;
-            content_end -|= 2;
-            const arrow_paint = PaintStyle{
-                .fg = cell.packColor(fg),
-                .bg = cell.packColor(bg),
-                .attrs = text_paint.attrs | cell.Attr.dim,
-            };
-            putText(grid, arrow_x, y, theme.submenu_text, arrow_paint);
-        }
-        if (accelerator_width > 0) {
-            const width = accelerator_width;
-            if (content_end >= inner_x + label_offset + 1 + width) {
-                const x = content_end - width;
-                accelerator_x = x;
-                content_end = x -| 1;
-            }
-        }
-
-        const label_x = inner_x + label_offset;
-        const label_width = content_end -| label_x;
-        if (label_width > 0 and item.label.len > 0) {
-            drawLabel(grid, label_x, y, label_width, item.label, text_paint);
-        }
-        if (accelerator_x) |x| {
-            const accelerator_paint = PaintStyle{
-                .fg = cell.packColor(if (!enabled)
+        const content_end = level.inner_width -| right_padding -| (if (submenu) @as(usize, 2) else 0);
+        if (accelerator_width > 0 and content_end >= label_offset + 1 + accelerator_width) {
+            const accel = try doc.createElement(.span);
+            try accel.setStyle(.{
+                .margin = .{ .left = .{ .cells = 1 } },
+                .flex_shrink = 0,
+                .height = .{ .cells = 1 },
+                .white_space = .nowrap,
+                .color = if (!enabled)
                     theme.disabled
                 else if (selected)
                     theme.selection_foreground
                 else
-                    theme.accelerator),
-                .bg = cell.packColor(bg),
-                .attrs = cell.Attr.dim,
-            };
-            drawText(grid, x, y, accelerator_width, item.accelerator, accelerator_paint);
+                    theme.accelerator,
+                .dim = true,
+            });
+            _ = try accel.appendText(item.accelerator);
+            _ = try row.appendChild(accel);
+        }
+
+        if (submenu) {
+            const arrow = try doc.createElement(.span);
+            try arrow.setStyle(.{
+                .margin = .{ .left = .{ .cells = 1 } },
+                .flex_shrink = 0,
+                .height = .{ .cells = 1 },
+                .white_space = .nowrap,
+                .dim = true,
+            });
+            _ = try arrow.appendText(theme.submenu_text);
+            _ = try row.appendChild(arrow);
         }
     }
 
@@ -1048,57 +1134,4 @@ fn textWidth(text: []const u8) usize {
         offset += decoded.len;
     }
     return width;
-}
-
-fn drawText(
-    grid: *CellGrid,
-    x: usize,
-    y: usize,
-    max_width: usize,
-    text: []const u8,
-    paint: PaintStyle,
-) void {
-    var column = x;
-    var offset: usize = 0;
-    while (offset < text.len and column < x + max_width) {
-        const decoded = dom.decodeAt(text, offset);
-        if (decoded.len == 0) break;
-        const width = dom.defaultMeasureWidth(decoded.cp);
-        if (column + width > x + max_width) break;
-        grid.putCodepoint(column, y, decoded.cp, width, paint);
-        column += width;
-        offset += decoded.len;
-    }
-}
-
-fn drawLabel(
-    grid: *CellGrid,
-    x: usize,
-    y: usize,
-    max_width: usize,
-    text: []const u8,
-    paint: PaintStyle,
-) void {
-    if (max_width == 0) return;
-    var column = x;
-    var offset: usize = 0;
-    var truncated = false;
-    while (offset < text.len) {
-        const decoded = dom.decodeAt(text, offset);
-        if (decoded.len == 0) break;
-        const width = dom.defaultMeasureWidth(decoded.cp);
-        if (column + width > x + max_width) {
-            truncated = true;
-            break;
-        }
-        grid.putCodepoint(column, y, decoded.cp, width, paint);
-        column += width;
-        offset += decoded.len;
-    }
-    if (!truncated) return;
-    if (column < x + max_width - 1) {
-        grid.putCodepoint(column, y, ellipsis, 1, paint);
-    } else if (max_width > 0) {
-        grid.putCodepoint(x + max_width - 1, y, ellipsis, 1, paint);
-    }
 }
