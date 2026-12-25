@@ -1,7 +1,8 @@
 // Port of addCodeBlockCopyButtons in
 // vscode/extensions/markdown-language-features/preview-src/index.ts.
 // Virtual rows share one pre > code per block. The sibling button uses the
-// terminal copy glyph and selection flash in place of SVG and a checkmark.
+// themed copy and check codicons. Leaving the pre resets the check instead
+// of the webview timeout, independently of the selection flash.
 // Copy uses the full decoded block because offscreen rows have no DOM nodes.
 const std = @import("std");
 const ui = @import("ui");
@@ -62,83 +63,31 @@ pub const CodeBlocks = struct {
 };
 
 pub const CopyButton = struct {
-    listener: ui.Listener,
+    action: ui.CopyButton.Action,
     hover_background: ?ui.Color,
+    feedback: *ui.CopyButton.State,
 };
 
 fn addCodeBlockCopyButton(code: *ui.Node, index: usize, width: usize, foreground: ?ui.Color, options: CopyButton) !void {
-    const pre = code.parent.?;
-    const doc = pre.ownerDocument();
-    try pre.setHoverStyle(.{ .visibility = .visible });
-    const button = try doc.createElement(.button);
-    try button.setAttribute("type", "button");
-    try button.setAttribute("role", "button");
-    try button.setAttribute("aria-label", "Copy code block");
+    const button = try ui.CopyButton.create(code.parent.?, .{
+        .label = "Copy code block",
+        .left = width -| ui.CopyButton.width -| document.code_block_padding,
+        .cells = @min(width, ui.CopyButton.width),
+        .foreground = foreground,
+        .hover_background = options.hover_background,
+        .state = options.feedback,
+        .index = index,
+    }, options.action);
     try button.setAttribute("data-code-block-copy", "true");
     var index_buffer: [24]u8 = undefined;
-    try button.setAttribute("data-code-block", std.fmt.bufPrint(&index_buffer, "{d}", .{index}) catch unreachable);
-    button.setFocusable(true);
-    const button_width: usize = 2;
-    try button.setStyle(.{
-        .position = .absolute,
-        .left = .{ .cells = @floatFromInt(width -| button_width -| document.code_block_padding) },
-        .top = .{ .cells = 0 },
-        .width = .{ .cells = @floatFromInt(@min(width, button_width)) },
-        .height = .{ .cells = 1 },
-        .visibility = .hidden,
-        .pointer = .pointer,
-        .user_select = .none,
-        .text_align = .center,
-        .color = foreground,
-    });
-    if (options.hover_background) |background| try button.setHoverStyle(.{ .background = background });
-    _ = try button.appendChild(try doc.createText("⧉"));
-    try button.addEventListener(options.listener);
-    _ = try pre.appendChild(button);
+    try button.setAttribute("data-code-block", try std.fmt.bufPrint(&index_buffer, "{d}", .{index}));
 }
 
-pub fn copyListener(owner: anytype, comptime copy: fn (@TypeOf(owner), usize) void) ui.Listener {
-    const Listener = struct {
-        fn activate(context: ?*anyopaque, event: anytype) void {
-            event.preventDefault();
-            event.stopPropagation();
-            const button = event.current_target orelse return;
-            const value = button.getAttribute("data-code-block") orelse return;
-            const index = std.fmt.parseInt(usize, value, 10) catch return;
-            copy(@ptrCast(@alignCast(context orelse return)), index);
-        }
-
-        fn onClick(context: ?*anyopaque, event: *ui.MouseEvent) void {
-            activate(context, event);
-        }
-
-        fn onKeyDown(context: ?*anyopaque, event: *ui.KeyEvent) void {
-            switch (event.key) {
-                .enter => {},
-                .char => |ch| if (ch != ' ') return,
-                .text => |text| if (!std.mem.eql(u8, text, " ")) return,
-                else => return,
-            }
-            activate(context, event);
-        }
-
-        fn stopSelection(_: ?*anyopaque, event: *ui.MouseEvent) void {
-            event.stopPropagation();
-        }
-    };
-    return .{
-        .context = owner,
-        .mouse_down = Listener.stopSelection,
-        .mouse_up = Listener.stopSelection,
-        .click = Listener.onClick,
-        .key_down = Listener.onKeyDown,
-    };
-}
-
-pub fn copyCodeBlock(layout: *const document.Document, index: usize, clipboard: IClipboardService, selection: *ui.text_selection.Projection) void {
-    if (index >= layout.code_blocks.len) return;
-    const block = layout.code_blocks[index];
+pub fn copyCodeBlock(layout: *const document.Document, clipboard: IClipboardService, selection: *ui.text_selection.Projection, button: *ui.CopyButton) void {
+    if (button.index >= layout.code_blocks.len) return;
+    const block = layout.code_blocks[button.index];
     clipboard.writeText(block.text) catch return;
+    button.didCopy();
     if (block.content_end_row > block.content_start_row) {
         selection.flashRows(block.content_start_row, block.content_end_row - 1);
     }

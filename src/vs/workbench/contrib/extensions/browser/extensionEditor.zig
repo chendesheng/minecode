@@ -38,6 +38,7 @@ const css = @import("media/extensionEditor_css.zig");
 const widgets = @import("extensionsWidgets.zig");
 const features = @import("extensionFeaturesTab.zig");
 const list = @import("extensionsList.zig");
+const editor_theme = @import("../../../../editor/common/editorTheme.zig");
 const markdown = @import("../../../../editor/common/markdown/markdownTerminalRenderer.zig");
 const document = @import("../../../../../extensions/markdown-language-features/src/preview/documentRenderer.zig");
 const preview_dom = @import("../../../../../extensions/markdown-language-features/preview-src/index.zig");
@@ -149,6 +150,7 @@ pub const ExtensionEditor = struct {
     additional_layout: ?document.Document = null,
     additional_scroll: usize = 0,
     selection: ui.text_selection.Projection = .{},
+    copy_feedback: ui.CopyButton.State = .{ .theme = editor_theme.copyButtonTheme(null) },
     selection_area: enum { body, additional } = .body,
     clipboard: ?@import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService = null,
     scroll: usize = 0,
@@ -833,6 +835,7 @@ pub const ExtensionEditor = struct {
     fn onNavbarChange(self: *ExtensionEditor, id: Tab, focus: bool) !void {
         _ = focus;
         const template = if (self.template) |*value| value else return;
+        self.copy_feedback.copied = null;
         self.clearContent();
         self.clearAdditionalDetails();
         self.feature_rows.clearRetainingCapacity();
@@ -890,6 +893,7 @@ pub const ExtensionEditor = struct {
     }
 
     pub fn clearInput(self: *ExtensionEditor) void {
+        self.copy_feedback.copied = null;
         self.clearContent();
         self.clearAdditionalDetails();
         self.feature_rows.clearRetainingCapacity();
@@ -938,6 +942,7 @@ pub const ExtensionEditor = struct {
     pub fn setThemeColors(self: *ExtensionEditor, palette: ?*const theme.ThemeColors) void {
         const palette_changed = self.palette != palette;
         self.palette = palette;
+        self.copy_feedback.theme = editor_theme.copyButtonTheme(if (palette) |colors| colors.interface() else null);
         self.selection.feedback = theme.ThemeColors.flashFeedback(palette, self.window);
         // Merman derives its Mermaid palette from dark/light; drop cached
         // diagrams and the resolved README colors when the theme changes.
@@ -1182,14 +1187,15 @@ pub const ExtensionEditor = struct {
         if (self.selectionDocument() != null) self.renderActiveViewSafe();
     }
 
-    fn copyCodeBlock(self: *ExtensionEditor, index: usize) void {
+    fn copyCodeBlock(context: ?*anyopaque, button: *ui.CopyButton) void {
+        const self: *ExtensionEditor = @ptrCast(@alignCast(context.?));
         const document_layout = if (self.content_layout) |*value| value else return;
         const clipboard = self.clipboard orelse return;
         if (self.selection_area != .body) {
             self.selection.clear();
             self.selection_area = .body;
         }
-        preview_dom.copyCodeBlock(document_layout, index, clipboard, &self.selection);
+        preview_dom.copyCodeBlock(document_layout, clipboard, &self.selection, button);
     }
 
     fn selectionDocument(self: *ExtensionEditor) ?*document.Document {
@@ -1874,6 +1880,7 @@ pub const ExtensionEditor = struct {
         const max = if (self.content_layout) |*layout_value| layout_value.maxScroll(self.viewport, false) else 0;
         const next = @min(top, max);
         if (next == self.scroll) return;
+        self.copy_feedback.copied = null;
         self.scroll = next;
         self.renderBody() catch {};
         self.requestPresentation();
@@ -1930,8 +1937,9 @@ pub const ExtensionEditor = struct {
         const content = scroll.contentNode();
         const start = @min(self.scroll, layout_value.rows.len);
         const copy_button: ?preview_dom.CopyButton = if (self.clipboard != null) .{
-            .listener = preview_dom.copyListener(self, copyCodeBlock),
+            .action = .{ .context = self, .callback = copyCodeBlock },
             .hover_background = if (self.palette) |palette| palette.colorOptional("toolbar.hoverBackground") else null,
+            .feedback = &self.copy_feedback,
         } else null;
         try renderSelectedDocumentDom(doc, content, layout_value, start, self.viewport, 0, start, document_width, fg, colors.dim, self.codeBackground(), copy_button, if (self.selection_area == .body) &self.selection else &.{}, colors.active_selection);
         try self.appendImageNodes(doc, content, layout_value, start, self.viewport, 0);

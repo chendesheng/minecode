@@ -85,6 +85,7 @@ fn setPanelTitle(context: *anyopaque, title: []const u8) anyerror!void {
 const ModelContentChanged = @import("../../../../vs/editor/common/textModelEvents.zig").InternalModelContentChangeEvent;
 const viewEvents = @import("../../../../vs/editor/common/viewEvents.zig");
 const ViewEventHandler = @import("../../../../vs/editor/common/viewEventHandler.zig").ViewEventHandler;
+const editor_theme = @import("../../../../vs/editor/common/editorTheme.zig");
 const markdown = @import("../../../../vs/editor/common/markdown/markdownTerminalRenderer.zig");
 const mermaid_renderer = @import("../../../mermaid-markdown-features/preview-src/markdown/index.zig");
 const app_theme = @import("../../../../vs/platform/theme/common/theme.zig");
@@ -183,6 +184,7 @@ pub const MarkdownPreview = struct {
     scroll_disabled: bool = false,
     pending_reveal: bool = false,
     selection: ui.text_selection.Projection = .{},
+    copy_feedback: ui.CopyButton.State = .{ .theme = editor_theme.copyButtonTheme(null) },
 
     monitor: topmost.TopmostLineMonitor = .{},
     monitor_task: dispatch.Task = .{},
@@ -491,6 +493,7 @@ pub const MarkdownPreview = struct {
 
     pub fn setThemeColors(self: *MarkdownPreview, palette: ?*const theme_colors_mod.ThemeColors) void {
         self.theme = palette;
+        self.copy_feedback.theme = editor_theme.copyButtonTheme(if (palette) |colors| colors.interface() else null);
         self.selection.feedback = theme_colors_mod.ThemeColors.flashFeedback(palette, self.window);
         if (self.find_widget) |widget| widget.setTheme(simple_find.Theme.resolve(palette));
         self.dirty = true;
@@ -1061,6 +1064,7 @@ pub const MarkdownPreview = struct {
     }
 
     pub fn close(self: *MarkdownPreview) void {
+        self.copy_feedback.copied = null;
         self.selection.clear();
         self.visible = false;
         self.refresh_timer.cancel();
@@ -1339,6 +1343,7 @@ pub const MarkdownPreview = struct {
     fn setScroll(self: *MarkdownPreview, value: usize, source: ScrollSource) void {
         const clamped = @min(value, self.maxScroll());
         if (clamped == self.scroll) return;
+        self.copy_feedback.copied = null;
         self.scroll = clamped;
         self.dirty = true;
         switch (source) {
@@ -1560,8 +1565,9 @@ pub const MarkdownPreview = struct {
             .end_row = document.rows.len,
             .background = code_background,
             .copy_button = .{
-                .listener = preview_dom.copyListener(self, copyCodeBlock),
+                .action = .{ .context = self, .callback = copyCodeBlock },
                 .hover_background = button_hover_background,
+                .feedback = &self.copy_feedback,
             },
         };
         var row_index = self.scroll;
@@ -1606,9 +1612,10 @@ pub const MarkdownPreview = struct {
         self.dirty = false;
     }
 
-    fn copyCodeBlock(self: *MarkdownPreview, index: usize) void {
+    fn copyCodeBlock(context: ?*anyopaque, button: *ui.CopyButton) void {
+        const self: *MarkdownPreview = @ptrCast(@alignCast(context.?));
         const layout = if (self.document) |*value| value else return;
-        preview_dom.copyCodeBlock(layout, index, self.clipboard orelse return, &self.selection);
+        preview_dom.copyCodeBlock(layout, self.clipboard orelse return, &self.selection, button);
     }
 
     fn placeScrollRoot(self: *MarkdownPreview, holder: *ui.Node, root: *ui.Node) void {
@@ -1669,6 +1676,7 @@ pub const MarkdownPreview = struct {
     }
 
     fn onSourceContentChanged(_: ModelContentChanged, self: *MarkdownPreview) anyerror!void {
+        self.copy_feedback.copied = null;
         self.refresh(false);
     }
 

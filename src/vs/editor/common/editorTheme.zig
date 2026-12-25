@@ -57,6 +57,15 @@ pub fn flashColors(theme: ?IColorTheme) ui.SelectionFlash.Colors {
     };
 }
 
+pub fn copyButtonTheme(theme: ?IColorTheme) ui.CopyButton.Theme {
+    const icons = if (theme) |colors| colors.iconPresenter() else null;
+    return .{
+        .copy = icon_presentation.copyGlyph(icons, false),
+        .check = icon_presentation.copyGlyph(icons, true),
+        .passed = resolveColorOr(theme, "testing.iconPassed", (ui.CopyButton.Theme{}).passed),
+    };
+}
+
 pub fn treeTwistie(theme: ?IColorTheme, expanded: bool) []const u8 {
     return icon_presentation.disclosureGlyph(if (theme) |t| t.iconPresenter() else null, expanded);
 }

@@ -564,6 +564,7 @@ pub fn Tests(comptime terminal_workbench: type, comptime createView: anytype) ty
             const window = try TestWindow.init(allocator, io, &.{path}, 40, 14);
             defer window.deinit();
             const wb = window.workbench;
+            wb.theme_controller.applyThemeSettings();
             try wb.markdown_previews.togglePreview(wb.activePane().?);
             const preview = terminal_markdown_preview.fromTab(wb.activeTab().?).?;
             var frame: std.Io.Writer.Allocating = .init(allocator);
@@ -579,15 +580,6 @@ pub fn Tests(comptime terminal_workbench: type, comptime createView: anytype) ty
                     while (child) |node| : (child = node.nextSibling()) if (copyButton(node)) |found| return found;
                     return null;
                 }
-                fn rowWith(grid: anytype, allocator_: std.mem.Allocator, needle: []const u8) bool {
-                    var row: usize = 0;
-                    while (row < grid.rows) : (row += 1) {
-                        const text = grid.rowText(allocator_, row) catch return false;
-                        defer allocator_.free(text);
-                        if (std.mem.indexOf(u8, text, needle) != null) return true;
-                    }
-                    return false;
-                }
             };
 
             const document = &preview.document.?;
@@ -596,7 +588,7 @@ pub fn Tests(comptime terminal_workbench: type, comptime createView: anytype) ty
             try std.testing.expectEqualStrings("const x = 1;\n\nconst y = 2;", block.text);
             const copy = Find.copyButton(preview.content_root.?) orelse return error.MissingCopyButton;
             try std.testing.expectEqual(ui.Visibility.hidden, copy.computedStyle().visibility);
-            try std.testing.expect(!Find.rowWith(wb.ui_window.grid(), allocator, "⧉"));
+            try std.testing.expect(std.mem.indexOfScalar(u32, wb.ui_window.grid().cluster, '\u{ebcc}') == null);
 
             // The button sits at the top-right corner of the padded code block.
             const container = copy.parent.?;
@@ -626,10 +618,14 @@ pub fn Tests(comptime terminal_workbench: type, comptime createView: anytype) ty
 
             try dispatchWindowPointer(wb, .{ .kind = .move, .x = body_rect.x.snap() + 2, .y = body_rect.y.snap() + code_top });
             try renderFrame(wb, &frame.writer);
-            try std.testing.expect(Find.rowWith(wb.ui_window.grid(), allocator, "⧉"));
-
             const click_x = copy_rect.x.snap();
             const click_y = copy_rect.y.snap();
+            const hovered = wb.ui_window.grid();
+            const start = hovered.index(click_x, click_y);
+            const glyph = start + (std.mem.indexOfScalar(u32, hovered.cluster[start..][0..2], '\u{ebcc}') orelse return error.MissingCopyIcon);
+            const normal = hovered.fg[glyph];
+
+            try dispatchWindowPointer(wb, .{ .kind = .move, .x = click_x, .y = click_y });
             try dispatchWindowPointer(wb, .{ .kind = .down, .button = .left, .x = click_x, .y = click_y });
             try dispatchWindowPointer(wb, .{ .kind = .up, .button = .left, .x = click_x, .y = click_y });
             try std.testing.expectEqualStrings(block.text, wb.clipboard_service.text orelse return error.MissingClipboardText);
@@ -638,6 +634,28 @@ pub fn Tests(comptime terminal_workbench: type, comptime createView: anytype) ty
             const flash = if (preview.selection.feedback) |feedback| feedback.colors.background else (ui.SelectionFlash.Colors{}).background;
             const grid = wb.ui_window.grid();
             try std.testing.expectEqual(ui.cell.packColor(flash), grid.bg[grid.index(body_rect.x.snap() + 2, body_rect.y.snap() + code_top)]);
+            try std.testing.expectEqual(@as(u32, '\u{eab2}'), grid.cluster[glyph]);
+            try std.testing.expectEqual(ui.cell.packColor(.{ .r = 0x73, .g = 0xc9, .b = 0x91 }), grid.fg[glyph]);
+
+            // The row flash remounts the virtual block. Its end must not reset the check.
+            preview.selection.flash.cancel();
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expectEqual(@as(u32, '\u{eab2}'), wb.ui_window.grid().cluster[glyph]);
+            // A newly loaded grammar can also reparse the unchanged document.
+            try preview.forceRefresh();
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expectEqual(@as(u32, '\u{eab2}'), wb.ui_window.grid().cluster[glyph]);
+            // Moving from the button into the code stays inside the same pre.
+            try dispatchWindowPointer(wb, .{ .kind = .move, .x = body_rect.x.snap() + 2, .y = body_rect.y.snap() + code_top });
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expectEqual(@as(u32, '\u{eab2}'), wb.ui_window.grid().cluster[glyph]);
+            try dispatchWindowPointer(wb, .{ .kind = .move, .x = body_rect.x.snap() + 2, .y = body_rect.y.snap() });
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expectEqual(@as(u32, ' '), wb.ui_window.grid().cluster[glyph]);
+            try dispatchWindowPointer(wb, .{ .kind = .move, .x = body_rect.x.snap() + 2, .y = body_rect.y.snap() + code_top });
+            try renderFrame(wb, &frame.writer);
+            try std.testing.expectEqual(@as(u32, '\u{ebcc}'), wb.ui_window.grid().cluster[glyph]);
+            try std.testing.expectEqual(normal, wb.ui_window.grid().fg[glyph]);
         }
 
         test "Workbench: find in a markdown preview highlights, navigates and keeps selection" {

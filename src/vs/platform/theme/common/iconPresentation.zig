@@ -68,6 +68,12 @@ pub fn disclosureGlyph(presenter: ?IIconPresenter, expanded: bool) []const u8 {
     return if (presenter) |icons| icons.resolveIcon(value) else value.fallback;
 }
 
+/// Markdown code blocks and editor hovers share nf-cod-copy (U+EBCC).
+pub fn copyGlyph(presenter: ?IIconPresenter, copied: bool) []const u8 {
+    const value = if (copied) codicon(codicons.check, "✓") else codicon(codicons.copy, "⧉");
+    return if (presenter) |icons| icons.resolveIcon(value) else value.fallback;
+}
+
 /// Checkbox artwork has no upstream Codicon; the inventory's Material Design
 /// glyphs are terminal artwork choices, with the text form as the fallback.
 pub fn checkboxIcon(checked: bool) Icon {
