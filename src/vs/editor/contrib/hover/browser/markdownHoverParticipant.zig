@@ -806,7 +806,8 @@ test "markdown hover: rows carry HTML alignment and background" {
     const doc = window.document();
     const parent = try doc.createElement(.div);
     doc.setRoot(parent);
-    var lines = [_]markdown.Line{.{ .text_align = .center, .background = .{ .r = 1, .g = 2, .b = 3 }, .spans = &.{.{ .text = "ok" }} }};
+    var spans = [_]markdown.Span{.{ .text = "ok" }};
+    var lines = [_]markdown.Line{.{ .text_align = .center, .background = .{ .r = 1, .g = 2, .b = 3 }, .spans = &spans }};
     var content = markdown.Content{ .arena = std.heap.ArenaAllocator.init(testing.allocator), .lines = &lines };
     defer content.arena.deinit();
     var mounted = try markdown_dom.renderContent(testing.allocator, doc, parent, &content, .{ .divider = rule_color });

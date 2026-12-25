@@ -105,11 +105,14 @@ pub const styles = [_]ui.Style{
     .{
         .position = .absolute,
         .top = .{ .cells = 1 },
-        .right = .{ .cells = 1 },
+        .left = .{ .cells = 0 },
         .display = .flex,
         .flex_direction = .row,
+        .justify_content = .flex_end,
+        .padding = .{ .right = 1 },
         .gap = .{ .column = 1 },
         .visibility = .hidden,
+        .pointer_events = .none,
         .pointer = .default,
         .user_select = .none,
     },
@@ -117,6 +120,7 @@ pub const styles = [_]ui.Style{
     .{
         .height = .{ .cells = 1 },
         .padding = .{ .left = 1, .right = 1 },
+        .pointer_events = .auto,
         .pointer = .pointer,
         .user_select = .none,
         .text_align = .center,

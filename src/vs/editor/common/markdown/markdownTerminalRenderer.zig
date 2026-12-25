@@ -138,7 +138,7 @@ const HtmlBlockFrame = struct {
 
 /// Edges belong to a single inline box, even when its contents have
 /// several text styles or the box is split over multiple visible rows.
-const InlineContainer = struct {
+pub const InlineContainer = struct {
     parent: ?*const InlineContainer,
     tag: ui.dom.Tag,
     background: ?ui.Color,
@@ -972,9 +972,13 @@ pub fn parseWithOptions(parent: Allocator, io: std.Io, source: []const u8, optio
     // Tables nested in blockquotes/lists were rendered into a local line list,
     // so the index captured during rendering is relative to that list. Locate
     // each table in the final line array by its unique table block id.
+    var search_from: usize = 0;
     for (tables) |*table| {
-        table.start_line = findTableStart(owned_lines, table) orelse 0;
+        table.start_line = findTableStart(owned_lines, search_from, table) orelse 0;
         table.line_count = tableLineCount(owned_lines, table.start_line, table);
+        if (table.table_block.id == 0 and table.line_count > 0) {
+            search_from = table.start_line + table.line_count;
+        }
         if (options.mode == .document and table.line_count > 0) {
             // Enclosing lists apply their markers after rendering their children.
             // Keep that context when a later resize remeasures just the table.
@@ -991,7 +995,13 @@ pub fn parseWithOptions(parent: Allocator, io: std.Io, source: []const u8, optio
     };
 }
 
-fn findTableStart(lines: []const Line, table: *const Table) ?usize {
+fn findTableStart(lines: []const Line, search_from: usize, table: *const Table) ?usize {
+    if (table.table_block.id == 0) {
+        for (lines[search_from..], search_from..) |line, index| {
+            if (line.table_row != null) return index;
+        }
+        return null;
+    }
     for (lines, 0..) |line, index| {
         if (line.block.id == table.table_block.id) return index;
     }
@@ -999,6 +1009,15 @@ fn findTableStart(lines: []const Line, table: *const Table) ?usize {
 }
 
 fn tableLineCount(lines: []const Line, start: usize, table: *const Table) usize {
+    if (table.table_block.id == 0) {
+        var count: usize = 0;
+        for (lines[start..]) |line| {
+            const frag = line.table_row orelse break;
+            count += 1;
+            if (frag.kind == .bottom) break;
+        }
+        return count;
+    }
     var count: usize = 0;
     for (lines[start..]) |line| {
         var belongs = line.block.id == table.table_block.id;

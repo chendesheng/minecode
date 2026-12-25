@@ -203,6 +203,7 @@ pub fn renderContent(
     content: *const markdown.Content,
     options: RenderOptions,
 ) !MountedDocument {
+    _ = try doc.registerSheet(css.sheet);
     const body = try doc.createElement(.div);
     try body.addClass(css.Class.markdown_body);
     try body.setStyle(.{ .color = options.foreground });
@@ -232,7 +233,8 @@ pub fn renderContent(
         if (table_index < content.tables.len and content.tables[table_index].start_line == line_index) {
             try builder.flushCodeBlock();
             const table = content.tables[table_index];
-            try builder.appendTable(table);
+            const table_end = @min(content.lines.len, line_index + @max(table.line_count, 1));
+            try builder.appendTable(table, content.lines[line_index..table_end]);
             line_index += @max(table.line_count, 1);
             table_index += 1;
             continue;
@@ -246,8 +248,8 @@ pub fn renderContent(
             continue;
         }
 
-        const is_code = line.block.kind == .code_block and line.block.id != 0;
-        if (builder.open_code != null and (!is_code or builder.open_code.?.block.id != line.block.id)) {
+        const is_code = (line.block.kind == .code_block and line.block.id != 0) or line.tag == .pre;
+        if (builder.open_code != null and (!is_code or (line.block.id != 0 and builder.open_code.?.block.id != line.block.id))) {
             try builder.flushCodeBlock();
         }
 
@@ -265,7 +267,13 @@ pub fn renderContent(
 }
 
 fn isBlankSeparator(line: Line) bool {
-    return !line.rule and line.spans.len == 0 and line.block.id == 0 and line.tag != .summary;
+    if (line.rule or line.tag == .summary or line.tag == .pre or line.block.kind == .code_block or line.block.kind == .mermaid) return false;
+    const stripped = stripPrefixSpans(line.spans);
+    for (stripped.spans) |span| {
+        if (span.checkbox != null or span.image != null or span.role == .break_) return false;
+        if (std.mem.trim(u8, span.text, " \t").len > 0) return false;
+    }
+    return true;
 }
 
 const ToggleListenerCtx = struct {
@@ -508,14 +516,6 @@ const Builder = struct {
             const entry = try self.mounted.anchors.getOrPut(self.allocator, anchor);
             if (!entry.found_existing) entry.value_ptr.* = self.mounted.blocks.items.len;
         }
-        if (self.options.active_block_id != 0 and block.id == self.options.active_block_id) {
-            if (self.options.active_line_border) |color| {
-                var s = node.style();
-                s.border = .{ .left = 1 };
-                s.border_color = color;
-                try node.setStyle(s);
-            }
-        }
         try self.mounted.blocks.append(self.allocator, .{
             .node = node,
             .content_node = content_node,
@@ -532,12 +532,16 @@ const Builder = struct {
             const pre = try self.doc.createElement(.pre);
             try pre.addClass(css.Class.markdown_code_block);
             var pre_style: ui.Style = .{ .background = line.background orelse self.options.code_background };
+            if (pre_style.background == null and self.options.copy_button == null) {
+                pre_style.padding = ui.EdgeDecl.all(0);
+            }
             if (self.takeGap()) pre_style.margin = .{ .top = .{ .cells = 1 } };
             try pre.setStyle(pre_style);
             _ = try parent.appendChild(pre);
 
             const code = try self.doc.createElement(.code);
             try code.setStyle(.{ .display = .block, .white_space = .pre_wrap });
+            try code.setSelectableTextRow(.{});
             _ = try pre.appendChild(code);
 
             self.open_code = .{
@@ -614,7 +618,7 @@ const Builder = struct {
         try self.appendLine(line);
     }
 
-    fn appendTable(self: *Builder, table: markdown.Table) !void {
+    fn appendTable(self: *Builder, table: markdown.Table, table_lines: []const Line) !void {
         const stripped = stripPrefixSpans(table.prototype.spans);
         const parent = try self.containerFor(table.prototype.details, table.prototype.list_item, stripped.quotes, false);
         self.dl_node = null;
@@ -625,27 +629,49 @@ const Builder = struct {
         try table_node.setStyle(style);
         _ = try parent.appendChild(table_node);
 
+        var line_cursor: usize = 0;
         const header_count = @min(table.header_rows, table.rows.len);
         if (header_count > 0) {
             const thead = try self.doc.createElement(.thead);
             _ = try table_node.appendChild(thead);
             for (table.rows[0..header_count]) |row_cells| {
-                try self.appendTableRow(thead, row_cells, table.alignments, true);
+                const projected = nextTableContentLine(table_lines, &line_cursor);
+                try self.appendTableRow(thead, row_cells, table.alignments, true, projected);
             }
         }
         if (header_count < table.rows.len) {
             const tbody = try self.doc.createElement(.tbody);
             _ = try table_node.appendChild(tbody);
             for (table.rows[header_count..]) |row_cells| {
-                try self.appendTableRow(tbody, row_cells, table.alignments, false);
+                const projected = nextTableContentLine(table_lines, &line_cursor);
+                try self.appendTableRow(tbody, row_cells, table.alignments, false, projected);
             }
         }
         try self.recordBlock(table_node, table_node, table.table_block, table.prototype.details);
     }
 
-    fn appendTableRow(self: *Builder, section: *ui.Node, cells: []const []const Span, alignments: []const markdown.Align, is_header: bool) !void {
+    fn nextTableContentLine(table_lines: []const Line, cursor: *usize) ?Line {
+        while (cursor.* < table_lines.len) {
+            const candidate = table_lines[cursor.*];
+            cursor.* += 1;
+            if (candidate.table_row) |frag| switch (frag.kind) {
+                .top, .middle, .bottom => continue,
+                else => return candidate,
+            };
+        }
+        return null;
+    }
+
+    fn appendTableRow(self: *Builder, section: *ui.Node, cells: []const []const Span, alignments: []const markdown.Align, is_header: bool, projected: ?Line) !void {
         const tr = try self.doc.createElement(.tr);
         _ = try section.appendChild(tr);
+        try tr.setSelectableTextRow(.{});
+        if (projected) |line| {
+            var text: std.ArrayList(u8) = .empty;
+            defer text.deinit(self.allocator);
+            for (line.spans) |span| try text.appendSlice(self.allocator, if (span.checkbox != null) " " else span.text);
+            try tr.setProjectedText(text.items);
+        }
         for (cells, 0..) |cell_spans, col| {
             const td = try self.doc.createElement(if (is_header) .th else .td);
             const alignment = if (col < alignments.len) alignments[col] else .none;
@@ -693,6 +719,7 @@ const Builder = struct {
         if (line.tag == .summary) {
             const summary = try self.doc.createElement(.summary);
             try summary.setStyle(.{ .white_space = .normal, .overflow_wrap = .break_word, .text_align = line.text_align, .background = line.background });
+            try summary.setSelectableTextRow(.{});
             _ = try parent.appendChild(summary);
             try self.appendSpans(summary, stripped.spans);
             try self.recordBlock(summary, summary, line.block, if (line.details) |d| d.parent else null);
@@ -715,40 +742,83 @@ const Builder = struct {
         if (self.takeGap()) style.margin = .{ .top = .{ .cells = 1 } };
         if (tag == .h1 or tag == .h2) style.underline = true;
         try elem.setStyle(style);
+        try elem.setSelectableTextRow(.{});
         _ = try parent.appendChild(elem);
         try self.appendSpans(elem, stripped.spans);
         try self.recordBlock(elem, elem, line.block, line.details);
     }
 
+    const InlineContainers = struct {
+        container: ?*const markdown.InlineContainer = null,
+        node: ?*ui.Node = null,
+
+        fn enter(self: *InlineContainers, parent: *ui.Node, container: ?*const markdown.InlineContainer, first: bool) error{ OutOfMemory, Cycle, WrongDocument }!*ui.Node {
+            const target = container orelse {
+                self.* = .{};
+                return parent;
+            };
+            if (self.container == target) return self.node.?;
+            const host = try self.enter(parent, target.parent, false);
+            const node = try host.appendChild(try host.ownerDocument().createElement(target.tag));
+            self.* = .{ .container = target, .node = node };
+            if (target.tag == .q) {
+                try node.setQuoteEdges(.{ .start = first, .end = false });
+            } else {
+                try node.setStyle(.{ .background = target.background, .padding = .{ .left = if (first) ui.dom.keycap_padding.len else 0 } });
+            }
+            return node;
+        }
+
+        fn resolve(self: *InlineContainers, parent: *ui.Node, span: Span) !?*ui.Node {
+            const first = span.role == .opening_quote or span.role == .padding_start;
+            const node = try self.enter(parent, span.container, first);
+            if (first) return null;
+            if (span.role == .closing_quote or span.role == .padding_end) {
+                const container = span.container orelse return null;
+                if (container.tag == .q) {
+                    try node.setQuoteEdges(.{ .start = node.quoteEdges().start, .end = true });
+                } else {
+                    var padding = node.style().padding orelse ui.EdgeDecl{};
+                    padding.right = ui.dom.keycap_padding.len;
+                    try node.setStyleField(.padding, padding);
+                }
+                self.container = container.parent;
+                self.node = node.parent;
+                return null;
+            }
+            return node;
+        }
+    };
+
     fn appendSpans(self: *Builder, parent: *ui.Node, spans: []const Span) !void {
-        var active_link: ?struct { href: []const u8, node: *ui.Node } = null;
+        var inlines: InlineContainers = .{};
+        var active_link: ?struct { href: []const u8, host: *ui.Node, node: *ui.Node } = null;
         for (spans) |span| {
-            if (span.role == .opening_quote or span.role == .closing_quote or span.role == .padding_start or span.role == .padding_end) continue;
+            const host = (try inlines.resolve(parent, span)) orelse continue;
             if (span.checkbox) |checked| {
                 active_link = null;
                 const input = try self.doc.createElement(.input);
                 try input.setAttribute("type", "checkbox");
                 if (checked) try input.setAttribute("checked", "");
                 try input.setDisabled(true);
-                try input.setStyle(.{
+                try input.setStyle(span.style.toUiStyle().merge(.{
                     .display = .inline_,
-                    .margin = .{ .right = .{ .cells = 1 } },
                     .user_select = .none,
                     .pointer = .default,
-                });
-                _ = try parent.appendChild(input);
+                }));
+                _ = try host.appendChild(input);
                 continue;
             }
             if (span.role == .break_) {
                 active_link = null;
-                _ = try parent.appendChild(try self.doc.createElement(.br));
+                _ = try host.appendChild(try self.doc.createElement(.br));
                 continue;
             }
-            var dest = parent;
+            var dest = host;
             if (span.link) |href| {
                 const allowed = href.len > 0 and (self.options.link_filter == null or self.options.link_filter.?(href));
                 if (allowed) {
-                    if (active_link != null and std.mem.eql(u8, active_link.?.href, href)) {
+                    if (active_link != null and active_link.?.host == host and std.mem.eql(u8, active_link.?.href, href)) {
                         dest = active_link.?.node;
                     } else {
                         self.link_index += 1;
@@ -769,8 +839,8 @@ const Builder = struct {
                                 .key_down = LinkListenerCtx.onKey,
                             });
                         }
-                        _ = try parent.appendChild(a);
-                        active_link = .{ .href = href, .node = a };
+                        _ = try host.appendChild(a);
+                        active_link = .{ .href = href, .host = host, .node = a };
                         dest = a;
                     }
                 } else {
