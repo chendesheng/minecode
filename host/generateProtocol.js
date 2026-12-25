@@ -95,51 +95,97 @@ for (const entry of identifiers) {
 // ---------------------------------------------------------------------------
 // Shape interfaces
 
-const interfaceBodies = new Map();
-for (let index = 0; index < source.length;) {
-	const marker = 'export interface ';
-	const start = source.indexOf(marker, index);
-	if (start < 0) {
-		break;
-	}
-	const nameStart = start + marker.length;
-	let cursor = nameStart;
-	while (cursor < source.length && /[\w]/.test(source[cursor])) {
-		cursor++;
-	}
-	const name = source.slice(nameStart, cursor);
-	// Skip the extends clause and the opening brace.
-	const brace = source.indexOf('{', cursor);
-	if (brace < 0) {
-		fail(`unterminated interface ${name}`);
-	}
-	// Some interfaces extend a qualified name; make sure this brace belongs
-	// to the declaration and not to a generic parameter.
-	const extendsText = source.slice(cursor, brace);
-	if (!/^(?:\s+extends\s+[\w.,\s]+)?\s*$/.test(extendsText)) {
-		index = brace + 1;
-		continue;
-	}
-	let depth = 1;
-	let bodyStart = brace + 1;
-	let pos = bodyStart;
-	while (pos < source.length && depth > 0) {
-		const ch = source[pos];
-		if (ch === '{') {
-			depth++;
-		} else if (ch === '}') {
-			depth--;
+function collectInterfaces(text, targetMap) {
+	for (let index = 0; index < text.length;) {
+		const marker = 'export interface ';
+		const start = text.indexOf(marker, index);
+		if (start < 0) {
+			break;
 		}
-		pos++;
+		const nameStart = start + marker.length;
+		let cursor = nameStart;
+		while (cursor < text.length && /[\w]/.test(text[cursor])) {
+			cursor++;
+		}
+		const name = text.slice(nameStart, cursor);
+		// Skip the extends clause and the opening brace.
+		const brace = text.indexOf('{', cursor);
+		if (brace < 0) {
+			fail(`unterminated interface ${name}`);
+		}
+		// Some interfaces extend a qualified name; make sure this brace belongs
+		// to the declaration and not to a generic parameter.
+		const extendsText = text.slice(cursor, brace);
+		if (!/^(?:\s+extends\s+[\w.,\s]+)?\s*$/.test(extendsText)) {
+			index = brace + 1;
+			continue;
+		}
+		const bases = [];
+		const extendsMatch = extendsText.match(/\bextends\s+(.+)$/s);
+		if (extendsMatch) {
+			for (const part of extendsMatch[1].split(',')) {
+				const base = part.trim();
+				if (base) bases.push(base);
+			}
+		}
+		let depth = 1;
+		let bodyStart = brace + 1;
+		let pos = bodyStart;
+		while (pos < text.length && depth > 0) {
+			const ch = text[pos];
+			if (ch === '{') {
+				depth++;
+			} else if (ch === '}') {
+				depth--;
+			}
+			pos++;
+		}
+		if (depth !== 0) {
+			fail(`unterminated interface body ${name}`);
+		}
+		const body = text.slice(bodyStart, pos - 1);
+		if (!targetMap.has(name)) {
+			targetMap.set(name, { body, bases });
+		}
+		index = pos;
 	}
-	if (depth !== 0) {
-		fail(`unterminated interface body ${name}`);
+}
+
+const interfaceDefs = new Map();
+collectInterfaces(source, interfaceDefs);
+
+// Resolve named imports from relative TypeScript modules so base interfaces
+// such as `IExtHostDocumentSaveDelegate` in `./extHostDocumentData.ts` are
+// included when expanding `extends` clauses.
+const importedModules = new Map();
+const importRe = /^import\s+(?:type\s+)?\{([^}]+)\}\s+from\s+'(\.[^']+)';\s*$/gm;
+let importMatch;
+while ((importMatch = importRe.exec(source)) !== null) {
+	const specifiers = importMatch[1].split(',');
+	const relPath = importMatch[2].replace(/\.js$/, '.ts');
+	const absPath = path.resolve(path.dirname(protocolPath), relPath);
+	for (const raw of specifiers) {
+		const cleaned = raw.replace(/\btype\s+/, '').trim();
+		if (!cleaned) continue;
+		const aliasMatch = cleaned.match(/^(\w+)\s+as\s+(\w+)$/);
+		const exportedName = aliasMatch ? aliasMatch[1] : cleaned;
+		const localName = aliasMatch ? aliasMatch[2] : cleaned;
+		importedModules.set(localName, { absPath, exportedName });
 	}
-	const body = source.slice(bodyStart, pos - 1);
-	if (!interfaceBodies.has(name)) {
-		interfaceBodies.set(name, body);
+}
+
+const loadedFiles = new Map();
+function lookupInterface(name) {
+	if (interfaceDefs.has(name)) return interfaceDefs.get(name);
+	const imp = importedModules.get(name);
+	if (!imp || !fs.existsSync(imp.absPath)) return null;
+	let fileDefs = loadedFiles.get(imp.absPath);
+	if (!fileDefs) {
+		fileDefs = new Map();
+		collectInterfaces(fs.readFileSync(imp.absPath, 'utf8'), fileDefs);
+		loadedFiles.set(imp.absPath, fileDefs);
 	}
-	index = pos;
+	return fileDefs.get(imp.exportedName) ?? null;
 }
 
 function parseMethods(shape, body) {
@@ -218,13 +264,37 @@ function parseMethods(shape, body) {
 	return methods;
 }
 
+function resolveMethods(shape, seen = new Set()) {
+	if (seen.has(shape)) return [];
+	seen.add(shape);
+	const def = lookupInterface(shape);
+	if (!def) return [];
+	const methods = [];
+	const seenNames = new Set();
+	for (const method of parseMethods(shape, def.body)) {
+		if (!seenNames.has(method.name)) {
+			seenNames.add(method.name);
+			methods.push(method);
+		}
+	}
+	for (const base of def.bases) {
+		for (const method of resolveMethods(base, seen)) {
+			if (!seenNames.has(method.name)) {
+				seenNames.add(method.name);
+				methods.push(method);
+			}
+		}
+	}
+	return methods;
+}
+
 const shapeMethods = new Map();
 for (const entry of identifiers) {
-	if (!interfaceBodies.has(entry.shape)) {
+	if (!interfaceDefs.has(entry.shape)) {
 		fail(`missing shape interface ${entry.shape} for ${entry.key}`);
 	}
 	if (!shapeMethods.has(entry.shape)) {
-		shapeMethods.set(entry.shape, parseMethods(entry.shape, interfaceBodies.get(entry.shape)));
+		shapeMethods.set(entry.shape, resolveMethods(entry.shape));
 	}
 }
 

@@ -286,6 +286,8 @@ pub const MainThreadChatAgents2 = struct {
         .{ .name = "$provideSlashCommands", .kind = .request },
         .{ .name = "$provideHooks", .kind = .request },
         .{ .name = "$providePlugins", .kind = .request },
+        .{ .name = "$handleProgressChunk", .kind = .request },
+        .{ .name = "$handleAnchorResolve", .kind = .notification },
     };
 };
 
@@ -2170,6 +2172,7 @@ pub const ExtHostNotebook = struct {
         .{ .name = "$notebookToData", .kind = .request },
         .{ .name = "$saveNotebook", .kind = .request },
         .{ .name = "$searchInNotebooks", .kind = .request },
+        .{ .name = "$acceptDocumentAndEditorsDelta", .kind = .notification },
     };
 };
 
