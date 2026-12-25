@@ -128,7 +128,9 @@ pub const MainThreadTerminalService = struct {
         try self.terminals.ensureUnusedCapacity(self.allocator, 1);
         if (instance.ext_host_id != null) try self.ext_ids.ensureUnusedCapacity(self.allocator, 1);
         if (instance.onDidDispose) |*event| tracked.listeners[0] = try event.listenDisposable(tracked, Tracked.closed);
-        if (instance.onData) |*event| tracked.listeners[1] = try event.listenDisposable(tracked, Tracked.data);
+        if (self.data_events) {
+            if (instance.onData) |*event| tracked.listeners[1] = try event.listenDisposable(tracked, Tracked.data);
+        }
         if (instance.onDidChangeTitle) |*event| tracked.listeners[2] = try event.listenSignal(tracked, Tracked.title);
         if (instance.onDidChangeDimensions) |*event| tracked.listeners[3] = try event.listenSignal(tracked, Tracked.dimensions);
         if (instance.onDidInputData) |*event| tracked.listeners[4] = try event.listenSignal(tracked, Tracked.interaction);
@@ -156,13 +158,31 @@ pub const MainThreadTerminalService = struct {
             return .empty;
         }
         if (eq(method, "$startSendingDataEvents")) {
-            self.data_events = true;
+            if (!self.data_events) {
+                self.data_events = true;
+                var iterator = self.terminals.valueIterator();
+                while (iterator.next()) |entry| {
+                    const tracked = entry.*;
+                    if (tracked.listeners[1] == null) {
+                        if (tracked.instance.onData) |*event| {
+                            tracked.listeners[1] = try event.listenDisposable(tracked, Tracked.data);
+                        }
+                    }
+                }
+            }
             return .empty;
         }
         if (eq(method, "$stopSendingDataEvents")) {
             self.data_events = false;
             var iterator = self.terminals.valueIterator();
-            while (iterator.next()) |entry| entry.*.tail_len = 0;
+            while (iterator.next()) |entry| {
+                const tracked = entry.*;
+                if (tracked.listeners[1]) |listener| {
+                    listener.dispose();
+                    tracked.listeners[1] = null;
+                }
+                tracked.tail_len = 0;
+            }
             return .empty;
         }
         if (eq(method, "$setEnvironmentVariableCollection")) {
@@ -309,10 +329,18 @@ pub const MainThreadTerminalService = struct {
         }
 
         fn notify(self: *Tracked, method: []const u8, args: []const rpc.Arg) !void {
+            if (args.len + 1 <= 8) {
+                var items: [8]rpc.Arg = undefined;
+                items[0] = .{ .json = .{ .integer = @intCast(self.instance.id) } };
+                @memcpy(items[1 .. args.len + 1], args);
+                try self.owner.host.notify(self.owner.host.context, method, items[0 .. args.len + 1]);
+                return;
+            }
             var items: std.ArrayList(rpc.Arg) = .empty;
             defer items.deinit(self.owner.allocator);
-            try items.append(self.owner.allocator, .{ .json = .{ .integer = @intCast(self.instance.id) } });
-            try items.appendSlice(self.owner.allocator, args);
+            try items.ensureTotalCapacity(self.owner.allocator, args.len + 1);
+            items.appendAssumeCapacity(.{ .json = .{ .integer = @intCast(self.instance.id) } });
+            items.appendSliceAssumeCapacity(args);
             try self.owner.host.notify(self.owner.host.context, method, items.items);
         }
 
@@ -367,16 +395,24 @@ pub const MainThreadTerminalService = struct {
         }
 
         fn data(bytes: []const u8, self: *Tracked) !void {
-            if (!self.owner.data_events) return;
+            if (!self.owner.data_events or bytes.len == 0) return;
+            // Fast path: when there is no carry-over UTF-8 fragment and the
+            // incoming chunk is valid UTF-8, avoid all intermediate buffers.
+            if (self.tail_len == 0 and std.unicode.utf8ValidateSlice(bytes)) {
+                try self.notify("$acceptTerminalProcessData", &.{.{ .json = .{ .string = bytes } }});
+                return;
+            }
             // PTY reads may divide UTF-8 characters. Retain the unfinished
             // prefix until the next I/O event, like Node's StringDecoder.
             var input: std.ArrayList(u8) = .empty;
             defer input.deinit(self.owner.allocator);
-            try input.appendSlice(self.owner.allocator, self.tail[0..self.tail_len]);
-            try input.appendSlice(self.owner.allocator, bytes);
+            try input.ensureTotalCapacity(self.owner.allocator, self.tail_len + bytes.len);
+            input.appendSliceAssumeCapacity(self.tail[0..self.tail_len]);
+            input.appendSliceAssumeCapacity(bytes);
             self.tail_len = 0;
             var output: std.ArrayList(u8) = .empty;
             defer output.deinit(self.owner.allocator);
+            try output.ensureTotalCapacity(self.owner.allocator, input.items.len);
             var i: usize = 0;
             while (i < input.items.len) {
                 const len = std.unicode.utf8ByteSequenceLength(input.items[i]) catch {

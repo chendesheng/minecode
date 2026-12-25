@@ -297,13 +297,15 @@ fn visibleRangeJson(arena: Allocator, model: *TextModel, range: @import("../../.
     try item.put(arena, "startLineNumber", .{ .integer = @intCast(start_line) });
     try item.put(arena, "startColumn", .{ .integer = 1 });
     try item.put(arena, "endLineNumber", .{ .integer = @intCast(end_line) });
-    try item.put(arena, "endColumn", .{ .integer = @intCast(model.getLineMaxColumn(end_line)) });
+    try item.put(arena, "endColumn", .{ .integer = @intCast(utf16Column(model, end_line, model.getLineMaxColumn(end_line))) });
     try array.append(.{ .object = item });
     return array;
 }
 
 fn utf16Column(model: *TextModel, line_number: usize, column: usize) usize {
     if (line_number < 1 or line_number > model.getLineCount()) return column;
+    if (column <= 1) return 1;
+    if (!model.mightContainNonBasicASCII()) return @min(model.getLineMaxColumn(line_number), column);
     var line = model.getLineContent(line_number) catch return column;
     defer line.deinit();
     return position_converter.utf16OffsetForColumn(line.items, column);
@@ -346,6 +348,7 @@ pub const ModelCollection = struct {
     allocator: Allocator,
     host: Host,
     documents: std.ArrayList(*MirroredDocument) = .empty,
+    by_key: std.StringHashMapUnmanaged(*MirroredDocument) = .empty,
 
     pub const Host = struct {
         context: *anyopaque,
@@ -359,14 +362,17 @@ pub const ModelCollection = struct {
 
     pub fn deinit(self: *ModelCollection) void {
         while (self.documents.items.len > 0) self.remove(self.documents.items.len - 1) catch {
-            self.documents.pop().?.deinit();
+            const mirrored = self.documents.pop().?;
+            _ = self.by_key.remove(mirrored.key);
+            mirrored.deinit();
         };
         self.documents.deinit(self.allocator);
+        self.by_key.deinit(self.allocator);
     }
 
     pub fn documentForResource(self: *ModelCollection, key: []const u8) ?*EditorDocument {
-        for (self.documents.items) |document| if (std.mem.eql(u8, document.key, key)) return document.document;
-        return null;
+        const mirrored = self.by_key.get(key) orelse return null;
+        return mirrored.document;
     }
 
     pub fn modelForResource(self: *ModelCollection, key: []const u8) ?*TextModel {
@@ -452,6 +458,7 @@ pub const ModelCollection = struct {
             if (mirrored.retained or mirrored.document.model != model) continue;
             self.remove(index) catch {
                 // Transport failure cannot leave a callback on a dying model.
+                _ = self.by_key.remove(mirrored.key);
                 _ = self.documents.orderedRemove(index);
                 mirrored.deinit();
             };
@@ -463,11 +470,13 @@ pub const ModelCollection = struct {
         const mirrored = try MirroredDocument.create(self, document, key, retained);
         errdefer mirrored.deinit();
         try self.documents.ensureUnusedCapacity(self.allocator, 1);
+        try self.by_key.ensureUnusedCapacity(self.allocator, 1);
         var scratch = std.heap.ArenaAllocator.init(self.allocator);
         defer scratch.deinit();
         const delta = try addedModelDelta(scratch.allocator(), document.model, document.model.getLanguageId(), document.isDirty());
         try self.host.notify(self.host.context, .documents_and_editors, "$acceptDocumentsAndEditorsDelta", &.{.{ .json = delta }});
         self.documents.appendAssumeCapacity(mirrored);
+        self.by_key.putAssumeCapacity(mirrored.key, mirrored);
     }
 
     fn remove(self: *ModelCollection, index: usize) !void {
@@ -476,8 +485,76 @@ pub const ModelCollection = struct {
         defer scratch.deinit();
         const delta = try removedModelDelta(scratch.allocator(), mirrored.document.model);
         try self.host.notify(self.host.context, .documents_and_editors, "$acceptDocumentsAndEditorsDelta", &.{.{ .json = delta }});
+        _ = self.by_key.remove(mirrored.key);
         _ = self.documents.orderedRemove(index);
         mirrored.deinit();
+    }
+};
+
+/// Fenwick tree over per-line UTF-16 code-unit lengths so non-ASCII mirrored
+/// documents compute prefix offsets in O(log N) instead of O(file size).
+const Utf16LineIndex = struct {
+    lengths: std.ArrayList(usize) = .empty,
+    tree: std.ArrayList(usize) = .empty,
+
+    fn deinit(self: *Utf16LineIndex, allocator: Allocator) void {
+        self.lengths.deinit(allocator);
+        self.tree.deinit(allocator);
+    }
+
+    fn clearAndFree(self: *Utf16LineIndex, allocator: Allocator) void {
+        self.lengths.clearAndFree(allocator);
+        self.tree.clearAndFree(allocator);
+    }
+
+    fn rebuildFromLines(self: *Utf16LineIndex, allocator: Allocator, lines: []const []u8) !void {
+        self.lengths.clearRetainingCapacity();
+        try self.lengths.ensureTotalCapacity(allocator, lines.len);
+        for (lines) |content| {
+            self.lengths.appendAssumeCapacity(position_converter.utf16OffsetForColumn(content, content.len + 1) - 1);
+        }
+        try self.rebuildTree(allocator);
+    }
+
+    fn rebuildTree(self: *Utf16LineIndex, allocator: Allocator) !void {
+        const n = self.lengths.items.len;
+        self.tree.clearRetainingCapacity();
+        try self.tree.resize(allocator, n + 1);
+        @memset(self.tree.items, 0);
+        for (self.lengths.items, 0..) |len, idx| {
+            const i = idx + 1;
+            self.tree.items[i] += len;
+            const parent = i + (i & (~i +% 1));
+            if (parent <= n) self.tree.items[parent] += self.tree.items[i];
+        }
+    }
+
+    fn updateLine(self: *Utf16LineIndex, line_1based: usize, new_len: usize) void {
+        const idx = line_1based - 1;
+        const old_len = self.lengths.items[idx];
+        if (new_len == old_len) return;
+        self.lengths.items[idx] = new_len;
+        const n = self.lengths.items.len;
+        var i = line_1based;
+        if (new_len > old_len) {
+            const diff = new_len - old_len;
+            while (i <= n) : (i += i & (~i +% 1)) self.tree.items[i] += diff;
+        } else {
+            const diff = old_len - new_len;
+            while (i <= n) : (i += i & (~i +% 1)) self.tree.items[i] -= diff;
+        }
+    }
+
+    fn prefixSum(self: *const Utf16LineIndex, line_count: usize) usize {
+        var sum: usize = 0;
+        var i = @min(line_count, self.lengths.items.len);
+        while (i > 0) : (i -= i & (~i +% 1)) sum += self.tree.items[i];
+        return sum;
+    }
+
+    fn offsetForLine(self: *const Utf16LineIndex, line: usize, utf16_column: usize, eol_width: usize) usize {
+        const prev_lines = @min(line -| 1, self.lengths.items.len);
+        return self.prefixSum(prev_lines) + prev_lines * eol_width + (utf16_column -| 1);
     }
 };
 
@@ -487,7 +564,12 @@ const MirroredDocument = struct {
     retained: bool,
     copy: WorkingCopy,
     key: []const u8,
+    /// Lazily populated only when the document contains non-basic-ASCII text.
+    /// Basic-ASCII documents compute UTF-16 offsets directly from PieceTree's
+    /// O(log N) byte `rangeOffset`/`rangeLength` with zero shadow line copies.
+    has_shadow: bool = false,
     lines: std.ArrayList([]u8),
+    utf16_index: Utf16LineIndex = .{},
     eol: EOL,
     content_listener: ?usize = null,
     language_listener: ?usize = null,
@@ -504,7 +586,7 @@ const MirroredDocument = struct {
         self.* = .{ .owner = owner, .document = document, .retained = retained, .copy = text_file_model.workingCopyInterface(document), .key = owned, .lines = .empty, .eol = document.model.getEOL() };
         if (retained) self.document.retain();
         errdefer self.deinit();
-        self.lines = try captureLines(a, document.model);
+        if (document.model.mightContainNonBasicASCII()) try self.captureShadow(a, document.model);
         self.content_listener = try document.model.onDidChangeContentWithContextId(self, onContent);
         self.language_listener = try document.model.listenDidChangeLanguage(self, onLanguage);
         self.copy.add_dirty_listener(self.copy.context, .{ .context = self, .callback = onDirty });
@@ -512,6 +594,23 @@ const MirroredDocument = struct {
         self.copy.add_save_listener(self.copy.context, .{ .context = self, .callback = onSave });
         self.save_listener = true;
         return self;
+    }
+
+    fn captureShadow(self: *MirroredDocument, a: Allocator, model: *TextModel) !void {
+        var captured = try captureLines(a, model);
+        errdefer freeLines(a, &captured);
+        try self.utf16_index.rebuildFromLines(a, captured.items);
+        freeLines(a, &self.lines);
+        self.lines = captured;
+        self.has_shadow = true;
+    }
+
+    fn releaseShadow(self: *MirroredDocument, a: Allocator) void {
+        if (!self.has_shadow) return;
+        freeLines(a, &self.lines);
+        self.lines = .empty;
+        self.utf16_index.clearAndFree(a);
+        self.has_shadow = false;
     }
 
     fn deinit(self: *MirroredDocument) void {
@@ -522,6 +621,7 @@ const MirroredDocument = struct {
         if (self.dirty_listener) self.copy.remove_dirty_listener(self.copy.context, .{ .context = self, .callback = onDirty });
         if (self.save_listener) self.copy.remove_save_listener(self.copy.context, .{ .context = self, .callback = onSave });
         freeLines(a, &self.lines);
+        self.utf16_index.deinit(a);
         a.free(self.key);
         if (self.retained) self.document.release();
         a.destroy(self);
@@ -536,21 +636,38 @@ const MirroredDocument = struct {
         const arena = scratch.allocator();
         var specs: std.ArrayList(ChangeSpec) = .empty;
         const eol_width: usize = if (self.eol == .CRLF) 2 else 1;
-        for (changes.changes.items) |change| {
-            const range = change.range;
-            const start_utf16 = utf16ColumnForLines(self.lines.items, range.startLineNumber, range.startColumn);
-            const end_utf16 = utf16ColumnForLines(self.lines.items, range.endLineNumber, range.endColumn);
-            const offset = offsetForLines(self.lines.items, range.startLineNumber, start_utf16, eol_width);
-            const end = offsetForLines(self.lines.items, range.endLineNumber, end_utf16, eol_width);
-            try specs.append(arena, .{
-                .text = change.text.items,
-                .start = .{ .line = range.startLineNumber, .column = range.startColumn },
-                .end = .{ .line = range.endLineNumber, .column = range.endColumn },
-                .start_utf16 = start_utf16,
-                .end_utf16 = end_utf16,
-                .range_offset = offset,
-                .range_length = end -| offset,
-            });
+        if (!self.has_shadow) {
+            // Document was basic ASCII prior to this edit, so byte offsets and
+            // columns equal UTF-16 code units directly in O(1) per change.
+            for (changes.changes.items) |change| {
+                const range = change.range;
+                try specs.append(arena, .{
+                    .text = change.text.items,
+                    .start = .{ .line = range.startLineNumber, .column = range.startColumn },
+                    .end = .{ .line = range.endLineNumber, .column = range.endColumn },
+                    .start_utf16 = range.startColumn,
+                    .end_utf16 = range.endColumn,
+                    .range_offset = change.rangeOffset,
+                    .range_length = change.rangeLength,
+                });
+            }
+        } else {
+            for (changes.changes.items) |change| {
+                const range = change.range;
+                const start_utf16 = utf16ColumnForLines(self.lines.items, range.startLineNumber, range.startColumn);
+                const end_utf16 = utf16ColumnForLines(self.lines.items, range.endLineNumber, range.endColumn);
+                const offset = self.utf16_index.offsetForLine(range.startLineNumber, start_utf16, eol_width);
+                const end = self.utf16_index.offsetForLine(range.endLineNumber, end_utf16, eol_width);
+                try specs.append(arena, .{
+                    .text = change.text.items,
+                    .start = .{ .line = range.startLineNumber, .column = range.startColumn },
+                    .end = .{ .line = range.endLineNumber, .column = range.endColumn },
+                    .start_utf16 = start_utf16,
+                    .end_utf16 = end_utf16,
+                    .range_offset = offset,
+                    .range_length = end -| offset,
+                });
+            }
         }
         var payload = try modelChangesEvent(arena, model, specs.items, @intCast(changes.versionId));
         try payload.object.put(arena, "isUndoing", .{ .bool = changes.isUndoing });
@@ -559,13 +676,38 @@ const MirroredDocument = struct {
         try payload.object.put(arena, "isEolChange", .{ .bool = changes.isEolChange });
         self.owner.host.notify(self.owner.host.context, .documents, "$acceptModelChanged", &.{ .{ .json = try std_uri.jsonComponents(arena, model.uri()) }, .{ .json = payload }, .{ .json = .{ .bool = self.copy.getDirty() } } }) catch {};
         self.eol = model.getEOL();
-        for (changes.changes.items) |change| {
-            applyLineChange(a, &self.lines, change.range, change.text.items) catch {
-                const replacement = try captureLines(a, model);
-                freeLines(a, &self.lines);
-                self.lines = replacement;
-                break;
-            };
+        if (!model.mightContainNonBasicASCII()) {
+            self.releaseShadow(a);
+        } else if (!self.has_shadow or changes.isFlush) {
+            try self.captureShadow(a, model);
+        } else {
+            var needs_tree_rebuild = false;
+            var fallback = false;
+            for (changes.changes.items) |change| {
+                const start = change.range.startLineNumber;
+                const end = change.range.endLineNumber;
+                const old_line_count = self.lines.items.len;
+                applyLineChange(a, &self.lines, change.range, change.text.items) catch {
+                    fallback = true;
+                    break;
+                };
+                if (start == end and self.lines.items.len == old_line_count) {
+                    const line = self.lines.items[start - 1];
+                    const new_len = position_converter.utf16OffsetForColumn(line, line.len + 1) - 1;
+                    if (!needs_tree_rebuild) {
+                        self.utf16_index.updateLine(start, new_len);
+                    } else {
+                        self.utf16_index.lengths.items[start - 1] = new_len;
+                    }
+                } else {
+                    needs_tree_rebuild = true;
+                }
+            }
+            if (fallback) {
+                try self.captureShadow(a, model);
+            } else if (needs_tree_rebuild) {
+                try self.utf16_index.rebuildFromLines(a, self.lines.items);
+            }
         }
     }
 
@@ -614,12 +756,6 @@ pub fn captureLines(allocator: Allocator, model: *TextModel) !std.ArrayList([]u8
 pub fn utf16ColumnForLines(lines: []const []u8, line: usize, column: usize) usize {
     if (line == 0 or line > lines.len) return column;
     return position_converter.utf16OffsetForColumn(lines[line - 1], column);
-}
-
-fn offsetForLines(lines: []const []u8, line: usize, utf16_column: usize, eol_width: usize) usize {
-    var offset: usize = 0;
-    for (lines[0..@min(line -| 1, lines.len)]) |content| offset += position_converter.utf16OffsetForColumn(content, content.len + 1) - 1 + eol_width;
-    return offset + utf16_column -| 1;
 }
 
 pub fn applyLineChange(allocator: Allocator, lines: *std.ArrayList([]u8), range: @import("../../../editor/common/core/range.zig").Range, text: []const u8) !void {
@@ -762,4 +898,63 @@ test "documentsAndEditors: mirrors unmounted resource documents without syntheti
     try collection.synchronizeDocuments(&.{first});
     try std.testing.expectEqual(@as(usize, 1), host.removed);
     try std.testing.expect(collection.modelForResource(key) == null);
+}
+
+test "documentsAndEditors: ASCII fast path avoids shadow lines and transitions cleanly to Fenwick UTF-16 index" {
+    const a = std.testing.allocator;
+    const Range = @import("../../../editor/common/core/range.zig").Range;
+    const Host = struct {
+        last_offset: i64 = -1,
+        last_length: i64 = -1,
+        last_start_col: i64 = -1,
+        last_end_col: i64 = -1,
+        fn notify(context: *anyopaque, actor: ModelCollection.Actor, method: []const u8, args: []const rpc.Arg) !void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            if (actor == .documents and std.mem.eql(u8, method, "$acceptModelChanged")) {
+                const change = args[1].json.object.get("changes").?.array.items[0].object;
+                self.last_offset = change.get("rangeOffset").?.integer;
+                self.last_length = change.get("rangeLength").?.integer;
+                const range = change.get("range").?.object;
+                self.last_start_col = range.get("startColumn").?.integer;
+                self.last_end_col = range.get("endColumn").?.integer;
+            }
+        }
+    };
+    var host: Host = .{};
+    var collection = ModelCollection.init(a, .{ .context = &host, .notify = Host.notify });
+    defer collection.deinit();
+    const doc = try EditorDocument.createFromText(a, std.testing.io, "/ascii.txt", "abc\ndef\nghi", try std.Uri.parse("file:///ascii.txt"));
+    defer doc.release();
+    const editor = try Editor.createViewFromDocument(doc, 40, 8, .{});
+    defer {
+        editor.deinit();
+        a.destroy(editor);
+    }
+    try collection.synchronizeDocuments(&.{doc});
+    const mirrored = collection.documents.items[0];
+    // Pure ASCII model allocates zero shadow lines.
+    try std.testing.expect(!mirrored.has_shadow);
+    try std.testing.expectEqual(@as(usize, 0), mirrored.lines.items.len);
+
+    // Edit line 2 with ASCII: stays shadow-free and computes exact offset.
+    try editor.applyTextEdits(&.{.{ .range = Range.init(2, 2, 2, 3), .text = "X" }}, &.{});
+    try std.testing.expect(!mirrored.has_shadow);
+    try std.testing.expectEqual(@as(i64, 5), host.last_offset);
+    try std.testing.expectEqual(@as(i64, 1), host.last_length);
+
+    // Insert non-BMP emoji on line 1: pre-edit was ASCII, post-edit captures shadow + Fenwick tree.
+    try editor.applyTextEdits(&.{.{ .range = Range.init(1, 2, 1, 2), .text = "😀" }}, &.{});
+    try std.testing.expect(mirrored.has_shadow);
+    try std.testing.expectEqual(@as(i64, 1), host.last_offset);
+    try std.testing.expectEqual(@as(i64, 0), host.last_length);
+
+    // Edit line 3 after the emoji on line 1:
+    // line 1 = "a😀bc" -> 5 UTF-16 units + 1 LF = 6
+    // line 2 = "dXf"   -> 3 UTF-16 units + 1 LF = 4
+    // line 3 col 2 -> offset = 6 + 4 + 1 = 11.
+    try editor.applyTextEdits(&.{.{ .range = Range.init(3, 2, 3, 3), .text = "Z" }}, &.{});
+    try std.testing.expectEqual(@as(i64, 11), host.last_offset);
+    try std.testing.expectEqual(@as(i64, 1), host.last_length);
+    try std.testing.expectEqual(@as(i64, 2), host.last_start_col);
+    try std.testing.expectEqual(@as(i64, 3), host.last_end_col);
 }

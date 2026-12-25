@@ -633,7 +633,18 @@ fn historyProviderEquals(
 }
 
 fn commandsEqual(a: []const scm.Command, b: []const scm.Command) bool {
-    return a.ptr == b.ptr and a.len == b.len;
+    if (a.len != b.len) return false;
+    if (a.ptr == b.ptr) return true;
+    for (a, b) |left, right| {
+        if (!std.mem.eql(u8, left.id, right.id)) return false;
+        if (!std.mem.eql(u8, left.title, right.title)) return false;
+        const left_tip = left.tooltip orelse "";
+        const right_tip = right.tooltip orelse "";
+        if (!std.mem.eql(u8, left_tip, right_tip)) return false;
+        if ((left.arguments == null) != (right.arguments == null)) return false;
+        if (left.arguments != null) return false; // conservative when commands carry arguments
+    }
+    return true;
 }
 
 fn command(value: Value) ?scm.Command {

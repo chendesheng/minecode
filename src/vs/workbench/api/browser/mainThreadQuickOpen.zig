@@ -112,6 +112,9 @@ pub const MainThreadQuickOpen = struct {
     const Session = struct {
         owner: *MainThreadQuickOpen,
         storage: std.heap.ArenaAllocator,
+        /// Dedicated arena for replaceable `items` payloads so dynamic fuzzy
+        /// pickers do not leak memory on every `$createOrUpdate`/`$setItems`.
+        items_storage: std.heap.ArenaAllocator,
         mode: enum { pick, input, persistent },
         id: i64,
         options: quick.SessionOptions = .{},
@@ -127,7 +130,7 @@ pub const MainThreadQuickOpen = struct {
 
         fn create(owner: *MainThreadQuickOpen, mode: @FieldType(Session, "mode"), id: i64) !*Session {
             const self = try owner.allocator.create(Session);
-            self.* = .{ .owner = owner, .storage = .init(owner.allocator), .mode = mode, .id = id };
+            self.* = .{ .owner = owner, .storage = .init(owner.allocator), .items_storage = .init(owner.allocator), .mode = mode, .id = id };
             return self;
         }
 
@@ -135,6 +138,7 @@ pub const MainThreadQuickOpen = struct {
             self.cancel_registration.dispose();
             self.validation_request.dispose();
             const a = self.owner.allocator;
+            self.items_storage.deinit();
             self.storage.deinit();
             a.destroy(self);
         }
@@ -307,17 +311,25 @@ pub const MainThreadQuickOpen = struct {
             if (self.accept_after_validation and !invalid) self.acceptInput();
         }
 
+        fn copyTextTo(a: Allocator, value: Value) ![]const u8 {
+            return a.dupe(u8, str(value) orelse "");
+        }
+
         fn copyText(self: *Session, value: Value) ![]const u8 {
-            return self.storage.allocator().dupe(u8, str(value) orelse "");
+            return copyTextTo(self.storage.allocator(), value);
         }
 
         fn parseItems(self: *Session, value: Value, picked: bool) ![]const quick.QuickPickItem {
-            if (value != .array) return &.{};
-            const a = self.storage.allocator();
+            _ = self.items_storage.reset(.retain_capacity);
+            if (value != .array) {
+                if (picked) self.options.selected_ids = &.{};
+                return &.{};
+            }
+            const a = self.items_storage.allocator();
             const items = try a.alloc(quick.QuickPickItem, value.array.items.len);
             var selected: std.ArrayList([]const u8) = .empty;
             for (value.array.items, items) |entry, *item| {
-                const label = try self.copyText(field(entry, "label"));
+                const label = try copyTextTo(a, field(entry, "label"));
                 if (eq(str(field(entry, "type")) orelse "", "separator")) {
                     item.* = .{ .separator = .{ .label = label } };
                     continue;
@@ -327,10 +339,10 @@ pub const MainThreadQuickOpen = struct {
                 item.* = .{ .item = .{
                     .id = id,
                     .label = label,
-                    .description = try self.copyText(field(entry, "description")),
-                    .detail = try self.copyText(field(entry, "detail")),
+                    .description = try copyTextTo(a, field(entry, "description")),
+                    .detail = try copyTextTo(a, field(entry, "detail")),
                     .always_show = boolean(field(entry, "alwaysShow")) orelse false,
-                    .buttons = try self.parseButtons(field(entry, "buttons")),
+                    .buttons = try parseButtonsTo(a, field(entry, "buttons")),
                 } };
                 if (picked and (boolean(field(entry, "picked")) orelse false)) try selected.append(a, id);
             }
@@ -338,14 +350,14 @@ pub const MainThreadQuickOpen = struct {
             return items;
         }
 
-        fn parseButtons(self: *Session, value: Value) ![]const quick.Button {
+        fn parseButtonsTo(a: Allocator, value: Value) ![]const quick.Button {
             if (value != .array) return &.{};
-            const buttons = try self.storage.allocator().alloc(quick.Button, value.array.items.len);
+            const buttons = try a.alloc(quick.Button, value.array.items.len);
             for (value.array.items, buttons) |entry, *button| {
                 const handle = integer(field(entry, "handle")) orelse return error.InvalidArguments;
                 button.* = .{
                     .handle = handle,
-                    .tooltip = try self.copyText(field(entry, "tooltip")),
+                    .tooltip = try copyTextTo(a, field(entry, "tooltip")),
                     .checked = boolean(field(field(entry, "toggle"), "checked")),
                     .glyph = if (handle == -1) '←' else '⋯',
                 };
@@ -353,17 +365,28 @@ pub const MainThreadQuickOpen = struct {
             return buttons;
         }
 
+        fn parseButtons(self: *Session, value: Value) ![]const quick.Button {
+            return parseButtonsTo(self.storage.allocator(), value);
+        }
+
         fn apply(self: *Session, params: Value) !quick.SessionUpdate {
             var update: quick.SessionUpdate = .{};
             inline for (.{
-                .{ "title", "title" }, .{ "placeholder", "placeholder" },              .{ "prompt", "prompt" },
-                .{ "value", "value" }, .{ "validationMessage", "validation_message" },
+                .{ "title", "title" }, .{ "placeholder", "placeholder" }, .{ "prompt", "prompt" },
+                .{ "value", "value" },
             }) |pair| {
                 if (has(params, pair[0])) {
                     const value = try self.copyText(field(params, pair[0]));
                     @field(self.options, pair[1]) = value;
                     @field(update, pair[1]) = value;
                 }
+            }
+            if (has(params, "validationMessage")) {
+                const raw = field(params, "validationMessage");
+                const text = str(raw) orelse str(field(raw, "content")) orelse "";
+                const value = try self.storage.allocator().dupe(u8, text);
+                self.options.validation_message = value;
+                update.validation_message = value;
             }
             inline for (.{
                 .{ "enabled", "enabled" },               .{ "busy", "busy" },                       .{ "password", "password" },

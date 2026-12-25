@@ -15,6 +15,7 @@ pub const LiveTestResult = struct {
     completed_at: ?i64 = null,
     tasks: std.ArrayList(Task) = .empty,
     items: std.StringArrayHashMapUnmanaged(Item) = .empty,
+    children: std.StringHashMapUnmanaged(std.ArrayList([]const u8)) = .empty,
 
     pub const Task = struct {
         id: []const u8,
@@ -87,6 +88,11 @@ pub const LiveTestResult = struct {
             var item: Item = .{ .dto = owned, .id = id };
             try item.tasks.appendNTimes(a, .{}, self.tasks.items.len);
             try self.items.put(a, id, item);
+            if (test_id.parent(id)) |parent| {
+                const entry = try self.children.getOrPut(a, parent);
+                if (!entry.found_existing) entry.value_ptr.* = .empty;
+                try entry.value_ptr.append(a, id);
+            }
         }
     }
 
@@ -110,12 +116,14 @@ pub const LiveTestResult = struct {
         while (next) |current| : (next = test_id.parent(current)) {
             const item = self.items.getPtr(current) orelse continue;
             var computed = item.own;
-            for (self.items.values()) |child| {
-                if (test_id.parent(child.id)) |parent| {
-                    if (std.mem.eql(u8, parent, current)) computed = maxState(computed, child.computed);
+            if (self.children.get(current)) |kids| {
+                for (kids.items) |child_id| {
+                    if (self.items.getPtr(child_id)) |child| computed = maxState(computed, child.computed);
                 }
             }
+            const unchanged = computed == item.computed;
             item.computed = computed;
+            if (unchanged and !std.mem.eql(u8, current, id)) break;
         }
     }
 

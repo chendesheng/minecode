@@ -28,6 +28,8 @@ pub const OutputChannel = struct {
     /// channel model's `ITextModel`. It outlives the Output view.
     document: *EditorDocument,
     service: *OutputService,
+    synced_len: usize = 0,
+    synced_gen: u64 = 0,
 
     pub fn interface(self: *OutputChannel) output.IOutputChannel {
         return .{ .id = self.descriptor.id, .label = self.descriptor.label, .source = self.descriptor.source, .context = self, .clear_fn = clear };
@@ -219,19 +221,23 @@ pub const OutputService = struct {
     }
 
     /// Mirrors buffer mutations into the channel's shared editor document.
-    /// Appends extend the existing model so selections and decorations on
-    /// earlier lines survive; clears and replacements replace the full range.
+    /// Appends extend the existing model directly in O(delta) without
+    /// materializing the full `TextModel`; clears, replacements, and file
+    /// rotations replace the full range.
     fn syncChannelDocument(self: *OutputService, channel: *OutputChannel) !void {
         _ = self;
         const target = channel.model.content;
-        var current = try channel.document.model.getValue(.TextDefined, true);
-        defer current.deinit();
-        if (std.mem.eql(u8, current.items, target)) return;
-        if (target.len > current.items.len and std.mem.startsWith(u8, target, current.items)) {
-            try channel.document.appendGeneratedContents(target[current.items.len..]);
-        } else {
-            _ = try channel.document.replaceGeneratedContents(target);
+        if (channel.synced_gen == channel.model.replace_gen) {
+            if (target.len == channel.synced_len) return;
+            if (target.len > channel.synced_len) {
+                try channel.document.appendGeneratedContents(target[channel.synced_len..]);
+                channel.synced_len = target.len;
+                return;
+            }
         }
+        _ = try channel.document.replaceGeneratedContents(target);
+        channel.synced_gen = channel.model.replace_gen;
+        channel.synced_len = target.len;
     }
 
     pub fn setFilterText(self: *OutputService, text: []const u8) !void {
@@ -367,6 +373,9 @@ pub const OutputService = struct {
             .init(self.allocator, self.files_service, source)
         else
             .initBuffer(self.allocator);
+        channel.model.io = self.io;
+        channel.synced_len = 0;
+        channel.synced_gen = channel.model.replace_gen;
         errdefer channel.model.deinit();
         const resource: std.Uri = .{ .scheme = "output", .path = .{ .raw = channel.descriptor.id } };
         channel.document = try EditorDocument.createFromText(self.allocator, self.io, channel.descriptor.id, "", resource);

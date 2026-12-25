@@ -42,6 +42,9 @@ pub const ViewsExtensionPoint = struct {
         title: []const u8,
         description: []const u8 = "",
         badge: ?i64 = null,
+        owned_title: ?[]u8 = null,
+        owned_description: ?[]u8 = null,
+        rendered_title: ?[]u8 = null,
     };
     const ContainerRegistration = struct { id: []const u8, extension_id: []const u8 };
 
@@ -68,6 +71,9 @@ pub const ViewsExtensionPoint = struct {
             self.service.view_descriptor_service.views_registry.?.deregisterViews(&.{id}, entry.container) catch {};
             self.service.unmountContributedPane(entry.container, id);
             entry.tree.deinit();
+            if (entry.owned_title) |old| self.allocator.free(old);
+            if (entry.owned_description) |old| self.allocator.free(old);
+            if (entry.rendered_title) |old| self.allocator.free(old);
         }
         self.tree_views.deinit(self.allocator);
         for (self.containers.items) |entry| self.service.view_descriptor_service.registry.deregister(entry.id) catch {};
@@ -135,6 +141,9 @@ pub const ViewsExtensionPoint = struct {
             try self.service.view_descriptor_service.views_registry.?.deregisterViews(&.{id}, entry.container);
             self.service.unmountContributedPane(entry.container, id);
             entry.tree.deinit();
+            if (entry.owned_title) |old| self.allocator.free(old);
+            if (entry.owned_description) |old| self.allocator.free(old);
+            if (entry.rendered_title) |old| self.allocator.free(old);
         }
         for (users) |user| try self.registerViews(user.description.identifier, user.value);
     }
@@ -277,8 +286,15 @@ pub const ViewsExtensionPoint = struct {
 
     pub fn setTitle(self: *ViewsExtensionPoint, id: []const u8, title: []const u8, description: []const u8) !void {
         const entry = self.tree_views.getPtr(id) orelse return error.UnknownView;
-        entry.title = try self.storage.allocator().dupe(u8, title);
-        entry.description = try self.storage.allocator().dupe(u8, description);
+        const next_title = try self.allocator.dupe(u8, title);
+        errdefer self.allocator.free(next_title);
+        const next_description = try self.allocator.dupe(u8, description);
+        if (entry.owned_title) |old| self.allocator.free(old);
+        if (entry.owned_description) |old| self.allocator.free(old);
+        entry.owned_title = next_title;
+        entry.owned_description = next_description;
+        entry.title = next_title;
+        entry.description = next_description;
         try self.updateTitle(entry);
     }
 
@@ -288,12 +304,18 @@ pub const ViewsExtensionPoint = struct {
         try self.updateTitle(entry);
     }
 
-    fn updateTitle(self: *ViewsExtensionPoint, entry: *const Registration) !void {
-        const a = self.storage.allocator();
-        var title = entry.title;
-        if (entry.description.len > 0) title = try std.fmt.allocPrint(a, "{s} — {s}", .{ title, entry.description });
-        if (entry.badge) |badge| title = try std.fmt.allocPrint(a, "{s} ({d})", .{ title, badge });
-        if (self.service.getViewPaneContainer(entry.container)) |container| container.setPaneTitle(entry.tree.id, title);
+    fn updateTitle(self: *ViewsExtensionPoint, entry: *Registration) !void {
+        const next: []u8 = if (entry.description.len > 0 and entry.badge != null)
+            try std.fmt.allocPrint(self.allocator, "{s} — {s} ({d})", .{ entry.title, entry.description, entry.badge.? })
+        else if (entry.description.len > 0)
+            try std.fmt.allocPrint(self.allocator, "{s} — {s}", .{ entry.title, entry.description })
+        else if (entry.badge) |badge|
+            try std.fmt.allocPrint(self.allocator, "{s} ({d})", .{ entry.title, badge })
+        else
+            try self.allocator.dupe(u8, entry.title);
+        if (self.service.getViewPaneContainer(entry.container)) |container| container.setPaneTitle(entry.tree.id, next);
+        if (entry.rendered_title) |old| self.allocator.free(old);
+        entry.rendered_title = next;
         self.host.changed(self.host.context);
     }
 

@@ -213,6 +213,14 @@ pub const MainThreadTextEditors = struct {
 fn modelRange(model: *TextModel, wire: [4]usize) Range {
     const start_line = std.math.clamp(wire[0], 1, model.getLineCount());
     const end_line = std.math.clamp(wire[2], 1, model.getLineCount());
+    if (!model.mightContainNonBasicASCII()) {
+        return Range.init(
+            start_line,
+            @min(@max(wire[1], 1), model.getLineMaxColumn(start_line)),
+            end_line,
+            @min(@max(wire[3], 1), model.getLineMaxColumn(end_line)),
+        );
+    }
     const start_text = model.getLineContent(start_line) catch @import("../../../base/common/strings.zig").String.Empty;
     defer start_text.deinit();
     const end_text = model.getLineContent(end_line) catch @import("../../../base/common/strings.zig").String.Empty;
