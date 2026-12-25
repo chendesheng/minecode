@@ -249,7 +249,7 @@ pub fn build(b: *std.Build) void {
         const app_build_options = b.addOptions();
         app_build_options.addOption(bool, "host_integration", false);
         app_build_options.addOption(bool, "fsevents", enable_fsevents);
-        app_build_options.addOption([]const u8, "version", b.option([]const u8, "version", "Product version printed by --version") orelse "0.11.0");
+        app_build_options.addOption([]const u8, "version", b.option([]const u8, "version", "Product version printed by --version") orelse "0.12.0");
         app_build_options.addOption([]const u8, "commit", b.option([]const u8, "commit", "Revision printed by --version") orelse "Unknown commit");
         app_build_options.addOption(bool, "allocator_stack_traces", b.option(bool, "allocator-stack-traces", "Record allocation stack traces in Debug editor builds") orelse false);
         exe.root_module.addOptions("build_options", app_build_options);
