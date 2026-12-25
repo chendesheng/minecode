@@ -478,10 +478,8 @@ pub const QuickPickWidget = struct {
             .width = .{ .cells = @floatFromInt(layout.width) },
             .height = .{ .cells = @floatFromInt(layout.height) },
             .overflow = .hidden,
-            .border = ui.EdgeDecl.all(2),
-            .border_style = .rounded,
-            .border_color = border,
         });
+        try frame.setDecoration(.{ .rounded_frame = .{ .color = border, .background = self.colors.background } });
         _ = try root.appendChild(frame);
     }
 
