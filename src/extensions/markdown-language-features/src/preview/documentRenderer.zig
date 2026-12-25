@@ -114,6 +114,18 @@ pub const ImagePlacement = struct {
     href: ?[]const u8 = null,
     url: []const u8 = "",
     alt: []const u8 = "",
+    /// Mermaid diagrams take part in the document's inline layout, but the
+    /// preview mounts them in a clipped zoom wrapper instead of a plain `img`.
+    mermaid: bool = false,
+    /// Stable within a parsed document; links a Mermaid node's zoom controls
+    /// and dragging back to its current placement.
+    block_id: u32 = 0,
+    /// The block's available cell box (after list/quote indentation). The
+    /// diagram is centered and zoomed inside this box.
+    container_col: usize = 0,
+    container_cols: usize = 0,
+    /// Reserved rows above and below the image for the code-block-like card.
+    padding: usize = 0,
 };
 
 /// One laid-out fenced/indented code block. `start_row` and `end_row` include
@@ -274,10 +286,21 @@ pub fn build(
         }
         const line = content.lines[line_index];
         const is_code_block = line.block.kind == .code_block and line.block.id != 0;
+        const is_mermaid = line.block.kind == .mermaid and line.block.id != 0;
         if (open_code_block != null and (!is_code_block or open_code_block.?.block.id != line.block.id)) {
             try finishOpenCodeBlock(parent, allocator, parent, &rows, &code_blocks, &open_code_block);
         }
-        if (is_code_block) {
+        if (is_mermaid) {
+            try appendMermaidPaddingRow(&rows, parent, line.block);
+            const image_start = images.items.len;
+            _ = scratch_arena.reset(.retain_capacity);
+            try appendLineRows(allocator, parent, scratch_arena.allocator(), &rows, &links, &images, line, layout_width -| 2 * code_block_padding, options);
+            for (images.items[image_start..]) |*placement| {
+                placement.col += code_block_padding;
+                placement.container_col += code_block_padding;
+            }
+            try appendMermaidPaddingRow(&rows, parent, line.block);
+        } else if (is_code_block) {
             if (open_code_block == null) {
                 const start_row = rows.items.len;
                 try appendCodePaddingRow(&rows, parent, line.block);
@@ -331,9 +354,10 @@ pub fn build(
         const source_line: f64 = @floatFromInt(block.source_line);
         const source_end: f64 = @floatFromInt(block.source_end_line orelse block.source_line);
         const is_code = block.kind == .code_block;
+        const is_mermaid = block.kind == .mermaid;
         var content_start = start;
         var content_end = end;
-        if (is_code and end - start >= 2 * code_block_padding) {
+        if ((is_code or is_mermaid) and end - start >= 2 * code_block_padding) {
             content_start += code_block_padding;
             content_end -= code_block_padding;
         }
@@ -386,6 +410,14 @@ fn appendCodePaddingRow(rows: *std.ArrayList(Row), list_allocator: Allocator, bl
     try rows.append(list_allocator, .{
         .tag = .pre,
         .indent = code_block_padding,
+        .block = block,
+        .padding = true,
+        .copy_info = .{ .decorative = true },
+    });
+}
+
+fn appendMermaidPaddingRow(rows: *std.ArrayList(Row), list_allocator: Allocator, block: BlockInfo) !void {
+    try rows.append(list_allocator, .{
         .block = block,
         .padding = true,
         .copy_info = .{ .decorative = true },
@@ -651,6 +683,11 @@ fn appendInlineRows(
                         .url = image.url,
                         .alt = image.alt,
                         .href = span.link,
+                        .mermaid = image.mermaid,
+                        .block_id = line.block.id,
+                        .container_col = inset + indent,
+                        .container_cols = available,
+                        .padding = if (image.mermaid) code_block_padding else 0,
                     });
                     try appendGap(allocator, scratch, &projected, cells);
                 },
@@ -1098,6 +1135,57 @@ test "previewDocument: centered images share a line with text and align at the b
     try std.testing.expectEqual(11, document.images[1].col);
     try std.testing.expectEqual(0, document.images[1].row);
     try std.testing.expectEqualStrings("link", document.linkAt(1, 8).?);
+}
+
+test "previewDocument: Mermaid images are centered without code-block chrome" {
+    const renderer = struct {
+        fn lookup(_: *anyopaque, source: []const u8) ?markdown.Rendered {
+            return if (std.mem.eql(u8, source, "A --> B"))
+                .{ .image = "data:image/svg+xml;base64,PHN2Zy8+" }
+            else
+                null;
+        }
+    };
+    var content = try markdown.parseDocument(std.testing.allocator, std.testing.io,
+        \\before
+        \\
+        \\```mermaid
+        \\A --> B
+        \\```
+        \\
+        \\after
+    , .{ .mermaid = .{ .context = undefined, .lookup = renderer.lookup } });
+    defer content.deinit();
+
+    var document = try build(std.testing.allocator, &content, 40, .{
+        .images = &.{.{ .url = "data:image/svg+xml;base64,PHN2Zy8+", .width = 80, .height = 40 }},
+        .cell = .{ .width_px = 8, .height_px = 16 },
+    });
+    defer document.deinit();
+
+    try std.testing.expectEqual(@as(usize, 0), document.code_blocks.len);
+    try std.testing.expectEqual(@as(usize, 1), document.images.len);
+    const placement = document.images[0];
+    try std.testing.expect(placement.mermaid);
+    try std.testing.expect(placement.block_id != 0);
+    try std.testing.expectEqual(@as(usize, 3), placement.row);
+    try std.testing.expectEqual(@as(usize, 15), placement.col);
+    try std.testing.expectEqual(@as(usize, 10), placement.cols);
+    try std.testing.expectEqual(@as(usize, 3), placement.rows);
+    try std.testing.expectEqual(@as(usize, 1), placement.padding);
+    try std.testing.expectEqual(@as(usize, 1), placement.container_col);
+    try std.testing.expectEqual(@as(usize, 38), placement.container_cols);
+    var saw_mermaid = false;
+    for (document.elements) |element| {
+        if (element.kind == .mermaid) {
+            saw_mermaid = true;
+            try std.testing.expect(!element.code);
+            try std.testing.expectEqual(@as(f64, 5), element.height);
+            try std.testing.expectEqual(@as(f64, 3), element.content_top);
+            try std.testing.expectEqual(@as(f64, 3), element.content_height);
+        }
+    }
+    try std.testing.expect(saw_mermaid);
 }
 
 test "previewDocument: images without a catalog spec keep their alt text" {

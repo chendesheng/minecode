@@ -1,10 +1,12 @@
 //! Renders Markdown Mermaid fences with the external `merman-cli` renderer.
 //!
 //! Terminal adaptation of the upstream Mermaid Markdown preview script. The
-//! browser preview injects a script that renders SVG into the webview; the
-//! terminal has no webview or SVG rasterizer, so the host resolves an installed
-//! `merman-cli` and runs it directly. Merman renders PNG (for kitty/Ghostty
-//! placeholders), Unicode, and ASCII without Node.js or a browser.
+//! browser preview injects a script that renders SVG into the webview. The
+//! terminal has no webview, so the host resolves an installed `merman-cli` and
+//! runs it directly. When image placeholders are available it publishes a
+//! transparent SVG data URL; the UI image pipeline rasterizes that SVG for
+//! kitty/Ghostty placeholder cells. Unicode and ASCII remain the fallback for
+//! terminals without image support.
 //!
 //! The renderer keeps one job per owner. `lookup` starts a job and returns null
 //! until `poll` installs the result; the Markdown render then keeps the source
@@ -24,7 +26,7 @@ const Io = std.Io;
 pub const Theme = enum { dark, default };
 
 pub const Options = struct {
-    /// Use a PNG image when the terminal supports image placeholders.
+    /// Use an SVG image when the terminal supports image placeholders.
     images: bool = false,
     theme: Theme = .dark,
 };
@@ -50,7 +52,7 @@ pub const Renderer = struct {
     cache: std.StringHashMapUnmanaged(?markdown.Rendered) = .empty,
     job: ?*Job = null,
 
-    const Kind = enum { png, unicode, ascii };
+    const Kind = enum { svg, unicode, ascii };
 
     const Job = struct {
         source: []u8,
@@ -199,7 +201,7 @@ pub const Renderer = struct {
         const deadline = (Io.Timeout{ .duration = .{ .raw = .fromSeconds(timeout_seconds), .clock = .awake } }).toDeadline(io);
 
         if (job.options.images) {
-            if (try attempt(job, io, .png, deadline)) |rendered| return rendered;
+            if (try attempt(job, io, .svg, deadline)) |rendered| return rendered;
         }
         if (try attempt(job, io, .unicode, deadline)) |rendered| return rendered;
         if (try attempt(job, io, .ascii, deadline)) |rendered| return rendered;
@@ -208,14 +210,14 @@ pub const Renderer = struct {
 
     fn attempt(job: *Job, io: Io, kind: Kind, deadline: Io.Timeout) !?markdown.Rendered {
         const format = switch (kind) {
-            .png => "png",
+            .svg => "svg",
             .unicode => "unicode",
             .ascii => "ascii",
         };
         var argv: std.ArrayList([]const u8) = .empty;
         defer argv.deinit(job.allocator);
         try argv.appendSlice(job.allocator, &.{ job.command, "render", "-", "--format", format, "--output", "-" });
-        if (kind == .png) {
+        if (kind == .svg) {
             try argv.appendSlice(job.allocator, &.{ "--theme", @tagName(job.options.theme), "--background", "transparent" });
         } else {
             try argv.appendSlice(job.allocator, &.{ "--ascii-color", "plain" });
@@ -239,7 +241,7 @@ pub const Renderer = struct {
         child.stdin.?.close(io);
         child.stdin = null;
 
-        const max_bytes: usize = if (kind == .png) max_image_bytes else max_text_bytes;
+        const max_bytes: usize = if (kind == .svg) max_image_bytes else max_text_bytes;
         const output = (try readStdout(job.allocator, io, child.stdout.?, deadline, max_bytes)) orelse return null;
         const term = child.wait(io) catch |err| {
             job.allocator.free(output);
@@ -250,10 +252,10 @@ pub const Renderer = struct {
             return null;
         }
 
-        if (kind == .png) {
+        if (kind == .svg) {
             defer job.allocator.free(output);
-            if (!isPng(output)) return null;
-            return try imageResult(job.allocator, output);
+            if (!isSvg(output)) return null;
+            return try svgResult(job.allocator, output);
         }
         if (output.len == 0) {
             job.allocator.free(output);
@@ -280,18 +282,26 @@ fn defaultCommand() []const u8 {
     return if (builtin.os.tag == .windows) "merman-cli.exe" else "merman-cli";
 }
 
-fn isPng(bytes: []const u8) bool {
-    const signature = "\x89PNG\r\n\x1a\n";
-    return bytes.len >= signature.len and std.mem.eql(u8, bytes[0..signature.len], signature);
+fn isSvg(bytes: []const u8) bool {
+    var content = std.mem.trimStart(u8, bytes, " \t\r\n");
+    if (std.mem.startsWith(u8, content, "\xef\xbb\xbf")) {
+        content = std.mem.trimStart(u8, content["\xef\xbb\xbf".len..], " \t\r\n");
+    }
+    if (!std.mem.startsWith(u8, content, "<svg") and
+        !std.mem.startsWith(u8, content, "<?xml") and
+        !std.mem.startsWith(u8, content, "<!DOCTYPE") and
+        !std.mem.startsWith(u8, content, "<!--")) return false;
+    const svg = std.mem.indexOf(u8, content, "<svg") orelse return false;
+    return std.mem.indexOf(u8, content[svg..], "</svg>") != null;
 }
 
-fn imageResult(allocator: Allocator, png: []const u8) !markdown.Rendered {
-    const prefix = "data:image/png;base64,";
+fn svgResult(allocator: Allocator, svg: []const u8) !markdown.Rendered {
+    const prefix = "data:image/svg+xml;base64,";
     const encoder = std.base64.standard.Encoder;
-    const encoded_size = encoder.calcSize(png.len);
+    const encoded_size = encoder.calcSize(svg.len);
     const url = try allocator.alloc(u8, prefix.len + encoded_size);
     @memcpy(url[0..prefix.len], prefix);
-    const encoded = encoder.encode(url[prefix.len..], png);
+    const encoded = encoder.encode(url[prefix.len..], svg);
     return .{ .image = url[0 .. prefix.len + encoded.len] };
 }
 
@@ -302,17 +312,19 @@ fn freeRendered(allocator: Allocator, rendered: markdown.Rendered) void {
     }
 }
 
-test "mermaidRenderer: PNG signature and data URL" {
-    const png = "\x89PNG\r\n\x1a\npayload";
-    try std.testing.expect(isPng(png));
-    try std.testing.expect(!isPng("not a png"));
+test "mermaidRenderer: SVG signature and data URL" {
+    const svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"2\"></svg>";
+    try std.testing.expect(isSvg(svg));
+    try std.testing.expect(isSvg("\xef\xbb\xbf  <svg width=\"4\"></svg>"));
+    try std.testing.expect(isSvg("<?xml version=\"1.0\"?><svg width=\"4\"></svg>"));
+    try std.testing.expect(!isSvg("<html><svg></svg></html>"));
+    try std.testing.expect(!isSvg("<svg width=\"4\">"));
 
-    const rendered = try imageResult(std.testing.allocator, png);
+    const rendered = try svgResult(std.testing.allocator, svg);
     defer freeRendered(std.testing.allocator, rendered);
     switch (rendered) {
         .image => |url| {
-            try std.testing.expect(std.mem.startsWith(u8, url, "data:image/png;base64,"));
-            try std.testing.expect(std.mem.endsWith(u8, url, "iVBORw0KGgpwYXlsb2Fk"));
+            try std.testing.expect(std.mem.startsWith(u8, url, "data:image/svg+xml;base64,"));
         },
         .text => return error.TestExpectedImage,
     }
@@ -348,7 +360,7 @@ test "mermaidRenderer: merman integration" {
     const rendered = (Renderer.run(&job) catch return error.SkipZigTest) orelse return error.SkipZigTest;
     defer freeRendered(renderer.allocator, rendered);
     switch (rendered) {
-        .image => |url| try std.testing.expect(std.mem.startsWith(u8, url, "data:image/png;base64,")),
+        .image => |url| try std.testing.expect(std.mem.startsWith(u8, url, "data:image/svg+xml;base64,")),
         .text => |text| try std.testing.expect(text.len > 0),
     }
 

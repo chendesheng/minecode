@@ -172,7 +172,9 @@ pub const PreviewSurface = struct {
     cancel_images: *const fn (*anyopaque) void,
     context: *anyopaque,
     destroy: *const fn (*anyopaque) void,
-    paint: *const fn (*anyopaque, usize, usize, usize, usize) anyerror!void,
+    /// Event callback invoked when the preview surface needs layout and DOM
+    /// refresh for a paint pass.
+    on_paint: *const fn (*anyopaque, usize, usize, usize, usize) anyerror!void,
     resize: *const fn (*anyopaque, usize, usize) anyerror!void,
     set_async_io: *const fn (*anyopaque, Io) void,
     resource_changed: *const fn (*anyopaque, []const u8) void,
@@ -801,7 +803,7 @@ pub const Tab = struct {
             return;
         }
         if (self.last_width != w or self.last_height != h) self.layoutCells(w, h);
-        if (self.markdown_preview) |preview| return preview.paint(preview.context, x, y, w, h);
+        if (self.markdown_preview) |preview| return preview.on_paint(preview.context, x, y, w, h);
         try self.view.paint();
     }
 

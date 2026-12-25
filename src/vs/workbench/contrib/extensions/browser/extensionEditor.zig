@@ -2494,7 +2494,7 @@ fn renderSelectedDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const
             .text_overflow = .ellipsis,
             .text_align = row.text_align,
             .color = foreground,
-            .background = row.background,
+            .background = if (row.block.kind == .mermaid) code_background else row.background,
             .user_select = .text,
         };
         const mounted = if (code)

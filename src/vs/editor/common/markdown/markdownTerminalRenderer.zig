@@ -106,6 +106,10 @@ pub const Image = struct {
     alt: []const u8,
     title: ?[]const u8 = null,
     size: ui.image.SizeHints = .{},
+    /// True for a Mermaid fence rendered as a diagram. The preview uses this
+    /// to center the diagram and enable its zoom controls, rather than showing
+    /// the generic Markdown image behavior.
+    mermaid: bool = false,
 };
 
 /// Resolves a `var(--vscode-*)` reference or a keybinding-label color through
@@ -267,6 +271,9 @@ pub const BlockKind = enum(u8) {
     block_quote,
     list_item,
     code_block,
+    /// A Mermaid fence replaced by a rendered diagram image. It retains the
+    /// source range for scroll sync but is not laid out as a code block.
+    mermaid,
     table,
     table_row,
     thematic_break,
@@ -1394,13 +1401,19 @@ fn appendMermaidImage(
     const alt = "Mermaid diagram";
     const copy = try allocator.dupe(u8, url);
     const owned_image = try allocator.create(Image);
-    owned_image.* = .{ .url = copy, .alt = alt };
+    owned_image.* = .{ .url = copy, .alt = alt, .mermaid = true };
     const spans = try allocator.alloc(Span, 1);
     spans[0] = .{
         .text = alt,
         .image = owned_image,
     };
-    try out.append(allocator, try makeLine(allocator, ctx, spans, 0, false, false));
+    var block = ctx.block;
+    if (block.kind == .code_block) block.kind = .mermaid;
+    var line = try makeLine(allocator, ctx.withBlock(block), spans, 0, false, false);
+    // Mermaid diagrams are centered in their available block width, matching
+    // the webview's centered SVG wrapper rather than a normal Markdown image.
+    line.text_align = .center;
+    try out.append(allocator, line);
 }
 
 fn appendHighlightedCodeLine(
@@ -4256,7 +4269,9 @@ test "document preview replaces a Mermaid fence with an image span" {
     const line = image_line orelse return error.TestExpectedImage;
     try std.testing.expectEqualStrings(url, line.spans[0].image.?.url);
     try std.testing.expectEqualStrings("Mermaid diagram", line.spans[0].text);
-    try std.testing.expectEqual(BlockKind.code_block, line.block.kind);
+    try std.testing.expect(line.spans[0].image.?.mermaid);
+    try std.testing.expectEqual(ui.TextAlign.center, line.text_align);
+    try std.testing.expectEqual(BlockKind.mermaid, line.block.kind);
     try std.testing.expectEqual(@as(?usize, 0), line.block.source_end_line);
     try std.testing.expect(findTextLine(std.testing.allocator, &document, "A --> B") != null);
 }

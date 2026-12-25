@@ -32,6 +32,11 @@
 //! and the preview's shared `SelectionFlash` feedback instead of a
 //! checkmark/copied state; like upstream it is only painted while its code
 //! block is hovered.
+//!
+//! Mermaid fences render as centered SVG diagrams inside a padded code-block
+//! background card. Each diagram is mounted in a clipped viewport with
+//! upstream-style zoom controls, Ctrl/Alt+wheel zoom, Alt+click zoom and
+//! primary-button panning.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -88,7 +93,10 @@ const ViewEventHandler = @import("../../../../vs/editor/common/viewEventHandler.
 const editor_theme = @import("../../../../vs/editor/common/editorTheme.zig");
 const markdown = @import("../../../../vs/editor/common/markdown/markdownTerminalRenderer.zig");
 const mermaid_renderer = @import("../../../mermaid-markdown-features/preview-src/markdown/index.zig");
+const diagram_zoom = @import("../../../mermaid-markdown-features/preview-src/shared/diagramZoom.zig");
 const app_theme = @import("../../../../vs/platform/theme/common/theme.zig");
+const icon_presentation = @import("../../../../vs/platform/theme/common/iconPresentation.zig");
+const Codicon = @import("../../../../vs/base/common/codicons.zig").Codicon;
 const preview_doc = @import("documentRenderer.zig");
 const preview_dom = @import("../../preview-src/index.zig");
 const scroll_sync = @import("../../preview-src/scroll-sync.zig");
@@ -135,6 +143,21 @@ const RowHighlight = struct {
     current: bool,
 };
 
+const MermaidDrag = struct {
+    block_id: u32,
+    start_x: i64,
+    start_y: i64,
+    center_x: f64,
+    center_y: f64,
+    moved: bool = false,
+};
+
+const MermaidHit = struct {
+    index: usize,
+    x: f64,
+    y: f64,
+};
+
 pub const FindStateCallback = struct {
     context: *anyopaque,
     notify: *const fn (*anyopaque) void,
@@ -143,6 +166,13 @@ pub const FindStateCallback = struct {
 pub const MarkdownPreview = struct {
     pending_link: ?@import("../../../../vs/base/common/lifecycle.zig").IDisposable = null,
     mermaid: mermaid_renderer.Renderer,
+    /// Zoom state keyed by the diagram's SVG data URL. Keys are owned so the
+    /// state survives unrelated Markdown reparses (for example a math render
+    /// completion) and document reprojections.
+    mermaid_zooms: std.StringHashMapUnmanaged(diagram_zoom.State) = .empty,
+    mermaid_drag: ?MermaidDrag = null,
+    mermaid_wheel_node: ?*ui.Node = null,
+    mermaid_suppress_click: bool = false,
     math: @import("markdownRenderWorker.zig").Renderer,
     allocator: Allocator,
     editor: ?*Editor,
@@ -298,8 +328,8 @@ pub const MarkdownPreview = struct {
             fn destroy(ctx: *anyopaque) void {
                 get(ctx).deinit();
             }
-            fn paint(ctx: *anyopaque, x: usize, y: usize, w: usize, h: usize) !void {
-                try get(ctx).paint(x, y, w, h);
+            fn onPaint(ctx: *anyopaque, x: usize, y: usize, w: usize, h: usize) !void {
+                try get(ctx).onPaint(x, y, w, h);
             }
             fn resize(ctx: *anyopaque, w: usize, h: usize) !void {
                 try get(ctx).resize(w, h);
@@ -376,7 +406,7 @@ pub const MarkdownPreview = struct {
             .cancel_images = Surface.cancel,
             .context = self,
             .destroy = Surface.destroy,
-            .paint = Surface.paint,
+            .on_paint = Surface.onPaint,
             .resize = Surface.resize,
             .set_async_io = Surface.setIo,
             .resource_changed = Surface.changed,
@@ -949,6 +979,9 @@ pub const MarkdownPreview = struct {
         if (self.pending_link) |pending| pending.dispose();
         self.selection.clear();
         TokenizationRegistry.instance.unsubscribe(self.tokenization_listener);
+        self.releaseMermaidDrag();
+        self.clearMermaidZooms();
+        self.mermaid_zooms.deinit(self.allocator);
         self.mermaid.deinit();
         self.math.deinit();
         self.render_completion.schedule(null);
@@ -1020,6 +1053,10 @@ pub const MarkdownPreview = struct {
         }
         const next_content_width = @max(width -| 2, 1);
         const width_changed = self.content_width != next_content_width;
+        if (width_changed) {
+            self.releaseMermaidDrag();
+            self.clearMermaidZooms();
+        }
         self.content_width = next_content_width;
         self.invalidateImages();
         if (self.content) |*content| {
@@ -1066,6 +1103,8 @@ pub const MarkdownPreview = struct {
     pub fn close(self: *MarkdownPreview) void {
         self.copy_feedback.copied = null;
         self.selection.clear();
+        self.releaseMermaidDrag();
+        self.mermaid_suppress_click = false;
         self.visible = false;
         self.refresh_timer.cancel();
     }
@@ -1128,7 +1167,7 @@ pub const MarkdownPreview = struct {
         return true;
     }
 
-    pub fn paint(self: *MarkdownPreview, x: usize, y: usize, w: usize, h: usize) !void {
+    pub fn onPaint(self: *MarkdownPreview, x: usize, y: usize, w: usize, h: usize) !void {
         if (!self.visible or w == 0 or h == 0) return;
         if (self.content_width == 0) try self.resize(w, h);
         _ = try self.body.layout(x, y, w, h, null);
@@ -1196,13 +1235,225 @@ pub const MarkdownPreview = struct {
         return true;
     }
 
+    fn clearMermaidZooms(self: *MarkdownPreview) void {
+        var iterator = self.mermaid_zooms.iterator();
+        while (iterator.next()) |entry| self.allocator.free(entry.key_ptr.*);
+        self.mermaid_zooms.clearRetainingCapacity();
+    }
+
+    fn mermaidZoomState(self: *const MarkdownPreview, url: []const u8) diagram_zoom.State {
+        return self.mermaid_zooms.get(url) orelse .{};
+    }
+
+    fn setMermaidZoomState(self: *MarkdownPreview, url: []const u8, state: diagram_zoom.State) !void {
+        if (std.meta.eql(state, diagram_zoom.State{})) {
+            self.removeMermaidZoom(url);
+            return;
+        }
+        if (self.mermaid_zooms.getPtr(url)) |current| {
+            current.* = state;
+            return;
+        }
+        const key = try self.allocator.dupe(u8, url);
+        errdefer self.allocator.free(key);
+        try self.mermaid_zooms.put(self.allocator, key, state);
+    }
+
+    fn removeMermaidZoom(self: *MarkdownPreview, url: []const u8) void {
+        if (self.mermaid_zooms.fetchRemove(url)) |entry| self.allocator.free(entry.key);
+    }
+
+    fn mermaidPlacementIndex(self: *const MarkdownPreview, block_id: u32) ?usize {
+        const document = if (self.document) |*value| value else return null;
+        for (document.images, 0..) |placement, index| {
+            if (placement.mermaid and placement.block_id == block_id) return index;
+        }
+        return null;
+    }
+
+    fn mermaidBase(placement: preview_doc.ImagePlacement) diagram_zoom.Size {
+        return .{ .cols = placement.cols, .rows = placement.rows };
+    }
+
+    fn mermaidContainer(self: *const MarkdownPreview, placement: preview_doc.ImagePlacement) diagram_zoom.Size {
+        return .{
+            .cols = if (placement.container_cols > 0) placement.container_cols else @max(self.content_width, 1),
+            .rows = placement.rows,
+        };
+    }
+
+    fn mermaidHitAt(self: *const MarkdownPreview, row: usize, content_x: usize) ?MermaidHit {
+        const document = if (self.document) |*value| value else return null;
+        for (document.images, 0..) |placement, index| {
+            if (!placement.mermaid) continue;
+            const top = placement.row -| placement.padding;
+            const bottom = placement.row +| placement.rows +| placement.padding;
+            if (row < top or row >= bottom) continue;
+            const inner_width = if (placement.container_cols > 0) placement.container_cols else self.content_width;
+            const left = placement.container_col -| placement.padding;
+            const width = inner_width + 2 * placement.padding;
+            if (content_x < left or content_x >= left +| width) continue;
+            return .{
+                .index = index,
+                .x = @as(f64, @floatFromInt(content_x)) - @as(f64, @floatFromInt(placement.container_col)),
+                .y = @as(f64, @floatFromInt(row)) - @as(f64, @floatFromInt(placement.row)),
+            };
+        }
+        return null;
+    }
+
+    fn mermaidHitFromPointer(self: *const MarkdownPreview, event: *const ui.MouseEvent) ?MermaidHit {
+        if (event.x == 0 or event.y >= self.height) return null;
+        return self.mermaidHitAt(self.scroll +| event.y, event.x - 1);
+    }
+
+    fn zoomMermaidAt(self: *MarkdownPreview, index: usize, factor: f64, x: f64, y: f64) bool {
+        const document = if (self.document) |*value| value else return false;
+        if (index >= document.images.len) return false;
+        const placement = document.images[index];
+        if (!placement.mermaid) return false;
+        var state = self.mermaidZoomState(placement.url);
+        if (!diagram_zoom.zoomAt(&state, mermaidBase(placement), self.mermaidContainer(placement), factor, x, y)) return false;
+        self.setMermaidZoomState(placement.url, state) catch |err| {
+            self.last_error = err;
+            return false;
+        };
+        self.dirty = true;
+        self.requestFindFrame();
+        return true;
+    }
+
+    fn handleMermaidWheel(self: *MarkdownPreview, event: *ui.MouseEvent) bool {
+        if (!event.mods.ctrl and !event.mods.alt) return false;
+        if (event.delta_y == 0) return false;
+        const hit = self.mermaidHitFromPointer(event) orelse return false;
+        _ = self.zoomMermaidAt(hit.index, diagram_zoom.wheelFactor(event.delta_y), hit.x, hit.y);
+        return true;
+    }
+
+    fn releaseMermaidDrag(self: *MarkdownPreview) void {
+        if (self.body.element) |body| body.releasePointerCapture();
+        self.mermaid_drag = null;
+    }
+
+    /// Applies the upstream DiagramElement click/wheel/drag actions. Returns
+    /// true when the preview pointer path consumed the event.
+    fn handleMermaidPointer(self: *MarkdownPreview, event: *ui.MouseEvent) bool {
+        if (event.kind == .down) self.mermaid_suppress_click = false;
+        if (event.kind == .click and self.mermaid_suppress_click) {
+            self.mermaid_suppress_click = false;
+            return true;
+        }
+        if (self.mermaid_drag) |*drag| {
+            switch (event.kind) {
+                .move => {
+                    const dx = @as(i64, @intCast(event.x)) - drag.start_x;
+                    const dy = @as(i64, @intCast(event.y)) - drag.start_y;
+                    if (dx != 0 or dy != 0) drag.moved = true;
+                    if (self.mermaidPlacementIndex(drag.block_id)) |index| {
+                        const placement = self.document.?.images[index];
+                        if (self.mermaid_zooms.getPtr(placement.url)) |state| {
+                            state.center_x = drag.center_x + @as(f64, @floatFromInt(dx));
+                            state.center_y = drag.center_y + @as(f64, @floatFromInt(dy));
+                            self.dirty = true;
+                            self.requestFindFrame();
+                        }
+                    }
+                    return true;
+                },
+                .up, .click, .cancel => {
+                    const moved = drag.moved;
+                    self.releaseMermaidDrag();
+                    self.mermaid_suppress_click = moved and event.kind != .click;
+                    return true;
+                },
+                .down => return true,
+                else => return false,
+            }
+        }
+        if (event.mods.alt and
+            (event.kind == .down or event.kind == .up or event.kind == .click or event.kind == .dblclick or event.kind == .cancel))
+        {
+            if (self.mermaidHitFromPointer(event)) |hit| {
+                if (event.kind == .click and event.detail <= 1) {
+                    const factor: f64 = if (event.mods.shift) diagram_zoom.zoom_out_factor else diagram_zoom.zoom_in_factor;
+                    _ = self.zoomMermaidAt(hit.index, factor, hit.x, hit.y);
+                }
+                return true;
+            }
+        }
+        if (event.kind == .down and event.button == .left and !event.mods.alt) {
+            if (self.mermaidHitFromPointer(event)) |hit| {
+                const placement = self.document.?.images[hit.index];
+                const state = self.mermaidZoomState(placement.url);
+                if (!std.meta.eql(state, diagram_zoom.State{})) {
+                    self.mermaid_drag = .{
+                        .block_id = placement.block_id,
+                        .start_x = @intCast(event.x),
+                        .start_y = @intCast(event.y),
+                        .center_x = state.center_x,
+                        .center_y = state.center_y,
+                    };
+                    if (self.body.element) |body| body.setPointerCapture() catch {};
+                    self.selection.clear();
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    fn activateMermaidZoom(self: *MarkdownPreview, block_id: u32, action: []const u8) void {
+        const index = self.mermaidPlacementIndex(block_id) orelse return;
+        const placement = self.document.?.images[index];
+        if (std.mem.eql(u8, action, "reset")) {
+            self.removeMermaidZoom(placement.url);
+            self.releaseMermaidDrag();
+            self.dirty = true;
+            self.requestFindFrame();
+            return;
+        }
+        const factor: f64 = if (std.mem.eql(u8, action, "in"))
+            diagram_zoom.zoom_in_factor
+        else if (std.mem.eql(u8, action, "out"))
+            diagram_zoom.zoom_out_factor
+        else
+            return;
+        const container = self.mermaidContainer(placement);
+        _ = self.zoomMermaidAt(
+            index,
+            factor,
+            @as(f64, @floatFromInt(container.cols)) / 2.0,
+            @as(f64, @floatFromInt(placement.rows)) / 2.0,
+        );
+    }
+
+    fn activateMermaidZoomButton(self: *MarkdownPreview, button: *ui.Node) void {
+        const action = button.getAttribute("data-mermaid-zoom") orelse return;
+        const block_text = button.getAttribute("data-mermaid-block") orelse return;
+        const block_id = std.fmt.parseInt(u32, block_text, 10) catch return;
+        self.activateMermaidZoom(block_id, action);
+    }
+
+    fn attachMermaidWheel(self: *MarkdownPreview, root: *ui.Node) !void {
+        if (self.mermaid_wheel_node == root) return;
+        try root.addEventListener(.{
+            .context = self,
+            .capture = true,
+            .wheel = onPreviewWheelCapture,
+        });
+        self.mermaid_wheel_node = root;
+    }
+
     /// Translate the virtual preview viewport to the UI selection provider.
     /// The browser expands the selection to a word or paragraph on the press;
     /// completed clicks then resolve links and the upstream double-click
     /// switch-to-editor setting. Only completed clicks reach those actions.
     pub fn handleMouse(self: *MarkdownPreview, event: *ui.MouseEvent) ?Click {
         if (!self.visible) return null;
+        if (self.handleMermaidPointer(event)) return null;
         if (event.kind == .wheel) {
+            if (self.handleMermaidWheel(event)) return null;
             if (self.scroll_view) |view| {
                 if (view.handleWheel(event)) return null;
             }
@@ -1266,6 +1517,8 @@ pub const MarkdownPreview = struct {
     fn updatePreview(self: *MarkdownPreview, force: bool) !void {
         _ = force;
         self.stopFindOnContentChange();
+        if (self.mermaid_drag != null) self.releaseMermaidDrag();
+        self.mermaid_suppress_click = false;
         const previous_line = self.currentTopLine();
         var saved_disclosures = if (self.content) |*old|
             try old.captureDisclosures(self.allocator)
@@ -1536,6 +1789,7 @@ pub const MarkdownPreview = struct {
             } else {
                 self.allocator.destroy(view);
                 self.scroll_view = null;
+                self.mermaid_wheel_node = null;
             }
         }
         if (self.scroll_view == null) {
@@ -1550,6 +1804,7 @@ pub const MarkdownPreview = struct {
             self.placeScrollRoot(holder, view.root);
         }
         const scroll = self.scroll_view.?;
+        try self.attachMermaidWheel(scroll.root);
         const root = scroll.contentNode();
         self.content_root = root;
         const document = &(self.document orelse {
@@ -1645,11 +1900,149 @@ pub const MarkdownPreview = struct {
     /// image's rows and the element is positioned over that `cols x rows`
     /// grid; its `src` loads through the surface image store, which paints the
     /// kitty placeholder cells and owns the alt-text fallback.
+    fn appendMermaidNode(
+        self: *MarkdownPreview,
+        doc: *ui.Document,
+        root: *ui.Node,
+        placement: preview_doc.ImagePlacement,
+    ) !void {
+        const state = self.mermaidZoomState(placement.url);
+        const base = mermaidBase(placement);
+        const container = self.mermaidContainer(placement);
+        const wrapper_cols = container.cols + 2 * placement.padding;
+        const zoomed = diagram_zoom.placementFor(state, base, container);
+
+        var foreground = base_preview_foreground;
+        var widget_background = base_preview_background;
+        var button_hover = base_active_line_background;
+        var code_background = base_code_background;
+        if (self.theme) |palette| {
+            foreground = palette.colorOr("editor.foreground", foreground);
+            widget_background = palette.colorOr("editorWidget.background", widget_background);
+            button_hover = palette.colorOptional("toolbar.hoverBackground") orelse button_hover;
+            code_background = palette.colorOr("textCodeBlock.background", code_background);
+        }
+
+        const wrapper = try doc.createElement(.div);
+        try wrapper.setAttribute("data-mermaid-diagram", "true");
+        try wrapper.setAttribute("role", "group");
+        try wrapper.setAttribute("aria-label", "Mermaid diagram");
+        try wrapper.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(1 + placement.container_col -| placement.padding) },
+            .top = .{ .cells = @floatFromInt(placement.row -| placement.padding) },
+            .width = .{ .cells = @floatFromInt(wrapper_cols) },
+            .height = .{ .cells = @floatFromInt(placement.rows + 2 * placement.padding) },
+            // Upstream `.mermaid-wrapper { overflow: hidden }`: zoomed content
+            // stays inside the diagram's reserved block rows.
+            .overflow = .hidden,
+            .color = foreground,
+            .background = code_background,
+            .pointer = .default,
+            .user_select = .none,
+        });
+        try wrapper.setHoverStyle(.{ .visibility = .visible });
+
+        const image = try doc.createElement(.img);
+        if (placement.url.len > 0) try image.setAttribute("src", placement.url);
+        if (placement.alt.len > 0) try image.setAttribute("alt", placement.alt);
+        try image.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatCast(zoomed.left + @as(f64, @floatFromInt(placement.padding))) },
+            .top = .{ .cells = @floatCast(zoomed.top + @as(f64, @floatFromInt(placement.padding))) },
+            .width = .{ .cells = @floatFromInt(zoomed.cols) },
+            .height = .{ .cells = @floatFromInt(zoomed.rows) },
+            .pointer = .default,
+            .user_select = .none,
+        });
+        if (self.images.entryForSrc(placement.url)) |entry| {
+            const id = try self.images.ensureUploaded(entry);
+            if (id != 0) {
+                try self.images.ensurePlaced(entry, zoomed.cols, zoomed.rows);
+                try image.setImage(.{ .image_id = id, .width = zoomed.cols, .height = zoomed.rows });
+            }
+        }
+        _ = try wrapper.appendChild(image);
+
+        // The auto-hide inline controls show zoom-out, the percentage, and
+        // zoom-in. Clicking the percent readout resets to fit, matching the
+        // upstream reset control. They appear while the wrapper is hovered.
+        const zoom_out_label = if (self.theme) |palette|
+            palette.icon(icon_presentation.codicon(Codicon.zoomOut, "-"))
+        else
+            "-";
+        const zoom_in_label = if (self.theme) |palette|
+            palette.icon(icon_presentation.codicon(Codicon.zoomIn, "+"))
+        else
+            "+";
+        var percent_buffer: [24]u8 = undefined;
+        const percent: i64 = @intFromFloat(@round(state.scale * 100.0));
+        const percent_label = std.fmt.bufPrint(&percent_buffer, "{d}%", .{percent}) catch unreachable;
+        const zoom_button_width: usize = 2;
+        // Five cells fit every percentage up to the 1000% scale cap, so the
+        // control group stays the same width as the zoom level changes.
+        const zoom_percent_width: usize = 5;
+        const Control = struct { action: []const u8, label: []const u8, aria: []const u8, width: usize };
+        const controls = [_]Control{
+            .{ .action = "out", .label = zoom_out_label, .aria = "Zoom out Mermaid diagram", .width = zoom_button_width },
+            .{ .action = "reset", .label = percent_label, .aria = "Reset Mermaid diagram zoom", .width = zoom_percent_width },
+            .{ .action = "in", .label = zoom_in_label, .aria = "Zoom in Mermaid diagram", .width = zoom_button_width },
+        };
+        const controls_width = zoom_button_width + 1 + zoom_percent_width + 1 + zoom_button_width;
+        var x = wrapper_cols -| placement.padding -| controls_width;
+        const controls_top = placement.padding;
+        var block_buffer: [16]u8 = undefined;
+        const block_id = std.fmt.bufPrint(&block_buffer, "{d}", .{placement.block_id}) catch unreachable;
+        for (controls, 0..) |control, control_index| {
+            if (control_index > 0) x += 1;
+            const button = try doc.createElement(.button);
+            try button.setAttribute("type", "button");
+            try button.setAttribute("role", "button");
+            try button.setAttribute("aria-label", control.aria);
+            try button.setAttribute("title", control.aria);
+            try button.setAttribute("data-mermaid-zoom", control.action);
+            try button.setAttribute("data-mermaid-block", block_id);
+            button.setFocusable(true);
+            try button.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = @floatFromInt(x) },
+                .top = .{ .cells = @floatFromInt(controls_top) },
+                .width = .{ .cells = @floatFromInt(control.width) },
+                .height = .{ .cells = 1 },
+                .visibility = .hidden,
+                .pointer = .pointer,
+                .user_select = .none,
+                .text_align = .center,
+                .color = foreground,
+                .background = widget_background,
+            });
+            try button.setHoverStyle(.{ .background = button_hover });
+            _ = try ui.Icon.create(button, control.label, .{});
+            try button.addEventListener(.{
+                .context = self,
+                .click = onMermaidZoomClick,
+                .key_down = onMermaidZoomKey,
+                .mouse_down = onMermaidZoomMouse,
+                .mouse_up = onMermaidZoomMouse,
+                .mouse_move = onMermaidZoomMouse,
+            });
+            _ = try wrapper.appendChild(button);
+            x += control.width;
+        }
+        _ = try root.appendChild(wrapper);
+    }
+
     fn appendImageNodes(self: *MarkdownPreview, doc: *ui.Document, root: *ui.Node) !void {
         const document = if (self.document) |*value| value else return;
         const viewport_end = self.scroll + self.height;
         for (document.images) |placement| {
-            if (placement.row + placement.rows <= self.scroll or placement.row >= viewport_end) continue;
+            const top = placement.row -| placement.padding;
+            const bottom = placement.row +| placement.rows +| placement.padding;
+            if (bottom <= self.scroll or top >= viewport_end) continue;
+            if (placement.mermaid) {
+                try self.appendMermaidNode(doc, root, placement);
+                continue;
+            }
             const node = try doc.createElement(.img);
             if (placement.url.len > 0) try node.setAttribute("src", placement.url);
             if (placement.alt.len > 0) try node.setAttribute("alt", placement.alt);
@@ -1736,6 +2129,48 @@ pub const MarkdownPreview = struct {
         }
     }
 };
+
+fn onPreviewWheelCapture(context: ?*anyopaque, event: *ui.MouseEvent) void {
+    const self: *MarkdownPreview = @ptrCast(@alignCast(context orelse return));
+    const body = self.body.element orelse return;
+    const origin = body.boundingRect();
+    var local = event.*;
+    local.x -|= origin.x.snap();
+    local.y -|= origin.y.snap();
+    if (self.handleMermaidWheel(&local)) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+}
+
+fn onMermaidZoomClick(context: ?*anyopaque, event: *ui.MouseEvent) void {
+    event.preventDefault();
+    event.stopPropagation();
+    const self: *MarkdownPreview = @ptrCast(@alignCast(context orelse return));
+    const button = event.current_target orelse return;
+    self.activateMermaidZoomButton(button);
+}
+
+fn onMermaidZoomMouse(_: ?*anyopaque, event: *ui.MouseEvent) void {
+    // Zoom controls own their mouse sequence. In particular, the preview
+    // surface must not see a mousedown as diagram drag/selection start: that
+    // would capture the pointer or rebuild the button before the click fires.
+    event.stopPropagation();
+}
+
+fn onMermaidZoomKey(context: ?*anyopaque, event: *ui.KeyEvent) void {
+    switch (event.key) {
+        .enter => {},
+        .char => |ch| if (ch != ' ') return,
+        .text => |text| if (!std.mem.eql(u8, text, " ")) return,
+        else => return,
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const self: *MarkdownPreview = @ptrCast(@alignCast(context orelse return));
+    const button = event.current_target orelse return;
+    self.activateMermaidZoomButton(button);
+}
 
 const ScrollSource = enum { editor, preview };
 
@@ -1870,7 +2305,7 @@ test "markdownPreview: Mermaid fence renders an image with merman" {
             for (content.lines) |line| {
                 for (line.spans) |span| {
                     if (span.image) |image| {
-                        if (std.mem.startsWith(u8, image.url, "data:image/png;base64,")) image_url = image.url;
+                        if (std.mem.startsWith(u8, image.url, "data:image/svg+xml;base64,")) image_url = image.url;
                     }
                 }
             }
@@ -1879,13 +2314,251 @@ test "markdownPreview: Mermaid fence renders an image with merman" {
     }
     const url = try allocator.dupe(u8, image_url orelse return error.MermaidImageMissing);
     defer allocator.free(url);
-    try std.testing.expect(std.mem.startsWith(u8, url, "data:image/png;base64,"));
+    try std.testing.expect(std.mem.startsWith(u8, url, "data:image/svg+xml;base64,"));
     waits = 0;
     while (preview.images.statusForSrc(url) != .ready and waits < 4000) : (waits += 1) {
         _ = window.dispatch(time_compat.milliTimestamp(io));
         io.sleep(.fromMilliseconds(1), .awake) catch {};
     }
     try std.testing.expectEqual(ui.ImageStatus.ready, preview.images.statusForSrc(url));
+}
+
+test "markdownPreview: Mermaid diagrams are centered and zoom in place" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const svg_url = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4MCIgaGVpZ2h0PSI0MCI+PHJlY3QgeD0iMTAiIHk9IjUiIHdpZHRoPSI2MCIgaGVpZ2h0PSIzMCIgZmlsbD0iI2FhYmJjYyIvPjwvc3ZnPg==";
+    const renderer = struct {
+        fn lookup(_: *anyopaque, source: []const u8) ?markdown.Rendered {
+            return if (std.mem.eql(u8, source, "A --> B")) .{ .image = svg_url } else null;
+        }
+    };
+    const Surface = struct {
+        fn onMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
+            if (event.default_prevented) return;
+            const preview: *MarkdownPreview = @ptrCast(@alignCast(context orelse return));
+            const body = preview.body.element orelse return;
+            if (event.current_target != body) return;
+            const origin = body.boundingRect();
+            var local = event.*;
+            local.x -|= origin.x.snap();
+            local.y -|= origin.y.snap();
+            event.preventDefault();
+            event.stopPropagation();
+            _ = preview.handleMouse(&local);
+        }
+    };
+    const color_utils = @import("../../../../vs/platform/theme/common/colorUtils.zig");
+    const color_theme = @import("../../../../vs/workbench/services/themes/common/colorThemeData.zig");
+    const icon_registry = @import("../../../../vs/platform/theme/common/iconRegistry.zig");
+    const browser_icon_presentation = @import("../../../../vs/workbench/services/themes/browser/iconPresentation.zig");
+
+    var color_registry = color_utils.ColorRegistry.init(allocator);
+    defer color_registry.deinit();
+    const theme = try color_theme.ColorThemeData.createUnloadedTheme(allocator, &color_registry, "mermaid-zoom-test", &.{});
+    defer theme.deinit();
+    var icon_registry_instance = icon_registry.IconRegistry.init(allocator);
+    defer icon_registry_instance.deinit();
+    try icon_registry_instance.seedCatalog();
+    var icon_presenter = browser_icon_presentation.IconPresentation{
+        .registry = &icon_registry_instance,
+        .font_mode = .nerd,
+    };
+    const palette = theme_colors_mod.ThemeColors.init(theme).withIcons(icon_presenter.interface());
+
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 12 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
+
+    var runtime = ui.image.Runtime.init(allocator);
+    defer runtime.deinit();
+    runtime.setProtocol(.unicode_placeholders);
+    runtime.setCellSize(8, 16);
+
+    const editor = try Editor.createFromText(allocator, io, "placeholder", "/tmp/docs/mermaid.md", 40, 12);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const preview = try MarkdownPreview.init(allocator, editor, null);
+    defer preview.deinit();
+    preview.setImageRuntime(&runtime);
+    preview.setThemeColors(&palette);
+    try preview.body.mountWithListener(parent, .{
+        .context = preview,
+        .mouse_down = Surface.onMouse,
+        .mouse_move = Surface.onMouse,
+        .mouse_up = Surface.onMouse,
+        .click = Surface.onMouse,
+        .wheel = Surface.onMouse,
+    });
+    try std.testing.expectEqual(ui.ImageStatus.ready, preview.images.request(svg_url, io));
+
+    preview.content = try markdown.parseDocument(allocator, io, "```mermaid\nA --> B\n```", .{
+        .mermaid = .{ .context = undefined, .lookup = renderer.lookup },
+    });
+    try preview.resize(40, 12);
+    preview.visible = true;
+    try preview.onPaint(0, 0, 40, 12);
+
+    const layout = &preview.document.?;
+    try std.testing.expectEqual(@as(usize, 0), layout.code_blocks.len);
+    try std.testing.expectEqual(@as(usize, 1), layout.images.len);
+    const placement = layout.images[0];
+    try std.testing.expect(placement.mermaid);
+    try std.testing.expectEqual(@as(usize, 1), placement.row);
+    try std.testing.expectEqual(@as(usize, 14), placement.col);
+    try std.testing.expectEqual(@as(usize, 10), placement.cols);
+    try std.testing.expectEqual(@as(usize, 3), placement.rows);
+    try std.testing.expectEqual(@as(usize, 1), placement.container_col);
+    try std.testing.expectEqual(@as(usize, 36), placement.container_cols);
+    try std.testing.expectEqual(@as(usize, 1), placement.padding);
+
+    const root = preview.scroll_view.?.contentNode();
+    const wrapper = findPreviewNode(root, "data-mermaid-diagram", "true") orelse return error.MissingMermaidWrapper;
+    try std.testing.expectEqual(ui.Overflow.hidden, wrapper.style().overflow.?);
+    try std.testing.expectEqual(@as(f32, 0), wrapper.style().top.?.cells);
+    try std.testing.expectEqual(@as(f32, 38), wrapper.style().width.?.cells);
+    try std.testing.expectEqual(@as(f32, 5), wrapper.style().height.?.cells);
+    try std.testing.expectEqual(base_code_background, wrapper.style().background.?);
+    try std.testing.expectEqual(ui.Visibility.visible, wrapper.hoverStyle().?.visibility.?);
+    try std.testing.expect(findPreviewNode(root, "data-code-block-copy", "true") == null);
+
+    var image = findPreviewNode(wrapper, "alt", "Mermaid diagram") orelse return error.MissingMermaidImage;
+    try std.testing.expectEqual(@as(f32, 10), image.style().width.?.cells);
+    try std.testing.expectEqual(@as(f32, 3), image.style().height.?.cells);
+    try std.testing.expectEqual(@as(f32, 1), image.style().top.?.cells);
+    try std.testing.expectEqual(@as(f32, 14), image.style().left.?.cells);
+    const zoom_out = findPreviewNode(wrapper, "data-mermaid-zoom", "out") orelse return error.MissingZoomOut;
+    const zoom_percent = findPreviewNode(wrapper, "data-mermaid-zoom", "reset") orelse return error.MissingZoomReset;
+    const zoom_in = findPreviewNode(wrapper, "data-mermaid-zoom", "in") orelse return error.MissingZoomIn;
+    try std.testing.expectEqual(ui.Visibility.hidden, zoom_in.style().visibility.?);
+    const out_label = try zoom_out.textContentAlloc(allocator);
+    defer allocator.free(out_label);
+    const percent_label = try zoom_percent.textContentAlloc(allocator);
+    defer allocator.free(percent_label);
+    const in_label = try zoom_in.textContentAlloc(allocator);
+    defer allocator.free(in_label);
+    try std.testing.expectEqualStrings("\u{eb82}", out_label);
+    try std.testing.expectEqualStrings("100%", percent_label);
+    try std.testing.expectEqualStrings("\u{eb81}", in_label);
+    try std.testing.expectEqual(@as(f32, 2), zoom_out.style().width.?.cells);
+    try std.testing.expectEqual(@as(f32, 5), zoom_percent.style().width.?.cells);
+    try std.testing.expectEqual(@as(f32, 2), zoom_in.style().width.?.cells);
+    try std.testing.expectEqual(@as(f32, 1), zoom_out.style().top.?.cells);
+    try std.testing.expectEqual(@as(f32, 1), zoom_percent.style().top.?.cells);
+    try std.testing.expectEqual(@as(f32, 1), zoom_in.style().top.?.cells);
+    try std.testing.expectEqual(@as(f32, 26), zoom_out.style().left.?.cells);
+    try std.testing.expectEqual(@as(f32, 29), zoom_percent.style().left.?.cells);
+    try std.testing.expectEqual(@as(f32, 35), zoom_in.style().left.?.cells);
+
+    // Clicking + must work through the real preview mouse surface from the
+    // initial 100% state; its mousedown must not turn into diagram drag or
+    // selection that rebuilds the button before the click fires.
+    try clickMermaidZoomButton(&ui_window, preview, "in");
+    try std.testing.expectApproxEqAbs(@as(f64, 1.25), preview.mermaid_zooms.get(svg_url).?.scale, 1e-9);
+    try std.testing.expect(preview.mermaid_drag == null);
+    image = findPreviewNode(preview.scroll_view.?.contentNode(), "alt", "Mermaid diagram") orelse return error.MissingMermaidImage;
+    try std.testing.expectEqual(@as(f32, 13), image.style().width.?.cells);
+    try std.testing.expectEqual(@as(f32, 4), image.style().height.?.cells);
+    const percent_125 = findPreviewNode(preview.scroll_view.?.contentNode(), "data-mermaid-zoom", "reset") orelse return error.MissingZoomReset;
+    const percent_125_label = try percent_125.textContentAlloc(allocator);
+    defer allocator.free(percent_125_label);
+    try std.testing.expectEqualStrings("125%", percent_125_label);
+    try std.testing.expectEqual(@as(f32, 5), percent_125.style().width.?.cells);
+    try std.testing.expectEqual(@as(f32, 29), percent_125.style().left.?.cells);
+
+    try clickMermaidZoomButton(&ui_window, preview, "out");
+    try std.testing.expect(preview.mermaid_zooms.get(svg_url) == null);
+    image = findPreviewNode(preview.scroll_view.?.contentNode(), "alt", "Mermaid diagram") orelse return error.MissingMermaidImage;
+    try std.testing.expectEqual(@as(f32, 10), image.style().width.?.cells);
+    try clickMermaidZoomButton(&ui_window, preview, "in");
+    try std.testing.expectApproxEqAbs(@as(f64, 1.25), preview.mermaid_zooms.get(svg_url).?.scale, 1e-9);
+    try clickMermaidZoomButton(&ui_window, preview, "reset");
+    try std.testing.expect(preview.mermaid_zooms.get(svg_url) == null);
+    image = findPreviewNode(preview.scroll_view.?.contentNode(), "alt", "Mermaid diagram") orelse return error.MissingMermaidImage;
+    try std.testing.expectEqual(@as(f32, 10), image.style().width.?.cells);
+    const reset_label = try (findPreviewNode(preview.scroll_view.?.contentNode(), "data-mermaid-zoom", "reset") orelse return error.MissingZoomReset).textContentAlloc(allocator);
+    defer allocator.free(reset_label);
+    try std.testing.expectEqualStrings("100%", reset_label);
+
+    // Ctrl/Alt+wheel zooms around the pointer. One wheel notch is three lines
+    // and one upstream 1.25 zoom-in step.
+    var wheel = ui.MouseEvent{ .kind = .wheel, .mods = .{ .ctrl = true }, .x = 20, .y = 1, .delta_y = -3 };
+    _ = try ui_window.dispatchMouseAt(&wheel);
+    try std.testing.expect(wheel.default_prevented);
+    try std.testing.expectApproxEqAbs(@as(f64, 1.25), preview.mermaid_zooms.get(svg_url).?.scale, 1e-9);
+    try preview.onPaint(0, 0, 40, 12);
+
+    // Upstream quick zoom: Alt+click zooms in; Alt+Shift+click zooms out.
+    preview.activateMermaidZoom(placement.block_id, "reset");
+    try preview.onPaint(0, 0, 40, 12);
+    var alt_click = ui.MouseEvent{ .kind = .click, .button = .left, .mods = .{ .alt = true }, .x = 20, .y = 1, .detail = 1 };
+    _ = preview.handleMouse(&alt_click);
+    try std.testing.expectApproxEqAbs(@as(f64, 1.25), preview.mermaid_zooms.get(svg_url).?.scale, 1e-9);
+    preview.activateMermaidZoom(placement.block_id, "reset");
+    try preview.onPaint(0, 0, 40, 12);
+
+    // Plain primary-button dragging pans a zoomed diagram. The release/click
+    // pair is consumed so it cannot also select text or activate a link.
+    preview.activateMermaidZoom(placement.block_id, "in");
+    preview.activateMermaidZoom(placement.block_id, "in");
+    try std.testing.expectApproxEqAbs(@as(f64, 1.5625), preview.mermaid_zooms.get(svg_url).?.scale, 1e-9);
+    var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = 20, .y = 1 };
+    _ = preview.handleMouse(&down);
+    try std.testing.expect(preview.mermaid_drag != null);
+    var motion = ui.MouseEvent{ .kind = .move, .button = .left, .x = 22, .y = 2 };
+    _ = preview.handleMouse(&motion);
+    try std.testing.expectApproxEqAbs(@as(f64, 2), preview.mermaid_zooms.get(svg_url).?.center_x, 1e-9);
+    try std.testing.expectApproxEqAbs(@as(f64, 1), preview.mermaid_zooms.get(svg_url).?.center_y, 1e-9);
+    var up = ui.MouseEvent{ .kind = .up, .button = .left, .x = 22, .y = 2 };
+    _ = preview.handleMouse(&up);
+    try std.testing.expect(preview.mermaid_drag == null);
+    try std.testing.expect(preview.mermaid_suppress_click);
+    var release_click = ui.MouseEvent{ .kind = .click, .button = .left, .x = 22, .y = 2, .detail = 1 };
+    _ = preview.handleMouse(&release_click);
+    try std.testing.expect(!preview.mermaid_suppress_click);
+}
+
+fn clickMermaidZoomButton(window: *ui.Window, preview: *MarkdownPreview, action: []const u8) !void {
+    var hover = ui.MouseEvent{ .kind = .move, .x = 10, .y = 1 };
+    _ = try window.dispatchMouseAt(&hover);
+    const root = preview.scroll_view.?.contentNode();
+    const wrapper = findPreviewNode(root, "data-mermaid-diagram", "true") orelse return error.MissingMermaidWrapper;
+    const button = findPreviewNode(wrapper, "data-mermaid-zoom", action) orelse return error.MissingZoomControl;
+    const x: usize = @intFromFloat(wrapper.style().left.?.cells + button.style().left.?.cells);
+    const y: usize = (@as(usize, @intFromFloat(wrapper.style().top.?.cells)) -| preview.scroll) +
+        @as(usize, @intFromFloat(button.style().top.?.cells));
+    var hovered: ?*ui.Node = window.document().elementFromPoint(x, y) orelse return error.MissingHoveredZoomControl;
+    var action_found = false;
+    while (hovered) |node| : (hovered = node.parent) {
+        if (node.getAttribute("data-mermaid-zoom")) |found| {
+            action_found = std.mem.eql(u8, found, action);
+            break;
+        }
+    }
+    if (!action_found) return error.ZoomControlNotHit;
+
+    var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = x, .y = y, .detail = 1 };
+    _ = try window.dispatchMouseAt(&down);
+    // The host presents dirty preview state before the next mouse event. If
+    // mousedown fell through to preview drag/selection, this rebuild would
+    // replace the pressed button and suppress its click.
+    if (preview.dirty) try preview.onPaint(0, 0, preview.width, preview.height);
+    var up = ui.MouseEvent{ .kind = .up, .button = .left, .x = x, .y = y, .detail = 1 };
+    _ = try window.dispatchMouseAt(&up);
+    try preview.onPaint(0, 0, preview.width, preview.height);
+}
+
+fn findPreviewNode(node: *ui.Node, attribute: []const u8, value: []const u8) ?*ui.Node {
+    if (node.getAttribute(attribute)) |actual| {
+        if (std.mem.eql(u8, actual, value)) return node;
+    }
+    var child = node.firstChild();
+    while (child) |current| : (child = current.nextSibling()) {
+        if (findPreviewNode(current, attribute, value)) |found| return found;
+    }
+    return null;
 }
 
 fn mermanAvailableForTest() bool {
@@ -1958,7 +2631,7 @@ test "markdownPreview: links request the pointer shape" {
 
     try preview.resize(40, 4);
     try preview.open(null);
-    try preview.paint(0, 0, 40, 4);
+    try preview.onPaint(0, 0, 40, 4);
     try ui_window.paintFrame();
 
     // The line node starts after the one-cell content margin: "See " is text,
@@ -1996,7 +2669,7 @@ test "markdownPreview: scroll, source edits and disposal update the mounted wind
     try preview.body.mount(parent);
     try preview.resize(40, 6);
     try preview.open(null);
-    try preview.paint(0, 0, 40, 6);
+    try preview.onPaint(0, 0, 40, 6);
     try ui_window.paintFrame();
     const initial = try ui_window.grid().rowText(allocator, 0);
     defer allocator.free(initial);
@@ -2005,7 +2678,7 @@ test "markdownPreview: scroll, source edits and disposal update the mounted wind
     var wheel = ui.MouseEvent{ .kind = .wheel, .delta_y = 2 };
     _ = preview.handleMouse(&wheel);
     try std.testing.expect(preview.scroll > 0);
-    try preview.paint(0, 0, 40, 6);
+    try preview.onPaint(0, 0, 40, 6);
     try ui_window.paintFrame();
     const scrolled = try ui_window.grid().rowText(allocator, 0);
     defer allocator.free(scrolled);
@@ -2016,7 +2689,7 @@ test "markdownPreview: scroll, source edits and disposal update the mounted wind
     var rapid_wheel = ui.MouseEvent{ .kind = .wheel, .delta_y = 1 };
     for (0..3) |_| {
         _ = preview.handleMouse(&rapid_wheel);
-        try preview.paint(0, 0, 40, 6);
+        try preview.onPaint(0, 0, 40, 6);
         try ui_window.paintFrame();
         try std.testing.expectEqual(@as(usize, 40), ui_window.grid().cols);
     }
@@ -2027,7 +2700,7 @@ test "markdownPreview: scroll, source edits and disposal update the mounted wind
     _ = preview.refresh_timer.tick(time_compat.milliTimestamp(preview.clockIo()) + 1000);
     preview.scroll = 0;
     preview.dirty = true;
-    try preview.paint(0, 0, 40, 6);
+    try preview.onPaint(0, 0, 40, 6);
     try ui_window.paintFrame();
     const updated = try ui_window.grid().rowText(allocator, 0);
     defer allocator.free(updated);
@@ -2318,14 +2991,14 @@ test "markdownPreview: table border stays unhighlighted while cells select" {
     try preview.body.mount(parent);
     try preview.resize(32, 12);
     try preview.open(null);
-    try preview.paint(0, 0, 32, 12);
+    try preview.onPaint(0, 0, 32, 12);
     try ui_window.paintFrame();
 
     const document = &preview.document.?;
     preview.selection.selection.begin(.{ .row = 0, .column = 0 }, false);
     preview.selection.selection.update(.{ .row = document.rows.len - 1, .column = std.math.maxInt(usize) });
     preview.dirty = true;
-    try preview.paint(0, 0, 32, 12);
+    try preview.onPaint(0, 0, 32, 12);
     try ui_window.paintFrame();
 
     const selected = ui.cell.packColor(.{ .r = 38, .g = 79, .b = 120 });
