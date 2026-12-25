@@ -150,5 +150,97 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
             defer allocator.free(disk_text);
             try std.testing.expectEqualStrings("external", disk_text);
         }
+
+        test "Workbench: external file change during in-flight reload queues follow-up reload" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            const path = try seedFile(allocator, io, &tmp, "queued.txt", "initial");
+            defer allocator.free(path);
+            const absolute = try tmp.dir.realPathFileAlloc(io, "queued.txt", allocator);
+            defer allocator.free(absolute);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 40, 9);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            const tab = workbench.activeTab().?;
+
+            // Start a first reload with "first" on disk, wait for the worker
+            // read to finish (before dispatching completion on the window),
+            // then overwrite disk with "second" and emit a second change while
+            // the first reload job is still tracked in `reload_jobs`.
+            try Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = "first" });
+            workbench.disk_resource_provider.emitFileChanges(&.{.{ .type = .UPDATED, .resource = absolute }});
+            try std.testing.expectEqual(@as(usize, 1), workbench.editor_opening.reload_jobs.items.len);
+            const wait_deadline = time_compat.milliTimestamp(io) + 2000;
+            while (workbench.editor_opening.reload_jobs.items[0].read.completion.at == null and time_compat.milliTimestamp(io) < wait_deadline) {
+                std.Io.sleep(io, .fromMilliseconds(1), .awake) catch {};
+            }
+            try Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = "second" });
+            workbench.disk_resource_provider.emitFileChanges(&.{.{ .type = .UPDATED, .resource = absolute }});
+            try std.testing.expect(workbench.editor_opening.reload_jobs.items[0].rerun);
+
+            var guard: usize = 0;
+            while (workbench.editor_opening.reload_jobs.items.len != 0 and guard < 2000) : (guard += 1) {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+                std.Io.sleep(io, .fromMilliseconds(1), .awake) catch {};
+            }
+            try std.testing.expect(guard < 2000);
+            var final_value = try tab.editor.model.getValue(.TextDefined, true);
+            defer final_value.deinit();
+            try std.testing.expectEqualStrings("second", final_value.items);
+        }
+
+        test "Workbench: external file change during async save reloads after save settles" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            const path = try seedFile(allocator, io, &tmp, "save-race.txt", "before");
+            defer allocator.free(path);
+            const absolute = try tmp.dir.realPathFileAlloc(io, "save-race.txt", allocator);
+            defer allocator.free(absolute);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 40, 9);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+            const tab = workbench.activeTab().?;
+
+            try tab.editor.insertText("saved ");
+            try tab.editor.requestSave(null);
+            // Advance the save fiber into the detached disk write so it writes
+            // "saved before" to disk while the document is still marked dirty.
+            _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+            try std.testing.expect(tab.editor.document.hasPendingSave());
+            const write_deadline = time_compat.milliTimestamp(io) + 2000;
+            while (time_compat.milliTimestamp(io) < write_deadline) {
+                const disk_now = tmp.dir.readFileAlloc(io, "save-race.txt", allocator, .unlimited) catch null;
+                if (disk_now) |bytes| {
+                    defer allocator.free(bytes);
+                    if (std.mem.eql(u8, bytes, "saved before")) break;
+                }
+                std.Io.sleep(io, .fromMilliseconds(1), .awake) catch {};
+            }
+
+            // Simulate an external edit arriving before SaveRequest.complete
+            // clears dirty (e.g. a file edited while suspended right after Ctrl+S).
+            try Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = "external-after-save" });
+            workbench.disk_resource_provider.emitFileChanges(&.{.{ .type = .UPDATED, .resource = absolute }});
+
+            const settle_deadline = time_compat.milliTimestamp(io) + 2000;
+            var reloaded = false;
+            while (time_compat.milliTimestamp(io) < settle_deadline and !reloaded) {
+                _ = workbench.window_events.dispatch(time_compat.milliTimestamp(io));
+                var value = try tab.editor.model.getValue(.TextDefined, true);
+                reloaded = std.mem.eql(u8, value.items, "external-after-save");
+                value.deinit();
+                if (!reloaded) std.Io.sleep(io, .fromMilliseconds(1), .awake) catch {};
+            }
+            try std.testing.expect(reloaded);
+            try std.testing.expect(!tab.editor.isDirty());
+        }
     };
 }

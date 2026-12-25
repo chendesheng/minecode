@@ -871,11 +871,46 @@ pub const EditorOpening = struct {
         group: GroupIdentifier,
     } = null,
     diff_progress: WindowTask = .{},
-    reload_jobs: std.ArrayList(*TextFileRead),
+    reload_jobs: std.ArrayList(ReloadJob),
+    pending_save_reloads: std.ArrayList(*PendingSaveReload) = .empty,
     file_changes_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     working_copy_file_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
     file_operation_service: ?@import("../../../../platform/files/common/files.zig").IFileService = null,
     pending_file_operations: std.ArrayList(*PendingFileOperation) = .empty,
+
+    /// Port of `TextFileEditorModelManager.queueModelReload`: keep at most one
+    /// running reload and one queued follow-up reload per path so a change
+    /// arriving during an in-flight read is never dropped.
+    const ReloadJob = struct {
+        read: *TextFileRead,
+        rerun: bool = false,
+    };
+
+    /// Defers a reload requested while an async save is still settling on the
+    /// window so an external write immediately following a save is not lost
+    /// when `markSaved` clears the dirty flag.
+    const PendingSaveReload = struct {
+        allocator: Allocator,
+        owner: ?*EditorOpening,
+        path: []u8,
+
+        fn complete(context: *anyopaque, result: anyerror!bool) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            defer {
+                self.allocator.free(self.path);
+                self.allocator.destroy(self);
+            }
+            const owner = self.owner orelse return;
+            if (std.mem.indexOfScalar(*@This(), owner.pending_save_reloads.items, self)) |idx| {
+                _ = owner.pending_save_reloads.swapRemove(idx);
+            }
+            const clean = result catch return;
+            if (!clean) return;
+            if (owner.findOpenInput(self.path)) |input| {
+                if (!input.document.isDirty()) owner.requestFileReload(self.path);
+            }
+        }
+    };
 
     const PendingFileOperation = struct {
         owner: *EditorOpening,
@@ -1124,6 +1159,8 @@ pub const EditorOpening = struct {
 
     pub fn deinit(self: *EditorOpening) void {
         self.unbindWorkingCopyFileService();
+        for (self.pending_save_reloads.items) |entry| entry.owner = null;
+        self.pending_save_reloads.deinit(self.allocator);
         self.cancel();
         if (self.diff_worker) |worker| {
             worker.deinit();
@@ -2088,21 +2125,70 @@ pub const EditorOpening = struct {
         }
     }
 
-    /// Starts one external-change reload per path. Results are applied by
-    /// the completion handler after resolving the tab again.
+    /// Starts one external-change reload per path and queues at most one
+    /// follow-up reload if another change arrives while a read is in flight
+    /// (matching upstream `TextFileEditorModelManager.queueModelReload`).
     fn requestFileReload(self: *EditorOpening, path: []const u8) void {
-        for (self.reload_jobs.items) |job| {
-            if (self.samePath(job.path, path)) return;
+        for (self.reload_jobs.items) |*job| {
+            if (self.samePath(job.read.path, path)) {
+                job.rerun = true;
+                return;
+            }
         }
         const read = TextFileRead.startWithListener(self.text_file_service, path, false, .{ .context = self, .queue = self.window_events, .run = reloadCompleted }) catch return;
-        self.reload_jobs.append(self.allocator, read) catch read.cancel();
+        self.reload_jobs.append(self.allocator, .{ .read = read }) catch read.cancel();
+    }
+
+    fn scheduleReloadAfterSave(self: *EditorOpening, document: *editor_mod.EditorDocument, path: []const u8) void {
+        for (self.pending_save_reloads.items) |entry| {
+            if (self.samePath(entry.path, path)) return;
+        }
+        const model = text_file_model.TextFileEditorModel.fromDocument(document) orelse return;
+        const entry = self.allocator.create(PendingSaveReload) catch return;
+        const owned_path = self.allocator.dupe(u8, path) catch {
+            self.allocator.destroy(entry);
+            return;
+        };
+        entry.* = .{ .allocator = self.allocator, .owner = self, .path = owned_path };
+        self.pending_save_reloads.append(self.allocator, entry) catch {
+            self.allocator.free(owned_path);
+            self.allocator.destroy(entry);
+            return;
+        };
+        model.joinPendingSave(.{ .context = entry, .complete = PendingSaveReload.complete }) catch {
+            if (std.mem.indexOfScalar(*PendingSaveReload, self.pending_save_reloads.items, entry)) |idx| {
+                _ = self.pending_save_reloads.swapRemove(idx);
+            }
+            self.allocator.free(owned_path);
+            self.allocator.destroy(entry);
+        };
     }
 
     fn reloadCompleted(context: *anyopaque, job: *TextFileRead) bool {
         const self: *EditorOpening = @ptrCast(@alignCast(context));
-        const index = std.mem.indexOfScalar(*TextFileRead, self.reload_jobs.items, job).?;
-        _ = self.reload_jobs.swapRemove(index);
+        const index = for (self.reload_jobs.items, 0..) |entry, i| {
+            if (entry.read == job) break i;
+        } else unreachable;
+        const rerun = self.reload_jobs.swapRemove(index).rerun;
         defer job.destroy();
+        defer if (rerun) {
+            if (self.findOpenInput(job.path)) |input| {
+                if (!input.document.isDirty()) {
+                    self.requestFileReload(job.path);
+                } else {
+                    if (input.document.hasPendingSave()) {
+                        self.scheduleReloadAfterSave(input.document, job.path);
+                    }
+                    var saved_uri = input.document.model.uri();
+                    saved_uri.scheme = "showModifications";
+                    if (self.text_model_resolver.acquireExisting(saved_uri) catch null) |reference| {
+                        var owned = reference;
+                        defer owned.dispose();
+                        self.requestFileReload(job.path);
+                    }
+                }
+            }
+        };
         var content = job.awaitResult() catch |err| {
             const input = self.findOpenInput(job.path) orelse return false;
             if (input.document.isDirty()) return false;
@@ -2120,7 +2206,11 @@ pub const EditorOpening = struct {
             _ = TextModelResolverService.documentOf(owned).replaceGeneratedContents(content.text) catch {};
         }
         if (input.document.isDirty()) {
-            input.document.markConflict();
+            if (input.document.hasPendingSave()) {
+                self.scheduleReloadAfterSave(input.document, job.path);
+            } else {
+                input.document.markConflict();
+            }
         } else {
             if (text_file_model.TextFileEditorModel.fromDocument(input.document)) |model| {
                 model.resolveFromContent(content.text, content.encoding, content.disk_version, false) catch {};
@@ -2130,7 +2220,7 @@ pub const EditorOpening = struct {
     }
 
     fn cancelReloadJobs(self: *EditorOpening) void {
-        while (self.reload_jobs.pop()) |job| job.cancel();
+        while (self.reload_jobs.pop()) |job| job.read.cancel();
     }
 
     fn openLoadedTextEditor(self: *EditorOpening, path: []const u8, loaded: *const text_files.ResolvedTextFile, options: OpenOptions, group: ?*EditorGroup) !void {
@@ -2204,7 +2294,11 @@ pub const EditorOpening = struct {
             }
             if (self.findOpenInput(change.resource)) |input| {
                 if (input.document.isDirty()) {
-                    input.document.markConflict();
+                    if (input.document.hasPendingSave()) {
+                        self.scheduleReloadAfterSave(input.document, change.resource);
+                    } else {
+                        input.document.markConflict();
+                    }
                     var saved_uri = input.document.model.uri();
                     saved_uri.scheme = "showModifications";
                     if (self.text_model_resolver.acquireExisting(saved_uri) catch null) |reference| {
