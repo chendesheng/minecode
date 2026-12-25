@@ -136,10 +136,18 @@ pub const AccessibleView = struct {
         _ = try container.appendChild(caption);
         caption.setFocusable(true);
         try caption.setTabIndex(-1);
-        try caption.setStyle(.{ .position = .absolute, .width = .{ .percent = 100 }, .height = .{ .cells = 1 } });
+        try caption.setStyle(.{
+            .width = .{ .percent = 100 },
+            .height = .{ .cells = 1 },
+            .flex_shrink = 0,
+            .display = .flex,
+            .align_items = .center,
+            .padding = .{ .left = 1 },
+            .overflow = .hidden,
+        });
         const editor = try doc.createElement(.div);
         _ = try container.appendChild(editor);
-        try editor.setStyle(.{ .position = .absolute, .top = .{ .cells = 1 }, .width = .{ .percent = 100 } });
+        try editor.setStyle(.{ .position = .relative, .width = .{ .percent = 100 }, .flex_grow = 1 });
         _ = try parent.appendChild(layer);
         self.layer = layer.retain();
         self.container = container;
@@ -163,6 +171,8 @@ pub const AccessibleView = struct {
             .left = .{ .cells = @floatFromInt(x) },
             .width = .{ .cells = @floatFromInt(width) },
             .height = .{ .cells = @floatFromInt(height) },
+            .display = .flex,
+            .flex_direction = .column,
             .background = bg,
             .overflow = .hidden,
         });
@@ -179,58 +189,70 @@ pub const AccessibleView = struct {
         try self.buildCaptionDom(caption, self.bounds.w.snap(), fg);
     }
 
-    /// Builds the upstream caption row: the title, the close button and the
-    /// provider actions. Positions come from the owner's existing action
-    /// columns; the row is presentation only.
+    /// Builds the upstream caption row: the title, provider actions and close
+    /// button using a flex row whose trailing margins preserve action columns.
     fn buildCaptionDom(self: *AccessibleView, root: *ui.Node, width: usize, fg: ui.Color) !void {
         const doc = root.ownerDocument();
         const caption = self.title();
-        const caption_width = width -| 2;
-        try appendTextSpan(doc, root, 1, 0, caption_width, caption[0..@min(caption.len, caption_width)], fg, .{ .bold = true });
-        try appendTextSpan(doc, root, width -| 1, 0, 1, "×", fg, .{ .bold = true, .pointer = .pointer });
+        const title_node = try doc.createElement(.span);
+        try title_node.setStyle(.{
+            .flex_grow = 1,
+            .min_width = .{ .cells = 0 },
+            .height = .{ .cells = 1 },
+            .white_space = .nowrap,
+            .overflow = .hidden,
+        });
+        const title_text = try doc.createText(caption);
+        try title_text.setStyle(.{ .color = fg, .bold = true });
+        _ = try title_node.appendChild(title_text);
+        _ = try root.appendChild(title_node);
+
+        var shown_actions: usize = 0;
         for (0..self.actionCount()) |index| {
             const action = self.actionAt(index) orelse continue;
             const column = self.actionColumn(index);
             if (column <= caption.len or column + 2 >= width - 1) continue;
+            shown_actions += 1;
             const glyphs = [_]u8{ '[', action.icon, ']' };
-            try appendTextSpan(doc, root, column, 0, 3, &glyphs, fg, .{
+            const span = try doc.createElement(.span);
+            try span.setStyle(.{
+                .width = .{ .cells = 3 },
+                .height = .{ .cells = 1 },
+                .flex_shrink = 0,
+                .margin = .{ .left = .{ .cells = 1 } },
+                .white_space = .nowrap,
+                .overflow = .hidden,
+                .pointer = if (action.enabled) .pointer else .default,
+            });
+            const text = try doc.createText(&glyphs);
+            try text.setStyle(.{
+                .color = fg,
                 .bold = true,
                 .dim = !action.enabled,
                 .reverse = self.focused_action == index,
-                .pointer = if (action.enabled) .pointer else .default,
             });
+            _ = try span.appendChild(text);
+            _ = try root.appendChild(span);
+        }
+
+        if (width > 0) {
+            const close_node = try doc.createElement(.span);
+            try close_node.setStyle(.{
+                .width = .{ .cells = 1 },
+                .height = .{ .cells = 1 },
+                .flex_shrink = 0,
+                .margin = .{ .left = .{ .cells = if (shown_actions > 0) 2 else 1 } },
+                .white_space = .nowrap,
+                .overflow = .hidden,
+                .pointer = .pointer,
+            });
+            const close_text = try doc.createText("×");
+            try close_text.setStyle(.{ .color = fg, .bold = true });
+            _ = try close_node.appendChild(close_text);
+            _ = try root.appendChild(close_node);
         }
     }
 };
-
-const SpanStyle = struct {
-    bold: bool = false,
-    dim: bool = false,
-    reverse: bool = false,
-    pointer: ui.Pointer = .default,
-};
-
-/// Appends one absolutely positioned caption/action span. Text nodes cannot be
-/// positioned themselves, so the span carries the absolute row cell and the
-/// text child carries the paint style.
-fn appendTextSpan(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, width: usize, value: []const u8, fg: ui.Color, options: SpanStyle) !void {
-    if (width == 0) return;
-    const span = try doc.createElement(.span);
-    try span.setStyle(.{
-        .position = .absolute,
-        .left = .{ .cells = @floatFromInt(left) },
-        .top = .{ .cells = @floatFromInt(top) },
-        .width = .{ .cells = @floatFromInt(width) },
-        .height = .{ .cells = 1 },
-        .white_space = .nowrap,
-        .overflow = .hidden,
-        .pointer = options.pointer,
-    });
-    const text = try doc.createText(value);
-    try text.setStyle(.{ .color = fg, .bold = options.bold, .dim = options.dim, .reverse = options.reverse });
-    _ = try span.appendChild(text);
-    _ = try parent.appendChild(span);
-}
 
 pub const AccessibleViewService = struct {
     allocator: std.mem.Allocator,
