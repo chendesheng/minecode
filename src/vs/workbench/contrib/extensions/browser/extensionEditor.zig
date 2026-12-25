@@ -197,8 +197,16 @@ pub const ExtensionEditor = struct {
     opener: ?*@import("../../../../platform/opener/common/opener.zig").ExternalOpener = null,
     body_scroll: ?*ui.ScrollView = null,
     body_scroll_root: ?*ui.Node = null,
+    body_images: std.ArrayList(MountedBodyImage) = .empty,
     additional_scroll_view: ?*ui.ScrollView = null,
     additional_scroll_view_root: ?*ui.Node = null,
+
+    const MountedBodyImage = struct {
+        node: *ui.Node,
+        url: []const u8,
+        cols: usize,
+        rows: usize,
+    };
 
     pub fn init(allocator: std.mem.Allocator, io: std.Io, service: *service_mod.ExtensionsWorkbenchService, input: *input_mod.ExtensionsInput, window: ?*dispatch.Queue, runtime: ?*ui.image.Runtime) !*ExtensionEditor {
         const self = try allocator.create(ExtensionEditor);
@@ -293,6 +301,7 @@ pub const ExtensionEditor = struct {
         self.additional_scroll_view_root = null;
         if (self.remote_assets) |*assets| assets.deinit();
         self.clearContent();
+        self.body_images.deinit(self.allocator);
         self.clearAdditionalDetails();
         self.feature_tab.deinit();
         self.arena.deinit();
@@ -457,7 +466,7 @@ pub const ExtensionEditor = struct {
     fn buildOptions(self: *const ExtensionEditor) document.BuildOptions {
         return .{
             .images = self.image_specs.items,
-            .indent_prefixes = true,
+            .indent_prefixes = false,
             .cell = if (self.image_runtime) |runtime| runtime.cellSize() else ui.image.fallback_cell_size,
         };
     }
@@ -517,6 +526,7 @@ pub const ExtensionEditor = struct {
     }
 
     fn clearContent(self: *ExtensionEditor) void {
+        self.body_images.clearRetainingCapacity();
         if (self.body_mounted) |*m| m.deinit();
         self.body_mounted = null;
         self.body_dom_height = 0;
@@ -594,7 +604,7 @@ pub const ExtensionEditor = struct {
         if (source.len == 0) return;
         self.additional_content = try markdown.parseDocument(self.allocator, self.io, source, self.markdownOptions());
         const width = self.additionalWidth();
-        if (width > 0) self.additional_layout = try document.build(self.allocator, &self.additional_content.?, width -| 2, .{ .indent_prefixes = true });
+        if (width > 0) self.additional_layout = try document.build(self.allocator, &self.additional_content.?, width -| 2, .{ .indent_prefixes = false });
     }
 
     fn readFile(self: *ExtensionEditor, location: []const u8, names: []const []const u8) ?[]const u8 {
@@ -1197,6 +1207,11 @@ pub const ExtensionEditor = struct {
 
     fn flashChanged(context: *anyopaque) void {
         const self: *ExtensionEditor = @ptrCast(@alignCast(context));
+        if (self.body_mounted != null or self.additional_mounted != null) {
+            self.refreshMountedSelectionAndFlash();
+            self.requestPresentation();
+            return;
+        }
         if (self.selectionDocument() != null) self.renderActiveViewSafe();
     }
 
@@ -1222,7 +1237,8 @@ pub const ExtensionEditor = struct {
                 self.selection.flashRows(0, 1);
             }
             button.didCopy();
-            self.renderActiveViewSafe();
+            self.refreshMountedSelectionAndFlash();
+            self.requestPresentation();
             return;
         }
         const document_layout = if (self.content_layout) |*value| value else return;
@@ -1304,7 +1320,7 @@ pub const ExtensionEditor = struct {
                         const additional = self.selection_area == .additional;
                         const source = if (additional) &self.additional_content else &self.content;
                         if (event.detail <= 1 and !event.mods.shift and event.x >= viewport.left and source.* != null) {
-                            const options = if (additional) document.BuildOptions{ .indent_prefixes = true } else self.buildOptions();
+                            const options = if (additional) document.BuildOptions{ .indent_prefixes = false } else self.buildOptions();
                             if (try document_layout.toggleDisclosure(&source.*.?, options, viewport.first_row + event.y - viewport.top, event.x - viewport.left)) {
                                 self.selection.clear();
                                 self.clampScroll();
@@ -1391,7 +1407,7 @@ pub const ExtensionEditor = struct {
             return;
         }
         const doc = parent.ownerDocument();
-        if (doc.classStyle(css.base) == null) _ = try doc.registerSheet(css.sheet);
+        _ = try doc.registerSheet(css.sheet);
         const root = try doc.createElement(.div);
         try root.setAttribute("role", "document");
         try root.addEventListener(.{
@@ -1771,7 +1787,7 @@ pub const ExtensionEditor = struct {
             if (self.additional_layout) |*layout_value| layout_value.deinit();
             self.additional_layout = null;
             if (self.additionalWidth() > 0) if (self.additional_content) |*content| {
-                self.additional_layout = try document.build(self.allocator, content, self.additionalWidth() -| 2, .{ .indent_prefixes = true });
+                self.additional_layout = try document.build(self.allocator, content, self.additionalWidth() -| 2, .{ .indent_prefixes = false });
             };
             if (self.additionalWidth() == 0 and self.focus_area == .additional) self.focus_area = .body;
         }
@@ -1920,6 +1936,7 @@ pub const ExtensionEditor = struct {
         self.scroll = next;
         if (self.body_mounted != null) {
             if (self.body_scroll) |view| _ = view.scrollTo(next);
+            self.uploadVisibleBodyImages();
         } else {
             self.renderBody() catch {};
         }
@@ -1966,9 +1983,7 @@ pub const ExtensionEditor = struct {
         const document_x = if (feature_width > 0) feature_width + 1 else 0;
         const document_width = self.documentWidth();
         if (document_width == 0) return;
-        if (doc.classStyle(@backingInt(markdown_css.Class.markdown_body)) == null) {
-            _ = try doc.registerSheet(markdown_css.sheet);
-        }
+        _ = try doc.registerSheet(markdown_css.sheet);
         const colors = list.colors(self.palette);
         const fg = if (self.palette) |p| p.colorOr("editor.foreground", colors.foreground) else colors.foreground;
         try setStyleIfChanged(layer, .{
@@ -1994,12 +2009,13 @@ pub const ExtensionEditor = struct {
             .{ .context = self, .callback = onBodyScroll },
         );
         const content = scroll.contentNode();
+        self.body_images.clearRetainingCapacity();
         if (self.body_mounted) |*m| m.deinit();
         self.body_mounted = null;
 
         const body_wrap = try doc.createElement(.div);
         try body_wrap.setStyle(.{
-            .padding = .{ .left = 1, .right = 1 },
+            .padding = .{ .left = 1 },
             .color = fg,
             .pointer = .text,
             .user_select = .text,
@@ -2031,6 +2047,7 @@ pub const ExtensionEditor = struct {
             const max = self.body_dom_height -| self.viewport;
             if (self.scroll > max) self.scroll = max;
             _ = scroll.scrollTo(self.scroll);
+            self.uploadVisibleBodyImages();
             self.applyMountedSelectionAndFlash(&self.body_mounted.?, body_wrap, self.selection_area == .body, colors.active_selection);
         }
     }
@@ -2044,9 +2061,7 @@ pub const ExtensionEditor = struct {
             return;
         }
         const doc = layer.ownerDocument();
-        if (doc.classStyle(@backingInt(markdown_css.Class.markdown_body)) == null) {
-            _ = try doc.registerSheet(markdown_css.sheet);
-        }
+        _ = try doc.registerSheet(markdown_css.sheet);
         try setStyleIfChanged(layer, .{
             .position = .absolute,
             .left = cellsDim(0),
@@ -2111,6 +2126,20 @@ pub const ExtensionEditor = struct {
         }
     }
 
+    fn refreshMountedSelectionAndFlash(self: *ExtensionEditor) void {
+        const colors = list.colors(self.palette);
+        if (self.body_mounted) |*m| {
+            if (m.root.parent) |wrap| {
+                self.applyMountedSelectionAndFlash(m, wrap, self.selection_area == .body, colors.active_selection);
+            }
+        }
+        if (self.additional_mounted) |*m| {
+            if (m.root.parent) |wrap| {
+                self.applyMountedSelectionAndFlash(m, wrap, self.selection_area == .additional, colors.active_selection);
+            }
+        }
+    }
+
     fn applyMountedSelectionAndFlash(
         self: *ExtensionEditor,
         mounted: *const markdown_dom.MountedDocument,
@@ -2118,6 +2147,8 @@ pub const ExtensionEditor = struct {
         active_area: bool,
         selection_color: ui.Color,
     ) void {
+        for (mounted.code_blocks.items) |cb| cb.code.setTextFlash(null);
+        for (mounted.blocks.items) |blk| blk.content_node.setTextSelection(null);
         if (!active_area) return;
         if (self.selection.flash.effect.active()) {
             if (self.flashed_code_block) |idx| {
@@ -2171,17 +2202,49 @@ pub const ExtensionEditor = struct {
     fn attachExtensionImage(context: *anyopaque, node: *ui.Node, img: markdown.Image) !void {
         const self: *ExtensionEditor = @ptrCast(@alignCast(context));
         const url = std.mem.trim(u8, img.url, " \t\r\n");
-        if (url.len == 0) return;
+        if (!displayableImageSource(url)) return;
         const runtime = self.image_runtime orelse return;
         if (!runtime.enabled()) return;
         if (self.images.entryForSrc(url)) |entry| {
             const avail = @max(self.documentWidth() -| 2, 1);
             const cells = img.size.fit(entry.width_px, entry.height_px, runtime.cellSize(), avail);
-            const id = try self.images.ensureUploaded(entry);
-            if (id != 0) {
-                try self.images.ensurePlaced(entry, cells.width, cells.height);
-                try node.setImage(.{ .image_id = id, .width = cells.width, .height = cells.height });
-            }
+            try node.setStyle(.{
+                .display = .inline_block,
+                .width = .{ .cells = @floatFromInt(cells.width) },
+                .height = .{ .cells = @floatFromInt(cells.height) },
+                .max_width = .{ .percent = 100 },
+            });
+            try self.body_images.append(self.allocator, .{
+                .node = node,
+                .url = url,
+                .cols = cells.width,
+                .rows = cells.height,
+            });
+        }
+    }
+
+    fn uploadVisibleBodyImages(self: *ExtensionEditor) void {
+        if (self.body_images.items.len == 0) return;
+        const scroll = self.body_scroll orelse return;
+        const runtime = self.image_runtime orelse return;
+        if (!runtime.enabled()) return;
+        if (scroll.root.ownerDocument().defaultView()) |win| {
+            win.ensureLayout() catch return;
+        }
+        const view_rect = scroll.root.boundingRect();
+        const view_top = view_rect.floatY();
+        const view_bottom = view_top + view_rect.floatH();
+        for (self.body_images.items) |item| {
+            if (item.node.imageContent() != null) continue;
+            const rect = item.node.boundingRect();
+            const top = rect.floatY();
+            const bottom = top + rect.floatH();
+            if (bottom <= view_top or top >= view_bottom) continue;
+            const entry = self.images.entryForSrc(item.url) orelse continue;
+            const id = self.images.ensureUploaded(entry) catch continue;
+            if (id == 0) continue;
+            self.images.ensurePlaced(entry, item.cols, item.rows) catch continue;
+            item.node.setImage(.{ .image_id = id, .width = item.cols, .height = item.rows }) catch continue;
         }
     }
 
