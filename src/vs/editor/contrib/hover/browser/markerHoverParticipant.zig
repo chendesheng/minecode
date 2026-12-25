@@ -578,55 +578,71 @@ fn buildRenderedMarker(
     top: usize,
 ) !usize {
     const state: *const RenderedMarkerHover = @ptrCast(@alignCast(context));
-    var scratch = std.heap.ArenaAllocator.init(doc.allocator);
-    defer scratch.deinit();
-    const allocator = scratch.allocator();
+    const wrapper = try doc.createElement(.div);
+    try wrapper.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = @floatFromInt(top) },
+        .width = .{ .cells = @floatFromInt(width) },
+        .display = .block,
+        .white_space = .normal,
+        .overflow_wrap = .break_word,
+        .user_select = .text,
+    });
+    _ = try parent.appendChild(wrapper);
 
-    var row = top;
-    var previous_link: ?[]const u8 = null;
     for (state.lines) |line| {
-        const rows = try markdown.wrapLine(allocator, line, width);
-        for (rows) |wrapped| {
-            const line_row = try appendRow(doc, parent, row);
-            row += 1;
-            var link_node: ?*ui.Node = null;
-            for (wrapped) |span| {
-                if (span.text.len == 0) continue;
-                const text = try span.createNode(doc);
-                if (span.link != null and state.opener != null) {
-                    const target = span.link.?;
-                    const same_link = if (previous_link) |last| std.mem.eql(u8, last, target) else false;
-                    if (!same_link or link_node == null) {
-                        const link = try doc.createElement(.span);
-                        try link.setAttribute("data-marker-hover-link", target);
-                        // A wrapped link has one keyboard stop, while every
-                        // visible segment remains clickable.
-                        link.setFocusable(!same_link);
-                        try link.setStyle(.{ .pointer = .pointer });
-                        const node_arena = doc.arena.allocator();
-                        const action = try node_arena.create(OpenLink);
-                        if (std.mem.eql(u8, target, "code")) {
-                            action.* = .{ .opener = state.opener.?, .resource = try state.hover.code_target.?.clone(node_arena) };
-                        } else {
-                            const index = try std.fmt.parseInt(usize, target, 10);
-                            const info = state.hover.related_information[index];
-                            action.* = .{ .opener = state.opener.?, .resource = try info.resource.clone(node_arena), .position = Position.init(info.start_line_number, info.start_column) };
-                        }
-                        try link.addEventListener(.{ .context = action, .click = OpenLink.click, .key_down = OpenLink.key });
-                        _ = try line_row.appendChild(link);
-                        link_node = link;
+        const line_block = try doc.createElement(.p);
+        try line_block.setStyle(.{
+            .display = .block,
+            .white_space = .normal,
+            .overflow_wrap = .break_word,
+            .user_select = .text,
+        });
+        _ = try wrapper.appendChild(line_block);
+        try line_block.setSelectableTextRow(.{ .inline_flow = true });
+
+        var active_target: ?[]const u8 = null;
+        var link_node: ?*ui.Node = null;
+        for (line.spans) |span| {
+            if (span.text.len == 0) continue;
+            const text = try span.createNode(doc);
+            if (span.link != null and state.opener != null) {
+                const target = span.link.?;
+                const same_link = if (active_target) |last| std.mem.eql(u8, last, target) else false;
+                if (!same_link or link_node == null) {
+                    const link = try doc.createElement(.span);
+                    try link.setAttribute("data-marker-hover-link", target);
+                    link.setFocusable(true);
+                    try link.setStyle(.{ .pointer = .pointer });
+                    const node_arena = doc.arena.allocator();
+                    const action = try node_arena.create(OpenLink);
+                    if (std.mem.eql(u8, target, "code")) {
+                        action.* = .{ .opener = state.opener.?, .resource = try state.hover.code_target.?.clone(node_arena) };
+                    } else {
+                        const index = try std.fmt.parseInt(usize, target, 10);
+                        const info = state.hover.related_information[index];
+                        action.* = .{ .opener = state.opener.?, .resource = try info.resource.clone(node_arena), .position = Position.init(info.start_line_number, info.start_column) };
                     }
-                    _ = try link_node.?.appendChild(text);
-                    previous_link = target;
-                } else {
-                    _ = try line_row.appendChild(text);
-                    previous_link = null;
-                    link_node = null;
+                    try link.addEventListener(.{ .context = action, .click = OpenLink.click, .key_down = OpenLink.key });
+                    _ = try line_block.appendChild(link);
+                    link_node = link;
                 }
+                _ = try link_node.?.appendChild(text);
+                active_target = target;
+            } else {
+                _ = try line_block.appendChild(text);
+                active_target = null;
+                link_node = null;
             }
         }
     }
-    return row - top;
+    if (doc.defaultView()) |win| {
+        try win.ensureLayout();
+        const measured = wrapper.boundingRect().h.snap();
+        if (measured > 0) return measured;
+    }
+    return heightRenderedMarker(context, width);
 }
 
 const OpenLink = struct {
@@ -653,18 +669,3 @@ const OpenLink = struct {
         self.opener.open(.{ .scheme = self.resource.scheme, .authority = self.resource.authority, .path = self.resource.path, .query = self.resource.query, .fragment = self.resource.fragment }, if (self.position) |position| .point(position.lineNumber, position.column) else null);
     }
 };
-
-fn appendRow(doc: *ui.Document, parent: *ui.Node, row: usize) !*ui.Node {
-    const node = try doc.createElement(.div);
-    try node.setStyle(.{
-        .position = .absolute,
-        .left = .{ .cells = 0 },
-        .top = .{ .cells = @floatFromInt(row) },
-        .width = .{ .percent = 100 },
-        .height = .{ .cells = 1 },
-        .white_space = .pre,
-    });
-    _ = try parent.appendChild(node);
-    try ui.text_selection.markRow(node);
-    return node;
-}
