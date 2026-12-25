@@ -823,6 +823,11 @@ pub const DocumentLinksCallback = struct {
     complete: *const fn (*anyopaque, anyerror!?LinksList) void,
 };
 
+pub const ResolveDocumentLinkCallback = struct {
+    context: *anyopaque,
+    complete: *const fn (*anyopaque, anyerror!?ILink) void,
+};
+
 /// Port of `LinkProvider`.
 pub const LinkProvider = struct {
     context: *anyopaque,
@@ -844,6 +849,12 @@ pub const LinkProvider = struct {
         link: ILink,
         token: CancellationToken,
     ) anyerror!?ILink = null,
+    request_resolve_link: ?*const fn (
+        context: *anyopaque,
+        allocator: Allocator,
+        link: ILink,
+        callback: ResolveDocumentLinkCallback,
+    ) anyerror!?IDisposable = null,
 };
 
 /// Port of `DocumentSymbol` from `src/vs/editor/common/languages.ts`.

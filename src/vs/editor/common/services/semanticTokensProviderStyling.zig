@@ -119,16 +119,20 @@ pub fn toMultilineTokens2(a: std.mem.Allocator, data: []const u32, styling: *Sem
             continue;
         }
         const metadata = (try styling.getMetadata(data[offset + 3], data[offset + 4])) orelse continue;
-        if (indexed_line != line) {
-            if (line_index) |*index| index.deinit(a);
-            line_index = null;
-            const line_text = try model.getLineContent(line);
-            defer line_text.deinit();
-            line_index = try positions.LineIndex.init(a, line_text.items);
-            indexed_line = line;
-        }
-        const byte_start = line_index.?.column(start) - 1;
-        const byte_end = line_index.?.column(end) - 1;
+        const byte_start, const byte_end = if (!model.mightContainNonBasicASCII()) blk: {
+            const max_len = model.getLineLength(line);
+            break :blk .{ @min(start, max_len), @min(end, max_len) };
+        } else blk: {
+            if (indexed_line != line) {
+                if (line_index) |*index| index.deinit(a);
+                line_index = null;
+                const line_text = try model.getLineContent(line);
+                defer line_text.deinit();
+                line_index = try positions.LineIndex.init(a, line_text.items);
+                indexed_line = line;
+            }
+            break :blk .{ line_index.?.column(start) - 1, line_index.?.column(end) - 1 };
+        };
         if (byte_end <= byte_start) continue;
         if (tokens.items.len >= tokens_per_area and line != previous_line) {
             try pieces.append(a, sparse.SparseMultilineTokens.create(a, area_line, tokens));

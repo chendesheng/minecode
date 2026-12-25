@@ -120,6 +120,10 @@ pub const LinkDetector = struct {
         providers: []const languages.LinkProvider = &.{},
         next_index: usize = 0,
         active_provider: ?languages.LinkProvider = null,
+        active_list: ?languages.LinksList = null,
+        resolving_target_index: usize = 0,
+        resolving_sync: bool = false,
+        synchronous_resolve: ?(anyerror!?languages.ILink) = null,
         request: ?IDisposable = null,
         finished: bool = false,
 
@@ -186,26 +190,94 @@ pub const LinkDetector = struct {
         }
 
         fn open(self: *PendingOpenLink, list: languages.LinksList) bool {
+            self.disposeActiveList();
+            self.active_list = list;
+            self.resolving_target_index = 0;
+            return self.processActiveList();
+        }
+
+        fn processActiveList(self: *PendingOpenLink) bool {
+            const list = self.active_list orelse return false;
             const arena = self.arena.allocator();
-            var complete = true;
-            for (self.targets) |*target| {
+            while (self.resolving_target_index < self.targets.len) {
+                const target = &self.targets[self.resolving_target_index];
+                self.resolving_target_index += 1;
                 if (target.url != null) continue;
                 for (list.links) |link| {
                     if (!link.range.containsPosition(&target.position)) continue;
                     var resolved = link;
                     if (resolved.url == null) {
-                        const resolve = self.active_provider.?.resolve_link orelse continue;
-                        resolved = (resolve(self.active_provider.?.context, arena, link, .None) catch null) orelse continue;
+                        if (self.active_provider.?.request_resolve_link) |request_resolve| {
+                            self.resolving_sync = true;
+                            self.request = request_resolve(
+                                self.active_provider.?.context,
+                                arena,
+                                link,
+                                .{ .context = self, .complete = resolveReady },
+                            ) catch null;
+                            self.resolving_sync = false;
+                            if (self.synchronous_resolve) |completion| {
+                                self.request = null;
+                                self.synchronous_resolve = null;
+                                resolved = (completion catch null) orelse continue;
+                            } else if (self.request != null) {
+                                // Suspend until async resolution completes;
+                                // keep `active_list` alive so its cache stays valid.
+                                return true;
+                            } else {
+                                continue;
+                            }
+                        } else {
+                            const resolve = self.active_provider.?.resolve_link orelse continue;
+                            resolved = (resolve(self.active_provider.?.context, arena, link, .None) catch null) orelse continue;
+                        }
                     }
-                    target.url = arena.dupe(u8, resolved.url orelse continue) catch null;
-                    if (list.open_to_side) |column| target.open_to_side = column.beside(column.context, resolved.url.?);
+                    self.applyResolvedTarget(target, list, resolved);
                     break;
                 }
-                if (target.url == null) complete = false;
             }
-            if (list.disposable) |disposable| disposable.dispose();
+            self.disposeActiveList();
+            var complete = true;
+            for (self.targets) |target| {
+                if (target.url == null) {
+                    complete = false;
+                    break;
+                }
+            }
             if (complete) self.finish();
             return complete;
+        }
+
+        fn applyResolvedTarget(self: *PendingOpenLink, target: *Target, list: languages.LinksList, resolved: languages.ILink) void {
+            const arena = self.arena.allocator();
+            const url = resolved.url orelse return;
+            target.url = arena.dupe(u8, url) catch null;
+            if (list.open_to_side) |column| target.open_to_side = column.beside(column.context, url);
+        }
+
+        fn resolveReady(context: *anyopaque, result: anyerror!?languages.ILink) void {
+            const self: *PendingOpenLink = @ptrCast(@alignCast(context));
+            if (self.finished) return;
+            if (self.resolving_sync) {
+                self.synchronous_resolve = result;
+                return;
+            }
+            self.request = null;
+            if (self.active_list) |list| {
+                if (result catch null) |resolved| {
+                    if (self.resolving_target_index > 0) {
+                        self.applyResolvedTarget(&self.targets[self.resolving_target_index - 1], list, resolved);
+                    }
+                }
+            }
+            if (!self.processActiveList()) self.requestNext();
+        }
+
+        fn disposeActiveList(self: *PendingOpenLink) void {
+            if (self.active_list) |list| {
+                if (list.disposable) |disposable| disposable.dispose();
+                self.active_list = null;
+            }
         }
 
         fn finish(self: *PendingOpenLink) void {
@@ -227,6 +299,7 @@ pub const LinkDetector = struct {
             if (self.registry_listener) |id| self.features.link_provider.on_did_change.unlisten(id);
             if (self.language_listener) |id| self.editor.model.removeDidChangeLanguageListener(id);
             if (self.request) |request| request.dispose();
+            self.disposeActiveList();
         }
 
         fn deinit(self: *PendingOpenLink) void {

@@ -128,6 +128,7 @@ pub fn LanguageFeatureRegistry(comptime T: type) type {
         }
 
         fn updateScores(self: *Self, model: *TextModel, recursive: bool) !void {
+            if (self.entries.items.len == 0) return;
             const key = try std_uri.resourceKey(self.allocator, model.uri());
             defer self.allocator.free(key);
             const language = model.getLanguageId();
@@ -182,6 +183,7 @@ pub fn LanguageFeatureRegistry(comptime T: type) type {
         }
 
         pub fn has(self: *Self, model: *TextModel) bool {
+            if (self.entries.items.len == 0) return false;
             self.updateScores(model, false) catch return false;
             for (self.entries.items) |entry| {
                 if (entry.score > 0) return true;

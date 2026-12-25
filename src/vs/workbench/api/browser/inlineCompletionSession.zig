@@ -211,7 +211,7 @@ pub const Session = struct {
     fn onInlineCompletionChange(change: features.InlineCompletionChange, self: *Session) !void {
         if (!self.actor.?.supportsInlineCompletionOnDidChange(change.handle)) return;
         const ctrl = self.controller orelse return;
-        if (!enabled(self.host_context) or !ctrl.isCurrent()) return;
+        if (!enabled(self) or !ctrl.isCurrent()) return;
         // An active suggestion from another provider takes precedence, as in
         // upstream InlineCompletionsModel's onDidChange subscription.
         if (self.list_id != null and self.handle != change.handle) return;
@@ -394,7 +394,15 @@ pub const Session = struct {
         const editor = if (self.controller) |ctrl| ctrl.editor else return;
         const snippet_controller = editor.getContribution(SnippetController2) orelse return;
         const start_offset = editor.model.getOffsetAt(range.startPosition());
-        const end_position = editor.model.getPositionAt(start_offset + preview.len);
+        // In CRLF models, ghost text normalizes bare `\n` to `\r\n`, so the
+        // inserted byte length exceeds `preview.len` by one `\r` per bare `\n`.
+        var inserted_len: usize = preview.len;
+        if (editor.model.getEOL() == .CRLF) {
+            for (preview, 0..) |ch, i| {
+                if (ch == '\n' and (i == 0 or preview[i - 1] != '\r')) inserted_len += 1;
+            }
+        }
+        const end_position = editor.model.getPositionAt(start_offset + inserted_len);
         const inserted_range = Range.init(range.startLineNumber, range.startColumn, end_position.lineNumber, end_position.column);
         // ghostText accepted the plain preview over `range`; replace that
         // preview with a real snippet session at the original start.
@@ -407,7 +415,7 @@ pub const Session = struct {
         if (value != .object) return null;
         const line = value.object.get("lineNumber") orelse return null;
         const column = value.object.get("column") orelse return null;
-        if (line != .integer or column != .integer or line.integer < 1) return null;
+        if (line != .integer or column != .integer or line.integer < 1 or column.integer < 1) return null;
         const line_number: usize = @intCast(line.integer);
         const offset: usize = @intCast(column.integer);
         if (line_number > model.getLineCount()) return null;

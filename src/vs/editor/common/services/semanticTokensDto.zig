@@ -151,6 +151,7 @@ pub fn decodeSemanticTokensDto(allocator: Allocator, buff: []const u8) !DecodedS
 
     if (encoded_type == .full) {
         const length = try readU32(buff, word_count, &offset);
+        if (length > word_count - offset / 4) return error.InvalidSemanticTokensBuffer;
         const data = try allocator.alloc(u32, length);
         errdefer allocator.free(data);
         for (data) |*value| value.* = try readU32(buff, word_count, &offset);
@@ -158,6 +159,7 @@ pub fn decodeSemanticTokensDto(allocator: Allocator, buff: []const u8) !DecodedS
     }
 
     const delta_count = try readU32(buff, word_count, &offset);
+    if (delta_count > (word_count - offset / 4) / 3) return error.InvalidSemanticTokensBuffer;
     const deltas = try allocator.alloc(DecodedDelta, delta_count);
     errdefer allocator.free(deltas);
     var initialized: usize = 0;
@@ -169,6 +171,7 @@ pub fn decodeSemanticTokensDto(allocator: Allocator, buff: []const u8) !DecodedS
         const start = try readU32(buff, word_count, &offset);
         const delete_count = try readU32(buff, word_count, &offset);
         const length = try readU32(buff, word_count, &offset);
+        if (length > word_count - offset / 4) return error.InvalidSemanticTokensBuffer;
         if (length > 0) {
             const data = try allocator.alloc(u32, length);
             for (data) |*value| value.* = try readU32(buff, word_count, &offset);
