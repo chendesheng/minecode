@@ -143,6 +143,9 @@ pub const MainThreadTerminalService = struct {
     }
 
     pub fn invoke(self: *MainThreadTerminalService, method: []const u8, args: []const rpc.Arg, arena: Allocator) !rpc.HandlerReply {
+        if (eq(method, "$registerCompletionProvider") or eq(method, "$unregisterCompletionProvider")) {
+            return .empty;
+        }
         if (eq(method, "$registerProfileProvider")) {
             const id = string(arg(args, 0)) orelse return error.InvalidArguments;
             const extension_id = string(arg(args, 1)) orelse return error.InvalidArguments;

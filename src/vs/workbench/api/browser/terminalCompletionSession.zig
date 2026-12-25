@@ -1,12 +1,14 @@
 // Extension-host terminal completion provider from src/vs/workbench/api/browser/mainThreadTerminalService.ts.
-// Converts UTF-8/UTF-16 cursor and replacement offsets and avoids duplicating
-// terminal open/close lifecycle already mirrored by MainThreadTerminalService.
+// Avoids duplicating terminal open/close lifecycle already mirrored by
+// MainThreadTerminalService, enables shell integration on demand so cwd updates
+// propagate, and caches activation across requests. `cursor` and
+// `replacement_range` are already UTF-16 offsets (converted by
+// `TerminalSuggestAddon`).
 const std = @import("std");
 const ext_host_proxy = @import("../common/extHostProxy.zig");
 const manager = @import("../../services/extensions/common/extensionHostManager.zig");
 const protocol = @import("../common/extHost.protocol.zig");
 const rpc = @import("../../services/extensions/common/rpcProtocol.zig");
-const position_converter = @import("../common/positionConverter.zig");
 const proxy = ext_host_proxy.identifierFromEnum;
 const shell_integration = proxy(protocol.ExtHostContext.ExtHostTerminalShellIntegration);
 const api = @import("../../contrib/terminalContrib/suggest/browser/terminalCompletionService.zig");
@@ -16,11 +18,12 @@ const actor = proxy(protocol.ExtHostContext.ExtHostTerminalService);
 pub const Session = struct {
     host: *manager.HostManager,
     allocator: std.mem.Allocator,
+    shell_integration_terminal: ?usize = null,
     extension_activated: bool = false,
     pending: ?u32 = null,
     results: ?api.Results = null,
     command_line: ?[]u8 = null,
-    cursor_utf8: usize = 0,
+    cursor: usize = 0,
 
     pub fn create(context: *anyopaque) !api.Session {
         const host: *manager.HostManager = @ptrCast(@alignCast(context));
@@ -52,6 +55,10 @@ pub const Session = struct {
         const self: *Session = @ptrCast(@alignCast(context));
         cancel(self);
         const terminal_id = rpc.Arg{ .json = .{ .integer = @intCast(instance.id) } };
+        if (self.shell_integration_terminal != instance.id) {
+            try self.host.notify(shell_integration, "$shellIntegrationChange", &.{ terminal_id, .{ .json = .{ .bool = false } } });
+            self.shell_integration_terminal = instance.id;
+        }
         if (instance.cwd orelse instance.initial_cwd) |cwd| {
             try self.host.notify(shell_integration, "$cwdChange", &.{ terminal_id, .{ .json = .{ .string = cwd } } });
         }
@@ -59,7 +66,7 @@ pub const Session = struct {
         try self.host.notify(actor, "$acceptActiveTerminalChanged", &.{terminal_id});
 
         self.command_line = try self.allocator.dupe(u8, line);
-        self.cursor_utf8 = @min(cursor, line.len);
+        self.cursor = cursor;
         self.results = results;
         errdefer cancel(self);
 
@@ -87,10 +94,9 @@ pub const Session = struct {
         var arena: std.heap.ArenaAllocator = .init(self.allocator);
         defer arena.deinit();
         const a = arena.allocator();
-        const cursor_utf16 = utf8ByteOffsetToUtf16(line, self.cursor_utf8);
         var ctx: std.json.ObjectMap = .empty;
         try ctx.put(a, "commandLine", .{ .string = line });
-        try ctx.put(a, "cursorIndex", .{ .integer = @intCast(cursor_utf16) });
+        try ctx.put(a, "cursorIndex", .{ .integer = @intCast(self.cursor) });
         self.pending = try self.host.call(actor, "$provideTerminalCompletions", &.{ .{ .json = .{ .string = "vscode.terminal-suggest" } }, .{ .json = .{ .object = ctx } } }, null, .{ .context = self, .callback = receive });
     }
 
@@ -107,7 +113,7 @@ pub const Session = struct {
         if (reply == .json and reply.json == .object) {
             if (reply.json.object.get("items")) |entries| {
                 if (entries == .array) for (entries.array.items) |entry| {
-                    const completion = parseCompletion(entry, line orelse "") orelse continue;
+                    const completion = parseCompletion(entry) orelse continue;
                     items.append(self.allocator, completion) catch break;
                 };
             }
@@ -116,23 +122,7 @@ pub const Session = struct {
     }
 };
 
-fn isAscii(text: []const u8) bool {
-    for (text) |byte| if (byte >= 0x80) return false;
-    return true;
-}
-
-fn utf8ByteOffsetToUtf16(line: []const u8, byte_offset: usize) usize {
-    const clamped = @min(byte_offset, line.len);
-    if (isAscii(line)) return clamped;
-    return position_converter.utf16OffsetForColumn(line, clamped + 1) -| 1;
-}
-
-fn utf16OffsetToUtf8Byte(line: []const u8, utf16_offset: usize) usize {
-    if (isAscii(line)) return @min(utf16_offset, line.len);
-    return @min(position_converter.columnForUtf16Offset(line, utf16_offset + 1) -| 1, line.len);
-}
-
-fn parseCompletion(entry: std.json.Value, line: []const u8) ?api.Completion {
+fn parseCompletion(entry: std.json.Value) ?api.Completion {
     if (entry != .object) return null;
     const raw = entry.object.get("label") orelse return null;
     const label = if (raw == .object) raw.object.get("label") orelse return null else raw;
@@ -140,17 +130,23 @@ fn parseCompletion(entry: std.json.Value, line: []const u8) ?api.Completion {
     if (label != .string or range != .array or range.array.items.len != 2) return null;
     const start, const end = range.array.items[0..2].*;
     if (start != .integer or end != .integer) return null;
-    const start_utf16 = std.math.cast(usize, start.integer) orelse return null;
-    const end_utf16 = std.math.cast(usize, end.integer) orelse return null;
     return .{ .label = label.string, .replacement_range = .{
-        utf16OffsetToUtf8Byte(line, start_utf16),
-        utf16OffsetToUtf8Byte(line, end_utf16),
+        std.math.cast(usize, start.integer) orelse return null,
+        std.math.cast(usize, end.integer) orelse return null,
     } };
 }
 
-test "terminalCompletionSession: converts UTF-8 and UTF-16 cursor and replacement ranges" {
-    const line = "echo café foo";
-    // "echo café " is 11 UTF-8 bytes ("é" is 2 bytes) and 10 UTF-16 code units.
-    try std.testing.expectEqual(@as(usize, 10), utf8ByteOffsetToUtf16(line, 11));
-    try std.testing.expectEqual(@as(usize, 11), utf16OffsetToUtf8Byte(line, 10));
+test "terminalCompletionSession: preserves UTF-16 replacement ranges for TerminalSuggestAddon" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const parsed = try std.json.parseFromSlice(
+        std.json.Value,
+        arena.allocator(),
+        "{\"label\":\"--version\",\"replacementRange\":[4,9]}",
+        .{},
+    );
+    const completion = parseCompletion(parsed.value) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("--version", completion.label);
+    try std.testing.expectEqual(@as(usize, 4), completion.replacement_range[0]);
+    try std.testing.expectEqual(@as(usize, 9), completion.replacement_range[1]);
 }

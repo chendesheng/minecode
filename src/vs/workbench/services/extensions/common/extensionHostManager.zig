@@ -312,15 +312,17 @@ fn spawnHost(allocator: Allocator, io: std.Io, options: Options, endpoint: []con
         });
     }
 
+    // Keep the parent's process group on POSIX: the extension host stays in
+    // the foreground job for Ctrl+Z (`kill(0, SIGTSTP)`) / `fg`, and
+    // interactive helper shells spawned by extensions (such as
+    // `vscode.terminal-suggest` running `bash -icl alias`) are not stopped by
+    // `SIGTTIN`/`SIGTTOU` when accessing the controlling terminal.
     return processes.spawn(io, .{
         .argv = argv,
         .environ_map = &env,
         .stdin = .inherit,
         .stdout = .inherit,
         .stderr = .inherit,
-        // Own process group so child language servers spawned by extensions
-        // are terminated with the host instead of being orphaned.
-        .pgid = 0,
     });
 }
 

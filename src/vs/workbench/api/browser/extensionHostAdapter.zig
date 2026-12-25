@@ -672,7 +672,7 @@ pub const Extensions = struct {
         }
     };
 
-    fn create(
+    pub fn create(
         allocator: Allocator,
         io: Io,
         services: Services,
@@ -2533,7 +2533,7 @@ pub const Extensions = struct {
         _ = self.host.call(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostConfiguration), "$acceptConfigurationChanged", &args, null, manager.noop_callback) catch {};
     }
 
-    fn boot(self: *Extensions, runtime_dir: []const u8) !void {
+    pub fn boot(self: *Extensions, runtime_dir: []const u8) !void {
         try self.host.expectControl(2, manager.startup_timeout_ms);
         try self.runBootSequence(runtime_dir, false);
     }
