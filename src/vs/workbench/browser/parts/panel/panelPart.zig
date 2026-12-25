@@ -51,7 +51,6 @@ const menus = @import("../../../../platform/actions/common/menuService.zig");
 const IAction = @import("../../../../base/common/actions.zig").IAction;
 const base_actions = @import("../../../../base/common/actions.zig");
 const context_menus = @import("../../../../platform/contextview/browser/contextMenuService.zig");
-const domText = @import("../../../../base/browser/ui/domText.zig");
 const FilterWidget = @import("../views/viewFilter.zig").FilterWidget;
 const storage_mod = @import("../../../../platform/storage/common/storage.zig");
 const window_mod = @import("../../../../base/common/windowDispatch.zig");
@@ -428,7 +427,7 @@ pub const PanelPart = struct {
         for (submenu.actions) |action| {
             if (base_actions.Separator.isSeparator(action)) continue;
             found = true;
-            max_label = @max(max_label, domText.textCellWidth(action.label()));
+            max_label = @max(max_label, ui.text.width(action.label()));
         }
         if (!found) return 0;
         return std.math.clamp(max_label + 4, select_min_width, select_max_width);

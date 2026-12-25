@@ -325,10 +325,10 @@ pub const EditorTitleControl = struct {
     pub fn glyph(action: action_mod.IAction) u21 {
         const value = glyphIcon(action);
         if (value.nerd) |artwork| if (artwork.len == 1) {
-            const decoded = @import("../../../../base/browser/ui/domText.zig").decodeAt(artwork, 0);
+            const decoded = @import("ui").dom.decodeAt(artwork, 0);
             return decoded.cp;
         };
-        return @import("../../../../base/browser/ui/domText.zig").decodeAt(value.fallback, 0).cp;
+        return @import("ui").dom.decodeAt(value.fallback, 0).cp;
     }
 
     pub fn hitAt(hits: []const ToolbarHit, column: usize) ?ToolbarHit {

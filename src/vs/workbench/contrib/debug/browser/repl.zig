@@ -16,7 +16,6 @@
 // behind the panel; Ctrl/Alt chords still reach the workbench.
 const std = @import("std");
 const ui = @import("ui");
-const domText = @import("../../../../base/browser/ui/domText.zig");
 const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const ViewBody = @import("../../../../base/browser/ui/viewBody.zig").ViewBody;
@@ -84,12 +83,51 @@ pub const Repl = struct {
         const row = height - 1;
         // Upstream `.repl-input-chevron` has 8px/6px horizontal padding; one
         // leading cell and a one-cell gap place the input text at cell 3.
-        _ = try domText.updateAt(doc, root, 0, 1, row, width -| 1, prompt, .{ .color = foreground });
+        const bar = root.firstChild() orelse blk: {
+            const created = try doc.createElement(.div);
+            _ = try root.appendChild(created);
+            break :blk created;
+        };
+        try bar.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = 0 },
+            .top = .{ .cells = @floatFromInt(row) },
+            .width = .{ .cells = @floatFromInt(width) },
+            .height = .{ .cells = 1 },
+            .display = .flex,
+            .align_items = .center,
+            .padding = .{ .left = 1 },
+            .gap = .{ .column = 1 },
+            .overflow = .hidden,
+        });
+        const prompt_node = bar.firstChild() orelse blk: {
+            const created = try doc.createElement(.span);
+            _ = try bar.appendChild(created);
+            break :blk created;
+        };
+        try prompt_node.setStyle(.{
+            .flex_shrink = 0,
+            .white_space = .pre,
+            .color = foreground,
+        });
+        try prompt_node.setTextContent(prompt);
+        const placeholder_node = prompt_node.nextSibling() orelse blk: {
+            const created = try doc.createElement(.span);
+            _ = try bar.appendChild(created);
+            break :blk created;
+        };
         if (focused) {
-            _ = try domText.updateAt(doc, root, 1, 3, row, width -| 3, placeholder_text, .{ .color = description, .dim = true });
-            domText.hideFrom(root, 2);
+            try placeholder_node.setStyle(.{
+                .flex_grow = 1,
+                .min_width = .{ .cells = 0 },
+                .white_space = .pre,
+                .overflow = .hidden,
+                .color = description,
+                .dim = true,
+            });
+            try placeholder_node.setTextContent(placeholder_text);
         } else {
-            domText.hideFrom(root, 1);
+            try placeholder_node.setStyle(.{ .display = .none });
         }
     }
 

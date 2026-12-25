@@ -25,7 +25,6 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ui = @import("ui");
-const domText = @import("../../../../base/browser/ui/domText.zig");
 
 const hash = @import("../../../../base/common/hash.zig");
 
@@ -936,11 +935,13 @@ pub const StatusbarPart = struct {
             .top = .{ .cells = @floatFromInt(row - 1) },
             .width = .{ .cells = @floatFromInt(tooltip_width) },
             .height = .{ .cells = 1 },
+            .padding = .{ .left = 1, .right = 1 },
+            .white_space = .pre,
             .background = self.color("editorWidget.background", tooltip_background),
             .color = foreground,
             .overflow = .hidden,
         });
-        _ = try domText.append(doc, node, 1, 0, tooltip_width -| 2, text, .{ .color = foreground });
+        _ = try node.appendChild(try doc.createText(text));
         _ = try parent.appendChild(node);
         self.tooltip = node.retain();
         try window.ensureLayout();

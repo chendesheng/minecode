@@ -8,7 +8,6 @@
 
 const std = @import("std");
 const ui = @import("ui");
-const domText = @import("../../../../base/browser/ui/domText.zig");
 const ThemeColors = @import("../../../browser/themeColors.zig").ThemeColors;
 const panel_part = @import("../../../browser/parts/panel/panelPart.zig");
 const TerminalService = @import("./terminalService.zig").TerminalService;
@@ -1108,6 +1107,8 @@ fn appendDivider(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, h
         .top = .{ .cells = @floatFromInt(top) },
         .width = .{ .cells = 1 },
         .height = .{ .cells = @floatFromInt(height) },
+        .display = .flex,
+        .flex_direction = .column,
         .background = background,
         .color = foreground,
         .overflow = .hidden,
@@ -1115,6 +1116,9 @@ fn appendDivider(doc: *ui.Document, parent: *ui.Node, left: usize, top: usize, h
     _ = try parent.appendChild(column);
     var row: usize = 0;
     while (row < height) : (row += 1) {
-        _ = try domText.append(doc, column, 0, row, 1, "│", .{ .color = foreground });
+        const line = try doc.createElement(.span);
+        try line.setStyle(.{ .height = .{ .cells = 1 }, .white_space = .pre, .color = foreground });
+        _ = try line.appendChild(try doc.createText("│"));
+        _ = try column.appendChild(line);
     }
 }

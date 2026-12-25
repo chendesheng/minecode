@@ -10,7 +10,6 @@
 
 const std = @import("std");
 const ui = @import("ui");
-const domText = @import("../../../../base/browser/ui/domText.zig");
 const TerminalService = @import("./terminalService.zig").TerminalService;
 const TerminalInstance = @import("./terminalInstance.zig").TerminalInstance;
 const terminal_strings = @import("../common/terminalStrings.zig");
@@ -290,6 +289,9 @@ pub fn appendRow(
         .top = .{ .cells = @floatFromInt(top) },
         .width = .{ .cells = @floatFromInt(width) },
         .height = .{ .cells = 1 },
+        .display = .flex,
+        .align_items = .center,
+        .white_space = .pre,
         .background = bg,
         .color = fg,
         .overflow = .hidden,
@@ -298,32 +300,93 @@ pub fn appendRow(
     _ = try parent.appendChild(node);
 
     const actions = TerminalTabList.hasActionBar(width) and (row.hovered or (row.active and row.focused));
-    const end = width -| if (actions) @as(usize, 4) else 0;
 
-    if (row.drag_target) {
-        _ = try domText.append(doc, node, 0, 0, 1, dragTargetIcon(palette), .{ .color = fg });
-    }
+    const lead = try doc.createElement(.span);
+    try lead.setStyle(.{
+        .width = .{ .cells = 1 },
+        .flex_shrink = 0,
+        .white_space = .pre,
+        .overflow = .hidden,
+        .color = fg,
+    });
+    if (row.drag_target) _ = try lead.appendChild(try doc.createText(dragTargetIcon(palette)));
+    _ = try node.appendChild(lead);
 
-    var used: usize = @min(1, end);
+    const content = try doc.createElement(.div);
+    try content.setStyle(.{
+        .flex_grow = 1,
+        .min_width = .{ .cells = 0 },
+        .height = .{ .cells = 1 },
+        .display = .flex,
+        .align_items = .center,
+        .overflow = .hidden,
+        .white_space = .pre,
+    });
+    _ = try node.appendChild(content);
+
     if (row.in_group) {
         const prefix = if (row.group_first) "┌ " else if (row.group_last) "└ " else "├ ";
-        used += try domText.append(doc, node, used, 0, end -| used, prefix, .{ .color = fg });
+        const prefix_span = try doc.createElement(.span);
+        try prefix_span.setStyle(.{ .flex_shrink = 0, .white_space = .pre, .color = fg });
+        _ = try prefix_span.appendChild(try doc.createText(prefix));
+        _ = try content.appendChild(prefix_span);
     }
-    used += try domText.append(doc, node, used, 0, end -| used, if (row.running) runningIcon(palette) else stoppedIcon(palette), .{ .color = fg });
-    if (width >= midpoint_view_width and used + 1 < end) {
-        used += 1;
-        used += try domText.append(doc, node, used, 0, end -| used, row.title, .{ .color = fg });
-        if (row.description.len > 0 and used + 1 < end) {
-            _ = try domText.append(doc, node, used + 1, 0, end -| (used + 1), row.description, .{ .color = description_fg });
+    const status_span = try doc.createElement(.span);
+    try status_span.setStyle(.{ .flex_shrink = 0, .white_space = .pre, .color = fg });
+    _ = try status_span.appendChild(try doc.createText(if (row.running) runningIcon(palette) else stoppedIcon(palette)));
+    _ = try content.appendChild(status_span);
+
+    if (width >= midpoint_view_width) {
+        const title_span = try doc.createElement(.span);
+        try title_span.setStyle(.{
+            .padding = .{ .left = 1 },
+            .flex_shrink = 1,
+            .min_width = .{ .cells = 0 },
+            .white_space = .pre,
+            .overflow = .hidden,
+            .color = fg,
+        });
+        _ = try title_span.appendChild(try doc.createText(row.title));
+        _ = try content.appendChild(title_span);
+        if (row.description.len > 0) {
+            const desc_span = try doc.createElement(.span);
+            try desc_span.setStyle(.{
+                .padding = .{ .left = 1 },
+                .flex_shrink = 1,
+                .min_width = .{ .cells = 0 },
+                .white_space = .pre,
+                .overflow = .hidden,
+                .color = description_fg,
+            });
+            _ = try desc_span.appendChild(try doc.createText(row.description));
+            _ = try content.appendChild(desc_span);
         }
     }
     if (actions) {
-        _ = try domText.append(doc, node, width - 4, 0, 1, splitIcon(palette), .{ .color = fg });
-        try node.lastChild().?.setAttribute("data-terminal", "split");
-        try node.lastChild().?.setAttribute("role", "button");
-        _ = try domText.append(doc, node, width - 2, 0, 1, killIcon(palette), .{ .color = fg });
-        try node.lastChild().?.setAttribute("data-terminal", "kill");
-        try node.lastChild().?.setAttribute("role", "button");
+        const bar = try doc.createElement(.div);
+        try bar.setStyle(.{
+            .flex_shrink = 0,
+            .height = .{ .cells = 1 },
+            .display = .flex,
+            .align_items = .center,
+            .gap = .{ .column = 1 },
+            .padding = .{ .right = 1 },
+        });
+        const split_btn = try doc.createElement(.span);
+        try split_btn.setAttribute("data-terminal", "split");
+        try split_btn.setAttribute("role", "button");
+        try split_btn.setStyle(.{ .width = .{ .cells = 1 }, .white_space = .pre, .color = fg, .pointer = .pointer });
+        _ = try split_btn.appendChild(try doc.createText(splitIcon(palette)));
+        _ = try bar.appendChild(split_btn);
+
+        const kill_btn = try doc.createElement(.span);
+        try kill_btn.setAttribute("data-terminal", "kill");
+        try kill_btn.setAttribute("role", "button");
+        try kill_btn.setStyle(.{ .width = .{ .cells = 1 }, .white_space = .pre, .color = fg, .pointer = .pointer });
+        _ = try kill_btn.appendChild(try doc.createText(killIcon(palette)));
+        _ = try bar.appendChild(kill_btn);
+
+        _ = try node.appendChild(bar);
     }
 }
 

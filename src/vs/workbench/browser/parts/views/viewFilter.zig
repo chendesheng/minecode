@@ -290,7 +290,7 @@ pub const FilterWidget = struct {
         // The compact action-label class is a 3-cell content box with one
         // cell of horizontal padding on each side (5 cells total).
         const button_width: usize = if (show_button) (if (self.compact) 5 else 3) else 0;
-        const badge_width = @import("../../../../base/browser/ui/domText.zig").textCellWidth(self.badge_text.items);
+        const badge_width = ui.text.width(self.badge_text.items);
         const holder_left: usize = if (self.compact) 1 else css.indent;
         const show_controls = !self.compact and width >= css.indent + 20 + button_width;
         var field_width: usize = 0;
