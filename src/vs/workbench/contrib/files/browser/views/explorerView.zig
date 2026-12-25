@@ -2015,9 +2015,9 @@ pub const Sidebar = struct {
         if (details.sticky_last and !self.cell_borders and stickyScrollBorderColor(self.theme) != null) surface_style.underline = true;
         try template.surface.setStyle(surface_style);
         if (details.sticky_last and self.cell_borders) {
-            if (stickyScrollBorderColor(self.theme)) |color| try template.surface.setDecoration(.{ .stroke = .{
+            if (stickyScrollBorderColor(self.theme)) |color| try template.surface.setDecoration(.{ .hairline = .{
                 .color = color,
-                .mask = ui.cell_border.Segment.bottom,
+                .edge = .bottom,
             } }) else try template.surface.setDecoration(null);
         } else {
             // The surface is a retained row template: clear a border left by

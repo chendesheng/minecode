@@ -156,7 +156,6 @@ const OwnedStringSet = struct {
 pub const RenderOptions = struct {
     show_header: bool = true,
     cell_borders: bool = false,
-    border_capabilities: ui.cell_border.Capabilities = .{},
 };
 
 const PaneCompositePart = @import("../../../browser/parts/paneCompositePart.zig").PaneCompositePart;
@@ -221,7 +220,6 @@ pub const SearchView = struct {
     render_hover_background: ui.Color = base_hover_background,
     render_show_inactive_guides: bool = false,
     render_active_guide: ?ActiveGuide = null,
-    render_native_center: bool = false,
     render_row_width: usize = 0,
 
     pub fn init(
@@ -1371,6 +1369,7 @@ pub const SearchView = struct {
     }
 
     pub fn render(self: *SearchView, parent: *ui.Node, rect: ui.Rect, options: RenderOptions) !void {
+        _ = options;
         self.open_in_editor_rect = .{};
         const x = rect.x.snap();
         const y = rect.y.snap();
@@ -1503,7 +1502,6 @@ pub const SearchView = struct {
         self.render_hover_background = self.color("list.hoverBackground", base_hover_background);
         self.render_show_inactive_guides = show_inactive;
         self.render_active_guide = active_guide;
-        self.render_native_center = options.cell_borders and options.border_capabilities.has(.center);
         self.render_row_width = width - @intFromBool(width > 1 and self.rows.items.len > rows);
 
         if (rows > 0) {
@@ -1584,7 +1582,6 @@ pub const SearchView = struct {
         width: usize,
         show_inactive: bool,
         active: ?ActiveGuide,
-        native_center: bool,
     ) !void {
         for (0..self.depths.items[index]) |level| {
             const col = self.indentCells(level);
@@ -1598,17 +1595,15 @@ pub const SearchView = struct {
                 self.color("tree.indentGuidesStroke", .{ .r = 88, .g = 88, .b = 88 })
             else
                 self.color("tree.inactiveIndentGuidesStroke", .{ .r = 57, .g = 57, .b = 57 });
-            if (native_center) {
-                const line = try row_node.appendChild(try doc.createElement(.div));
-                try line.setStyle(.{
-                    .position = .absolute,
-                    .left = .{ .cells = @floatFromInt(col) },
-                    .top = .{ .cells = 0 },
-                    .width = .{ .cells = 1 },
-                    .height = .{ .cells = 1 },
-                });
-                try line.setDecoration(.{ .stroke = .{ .mask = ui.cell_border.Segment.vertical, .color = stroke } });
-            } else _ = try appendCellText(doc, row_node, col, 0, 1, "│", .{ .fg = stroke });
+            const line = try row_node.appendChild(try doc.createElement(.div));
+            try line.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = @floatFromInt(col) },
+                .top = .{ .cells = 0 },
+                .width = .{ .cells = 1 },
+                .height = .{ .cells = 1 },
+            });
+            try line.setDecoration(.{ .indent_guide = .{ .color = stroke } });
         }
     }
 
@@ -1642,7 +1637,6 @@ pub const SearchView = struct {
         fg: ui.Color,
         show_inactive: bool,
         active: ?ActiveGuide,
-        native_center: bool,
         label_override: ?[]const u8,
     ) !void {
         const row = self.rows.items[index];
@@ -1766,7 +1760,7 @@ pub const SearchView = struct {
             },
         }
 
-        try self.appendIndentGuidesDom(doc, row_node, index, width, show_inactive, active, native_center);
+        try self.appendIndentGuidesDom(doc, row_node, index, width, show_inactive, active);
     }
 
     pub fn openInEditor(self: *SearchView) !void {
@@ -2134,7 +2128,6 @@ fn searchRowElement(
     hasher.update(std.mem.asBytes(&self.render_generation));
     hasher.update(std.mem.asBytes(&self.render_row_width));
     hasher.update(&[_]u8{
-        @intFromBool(self.render_native_center),
         @intFromBool(self.render_show_inactive_guides),
         @intFromBool(self.results_focused),
         @intFromBool(selected),
@@ -2197,7 +2190,6 @@ fn searchRowElement(
         row_fg,
         self.render_show_inactive_guides,
         self.render_active_guide,
-        self.render_native_center,
         label_override,
     );
     template.signature = signature;
@@ -2573,7 +2565,6 @@ pub const SearchWindow = struct {
         try view.render(parent, options.content, .{
             .show_header = false,
             .cell_borders = options.cell_borders,
-            .border_capabilities = options.border_capabilities,
         });
         return true;
     }

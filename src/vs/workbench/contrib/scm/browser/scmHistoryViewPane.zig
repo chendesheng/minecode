@@ -232,7 +232,6 @@ pub const SCMHistoryViewPane = struct {
     body: ViewBody = .{},
     row_host: ?ui.RowHost = null,
     render_signature: u64 = 0,
-    native_connectors: bool = false,
     revision: u64 = 0,
 
     outdated: bool = false,
@@ -1653,12 +1652,7 @@ pub const SCMHistoryViewPane = struct {
         const rect = self.hoverRect() orelse return self.hover.deinit();
         const y = rect.y.snap();
         const window = parent.ownerDocument().defaultView();
-        const cell_borders = if (window) |value| value.cellBorders() else false;
-        const caps = if (cell_borders)
-            (if (window) |value| value.border_capabilities else ui.cell_border.Capabilities{})
-        else
-            ui.cell_border.Capabilities{};
-        const gap = @intFromBool(cell_borders);
+        const gap = @intFromBool(if (window) |value| value.cellBorders() else false);
         const max_width = column.w.snap() -| gap -| 1;
         if (max_width < 12) return self.hover.deinit();
         var lines: usize = 1;
@@ -1680,8 +1674,8 @@ pub const SCMHistoryViewPane = struct {
             foreground = palette.color("editorHoverWidget.foreground", .{ 204, 204, 204 });
             border = palette.color("editorHoverWidget.border", .{ 69, 69, 69 });
         }
-        try paintScmHistoryHover(holder, content, size, background, foreground, if (caps.has(.round)) null else border);
-        try holder.firstChild().?.setDecoration(if (caps.has(.round)) .{ .outline = .{ .color = border, .background = background } } else null);
+        try paintScmHistoryHover(holder, content, size, background, foreground);
+        try holder.firstChild().?.setDecoration(.{ .rounded_frame = .{ .color = border, .background = background } });
     }
 
     pub fn clearHover(self: *SCMHistoryViewPane) void {
@@ -1714,15 +1708,8 @@ pub const SCMHistoryViewPane = struct {
         const scrollbar = theme_colors_mod.scrollbarStyle(self.theme);
         const holder = try self.body.layout(x, y, width, height, colors.background);
         const doc = holder.ownerDocument();
-        const window = doc.defaultView();
-        const caps = if (window) |value|
-            (if (value.cellBorders()) value.border_capabilities else ui.cell_border.Capabilities{})
-        else
-            ui.cell_border.Capabilities{};
-        self.native_connectors = caps.has(.pen) and caps.has(.center);
 
         var hasher = std.hash.Wyhash.init(0);
-        hasher.update(std.mem.asBytes(&self.native_connectors));
         hasher.update(std.mem.asBytes(&self.revision));
         hasher.update(std.mem.asBytes(&self.scroll));
         hasher.update(std.mem.asBytes(&self.selection));
@@ -1946,7 +1933,7 @@ pub const SCMHistoryViewPane = struct {
                 const vm = &self.view_models[vm_index];
                 const glyphs = scm_history.renderSCMHistoryItemGraph(self.allocator, vm) catch &.{};
                 defer if (glyphs.len > 0) self.allocator.free(glyphs);
-                try appendGlyphs(doc, line, glyphs, self.theme, self.native_connectors, foreground);
+                try appendGlyphs(doc, line, glyphs, self.theme, foreground);
                 const graph_width = scm_history.graphWidth(vm) + 1;
                 const action_start = self.actionStart(row_index, width);
                 const label_end = action_start orelse (width -| css.right_inset);
@@ -1991,7 +1978,7 @@ pub const SCMHistoryViewPane = struct {
                     scm_history.getHistoryItemIndex(vm),
                 ) catch &.{};
                 defer if (placeholder.len > 0) self.allocator.free(placeholder);
-                try appendGlyphs(doc, line, placeholder, self.theme, self.native_connectors, foreground);
+                try appendGlyphs(doc, line, placeholder, self.theme, foreground);
                 const indent = try doc.createElement(.span);
                 try indent.setStyle(.{ .white_space = .pre, .flex_shrink = 0 });
                 const padding = try indentText(doc.allocator, 2 + change.depth * 2);
@@ -2032,7 +2019,7 @@ pub const SCMHistoryViewPane = struct {
                     scm_history.getHistoryItemIndex(vm),
                 ) catch &.{};
                 defer if (placeholder.len > 0) self.allocator.free(placeholder);
-                try appendGlyphs(doc, line, placeholder, self.theme, self.native_connectors, foreground);
+                try appendGlyphs(doc, line, placeholder, self.theme, foreground);
                 const indent = try doc.createElement(.span);
                 try indent.setStyle(.{ .white_space = .pre, .flex_shrink = 0 });
                 const padding = try indentText(doc.allocator, 2 + folder.depth * 2);
@@ -2057,7 +2044,7 @@ pub const SCMHistoryViewPane = struct {
                     null,
                 ) catch &.{};
                 defer if (placeholder.len > 0) self.allocator.free(placeholder);
-                try appendGlyphs(doc, line, placeholder, self.theme, self.native_connectors, foreground);
+                try appendGlyphs(doc, line, placeholder, self.theme, foreground);
                 const label = try doc.createElement(.span);
                 try label.setStyle(.{ .white_space = .pre, .color = colors.dim, .padding = .{ .left = 1 } });
                 _ = try label.appendText("\u{25BE} Load More\u{2026}");
@@ -2197,24 +2184,10 @@ fn appendFileIcon(doc: *ui.Document, parent: *ui.Node, icon: file_icon.Icon) !vo
     _ = try parent.appendChild(node);
 }
 
-/// Center-arm equivalents of the terminal graph renderer's connector glyphs.
-fn graphCenterMask(cp: u32) u12 {
-    const Segment = ui.cell_border.Segment;
+fn isGraphConnectorGlyph(cp: u32) bool {
     return switch (cp) {
-        '\u{2502}', '\u{2503}' => Segment.vertical, // │ ┃
-        '\u{2500}' => Segment.horizontal, // ─
-        '\u{253C}' => Segment.vertical | Segment.horizontal, // ┼
-        '\u{2524}' => Segment.vertical | Segment.h_left, // ┤
-        '\u{251C}' => Segment.vertical | Segment.h_right, // ├
-        '\u{256F}' => Segment.v_top | Segment.h_left, // ╯
-        '\u{2570}' => Segment.v_top | Segment.h_right, // ╰
-        '\u{256E}' => Segment.v_bottom | Segment.h_left, // ╮
-        '\u{256D}' => Segment.v_bottom | Segment.h_right, // ╭
-        '\u{2575}' => Segment.v_top, // ╵
-        '\u{2577}' => Segment.v_bottom, // ╷
-        '\u{2574}' => Segment.h_left, // ╴
-        '\u{2576}' => Segment.h_right, // ╶
-        else => 0,
+        '\u{2502}', '\u{2503}', '\u{2500}', '\u{253C}', '\u{2524}', '\u{251C}', '\u{256F}', '\u{2570}', '\u{256E}', '\u{256D}', '\u{2575}', '\u{2577}', '\u{2574}', '\u{2576}' => true,
+        else => false,
     };
 }
 
@@ -2223,7 +2196,6 @@ fn appendGlyphs(
     parent: *ui.Node,
     glyphs: []const scm_history.GraphGlyph,
     theme: ?*const theme_colors_mod.ThemeColors,
-    native: bool,
     fg: ui.Color,
 ) !void {
     const graph = try doc.createElement(.span);
@@ -2232,21 +2204,19 @@ fn appendGlyphs(
     var index: usize = 0;
     while (index < glyphs.len) {
         const color = glyphs[index].color;
-        if (native and graphCenterMask(glyphs[index].cp) != 0) {
+        if (isGraphConnectorGlyph(glyphs[index].cp)) {
             const span = try graph.appendChild(try doc.createElement(.span));
             try span.setStyle(.{ .width = .{ .cells = 1 }, .height = .{ .cells = 1 }, .flex_shrink = 0 });
-            try span.setDecoration(.{ .stroke = .{
-                .mask = graphCenterMask(glyphs[index].cp),
+            try span.setDecoration(.{ .graph_connector = .{
+                .glyph = @intCast(glyphs[index].cp),
                 .color = if (color) |id| resolveColorId(theme, id) else fg,
-                .width = if (glyphs[index].cp == '┃') 32 else 16,
             } });
-            _ = try span.appendText(" ");
             index += 1;
             continue;
         }
         var run: std.ArrayList(u8) = .empty;
         defer run.deinit(doc.allocator);
-        while (index < glyphs.len and optionalColorEql(glyphs[index].color, color) and (!native or graphCenterMask(glyphs[index].cp) == 0)) : (index += 1) {
+        while (index < glyphs.len and optionalColorEql(glyphs[index].color, color) and !isGraphConnectorGlyph(glyphs[index].cp)) : (index += 1) {
             var buffer: [4]u8 = undefined;
             const len = std.unicode.utf8Encode(glyphs[index].cp, &buffer) catch 0;
             try run.appendSlice(doc.allocator, buffer[0..len]);
@@ -2335,9 +2305,7 @@ fn paintScmHistoryHover(
     size: ScmHistoryHoverSize,
     background: ui.Color,
     foreground: ui.Color,
-    glyph_border: ?ui.Color,
 ) !void {
-    const border_width: f64 = if (glyph_border != null) 1 else 0;
     const doc = holder.ownerDocument();
     const root = holder.firstChild() orelse root: {
         const element = try doc.createElement(.div);
@@ -2356,10 +2324,7 @@ fn paintScmHistoryHover(
         .height = .{ .cells = @floatFromInt(size.content_height) },
         .background = background,
         .color = foreground,
-        .border = .all(border_width),
-        .border_style = .rounded,
-        .border_color = glyph_border,
-        .padding = .all(2 - border_width),
+        .padding = .all(2),
         .white_space = .pre,
         .overflow = .hidden,
     };
