@@ -1150,6 +1150,8 @@ pub const MarkersView = struct {
             .top = .{ .cells = 0 },
             .width = .{ .percent = 100 },
             .height = .{ .percent = 100 },
+            .display = .flex,
+            .align_items = .center,
             .overflow = .hidden,
         });
         const label = try createDomRun(doc, surface);
@@ -1188,20 +1190,22 @@ pub const MarkersView = struct {
         else
             background;
         const row_fg = if (details.selected) ui.Color{ .r = 240, .g = 240, .b = 240 } else ui.Color{ .r = 190, .g = 190, .b = 190 };
-        try template.surface.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .percent = 100 },
-            .height = .{ .percent = 100 },
-            .overflow = .hidden,
-            .background = background,
-            .pointer = .pointer,
-        });
-
         const entry = self.rows.items[index];
         switch (entry.kind) {
             .resource => {
+                try template.surface.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .cells = 0 },
+                    .top = .{ .cells = 0 },
+                    .width = .{ .percent = 100 },
+                    .height = .{ .percent = 100 },
+                    .display = .flex,
+                    .align_items = .center,
+                    .padding = .{ .left = 1, .right = 1 },
+                    .overflow = .hidden,
+                    .background = background,
+                    .pointer = .pointer,
+                });
                 try hideDomRun(template.severity);
                 try hideDomRun(template.message);
                 var label_buf: [1024]u8 = undefined;
@@ -1218,13 +1222,44 @@ pub const MarkersView = struct {
                     relative orelse entry.resource.path,
                     displayed_total,
                 }) catch entry.resource.path;
-                try setDomRun(template.label, 1, width -| 2, label, .{ .r = 200, .g = 200, .b = 200 }, true, false, background);
+                try template.label.setStyle(.{
+                    .flex_grow = 1,
+                    .min_width = .{ .cells = 0 },
+                    .height = .{ .cells = 1 },
+                    .white_space = .pre,
+                    .overflow = .hidden,
+                    .text_overflow = .ellipsis,
+                    .color = .{ .r = 200, .g = 200, .b = 200 },
+                    .bold = true,
+                });
+                try template.label.firstChild().?.setTextContent(label);
             },
             .marker => {
                 const marker = entry.marker.?;
-                const indent = 3;
+                try template.surface.setStyle(.{
+                    .position = .absolute,
+                    .left = .{ .cells = 0 },
+                    .top = .{ .cells = 0 },
+                    .width = .{ .percent = 100 },
+                    .height = .{ .percent = 100 },
+                    .display = .flex,
+                    .align_items = .center,
+                    .padding = .{ .left = 2, .right = 1 },
+                    .overflow = .hidden,
+                    .background = background,
+                    .pointer = .pointer,
+                });
                 try hideDomRun(template.label);
-                try setDomRun(template.severity, indent -| 1, @min(2, width -| (indent -| 1)), severityGlyph(marker.severity, self.icons), severityColor(marker.severity), false, false, row_bg);
+                try template.severity.setStyle(.{
+                    .width = .{ .cells = 2 },
+                    .flex_shrink = 0,
+                    .height = .{ .cells = 1 },
+                    .white_space = .pre,
+                    .overflow = .hidden,
+                    .color = severityColor(marker.severity),
+                    .background = row_bg,
+                });
+                try template.severity.firstChild().?.setTextContent(severityGlyph(marker.severity, self.icons));
 
                 var line_buf: [32]u8 = undefined;
                 const position = std.fmt.bufPrint(&line_buf, "{d}:{d}", .{
@@ -1236,7 +1271,17 @@ pub const MarkersView = struct {
                     std.fmt.bufPrint(&message_buf, "{s}  {s}  ({s})", .{ position, marker.message, source_name }) catch marker.message
                 else
                     std.fmt.bufPrint(&message_buf, "{s}  {s}", .{ position, marker.message }) catch marker.message;
-                try setDomRun(template.message, indent + 1, width -| indent -| 1, message, row_fg, false, false, row_bg);
+                try template.message.setStyle(.{
+                    .flex_grow = 1,
+                    .min_width = .{ .cells = 0 },
+                    .height = .{ .cells = 1 },
+                    .white_space = .pre,
+                    .overflow = .hidden,
+                    .text_overflow = .ellipsis,
+                    .color = row_fg,
+                    .background = row_bg,
+                });
+                try template.message.firstChild().?.setTextContent(message);
             },
         }
     }
