@@ -231,6 +231,80 @@ test "ExtensionEditor: markdown body is DOM with rules and pointer hits" {
     try std.testing.expectEqual(rule.?, (try surface.elementFromPoint(1, 1 + rule_row)).?);
 }
 
+test "ExtensionEditor: README code block padding aligns with the list body" {
+    const t = std.testing;
+    const ExtensionEditor = @import("../../browser/extensionEditor.zig").ExtensionEditor;
+    var enablement = try extensions_enablement.ExtensionEnablementService.init(t.allocator, null);
+    defer enablement.deinit();
+    var service = try extensions_service_mod.ExtensionsWorkbenchService.init(t.allocator, t.io, .{ .enablement = enablement });
+    defer service.deinit();
+    const input = try Input.init(t.allocator, &.{ .identifier = "pub.sample", .name = "sample", .display_name = "Sample", .description = "", .version = "1.0.0", .publisher = "pub", .categories = &.{}, .location = "", .is_builtin = false, .state = .Uninstalled });
+    defer input.deinit();
+    var window = try ui.Window.init(t.allocator, .{ .cols = 48, .rows = 22 });
+    defer window.deinit();
+    const root = try window.document().createElement(.div);
+    window.document().setRoot(root);
+    const pane = try ExtensionEditor.init(t.allocator, t.io, service, input, null, null);
+    defer pane.deinit();
+    pane.readme =
+        \\- **Build from source**
+        \\
+        \\  ```sh
+        \\  git clone https://example.org/free-vscode-extension.git
+        \\
+        \\  npm install
+        \\  ```
+        \\
+        \\Install the extension
+        \\
+        \\```
+        \\run
+        \\```
+    ;
+    try pane.createEditor(root);
+    try pane.layout(48, 22);
+    try window.paintFrame();
+
+    const grid = window.grid();
+    const blocks = pane.content_layout.?.code_blocks;
+    try t.expectEqual(2, blocks.len);
+    try t.expectEqualStrings("git clone https://example.org/free-vscode-extension.git\n\nnpm install", blocks[0].text);
+    try t.expect(blocks[0].content_end_row - blocks[0].content_start_row > 3);
+    // Align the block with the first character of its enclosing paragraph.
+    const label = grid.cluster[grid.index(0, pane.content_top)..][0..grid.cols];
+    const list_left = std.mem.indexOfScalar(u32, label, 'B') orelse return error.MissingListLabel;
+    const page = grid.bg[grid.index(0, pane.content_top)];
+    const code = grid.bg[grid.index(list_left + 1, pane.content_top + blocks[0].content_start_row)];
+    try t.expect(page != code);
+    for (blocks, [_]usize{ list_left, 1 }, "gr") |block, left, first| {
+        const y = pane.content_top + block.content_start_row;
+        try t.expectEqual(@as(u32, first), grid.cluster[grid.index(left + 1, y)]);
+        for (block.start_row..block.end_row) |row| {
+            const line = pane.content_top + row;
+            try t.expectEqual(page, grid.bg[grid.index(left - 1, line)]);
+            for (left..grid.cols - 1) |x| try t.expectEqual(code, grid.bg[grid.index(x, line)]);
+        }
+    }
+
+    // Remount with the top padding offscreen and select the first command.
+    const first_row = blocks[0].content_start_row;
+    try pane.layout(48, 12);
+    for (0..first_row) |_| try t.expect(try pane.handleKey(&.{ .key = .down }));
+    try window.paintFrame();
+    try t.expectEqual(first_row, pane.scroll);
+    const visible = window.grid();
+    try t.expectEqual(page, visible.bg[visible.index(list_left - 1, pane.content_top)]);
+    try t.expectEqual(code, visible.bg[visible.index(list_left, pane.content_top)]);
+    var drag = ui.MouseEvent{ .kind = .down, .button = .left, .x = list_left + 1, .y = pane.content_top };
+    _ = try window.dispatchMouseAt(&drag);
+    drag.kind = .up;
+    drag.x += 3;
+    _ = try window.dispatchMouseAt(&drag);
+    const copied = try pane.selection.copyText(pane.content_layout.?.rowSource(), t.allocator);
+    defer t.allocator.free(copied);
+    try t.expectEqualStrings("git", copied);
+}
+
 test "ExtensionEditor: mounted pane renders, scrolls, switches tabs and detaches through the owning window" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

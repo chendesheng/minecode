@@ -12,8 +12,10 @@
 // terminal retains its version and installation state labels. The subtitle
 // wraps at widget boundaries and the navbar reserves a row for its border.
 // Sponsor and remote badges are not represented by the terminal model.
-// The shared Markdown document layout replaces the README/changelog webviews;
-// dependencies and extension packs use the same Markdown projection instead
+// The shared Markdown document layout replaces the README/changelog webviews.
+// Each padded pre background spans the visible part of its block behind the
+// virtual text rows, leaving list markers and quote gutters outside it.
+// Dependencies and extension packs use the same Markdown projection instead
 // of browser trees/grids. Terminal view helpers handle Markdown scrolling,
 // selection and theme changes. Local or gallery manifest/README/changelog data is displayed without
 // executing HTML. README images are published as replaced `img` elements over
@@ -2434,11 +2436,36 @@ fn renderSelectedDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const
     if (width == 0 or viewport == 0) return;
     const start = @min(scroll, layout.rows.len);
     const end = @min(layout.rows.len, start + viewport);
+    // DEFAULT_MARKDOWN_STYLES applies padding to the whole pre. The virtual
+    // rows include their list/quote prefixes for selection, so their origins
+    // differ from the block's left edge.
+    for (layout.code_blocks) |block| {
+        if (block.start_row >= end) break;
+        if (block.end_row <= start) continue;
+        const background = layout.rows[block.content_start_row].background orelse code_background orelse continue;
+        const block_width = width -| 2 -| block.indent;
+        if (block_width == 0) continue;
+        const first = @max(start, block.start_row);
+        const backdrop = try doc.createElement(.div);
+        try backdrop.setStyle(.{
+            .position = .absolute,
+            .left = cellsDim(left + 1 + block.indent),
+            .top = cellsDim(top + (first - start)),
+            .width = cellsDim(block_width),
+            .height = cellsDim(@min(end, block.end_row) - first),
+            .background = background,
+            .user_select = .none,
+        });
+        _ = try parent.appendChild(backdrop);
+    }
     var renderer: markdown.Dom = .{};
     for (layout.rows[start..end], 0..) |row, index| {
+        if (row.padding) continue;
         const row_start = 1 + row.indent;
         if (row_start >= width) continue;
-        const available = width -| row_start -| 1;
+        const code = row.block.kind == .code_block;
+        const right_padding = if (code) document.code_block_padding else 0;
+        const available = width -| row_start -| 1 -| right_padding;
         const mounted = try renderer.mount(parent, row, row.spans, .{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(left + row_start) },
@@ -2450,7 +2477,7 @@ fn renderSelectedDocumentDom(doc: *ui.Document, parent: *ui.Node, layout: *const
             .text_overflow = .ellipsis,
             .text_align = row.text_align,
             .color = foreground,
-            .background = if (row.background) |background| background else if (row.block.kind == .code_block) code_background else null,
+            .background = if (code) null else row.background,
             .user_select = .text,
         }, dim);
         if (!row.rule) try selection.paintProjectedRow(mounted.outer, start + index, 0, available, selection_color, row.copy_info);

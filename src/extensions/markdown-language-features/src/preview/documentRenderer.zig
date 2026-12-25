@@ -95,6 +95,10 @@ pub const BuildOptions = struct {
     /// Extension details inset list and quote prefixes. Resolve that margin
     /// before wrapping so images, text, selection and links use the same origin.
     indent_prefixes: bool = false,
+
+    fn prefixInset(self: BuildOptions, line: Line) usize {
+        return if (self.indent_prefixes) line.indent else 0;
+    }
 };
 
 /// The inline rectangle reserved for an image. `row` is the document row of the
@@ -118,6 +122,8 @@ pub const ImagePlacement = struct {
 /// (without synthetic indentation or padding) used by the copy button.
 pub const CodeBlock = struct {
     block_id: u32,
+    /// Left edge of the padded block, after the enclosing list or quote.
+    indent: usize,
     start_row: usize,
     content_start_row: usize,
     content_end_row: usize,
@@ -277,6 +283,7 @@ pub fn build(
                 try appendCodePaddingRow(&rows, parent, line.block);
                 open_code_block = .{
                     .block = line.block,
+                    .indent = options.prefixInset(line) + continuationWidth(line),
                     .start_row = start_row,
                     .content_start_row = rows.items.len,
                 };
@@ -368,6 +375,7 @@ pub fn build(
 
 const OpenCodeBlock = struct {
     block: BlockInfo,
+    indent: usize,
     start_row: usize,
     content_start_row: usize,
     line_count: usize = 0,
@@ -400,6 +408,7 @@ fn finishOpenCodeBlock(
     try appendCodePaddingRow(rows, list_allocator, current.block);
     try code_blocks.append(parent, .{
         .block_id = current.block.id,
+        .indent = current.indent,
         .start_row = current.start_row,
         .content_start_row = current.content_start_row,
         .content_end_row = content_end_row,
@@ -452,7 +461,7 @@ fn appendLineRows(
     total_width: usize,
     options: BuildOptions,
 ) !void {
-    const inset = if (options.indent_prefixes) line.indent else 0;
+    const inset = options.prefixInset(line);
     const width = @max(total_width -| inset, 1);
     if (!line.rule and !line.no_wrap and hasDisplayableImage(line, options.images)) {
         try appendInlineRows(allocator, list_allocator, scratch, rows, links, images, line, width, inset, options);
