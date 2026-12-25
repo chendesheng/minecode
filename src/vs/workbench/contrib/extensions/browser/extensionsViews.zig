@@ -1113,21 +1113,14 @@ pub const ExtensionsListView = struct {
         const item = try doc.createElement(.div);
         try item.addClass(extensions_css.Class.extension_list_item);
         try item.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .percent = 100 },
-            .height = .{ .percent = 100 },
-            .overflow = .hidden,
+            .padding = .{ .left = 1 },
         });
         _ = try container.appendChild(item);
 
         const icon_box = try doc.createElement(.div);
         try icon_box.addClass(extensions_css.Class.icon_container);
         try icon_box.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 1 },
-            .top = .{ .cells = 0 },
+            .flex_direction = .column,
             .width = .{ .cells = 2 },
             .height = .{ .percent = 100 },
             // Keep the icon on the first row, matching the cell row painter.
@@ -1136,14 +1129,11 @@ pub const ExtensionsListView = struct {
         });
         _ = try item.appendChild(icon_box);
         const icon_text = try doc.createText("");
-        try icon_text.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .top = .{ .cells = 0 } });
         _ = try icon_box.appendChild(icon_text);
 
         const bookmark = try doc.createElement(.div);
         try bookmark.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 1 },
+            .height = .{ .cells = 1 },
             .display = .none,
         });
         _ = try icon_box.appendChild(bookmark);
@@ -1151,95 +1141,69 @@ pub const ExtensionsListView = struct {
         const details = try doc.createElement(.div);
         try details.addClass(extensions_css.Class.details);
         try details.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 3 },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = 0 },
             .height = .{ .percent = 100 },
-            .overflow = .hidden,
         });
         _ = try item.appendChild(details);
 
         const header = try doc.createElement(.div);
         try header.addClass(extensions_css.Class.header_container);
         try header.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = 0 },
-            .height = .{ .cells = 1 },
-            .overflow = .hidden,
+            .width = .{ .percent = 100 },
+            .flex_shrink = 0,
         });
         _ = try details.appendChild(header);
 
         const name = try doc.createElement(.div);
         try name.addClass(extensions_css.Class.name);
         try name.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = 0 },
+            .flex_grow = 1,
             .height = .{ .cells = 1 },
-            .bold = true,
-            .white_space = .pre,
-            .overflow = .hidden,
+            .text_overflow = .ellipsis,
         });
         _ = try header.appendChild(name);
         const metrics = try doc.createElement(.div);
         try metrics.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = 0 },
+            .flex_shrink = 0,
+            .padding = .{ .left = 1 },
             .height = .{ .cells = 1 },
             .text_align = .right,
             .white_space = .pre,
             .overflow = .hidden,
+            .display = .none,
         });
         _ = try header.appendChild(metrics);
 
         const description = try doc.createElement(.div);
         try description.addClass(extensions_css.Class.description);
         try description.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 1 },
-            .width = .{ .cells = 0 },
+            .width = .{ .percent = 100 },
             .height = .{ .cells = 1 },
-            .white_space = .pre,
-            .overflow = .hidden,
+            .flex_shrink = 0,
+            .text_overflow = .ellipsis,
         });
         _ = try details.appendChild(description);
 
         const footer = try doc.createElement(.div);
         try footer.addClass(extensions_css.Class.footer);
         try footer.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 2 },
-            .width = .{ .cells = 0 },
-            .height = .{ .cells = 1 },
-            .overflow = .hidden,
+            .width = .{ .percent = 100 },
+            .flex_shrink = 0,
         });
         _ = try details.appendChild(footer);
         const publisher = try doc.createElement(.div);
         try publisher.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = 0 },
+            .flex_grow = 1,
+            .min_width = .{ .cells = 0 },
             .height = .{ .cells = 1 },
             .white_space = .pre,
             .overflow = .hidden,
+            .text_overflow = .ellipsis,
         });
         _ = try footer.appendChild(publisher);
         const button = try doc.createElement(.div);
         try button.addClass(extensions_css.Class.action);
         try button.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = 0 },
+            .padding = .{ .left = 1, .right = 1 },
             .height = .{ .cells = 1 },
             .text_align = .center,
             .white_space = .pre,
@@ -1249,10 +1213,7 @@ pub const ExtensionsListView = struct {
         const manage = try doc.createElement(.div);
         try manage.addClass(extensions_css.Class.action);
         try manage.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = 0 },
+            .width = .{ .cells = 3 },
             .height = .{ .cells = 1 },
             .text_align = .center,
             .white_space = .pre,
@@ -1281,74 +1242,37 @@ pub const ExtensionsListView = struct {
 
     fn extensionItemStyle(background: ui.Color, foreground: ui.Color) ui.Style {
         return .{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .percent = 100 },
-            .height = .{ .percent = 100 },
-            .overflow = .hidden,
+            .padding = .{ .left = 1 },
             .background = background,
             .color = foreground,
         };
     }
 
     fn extensionIconTextStyle(color: ui.Color) ui.Style {
-        return .{ .position = .absolute, .left = .{ .cells = 0 }, .top = .{ .cells = 0 }, .color = color };
+        return .{ .color = color };
     }
 
     fn extensionBookmarkStyle(visible: bool, color: ui.Color) ui.Style {
         return .{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 1 },
+            .height = .{ .cells = 1 },
             .display = if (visible) .block else .none,
             .color = color,
         };
     }
 
-    fn extensionDetailsStyle(width: usize) ui.Style {
+    fn extensionNameStyle(color: ui.Color) ui.Style {
         return .{
-            .position = .absolute,
-            .left = .{ .cells = 3 },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = @floatFromInt(width) },
-            .height = .{ .percent = 100 },
-            .overflow = .hidden,
-        };
-    }
-
-    fn extensionHeaderStyle(width: usize) ui.Style {
-        return .{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = @floatFromInt(width) },
+            .flex_grow = 1,
             .height = .{ .cells = 1 },
-            .overflow = .hidden,
-        };
-    }
-
-    fn extensionNameStyle(width: usize, color: ui.Color) ui.Style {
-        return .{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = @floatFromInt(width) },
-            .height = .{ .cells = 1 },
-            .bold = true,
-            .white_space = .pre,
-            .overflow = .hidden,
             .text_overflow = .ellipsis,
             .color = color,
         };
     }
 
-    fn extensionMetricsStyle(left: usize, width: usize, visible: bool, color: ui.Color) ui.Style {
+    fn extensionMetricsStyle(visible: bool, color: ui.Color) ui.Style {
         return .{
-            .position = .absolute,
-            .left = .{ .cells = @floatFromInt(left) },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = @floatFromInt(width) },
+            .flex_shrink = 0,
+            .padding = .{ .left = 1 },
             .height = .{ .cells = 1 },
             .text_align = .right,
             .white_space = .pre,
@@ -1358,12 +1282,20 @@ pub const ExtensionsListView = struct {
         };
     }
 
-    fn extensionDescriptionStyle(width: usize, color: ui.Color) ui.Style {
+    fn extensionDescriptionStyle(color: ui.Color) ui.Style {
         return .{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 1 },
-            .width = .{ .cells = @floatFromInt(width) },
+            .width = .{ .percent = 100 },
+            .height = .{ .cells = 1 },
+            .flex_shrink = 0,
+            .text_overflow = .ellipsis,
+            .color = color,
+        };
+    }
+
+    fn extensionPublisherStyle(color: ui.Color) ui.Style {
+        return .{
+            .flex_grow = 1,
+            .min_width = .{ .cells = 0 },
             .height = .{ .cells = 1 },
             .white_space = .pre,
             .overflow = .hidden,
@@ -1372,37 +1304,21 @@ pub const ExtensionsListView = struct {
         };
     }
 
-    fn extensionFooterStyle(width: usize) ui.Style {
+    fn extensionButtonStyle(visible: bool, color: ui.Color, background: ui.Color) ui.Style {
         return .{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 2 },
-            .width = .{ .cells = @floatFromInt(width) },
+            .padding = .{ .left = 1, .right = 1 },
             .height = .{ .cells = 1 },
-            .overflow = .hidden,
-        };
-    }
-
-    fn extensionPublisherStyle(width: usize, color: ui.Color) ui.Style {
-        return .{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = @floatFromInt(width) },
-            .height = .{ .cells = 1 },
+            .text_align = .center,
             .white_space = .pre,
-            .overflow = .hidden,
-            .text_overflow = .ellipsis,
+            .display = if (visible) .block else .none,
             .color = color,
+            .background = background,
         };
     }
 
-    fn extensionActionStyle(left: usize, width: usize, visible: bool, color: ui.Color, background: ui.Color) ui.Style {
+    fn extensionManageStyle(visible: bool, color: ui.Color, background: ui.Color) ui.Style {
         return .{
-            .position = .absolute,
-            .left = .{ .cells = @floatFromInt(left) },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = @floatFromInt(width) },
+            .width = .{ .cells = 3 },
             .height = .{ .cells = 1 },
             .text_align = .center,
             .white_space = .pre,
@@ -1455,9 +1371,6 @@ pub const ExtensionsListView = struct {
             try template.bookmark.setStyle(extensionBookmarkStyle(false, palette.pre_release_foreground));
         }
 
-        try template.details.setStyle(extensionDetailsStyle(content_width));
-        try template.header.setStyle(extensionHeaderStyle(content_width));
-
         var install_buffer: [32]u8 = undefined;
         var rating_buffer: [32]u8 = undefined;
         var metrics_buffer: [96]u8 = undefined;
@@ -1471,26 +1384,23 @@ pub const ExtensionsListView = struct {
             if (count != null and rating != null) " " else "",
             rating orelse "",
         }) catch "";
-        var metrics_width = if (metrics.len > 0) ui.text.width(metrics) + 1 else 0;
-        if (metrics_width + 5 > content_width) metrics_width = 0;
-        const name_space = content_width -| metrics_width;
+        const metrics_visible = metrics.len > 0 and ui.text.width(metrics) + 6 <= content_width;
         const disabled_suffix = if (display.state == .Uninstalled or display.isEnabled()) "" else " (disabled)";
         var name_buffer: [256]u8 = undefined;
         const name_text = std.fmt.bufPrint(&name_buffer, "{s}{s}", .{ display.display_name, disabled_suffix }) catch display.display_name;
         try template.name.setTextContent(name_text);
-        try template.name.setStyle(extensionNameStyle(name_space, foreground));
-        if (metrics_width > 0) {
+        try template.name.setStyle(extensionNameStyle(foreground));
+        if (metrics_visible) {
             try template.metrics.setTextContent(metrics);
-            try template.metrics.setStyle(extensionMetricsStyle(name_space, metrics_width, true, dim));
+            try template.metrics.setStyle(extensionMetricsStyle(true, dim));
         } else {
-            try template.metrics.setStyle(extensionMetricsStyle(name_space, 0, false, dim));
+            try template.metrics.setStyle(extensionMetricsStyle(false, dim));
         }
 
         const detail = if (display.description.len > 0) display.description else display.identifier;
         try template.description.setTextContent(detail);
-        try template.description.setStyle(extensionDescriptionStyle(content_width, dim));
+        try template.description.setStyle(extensionDescriptionStyle(dim));
 
-        try template.footer.setStyle(extensionFooterStyle(content_width));
         const status = switch (display.state) {
             .Installing => " · Installing…",
             .Uninstalling => " · Uninstalling…",
@@ -1512,20 +1422,19 @@ pub const ExtensionsListView = struct {
         const manage_width: usize = if (manage_visible) 3 else 0;
         const button_width = if (button_text.len != 0) ui.text.width(button_text) + 2 else 0;
         const action_width = manage_width + button_width;
-        const publisher_width = content_width -| action_width;
         try template.publisher.setTextContent(publisher_text);
-        try template.publisher.setStyle(extensionPublisherStyle(publisher_width, dim));
+        try template.publisher.setStyle(extensionPublisherStyle(dim));
         if (button_width > 0 and content_width >= action_width) {
             try template.button.setTextContent(button_text);
-            try template.button.setStyle(extensionActionStyle(content_width -| action_width, button_width, true, palette.selection_foreground, palette.active_selection));
+            try template.button.setStyle(extensionButtonStyle(true, palette.selection_foreground, palette.active_selection));
         } else {
-            try template.button.setStyle(extensionActionStyle(0, 0, false, palette.selection_foreground, palette.active_selection));
+            try template.button.setStyle(extensionButtonStyle(false, palette.selection_foreground, palette.active_selection));
         }
         if (manage_visible and content_width >= manage_width) {
             try template.manage.setTextContent(self.iconText(icon_presentation.codicon(codicons.Codicon.gear, "⚙")));
-            try template.manage.setStyle(extensionActionStyle(content_width -| manage_width, manage_width, true, palette.selection_foreground, palette.active_selection));
+            try template.manage.setStyle(extensionManageStyle(true, palette.selection_foreground, palette.active_selection));
         } else {
-            try template.manage.setStyle(extensionActionStyle(0, 0, false, palette.selection_foreground, palette.active_selection));
+            try template.manage.setStyle(extensionManageStyle(false, palette.selection_foreground, palette.active_selection));
         }
     }
 
@@ -1545,6 +1454,9 @@ pub const ExtensionsListView = struct {
             .position = .absolute,
             .width = .{ .percent = 100 },
             .height = .{ .cells = 1 },
+            .display = .flex,
+            .align_items = .center,
+            .padding = .{ .left = 1 },
             .overflow = .hidden,
             .background = palette.input_background,
         });
@@ -1553,11 +1465,11 @@ pub const ExtensionsListView = struct {
         const inner = field_width -| 2;
         const holder = self.input_holder.?;
         try holder.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 1 },
-            .top = .{ .cells = 0 },
-            .width = .{ .cells = @floatFromInt(inner) },
+            .flex_grow = 1,
+            .min_width = .{ .cells = 0 },
             .height = .{ .cells = 1 },
+            .margin = .{ .right = .{ .cells = 1 } },
+            .overflow = .hidden,
         });
         self.input_box.color = palette.input_foreground;
         self.input_box.placeholder_color = palette.input_placeholder;
@@ -1571,11 +1483,9 @@ pub const ExtensionsListView = struct {
         const button = self.search_button.?;
         if (show_suggestions) {
             try button.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = @floatFromInt(width - 3) },
-                .top = .{ .cells = 0 },
                 .width = .{ .cells = 3 },
                 .height = .{ .cells = 1 },
+                .flex_shrink = 0,
                 .white_space = .pre,
                 .overflow = .hidden,
             });
