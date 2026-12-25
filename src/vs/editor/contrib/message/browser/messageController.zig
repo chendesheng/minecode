@@ -12,6 +12,7 @@ const Range = @import("../../../common/core/range.zig").Range;
 const dispatch = @import("../../../../base/common/windowDispatch.zig");
 const css = @import("messageController_css.zig");
 const markdown = @import("../../../common/markdown/markdownTerminalRenderer.zig");
+const markdown_dom = @import("../../../common/markdown/markdownDomRenderer.zig");
 const EditorCommand = @import("../../../browser/editorExtensions.zig").EditorCommand;
 const actions = @import("../../../../platform/actions/common/actions.zig");
 const context = @import("../../../../platform/contextkey/common/contextkey.zig");
@@ -172,12 +173,12 @@ pub const MessageController = struct {
         const content = try doc.createElement(.div);
         try content.addClass(css.Class.message);
         try content.setAttribute("data-message-overlay", "true");
-        if (self.content) |parsed| {
-            var renderer: markdown.Dom = .{};
-            for (parsed.lines) |line| {
-                const mounted = try renderer.mount(content, line, line.spans, .{ .white_space = .pre, .height = .{ .cells = 1 } }, markdown.rule_color);
-                try mounted.append();
-            }
+        if (self.content) |*parsed| {
+            var mounted = try markdown_dom.renderContent(self.allocator, doc, content, parsed, .{
+                .divider = markdown.rule_color,
+                .code_background = null,
+            });
+            defer mounted.deinit();
         } else {
             _ = try content.appendChild(try doc.createText(self.message.?));
         }

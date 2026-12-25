@@ -7,6 +7,7 @@ const ui = @import("ui");
 const browser = @import("../../../browser/editorBrowser.zig");
 const completion = @import("../../../common/languages/completion.zig");
 const markdown = @import("../../../common/markdown/markdownTerminalRenderer.zig");
+const markdown_dom = @import("../../../common/markdown/markdownDomRenderer.zig");
 const css = @import("media/suggest_css.zig");
 const Widget = @import("suggestWidget.zig").SuggestWidget;
 
@@ -112,22 +113,23 @@ pub const SuggestDetailsWidget = struct {
             try ui.text_selection.markRow(type_node);
         }
         const docs_node = try css.append(body, .p, .docs);
-        if (self.parsed) |parsed| {
-            var arena = std.heap.ArenaAllocator.init(owner.allocator);
-            defer arena.deinit();
-            var renderer: markdown.Dom = .{};
-            for (parsed.lines) |line| {
-                for (try markdown.wrapLine(arena.allocator(), line, @max(1, self.scroll.viewportWidth() -| 2))) |spans| {
-                    const mounted = try renderer.mount(docs_node, line, spans, .{}, markdown.rule_color);
-                    try mounted.outer.addClass(css.Class.markdown_docs);
-                    try mounted.append();
-                    if (!line.rule) try mounted.markSelectable(spans, .{});
-                }
-            }
+        if (self.parsed) |*parsed| {
+            var mounted = try markdown_dom.renderContent(owner.allocator, root.ownerDocument(), docs_node, parsed, .{
+                .foreground = owner.theme.foreground,
+                .divider = markdown.rule_color,
+                .code_background = null,
+            });
+            defer mounted.deinit();
+            try mounted.root.addClass(css.Class.markdown_docs);
         } else if (docs.len > 0) {
             try docs_node.setTextContent(docs);
             try ui.text_selection.markRow(docs_node);
         } else try docs_node.addClass(css.Class.hidden);
+        if (root.ownerDocument().defaultView()) |win| {
+            win.ensureLayout() catch {};
+            const measured = @max(@as(usize, 1), body.boundingRect().h.snap());
+            self.scroll.setContentSize(self.scroll.viewportWidth(), measured);
+        }
     }
 };
 
