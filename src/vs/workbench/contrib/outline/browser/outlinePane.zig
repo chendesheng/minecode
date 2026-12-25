@@ -803,9 +803,14 @@ pub const OutlinePane = struct {
             .top = .{ .cells = 0 },
             .width = .{ .cells = @floatFromInt(width) },
             .height = .{ .cells = 1 },
+            .padding = .{ .left = 1 },
+            .white_space = .pre,
             .overflow = .hidden,
+            .text_overflow = .ellipsis,
+            .color = self.foreground(),
+            .dim = true,
         });
-        try appendCellText(doc, node, 1, 0, width -| 1, message, self.foreground(), false, true, null);
+        if (message.len > 0) _ = try node.appendChild(try doc.createText(message));
         _ = try root.appendChild(node);
         return node;
     }
@@ -844,6 +849,9 @@ pub const OutlinePane = struct {
             .top = .{ .cells = 0 },
             .width = .{ .percent = 100 },
             .height = .{ .percent = 100 },
+            .display = .flex,
+            .align_items = .center,
+            .padding = .{ .left = 2, .right = 1 },
             .overflow = .hidden,
         });
         const indent = try createDomRun(doc, surface);
@@ -888,21 +896,22 @@ pub const OutlinePane = struct {
             .top = .{ .cells = 0 },
             .width = .{ .percent = 100 },
             .height = .{ .percent = 100 },
+            .display = .flex,
+            .align_items = .center,
+            .padding = .{ .left = 2, .right = 1 },
             .overflow = .hidden,
             .background = paint.bg,
             .color = paint.fg,
             .pointer = .pointer,
         });
 
-        var col: usize = @min(2, width);
         const tree_indent = self.tree.tree.view.options.indent;
         const indent_width = (node.depth -| 1) * tree_indent;
-        if (col < width and indent_width > 0) {
-            const indent_cells = @min(indent_width, width - col);
+        if (indent_width > 0) {
             var indent_text: std.ArrayList(u8) = .empty;
             defer indent_text.deinit(self.allocator);
-            try indent_text.ensureTotalCapacity(self.allocator, indent_cells * 3);
-            for (0..indent_cells) |cell| {
+            try indent_text.ensureTotalCapacity(self.allocator, indent_width * 3);
+            for (0..indent_width) |cell| {
                 if (details.render_indent_guides and cell % tree_indent == 0) {
                     try indent_text.appendSlice(self.allocator, "\u{2502}");
                 } else {
@@ -910,39 +919,30 @@ pub const OutlinePane = struct {
                 }
             }
             const indent_color = if (details.render_indent_guides) self.guideColor() else paint.fg;
-            try setDomRun(template.indent, col, indent_cells, indent_text.items, indent_color);
-            col += indent_cells;
+            try setFlexRun(template.indent, indent_width, 0, indent_text.items, indent_color);
         } else {
             try hideDomRun(template.indent);
         }
 
-        if (col < width) {
-            const twistie: []const u8 = if (node.collapsible)
-                theme_colors_mod.treeTwistie(self.theme, !node.collapsed)
-            else
-                " ";
-            try setDomRun(template.twistie, col, @min(2, width - col), twistie, paint.fg);
-            col += 1;
-            if (col < width) col += 1;
-        } else {
-            try hideDomRun(template.twistie);
-        }
+        const twistie: []const u8 = if (node.collapsible)
+            theme_colors_mod.treeTwistie(self.theme, !node.collapsed)
+        else
+            " ";
+        try setFlexRun(template.twistie, 2, 0, twistie, paint.fg);
 
-        if (col < width) {
-            const glyph = languages.SymbolKinds.terminalGlyphWith(item.symbol_kind orelse 0, if (self.theme) |palette| palette.icons else null);
-            const available = width - col;
-            try setDomRun(template.glyph, col, available, glyph, paint.fg);
-            col += @min(ui.text.width(glyph), available);
-            if (col < width) col += 1;
-        } else {
-            try hideDomRun(template.glyph);
-        }
+        const glyph = languages.SymbolKinds.terminalGlyphWith(item.symbol_kind orelse 0, if (self.theme) |palette| palette.icons else null);
+        try setFlexRun(template.glyph, null, 1, glyph, paint.fg);
 
-        if (col < width) {
-            try setDomRun(template.label, col, width - col, item.label, paint.fg);
-        } else {
-            try hideDomRun(template.label);
-        }
+        try template.label.setStyle(.{
+            .flex_grow = 1,
+            .min_width = .{ .cells = 0 },
+            .height = .{ .cells = 1 },
+            .white_space = .pre,
+            .overflow = .hidden,
+            .text_overflow = .ellipsis,
+            .color = paint.fg,
+        });
+        try template.label.firstChild().?.setTextContent(item.label);
 
         if (item.marker_severity) |severity| {
             var buffer: [8]u8 = undefined;
@@ -950,13 +950,14 @@ pub const OutlinePane = struct {
                 std.fmt.bufPrint(&buffer, "{d}", .{@min(item.marker_count, 9)}) catch "+"
             else
                 "\u{25CF}";
-            const badge_width = ui.text.width(badge);
-            if (width > badge_width + 1) {
-                const badge_col = width -| badge_width -| 1;
-                try setDomRun(template.badge, badge_col, width -| badge_col, badge, self.markerColor(severity));
-            } else {
-                try hideDomRun(template.badge);
-            }
+            try template.badge.setStyle(.{
+                .flex_shrink = 0,
+                .padding = .{ .left = 1 },
+                .height = .{ .cells = 1 },
+                .white_space = .pre,
+                .color = self.markerColor(severity),
+            });
+            try template.badge.firstChild().?.setTextContent(badge);
         } else {
             try hideDomRun(template.badge);
         }
@@ -1239,53 +1240,18 @@ fn hideDomRun(span: *ui.Node) !void {
     try span.setStyle(.{ .display = .none });
 }
 
-fn setDomRun(span: *ui.Node, left: usize, width: usize, text: []const u8, color: ui.Color) !void {
-    if (width == 0 or text.len == 0) return hideDomRun(span);
+fn setFlexRun(span: *ui.Node, width: ?usize, pad_right: usize, text: []const u8, color: ui.Color) !void {
+    if (text.len == 0) return hideDomRun(span);
     try span.setStyle(.{
-        .position = .absolute,
-        .left = .{ .cells = @floatFromInt(left) },
-        .top = .{ .cells = 0 },
-        .width = .{ .cells = @floatFromInt(width) },
+        .flex_shrink = 0,
+        .width = if (width) |w| .{ .cells = @floatFromInt(w) } else null,
+        .padding = if (pad_right > 0) .{ .right = @floatFromInt(pad_right) } else null,
         .height = .{ .cells = 1 },
         .white_space = .pre,
         .overflow = .hidden,
-        .text_overflow = .ellipsis,
         .color = color,
     });
     try span.firstChild().?.setTextContent(text);
-}
-
-fn appendCellText(
-    doc: *ui.Document,
-    parent: *ui.Node,
-    left: usize,
-    top: usize,
-    width: usize,
-    text: []const u8,
-    color: ui.Color,
-    bold: bool,
-    dim: bool,
-    background: ?ui.Color,
-) !void {
-    if (width == 0 or text.len == 0) return;
-    const span = try doc.createElement(.span);
-    try span.setStyle(.{
-        .position = .absolute,
-        .left = .{ .cells = @floatFromInt(left) },
-        .top = .{ .cells = @floatFromInt(top) },
-        .width = .{ .cells = @floatFromInt(width) },
-        .height = .{ .cells = 1 },
-        .white_space = .pre,
-        .overflow = .hidden,
-        .text_overflow = .ellipsis,
-        .color = color,
-        .bold = bold,
-        .dim = dim,
-    });
-    const text_node = try doc.createText(text);
-    if (background) |value| try text_node.setStyle(.{ .background = value });
-    _ = try span.appendChild(text_node);
-    _ = try parent.appendChild(span);
 }
 
 fn matchesFilter(filter: []const u8, label: []const u8) bool {
