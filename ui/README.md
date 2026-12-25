@@ -290,8 +290,17 @@ the scene.
 `example-markdown` supports dragging to select text across styles, images,
 and wrapped lines. Double-click a word or triple-click a paragraph. Ctrl+C
 and Ctrl+Insert copy the selected text in terminals that allow OSC 52 clipboard
-writes. Task rows use disabled checkbox inputs with selectable labels.
+writes. Hover over a code block and click the top-right icon to copy the
+whole block, including lines outside the viewport. A successful write turns
+the icon into a green check until the pointer leaves the code block.
+Task rows use disabled checkbox inputs with selectable labels.
 The same gestures work in the gallery.
+
+Use `ui.CopyButton.create(parent, options, action)` on a positioned container.
+The button uses two cells and defaults to the Nerd Font copy and check icons.
+Its action handles clicks, Enter and Space. Call `button.didCopy()` after
+writing to the clipboard. Virtual views can supply a shared `ui.CopyButton.State`
+and a stable item index to keep the check across remounts.
 
 The Markdown example embeds [Full-Markdown.md by allysonsilva](https://gist.githubusercontent.com/allysonsilva/85fff14a22bbdf55485be947566cc09e/raw/fa8048a906ebed3c445d08b20c9173afd1b4a1e5/Full-Markdown.md)
 and parses the local copy with GFM enabled. Click the triangle or filename

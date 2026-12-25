@@ -1,6 +1,7 @@
 //! Markdown: headings, inline images, links, shortcuts, lists, block quotes, code,
 //! thematic breaks and a GFM table built from UI DOM elements. Click the
 //! Full-Markdown.md summary to collapse or reopen the embedded document.
+//! Hover over a code block to copy its source to the terminal clipboard.
 //! Scroll with the wheel. The scrollbar tracks the laid-out document height.
 //!
 //! Run with `zig build ui-example-markdown` from the checkout root.
@@ -218,8 +219,7 @@ fn addContent(scene: *Scene, doc: *ui.Document, content: *ui.Node) !void {
     try quote.setStyleField(.border_color, rule_color);
     try addRun(quote, "Quoted text", .{ .color = text_color });
 
-    try addCodeRow(content, 1, "const answer = 42;");
-    try addCodeRow(content, 0, "render(markdown);");
+    try addCodeBlock(content, 1, "const answer = 42;\nrender(markdown);");
 
     const rule = try element(content, .hr, 1);
     try rule.setStyleField(.color, rule_color);
@@ -242,8 +242,7 @@ fn addContent(scene: *Scene, doc: *ui.Document, content: *ui.Node) !void {
     for ([_][]const u8{ "headings", "lists", "tables" }) |topic| {
         try addRun(try addItem(topics), topic, .{});
     }
-    try addCodeRow(content, 1, "const scroll = true;");
-    try addCodeRow(content, 0, "reveal(more);");
+    try addCodeBlock(content, 1, "const scroll = true;\nreveal(more);");
 
     const note = try element(content, .blockquote, 1);
     try note.setStyleField(.border_color, rule_color);
@@ -310,12 +309,27 @@ fn addCheckbox(doc: *ui.Document, row: *ui.Node, checked: bool) !void {
     _ = try row.appendChild(input);
 }
 
-fn addCodeRow(parent: *ui.Node, gap: usize, text: []const u8) !void {
-    const row = try element(parent, .pre, gap);
-    try row.setStyleField(.background, code_background);
-    try row.setStyleField(.padding, .{ .left = 2 });
-    try row.setStyleField(.white_space, .pre_wrap);
-    try addRun(try element(row, .code, 0), text, .{ .color = code_color });
+fn addCodeBlock(parent: *ui.Node, gap: usize, text: []const u8) !void {
+    const pre = try element(parent, .pre, gap);
+    try pre.setStyleField(.position, .relative);
+    try pre.setStyleField(.background, code_background);
+    try pre.setStyleField(.padding, .{ .left = 1, .right = 1, .top = 1, .bottom = 1 });
+    try pre.setStyleField(.white_space, .pre_wrap);
+    try addRun(try element(pre, .code, 0), text, .{ .color = code_color });
+    _ = try ui.CopyButton.create(pre, .{
+        .label = "Copy code block",
+        .hover_background = common.rgb(48, 53, 62),
+    }, .{ .callback = copyCode });
+}
+
+fn copyCode(_: ?*anyopaque, button: *ui.CopyButton) void {
+    const doc = button.node.ownerDocument();
+    const clipboard = doc.selection_clipboard orelse doc.copy_support.clipboard orelse return;
+    const code = button.node.previousSibling() orelse return;
+    const text = code.textContentAlloc(doc.allocator) catch return;
+    defer doc.allocator.free(text);
+    clipboard.write(clipboard.context, text) catch return;
+    button.didCopy();
 }
 
 /// Offline example of a CommonMark/GFM tree mounted on the standalone UI.
@@ -357,7 +371,7 @@ const FullMarkdown = struct {
                 } else if (std.ascii.eqlIgnoreCase(raw, "</del>")) {
                     dest = parent;
                 } else if (node.data == .root) {
-                    try addCodeRow(parent, 1, std.mem.trimEnd(u8, raw, "\n"));
+                    try addCodeBlock(parent, 1, std.mem.trimEnd(u8, raw, "\n"));
                 } else try addRun(parent, raw, .{ .color = code_color });
                 continue;
             }
@@ -382,7 +396,12 @@ const FullMarkdown = struct {
             .delete => try element(parent, .del, 0),
             .break_ => try element(parent, .br, 0),
             .inline_code => |value| return addRun(try element(parent, .code, 0), value, key_style),
-            .code => |code| return addCodeRow(parent, gap, code.value),
+            .code => |code| {
+                // Drop just the parser's final line break, preserving blank lines.
+                const value = std.mem.cutSuffix(u8, code.value, "\n") orelse code.value;
+                if (value.len != 0) try addCodeBlock(parent, gap, value);
+                return;
+            },
             .blockquote, .thematic_break => blk: {
                 const block = try element(parent, if (node.data == .blockquote) .blockquote else .hr, gap);
                 try block.setStyleField(.border_color, rule_color);
@@ -628,13 +647,74 @@ test "Markdown table selection stays in the column under the pointer" {
     try expectDrag(&window, x, y + 2, x + 1, y + 2, "1");
 }
 
-fn clickSummary(window: *ui.Window, x: usize, y: usize) !void {
+fn clickAt(window: *ui.Window, x: usize, y: usize) !void {
     var router = common.MouseRouter{};
     var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = x, .y = y };
     var up = ui.MouseEvent{ .kind = .up, .button = .left, .x = x, .y = y };
     try router.dispatch(window, &down);
     try router.dispatch(window, &up);
     try window.paintFrame();
+}
+
+fn moveTo(window: *ui.Window, x: usize, y: usize) !void {
+    var router = common.MouseRouter{};
+    var move = ui.MouseEvent{ .kind = .move, .x = x, .y = y };
+    try router.dispatch(window, &move);
+    try window.paintFrame();
+}
+
+test "Full-Markdown Headers block copies unwrapped text and keeps the check until block exit" {
+    const t = std.testing;
+    const example = try markdownExample(t.allocator);
+    defer example.deinit.?(example.context);
+    var window = try ui.Window.init(t.allocator, .{ .cols = 44, .rows = 24 });
+    defer window.deinit();
+    const doc = window.document();
+    const root = try doc.createElement(.div);
+    doc.setRoot(root);
+    try example.build(example.context, doc, root, .{ .width = doc.cols, .height = doc.rows });
+    try window.paintFrame();
+    const grid = window.grid();
+    const first = std.mem.indexOf(u32, grid.cluster, &.{ '#', ' ', 'h', '1' }) orelse return error.MissingHeaderCode;
+    const x = first % grid.cols;
+    const y = first / grid.cols;
+    try t.expect(std.mem.indexOfScalar(u32, grid.cluster, '\u{ebcc}') == null);
+    try moveTo(&window, x, y + 1);
+    const icon = std.mem.indexOfScalar(u32, grid.cluster, '\u{ebcc}') orelse return error.MissingCopyButton;
+    const column = icon % grid.cols;
+    const row = icon / grid.cols;
+    try t.expectEqual(y - 1, row);
+    try t.expect(column >= grid.cols - 5 and column < grid.cols - 3);
+    try moveTo(&window, column, row);
+    try clickAt(&window, column, row);
+    try t.expectEqual(@as(u32, '\u{ebcc}'), grid.cluster[icon]); // No clipboard.
+
+    const Capture = struct {
+        fn write(ctx: *anyopaque, value: []const u8) !void {
+            const out: *std.Io.Writer = @ptrCast(@alignCast(ctx));
+            try out.writeAll(value);
+        }
+    };
+    var out: std.Io.Writer.Allocating = .init(t.allocator);
+    defer out.deinit();
+    doc.selection_clipboard = .{ .context = &out.writer, .write = Capture.write };
+    try clickAt(&window, column, row);
+    var fences = std.mem.splitSequence(u8, @embedFile("Full-Markdown.md"), "```");
+    _ = fences.next();
+    const expected = try std.mem.replaceOwned(u8, t.allocator, fences.next().?, "\r\n", "\n");
+    defer t.allocator.free(expected);
+    try t.expectEqualStrings(std.mem.trim(u8, expected, "\n"), out.written());
+    try t.expectEqual(@as(u32, '\u{eab2}'), grid.cluster[icon]);
+    try t.expectEqual(ui.cell.packColor(common.rgb(0x73, 0xc9, 0x91)), grid.fg[icon]);
+    try moveTo(&window, x, y);
+    try t.expectEqual(@as(u32, '\u{eab2}'), grid.cluster[icon]);
+    try moveTo(&window, column, row);
+    try t.expectEqual(@as(u32, '\u{eab2}'), grid.cluster[icon]);
+    try moveTo(&window, x, y + 1);
+    try moveTo(&window, x, 0);
+    try t.expectEqual(@as(u32, ' '), grid.cluster[icon]);
+    try moveTo(&window, x, y);
+    try t.expectEqual(@as(u32, '\u{ebcc}'), grid.cluster[icon]);
 }
 
 test "Full-Markdown disclosure reflows the scrollbar, retains state and keeps the sample selectable" {
@@ -659,7 +739,7 @@ test "Full-Markdown disclosure reflows the scrollbar, retains state and keeps th
     defer t.allocator.free(body);
     for ([_][]const u8{ "Headers", "Finish my changes", "Tables", "YouTube Videos" }) |label| try t.expect(std.mem.indexOf(u8, body, label) != null);
     try expectDrag(&window, x, y + 2, x + 7, y + 2, "Headers");
-    try clickSummary(&window, x + 4, y);
+    try clickAt(&window, x + 4, y);
     try t.expect(!scene.expanded);
     try t.expect(scene.scroll_view.maxScroll() < 50);
     try t.expectEqual(@as(u32, '▸'), window.grid().cluster[marker]);
@@ -669,7 +749,7 @@ test "Full-Markdown disclosure reflows the scrollbar, retains state and keeps th
     try example.build(example.context, doc, fresh, .{ .width = doc.cols, .height = doc.rows });
     try window.paintFrame();
     try t.expectEqual(@as(u32, '▸'), window.grid().cluster[marker]);
-    try clickSummary(&window, x, y);
+    try clickAt(&window, x, y);
     try t.expect(scene.expanded);
     try t.expectEqual(expanded, scene.scroll_view.maxScroll());
     try expectDrag(&window, x, y + 2, x + 7, y + 2, "Headers");

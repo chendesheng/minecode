@@ -484,6 +484,9 @@ const Gallery = struct {
         if (event.x < self.sidebarCells() and !(dragging and (event.kind == .move or event.kind == .up))) {
             switch (event.kind) {
                 .move => {
+                    // The sidebar handles its own moves, so send the scene its
+                    // mouseleave before processing the navigation highlight.
+                    ui.event.updateMouseTarget(self.surface.document(), null, event);
                     const hovered = self.itemAt(event.x, event.y);
                     if (hovered == self.hovered) return false;
                     self.hovered = hovered;
