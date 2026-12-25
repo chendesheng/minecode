@@ -49,6 +49,11 @@ pub const ImageResolver = struct {
     attach: *const fn (context: *anyopaque, node: *ui.Node, image: markdown.Image) anyerror!void,
 };
 
+pub const MermaidNodes = struct {
+    outer: *ui.Node,
+    content: *ui.Node,
+};
+
 pub const MermaidMount = struct {
     context: *anyopaque,
     /// Mounts a Mermaid diagram block inside `parent`. Returns the outer wrapper
@@ -59,7 +64,7 @@ pub const MermaidMount = struct {
         block: BlockInfo,
         image: markdown.Image,
         gap_top: bool,
-    ) anyerror!struct { outer: *ui.Node, content: *ui.Node },
+    ) anyerror!MermaidNodes,
 };
 
 pub const RenderOptions = struct {
@@ -590,7 +595,7 @@ const Builder = struct {
         for (stripped.spans) |span| {
             if (span.image) |img| {
                 if (self.options.mermaid) |hook| {
-                    const pair = try hook.mount(hook.context, parent, line.block, img, self.takeGap());
+                    const pair = try hook.mount(hook.context, parent, line.block, img.*, self.takeGap());
                     try self.recordBlock(pair.outer, pair.content, line.block, line.details);
                     return;
                 }
@@ -600,7 +605,7 @@ const Builder = struct {
                 if (self.takeGap()) style.margin = .{ .top = .{ .cells = 1 } };
                 try wrapper.setStyle(style);
                 _ = try parent.appendChild(wrapper);
-                const img_node = try self.createImageNode(img);
+                const img_node = try self.createImageNode(img.*);
                 _ = try wrapper.appendChild(img_node);
                 try self.recordBlock(wrapper, img_node, line.block, line.details);
                 return;
@@ -775,7 +780,7 @@ const Builder = struct {
                 active_link = null;
             }
             if (span.image) |img| {
-                const img_node = try self.createImageNode(img);
+                const img_node = try self.createImageNode(img.*);
                 _ = try dest.appendChild(img_node);
                 continue;
             }

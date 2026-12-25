@@ -92,6 +92,8 @@ const viewEvents = @import("../../../../vs/editor/common/viewEvents.zig");
 const ViewEventHandler = @import("../../../../vs/editor/common/viewEventHandler.zig").ViewEventHandler;
 const editor_theme = @import("../../../../vs/editor/common/editorTheme.zig");
 const markdown = @import("../../../../vs/editor/common/markdown/markdownTerminalRenderer.zig");
+const markdown_dom = @import("../../../../vs/editor/common/markdown/markdownDomRenderer.zig");
+const markdown_css = @import("../../../../vs/editor/common/markdown/markdown_css.zig");
 const mermaid_renderer = @import("../../../mermaid-markdown-features/preview-src/markdown/index.zig");
 const diagram_zoom = @import("../../../mermaid-markdown-features/preview-src/shared/diagramZoom.zig");
 const app_theme = @import("../../../../vs/platform/theme/common/theme.zig");
@@ -135,12 +137,6 @@ const FindSegment = struct {
     text: []const u8,
     text_start: usize,
     text_end: usize,
-};
-
-const RowHighlight = struct {
-    start: usize,
-    end: usize,
-    current: bool,
 };
 
 const MermaidDrag = struct {
@@ -195,6 +191,9 @@ pub const MarkdownPreview = struct {
     images: *ui.ImageStore,
     content: ?markdown.Content = null,
     document: ?preview_doc.Document = null,
+    mounted: ?markdown_dom.MountedDocument = null,
+    dom_geometry: ?scroll_sync.DomDocument = null,
+    dom_content_height: usize = 0,
     width: usize = 0,
     height: usize = 0,
     /// Zero until `resize` supplies a real pane size; `open()` defers document
@@ -214,6 +213,7 @@ pub const MarkdownPreview = struct {
     scroll_disabled: bool = false,
     pending_reveal: bool = false,
     selection: ui.text_selection.Projection = .{},
+    flashed_code_block: ?usize = null,
     copy_feedback: ui.CopyButton.State = .{ .theme = editor_theme.copyButtonTheme(null) },
 
     monitor: topmost.TopmostLineMonitor = .{},
@@ -875,100 +875,104 @@ pub const MarkdownPreview = struct {
         return null;
     }
 
-    fn appendMountedRowWithFind(self: *MarkdownPreview, mounted: markdown.Mounted, row: preview_doc.Row, row_index: usize) !void {
-        if (self.find_matches.items.len == 0 or row.rule) {
-            try mounted.append();
+    fn applyDomFindHighlights(self: *MarkdownPreview, root: *ui.Node) !void {
+        if (!self.find_started or self.find_query.items.len == 0 or self.find_matches.items.len == 0) return;
+        var regex = strings.createRegExp(self.allocator, self.find_query.items, false, false, .{ .ignore_case = true }) catch return;
+        defer regex.deinit();
+        var match_index: usize = 0;
+        try self.highlightFindNode(root, &regex, &match_index);
+    }
+
+    fn highlightFindNode(self: *MarkdownPreview, node: *ui.Node, regex: anytype, match_index: *usize) !void {
+        if (node.isElement()) {
+            if (node.computedUserSelect() == .none) return;
+            if (node.isTag(.button) or node.isTag(.img)) return;
+            var child = node.firstChild();
+            while (child) |current| {
+                const next = current.nextSibling();
+                try self.highlightFindNode(current, regex, match_index);
+                child = next;
+            }
             return;
         }
-        var highlights: std.ArrayList(RowHighlight) = .empty;
-        defer highlights.deinit(self.allocator);
-        for (self.find_matches.items, 0..) |match, match_index| {
-            for (match.spans) |span| {
-                if (span.row != row_index or span.end <= span.start) continue;
-                try highlights.append(self.allocator, .{
-                    .start = span.start,
-                    .end = span.end,
-                    .current = self.find_current != null and match_index == self.find_current.?,
-                });
-            }
-        }
-        if (highlights.items.len == 0) {
-            try mounted.append();
-            return;
-        }
-        std.mem.sort(RowHighlight, highlights.items, {}, struct {
-            fn less(_: void, a: RowHighlight, b: RowHighlight) bool {
-                return a.start < b.start or (a.start == b.start and a.end < b.end);
-            }
-        }.less);
+        const text = node.textData();
+        if (text.len == 0) return;
+        const parent = node.parent orelse return;
+        const doc = node.ownerDocument();
+        var iterator = regex.searchIterator(text, 0);
+        const first = iterator.next() orelse return;
+        if (first.length() == 0) return;
 
-        const prefix_count = if (row.spans.len >= mounted.spans.len) row.spans.len - mounted.spans.len else 0;
-        var prefix_width: usize = 0;
-        for (row.spans[0..prefix_count]) |span| prefix_width += markdown.textWidth(span.text);
+        const base_style = node.style();
+        var cursor: usize = 0;
+        var maybe_match: ?@TypeOf(first) = first;
+        while (maybe_match) |m| : (maybe_match = iterator.next()) {
+            const len = m.length();
+            if (len == 0) continue;
+            const start = m.index();
+            const end = start + len;
+            if (start > cursor) {
+                const before = try doc.createText(text[cursor..start]);
+                try before.setStyle(base_style);
+                _ = try parent.insertBefore(before, node);
+            }
+            const is_current = self.find_current != null and match_index.* == self.find_current.?;
+            match_index.* += 1;
+            const mark = try doc.createElement(.mark);
+            var mark_style = base_style;
+            mark_style.background = self.findMatchBackground(is_current);
+            if (self.findMatchForeground(is_current)) |fg| mark_style.color = fg;
+            try mark.setStyle(mark_style);
+            _ = try mark.appendText(text[start..end]);
+            _ = try parent.insertBefore(mark, node);
+            cursor = end;
+        }
+        if (cursor < text.len) {
+            const after = try doc.createText(text[cursor..]);
+            try after.setStyle(base_style);
+            _ = try parent.insertBefore(after, node);
+        }
+        _ = parent.removeChild(node);
+    }
 
-        var inlines: markdown.Mounted.Inlines = .{};
-        var column: usize = prefix_width;
-        for (mounted.spans) |span| {
-            const span_width = markdown.textWidth(span.text);
-            const span_start = column;
-            const span_end = column + span_width;
-            column = span_end;
-            const can_split = span.role == .text and span.checkbox == null and span.image == null and span.text.len > 0;
-            var intersects = false;
-            if (can_split) {
-                for (highlights.items) |highlight| {
-                    if (highlight.end <= span_start) continue;
-                    if (highlight.start >= span_end) break;
-                    intersects = true;
+    fn applyDomSelectionAndFlash(self: *MarkdownPreview, body_wrap: *ui.Node) void {
+        const mounted = if (self.mounted) |*m| m else return;
+        if (self.selection.flash.effect.active()) {
+            if (self.flashed_code_block) |idx| {
+                if (idx < mounted.code_blocks.items.len) {
+                    const colors = if (self.selection.feedback) |fb| fb.colors else ui.SelectionFlash.Colors{};
+                    const code_node = mounted.code_blocks.items[idx].code;
+                    code_node.setTextFlash(.{
+                        .range = .{ .start = 0, .end = std.math.maxInt(usize) },
+                        .background = colors.background,
+                        .foreground = colors.foreground,
+                    });
+                }
+            }
+        } else {
+            self.flashed_code_block = null;
+        }
+        if (!self.selection.selection.nonempty()) return;
+        const wrap_top = body_wrap.boundingRect().y.snap();
+        const bg = if (self.theme) |palette|
+            palette.colorOr("editor.selectionBackground", (ui.text_selection.Paint{ .range = .{ .start = 0, .end = 0 } }).background)
+        else
+            (ui.text_selection.Paint{ .range = .{ .start = 0, .end = 0 } }).background;
+        for (mounted.blocks.items) |blk| {
+            const rect = blk.content_node.boundingRect();
+            const start_row = rect.y.snap() -| wrap_top;
+            const end_row = start_row + @max(rect.h.snap(), 1);
+            var row = start_row;
+            while (row < end_row) : (row += 1) {
+                if (self.selection.selection.rowRange(row)) |range| {
+                    blk.content_node.setTextSelection(.{
+                        .range = range,
+                        .background = bg,
+                    });
                     break;
                 }
             }
-            if (!intersects) {
-                const parent = try inlines.destination(mounted, span) orelse continue;
-                _ = try parent.appendChild(try span.createNode(parent.ownerDocument()));
-                continue;
-            }
-            var cursor_byte: usize = 0;
-            for (highlights.items) |highlight| {
-                if (highlight.end <= span_start) continue;
-                if (highlight.start >= span_end) break;
-                const local_start = @max(highlight.start, span_start) - span_start;
-                const local_end = @min(highlight.end, span_end) - span_start;
-                if (local_end <= local_start) continue;
-                const byte_start = markdown.splitAtWidth(span.text, local_start);
-                const byte_end = markdown.splitAtWidth(span.text, local_end);
-                if (byte_start > cursor_byte) {
-                    try self.appendSpanPiece(mounted, &inlines, span, span.text[cursor_byte..byte_start], false, false);
-                    cursor_byte = byte_start;
-                }
-                if (byte_end > cursor_byte) {
-                    try self.appendSpanPiece(mounted, &inlines, span, span.text[cursor_byte..byte_end], true, highlight.current);
-                    cursor_byte = byte_end;
-                }
-            }
-            if (cursor_byte < span.text.len) {
-                try self.appendSpanPiece(mounted, &inlines, span, span.text[cursor_byte..], false, false);
-            }
         }
-    }
-
-    fn appendSpanPiece(
-        self: *const MarkdownPreview,
-        mounted: markdown.Mounted,
-        inlines: *markdown.Mounted.Inlines,
-        span: markdown.Span,
-        text: []const u8,
-        highlighted: bool,
-        current: bool,
-    ) !void {
-        var piece = span;
-        piece.text = text;
-        if (highlighted) {
-            piece.style = span.style.merge(.{ .background = self.findMatchBackground(current) });
-            if (self.findMatchForeground(current)) |foreground| piece.style.color = foreground;
-        }
-        const parent = try inlines.destination(mounted, piece) orelse return;
-        _ = try parent.appendChild(try piece.createNode(parent.ownerDocument()));
     }
 
     fn clockIo(self: *const MarkdownPreview) Io {
@@ -1008,6 +1012,7 @@ pub const MarkdownPreview = struct {
         self.find_matches.deinit(self.allocator);
         self.find_query.deinit(self.allocator);
         self.find_arena.deinit();
+        self.clearMountedDom();
         if (self.document) |*document| document.deinit();
         if (self.content) |*content| content.deinit();
         if (self.scroll_view) |view| self.allocator.destroy(view);
@@ -1134,14 +1139,32 @@ pub const MarkdownPreview = struct {
         try self.updatePreview(true);
     }
 
+    fn clearMountedDom(self: *MarkdownPreview) void {
+        if (self.dom_geometry) |*geom| geom.deinit();
+        self.dom_geometry = null;
+        if (self.mounted) |*m| m.deinit();
+        self.mounted = null;
+        self.dom_content_height = 0;
+    }
+
     pub fn scrollToSourceLine(self: *MarkdownPreview, line: f64) void {
         if (self.is_scrolling) return;
-        const document = if (self.document) |*value| value else return;
-        const target = scroll_sync.scrollToRevealSourceLine(document, line, @floatFromInt(self.scroll)) orelse return;
-        self.setScroll(@intFromFloat(@floor(@max(target, 0))), .editor);
+        const target = if (self.dom_geometry) |*geom|
+            scroll_sync.scrollToRevealSourceLine(geom, line, @floatFromInt(self.scroll))
+        else if (self.document) |*doc|
+            scroll_sync.scrollToRevealSourceLine(doc, line, @floatFromInt(self.scroll))
+        else
+            return;
+        const value = target orelse return;
+        self.setScroll(@intFromFloat(@floor(@max(value, 0))), .editor);
     }
 
     pub fn scrollToAnchor(self: *MarkdownPreview, fragment: []const u8) bool {
+        if (self.dom_geometry) |*geom| {
+            const element = geom.anchorElement(fragment) orelse return false;
+            self.setScroll(@intFromFloat(@floor(@max(element.top, 0))), .preview);
+            return true;
+        }
         const document = if (self.document) |*value| value else return false;
         const element = document.anchorElement(fragment) orelse return false;
         self.setScroll(@intFromFloat(@floor(@max(element.top, 0))), .preview);
@@ -1465,11 +1488,17 @@ pub const MarkdownPreview = struct {
         // A selecting drag is not a click: it must not open a link or switch
         // to the source editor on release.
         if ((event.kind == .up or event.kind == .click) and !self.selection.selection.moved) {
-            const link = document.linkAt(row, event.x -| 1);
+            const dom_link = self.domLinkAt(event);
+            const link = dom_link orelse document.linkAt(row, event.x -| 1);
             // Multi-click selection wins over link navigation, as before;
             // only a plain click follows a link.
             if (event.detail <= 1) {
-                if (event.button == .left and event.x > 0 and !event.mods.shift and
+                if (link) |href| {
+                    self.selection.clear();
+                    self.dirty = true;
+                    return .{ .open_link = href };
+                }
+                if (self.mounted == null and event.button == .left and event.x > 0 and !event.mods.shift and
                     (event.kind == .click or self.selection.selection.dragging))
                 {
                     if (self.content) |*content| {
@@ -1485,11 +1514,6 @@ pub const MarkdownPreview = struct {
                             return null;
                         }
                     }
-                }
-                if (link) |href| {
-                    self.selection.clear();
-                    self.dirty = true;
-                    return .{ .open_link = href };
                 }
             }
             if (event.detail == 2 and self.options.double_click_to_switch_to_editor) {
@@ -1580,6 +1604,9 @@ pub const MarkdownPreview = struct {
     }
 
     fn currentTopLine(self: *const MarkdownPreview) ?f64 {
+        if (self.dom_geometry) |*geom| {
+            return scroll_sync.getEditorLineNumberForPageOffset(geom, @floatFromInt(self.scroll), @floatFromInt(self.scroll));
+        }
         const document = if (self.document) |*value| value else return null;
         return scroll_sync.getEditorLineNumberForPageOffset(document, @floatFromInt(self.scroll), @floatFromInt(self.scroll));
     }
@@ -1589,6 +1616,7 @@ pub const MarkdownPreview = struct {
     }
 
     fn maxScroll(self: *const MarkdownPreview) usize {
+        if (self.mounted != null) return self.dom_content_height -| self.height;
         const document = self.document orelse return 0;
         return document.maxScroll(self.height, false);
     }
@@ -1598,7 +1626,11 @@ pub const MarkdownPreview = struct {
         if (clamped == self.scroll) return;
         self.copy_feedback.copied = null;
         self.scroll = clamped;
-        self.dirty = true;
+        if (self.scroll_view) |view| {
+            _ = view.scrollTo(clamped);
+        } else {
+            self.dirty = true;
+        }
         switch (source) {
             .editor => {
                 self.scroll_disabled = true;
@@ -1633,24 +1665,32 @@ pub const MarkdownPreview = struct {
     }
 
     fn sourceLineAt(self: *MarkdownPreview, row: usize) ?usize {
-        const document = if (self.document) |*value| value else return null;
-        const line = scroll_sync.getEditorLineNumberForPageOffset(
-            document,
-            @floatFromInt(row),
-            @floatFromInt(self.scroll),
-        ) orelse return null;
+        const line = (if (self.dom_geometry) |*geom|
+            scroll_sync.getEditorLineNumberForPageOffset(geom, @floatFromInt(row), @floatFromInt(self.scroll))
+        else if (self.document) |*doc|
+            scroll_sync.getEditorLineNumberForPageOffset(doc, @floatFromInt(row), @floatFromInt(self.scroll))
+        else
+            return null) orelse return null;
         if (std.math.isNan(line)) return null;
         const line_count = self.source_document.model.getLineCount();
         return @min(line_count, @max(1, @as(usize, @intFromFloat(@floor(line))) + 1));
     }
 
     fn updateActiveBlock(self: *MarkdownPreview) void {
+        const position = (self.editor orelse {
+            self.active_block = 0;
+            return;
+        }).modelCursorPosition();
+        const line = @as(f64, @floatFromInt(position.lineNumber -| 1));
+        if (self.dom_geometry) |*geom| {
+            const found = scroll_sync.getElementsForSourceLine(geom, line);
+            self.active_block = if (found.previous) |element| element.block_id else 0;
+            return;
+        }
         const document = if (self.document) |*value| value else {
             self.active_block = 0;
             return;
         };
-        const position = (self.editor orelse return).modelCursorPosition();
-        const line = @as(f64, @floatFromInt(position.lineNumber -| 1));
         const found = scroll_sync.getElementsForSourceLine(document, line);
         self.active_block = if (found.previous) |element| element.block_id else 0;
     }
@@ -1748,20 +1788,19 @@ pub const MarkdownPreview = struct {
             divider_color = palette.colorOr("editorWidget.border", base_divider_color);
         }
         const button_hover_background = if (self.theme) |palette| palette.colorOptional("toolbar.hoverBackground") else null;
-        const selection_background = if (self.theme) |palette|
-            palette.colorOr("editor.selectionBackground", .{ .r = 38, .g = 79, .b = 120 })
-        else
-            ui.Color{ .r = 38, .g = 79, .b = 120 };
         const holder = self.body.element orelse return;
         const doc = holder.ownerDocument();
-        const rows_total: usize = if (self.document) |*value| value.rows.len else 0;
+        if (doc.classStyle(@backingInt(markdown_css.Class.markdown_body)) == null) {
+            _ = try doc.registerSheet(markdown_css.sheet);
+        }
+        const estimated_height = @max(self.dom_content_height, self.height + 1);
         const scrollbar = theme_colors_mod.scrollbarStyle(self.theme);
         const options: ui.ScrollViewOptions = .{
             .left = 0,
             .top = 0,
             .width = self.width,
             .height = self.height,
-            .content_height = rows_total,
+            .content_height = estimated_height,
             .initial_scroll = self.scroll,
             .scrollbar = true,
             .vertical_visibility = .auto,
@@ -1807,70 +1846,275 @@ pub const MarkdownPreview = struct {
         try self.attachMermaidWheel(scroll.root);
         const root = scroll.contentNode();
         self.content_root = root;
-        const document = &(self.document orelse {
+        self.clearMountedDom();
+        const content = if (self.content) |*value| value else {
+            scroll.setContentSize(scroll.viewportWidth(), 0);
             self.dirty = false;
             return;
-        });
+        };
 
-        const end = @min(document.rows.len, self.scroll + self.height);
-        var renderer: markdown.Dom = .{};
-        var blocks: preview_dom.CodeBlocks = .{
-            .left = 1,
-            .width = self.content_width,
-            .end_row = document.rows.len,
-            .background = code_background,
+        const body_wrap = try doc.createElement(.div);
+        try body_wrap.setStyle(.{
+            .padding = .{ .left = 1, .right = 1 },
+            .color = preview_foreground,
+            .pointer = .text,
+            .user_select = .text,
+        });
+        _ = try root.appendChild(body_wrap);
+
+        self.mounted = try markdown_dom.renderContent(self.allocator, doc, body_wrap, content, .{
+            .foreground = preview_foreground,
+            .divider = divider_color,
+            .code_background = code_background,
+            .active_block_id = if (self.options.mark_editor_selection) self.active_block else 0,
+            .active_line_border = if (self.options.mark_editor_selection) active_line_background else null,
+            .toggle_handler = .{ .context = self, .toggled = onDisclosureToggled },
             .copy_button = .{
                 .action = .{ .context = self, .callback = copyCodeBlock },
                 .hover_background = button_hover_background,
                 .feedback = &self.copy_feedback,
             },
-        };
-        var row_index = self.scroll;
-        while (row_index < end) : (row_index += 1) {
-            const row = document.rows[row_index];
-            const code = row.block.kind == .code_block and row.block.id != 0;
-            const available = if (code) self.content_width -| 2 * preview_doc.code_block_padding else self.content_width;
-            const style: ui.Style = .{
-                .position = .absolute,
-                .left = .{ .cells = 1 },
-                .top = .{ .cells = @floatFromInt(row_index) },
-                .width = .{ .cells = @floatFromInt(available) },
-                .height = .{ .cells = 1 },
-                .white_space = .pre,
-                .overflow = .hidden,
-                .text_align = row.text_align,
-                .background = row.background,
-                .color = preview_foreground,
-            };
-            const mounted = if (code)
-                try blocks.mountRow(&renderer, root, document, row_index, style, divider_color) orelse continue
-            else
-                try renderer.mount(root, row, row.spans, style, divider_color);
-            if (self.options.mark_editor_selection and row.block.id != 0 and row.block.id == self.active_block) {
-                const marker = try doc.createElement(.div);
-                try marker.setStyle(.{
-                    .position = .absolute,
-                    .left = .{ .cells = 0 },
-                    .top = .{ .cells = @floatFromInt(row_index) },
-                    .width = .{ .cells = 1 },
-                    .height = .{ .cells = 1 },
-                    .background = active_line_background,
-                });
-                _ = try root.appendChild(marker);
-            }
-            if (!row.rule) try self.selection.paintProjectedRow(mounted.outer, row_index, 0, available, selection_background, row.copy_info);
-            try self.appendMountedRowWithFind(mounted, row, row_index);
+            .image_resolver = .{ .context = self, .attach = attachPreviewImage },
+            .mermaid = .{ .context = self, .mount = mountMermaidBlock },
+            .mount_closed_details = true,
+        });
+
+        if (self.mounted) |*m| {
+            try self.applyDomFindHighlights(m.root);
         }
 
-        try self.appendImageNodes(doc, root);
+        if (doc.defaultView()) |win| {
+            try win.ensureLayout();
+            const measured = body_wrap.boundingRect().h.snap();
+            self.dom_content_height = measured;
+            scroll.setContentSize(scroll.viewportWidth(), measured);
+            try win.ensureLayout();
+            self.dom_content_height = body_wrap.boundingRect().h.snap();
+            scroll.setContentSize(scroll.viewportWidth(), self.dom_content_height);
+            self.clampScroll();
+            _ = scroll.scrollTo(self.scroll);
+            self.dom_geometry = try scroll_sync.DomDocument.fromMounted(self.allocator, &self.mounted.?);
+            self.applyDomSelectionAndFlash(body_wrap);
+        }
 
         self.dirty = false;
     }
 
+    fn domLinkAt(self: *const MarkdownPreview, event: *const ui.MouseEvent) ?[]const u8 {
+        if (event.target) |target| {
+            if (ancestorHref(target)) |href| return href;
+        }
+        const body = self.body.element orelse return null;
+        const win = body.ownerDocument().defaultView() orelse return null;
+        const origin = body.boundingRect();
+        const hit = (win.elementFromPoint(origin.x.snap() + event.x, origin.y.snap() + event.y) catch null) orelse return null;
+        return ancestorHref(hit);
+    }
+
+    fn ancestorHref(node: *ui.Node) ?[]const u8 {
+        var cur: ?*ui.Node = node;
+        while (cur) |n| : (cur = n.parent) {
+            if (n.isTag(.a)) {
+                if (n.getAttribute("href")) |href| {
+                    if (href.len > 0) return href;
+                }
+            }
+        }
+        return null;
+    }
+
+    fn onDisclosureToggled(context: ?*anyopaque, _: *markdown.Details, _: bool) void {
+        const self: *MarkdownPreview = @ptrCast(@alignCast(context orelse return));
+        const body = self.body.element orelse return;
+        const win = body.ownerDocument().defaultView() orelse return;
+        win.ensureLayout() catch return;
+        if (self.mounted) |*m| {
+            if (m.root.parent) |wrap| {
+                self.dom_content_height = wrap.boundingRect().h.snap();
+                if (self.scroll_view) |scroll| {
+                    scroll.setContentSize(scroll.viewportWidth(), self.dom_content_height);
+                }
+            }
+            if (self.dom_geometry) |*old| old.deinit();
+            self.dom_geometry = scroll_sync.DomDocument.fromMounted(self.allocator, m) catch null;
+        }
+        self.clampScroll();
+        self.updateActiveBlock();
+        win.requestPresentation();
+    }
+
+    fn attachPreviewImage(context: *anyopaque, node: *ui.Node, img: markdown.Image) !void {
+        const self: *MarkdownPreview = @ptrCast(@alignCast(context));
+        const url = std.mem.trim(u8, img.url, " \t\r\n");
+        if (url.len == 0) return;
+        const runtime = self.runtime orelse return;
+        if (!runtime.enabled()) return;
+        if (self.images.entryForSrc(url)) |entry| {
+            const cells = img.size.fit(entry.width_px, entry.height_px, runtime.cellSize(), @max(self.content_width, 1));
+            const id = try self.images.ensureUploaded(entry);
+            if (id != 0) {
+                try self.images.ensurePlaced(entry, cells.width, cells.height);
+                try node.setImage(.{ .image_id = id, .width = cells.width, .height = cells.height });
+            }
+            return;
+        }
+        if (self.images.statusForSrc(url) == .unknown) {
+            if (self.imageIo()) |io| _ = self.images.request(url, io);
+        }
+    }
+
+    fn mountMermaidBlock(
+        context: *anyopaque,
+        parent: *ui.Node,
+        block: markdown.BlockInfo,
+        img: markdown.Image,
+        gap_top: bool,
+    ) !markdown_dom.MermaidNodes {
+        const self: *MarkdownPreview = @ptrCast(@alignCast(context));
+        const doc = parent.ownerDocument();
+        const runtime = self.runtime;
+        const entry = if (runtime != null and runtime.?.enabled()) self.images.entryForSrc(img.url) else null;
+        const available = @max(self.content_width -| 2 * preview_doc.code_block_padding, 1);
+        const fitted = if (entry) |e|
+            img.size.fit(e.width_px, e.height_px, runtime.?.cellSize(), available)
+        else
+            ui.image.FittedCells{ .width = available, .height = 1 };
+        const base = diagram_zoom.Size{ .cols = fitted.width, .rows = fitted.height };
+        const container = diagram_zoom.Size{ .cols = available, .rows = fitted.height };
+        const state = self.mermaidZoomState(img.url);
+        const zoomed = diagram_zoom.placementFor(state, base, container);
+
+        var foreground = base_preview_foreground;
+        var widget_background = base_preview_background;
+        var button_hover = base_active_line_background;
+        var code_background = base_code_background;
+        if (self.theme) |palette| {
+            foreground = palette.colorOr("editor.foreground", foreground);
+            widget_background = palette.colorOr("editorWidget.background", widget_background);
+            button_hover = palette.colorOptional("toolbar.hoverBackground") orelse button_hover;
+            code_background = palette.colorOr("textCodeBlock.background", code_background);
+        }
+
+        const wrapper = try doc.createElement(.div);
+        try wrapper.addClass(markdown_css.Class.markdown_mermaid_wrapper);
+        try wrapper.setAttribute("data-mermaid-diagram", "true");
+        try wrapper.setAttribute("role", "group");
+        try wrapper.setAttribute("aria-label", "Mermaid diagram");
+        var wrap_style: ui.Style = .{
+            .height = .{ .cells = @floatFromInt(fitted.height) },
+            .color = foreground,
+            .background = code_background,
+        };
+        if (gap_top) wrap_style.margin = .{ .top = .{ .cells = 1 } };
+        try wrapper.setStyle(wrap_style);
+        try wrapper.setHoverStyle(.{ .visibility = .visible });
+        _ = try parent.appendChild(wrapper);
+
+        const image = try doc.createElement(.img);
+        if (img.url.len > 0) try image.setAttribute("src", img.url);
+        if (img.alt.len > 0) try image.setAttribute("alt", img.alt);
+        if (!std.meta.eql(state, diagram_zoom.State{})) {
+            try image.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = @floatCast(zoomed.left + @as(f64, @floatFromInt(preview_doc.code_block_padding))) },
+                .top = .{ .cells = @floatCast(zoomed.top + @as(f64, @floatFromInt(preview_doc.code_block_padding))) },
+                .width = .{ .cells = @floatFromInt(zoomed.cols) },
+                .height = .{ .cells = @floatFromInt(zoomed.rows) },
+                .pointer = .default,
+                .user_select = .none,
+            });
+        } else {
+            try image.setStyle(.{
+                .width = .{ .cells = @floatFromInt(zoomed.cols) },
+                .height = .{ .cells = @floatFromInt(zoomed.rows) },
+                .pointer = .default,
+                .user_select = .none,
+            });
+        }
+        if (entry) |e| {
+            const id = try self.images.ensureUploaded(e);
+            if (id != 0) {
+                try self.images.ensurePlaced(e, zoomed.cols, zoomed.rows);
+                try image.setImage(.{ .image_id = id, .width = zoomed.cols, .height = zoomed.rows });
+            }
+        }
+        _ = try wrapper.appendChild(image);
+
+        const controls_bar = try doc.createElement(.div);
+        try controls_bar.addClass(markdown_css.Class.markdown_mermaid_controls);
+        _ = try wrapper.appendChild(controls_bar);
+
+        const zoom_out_label = if (self.theme) |palette|
+            palette.icon(icon_presentation.codicon(Codicon.zoomOut, "-"))
+        else
+            "-";
+        const zoom_in_label = if (self.theme) |palette|
+            palette.icon(icon_presentation.codicon(Codicon.zoomIn, "+"))
+        else
+            "+";
+        var percent_buffer: [24]u8 = undefined;
+        const percent: i64 = @intFromFloat(@round(state.scale * 100.0));
+        const percent_label = std.fmt.bufPrint(&percent_buffer, "{d}%", .{percent}) catch unreachable;
+        const Control = struct { action: []const u8, label: []const u8, aria: []const u8 };
+        const controls = [_]Control{
+            .{ .action = "out", .label = zoom_out_label, .aria = "Zoom out Mermaid diagram" },
+            .{ .action = "reset", .label = percent_label, .aria = "Reset Mermaid diagram zoom" },
+            .{ .action = "in", .label = zoom_in_label, .aria = "Zoom in Mermaid diagram" },
+        };
+        var block_buffer: [16]u8 = undefined;
+        const block_id = std.fmt.bufPrint(&block_buffer, "{d}", .{block.id}) catch unreachable;
+        for (controls) |control| {
+            const button = try doc.createElement(.button);
+            try button.addClass(markdown_css.Class.markdown_mermaid_button);
+            try button.setAttribute("type", "button");
+            try button.setAttribute("role", "button");
+            try button.setAttribute("aria-label", control.aria);
+            try button.setAttribute("title", control.aria);
+            try button.setAttribute("data-mermaid-zoom", control.action);
+            try button.setAttribute("data-mermaid-block", block_id);
+            button.setFocusable(true);
+            try button.setStyle(.{
+                .color = foreground,
+                .background = widget_background,
+            });
+            try button.setHoverStyle(.{ .background = button_hover });
+            _ = try ui.Icon.create(button, control.label, .{});
+            try button.addEventListener(.{
+                .context = self,
+                .click = onMermaidZoomClick,
+                .key_down = onMermaidZoomKey,
+                .mouse_down = onMermaidZoomMouse,
+                .mouse_up = onMermaidZoomMouse,
+                .mouse_move = onMermaidZoomMouse,
+            });
+            _ = try controls_bar.appendChild(button);
+        }
+        return .{ .outer = wrapper, .content = image };
+    }
+
     fn copyCodeBlock(context: ?*anyopaque, button: *ui.CopyButton) void {
         const self: *MarkdownPreview = @ptrCast(@alignCast(context.?));
+        const clipboard = self.clipboard orelse return;
+        if (self.mounted) |*m| {
+            const text = m.codeBlockText(button.index) orelse return;
+            clipboard.writeText(text) catch return;
+            self.flashed_code_block = button.index;
+            if (self.document) |*layout| {
+                if (button.index < layout.code_blocks.len) {
+                    const blk = layout.code_blocks[button.index];
+                    self.selection.flashRows(blk.content_start_row, blk.content_end_row);
+                } else {
+                    self.selection.flashRows(0, 1);
+                }
+            } else {
+                self.selection.flashRows(0, 1);
+            }
+            self.dirty = true;
+            button.didCopy();
+            return;
+        }
         const layout = if (self.document) |*value| value else return;
-        preview_dom.copyCodeBlock(layout, self.clipboard orelse return, &self.selection, button);
+        preview_dom.copyCodeBlock(layout, clipboard, &self.selection, button);
     }
 
     fn placeScrollRoot(self: *MarkdownPreview, holder: *ui.Node, root: *ui.Node) void {
@@ -1892,180 +2136,6 @@ pub const MarkdownPreview = struct {
             self.dirty = true;
         }
         if (self.body.element) |body| if (body.ownerDocument().defaultView()) |window| window.requestPresentation();
-    }
-
-    /// Publishes every displayable image intersecting the viewport as the ui
-    /// replaced `img` element. The Markdown body is a text-row projection for
-    /// scroll sync (not a ui box tree), so the preview document reserves the
-    /// image's rows and the element is positioned over that `cols x rows`
-    /// grid; its `src` loads through the surface image store, which paints the
-    /// kitty placeholder cells and owns the alt-text fallback.
-    fn appendMermaidNode(
-        self: *MarkdownPreview,
-        doc: *ui.Document,
-        root: *ui.Node,
-        placement: preview_doc.ImagePlacement,
-    ) !void {
-        const state = self.mermaidZoomState(placement.url);
-        const base = mermaidBase(placement);
-        const container = self.mermaidContainer(placement);
-        const wrapper_cols = container.cols + 2 * placement.padding;
-        const zoomed = diagram_zoom.placementFor(state, base, container);
-
-        var foreground = base_preview_foreground;
-        var widget_background = base_preview_background;
-        var button_hover = base_active_line_background;
-        var code_background = base_code_background;
-        if (self.theme) |palette| {
-            foreground = palette.colorOr("editor.foreground", foreground);
-            widget_background = palette.colorOr("editorWidget.background", widget_background);
-            button_hover = palette.colorOptional("toolbar.hoverBackground") orelse button_hover;
-            code_background = palette.colorOr("textCodeBlock.background", code_background);
-        }
-
-        const wrapper = try doc.createElement(.div);
-        try wrapper.setAttribute("data-mermaid-diagram", "true");
-        try wrapper.setAttribute("role", "group");
-        try wrapper.setAttribute("aria-label", "Mermaid diagram");
-        try wrapper.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = @floatFromInt(1 + placement.container_col -| placement.padding) },
-            .top = .{ .cells = @floatFromInt(placement.row -| placement.padding) },
-            .width = .{ .cells = @floatFromInt(wrapper_cols) },
-            .height = .{ .cells = @floatFromInt(placement.rows + 2 * placement.padding) },
-            // Upstream `.mermaid-wrapper { overflow: hidden }`: zoomed content
-            // stays inside the diagram's reserved block rows.
-            .overflow = .hidden,
-            .color = foreground,
-            .background = code_background,
-            .pointer = .default,
-            .user_select = .none,
-        });
-        try wrapper.setHoverStyle(.{ .visibility = .visible });
-
-        const image = try doc.createElement(.img);
-        if (placement.url.len > 0) try image.setAttribute("src", placement.url);
-        if (placement.alt.len > 0) try image.setAttribute("alt", placement.alt);
-        try image.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = @floatCast(zoomed.left + @as(f64, @floatFromInt(placement.padding))) },
-            .top = .{ .cells = @floatCast(zoomed.top + @as(f64, @floatFromInt(placement.padding))) },
-            .width = .{ .cells = @floatFromInt(zoomed.cols) },
-            .height = .{ .cells = @floatFromInt(zoomed.rows) },
-            .pointer = .default,
-            .user_select = .none,
-        });
-        if (self.images.entryForSrc(placement.url)) |entry| {
-            const id = try self.images.ensureUploaded(entry);
-            if (id != 0) {
-                try self.images.ensurePlaced(entry, zoomed.cols, zoomed.rows);
-                try image.setImage(.{ .image_id = id, .width = zoomed.cols, .height = zoomed.rows });
-            }
-        }
-        _ = try wrapper.appendChild(image);
-
-        // The auto-hide inline controls show zoom-out, the percentage, and
-        // zoom-in. Clicking the percent readout resets to fit, matching the
-        // upstream reset control. They appear while the wrapper is hovered.
-        const zoom_out_label = if (self.theme) |palette|
-            palette.icon(icon_presentation.codicon(Codicon.zoomOut, "-"))
-        else
-            "-";
-        const zoom_in_label = if (self.theme) |palette|
-            palette.icon(icon_presentation.codicon(Codicon.zoomIn, "+"))
-        else
-            "+";
-        var percent_buffer: [24]u8 = undefined;
-        const percent: i64 = @intFromFloat(@round(state.scale * 100.0));
-        const percent_label = std.fmt.bufPrint(&percent_buffer, "{d}%", .{percent}) catch unreachable;
-        const zoom_button_width: usize = 2;
-        // Five cells fit every percentage up to the 1000% scale cap, so the
-        // control group stays the same width as the zoom level changes.
-        const zoom_percent_width: usize = 5;
-        const Control = struct { action: []const u8, label: []const u8, aria: []const u8, width: usize };
-        const controls = [_]Control{
-            .{ .action = "out", .label = zoom_out_label, .aria = "Zoom out Mermaid diagram", .width = zoom_button_width },
-            .{ .action = "reset", .label = percent_label, .aria = "Reset Mermaid diagram zoom", .width = zoom_percent_width },
-            .{ .action = "in", .label = zoom_in_label, .aria = "Zoom in Mermaid diagram", .width = zoom_button_width },
-        };
-        const controls_width = zoom_button_width + 1 + zoom_percent_width + 1 + zoom_button_width;
-        var x = wrapper_cols -| placement.padding -| controls_width;
-        const controls_top = placement.padding;
-        var block_buffer: [16]u8 = undefined;
-        const block_id = std.fmt.bufPrint(&block_buffer, "{d}", .{placement.block_id}) catch unreachable;
-        for (controls, 0..) |control, control_index| {
-            if (control_index > 0) x += 1;
-            const button = try doc.createElement(.button);
-            try button.setAttribute("type", "button");
-            try button.setAttribute("role", "button");
-            try button.setAttribute("aria-label", control.aria);
-            try button.setAttribute("title", control.aria);
-            try button.setAttribute("data-mermaid-zoom", control.action);
-            try button.setAttribute("data-mermaid-block", block_id);
-            button.setFocusable(true);
-            try button.setStyle(.{
-                .position = .absolute,
-                .left = .{ .cells = @floatFromInt(x) },
-                .top = .{ .cells = @floatFromInt(controls_top) },
-                .width = .{ .cells = @floatFromInt(control.width) },
-                .height = .{ .cells = 1 },
-                .visibility = .hidden,
-                .pointer = .pointer,
-                .user_select = .none,
-                .text_align = .center,
-                .color = foreground,
-                .background = widget_background,
-            });
-            try button.setHoverStyle(.{ .background = button_hover });
-            _ = try ui.Icon.create(button, control.label, .{});
-            try button.addEventListener(.{
-                .context = self,
-                .click = onMermaidZoomClick,
-                .key_down = onMermaidZoomKey,
-                .mouse_down = onMermaidZoomMouse,
-                .mouse_up = onMermaidZoomMouse,
-                .mouse_move = onMermaidZoomMouse,
-            });
-            _ = try wrapper.appendChild(button);
-            x += control.width;
-        }
-        _ = try root.appendChild(wrapper);
-    }
-
-    fn appendImageNodes(self: *MarkdownPreview, doc: *ui.Document, root: *ui.Node) !void {
-        const document = if (self.document) |*value| value else return;
-        const viewport_end = self.scroll + self.height;
-        for (document.images) |placement| {
-            const top = placement.row -| placement.padding;
-            const bottom = placement.row +| placement.rows +| placement.padding;
-            if (bottom <= self.scroll or top >= viewport_end) continue;
-            if (placement.mermaid) {
-                try self.appendMermaidNode(doc, root, placement);
-                continue;
-            }
-            const node = try doc.createElement(.img);
-            if (placement.url.len > 0) try node.setAttribute("src", placement.url);
-            if (placement.alt.len > 0) try node.setAttribute("alt", placement.alt);
-            try node.setStyle(.{
-                .position = .absolute,
-                // The inline formatting context already placed the image.
-                // Absolute positioning lets the viewport clip its top rows.
-                .display = .block,
-                .left = .{ .cells = @floatFromInt(1 + placement.col) },
-                .top = .{ .cells = @floatFromInt(placement.row) },
-                .width = .{ .cells = @floatFromInt(placement.cols) },
-                .height = .{ .cells = @floatFromInt(placement.rows) },
-                .pointer = if (placement.href != null) .pointer else null,
-            });
-            if (self.images.entryForSrc(placement.url)) |entry| {
-                const id = try self.images.ensureUploaded(entry);
-                if (id != 0) {
-                    try self.images.ensurePlaced(entry, placement.cols, placement.rows);
-                    try node.setImage(.{ .image_id = id, .width = placement.cols, .height = placement.rows });
-                }
-            }
-            _ = try root.appendChild(node);
-        }
     }
 
     fn onSourceContentChanged(_: ModelContentChanged, self: *MarkdownPreview) anyerror!void {
