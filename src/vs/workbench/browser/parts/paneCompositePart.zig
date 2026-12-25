@@ -37,7 +37,6 @@ pub const CompositeLayout = struct {
     focused: bool,
     palette: ?*const @import("../themeColors.zig").ThemeColors,
     cell_borders: bool = false,
-    border_capabilities: ui.cell_border.Capabilities = .{},
 
     pub fn color(self: CompositeLayout, id: []const u8, fallback: [3]u8) ui.Color {
         if (self.palette) |palette| return palette.color(id, fallback);
@@ -381,7 +380,6 @@ pub const PaneCompositePart = struct {
             .layout = struct {
                 fn layout(context: *anyopaque, _: *ui.Node, options: CompositeLayout) !bool {
                     const view: *@import("views/viewPaneContainer.zig").ViewPaneContainer = @ptrCast(@alignCast(context));
-                    view.native_outline = options.cell_borders and options.border_capabilities.has(.rect);
                     try view.render(options.content, options.focused, options.palette);
                     return true;
                 }

@@ -167,7 +167,6 @@ pub const ViewPaneContainer = struct {
     dragging_header: bool = false,
     drop_target: ?DropTarget = null,
     drop_activity: ?ui.Rect = null,
-    native_outline: bool = false,
     sashes: std.ArrayList(Sash) = .empty,
     sash_body: @import("../../../../base/browser/ui/viewBody.zig").ViewBody = .{},
     sash_nodes: std.ArrayList(*ui.Node) = .empty,
@@ -1306,7 +1305,6 @@ pub const ViewPaneContainer = struct {
                 const show = pane.show_actions.visible(!section.collapsed, idEquals(self.hovered_pane, section.id), pane_focused, self.always_show_header_actions);
                 header.setActions(if (show) pane.title_actions(pane.context) else &.{});
                 header.focused_action = if (header_focused) self.focused_action else null;
-                header.native_outline = self.native_outline;
                 header.test_id = self.pane_test_ids.get(section.id);
                 try header.render(self.element orelse return error.ViewNotMounted, section.header_rect, palette, header_focused and self.focused_action == null);
             }

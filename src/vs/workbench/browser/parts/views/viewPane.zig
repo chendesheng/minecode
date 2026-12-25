@@ -55,7 +55,6 @@ pub const Header = struct {
     actions: []const views.TitleAction = &.{},
     collapsed: bool = false,
     focused_action: ?usize = null,
-    native_outline: bool = false,
     outdated: bool = false,
     test_id: ?[]const u8 = null,
     body: @import("../../../../base/browser/ui/viewBody.zig").ViewBody = .{},
@@ -128,7 +127,6 @@ pub const Header = struct {
         });
         const focused_action = self.focused_action orelse std.math.maxInt(usize);
         hasher.update(std.mem.asBytes(&focused_action));
-        hasher.update(&.{@intFromBool(self.native_outline)});
         const palette_ptr: usize = if (palette) |value| @intFromPtr(value) else 0;
         hasher.update(std.mem.asBytes(&palette_ptr));
         for (self.actions) |action| {
@@ -165,11 +163,11 @@ pub const Header = struct {
             try root.addClass(css.Class.pane_header);
             try root.setStyle(.{
                 .height = .{ .cells = @floatFromInt(height) },
-                .background = if (focused and !self.native_outline) colors.focus_background else colors.background,
+                .background = colors.background,
                 .color = colors.foreground,
             });
 
-            if (focused and self.native_outline) try root.setDecoration(.{ .focus = colors.focus_border });
+            if (focused) try root.setDecoration(.{ .focus_ring = .{ .color = colors.focus_border, .fallback_background = colors.focus_background } });
             const twistie = try doc.createElement(.span);
             try twistie.addClass(css.Class.twisty);
             const twistie_icon = icon_presentation.disclosureIcon(!self.collapsed);
@@ -200,8 +198,8 @@ pub const Header = struct {
             _ = try root.appendChild(toolbar);
             for (self.actions, 0..) |action, action_index| {
                 const action_focused = self.focused_action == action_index;
-                const button = try titleActionButton(doc, .div, action, palette, if (action_focused and !self.native_outline) colors.focus_background else null);
-                if (action_focused and self.native_outline) try button.setDecoration(.{ .focus = colors.focus_border });
+                const button = try titleActionButton(doc, .div, action, palette, null);
+                if (action_focused) try button.setDecoration(.{ .focus_ring = .{ .color = colors.focus_border, .fallback_background = colors.focus_background } });
                 try button.setHoverStyle(.{ .background = colors.hover_background });
                 _ = try toolbar.appendChild(button);
                 try self.nodes.append(self.allocator, .{ .id = action.id, .node = button });
@@ -336,7 +334,8 @@ test "view pane header paints title/actions and hit-tests them" {
     try std.testing.expect(title_bg != ui_window.grid().bg[title_col]);
     try std.testing.expectEqual(@as(u16, 0), ui_window.grid().attrs[title_col] & ui.cell.Attr.underline);
 
-    header.native_outline = true;
+    ui_window.setCellBorders(true);
+    ui_window.border_capabilities = ui.cell_border.parseReply("\x1bP1+bcell-border;ok;1;pen,rect\x1b\\").?;
     try header.render(parent, rect, null, true);
     try ui_window.paintFrame();
     try std.testing.expectEqual(title_fg, ui_window.grid().fg[title_col]);

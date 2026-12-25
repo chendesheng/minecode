@@ -80,7 +80,6 @@ pub fn EditorPart(comptime GroupView: type) type {
         /// Cell-border terminals draw dividers on cell edges. The glyph
         /// fallback needs a gutter cell.
         cell_borders: bool = false,
-        cell_border_capabilities: ui.cell_border.Capabilities = .{},
         /// The split whose boundary is being dragged, if any.
         active_sash: ?*LayoutNode = null,
         sashes: @import("../../../../base/browser/ui/sash/sash.zig").SashContainer(*LayoutNode) = .{},

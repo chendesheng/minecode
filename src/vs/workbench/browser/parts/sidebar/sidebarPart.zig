@@ -448,7 +448,6 @@ pub const SidebarPart = struct {
             .focused = self.focused,
             .palette = palette,
             .cell_borders = geom.part.cell_borders,
-            .border_capabilities = geom.part.cell_border_capabilities,
         };
     }
 
