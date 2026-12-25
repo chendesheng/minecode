@@ -84,7 +84,6 @@ pub const ImagePreviewPane = struct {
     button_node: ?*ui.Node = null,
     pending_zoom: ?enum { zoom_in, zoom_out } = null,
     theme: ?*const theme_colors_mod.ThemeColors = null,
-    background: u32 = 0,
 
     pub fn init(
         allocator: Allocator,
@@ -348,7 +347,6 @@ pub const ImagePreviewPane = struct {
         if (self.imageVisible()) try self.appendImage(root);
         self.button_node = null;
 
-        self.background = ui.cell.packColor(background);
         const message = self.displayMessage() orelse {
             self.dirty = false;
             return;

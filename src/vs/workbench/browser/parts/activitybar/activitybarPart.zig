@@ -422,7 +422,6 @@ pub const ActivityBarPart = struct {
 const ui = @import("ui");
 const theme_colors_mod = @import("../../themeColors.zig");
 const ActivityService = @import("../../../services/activity/browser/activityService.zig").ActivityService;
-const PaintStyle = ui.cell.PaintStyle;
 
 // Upstream has no Settings view container: the gear at the bottom of the
 // activity bar is the `workbench.actions.manage` global action, whose menu

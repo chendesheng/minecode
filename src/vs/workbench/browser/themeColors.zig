@@ -269,10 +269,6 @@ pub const ThemeColors = struct {
         return self.foreground;
     }
 
-    pub fn paint(self: ThemeColors, id: []const u8, fallback: [3]u8) ui.cell.PaintStyle {
-        return .{ .fg = ui.cell.packColor(self.color(id, fallback)) };
-    }
-
     fn composite(self: ThemeColors, value: base_color.Color) ui.Color {
         return compositeOver(value, self.background);
     }

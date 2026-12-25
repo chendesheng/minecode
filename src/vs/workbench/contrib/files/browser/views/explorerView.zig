@@ -51,31 +51,10 @@ const ConfigurationService = configuration_mod.ConfigurationService;
 const AsyncTree = async_tree.CompressibleAsyncDataTree(ExplorerInput, *ExplorerItem);
 const AsyncNode = AsyncTree.Node;
 
-const PaintStyle = ui.cell.PaintStyle;
 const theme_colors_mod = @import("../../../../browser/themeColors.zig");
 
-const header_style = PaintStyle{
-    .fg = ui.cell.packColor(.{ .r = 200, .g = 200, .b = 200 }),
-    .bg = ui.cell.packColor(.{ .r = 38, .g = 38, .b = 42 }),
-};
-const text_style = PaintStyle{ .fg = ui.cell.packColor(.{ .r = 190, .g = 190, .b = 190 }) };
-const dir_style = PaintStyle{ .fg = ui.cell.packColor(.{ .r = 170, .g = 190, .b = 210 }) };
-const selected_style = PaintStyle{
-    .fg = ui.cell.packColor(.{ .r = 245, .g = 245, .b = 245 }),
-    .bg = ui.cell.packColor(.{ .r = 55, .g = 65, .b = 80 }),
-};
-const selected_dir_style = PaintStyle{
-    .fg = ui.cell.packColor(.{ .r = 220, .g = 235, .b = 255 }),
-    .bg = selected_style.bg,
-};
-const unfocused_selection_style = PaintStyle{
-    .fg = text_style.fg,
-    .bg = ui.cell.packColor(.{ .r = 45, .g = 48, .b = 58 }),
-};
-const unfocused_dir_selection_style = PaintStyle{
-    .fg = dir_style.fg,
-    .bg = unfocused_selection_style.bg,
-};
+const header_fg = ui.Color{ .r = 200, .g = 200, .b = 200 };
+const header_bg = ui.Color{ .r = 38, .g = 38, .b = 42 };
 
 const domFileForeground = ui.Color{ .r = 190, .g = 190, .b = 190 };
 
@@ -1598,7 +1577,7 @@ pub const Sidebar = struct {
         const colors: HeaderColors = if (self.theme) |palette| .{
             .fg = palette.color("sideBarSectionHeader.foreground", .{ 200, 200, 200 }),
             .bg = palette.color("sideBarSectionHeader.background", .{ 38, 38, 42 }),
-        } else .{ .fg = ui.cell.unpackColor(header_style.fg), .bg = ui.cell.unpackColor(header_style.bg) };
+        } else .{ .fg = header_fg, .bg = header_bg };
         const root = try self.header_body.layout(x, y, width, 1, colors.bg);
         const doc = root.ownerDocument();
         const span = root.firstChild() orelse blk: {
