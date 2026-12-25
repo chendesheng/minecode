@@ -10,7 +10,6 @@
 // query in the sidebar title because upstream's type-ahead is invisible.
 const std = @import("std");
 const ui = @import("ui");
-const dom_text = @import("../../../base/browser/ui/domText.zig");
 const list_service = @import("listService.zig");
 const contextkey = @import("../../contextkey/common/contextkey.zig");
 const keybinding_resolver = @import("../../keybinding/common/keybindingResolver.zig");
@@ -266,7 +265,10 @@ pub const Controller = struct {
     list_search: ListSearch = .{},
     tree_find: TreeFindInput = .{},
     find_input_listener: ?@import("../../../base/common/event.zig").SignalSubscription = null,
-    label: dom_text.RetainedOverlayLabel = .{},
+    title_bar: ?*ui.Node = null,
+    prefix_node: ?*ui.Node = null,
+    input_node: ?*ui.Node = null,
+    status_node: ?*ui.Node = null,
     title_layout: ?TitleLayout = null,
     find_render_listener: ?@import("../../../base/common/event.zig").SignalSubscription = null,
     previous_focus: ?*ui.Node = null,
@@ -322,9 +324,7 @@ pub const Controller = struct {
     }
 
     fn inputElement(self: *const Controller) ?*ui.Node {
-        const label = self.label.node orelse return null;
-        const prefix = label.firstChild() orelse return null;
-        return prefix.nextSibling();
+        return self.input_node;
     }
 
     /// Like AbstractTree's FindWidget, focus the input on open and return
@@ -351,14 +351,16 @@ pub const Controller = struct {
             self.tree_find.query[0..self.tree_find.query_len]
         else
             self.list_search.query[0..self.list_search.query_len];
-        doc.setTextCaret(input, .{ .column = dom_text.textCellWidth(query) });
+        doc.setTextCaret(input, .{ .column = ui.text.width(query) });
     }
 
     fn hideTitle(self: *Controller, restore: bool) void {
         const previous = self.previous_focus;
         self.previous_focus = null;
         defer if (previous) |node| node.release();
-        self.label.hide();
+        if (self.title_bar) |bar| {
+            if (bar.parent != null and bar.style().display != .none) bar.setStyleField(.display, .none) catch {};
+        }
         const input = self.inputElement() orelse return;
         const doc = input.ownerDocument();
         doc.clearTextCursor(input);
@@ -377,7 +379,105 @@ pub const Controller = struct {
         self.find_input_listener = null;
         self.stopTreeFind();
         self.detachTitle();
-        self.label.deinit();
+        self.releaseTitleBar();
+    }
+
+    fn releaseTitleBar(self: *Controller) void {
+        if (self.title_bar) |bar| {
+            bar.remove();
+            bar.release();
+            self.title_bar = null;
+        }
+        self.prefix_node = null;
+        self.input_node = null;
+        self.status_node = null;
+    }
+
+    fn updateTitleBar(
+        self: *Controller,
+        parent: *ui.Node,
+        bounds: ui.Rect,
+        x: usize,
+        y: usize,
+        width: usize,
+        background: ui.Color,
+        foreground: ui.Color,
+        prefix_text: []const u8,
+        query: []const u8,
+        status_text: []const u8,
+    ) !void {
+        const doc = parent.ownerDocument();
+        var bar: *ui.Node = undefined;
+        var created = false;
+        if (self.title_bar) |existing| {
+            if (existing.parent == parent) {
+                bar = existing;
+            } else {
+                self.releaseTitleBar();
+                bar = try doc.createElement(.div);
+                created = true;
+            }
+        } else {
+            bar = try doc.createElement(.div);
+            created = true;
+        }
+        errdefer if (created) bar.remove();
+        try bar.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(x -| bounds.x.snap()) },
+            .top = .{ .cells = @floatFromInt(y -| bounds.y.snap()) },
+            .width = .{ .cells = @floatFromInt(width) },
+            .height = .{ .cells = 1 },
+            .display = .flex,
+            .align_items = .center,
+            .padding = .{ .left = 1 },
+            .overflow = .hidden,
+            .background = background,
+        });
+        if (created) {
+            const prefix_node = try doc.createElement(.div);
+            const input_node = try doc.createElement(.input);
+            const status_node = try doc.createElement(.div);
+            _ = try bar.appendChild(prefix_node);
+            _ = try bar.appendChild(input_node);
+            _ = try bar.appendChild(status_node);
+            _ = try parent.appendChild(bar);
+            self.title_bar = bar.retain();
+            self.prefix_node = prefix_node;
+            self.input_node = input_node;
+            self.status_node = status_node;
+        }
+        const prefix_node = self.prefix_node.?;
+        try prefix_node.setStyle(.{
+            .flex_shrink = 0,
+            .white_space = .pre,
+            .color = foreground,
+        });
+        try prefix_node.setTextContent(prefix_text);
+
+        const input_node = self.input_node.?;
+        try input_node.setStyle(.{
+            .flex_shrink = 1,
+            .min_width = .{ .cells = 0 },
+            .white_space = .pre,
+            .overflow = .hidden,
+            .color = foreground,
+        });
+        try input_node.setTextContent(query);
+
+        const status_node = self.status_node.?;
+        if (status_text.len > 0) {
+            try status_node.setStyle(.{
+                .flex_shrink = 0,
+                .padding = .{ .left = 1 },
+                .white_space = .pre,
+                .overflow = .hidden,
+                .color = .{ .r = 150, .g = 150, .b = 150 },
+            });
+            try status_node.setTextContent(status_text);
+        } else {
+            try status_node.setStyle(.{ .display = .none });
+        }
     }
 
     fn stopTreeFind(self: *Controller) void {
@@ -444,23 +544,13 @@ pub const Controller = struct {
                     status = std.fmt.bufPrint(&status_buffer, "  {d}{s}", .{ match_count, if (filter) " filter" else "" }) catch "";
                 }
             }
-            const status_x = 7 + dom_text.textCellWidth(query) + 1;
-            const segments = [_]dom_text.Segment{
-                .{ .x = 1, .text = "Find: ", .color = foreground },
-                .{ .input = true, .x = 7, .text = query, .color = foreground },
-                .{ .x = status_x, .text = status, .color = .{ .r = 150, .g = 150, .b = 150 } },
-            };
-            try self.label.update(parent, bounds, x, y, width, 1, background, &segments);
+            try self.updateTitleBar(parent, bounds, x, y, width, background, foreground, "Find: ", query, status);
             self.publishCaret();
             return;
         }
         if (self.list_search.active) {
             const query = self.list_search.query[0..self.list_search.query_len];
-            const segments = [_]dom_text.Segment{
-                .{ .x = 1, .text = "/", .color = foreground },
-                .{ .input = true, .x = 2, .text = query, .color = foreground },
-            };
-            try self.label.update(parent, bounds, x, y, width, 1, background, &segments);
+            try self.updateTitleBar(parent, bounds, x, y, width, background, foreground, "/", query, "");
             self.publishCaret();
             return;
         }

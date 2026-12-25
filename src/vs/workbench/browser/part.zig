@@ -2,7 +2,6 @@
 // Dimensions and content positions are terminal cells in the single main window.
 const std = @import("std");
 const ui = @import("ui");
-const dom_text = @import("../../base/browser/ui/domText.zig");
 const Emitter = @import("../../base/common/event.zig").Emitter;
 const IDisposable = @import("../../base/common/lifecycle.zig").IDisposable;
 const service = @import("../services/layout/browser/layoutService.zig");
@@ -18,7 +17,7 @@ pub const Part = struct {
     parent: ?*ui.Node = null,
     decorations: ?*ui.Node = null,
     next_decoration: ?*ui.Node = null,
-    placeholder: dom_text.RetainedOverlayLabel = .{},
+    placeholder: ?*ui.Node = null,
     ui_window: ?*ui.Window = null,
     title_area: ?*ui.Node = null,
     create_title_area: ?*const fn (*Part, *ui.Node) anyerror!*ui.Node = null,
@@ -148,15 +147,54 @@ pub const Part = struct {
         const width = rect.w.snap();
         const height = rect.h.snap();
         if (width == 0 or height == 0) {
-            self.placeholder.hide();
+            self.hidePlaceholder();
             return;
         }
-        const segments = [_]dom_text.Segment{.{ .x = 1, .text = text, .color = foreground }};
-        try self.placeholder.update(parent, bounds, rect.x.snap(), rect.y.snap(), width, height, background, &segments);
+        const doc = parent.ownerDocument();
+        var node: *ui.Node = undefined;
+        var created = false;
+        if (self.placeholder) |existing| {
+            if (existing.parent == parent) {
+                node = existing;
+            } else {
+                existing.remove();
+                existing.release();
+                self.placeholder = null;
+                node = try doc.createElement(.div);
+                created = true;
+            }
+        } else {
+            node = try doc.createElement(.div);
+            created = true;
+        }
+        errdefer if (created) node.remove();
+        try node.setStyle(.{
+            .position = .absolute,
+            .left = .{ .cells = @floatFromInt(rect.x.snap() -| bounds.x.snap()) },
+            .top = .{ .cells = @floatFromInt(rect.y.snap() -| bounds.y.snap()) },
+            .width = .{ .cells = @floatFromInt(width) },
+            .height = .{ .cells = @floatFromInt(height) },
+            .padding = .{ .left = 1 },
+            .white_space = .pre,
+            .overflow = .hidden,
+            .background = background,
+            .color = foreground,
+        });
+        if (node.firstChild()) |text_node| {
+            try text_node.setTextContent(text);
+        } else if (text.len > 0) {
+            _ = try node.appendChild(try doc.createText(text));
+        }
+        if (created) {
+            _ = try parent.appendChild(node);
+            self.placeholder = node.retain();
+        }
     }
 
     pub fn hidePlaceholder(self: *Part) void {
-        self.placeholder.hide();
+        if (self.placeholder) |node| {
+            if (node.parent != null and node.style().display == null) node.setStyleField(.display, .none) catch {};
+        }
     }
 
     /// Keep subscriptions on the part across workspace/profile replacements.
@@ -210,7 +248,11 @@ pub const Part = struct {
     pub fn deinit(self: *Part) void {
         if (self.settings_listener) |listener| listener.dispose();
         self.unbindTheme();
-        self.placeholder.deinit();
+        if (self.placeholder) |node| {
+            node.remove();
+            node.release();
+            self.placeholder = null;
+        }
         self.registration.dispose();
         self.on_did_change.deinit();
         self.on_did_visibility_change.deinit();
