@@ -93,54 +93,6 @@ const Surface = struct {
 };
 
 pub const Window = struct {
-    /// Opaque paint surface handed to registered window overlays. Keeps cell-grid
-    /// ownership inside `ui/` while letting widgets paint themselves in z-order.
-    pub const OverlayTarget = struct {
-        grid: *cell.CellGrid,
-        border_capabilities: cell_border.Capabilities,
-
-        pub fn cols(self: OverlayTarget) usize {
-            return self.grid.cols;
-        }
-
-        pub fn rows(self: OverlayTarget) usize {
-            return self.grid.rows;
-        }
-
-        pub fn paintContextMenu(self: OverlayTarget, menu: *@import("widgets/contextmenu.zig").ContextMenu) void {
-            menu.renderWithBorderCapabilities(self.grid, self.border_capabilities);
-        }
-
-        pub fn paintDialog(self: OverlayTarget, dialog: *@import("widgets/dialog.zig").Dialog) void {
-            dialog.renderWithBorderCapabilities(self.grid, self.border_capabilities);
-        }
-
-        pub fn paintDragImage(self: OverlayTarget, drag: @import("widgets/drag_drop.zig").DragImage) !void {
-            try self.grid.paintImage(drag.image, drag.x, drag.y);
-        }
-    };
-
-    /// An owner-registered window overlay layer painted after the document tree
-    /// and before ANSI encoding, ordered by ascending `z_index` (then registration
-    /// order). Owners register when mounted and unregister on hide or disposal.
-    pub const OverlayLayer = struct {
-        context: *anyopaque,
-        paint: *const fn (context: *anyopaque, target: OverlayTarget) anyerror!void,
-        z_index: i32 = 0,
-        /// Cell-painted modal widgets take input through window capture.
-        /// Drag feedback and other decoration layers remain transparent.
-        modal: bool = false,
-    };
-
-    pub const OverlayRegistration = struct {
-        id: u64,
-    };
-
-    const RegisteredOverlay = struct {
-        id: u64,
-        layer: OverlayLayer,
-    };
-
     /// Outcome of a registered window cursor provider.
     pub const CursorResult = union(enum) {
         /// Defer to lower-priority providers or the focused DOM text input.
@@ -204,8 +156,6 @@ pub const Window = struct {
     /// active animation deadline; the host only supplies one-shot scheduling.
     animation_scheduler: ?AnimationScheduler = null,
     animation_armed: bool = false,
-    overlays: std.ArrayList(RegisteredOverlay) = .empty,
-    next_overlay_id: u64 = 1,
     cursor_providers: std.ArrayList(RegisteredCursorProvider) = .empty,
     next_cursor_provider_id: u64 = 1,
 
@@ -266,7 +216,6 @@ pub const Window = struct {
         self.doc.owner_window = null;
         self.presentation_scheduler = null;
         self.presentation_pending = false;
-        self.overlays.deinit(self.allocator);
         self.cursor_providers.deinit(self.allocator);
         self.setPressedControl(null);
         self.backing.ansi_buf.deinit(self.allocator);
@@ -535,40 +484,10 @@ pub const Window = struct {
         buffers.swap();
     }
 
-    pub fn addOverlay(self: *Window, layer: OverlayLayer) !OverlayRegistration {
-        const id = self.next_overlay_id;
-        self.next_overlay_id +%= 1;
-        var index: usize = self.overlays.items.len;
-        while (index > 0 and self.overlays.items[index - 1].layer.z_index > layer.z_index) {
-            index -= 1;
-        }
-        try self.overlays.insert(self.allocator, index, .{ .id = id, .layer = layer });
-        return .{ .id = id };
-    }
-
-    pub fn removeOverlay(self: *Window, registration: OverlayRegistration) void {
-        for (self.overlays.items, 0..) |entry, index| {
-            if (entry.id == registration.id) {
-                _ = self.overlays.orderedRemove(index);
-                return;
-            }
-        }
-    }
-
-    /// Terminal counterpart of Document.activeModalDialog. The painter
-    /// owns the top layer, including modal DOM layers and legacy overlays.
+    /// Terminal counterpart of Document.activeModalDialog. True while a modal
+    /// DOM layer (such as a dialog or context menu) is mounted on the document.
     pub fn hasModalOverlay(self: *const Window) bool {
-        if (self.doc.hasModalLayer()) return true;
-        var layers = std.mem.reverseIterator(self.overlays.items);
-        while (layers.next()) |entry| if (entry.layer.modal) return true;
-        return false;
-    }
-
-    fn paintOverlays(self: *Window, target: *cell.CellGrid) !void {
-        const surface: OverlayTarget = .{ .grid = target, .border_capabilities = self.border_capabilities };
-        for (self.overlays.items) |entry| {
-            try entry.layer.paint(entry.layer.context, surface);
-        }
+        return self.doc.hasModalLayer();
     }
 
     pub fn addCursorProvider(self: *Window, provider: CursorProvider) !CursorRegistration {
@@ -623,7 +542,6 @@ pub const Window = struct {
         self.beginPresentation();
         self.backing.frame.begin();
         try self.paintInto(&self.backing.frame.next);
-        try self.paintOverlays(&self.backing.frame.next);
         self.backing.frame.swap();
     }
 
@@ -705,7 +623,6 @@ pub const Window = struct {
         try paint.paintTreeWithBorderCapabilities(self.box_tree, &self.doc, &self.backing.frame.next, self.border_capabilities);
         const target = &self.backing.frame.next;
         if (overlay) |value| value.paint(value.context, target);
-        try self.paintOverlays(target);
 
         // Painting a loaded img can queue a placement for its new geometry.
         // Send it before this frame's placeholder cells, even on a resize.

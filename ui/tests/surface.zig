@@ -22,13 +22,14 @@ test "Surface: pointer capture precedes a modal backdrop and release cannot clic
             const count: *usize = @ptrCast(@alignCast(ctx.?));
             count.* += 1;
         }
-        fn paintLayer(_: *anyopaque, _: Surface.OverlayTarget) !void {}
     };
     try button.addEventListener(.{ .context = &clicks, .click = Listener.click });
     var down = ui.MouseEvent{ .kind = .down, .button = .left, .x = 1, .y = 0 };
     _ = try window.dispatchMouseAt(&down);
     try std.testing.expectEqual(button, down.target.?);
-    const layer = try window.addOverlay(.{ .context = &clicks, .paint = Listener.paintLayer, .z_index = 10, .modal = true });
+    const modal = try doc.createElement(.div);
+    _ = try root.appendChild(modal);
+    try doc.addModalLayer(modal);
     var up = ui.MouseEvent{ .kind = .up, .button = .left, .x = 1, .y = 0 };
     _ = try window.dispatchMouseAt(&up);
     try std.testing.expectEqual(root, up.target.?);
@@ -44,7 +45,8 @@ test "Surface: pointer capture precedes a modal backdrop and release cannot clic
     _ = try window.dispatchMouseAt(&move);
     try std.testing.expectEqual(root, move.target.?);
     try std.testing.expectEqual(Pointer.default, window.pointer);
-    window.removeOverlay(layer);
+    doc.removeModalLayer(modal);
+    modal.remove();
     _ = try window.dispatchMouseAt(&move);
     try std.testing.expectEqual(button, move.target.?);
     try std.testing.expectEqual(Pointer.pointer, window.pointer);
@@ -264,22 +266,22 @@ test "Surface: registered overlay layers paint in z-index order and unregister c
     doc.setRoot(root);
     _ = try root.appendChild(try doc.createText("base"));
 
-    const Layer = struct {
-        ch: u21,
-        fn paint(context: *anyopaque, target: Surface.OverlayTarget) anyerror!void {
-            const self: *@This() = @ptrCast(@alignCast(context));
-            target.grid.putCodepoint(0, 0, self.ch, 1, .{});
-        }
-    };
-
-    var high = Layer{ .ch = 'H' };
-    var low = Layer{ .ch = 'L' };
-    var tied = Layer{ .ch = 'T' };
+    const high = try doc.createElement(.div);
+    try high.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .top = .{ .cells = 0 }, .width = .{ .cells = 1 }, .height = .{ .cells = 1 }, .z_index = 200 });
+    _ = try high.appendText("H");
+    const low = try doc.createElement(.div);
+    try low.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .top = .{ .cells = 0 }, .width = .{ .cells = 1 }, .height = .{ .cells = 1 }, .z_index = 100 });
+    _ = try low.appendText("L");
+    const tied = try doc.createElement(.div);
+    try tied.setStyle(.{ .position = .absolute, .left = .{ .cells = 0 }, .top = .{ .cells = 0 }, .width = .{ .cells = 1 }, .height = .{ .cells = 1 }, .z_index = 100 });
+    _ = try tied.appendText("T");
 
     try std.testing.expect(!surface.hasModalOverlay());
-    const reg_high = try surface.addOverlay(.{ .context = &high, .paint = Layer.paint, .z_index = 200, .modal = true });
-    const reg_low = try surface.addOverlay(.{ .context = &low, .paint = Layer.paint, .z_index = 100, .modal = true });
-    const reg_tied = try surface.addOverlay(.{ .context = &tied, .paint = Layer.paint, .z_index = 100 });
+    _ = try root.appendChild(high);
+    _ = try root.appendChild(low);
+    _ = try root.appendChild(tied);
+    try doc.addModalLayer(high);
+    try doc.addModalLayer(low);
 
     try surface.paintFrame();
     const first = try surface.grid().rowText(allocator, 0);
@@ -287,17 +289,19 @@ test "Surface: registered overlay layers paint in z-index order and unregister c
     try std.testing.expectEqualStrings("Hase", first);
 
     try std.testing.expect(surface.hasModalOverlay());
-    surface.removeOverlay(reg_high);
+    doc.removeModalLayer(high);
+    high.remove();
     try std.testing.expect(surface.hasModalOverlay());
     try surface.paintFrame();
     const second = try surface.grid().rowText(allocator, 0);
     defer allocator.free(second);
-    // Equal z_index preserves FIFO registration order, so `tied` paints over `low`.
+    // Equal z_index preserves DOM order, so `tied` paints over `low`.
     try std.testing.expectEqualStrings("Tase", second);
 
-    surface.removeOverlay(reg_low);
+    doc.removeModalLayer(low);
+    low.remove();
     try std.testing.expect(!surface.hasModalOverlay());
-    surface.removeOverlay(reg_tied);
+    tied.remove();
     try surface.paintFrame();
     const third = try surface.grid().rowText(allocator, 0);
     defer allocator.free(third);

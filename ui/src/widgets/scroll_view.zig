@@ -11,7 +11,7 @@
 //! `ScrollableElement` (`ScrollbarVisibility`, track/thumb/hover/active colors,
 //! track paging and thumb dragging). The scrollbar width is owned by
 //! `ScrollView`'s scrollbar API: `fitWidth` reserves it for an auto-sized box,
-//! `contentWidth`/`optimalWidth`/`paintBar` serve cell-grid lists, and callers
+//! `contentWidth`/`optimalWidth` compute viewport-minus-bar widths, and callers
 //! never add or subtract the bar themselves.
 //!
 //! A `ScrollView` owns no heap memory. The wheel listener stores `self` as its
@@ -34,7 +34,6 @@
 
 const std = @import("std");
 const dom = @import("../dom/dom.zig");
-const cell_mod = @import("../render/cell.zig");
 const scroll = @import("scroll.zig");
 const style = @import("../style/style.zig");
 
@@ -404,17 +403,6 @@ pub const ScrollView = struct {
         return self.content_width;
     }
 
-    /// Scrollbar colors for cell-grid list painting.
-    pub const ScrollbarColors = struct {
-        track: Color,
-        thumb: Color,
-    };
-
-    pub const default_bar_colors = ScrollbarColors{
-        .track = .{ .r = 30, .g = 32, .b = 40 },
-        .thumb = .{ .r = 105, .g = 108, .b = 122 },
-    };
-
     /// Width available to list content after reserving the vertical bar.
     pub fn contentWidth(total_width: usize, rows: usize, content_rows: usize) usize {
         if (!hasScrollbar(rows, content_rows) or total_width <= bar_width) return total_width;
@@ -424,31 +412,6 @@ pub const ScrollView = struct {
     /// Optimal width for a view whose widest content is `content_width`.
     pub fn optimalWidth(content_width: usize, rows: usize, content_rows: usize) usize {
         return content_width + if (hasScrollbar(rows, content_rows)) bar_width else 0;
-    }
-
-    /// Paints a cell-grid list's track and proportional thumb in the reserved
-    /// columns. The UI owns the bar width and its placement.
-    pub fn paintBar(
-        grid: *cell_mod.CellGrid,
-        viewport: style.Rect,
-        content_rows: usize,
-        scroll_top: f64,
-        colors: ScrollbarColors,
-    ) void {
-        const total_width = viewport.w.snap();
-        const rows = viewport.h.snap();
-        if (!hasScrollbar(rows, content_rows) or total_width <= bar_width) return;
-
-        const x: f64 = @floatFromInt(viewport.x.snap() + total_width - bar_width);
-        const y: f64 = @floatFromInt(viewport.y.snap());
-        const height: f64 = @floatFromInt(rows);
-        const total: f64 = @floatFromInt(content_rows);
-        const thumb_height = @max(@as(f64, 1), @round(height * height / total));
-        const offset = std.math.clamp(scroll_top, 0, total - height);
-        const thumb_top = @round((height - thumb_height) * offset / (total - height));
-
-        grid.fillRect(x, y, @floatFromInt(bar_width), height, .{ .bg = cell_mod.packColor(colors.track) });
-        grid.fillRect(x, y + thumb_top, @floatFromInt(bar_width), thumb_height, .{ .bg = cell_mod.packColor(colors.thumb) });
     }
 
     /// Full horizontal content extent.
