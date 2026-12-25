@@ -10,6 +10,7 @@
 //! limitation recorded in `ui/src/image/decode.zig`).
 
 const std = @import("std");
+const ui = @import("ui");
 
 /// Upstream `minScale` / `maxScale` and button factors.
 pub const min_scale: f64 = 0.5;
@@ -21,10 +22,9 @@ pub const zoom_out_factor: f64 = 0.8;
 /// lines (one wheel notch) apply the same 1.25 factor as the zoom-in button.
 pub const wheel_lines_per_step = 3.0;
 
-/// The kitty Unicode-placeholder table addresses 297 rows and columns. A
-/// zoomed image cannot occupy a larger grid, so its scale is bounded by both
-/// axes in addition to the upstream maximum.
-pub const terminal_grid_cells = 297;
+/// Maximum rendered image extent per axis supported by the active `ui`
+/// image backend (297 cells for kitty Unicode placeholders on terminal).
+pub const terminal_grid_cells = ui.image.max_grid_cells;
 
 pub const State = struct {
     scale: f64 = 1,

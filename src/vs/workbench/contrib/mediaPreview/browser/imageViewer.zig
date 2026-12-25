@@ -14,6 +14,7 @@
 // image copy and context menus remain open.
 
 const std = @import("std");
+const ui = @import("ui");
 
 pub const MIN_SCALE: f64 = 0.1;
 pub const MAX_SCALE: f64 = 20;
@@ -56,9 +57,9 @@ pub const CellRect = struct {
     rows: usize,
 };
 
-/// The kitty row/column diacritic table has 297 entries, so a rendered image
-/// grid cannot be addressed beyond this many cells on either axis.
-pub const max_rendered_cells: usize = 297;
+/// Maximum rendered image extent per axis supported by the active `ui`
+/// image backend.
+pub const max_rendered_cells: usize = ui.image.max_grid_cells;
 
 pub const SCALE_PINCH_FACTOR = 0.075;
 

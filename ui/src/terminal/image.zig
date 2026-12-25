@@ -35,6 +35,9 @@ pub const max_image_id: u32 = 0xFFFFFF;
 /// The diacritic table has 297 entries; a placement grid larger than that cannot
 /// be addressed and callers cap their rendered size to this value.
 pub const max_grid_index: usize = 296;
+/// Maximum number of layout cells addressable along either axis of a single
+/// placed image on the terminal backend.
+pub const max_grid_cells: usize = max_grid_index + 1;
 
 /// Measured terminal cell size. Only terminals that omit pixel geometry
 /// need the fallback. Inline line heights are computed from the contents.
