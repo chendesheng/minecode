@@ -20,7 +20,8 @@
 //! Cache metadata is protected by a mutex so the same cache can serve window
 //! fibers and platform worker threads; the mutex is never held across the
 //! network fetch. The fetch callback runs on the worker and receives the
-//! conditional request headers.
+//! conditional request headers. Each fetch holds a reference across suspension
+//! so closing a window or scene can drop its cache without waiting for I/O.
 
 const std = @import("std");
 const Io = std.Io;
@@ -785,6 +786,7 @@ const Bucket = struct {
 
 pub const Cache = struct {
     allocator: Allocator,
+    refs: std.atomic.Value(usize) = .init(1),
     max_bytes: usize,
     max_entries: usize,
     bytes: usize = 0,
@@ -810,6 +812,11 @@ pub const Cache = struct {
     }
 
     pub fn deinit(self: *Cache) void {
+        self.release();
+    }
+
+    fn release(self: *Cache) void {
+        if (self.refs.fetchSub(1, .acq_rel) != 1) return;
         self.clear();
         self.buckets.deinit(self.allocator);
         self.allocator.destroy(self);
@@ -842,6 +849,8 @@ pub const Cache = struct {
         request_headers: []const Header,
         now_ms: i64,
     ) !Response {
+        _ = self.refs.fetchAdd(1, .monotonic);
+        defer self.release();
         const key = stripFragment(url);
         const request_directives = parseRequestDirectives(request_headers);
         if (request_directives.no_store) {

@@ -15,8 +15,11 @@
 //! `setSrc` takes a `ui.WorkerIo`: the load runs as a fiber,
 //! blocking file/network I/O suspends to the worker while the completion
 //! resumes on the window thread, so the cache, terminal runtime and layout can
-//! be touched safely. A plain `std.Io` performs the load inline on the caller's
-//! thread, which is convenient for tests and offline tools.
+//! be touched safely. Like WebKit's DocumentLoader stopping subresources on
+//! detach, the store cancels the outgoing runtime's loads. Fetches retain the
+//! cache while suspended, so changing scenes need not wait for the network.
+//! A plain `std.Io` performs the load inline on the caller's thread, which is
+//! convenient for tests and offline tools.
 //!
 //! The library does not force a network policy: the default remote fetch uses
 //! `std.http` with no proxy or deadline, and a host can install `remote_fetch`
@@ -83,12 +86,14 @@ pub const Entry = struct {
 pub const Store = struct {
     allocator: Allocator,
     base_path: []u8 = &.{},
-    runtime_listener: kitty.RuntimeListener = .{ .changed = runtimeChanged },
+    runtime_listener: kitty.RuntimeListener = .{ .changed = runtimeChanged, .will_destroy = runtimeWillDestroy },
     remote_fetch: ?Fetch = null,
     entries: std.StringHashMapUnmanaged(*Entry) = .empty,
     /// Raw `src` (trimmed) to normalized key, so repeated `src` lookups do not
     /// re-resolve or re-allocate.
     keys: std.StringHashMapUnmanaged([]u8) = .empty,
+    /// Keys belong to the loads. Detaching removes their registrations while
+    /// the fibers still own their keys until the workers return.
     loading: std.StringHashMapUnmanaged(void) = .empty,
     failed: std.StringHashMapUnmanaged(void) = .empty,
     group: Io.Group = .init,
@@ -132,8 +137,7 @@ pub const Store = struct {
         self.keys.deinit(self.allocator);
         self.clearFailed();
         self.failed.deinit(self.allocator);
-        var load_it = self.loading.iterator();
-        while (load_it.next()) |entry| self.allocator.free(entry.key_ptr.*);
+        std.debug.assert(self.loading.count() == 0);
         self.loading.deinit(self.allocator);
         if (self.base_path.len > 0) self.allocator.free(self.base_path);
         self.allocator.destroy(self);
@@ -145,6 +149,17 @@ pub const Store = struct {
         if (self.on_runtime_change) |wake| wake.notify(wake.context);
     }
 
+    fn runtimeWillDestroy(listener: *kitty.RuntimeListener) void {
+        const self: *Store = @fieldParentPtr("runtime_listener", listener);
+        self.detachLoads();
+    }
+
+    fn detachLoads(self: *Store) void {
+        const io = self.group_io orelse return;
+        WorkerIo.cancelCurrentTasks(io, &self.group);
+        self.loading.clearRetainingCapacity();
+    }
+
     pub fn imageRuntime(self: *const Store) ?*kitty.Runtime {
         return self.runtime_listener.runtime;
     }
@@ -153,6 +168,7 @@ pub const Store = struct {
         if (self.imageRuntime() == runtime) return;
         // A different terminal runtime owns a different id space; drop the old
         // uploads on the old runtime before adopting the new one.
+        self.detachLoads();
         self.clearEntries();
         self.runtime_listener.attach(runtime);
         self.invalidateLayout();
@@ -481,7 +497,10 @@ pub const Store = struct {
     }
 
     fn failLoading(self: *Store, owned_key: []u8) void {
-        _ = self.loading.fetchRemove(owned_key);
+        // A new runtime may already be loading the same URL.
+        if (self.loading.getKey(owned_key)) |current| {
+            if (current.ptr == owned_key.ptr) _ = self.loading.remove(owned_key);
+        }
         self.allocator.free(owned_key);
     }
 
@@ -540,28 +559,18 @@ pub const Store = struct {
     }
 
     fn runAsyncLoad(self: *Store, owned_key: []u8, io: Io) Io.Cancelable!void {
-        const bytes = self.readBytes(self.allocator, owned_key, io) catch |err| switch (err) {
-            error.Canceled => {
-                self.failLoading(owned_key);
-                return error.Canceled;
-            },
-            else => {
-                self.markFailed(owned_key);
-                self.failLoading(owned_key);
-                return;
-            },
-        };
-        defer self.allocator.free(bytes);
-        if (bytes.len == 0 or bytes.len > decode.max_file_bytes) {
-            self.markFailed(owned_key);
-            self.failLoading(owned_key);
-            return;
-        }
-        const decoded = WorkerIo.workerCall(io, decode.decodeForDisplay, .{ self.allocator, bytes }) catch {
+        errdefer self.failLoading(owned_key);
+        try io.checkCancel();
+        var decoded = self.load(self.allocator, owned_key, io) catch |err| {
+            if (err == error.Canceled) return error.Canceled;
+            try io.checkCancel();
             self.markFailed(owned_key);
             self.failLoading(owned_key);
             return;
         };
+        // A worker can finish successfully even after cancellation was requested.
+        errdefer decoded.deinit(self.allocator);
+        try io.checkCancel();
         self.finish(owned_key, owned_key, decoded);
     }
 
@@ -572,6 +581,7 @@ pub const Store = struct {
     fn load(self: *Store, allocator: Allocator, key: []const u8, io: Io) !decode.Decoded {
         const bytes = try self.readBytes(allocator, key, io);
         defer allocator.free(bytes);
+        if (WorkerIo.isWorkerIo(io)) try io.checkCancel();
         if (bytes.len == 0) return error.Empty;
         if (bytes.len > decode.max_file_bytes) return error.ImageTooLarge;
         return WorkerIo.workerCall(io, decode.decodeForDisplay, .{ allocator, bytes });
@@ -589,7 +599,7 @@ pub const Store = struct {
         if (isRemote(key)) {
             const transport = self.remote_fetch orelse Fetch{ .context = self, .fetch = httpFetch };
             const now_ms = std.Io.Timestamp.now(io, .real).toMilliseconds();
-            if (self.httpCache(io)) |cache| {
+            if (try self.httpCache(io)) |cache| {
                 var response = try cache.fetch(allocator, io, transport, key, &.{}, now_ms);
                 defer response.deinit(allocator);
                 if (!(response.status >= 200 and response.status < 300)) return error.HttpStatus;
@@ -617,7 +627,7 @@ pub const Store = struct {
 
     /// The HTTP cache is owned by the runtime so every store on that runtime
     /// shares responses (all Markdown previews in a window, for example).
-    fn httpCache(self: *Store, io: Io) ?*http_cache.Cache {
+    fn httpCache(self: *Store, io: Io) Io.Cancelable!?*http_cache.Cache {
         const runtime = self.imageRuntime() orelse return null;
         // Remote image loads run concurrently on the worker group. Creating the
         // shared cache with a plain null check lets two loads allocate a cache
@@ -626,6 +636,10 @@ pub const Store = struct {
         // losers.
         if (@atomicLoad(?*http_cache.Cache, &runtime.http_cache, .acquire)) |cache| return cache;
         const created = http_cache.Cache.init(runtime.allocator, http_cache.default_max_bytes, io) catch return null;
+        // Initializing the random salt can suspend before publication. The
+        // old runtime may already have been destroyed when the fiber resumes.
+        errdefer created.deinit();
+        if (WorkerIo.isWorkerIo(io)) try io.checkCancel();
         return runtime.publishHttpCache(created);
     }
 

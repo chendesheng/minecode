@@ -343,6 +343,73 @@ test "image loader: remote sources share the runtime HTTP cache" {
     try std.testing.expectEqual(@as(usize, 1), fake.calls);
 }
 
+test "image loader: switching gallery scenes during a remote fetch releases the old runtime safely" {
+    const allocator = std.testing.allocator;
+    const url = "https://example.test/pic.png";
+    const png = try pngBytes(allocator);
+    defer allocator.free(png);
+    var fake = Fake{ .body = png };
+    var worker = try ui.WorkerIo.init(allocator, std.testing.io, .{});
+    defer worker.deinit();
+    var surface = try ui.Window.init(allocator, .{ .cols = 4, .rows = 2 });
+    defer surface.deinit();
+    const images = surface.document().images;
+    images.setRemoteFetch(fake.impl());
+    const before = images.generation;
+
+    {
+        var scene = ui.image.Runtime.init(allocator);
+        defer scene.deinit();
+        // Pre-create the cache so the first dispatch suspends inside Cache.fetch,
+        // not while obtaining the random salt for Cache.init.
+        _ = scene.publishHttpCache(try Cache.init(allocator, 4096, std.testing.io));
+        surface.setImageRuntime(&scene);
+        errdefer images.cancelPending();
+        try std.testing.expectEqual(ui.ImageStatus.loading, images.request(url, worker.io()));
+        try std.testing.expect(worker.dispatch());
+        surface.setImageRuntime(null);
+        try std.testing.expectEqual(ui.ImageStatus.unknown, images.statusForSrc(url));
+        try std.testing.expectEqual(before, images.generation);
+        // Switching scenes must not wait for the network worker to finish.
+        try std.testing.expect(images.group.token.load(.acquire) != null);
+    }
+
+    var next = ui.image.Runtime.init(allocator);
+    defer next.deinit();
+    surface.setImageRuntime(&next);
+    var retry = Fake{ .body = png };
+    images.setRemoteFetch(retry.impl());
+    try std.testing.expectEqual(ui.ImageStatus.loading, images.request(url, worker.io()));
+    try images.group.await(worker.io());
+    try std.testing.expectEqual(ui.ImageStatus.ready, images.statusForSrc(url));
+    try std.testing.expectEqual(before + 1, images.generation);
+    try std.testing.expectEqual(1, fake.calls);
+    try std.testing.expectEqual(1, retry.calls);
+}
+
+test "image loader: destroying an attached runtime cancels loads during cache creation" {
+    const allocator = std.testing.allocator;
+    var worker = try ui.WorkerIo.init(allocator, std.testing.io, .{});
+    defer worker.deinit();
+    const images = try ui.ImageStore.init(allocator, null, "");
+    defer images.deinit();
+    var fake = Fake{};
+    images.setRemoteFetch(fake.impl());
+    const url = "https://example.test/loading.png";
+    {
+        var runtime = ui.image.Runtime.init(allocator);
+        defer runtime.deinit();
+        images.setRuntime(&runtime);
+        try std.testing.expectEqual(ui.ImageStatus.loading, images.request(url, worker.io()));
+        // The first load suspends to initialize the cache's random salt.
+        try std.testing.expect(worker.dispatch());
+    }
+    try std.testing.expect(images.imageRuntime() == null);
+    try images.group.await(worker.io());
+    try std.testing.expectEqual(ui.ImageStatus.unknown, images.statusForSrc(url));
+    try std.testing.expectEqual(0, fake.calls);
+}
+
 test "http cache: HeaderList packing, aliasing, compaction and O(1) LRU order" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

@@ -390,6 +390,8 @@ pub const RuntimeListener = struct {
     runtime: ?*Runtime = null,
     node: std.DoublyLinkedList.Node = .{},
     changed: *const fn (*RuntimeListener) void,
+    /// Release borrowed runtime resources before automatic detachment.
+    will_destroy: ?*const fn (*RuntimeListener) void = null,
 
     pub fn attach(self: *RuntimeListener, runtime: ?*Runtime) void {
         if (self.runtime == runtime) return;
@@ -459,6 +461,7 @@ pub const Runtime = struct {
     pub fn deinit(self: *Runtime) void {
         while (self.listeners.first) |node| {
             const listener: *RuntimeListener = @fieldParentPtr("node", node);
+            if (listener.will_destroy) |release| release(listener);
             listener.attach(null);
         }
         self.beginPaint();
