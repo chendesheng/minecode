@@ -11,6 +11,9 @@ pub const IWordAtPosition = struct {
     endColumn: usize,
 };
 
+pub const default_word_pattern_source =
+    "(-?\\d*\\.\\d\\w*)|([^\\`\\~\\!\\@\\#\\$\\%\\^\\&\\*\\(\\)\\-\\=\\+\\[\\{\\]\\}\\\\\\|\\;\\:\\'\\\"\\,\\.\\<\\>\\/\\?\\s]+)";
+
 fn createWordRegExp(allowInWords: []const u8) RegExp {
     var source: std.ArrayList(u8) = .empty;
     defer source.deinit(std.heap.page_allocator);

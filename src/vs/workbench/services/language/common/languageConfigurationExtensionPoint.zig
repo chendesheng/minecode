@@ -66,10 +66,55 @@ pub fn loadText(arena: Allocator, text: []const u8) !LanguageConfiguration {
             };
         }
     }
+    if (object.get("wordPattern")) |word_pattern| {
+        const parsed = parseWordPattern(arena, word_pattern) catch null;
+        if (parsed) |wp| {
+            config.wordPattern = wp.regex;
+            config.wordPatternSource = wp.source;
+            config.wordPatternFlags = wp.flags;
+        }
+    }
     if (object.get("indentationRules")) |rules| {
         if (rules == .object) config.indentationRules = try parseIndentationRules(rules.object);
     }
     return config;
+}
+
+const ParsedWordPattern = struct {
+    regex: ?RegExp,
+    source: []const u8,
+    flags: []const u8,
+};
+
+fn parseWordPattern(arena: Allocator, value: std.json.Value) !?ParsedWordPattern {
+    switch (value) {
+        .string => |pattern| {
+            if (pattern.len == 0) return null;
+            const source = try arena.dupe(u8, pattern);
+            return .{
+                .regex = RegExp.init(pattern, .{}) catch null,
+                .source = source,
+                .flags = "g",
+            };
+        },
+        .object => |obj| {
+            const pattern = stringField(obj, "pattern") orelse return null;
+            if (pattern.len == 0) return null;
+            const raw_flags = stringField(obj, "flags") orelse "";
+            const ignore_case = std.mem.indexOfScalar(u8, raw_flags, 'i') != null;
+            const source = try arena.dupe(u8, pattern);
+            const flags = if (std.mem.indexOfScalar(u8, raw_flags, 'g') != null)
+                try arena.dupe(u8, raw_flags)
+            else
+                try std.fmt.allocPrint(arena, "{s}g", .{raw_flags});
+            return .{
+                .regex = RegExp.init(pattern, .{ .ignore_case = ignore_case }) catch null,
+                .source = source,
+                .flags = flags,
+            };
+        },
+        else => return null,
+    }
 }
 
 fn parseIndentationRules(object: std.json.ObjectMap) !IndentationRule {
@@ -83,8 +128,16 @@ fn parseIndentationRules(object: std.json.ObjectMap) !IndentationRule {
 
 fn parseRegExp(object: std.json.ObjectMap, name: []const u8) !?RegExp {
     const value = object.get(name) orelse return null;
-    if (value != .string) return null;
-    return RegExp.init(value.string, .{}) catch null;
+    return switch (value) {
+        .string => |pattern| RegExp.init(pattern, .{}) catch null,
+        .object => |obj| blk: {
+            const pattern = stringField(obj, "pattern") orelse break :blk null;
+            const raw_flags = stringField(obj, "flags") orelse "";
+            const ignore_case = std.mem.indexOfScalar(u8, raw_flags, 'i') != null;
+            break :blk RegExp.init(pattern, .{ .ignore_case = ignore_case }) catch null;
+        },
+        else => null,
+    };
 }
 
 fn parseComments(arena: Allocator, object: std.json.ObjectMap) !CommentRule {

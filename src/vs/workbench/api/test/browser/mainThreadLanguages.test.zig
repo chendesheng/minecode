@@ -43,3 +43,38 @@ test "MainThreadLanguages: replace, filter, order and dispose language statuses"
     try std.testing.expectEqual(@as(usize, 1), items.len);
     try std.testing.expectEqualStrings("other", items[0].id);
 }
+
+test "MainThreadLanguages: $getLanguages and attach push registered language IDs" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const WorkbenchLanguageCatalog = @import("../../../services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog;
+
+    var service = service_mod.LanguageStatusService.init(allocator);
+    defer service.deinit();
+    const catalog = try WorkbenchLanguageCatalog.create(allocator, io);
+    defer catalog.deinit();
+
+    const Spy = struct {
+        pushes: usize = 0,
+        last_count: usize = 0,
+        fn accept(ctx: *anyopaque, ids: []const []const u8) anyerror!void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.pushes += 1;
+            self.last_count = ids.len;
+        }
+    };
+    var spy = Spy{};
+    var actor = actor_mod.MainThreadLanguages.init(allocator, service.interface());
+    defer actor.deinit();
+    actor.language_catalog = catalog;
+    actor.host = .{ .context = &spy, .accept_language_ids = Spy.accept };
+    try actor.attach();
+    try std.testing.expectEqual(@as(usize, 1), spy.pushes);
+    try std.testing.expect(spy.last_count >= 1);
+
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const reply = try actor.invokeWithArena("$getLanguages", &.{}, arena.allocator());
+    try std.testing.expect(reply == .json and reply.json == .array);
+    try std.testing.expectEqual(spy.last_count, reply.json.array.items.len);
+}

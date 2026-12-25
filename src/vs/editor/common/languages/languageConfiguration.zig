@@ -35,6 +35,11 @@ pub const LanguageConfiguration = struct {
     // * e.g.: A regex that matches anything except known separators (and dot is allowed to occur in a floating point number):
     //   /(-?\d*\.\d\w*)|([^\`\~\!\@\#\%\^\&\*\(\)\-\=\+\[\{\]\}\\\|\;\:\'\"\,\.\<\>\/\?\s]+)/g
     wordPattern: ?RegExp,
+    /// Original regex source and flags for `wordPattern`, preserved so
+    /// `MainThreadLanguageFeatures.$setWordDefinitions` can forward the exact
+    /// JS RegExp definition to the extension host.
+    wordPatternSource: ?[]const u8 = null,
+    wordPatternFlags: ?[]const u8 = null,
     // The language's indentation settings.
     indentationRules: ?IndentationRule,
     // The language's rules to be evaluated when pressing Enter.

@@ -36,6 +36,7 @@ const std_uri = @import("../../../base/common/stdUri.zig");
 const position_converter = @import("../common/positionConverter.zig");
 const workspace_symbols = @import("../../contrib/search/common/search.zig");
 const features_mod = @import("../../../editor/common/services/languageFeaturesService.zig");
+const WorkbenchLanguageCatalog = @import("../../services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog;
 
 pub const ProviderError = error{
     RequestFailed,
@@ -58,9 +59,9 @@ pub const HostProxy = struct {
     request_async: ?*const fn (context: *anyopaque, method: []const u8, args: []const rpc.Arg, callback: rpc.ReplyCallback) anyerror!IDisposable = null,
 };
 
-const timeout_hover_ms: u32 = 750;
-const timeout_default_ms: u32 = 1500;
-const timeout_format_ms: u32 = 2000;
+const timeout_hover_ms: u32 = 5_000;
+const timeout_default_ms: u32 = 10_000;
+const timeout_format_ms: u32 = 10_000;
 
 const Registration = struct {
     owner: *MainThreadLanguageFeatures,
@@ -690,6 +691,9 @@ pub const MainThreadLanguageFeatures = struct {
     /// the editor-facing range UTF-8 when a reference points to another file.
     text_model_resolver: ?resolver.ITextModelService = null,
     workspace_symbol_registry: ?*workspace_symbols.WorkspaceSymbolProviderRegistry = null,
+    language_catalog: ?*WorkbenchLanguageCatalog = null,
+    catalog_listener: ?usize = null,
+    language_config_handles: std.AutoHashMapUnmanaged(u32, void) = .empty,
     registrations: std.AutoHashMap(u32, *Registration),
     code_lens_events: std.AutoHashMap(u32, *CodeLensState),
     folding_events: std.AutoHashMap(u32, *FoldingState),
@@ -731,7 +735,46 @@ pub const MainThreadLanguageFeatures = struct {
         return self.inline_completions_on_did_change.contains(handle);
     }
 
+    pub fn attachWordDefinitions(self: *MainThreadLanguageFeatures) !void {
+        const catalog = self.language_catalog orelse return;
+        if (self.catalog_listener == null) {
+            self.catalog_listener = try catalog.on_did_change.listen(self, onLanguageCatalogChanged);
+        }
+        try self.pushAllWordDefinitions();
+    }
+
+    fn onLanguageCatalogChanged(_: void, self: *MainThreadLanguageFeatures) !void {
+        self.pushAllWordDefinitions() catch {};
+    }
+
+    fn pushAllWordDefinitions(self: *MainThreadLanguageFeatures) !void {
+        const catalog = self.language_catalog orelse return;
+        var arena_instance = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena_instance.deinit();
+        const a = arena_instance.allocator();
+        const ids = try catalog.getRegisteredLanguageIds(a);
+        var dtos = std.json.Array.init(a);
+        for (ids) |id| {
+            const def = try catalog.getWordDefinition(a, id);
+            var item: std.json.ObjectMap = .empty;
+            try item.put(a, "languageId", .{ .string = id });
+            try item.put(a, "regexSource", .{ .string = def.source });
+            try item.put(a, "regexFlags", .{ .string = def.flags });
+            try dtos.append(.{ .object = item });
+        }
+        try self.proxy.notify(self.proxy.context, "$setWordDefinitions", &.{.{ .json = .{ .array = dtos } }});
+    }
+
     pub fn deinit(self: *MainThreadLanguageFeatures) void {
+        if (self.catalog_listener) |id| {
+            if (self.language_catalog) |catalog| catalog.on_did_change.unlisten(id);
+            self.catalog_listener = null;
+        }
+        if (self.language_catalog) |catalog| {
+            var config_it = self.language_config_handles.keyIterator();
+            while (config_it.next()) |handle| catalog.removeRuntimeConfiguration(handle.*);
+        }
+        self.language_config_handles.deinit(self.allocator);
         while (self.model_position_commands.items.len != 0) self.model_position_commands.items[self.model_position_commands.items.len - 1].dispose();
         self.model_position_commands.deinit(self.allocator);
         while (self.code_action_commands.items.len != 0) self.code_action_commands.items[self.code_action_commands.items.len - 1].dispose();
@@ -872,10 +915,41 @@ pub const MainThreadLanguageFeatures = struct {
         if (std.mem.eql(u8, method, "$unregister")) {
             const handle = handleArg(args) orelse return error.InvalidArguments;
             if (self.registrations.fetchRemove(handle)) |entry| self.destroyRegistration(entry.value);
+            if (self.language_config_handles.fetchRemove(handle) != null) {
+                if (self.language_catalog) |catalog| catalog.removeRuntimeConfiguration(handle);
+            }
             if (self.code_lens_events.fetchRemove(handle)) |entry| entry.value.event_handle = null;
             if (self.folding_events.fetchRemove(handle)) |entry| entry.value.event_handle = null;
             if (self.semantic_events.fetchRemove(handle)) |entry| entry.value.event_handle = null;
             if (self.inlay_events.fetchRemove(handle)) |entry| entry.value.event_handle = null;
+            return .empty;
+        }
+        if (std.mem.eql(u8, method, "$setLanguageConfiguration")) {
+            const handle = handleArg(args) orelse return error.InvalidArguments;
+            const language_id = stringArg(args, 1);
+            if (language_id.len == 0) return error.InvalidArguments;
+            const config_json = jsonArg(args, 2) orelse return .empty;
+            if (config_json != .object) return .empty;
+            const catalog = self.language_catalog orelse return .empty;
+            var word_source: ?[]const u8 = null;
+            var word_flags: ?[]const u8 = null;
+            if (config_json.object.get("wordPattern")) |wp| {
+                if (wp == .object) {
+                    if (wp.object.get("pattern")) |pat| if (pat == .string and pat.string.len > 0) {
+                        word_source = pat.string;
+                        if (wp.object.get("flags")) |fl| if (fl == .string) {
+                            word_flags = fl.string;
+                        };
+                    };
+                } else if (wp == .string and wp.string.len > 0) {
+                    word_source = wp.string;
+                    word_flags = "g";
+                }
+            }
+            const serialized = try std.json.Stringify.valueAlloc(arena, config_json, .{});
+            try self.language_config_handles.put(self.allocator, handle, {});
+            errdefer _ = self.language_config_handles.remove(handle);
+            try catalog.setRuntimeConfiguration(handle, language_id, serialized, word_source, word_flags);
             return .empty;
         }
         if (std.mem.eql(u8, method, "$registerInlineCompletionsSupport")) {

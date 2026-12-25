@@ -923,3 +923,72 @@ test "mainThreadLanguageFeatures: inline completion change events require suppor
     _ = try actor.invoke("$emitInlineCompletionsChange", &change_args, null, scratch);
     try std.testing.expectEqual(@as(usize, 1), receiver.count);
 }
+
+test "MainThreadLanguageFeatures: pushes $setWordDefinitions and supports $setLanguageConfiguration" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const WorkbenchLanguageCatalog = @import("../../../services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog;
+
+    var features = LanguageFeaturesService.init(allocator);
+    defer features.deinit();
+    const catalog = try WorkbenchLanguageCatalog.create(allocator, io);
+    defer catalog.deinit();
+
+    const Spy = struct {
+        push_count: usize = 0,
+        last_plaintext_pattern: ?[]u8 = null,
+        allocator: std.mem.Allocator,
+
+        fn request(_: *anyopaque, _: std.mem.Allocator, _: []const u8, _: []const rpc.Arg, _: ?@import("../../../../base/common/cancellation.zig").CancellationToken, _: u32) anyerror!std.json.Value {
+            return .null;
+        }
+        fn notify(ctx: *anyopaque, method: []const u8, args: []const rpc.Arg) anyerror!void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            if (!std.mem.eql(u8, method, "$setWordDefinitions")) return;
+            self.push_count += 1;
+            if (args.len > 0 and args[0] == .json and args[0].json == .array) {
+                for (args[0].json.array.items) |item| {
+                    if (item != .object) continue;
+                    const id = item.object.get("languageId") orelse continue;
+                    const src = item.object.get("regexSource") orelse continue;
+                    if (id == .string and std.mem.eql(u8, id.string, "plaintext") and src == .string) {
+                        if (self.last_plaintext_pattern) |old| self.allocator.free(old);
+                        self.last_plaintext_pattern = try self.allocator.dupe(u8, src.string);
+                    }
+                }
+            }
+        }
+    };
+
+    var spy = Spy{ .allocator = allocator };
+    defer if (spy.last_plaintext_pattern) |p| allocator.free(p);
+
+    var actor = try MainThreadLanguageFeatures.init(allocator, &features, .{
+        .context = &spy,
+        .request = Spy.request,
+        .notify = Spy.notify,
+    });
+    defer actor.deinit();
+    actor.language_catalog = catalog;
+    try actor.attachWordDefinitions();
+
+    try std.testing.expectEqual(@as(usize, 1), spy.push_count);
+    try std.testing.expect(spy.last_plaintext_pattern != null);
+
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const scratch = arena.allocator();
+    const cfg = try std.json.parseFromSliceLeaky(std.json.Value, scratch, "{\"wordPattern\":{\"pattern\":\"[a-z_]+\",\"flags\":\"i\"},\"comments\":{\"lineComment\":\"#\"}}", .{});
+    const set_args = [_]rpc.Arg{
+        .{ .json = .{ .integer = 42 } },
+        .{ .json = .{ .string = "plaintext" } },
+        .{ .json = cfg },
+    };
+    _ = try actor.invoke("$setLanguageConfiguration", &set_args, null, scratch);
+    try std.testing.expectEqual(@as(usize, 2), spy.push_count);
+    try std.testing.expectEqualStrings("[a-z_]+", spy.last_plaintext_pattern.?);
+
+    _ = try actor.invoke("$unregister", &.{.{ .json = .{ .integer = 42 } }}, null, scratch);
+    try std.testing.expectEqual(@as(usize, 3), spy.push_count);
+    try std.testing.expect(!std.mem.eql(u8, "[a-z_]+", spy.last_plaintext_pattern.?));
+}

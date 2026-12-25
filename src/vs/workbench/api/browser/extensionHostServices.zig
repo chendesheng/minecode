@@ -63,6 +63,7 @@ pub const Services = struct {
     secrets: ?*secrets.SecretStorageService = null,
     storage: storage.IStorageService,
     theme_service: ?@import("../../../platform/theme/common/themeService.zig").IThemeService = null,
+    language_catalog: ?*@import("../../services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog = null,
 
     pub fn workspaceFolderPath(self: Services) ?[]const u8 {
         const folders = self.workspace.getWorkspace().folders.items;

@@ -45,7 +45,27 @@ pub const WorkbenchLanguageCatalog = struct {
     bundled_languages: []const ILanguageExtensionPoint = &.{},
     contributed_languages: []const ILanguageExtensionPoint = &.{},
     configuration_cache: std.StringHashMapUnmanaged(?ConfigurationEntry) = .empty,
+    runtime_configs: std.AutoHashMapUnmanaged(u32, RuntimeConfig) = .empty,
     interface_value: editor_catalog.LanguageCatalog = undefined,
+
+    pub const WordDefinition = struct {
+        source: []const u8,
+        flags: []const u8,
+    };
+
+    const RuntimeConfig = struct {
+        language_id: []u8,
+        json_text: []u8,
+        word_source: ?[]u8 = null,
+        word_flags: ?[]u8 = null,
+
+        fn deinit(self: *RuntimeConfig, allocator: Allocator) void {
+            allocator.free(self.language_id);
+            allocator.free(self.json_text);
+            if (self.word_source) |source| allocator.free(source);
+            if (self.word_flags) |flags| allocator.free(flags);
+        }
+    };
 
     const ConfigurationSource = union(enum) {
         /// JSONC text loaded from a contributed `language-configuration.json`
@@ -105,6 +125,9 @@ pub const WorkbenchLanguageCatalog = struct {
         self.on_will_dispose.deinit();
         self.grammar_point.deinit();
         self.on_did_change.deinit();
+        var runtime_it = self.runtime_configs.valueIterator();
+        while (runtime_it.next()) |entry| entry.deinit(self.allocator);
+        self.runtime_configs.deinit(self.allocator);
         self.configuration_cache.deinit(self.allocator);
         self.installed_arena.deinit();
         self.arena.deinit();
@@ -248,6 +271,122 @@ pub const WorkbenchLanguageCatalog = struct {
         try language_service.setDynamicLanguages(self.bundled_languages, self.contributed_languages);
     }
 
+    /// Registers a runtime language configuration override (from
+    /// `MainThreadLanguageFeatures.$setLanguageConfiguration`), firing
+    /// `on_did_change` so open documents and word definitions refresh.
+    pub fn setRuntimeConfiguration(
+        self: *WorkbenchLanguageCatalog,
+        handle: u32,
+        language_id: []const u8,
+        json_text: []const u8,
+        word_source: ?[]const u8,
+        word_flags: ?[]const u8,
+    ) !void {
+        const owned_lang = try self.allocator.dupe(u8, language_id);
+        errdefer self.allocator.free(owned_lang);
+        const owned_json = try self.allocator.dupe(u8, json_text);
+        errdefer self.allocator.free(owned_json);
+        const owned_source = if (word_source) |s| try self.allocator.dupe(u8, s) else null;
+        errdefer if (owned_source) |s| self.allocator.free(s);
+        const owned_flags = if (word_flags) |f| try self.allocator.dupe(u8, f) else null;
+        errdefer if (owned_flags) |f| self.allocator.free(f);
+
+        const gop = try self.runtime_configs.getOrPut(self.allocator, handle);
+        if (gop.found_existing) gop.value_ptr.deinit(self.allocator);
+        gop.value_ptr.* = .{
+            .language_id = owned_lang,
+            .json_text = owned_json,
+            .word_source = owned_source,
+            .word_flags = owned_flags,
+        };
+        try self.on_did_change.fire({});
+    }
+
+    pub fn removeRuntimeConfiguration(self: *WorkbenchLanguageCatalog, handle: u32) void {
+        if (self.runtime_configs.fetchRemove(handle)) |entry| {
+            var value = entry.value;
+            value.deinit(self.allocator);
+            self.on_did_change.fire({}) catch {};
+        }
+    }
+
+    pub fn isRegisteredLanguageId(self: *const WorkbenchLanguageCatalog, language_id: []const u8) bool {
+        if (std.mem.eql(u8, language_id, "plaintext")) return true;
+        for (self.bundled_languages) |lang| if (std.mem.eql(u8, lang.id, language_id)) return true;
+        for (self.contributed_languages) |lang| if (std.mem.eql(u8, lang.id, language_id)) return true;
+        return false;
+    }
+
+    pub fn getRegisteredLanguageIds(self: *const WorkbenchLanguageCatalog, arena: Allocator) ![]const []const u8 {
+        var seen: std.StringHashMapUnmanaged(void) = .empty;
+        var ids: std.ArrayList([]const u8) = .empty;
+        try seen.put(arena, "plaintext", {});
+        try ids.append(arena, "plaintext");
+        for (self.bundled_languages) |lang| {
+            if (!seen.contains(lang.id)) {
+                try seen.put(arena, lang.id, {});
+                try ids.append(arena, lang.id);
+            }
+        }
+        for (self.contributed_languages) |lang| {
+            if (!seen.contains(lang.id)) {
+                try seen.put(arena, lang.id, {});
+                try ids.append(arena, lang.id);
+            }
+        }
+        return ids.toOwnedSlice(arena);
+    }
+
+    /// Resolves the JS-compatible word-definition regex for `language_id`.
+    /// Checks runtime overrides first (highest handle wins), then declarative
+    /// `language-configuration.json` files, falling back to VS Code's default
+    /// word pattern.
+    pub fn getWordDefinition(self: *WorkbenchLanguageCatalog, arena: Allocator, language_id: []const u8) !WordDefinition {
+        const default_source = @import("../../../../editor/common/core/wordHelper.zig").default_word_pattern_source;
+        var best_handle: ?u32 = null;
+        var best_runtime: ?*const RuntimeConfig = null;
+        var it = self.runtime_configs.iterator();
+        while (it.next()) |entry| {
+            if (!std.mem.eql(u8, entry.value_ptr.language_id, language_id)) continue;
+            if (entry.value_ptr.word_source == null) continue;
+            if (best_handle == null or entry.key_ptr.* > best_handle.?) {
+                best_handle = entry.key_ptr.*;
+                best_runtime = entry.value_ptr;
+            }
+        }
+        if (best_runtime) |rt| {
+            return .{
+                .source = try arena.dupe(u8, rt.word_source.?),
+                .flags = try arena.dupe(u8, rt.word_flags orelse "g"),
+            };
+        }
+        if (try self.getOrLoadConfiguration(language_id)) |entry| {
+            switch (entry.source) {
+                .text => |text| {
+                    var parsed = language_config_point.loadText(arena, text) catch null;
+                    if (parsed) |*cfg| {
+                        defer cfg.deinit();
+                        if (cfg.wordPatternSource) |source| {
+                            return .{
+                                .source = source,
+                                .flags = cfg.wordPatternFlags orelse "g",
+                            };
+                        }
+                    }
+                },
+                .value => |val| {
+                    if (val.wordPatternSource) |source| {
+                        return .{
+                            .source = source,
+                            .flags = val.wordPatternFlags orelse "g",
+                        };
+                    }
+                },
+            }
+        }
+        return .{ .source = default_source, .flags = "g" };
+    }
+
     fn configureLanguage(context: *anyopaque, arena: Allocator, language_id: []const u8) anyerror!?LanguageConfiguration {
         const self: *WorkbenchLanguageCatalog = @ptrCast(@alignCast(context));
         try self.grammar_point.recordLanguage(language_id);
@@ -255,6 +394,19 @@ pub const WorkbenchLanguageCatalog = struct {
             text_mate.requestTokenizer(self.io, language_id);
         } else if (self.registry) |registry| {
             if (registry.grammarForLanguage(language_id)) |grammar| self.registerGrammar(grammar);
+        }
+        var best_handle: ?u32 = null;
+        var best_json: ?[]const u8 = null;
+        var it = self.runtime_configs.iterator();
+        while (it.next()) |entry| {
+            if (!std.mem.eql(u8, entry.value_ptr.language_id, language_id)) continue;
+            if (best_handle == null or entry.key_ptr.* > best_handle.?) {
+                best_handle = entry.key_ptr.*;
+                best_json = entry.value_ptr.json_text;
+            }
+        }
+        if (best_json) |json_text| {
+            if (language_config_point.loadText(arena, json_text) catch null) |cfg| return cfg;
         }
         const entry = (try self.getOrLoadConfiguration(language_id)) orelse return null;
         return switch (entry.source) {

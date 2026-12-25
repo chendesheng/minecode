@@ -294,6 +294,8 @@ pub const Extensions = struct {
         if (self.logger_actor) |*actor| try actor.attach();
         if (self.theming_actor) |*actor| try actor.attach();
         if (self.telemetry_actor) |*actor| try actor.attach();
+        if (self.languages_actor) |*actor| try actor.attach();
+        if (self.language_features_actor) |*actor| try actor.attachWordDefinitions();
         if (self.file_events_actor) |*actor| try actor.attach();
         if (self.testing_actor) |*actor| try actor.attach();
         if (self.scm_actor) |*actor| try actor.attach();
@@ -884,6 +886,9 @@ pub const Extensions = struct {
         self.bulk_edit_actor = .{ .allocator = allocator, .service = services.bulk_edit };
         errdefer self.bulk_edit_actor.?.deinit();
         self.languages_actor = .init(allocator, services.language_status);
+        self.languages_actor.?.language_catalog = services.language_catalog;
+        self.languages_actor.?.model_service = services.model_service;
+        self.languages_actor.?.host = .{ .context = self, .accept_language_ids = acceptLanguageIds };
         errdefer self.languages_actor.?.deinit();
         self.output_actor = .init(allocator, services.output_service, services.views, .{ .context = self, .set_visible_channel = setVisibleOutputChannel });
         errdefer self.output_actor.?.deinit();
@@ -1324,6 +1329,7 @@ pub const Extensions = struct {
         });
         self.language_features_actor.?.workspace_symbol_registry = try self.services.workspace_symbols.get();
         self.language_features_actor.?.text_model_resolver = self.services.text_model_service;
+        self.language_features_actor.?.language_catalog = self.services.language_catalog;
         try self.inline_completions.start(&self.language_features_actor.?);
         self.diagnostics_actor = try MainThreadDiagnostics.init(self.allocator, marker_service, .{
             .context = self,
@@ -1575,10 +1581,23 @@ pub const Extensions = struct {
         return MainThreadTelemetry.invoke(method, args, arena);
     }
 
-    fn invokeLanguages(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, _: Allocator) anyerror!rpc.HandlerReply {
+    fn acceptLanguageIds(context: *anyopaque, language_ids: []const []const u8) !void {
+        const self: *Extensions = @ptrCast(@alignCast(context));
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        var ids = std.json.Array.init(arena.allocator());
+        for (language_ids) |id| try ids.append(.{ .string = id });
+        try self.host.notify(
+            ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostLanguages),
+            "$acceptLanguageIds",
+            &.{.{ .json = .{ .array = ids } }},
+        );
+    }
+
+    fn invokeLanguages(context: *anyopaque, method: []const u8, args: []const rpc.Arg, _: ?@import("../../../base/common/cancellation.zig").CancellationToken, arena: Allocator) anyerror!rpc.HandlerReply {
         const self: *Extensions = @ptrCast(@alignCast(context));
         if (self.languages_actor) |*actor| {
-            const reply = try actor.invoke(method, args);
+            const reply = try actor.invokeWithArena(method, args, arena);
             self.requestRender();
             return reply;
         }
@@ -2981,14 +3000,6 @@ pub const Extensions = struct {
                 if (next_active) |record| record.id else null,
             );
             try notifyModelMirror(self, .documents_and_editors, "$acceptDocumentsAndEditorsDelta", &.{.{ .json = delta }});
-        }
-        if (added.items.len > 0) {
-            if (next_active) |record| {
-                const language_ids = try record.editor.language_service.getRegisteredLanguageIds(arena);
-                var ids = std.json.Array.init(arena);
-                for (language_ids) |id| try ids.append(.{ .string = id });
-                try self.host.notify(ext_host_proxy.identifierFromEnum(protocol.ExtHostContext.ExtHostLanguages), "$acceptLanguageIds", &.{.{ .json = .{ .array = ids } }});
-            }
         }
         if (added.items.len > 0 or removed.items.len > 0 or active_changed) {
             self.visible_ranges_task.schedule(null);
