@@ -553,6 +553,8 @@ pub const MultiDiffEditorFileList = struct {
             .top = .{ .cells = 0 },
             .width = .{ .percent = 100 },
             .height = .{ .percent = 100 },
+            .display = .flex,
+            .align_items = .center,
             .overflow = .hidden,
         });
         const twistie = try createDomSpanRun(doc, surface);
@@ -606,50 +608,45 @@ pub const MultiDiffEditorFileList = struct {
         if (details.find_match) {
             bg = self.color(if (details.find_current) "editor.findMatchBackground" else "editor.findMatchHighlightBackground", .{ .r = 63, .g = 56, .b = 24 });
         }
+        const pad_left = css.padding + (node.depth -| 1) * self.tree.view.options.indent;
         try template.surface.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = 0 },
             .top = .{ .cells = 0 },
             .width = .{ .percent = 100 },
             .height = .{ .percent = 100 },
+            .display = .flex,
+            .align_items = .center,
+            .padding = .{ .left = @floatFromInt(pad_left), .right = @floatFromInt(css.padding) },
             .overflow = .hidden,
             .background = bg,
         });
 
-        const right = width -| css.padding;
-        var x = css.padding + (node.depth -| 1) * self.tree.view.options.indent;
-        if (x >= right) return;
-        if (node.collapsible) try setDomSpanRun(template.twistie, x, 1, @import("../../../browser/themeColors.zig").treeTwistie(self.theme, !node.collapsed), .{ .color = fg });
-        x += 2;
-        if (x >= right) return;
+        try setFlexSpan(template.twistie, 2, 0, if (node.collapsible) @import("../../../browser/themeColors.zig").treeTwistie(self.theme, !node.collapsed) else " ", .{ .color = fg });
         switch (element.*) {
             .file => |file| {
                 if (self.file_icons.forFile(file.name, null)) |icon| {
-                    try setDomGlyph(template.icon, icon.glyph, x, icon.color, false);
-                    x += 2;
+                    try setFlexGlyph(template.icon, icon.glyph, 2, 0, icon.color, false);
                 }
-                const status_x = right -| 1;
                 var run_count: usize = 0;
-                if (x < status_x -| css.status_gap) {
-                    try showDomLine(template.line, x, status_x - css.status_gap - x, fg);
-                    var scratch = std.heap.ArenaAllocator.init(self.allocator);
-                    defer scratch.deinit();
-                    const name = try ensureDomLineRun(template, run_count);
+                try showDomLine(template.line, fg);
+                var scratch = std.heap.ArenaAllocator.init(self.allocator);
+                defer scratch.deinit();
+                const name = try ensureDomLineRun(template, run_count);
+                run_count += 1;
+                try setDomLineRunText(scratch.allocator(), name, file.name, .{
+                    .color = fg,
+                    .strikethrough = file.status == .deleted,
+                });
+                if (self.mode == .list and file.description.len != 0) {
+                    const space = try ensureDomLineRun(template, run_count);
                     run_count += 1;
-                    try setDomLineRunText(scratch.allocator(), name, file.name, .{
-                        .color = fg,
-                        .strikethrough = file.status == .deleted,
+                    try setDomLineRunText(scratch.allocator(), space, " ", .{ .color = fg });
+                    const description = try ensureDomLineRun(template, run_count);
+                    run_count += 1;
+                    try setDomLineRunText(scratch.allocator(), description, file.description, .{
+                        .color = self.color("descriptionForeground", .{ .r = 145, .g = 145, .b = 145 }),
                     });
-                    if (self.mode == .list and file.description.len != 0) {
-                        const space = try ensureDomLineRun(template, run_count);
-                        run_count += 1;
-                        try setDomLineRunText(scratch.allocator(), space, " ", .{ .color = fg });
-                        const description = try ensureDomLineRun(template, run_count);
-                        run_count += 1;
-                        try setDomLineRunText(scratch.allocator(), description, file.description, .{
-                            .color = self.color("descriptionForeground", .{ .r = 145, .g = 145, .b = 145 }),
-                        });
-                    }
                 }
                 try clearDomLineRuns(template, run_count);
                 const status_color = switch (file.status) {
@@ -657,16 +654,15 @@ pub const MultiDiffEditorFileList = struct {
                     .deleted => self.color(css.deleted_foreground, .{ .r = 241, .g = 76, .b = 76 }),
                     .modified, .renamed => self.color(css.modified_foreground, .{ .r = 226, .g = 192, .b = 141 }),
                 };
-                if (status_x < width) try setDomGlyph(template.status, file.status.letter(), status_x, status_color, true);
+                try setFlexGlyph(template.status, file.status.letter(), 1, css.status_gap, status_color, true);
             },
             .folder => |folder| {
                 if (self.file_icons.forFolder(folder.name, !node.collapsed)) |icon| {
-                    try setDomGlyph(template.icon, icon.glyph, x, icon.color, false);
-                    x += 2;
+                    try setFlexGlyph(template.icon, icon.glyph, 2, 0, icon.color, false);
                 }
                 // The path is one inline line: separator and segment runs flow
                 // together and the shared ellipsis trims the tail.
-                try showDomLine(template.line, x, right -| x, fg);
+                try showDomLine(template.line, fg);
                 var scratch = std.heap.ArenaAllocator.init(self.allocator);
                 defer scratch.deinit();
                 var run_count: usize = 0;
@@ -786,15 +782,13 @@ fn createDomSpanRun(doc: *ui.Document, parent: *ui.Node) !*ui.Node {
     return span;
 }
 
-fn setDomSpanRun(span: *ui.Node, left: usize, width: usize, text: []const u8, options: TextOptions) !void {
-    if (width == 0 or text.len == 0) return hideDomSpan(span);
+fn setFlexSpan(span: *ui.Node, width: usize, pad_left: usize, text: []const u8, options: TextOptions) !void {
     try span.setStyle(.{
-        .position = .absolute,
-        .left = .{ .cells = @floatFromInt(left) },
-        .top = .{ .cells = 0 },
         .width = .{ .cells = @floatFromInt(width) },
+        .flex_shrink = 0,
+        .padding = if (pad_left > 0) .{ .left = @floatFromInt(pad_left) } else null,
         .height = .{ .cells = 1 },
-        .white_space = .nowrap,
+        .white_space = .pre,
         .overflow = .hidden,
     });
     const value = span.firstChild().?;
@@ -806,20 +800,18 @@ fn setDomSpanRun(span: *ui.Node, left: usize, width: usize, text: []const u8, op
     });
 }
 
-fn setDomGlyph(span: *ui.Node, glyph: u21, left: usize, color: ui.Color, bold: bool) !void {
+fn setFlexGlyph(span: *ui.Node, glyph: u21, width: usize, pad_left: usize, color: ui.Color, bold: bool) !void {
     var buffer: [4]u8 = undefined;
     const len = std.unicode.utf8Encode(glyph, &buffer) catch return hideDomSpan(span);
-    try setDomSpanRun(span, left, 1, buffer[0..len], .{ .color = color, .bold = bold });
+    try setFlexSpan(span, width, pad_left, buffer[0..len], .{ .color = color, .bold = bold });
 }
 
 /// One inline text line inside a row: the browser's label container, clipped
-/// with the shared text ellipsis at `width` cells.
-fn showDomLine(line: *ui.Node, left: usize, width: usize, color: ui.Color) !void {
+/// with the shared text ellipsis in the flex row's remaining space.
+fn showDomLine(line: *ui.Node, color: ui.Color) !void {
     try line.setStyle(.{
-        .position = .absolute,
-        .left = .{ .cells = @floatFromInt(left) },
-        .top = .{ .cells = 0 },
-        .width = .{ .cells = @floatFromInt(width) },
+        .flex_grow = 1,
+        .min_width = .{ .cells = 0 },
         .height = .{ .cells = 1 },
         .white_space = .pre,
         .overflow = .hidden,
