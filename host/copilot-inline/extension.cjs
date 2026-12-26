@@ -11,6 +11,9 @@ const displayName = 'minecode';
 const version = '1.0.0';
 
 function activate(context) {
+    // The marketplace GitHub.copilot extension owns completions when it is
+    // installed; keep this adapter as the fallback for language-server users.
+    if (vscode.extensions.getExtension('GitHub.copilot')) return;
     const executable = process.env.MINECODE_COPILOT_SERVER;
     if (!executable) return;
 

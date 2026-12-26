@@ -9,8 +9,8 @@
   "activationEvents": ["onLanguage"],
   "contributes": {
     "commands": [
-      { "command": "minecode.copilot.signIn", "title": "Sign In", "category": "GitHub Copilot" },
-      { "command": "minecode.copilot.signOut", "title": "Sign Out", "category": "GitHub Copilot" }
+      { "command": "minecode.copilot.signIn", "title": "Sign In", "category": "Copilot Language Server" },
+      { "command": "minecode.copilot.signOut", "title": "Sign Out", "category": "Copilot Language Server" }
     ]
   }
 }
