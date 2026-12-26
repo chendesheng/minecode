@@ -83,6 +83,31 @@ test "access service product trust takes precedence over a stored denial" {
     try std.testing.expectEqual(@as(?bool, true), fixture.service.isAccessAllowed("github", "user@example.com", "product.extension"));
 }
 
+test "access service supports per-provider product trust" {
+    var fixture = try Fixture.init(std.testing.allocator, &.{});
+    defer fixture.deinit();
+    const trusted = try std.json.parseFromSlice(std.json.Value, std.testing.allocator,
+        \\{"github":["GitHub.copilot"],"github-enterprise":["GitHub.copilot"]}
+    , .{});
+    defer trusted.deinit();
+    fixture.service.setTrustedProductAccess(trusted.value);
+    try std.testing.expectEqual(@as(?bool, true), fixture.service.isAccessAllowed("github", "user@example.com", "github.copilot"));
+    try std.testing.expectEqual(@as(?bool, true), fixture.service.isAccessAllowed("github-enterprise", "user@example.com", "GitHub.copilot"));
+    try std.testing.expectEqual(@as(?bool, null), fixture.service.isAccessAllowed("microsoft", "user@example.com", "GitHub.copilot"));
+    const list = try fixture.service.readAllowedExtensions(std.testing.allocator, "github", "user@example.com");
+    defer {
+        for (list) |entry| {
+            std.testing.allocator.free(entry.id);
+            std.testing.allocator.free(entry.name);
+        }
+        std.testing.allocator.free(list);
+    }
+    try std.testing.expectEqual(@as(usize, 1), list.len);
+    try std.testing.expect(list[0].trusted);
+    try std.testing.expectEqualStrings("github.copilot", list[0].id);
+    try std.testing.expectEqualStrings("GitHub.copilot", list[0].name);
+}
+
 test "access service removes all user grants for an account" {
     var fixture = try Fixture.init(std.testing.allocator, &.{});
     defer fixture.deinit();

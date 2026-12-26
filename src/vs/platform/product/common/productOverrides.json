@@ -1,0 +1,9 @@
+{
+  "extensionEnabledApiProposals": {
+    "GitHub.copilot": ["inlineCompletionsAdditions", "devDeviceId"]
+  },
+  "trustedExtensionAuthAccess": {
+    "github": ["github.copilot"],
+    "github-enterprise": ["github.copilot"]
+  }
+}

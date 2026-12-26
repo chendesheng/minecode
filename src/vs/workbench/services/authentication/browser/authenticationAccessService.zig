@@ -31,6 +31,9 @@ pub const AuthenticationAccessService = struct {
     allocator: Allocator,
     storage: storage.IStorageService,
     trusted: []const []const u8 = &.{},
+    /// Port of `productService.trustedExtensionAuthAccess`: either a flat
+    /// array of extension ids or a map from provider id to extension ids.
+    trusted_product: ?std.json.Value = null,
     onDidChangeExtensionSessionAccess: Emitter(Change),
 
     pub fn init(allocator: Allocator, storage_service: storage.IStorageService, trusted: []const []const u8) !*AuthenticationAccessService {
@@ -50,10 +53,14 @@ pub const AuthenticationAccessService = struct {
         self.allocator.destroy(self);
     }
 
+    pub fn setTrustedProductAccess(self: *AuthenticationAccessService, value: ?std.json.Value) void {
+        self.trusted_product = value;
+    }
+
     /// `true`/`false` when the user made a permanent choice (or product
     /// config trusts the extension), `null` when no choice exists yet.
     pub fn isAccessAllowed(self: *AuthenticationAccessService, provider_id: []const u8, account_name: []const u8, extension_id: []const u8) ?bool {
-        if (self.isTrusted(extension_id)) return true;
+        if (self.isTrusted(provider_id, extension_id)) return true;
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const list = self.readAllowedExtensions(arena.allocator(), provider_id, account_name) catch |err| {
@@ -88,23 +95,19 @@ pub const AuthenticationAccessService = struct {
                 }
             }
         }
-        for (self.trusted) |trusted_id| {
-            var found = false;
-            for (result.items) |*extension| {
-                if (!std.ascii.eqlIgnoreCase(extension.id, trusted_id)) continue;
-                extension.allowed = true;
-                extension.trusted = true;
-                found = true;
-                break;
-            }
-            if (found) continue;
-            try result.append(allocator, .{
-                .id = try lowerCase(allocator, trusted_id),
-                .name = try allocator.dupe(u8, trusted_id),
-                .allowed = true,
-                .trusted = true,
-            });
-        }
+        for (self.trusted) |trusted_id| try appendTrusted(allocator, &result, trusted_id);
+        if (self.trusted_product) |product| switch (product) {
+            .array => |trusted_ids| for (trusted_ids.items) |item| {
+                if (item == .string) try appendTrusted(allocator, &result, item.string);
+            },
+            .object => |providers| if (providers.get(provider_id)) |provider_trust| switch (provider_trust) {
+                .array => |trusted_ids| for (trusted_ids.items) |item| {
+                    if (item == .string) try appendTrusted(allocator, &result, item.string);
+                },
+                else => {},
+            },
+            else => {},
+        };
         return result.toOwnedSlice(allocator);
     }
 
@@ -122,7 +125,9 @@ pub const AuthenticationAccessService = struct {
             for (list) |*existing| {
                 if (!std.ascii.eqlIgnoreCase(existing.id, id)) continue;
                 existing.allowed = extension.allowed;
-                if (extension.name.len != 0 and !std.mem.eql(u8, extension.name, id)) existing.name = a.dupe(u8, extension.name) catch existing.name;
+                if (extension.name.len != 0 and !std.mem.eql(u8, extension.name, id) and !std.mem.eql(u8, existing.name, extension.name)) {
+                    existing.name = a.dupe(u8, extension.name) catch existing.name;
+                }
                 found = true;
                 break;
             }
@@ -158,13 +163,43 @@ pub const AuthenticationAccessService = struct {
         };
     }
 
-    fn isTrusted(self: *AuthenticationAccessService, extension_id: []const u8) bool {
+    fn isTrusted(self: *AuthenticationAccessService, provider_id: []const u8, extension_id: []const u8) bool {
         for (self.trusted) |trusted_id| {
             if (std.ascii.eqlIgnoreCase(trusted_id, extension_id)) return true;
+        }
+        const product = self.trusted_product orelse return false;
+        return switch (product) {
+            .array => |ids| containsExtension(ids.items, extension_id),
+            .object => |providers| if (providers.get(provider_id)) |provider_trust| switch (provider_trust) {
+                .array => |ids| containsExtension(ids.items, extension_id),
+                else => false,
+            } else false,
+            else => false,
+        };
+    }
+
+    fn containsExtension(items: []const std.json.Value, extension_id: []const u8) bool {
+        for (items) |item| {
+            if (item == .string and std.ascii.eqlIgnoreCase(item.string, extension_id)) return true;
         }
         return false;
     }
 };
+
+fn appendTrusted(allocator: Allocator, result: *std.ArrayList(AllowedExtension), trusted_id: []const u8) !void {
+    for (result.items) |*extension| {
+        if (!std.ascii.eqlIgnoreCase(extension.id, trusted_id)) continue;
+        extension.allowed = true;
+        extension.trusted = true;
+        return;
+    }
+    try result.append(allocator, .{
+        .id = try lowerCase(allocator, trusted_id),
+        .name = try allocator.dupe(u8, trusted_id),
+        .allowed = true,
+        .trusted = true,
+    });
+}
 
 fn storageKey(allocator: Allocator, provider_id: []const u8, account_name: []const u8) ![]const u8 {
     return std.fmt.allocPrint(allocator, "{s}-{s}", .{ provider_id, account_name });

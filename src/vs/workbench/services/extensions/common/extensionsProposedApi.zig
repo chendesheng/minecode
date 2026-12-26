@@ -113,3 +113,18 @@ test "ExtensionsProposedApi: deny undeclared authorization, validate known names
     try std.testing.expectEqual(@as(usize, 2), builtin.get("enabledApiProposals").?.array.items.len);
     try std.testing.expectEqual(@as(usize, 3), original.object.get("enabledApiProposals").?.array.items.len);
 }
+
+test "ExtensionsProposedApi: Minecode product overlay authorizes GitHub.copilot proposals" {
+    const allocator = std.testing.allocator;
+    var product = try @import("../../../../platform/product/common/product.zig").parseProductConfig(allocator, "{}");
+    defer product.deinit();
+    var description = try std.json.parseFromSlice(std.json.Value, allocator,
+        \\{"enabledApiProposals":["inlineCompletionsAdditions","devDeviceId"]}
+    , .{});
+    defer description.deinit();
+    try (Policy{ .product = product.value }).update(allocator, &description.value.object, "GitHub.copilot", false, false);
+    const allowed = description.value.object.get("enabledApiProposals").?.array.items;
+    try std.testing.expectEqual(@as(usize, 2), allowed.len);
+    try std.testing.expectEqualStrings("inlineCompletionsAdditions", allowed[0].string);
+    try std.testing.expectEqualStrings("devDeviceId", allowed[1].string);
+}
