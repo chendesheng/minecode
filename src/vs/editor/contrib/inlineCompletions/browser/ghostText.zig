@@ -10,7 +10,10 @@
 // match the upstream item.
 const std = @import("std");
 const ui = @import("ui");
+const ArrayList = std.ArrayList;
 const browser = @import("../../../browser/editorBrowser.zig");
+const tokenization = @import("../../../common/tokenizationRegistry.zig");
+const OffsetRange = @import("../../../common/core/ranges/offsetRange.zig").OffsetRange;
 const Editor = @import("../../../browser/widget/codeEditor/codeEditorWidgetTerminal.zig").Editor;
 const Position = @import("../../../common/core/position.zig").Position;
 const Range = @import("../../../common/core/range.zig").Range;
@@ -20,6 +23,10 @@ const inline_alt = @import("model/inlineSuggestAlternativeAction.zig");
 const ViewZones = @import("../../../browser/viewParts/viewZones/viewZones.zig").ViewZones;
 const RenderInfo = @import("../../../browser/editorBrowser.zig").IViewZone.RenderInfo;
 const editor_view = @import("../../../browser/widget/codeEditor/terminalEditorView.zig");
+
+const TokenLine = struct {
+    tokens: []model_types.InjectedTextToken = &.{},
+};
 
 pub const GhostText = struct {
     editor: *Editor,
@@ -42,7 +49,10 @@ pub const GhostText = struct {
     zones: ?*ViewZones = null,
     zone_id: ?[]const u8 = null,
     additional_lines: ?[]u8 = null,
+    injected_tokens: ?[]model_types.InjectedTextToken = null,
+    additional_token_lines: []TokenLine = &.{},
     editor_foreground: ui.Color = .{ .r = 212, .g = 212, .b = 212 },
+    editor_background: ui.Color = .{ .r = 30, .g = 30, .b = 30 },
     foreground: ui.Color = .{ .r = 128, .g = 128, .b = 128 },
     background: ?ui.Color = null,
     removed_background: ?ui.Color = null,
@@ -65,7 +75,20 @@ pub const GhostText = struct {
             if (option.*) |value| self.editor.allocator.destroy(value);
             option.* = null;
         }
+        self.clearTokenData();
         self.has_additional_lines = false;
+    }
+
+    fn clearTokenData(self: *GhostText) void {
+        if (self.injected_tokens) |tokens| {
+            if (tokens.len > 0) self.editor.allocator.free(tokens);
+        }
+        self.injected_tokens = null;
+        for (self.additional_token_lines) |line| {
+            if (line.tokens.len > 0) self.editor.allocator.free(line.tokens);
+        }
+        if (self.additional_token_lines.len > 0) self.editor.allocator.free(self.additional_token_lines);
+        self.additional_token_lines = &.{};
     }
 
     pub fn clear(self: *GhostText) void {
@@ -197,18 +220,36 @@ pub const GhostText = struct {
     /// Multi-line text keeps the one-line terminal overlay with a ↵ marker.
     fn installDecorations(self: *GhostText, pos: Position, replacement: []const u8, after: []const u8, common: usize) void {
         if (replacement.len == 0) return;
+        const allocator = self.editor.allocator;
         const ghost = replacement[0 .. replacement.len - common];
         const first_end = std.mem.indexOfAny(u8, ghost, "\r\n") orelse ghost.len;
         const injected_text = ghost[0..first_end];
-        self.has_additional_lines = first_end < ghost.len;
+        const has_additional_lines = first_end < ghost.len;
+
+        var additional_lines: ?[]u8 = null;
+        var additional_owned = false;
+        if (has_additional_lines) {
+            const rest = ghost[first_end..];
+            const trimmed = std.mem.trimStart(u8, rest, "\r\n");
+            additional_lines = allocator.dupe(u8, trimmed) catch null;
+            additional_owned = additional_lines != null;
+        }
+        defer if (additional_owned) allocator.free(additional_lines.?);
+
+        // Tokenize the proposed line(s) with the editor's language support so
+        // injected ghost text carries real token metadata.
+        self.tokenizeGhost(pos, injected_text, additional_lines);
+        var tokens_owned = true;
+        defer if (tokens_owned) self.clearTokenData();
+
         var decorations: [2]model_types.ModelDeltaDecoration = undefined;
         var count: usize = 0;
         const hidden_end = after.len -| common;
         if (hidden_end > 0) {
-            const options = self.editor.allocator.create(model_types.ModelDecorationOptions) catch return;
-            self.decoration_options[count] = options;
+            const options = allocator.create(model_types.ModelDecorationOptions) catch return;
             options.* = model_types.ModelDecorationOptions.init("ghost-text-hidden", .NeverGrowsWhenTypingAtEdges);
             options.className = "ghost-text-hidden";
+            self.decoration_options[count] = options;
             decorations[count] = .{
                 .range = Range.init(pos.lineNumber, pos.column, pos.lineNumber, pos.column + hidden_end),
                 .options = options,
@@ -216,18 +257,19 @@ pub const GhostText = struct {
             count += 1;
         }
         if (injected_text.len > 0) {
-            const options = self.editor.allocator.create(model_types.ModelDecorationOptions) catch return;
-            self.decoration_options[count] = options;
+            const options = allocator.create(model_types.ModelDecorationOptions) catch return;
             options.* = model_types.ModelDecorationOptions.init("ghost-text-decoration", .NeverGrowsWhenTypingAtEdges);
             options.showIfCollapsed = true;
             options.collapseOnReplaceEdit = true;
             options.after = model_types.InjectedTextOptions{
                 .content = injected_text,
-                .inlineClassName = "ghost-text-decoration",
+                .tokens = self.injected_tokens,
+                .inlineClassName = if (self.injected_tokens != null) "ghost-text-decoration syntax-highlighted" else "ghost-text-decoration",
                 .inlineClassNameAffectsLetterSpacing = false,
                 .attachedData = null,
                 .cursorStops = .Left,
             };
+            self.decoration_options[count] = options;
             decorations[count] = .{
                 .range = Range.init(pos.lineNumber, pos.column, pos.lineNumber, pos.column),
                 .options = options,
@@ -237,12 +279,125 @@ pub const GhostText = struct {
         if (count == 0) return;
         const ids = self.editor.model.deltaDecorations(&.{}, decorations[0..count], 0) catch return;
         self.decoration_ids = ids;
-        if (self.has_additional_lines) {
-            const rest = ghost[first_end..];
-            const trimmed = std.mem.trimStart(u8, rest, "\r\n");
-            self.additional_lines = self.editor.allocator.dupe(u8, trimmed) catch null;
+        if (has_additional_lines) {
+            self.has_additional_lines = true;
+            self.additional_lines = additional_lines;
+            additional_owned = false;
             self.installZone(pos.lineNumber);
         }
+        tokens_owned = false;
+    }
+
+    fn tokenizeGhost(self: *GhostText, pos: Position, injected_text: []const u8, additional_lines: ?[]const u8) void {
+        self.tokenizeGhostInner(pos, injected_text, additional_lines) catch {
+            self.clearTokenData();
+        };
+    }
+
+    fn tokenizeGhostInner(self: *GhostText, pos: Position, injected_text: []const u8, additional_lines: ?[]const u8) !void {
+        if (!self.editor.contribution_options.inline_suggest_syntax_highlighting_enabled) return;
+        if (injected_text.len == 0 and (additional_lines == null or additional_lines.?.len == 0)) return;
+        const allocator = self.editor.allocator;
+        const model = self.editor.model;
+        const line = try model.getLineContent(pos.lineNumber);
+        defer line.deinit();
+
+        const line_prefix_end = @min(pos.column - 1, line.items.len);
+        var lines: ArrayList([]const u8) = .empty;
+        defer lines.deinit(allocator);
+
+        var proposed_first: ArrayList(u8) = .empty;
+        defer proposed_first.deinit(allocator);
+        try proposed_first.appendSlice(allocator, line.items[0..line_prefix_end]);
+        try proposed_first.appendSlice(allocator, injected_text);
+        try proposed_first.appendSlice(allocator, line.items[line_prefix_end..]);
+        try lines.append(allocator, proposed_first.items);
+
+        var extra_parts: ArrayList([]const u8) = .empty;
+        defer extra_parts.deinit(allocator);
+        if (additional_lines) |rest| {
+            var iterator = std.mem.splitScalar(u8, rest, '\n');
+            while (iterator.next()) |part| {
+                try extra_parts.append(allocator, part);
+                try lines.append(allocator, part);
+            }
+        }
+
+        var tokenized = (model.tokenizeLinesAt(pos.lineNumber, lines.items) catch null) orelse return;
+        defer {
+            for (tokenized.items) |*line_tokens| line_tokens.deinit();
+            tokenized.deinit(self.editor.model.getAllocator());
+        }
+        if (tokenized.items.len == 0) return;
+
+        if (injected_text.len > 0) {
+            const start = @min(line_prefix_end, tokenized.items[0].getLineContent().len);
+            const end = @min(start + injected_text.len, tokenized.items[0].getLineContent().len);
+            var token_array = try tokenized.items[0].getTokensInRange(OffsetRange.init(start, end));
+            defer token_array.deinit();
+            self.injected_tokens = try convertTokens(allocator, &token_array);
+        }
+
+        if (extra_parts.items.len > 0) {
+            const out = try allocator.alloc(TokenLine, extra_parts.items.len);
+            for (out) |*entry| entry.* = .{};
+            var initialized: usize = 0;
+            errdefer {
+                for (out[0..initialized]) |entry| if (entry.tokens.len > 0) allocator.free(entry.tokens);
+                allocator.free(out);
+            }
+            for (extra_parts.items, 0..) |part, index| {
+                const token_line_index = index + 1;
+                if (token_line_index >= tokenized.items.len) break;
+                const token_line = &tokenized.items[token_line_index];
+                const content_len = token_line.getLineContent().len;
+                var token_array = try token_line.getTokensInRange(OffsetRange.init(0, @min(part.len, content_len)));
+                defer token_array.deinit();
+                out[index].tokens = try convertTokens(allocator, &token_array);
+                initialized += 1;
+            }
+            self.additional_token_lines = out;
+        }
+    }
+
+    fn convertTokens(allocator: std.mem.Allocator, token_array: *const @import("../../../common/tokens/lineTokens.zig").TokenArray) ![]model_types.InjectedTextToken {
+        const items = token_array._tokenInfo.items;
+        if (items.len == 0) return &.{};
+        const result = try allocator.alloc(model_types.InjectedTextToken, items.len);
+        for (items, result) |info, *out| {
+            out.* = .{ .length = info.length, .metadata = info.metadata };
+        }
+        return result;
+    }
+
+    fn tokenColorFor(foreground: u9) ?ui.Color {
+        if (tokenization.TokenizationRegistry.instance.getColorForToken(foreground)) |value| {
+            return .{ .r = value.r, .g = value.g, .b = value.b };
+        }
+        const rgb = switch (foreground) {
+            5 => [3]u8{ 106, 153, 85 },
+            6 => [3]u8{ 206, 145, 120 },
+            7 => [3]u8{ 209, 105, 105 },
+            8 => [3]u8{ 197, 134, 192 },
+            9 => [3]u8{ 181, 206, 168 },
+            10 => [3]u8{ 220, 220, 170 },
+            11 => [3]u8{ 78, 201, 176 },
+            12 => [3]u8{ 156, 220, 254 },
+            else => return null,
+        };
+        return .{ .r = rgb[0], .g = rgb[1], .b = rgb[2] };
+    }
+
+    fn tokenRunStyle(self: *const GhostText, metadata: @import("../../../common/encodedTokenAttributes.zig").TokenMetadata) ui.Style {
+        const base = tokenColorFor(metadata.foreground) orelse self.editor_foreground;
+        const background = self.background orelse self.editor_background;
+        return .{
+            .color = @import("../../../common/editorTheme.zig").blendOver(base, background, 0.7),
+            .italic = true,
+            .bold = metadata.fontStyle.bold,
+            .underline = metadata.fontStyle.underline,
+            .strikethrough = metadata.fontStyle.strikethrough,
+        };
     }
 
     fn removeZone(self: *GhostText) void {
@@ -313,7 +468,27 @@ pub const GhostText = struct {
                 .color = self.foreground,
                 .italic = true,
             });
-            _ = try row.appendChild(try doc.createText(text));
+            if (index < self.additional_token_lines.len) {
+                const token_line = self.additional_token_lines[index];
+                if (token_line.tokens.len > 0) {
+                    var byte_offset: usize = 0;
+                    for (token_line.tokens) |token| {
+                        const remaining = text.len -| byte_offset;
+                        const length = @min(token.length, remaining);
+                        if (length == 0) continue;
+                        const span = try doc.createElement(.span);
+                        try span.setStyle(self.tokenRunStyle(token.metadata));
+                        _ = try span.appendChild(try doc.createText(text[byte_offset .. byte_offset + length]));
+                        _ = try row.appendChild(span);
+                        byte_offset += length;
+                    }
+                    if (byte_offset < text.len) _ = try row.appendChild(try doc.createText(text[byte_offset..]));
+                } else {
+                    _ = try row.appendChild(try doc.createText(text));
+                }
+            } else {
+                _ = try row.appendChild(try doc.createText(text));
+            }
             _ = try node.appendChild(row);
         }
         return node;

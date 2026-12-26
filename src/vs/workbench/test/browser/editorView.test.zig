@@ -5083,6 +5083,87 @@ test "View: ghost text starts at the caret, clips at the edge and leaves the buf
     try std.testing.expect(!try view.ghost_text.accept());
 }
 
+test "View: ghost text syntax highlighting tokenizes injected line and additional lines" {
+    @import("../../services/textMate/browser/textMateTokenizationFeature.zig").ensureTokenizer(std.testing.io, "zig");
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var catalog = try @import("../../services/language/common/languageCatalog.zig").WorkbenchLanguageCatalog.create(allocator, io);
+    defer catalog.deinit();
+    const editor = try editor_all.createFromTextWithLanguageCatalog(allocator, io, "const x = ", "test.zig", 40, 6, catalog.interface());
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    try editor.setLanguage("zig");
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    try editor.setCursorPosition(Position.init(1, 11));
+
+    const enabled = editor.contribution_options.inline_suggest_syntax_highlighting_enabled;
+    try std.testing.expect(enabled);
+    try std.testing.expect(try view.ghost_text.show(Range.init(1, 1, 1, 11), "const x = \"hi\";"));
+    const injected = view.ghost_text.injected_tokens orelse return error.MissingInjectedTokens;
+    try std.testing.expect(injected.len >= 2);
+    var has_string = false;
+    for (injected) |token| {
+        if (token.metadata.tokenType == .String) has_string = true;
+    }
+    try std.testing.expect(has_string);
+    var found_syntax_class = false;
+    for (view.ghost_text.decoration_options) |maybe| {
+        if (maybe) |options| {
+            if (options.after) |after| {
+                try std.testing.expect(after.tokens != null);
+                try std.testing.expect(std.mem.indexOf(u8, after.inlineClassName.?, "syntax-highlighted") != null);
+                found_syntax_class = true;
+            }
+        }
+    }
+    try std.testing.expect(found_syntax_class);
+    var out = std.Io.Writer.Allocating.init(allocator);
+    defer out.deinit();
+    try view.refresh();
+    try view.renderAnsi(&out.writer);
+    const gutter = editor.gutterWidth();
+    const highlighted_fg = view.surface.grid().fg[view.surface.grid().index(gutter + 11, 0)];
+    try std.testing.expectEqual(@as(u32, 'h'), view.surface.grid().cluster[view.surface.grid().index(gutter + 11, 0)]);
+
+    // Disabling editor.inlineSuggest.syntaxHighlightingEnabled falls back to
+    // the single ghost color and removes the syntax-highlighted class.
+    view.ghost_text.clear();
+    editor.contribution_options.inline_suggest_syntax_highlighting_enabled = false;
+    try std.testing.expect(try view.ghost_text.show(Range.init(1, 1, 1, 11), "const x = \"hi\";"));
+    try std.testing.expect(view.ghost_text.injected_tokens == null);
+    for (view.ghost_text.decoration_options) |maybe| {
+        if (maybe) |options| {
+            if (options.after) |after| {
+                try std.testing.expect(after.tokens == null);
+                try std.testing.expectEqualStrings("ghost-text-decoration", after.inlineClassName.?);
+            }
+        }
+    }
+    try view.refresh();
+    try view.renderAnsi(&out.writer);
+    const plain_fg = view.surface.grid().fg[view.surface.grid().index(gutter + 11, 0)];
+    try std.testing.expectEqual(ui.cell.packColor(view.ghost_text.foreground), plain_fg);
+    try std.testing.expect(highlighted_fg != plain_fg);
+
+    // Additional ghost lines are tokenized independently and rendered as
+    // styled runs in the view zone.
+    view.ghost_text.clear();
+    editor.contribution_options.inline_suggest_syntax_highlighting_enabled = true;
+    try std.testing.expect(try view.ghost_text.show(Range.init(1, 1, 1, 11), "const x = f(a,\n\"hi\",\n1)"));
+    try std.testing.expect(view.ghost_text.additional_token_lines.len == 2);
+    try std.testing.expect(view.ghost_text.additional_token_lines[0].tokens.len >= 1);
+    try std.testing.expect(view.ghost_text.additional_token_lines[1].tokens.len >= 1);
+    try view.refresh();
+    try view.renderAnsi(&out.writer);
+    const zone_row = try rowText(view, allocator, 1);
+    defer allocator.free(zone_row);
+    try std.testing.expect(std.mem.indexOf(u8, zone_row, "\"hi\"") != null);
+    view.ghost_text.clear();
+}
+
 test "View: multi-line ghost text uses an additional-lines view zone" {
     const allocator = std.testing.allocator;
     const editor = try editor_all.createFromText(allocator, std.testing.io, "f()", "test.py", 40, 8);

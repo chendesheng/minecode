@@ -25,6 +25,17 @@ pub fn resolveColorOr(theme: ?IColorTheme, id: []const u8, fallback: ui.Color) u
     return resolveColor(theme, id, .{ fallback.r, fallback.g, fallback.b });
 }
 
+/// Blends an opaque foreground color toward a background at `opacity`
+/// (0..1), approximating browser CSS opacity for terminal cells.
+pub fn blendOver(foreground: ui.Color, background: ui.Color, opacity: f32) ui.Color {
+    const a = std.math.clamp(opacity, 0.0, 1.0);
+    return .{
+        .r = @intFromFloat(@round(@as(f32, @floatFromInt(foreground.r)) * a + @as(f32, @floatFromInt(background.r)) * (1 - a))),
+        .g = @intFromFloat(@round(@as(f32, @floatFromInt(foreground.g)) * a + @as(f32, @floatFromInt(background.g)) * (1 - a))),
+        .b = @intFromFloat(@round(@as(f32, @floatFromInt(foreground.b)) * a + @as(f32, @floatFromInt(background.b)) * (1 - a))),
+    };
+}
+
 pub fn compositeOver(value: Color, background: ui.Color) ui.Color {
     if (value.a >= 0.999) return .{ .r = value.r, .g = value.g, .b = value.b };
     const a = std.math.clamp(value.a, 0.0, 1.0);

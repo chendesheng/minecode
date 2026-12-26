@@ -682,6 +682,7 @@ pub const editorOptionsRegistry = blk: {
     };
     schemas[@backingInt(EditorOption.inlineSuggest)] = &.{
         .{ .key = "editor.inlineSuggest.enabled", .value_type = "boolean", .default = .{ .bool = true }, .description = "Controls whether to automatically show inline suggestions in the editor.", .scope = .LANGUAGE_OVERRIDABLE },
+        .{ .key = "editor.inlineSuggest.syntaxHighlightingEnabled", .value_type = "boolean", .default = .{ .bool = true }, .description = "Controls whether to show syntax highlighting for inline suggestions in the editor.", .scope = .LANGUAGE_OVERRIDABLE },
     };
     schemas[@backingInt(EditorOption.lightbulb)] = &.{
         .{ .key = "editor.lightbulb.enabled", .value_type = "string", .default = .{ .string = "onCode" }, .enum_values = &.{ .{ .string = "off" }, .{ .string = "onCode" }, .{ .string = "on" } }, .enum_descriptions = &.{ "Disable the code action menu.", "Show the code action menu when the cursor is on lines with code.", "Show the code action menu when the cursor is on lines with code or on empty lines." }, .description = "Enables the Code Action lightbulb in the editor.", .scope = .LANGUAGE_OVERRIDABLE },

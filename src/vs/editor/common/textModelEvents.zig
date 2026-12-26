@@ -154,7 +154,14 @@ pub const LineInjectedText = struct {
             item.* = source;
             item.options.content = try allocator.dupe(u8, source.options.content);
             errdefer allocator.free(item.options.content);
-            if (source.options.inlineClassName) |class| item.options.inlineClassName = try allocator.dupe(u8, class);
+            if (source.options.inlineClassName) |class| {
+                item.options.inlineClassName = try allocator.dupe(u8, class);
+                errdefer allocator.free(item.options.inlineClassName.?);
+            }
+            if (source.options.tokens) |tokens| {
+                item.options.tokens = try allocator.dupe(@TypeOf(tokens[0]), tokens);
+                errdefer allocator.free(item.options.tokens.?);
+            }
             initialized += 1;
         }
         return copy;
@@ -163,6 +170,7 @@ pub const LineInjectedText = struct {
     fn freeEventStrings(self: LineInjectedText, allocator: Allocator) void {
         allocator.free(self.options.content);
         if (self.options.inlineClassName) |class| allocator.free(class);
+        if (self.options.tokens) |tokens| allocator.free(tokens);
     }
 
     pub fn freeEventCopy(allocator: Allocator, copy: []const LineInjectedText) void {

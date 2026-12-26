@@ -1483,6 +1483,7 @@ pub const View = struct {
             editor_contrib_css.registerTheme(self.surface.document(), theme) catch {};
         }
         self.ghost_text.editor_foreground = editor_theme.resolveColor(theme, "editor.foreground", .{ 212, 212, 212 });
+        self.ghost_text.editor_background = editor_theme.resolveBackground(theme);
         self.ghost_text.foreground = editor_theme.resolveColor(theme, "editorGhostText.foreground", .{ 128, 128, 128 });
         self.ghost_text.background = if (theme) |t| editor_theme.optionalColor(t, "editorGhostText.background") else null;
         self.ghost_text.removed_background = if (theme) |t| editor_theme.optionalColor(t, "inlineEdit.modifiedChangedTextBackground") else null;
@@ -2963,12 +2964,19 @@ fn bracketHighlightingLevel(class_name: []const u8) ?usize {
 /// (an adaptation), whereas upstream foreground comes from the colorization
 /// class and the decoration only contributes background/border.
 fn applyBracketHighlightPaint(style: *ui.style.PaintStyle, classes: []const u8, view: *const View) void {
+    const syntax_highlighted = std.mem.indexOf(u8, classes, "syntax-highlighted") != null;
     var iterator = std.mem.splitScalar(u8, classes, ' ');
     while (iterator.next()) |class_name| {
         if (std.mem.eql(u8, class_name, "ghost-text-decoration")) {
-            style.color = view.ghost_text.foreground;
             style.background = view.ghost_text.background;
             style.italic = true;
+            if (syntax_highlighted) {
+                const background = view.ghost_text.background orelse editor_theme.resolveBackground(view.theme_colors);
+                const foreground = style.color orelse color(.{ view.ghost_text.editor_foreground.r, view.ghost_text.editor_foreground.g, view.ghost_text.editor_foreground.b });
+                style.color = editor_theme.blendOver(foreground, background, 0.7);
+            } else {
+                style.color = view.ghost_text.foreground;
+            }
             return;
         }
         if (std.mem.eql(u8, class_name, "ghost-text-hidden")) {

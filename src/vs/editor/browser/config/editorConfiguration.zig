@@ -319,6 +319,7 @@ pub const ComputedEditorOptions = struct {
     contextmenu: bool = true,
     selection_highlight: bool = true,
     selection_highlight_multiline: bool = false,
+    inline_suggest_syntax_highlighting_enabled: bool = true,
     selection_highlight_max_length: usize = 200,
     selected_text_match_mode: SelectedTextMatchMode = .findOptions,
     format_on_type: bool = false,

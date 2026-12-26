@@ -308,6 +308,12 @@ fn autoIndent(value: []const u8) editorOptions.EditorAutoIndentStrategy {
 pub fn applyContributionSettings(options: *ComputedEditorOptions, reader: Reader, language_id: ?[]const u8, resource: ?[]const u8, changed: *ChangeSet) bool {
     var any = false;
     const defaults = ComputedEditorOptions.init();
+    if (readBool(reader, "editor.inlineSuggest.syntaxHighlightingEnabled", language_id, resource)) |value| {
+        if (options.inline_suggest_syntax_highlighting_enabled != value) {
+            options.inline_suggest_syntax_highlighting_enabled = value;
+            any = true;
+        }
+    }
     inline for (.{
         .dragAndDrop,                 .linkedEditing,         .renameOnType,  .colorDecorators,   .colorDecoratorsLimit,          .unusualLineTerminators,    .defaultColorDecorators, .colorDecoratorsActivatedOn, .columnSelection,      .scrollOnMiddleClick, .stopRenderingLineAfter,
         .formatOnType,                .formatOnPaste,         .autoIndent,    .autoIndentOnPaste, .autoIndentOnPasteWithinString, .definitionLinkOpensInPeek, .contextmenu,            .multiCursorModifier,        .occurrencesHighlight, .selectionHighlight,  .selectionHighlightMultiline,

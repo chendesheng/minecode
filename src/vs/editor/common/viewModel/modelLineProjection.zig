@@ -140,10 +140,39 @@ pub const ModelLineProjection = struct {
             tokens.* = line_tokens;
             if (self.data) |data| {
                 if (data.injectionOffsets) |offsets| {
-                    const injections = try self.allocator.alloc(LineTokens.InsertedToken, offsets.len);
-                    defer self.allocator.free(injections);
-                    for (offsets, data.injectionOptions.?, injections) |offset, options, *token| token.* = .{ .offset = offset, .text = options.content, .tokenMetadata = @import("../encodedTokenAttributes.zig").TokenMetadata.default };
-                    const result = try tokens.*.?.withInserted(injections);
+                    var injections: std.ArrayList(LineTokens.InsertedToken) = .empty;
+                    defer injections.deinit(self.allocator);
+                    const options = data.injectionOptions.?;
+                    for (offsets, options) |offset, option| {
+                        if (option.tokens) |runs| {
+                            var content_offset: usize = 0;
+                            for (runs) |run| {
+                                const remaining = option.content.len -| content_offset;
+                                const length = @min(run.length, remaining);
+                                if (length == 0) continue;
+                                try injections.append(self.allocator, .{
+                                    .offset = offset,
+                                    .text = option.content[content_offset .. content_offset + length],
+                                    .tokenMetadata = run.metadata,
+                                });
+                                content_offset += length;
+                            }
+                            if (content_offset < option.content.len) {
+                                try injections.append(self.allocator, .{
+                                    .offset = offset,
+                                    .text = option.content[content_offset..],
+                                    .tokenMetadata = @import("../encodedTokenAttributes.zig").TokenMetadata.default,
+                                });
+                            }
+                        } else {
+                            try injections.append(self.allocator, .{
+                                .offset = offset,
+                                .text = option.content,
+                                .tokenMetadata = @import("../encodedTokenAttributes.zig").TokenMetadata.default,
+                            });
+                        }
+                    }
+                    const result = try tokens.*.?.withInserted(injections.items);
                     tokens.*.?.deinit();
                     tokens.* = result;
                 }

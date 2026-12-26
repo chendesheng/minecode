@@ -14,6 +14,7 @@ pub const ModelContentChange = @import("./textModelEvents.zig").ModelContentChan
 const ModelOptionsChangedEvent = @import("./textModelEvents.zig").ModelOptionsChangedEvent;
 const String = @import("../../base/common/strings.zig").String;
 const EOL = @import("./core/misc/eolCounter.zig").EOL;
+const TokenMetadata = @import("./encodedTokenAttributes.zig").TokenMetadata;
 
 pub const EndOfLinePreference = enum {
     TextDefined,
@@ -492,13 +493,21 @@ test "UriHashMap" {
     try std.testing.expectEqual(map.get(uri2), 2);
 }
 
+/// One syntactic token run of injected text. `length` is a byte length in
+/// `InjectedTextOptions.content`.
+pub const InjectedTextToken = struct {
+    length: usize,
+    metadata: TokenMetadata,
+};
+
 // Configures text that is injected into the view without changing the underlying document.
 pub const InjectedTextOptions = struct {
     // Sets the text to inject. Must be a single line.
     content: []const u8,
 
     // @internal
-    // tokens: ?[]TokenArray,
+    // Token runs covering `content`; null renders with the default token metadata.
+    tokens: ?[]const InjectedTextToken = null,
 
     // If set, the decoration will be rendered inline with the text with this CSS class name.
     inlineClassName: ?[]const u8,
