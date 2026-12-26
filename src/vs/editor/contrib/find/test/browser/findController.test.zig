@@ -965,6 +965,57 @@ pub fn Tests(comptime ViewType: type) type {
 
             try std.testing.expectEqual(width_cells -| 10, widget.preferred_width);
         }
+
+        test "FindController: closing restores scroll after a reveal that did not shift" {
+            const allocator = std.testing.allocator;
+            const editor = try editor_all.createFromText(
+                allocator,
+                std.testing.io,
+                "match 0\nmatch 1\nmatch 2\nmatch 3\nmatch 4\nmatch 5\nmatch 6\nmatch 7\nmatch 8\nmatch 9",
+                "test.txt",
+                60,
+                8,
+            );
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            const view = try View.init(allocator, editor);
+            defer view.deinit();
+            const controller = try FindController.init(allocator, editor, .{
+                .context = view,
+                .set = setDecorations,
+            });
+            controller.setSeedSearchStringFromSelection(.never);
+            defer controller.deinit();
+            try view.addOverlayWidget(controller.widget().interface());
+            defer view.removeOverlayWidget("editor.widget.findWidget") catch {};
+            controller.widget().attachViewZones(editor, view.terminal_view_host, view.viewZones());
+
+            try editor.setCursorPosition(Position.init(4, 3));
+            _ = editor.setScrollTop(3);
+            try std.testing.expectEqual(@as(?usize, 0), editor.visibleRowOfViewLine(4));
+
+            try controller.open(false);
+            try view.refresh();
+            try std.testing.expectEqual(@as(usize, 3), editor.scrollTop());
+            try std.testing.expectEqual(@as(?usize, 1), editor.visibleRowOfViewLine(4));
+            var type_event = ui.KeyEvent{ .key = .{ .text = "match" } };
+            _ = view.dispatchKey(&type_event);
+            controller.widget().toggleReplace();
+            try std.testing.expectEqual(@as(usize, 4), editor.scrollTop());
+
+            var escape_event = ui.KeyEvent{ .key = .escape };
+            try std.testing.expect(view.dispatchKey(&escape_event));
+            try std.testing.expect(!controller.isOpen());
+            try std.testing.expect(controller.widget().view_zone_id == null);
+            try std.testing.expectEqual(@as(usize, 3), editor.scrollTop());
+            try std.testing.expectEqual(@as(?usize, 0), editor.visibleRowOfViewLine(4));
+            const selection = editor.modelSelection();
+            try std.testing.expectEqual(@as(usize, 5), selection.startLineNumber);
+            try std.testing.expectEqual(@as(usize, 1), selection.startColumn);
+            try std.testing.expectEqual(@as(usize, 6), selection.endColumn);
+        }
     };
 }
 

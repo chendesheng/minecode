@@ -22,7 +22,10 @@
 // history enablement are host-resolved options. The browser
 // `FindWidgetViewZone` uses the shared model-anchored ViewZones part, with
 // terminal cell heights rather than browser pixels. Its spacer scrolls with
-// the content while the overlay remains fixed at the top-right corner.
+// the content while the overlay remains fixed at the top-right corner. The
+// zone records the scroll shift applied while visible, so removing it reverses
+// only shifts that were actually applied (reveal can add the zone without
+// scrolling when the selection would otherwise sit under the bar).
 // Ctrl-H cannot be used for replace because terminals report it as
 // Backspace; the replace row is on Ctrl-R instead.
 
@@ -174,6 +177,10 @@ pub const FindWidget = struct {
     zone_host: ?struct { editor: *Editor, view: *ViewHost, zones: *ViewZones } = null,
     view_zone_id: ?[]const u8 = null,
     view_zone_height: usize = 0,
+    /// Net scrollTop shift applied while the view zone existed. Reveal may
+    /// add the zone without shifting when the selection is under the bar, so
+    /// hide must reverse only the shifts that were actually applied.
+    view_zone_scroll_delta: isize = 0,
     zone_transition: bool = false,
     scroll_handler: ViewEventHandler = .{},
     zone_layout_task: dispatch.Task = .{},
@@ -480,6 +487,7 @@ pub const FindWidget = struct {
         self.zone_host = null;
         self.view_zone_id = null;
         self.view_zone_height = 0;
+        self.view_zone_scroll_delta = 0;
     }
 
     pub fn onModelDetached(self: *FindWidget) void {
@@ -487,6 +495,7 @@ pub const FindWidget = struct {
         self.removeViewZone(false) catch {};
         self.view_zone_id = null;
         self.view_zone_height = 0;
+        self.view_zone_scroll_delta = 0;
     }
 
     pub fn onModelAttached(self: *FindWidget) void {
@@ -544,6 +553,15 @@ pub const FindWidget = struct {
             try self.replace_input.setValue(self.state.replace_string);
         }
         if (event.search_string or event.current_match) try self.layoutViewZone(null);
+    }
+
+    fn applyScrollDelta(editor: *Editor, base: usize, delta: isize) isize {
+        const next: usize = if (delta >= 0)
+            base +| @as(usize, @intCast(delta))
+        else
+            base -| @as(usize, @intCast(-delta));
+        _ = editor.setScrollTop(next);
+        return @as(isize, @intCast(editor.scrollTop())) - @as(isize, @intCast(base));
     }
 
     fn onScrollChanged(context: *anyopaque, event: *const view_events.ViewScrollChangedEvent) bool {
@@ -610,6 +628,7 @@ pub const FindWidget = struct {
         if (self.view_zone_id) |id| try accessor.removeZone(id);
         self.view_zone_id = null;
         self.view_zone_height = 0;
+        self.view_zone_scroll_delta = 0;
     }
 
     fn layoutViewZone(self: *FindWidget, target_scroll_top: ?usize) !void {
@@ -623,6 +642,7 @@ pub const FindWidget = struct {
         _ = try host.zones.changeViewZones(ZoneUpdate{ .widget = self, .height = rows }, updateZone);
         const target = target_scroll_top orelse 0;
         _ = host.editor.setScrollTop(if (target != 0) target else previous +| rows);
+        self.view_zone_scroll_delta = @intCast(rows);
     }
 
     fn showViewZone(self: *FindWidget, adjust_scroll: bool) !void {
@@ -631,7 +651,8 @@ pub const FindWidget = struct {
         var rows = self.viewZoneRows();
         if (rows == 0) return;
         const old_height = self.view_zone_height;
-        if (self.view_zone_id == null) {
+        const adding = self.view_zone_id == null;
+        if (adding) {
             const padding: usize = @intFromFloat(@ceil(@max(0, host.view.options.get(.padding).top)));
             rows -|= padding;
             if (rows == 0) return;
@@ -640,7 +661,15 @@ pub const FindWidget = struct {
         defer self.zone_transition = false;
         const previous = host.editor.scrollTop();
         _ = try host.zones.changeViewZones(ZoneUpdate{ .widget = self, .height = rows }, updateZone);
-        if (adjust_scroll) _ = host.editor.setScrollTop(if (rows >= old_height) previous +| (rows - old_height) else previous -| (old_height - rows));
+        if (adding) {
+            self.view_zone_scroll_delta = if (adjust_scroll)
+                applyScrollDelta(host.editor, previous, @intCast(rows))
+            else
+                0;
+        } else if (adjust_scroll) {
+            const delta: isize = @as(isize, @intCast(rows)) - @as(isize, @intCast(old_height));
+            self.view_zone_scroll_delta += applyScrollDelta(host.editor, previous, delta);
+        }
     }
 
     fn removeViewZone(self: *FindWidget, adjust_scroll: bool) !void {
@@ -649,9 +678,9 @@ pub const FindWidget = struct {
         self.zone_transition = true;
         defer self.zone_transition = false;
         const previous = host.editor.scrollTop();
-        const old_height = self.view_zone_height;
+        const scroll_delta = self.view_zone_scroll_delta;
         _ = try host.zones.changeViewZones(self, eraseZone);
-        if (adjust_scroll) _ = host.editor.setScrollTop(previous -| old_height);
+        if (adjust_scroll) _ = applyScrollDelta(host.editor, previous, -scroll_delta);
     }
 
     fn getId(context: *anyopaque) []const u8 {

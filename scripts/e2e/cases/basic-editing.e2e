@@ -32,6 +32,7 @@ type Enter
 expect screen() "2 of 2"
 type Escape
 expect screen(.editor) has-cursor .steady-underline
+expect screen(.editor, on-row="bravo needle") "needle" --bg "#345678"
 
 # Insert on both lines and undo/redo the two edits as a single operation.
 type Ctrl+Home
@@ -145,5 +146,41 @@ click .editor, text="another file"
 expect screen(.editor, text="another file") has-cursor .steady-underline
 type End " edited" Ctrl+S
 expect file("second.txt") equals "another file edited\n"
+type Alt+Q
+expect app() stopped
+
+# Hiding the find widget in a scrolled editor must reverse only the scroll
+# adjustment that was applied when the top row was reserved for the bar.
+file find-scroll.txt <<TXT
+alpha 00
+alpha 01
+alpha 02
+alpha 03
+alpha 04
+alpha 05
+alpha 06
+alpha 07
+alpha 08
+alpha 09
+alpha 10
+alpha 11
+alpha 12
+alpha 13
+alpha 14
+alpha 15
+TXT
+launch find-scroll.txt --cols 80 --rows 14
+expect screen(.editor) "alpha 00"
+scroll .editor, text="alpha 00" down 2
+click .editor, text="alpha 06"
+expect screen(.status) "Ln 7"
+type Ctrl+F Ctrl+A "alpha"
+expect screen() "7 of 16"
+type Escape
+expect-all
+    expect screen(.status) "Ln 7, Col 6 (5 selected)"
+    expect screen(.editor, on-row="alpha 06") "alpha" --bg "#345678"
+    expect-not screen(.editor) "alpha 05"
+end
 type Alt+Q
 expect app() stopped
