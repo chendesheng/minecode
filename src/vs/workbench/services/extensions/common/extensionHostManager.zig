@@ -12,6 +12,7 @@
 const std = @import("std");
 const processes = @import("../../../../base/node/processes.zig");
 const builtin = @import("builtin");
+const telemetry_mod = @import("../../../../platform/telemetry/node/telemetryUtils.zig");
 pub const ProposalPolicy = @import("extensionsProposedApi.zig").Policy;
 const log = @import("../../../../platform/log/common/log.zig");
 const ipc = @import("../../../../base/parts/ipc/node/ipc.net.zig");
@@ -117,6 +118,9 @@ pub const Options = struct {
     /// Grace period after sending Terminate (3) before forcefully killing the
     /// child process group, giving extensions time to run `deactivate()`.
     shutdown_grace_ms: u32 = 1500,
+    /// Workbench-resolved telemetry identifiers passed through to extension
+    /// host `initData.telemetryInfo`.
+    telemetry_info: telemetry_mod.TelemetryInfo = .{},
 };
 
 const ResolvedRuntime = struct {
@@ -1155,9 +1159,12 @@ pub fn buildInitData(
     try root.put(arena, "extensions", .{ .object = extensions });
 
     var telemetry: std.json.ObjectMap = .empty;
-    for ([_][]const u8{ "sessionId", "machineId", "sqmId", "devDeviceId", "firstSessionDate" }) |key| {
-        try telemetry.put(arena, key, .{ .string = "" });
-    }
+    try telemetry.put(arena, "sessionId", .{ .string = try arena.dupe(u8, options.telemetry_info.session_id) });
+    try telemetry.put(arena, "machineId", .{ .string = try arena.dupe(u8, options.telemetry_info.machine_id) });
+    try telemetry.put(arena, "sqmId", .{ .string = try arena.dupe(u8, options.telemetry_info.sqm_id) });
+    try telemetry.put(arena, "devDeviceId", .{ .string = try arena.dupe(u8, options.telemetry_info.dev_device_id) });
+    try telemetry.put(arena, "firstSessionDate", .{ .string = try arena.dupe(u8, options.telemetry_info.first_session_date) });
+    if (options.telemetry_info.msft_internal) |internal| try telemetry.put(arena, "msftInternal", .{ .bool = internal });
     try root.put(arena, "telemetryInfo", .{ .object = telemetry });
     try root.put(arena, "logLevel", .{ .integer = @backingInt(options.log_level) });
     try root.put(arena, "loggers", .{ .array = std.json.Array.init(arena) });

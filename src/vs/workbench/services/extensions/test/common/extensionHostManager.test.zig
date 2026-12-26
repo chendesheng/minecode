@@ -317,3 +317,29 @@ test "Extension host runtime: Bun minimum version gate" {
     try std.testing.expect(manager.versionAtLeast(manager.parseVersionPrefix("1.10.0").?, minimum));
     try std.testing.expect(!manager.versionAtLeast(manager.parseVersionPrefix("1.4.5").?, minimum));
 }
+
+test "Extension host init data forwards telemetry ids" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const data = try manager.buildInitData(arena.allocator(), .{
+        .host_script = "",
+        .extensions = &.{},
+        .user_data_dir = "/tmp/minecode-profile",
+        .app_root = "/tmp/minecode-app",
+        .workspace_path = "/tmp/minecode-workspace",
+        .parent_pid = 1234,
+        .telemetry_info = .{
+            .session_id = "session-id",
+            .machine_id = "machine-id",
+            .sqm_id = "sqm-id",
+            .dev_device_id = "dev-device-id",
+            .first_session_date = "Fri, 26 Dec 2026 06:20:00 GMT",
+        },
+    });
+    const telemetry = data.object.get("telemetryInfo").?.object;
+    try std.testing.expectEqualStrings("session-id", telemetry.get("sessionId").?.string);
+    try std.testing.expectEqualStrings("machine-id", telemetry.get("machineId").?.string);
+    try std.testing.expectEqualStrings("sqm-id", telemetry.get("sqmId").?.string);
+    try std.testing.expectEqualStrings("dev-device-id", telemetry.get("devDeviceId").?.string);
+    try std.testing.expectEqualStrings("Fri, 26 Dec 2026 06:20:00 GMT", telemetry.get("firstSessionDate").?.string);
+}

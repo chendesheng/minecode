@@ -94,6 +94,7 @@ pub const DesktopMain = struct {
         if (options.profile_storage_path) |path| storage.attachProfileStorage(self.io, path) catch |err| std.log.scoped(.storage).warn("Profile storage unavailable: {s}", .{@errorName(err)});
         if (options.workspace_storage_path) |path| storage.attachWorkspaceStorage(self.io, path) catch |err| std.log.scoped(.storage).warn("Workspace storage unavailable: {s}", .{@errorName(err)});
         storage.initialize();
+        @import("../../platform/telemetry/node/telemetryUtils.zig").updateApplicationTelemetryState(self.io, storage.interface());
         return storage;
     }
 

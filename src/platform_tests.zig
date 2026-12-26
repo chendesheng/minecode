@@ -134,4 +134,5 @@ comptime {
     _ = @import("./vs/platform/secrets/node/fileSecretBackend.zig");
     _ = @import("./vs/platform/clipboard/browser/clipboardService.zig");
     _ = @import("./vs/platform/product/common/product.zig");
+    _ = @import("./vs/platform/telemetry/node/telemetryUtils.zig");
 }
