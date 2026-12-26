@@ -642,6 +642,27 @@ pub fn Tests(comptime terminal_workbench: type, comptime createView: anytype) ty
             const after = wb.ui_window.grid();
             try std.testing.expect(after.bg[after.index(origin.x.snap() + c, origin.y.snap() + r)] !=
                 after.bg[after.index(origin.x.snap() + c + 10, origin.y.snap() + r)]);
+
+            // Custom editor.selectionBackground applies to native DOM double/triple-click selection.
+            wb.ui_window.document().text_selection.clear();
+            preview.options.double_click_to_switch_to_editor = false;
+            wb.copy_support.selection_background = .{ .r = 0x34, .g = 0x56, .b = 0x78 };
+            try previewPointer(wb, preview, .{ .kind = .down, .button = .left, .x = c + 1, .y = r, .detail = 1 });
+            try previewPointer(wb, preview, .{ .kind = .up, .button = .left, .x = c + 1, .y = r, .detail = 1 });
+            try previewPointer(wb, preview, .{ .kind = .down, .button = .left, .x = c + 1, .y = r, .detail = 2 });
+            try previewPointer(wb, preview, .{ .kind = .up, .button = .left, .x = c + 1, .y = r, .detail = 2 });
+            try renderFrame(wb, &frame.writer);
+            const themed = wb.ui_window.grid();
+            const expected_bg = ui.cell.packColor(.{ .r = 0x34, .g = 0x56, .b = 0x78 });
+            try std.testing.expectEqual(expected_bg, themed.bg[themed.index(origin.x.snap() + c, origin.y.snap() + r)]);
+            try std.testing.expect(themed.bg[themed.index(origin.x.snap() + c + 5, origin.y.snap() + r)] != expected_bg);
+
+            try previewPointer(wb, preview, .{ .kind = .down, .button = .left, .x = c + 1, .y = r, .detail = 3 });
+            try previewPointer(wb, preview, .{ .kind = .up, .button = .left, .x = c + 1, .y = r, .detail = 3 });
+            try renderFrame(wb, &frame.writer);
+            const triple = wb.ui_window.grid();
+            try std.testing.expectEqual(expected_bg, triple.bg[triple.index(origin.x.snap() + c, origin.y.snap() + r)]);
+            try std.testing.expectEqual(expected_bg, triple.bg[triple.index(origin.x.snap() + c + 5, origin.y.snap() + r)]);
         }
 
         test "Workbench: markdown code blocks pad, reveal copy and flash copied code" {

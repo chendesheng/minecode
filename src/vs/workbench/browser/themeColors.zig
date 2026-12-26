@@ -68,6 +68,7 @@ pub fn bindColorTheme(changes: *ColorChanges, current: ?*const ThemeColors, targ
 /// Copy feedback retains the native scheduler supplied at attachment.
 pub fn updateCopyFeedback(palette: ?*const ThemeColors, support: *ui.text_selection.CopySupport) !void {
     if (support.feedback) |*feedback| feedback.colors = ThemeColors.flashColors(palette);
+    support.selection_background = ThemeColors.selectionBackground(palette);
 }
 
 pub fn treeTwistie(palette: ?*const ThemeColors, expanded: bool) []const u8 {
@@ -161,6 +162,11 @@ pub const ThemeColors = struct {
     pub fn colorOr(self: ThemeColors, id: []const u8, fallback: ui.Color) ui.Color {
         const raw = resolve(self.theme, id) orelse return fallback;
         return self.composite(raw);
+    }
+
+    pub fn selectionBackground(palette: ?*const ThemeColors) ?ui.Color {
+        const colors = palette orelse return null;
+        return colors.colorOr("editor.selectionBackground", (ui.text_selection.Paint{ .range = .{ .start = 0, .end = 0 } }).background);
     }
 
     /// Adapter for editor views, which consume the platform color-theme

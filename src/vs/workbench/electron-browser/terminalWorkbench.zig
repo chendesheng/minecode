@@ -628,6 +628,7 @@ pub const TerminalWorkbench = struct {
         self.copy_support = .{
             .clipboard = .{ .context = self.clipboard_api.context, .write = self.clipboard_api.write_text },
             .feedback = theme_colors_mod.ThemeColors.flashFeedback(self.theme_controller.theme_palette, &self.window_events),
+            .selection_background = theme_colors_mod.ThemeColors.selectionBackground(self.theme_controller.theme_palette),
         };
         self.ui_window.document().copy_support = &self.copy_support;
         errdefer self.detachSelectionDocument();
@@ -1087,7 +1088,7 @@ pub const TerminalWorkbench = struct {
         const changes = &self.theme_controller.on_did_change_colors;
         const palette = self.theme_controller.theme_palette;
         listeners.tab_decorations = try self.tabs_input.bindDecorations(self.decorations_api);
-        listeners.copy_colors = try changes.listenDisposable(&self.copy_support, theme_colors_mod.updateCopyFeedback);
+        listeners.copy_colors = try changes.listenDisposable(self, onCopyColorsChanged);
         listeners.menu_colors = try theme_colors_mod.bindColorTheme(changes, palette, &self.context_menu_service);
         listeners.menu_icons = try self.theme_controller.iconSource().bindIcons(&self.context_menu_service);
         listeners.testing_icons = try self.theme_controller.iconSource().bindIcons(self.testing_contribution.view);
@@ -1744,6 +1745,11 @@ pub const TerminalWorkbench = struct {
                 if (tab.diff) |diff| diff.widget.original_editor.model.tokenization().resetTokenization();
             }
         }
+    }
+
+    fn onCopyColorsChanged(palette: ?*const theme_colors_mod.ThemeColors, self: *TerminalWorkbench) !void {
+        try theme_colors_mod.updateCopyFeedback(palette, &self.copy_support);
+        self.ui_window.document().text_selection.refreshPaint();
     }
 
     fn detachSelectionDocument(self: *TerminalWorkbench) void {

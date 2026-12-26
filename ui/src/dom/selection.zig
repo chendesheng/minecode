@@ -596,7 +596,8 @@ fn applyRows(doc: *const dom.Document, node: *dom.Node, inherited_select: style.
             node.setTextSelection(null);
             return;
         }
-        node.setTextSelection(if (selection.rowRange(index.*)) |range| .{ .range = range } else null);
+        const background = doc.copy_support.selection_background orelse (Paint{ .range = .{ .start = 0, .end = 0 } }).background;
+        node.setTextSelection(if (selection.rowRange(index.*)) |range| .{ .range = range, .background = background } else null);
         index.* += 1;
         return;
     }
@@ -813,6 +814,7 @@ fn handleMouseWithRows(root: *dom.Node, rows: []const *dom.Node, selection: *Sel
 pub const CopySupport = struct {
     clipboard: ?Clipboard = null,
     feedback: ?SelectionFlash.Feedback = null,
+    selection_background: ?style.Color = null,
 };
 
 pub const Clipboard = struct {
