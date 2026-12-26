@@ -280,9 +280,101 @@ pub const ContextMenu = struct {
     mounted_doc: ?*dom.Document = null,
     mounted_generation: u64 = 0,
     overlay_root: ?*dom.Node = null,
+    scratch: ?*ScratchSurface = null,
+
+    const RowDom = struct {
+        row: ?*dom.Node = null,
+        accel: ?*dom.Node = null,
+    };
+
+    const LevelDom = struct {
+        frame: *dom.Node,
+        items_ptr: [*]const Item,
+        items_len: usize,
+        scroll_top: usize,
+        visible: usize,
+        rect: LayoutRect,
+        focused: ?usize,
+        shown: bool,
+        rows: []RowDom,
+    };
+
+    const ScratchSurface = struct {
+        allocator: Allocator,
+        doc: dom.Document,
+        tree: *box.BoxTree,
+        layer: *dom.Node,
+        cols: usize,
+        rows: usize,
+        cell_borders: bool,
+        levels: std.ArrayList(LevelDom) = .empty,
+
+        fn init(allocator: Allocator, cols: usize, rows: usize, cell_borders: bool) !*ScratchSurface {
+            const self = try allocator.create(ScratchSurface);
+            errdefer allocator.destroy(self);
+            const tree = try box.BoxTree.create(allocator);
+            errdefer tree.destroy();
+            tree.cell_borders = cell_borders;
+            self.* = .{
+                .allocator = allocator,
+                .doc = try dom.Document.init(allocator, .{ .cols = cols, .rows = rows }),
+                .tree = tree,
+                .layer = undefined,
+                .cols = cols,
+                .rows = rows,
+                .cell_borders = cell_borders,
+            };
+            errdefer self.doc.deinit();
+            self.doc.setObserver(tree.observer());
+            errdefer self.doc.setObserver(null);
+            self.doc.setGeometryProvider(tree.geometryProvider());
+            errdefer self.doc.setGeometryProvider(null);
+            const root = try self.doc.createElement(.div);
+            try root.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = 0 },
+                .width = .{ .percent = 100 },
+                .height = .{ .percent = 100 },
+            });
+            self.doc.setRoot(root);
+            const layer = try self.doc.createElement(.div);
+            try layer.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = 0 },
+                .width = .{ .percent = 100 },
+                .height = .{ .percent = 100 },
+                .z_index = overlay_z_index,
+            });
+            _ = try root.appendChild(layer);
+            self.layer = layer;
+            return self;
+        }
+
+        fn clearLevels(self: *ScratchSurface) void {
+            for (self.levels.items) |entry| self.allocator.free(entry.rows);
+            self.levels.clearRetainingCapacity();
+            self.layer.clearChildren();
+        }
+
+        fn deinit(self: *ScratchSurface) void {
+            for (self.levels.items) |entry| self.allocator.free(entry.rows);
+            self.levels.deinit(self.allocator);
+            self.doc.setObserver(null);
+            self.doc.setGeometryProvider(null);
+            self.doc.deinit();
+            self.tree.destroy();
+            self.allocator.destroy(self);
+        }
+    };
 
     pub fn deinit(self: *ContextMenu) void {
         self.unmount();
+        if (self.scratch) |scratch| {
+            scratch.deinit();
+            self.scratch = null;
+        }
         self.levels.deinit(self.allocator);
         self.arena.deinit();
         self.allocator.destroy(self);
@@ -352,30 +444,301 @@ pub const ContextMenu = struct {
         if (grid.cols == 0 or grid.rows == 0) return;
         const cell_borders = caps.has(.round);
 
-        var doc = try dom.Document.init(self.allocator, .{ .cols = grid.cols, .rows = grid.rows });
-        defer doc.deinit();
-        var tree = try box.BoxTree.init(self.allocator);
-        defer tree.deinit();
-        tree.cell_borders = cell_borders;
-        doc.setGeometryProvider(tree.geometryProvider());
-        defer doc.setGeometryProvider(null);
+        if (self.scratch) |scratch| {
+            if (scratch.cols != grid.cols or scratch.rows != grid.rows or scratch.cell_borders != cell_borders) {
+                scratch.deinit();
+                self.scratch = null;
+            }
+        }
+        if (self.scratch == null) {
+            self.scratch = try ScratchSurface.init(self.allocator, grid.cols, grid.rows, cell_borders);
+        }
+        const scratch = self.scratch.?;
+        self.layout(grid.cols, grid.rows);
 
-        const root = try doc.createElement(.div);
-        try root.setStyle(.{
+        var matched = true;
+        if (self.levels.items.len > scratch.levels.items.len) {
+            matched = false;
+        } else {
+            for (self.levels.items, 0..) |*level, idx| {
+                const cached = &scratch.levels.items[idx];
+                if (cached.items_ptr != level.items.ptr or
+                    cached.items_len != level.items.len or
+                    cached.scroll_top != level.scroll_top or
+                    cached.visible != level.visible or
+                    !std.meta.eql(cached.rect, level.rect))
+                {
+                    matched = false;
+                    break;
+                }
+            }
+        }
+
+        if (!matched) {
+            // Preserve matching prefix levels and only rebuild from the first
+            // diverging level so opening a new submenu does not rebuild root.
+            var prefix: usize = 0;
+            while (prefix < self.levels.items.len and prefix < scratch.levels.items.len) : (prefix += 1) {
+                const level = &self.levels.items[prefix];
+                const cached = &scratch.levels.items[prefix];
+                if (cached.items_ptr != level.items.ptr or
+                    cached.items_len != level.items.len or
+                    cached.scroll_top != level.scroll_top or
+                    cached.visible != level.visible or
+                    !std.meta.eql(cached.rect, level.rect))
+                {
+                    break;
+                }
+            }
+            while (scratch.levels.items.len > prefix) {
+                const dropped = scratch.levels.pop().?;
+                dropped.frame.remove();
+                self.allocator.free(dropped.rows);
+            }
+            for (self.levels.items[prefix..]) |*level| {
+                const built = try self.appendLevelDomTracked(&scratch.doc, scratch.layer, level, cell_borders);
+                try scratch.levels.append(self.allocator, built);
+            }
+        }
+
+        for (self.levels.items, 0..) |*level, idx| {
+            const cached = &scratch.levels.items[idx];
+            if (!cached.shown) {
+                try cached.frame.setStyleField(.visibility, .visible);
+                if (scratch.tree.find(cached.frame)) |fb| fb.stylePtr().visibility = .visible;
+                cached.shown = true;
+            }
+            if (cached.focused != level.focused) {
+                if (cached.focused) |old| try self.updateTrackedRowFocus(scratch.tree, level, cached, old, false);
+                if (level.focused) |new| try self.updateTrackedRowFocus(scratch.tree, level, cached, new, true);
+                cached.focused = level.focused;
+            }
+        }
+        for (scratch.levels.items[self.levels.items.len..]) |*hidden| {
+            if (hidden.shown) {
+                try hidden.frame.setStyleField(.visibility, .hidden);
+                if (scratch.tree.find(hidden.frame)) |fb| fb.stylePtr().visibility = .hidden;
+                hidden.shown = false;
+            }
+        }
+
+        if (scratch.tree.needs_rebuild) try scratch.tree.rebuild(&scratch.doc);
+        if (scratch.tree.needs_layout) try layout_mod.layoutTree(scratch.tree, &scratch.doc);
+        try paint_mod.paintTreeWithBorderCapabilities(scratch.tree, &scratch.doc, grid, caps);
+    }
+
+    fn updateTrackedRowFocus(self: *const ContextMenu, tree: *box.BoxTree, level: *const Level, cached: *const LevelDom, index: usize, selected: bool) !void {
+        if (index < level.scroll_top or index >= level.scroll_top + level.visible) return;
+        const row_idx = index - level.scroll_top;
+        if (row_idx >= cached.rows.len) return;
+        const item = &level.items[index];
+        const slot = cached.rows[row_idx];
+        const row = slot.row orelse return;
+        const theme = self.options.theme;
+        const enabled = item.enabled;
+        const fg = if (!enabled)
+            theme.disabled
+        else if (selected)
+            theme.selection_foreground
+        else
+            theme.foreground;
+        const bg = if (selected) theme.selection_background else null;
+        try row.setStyleField(.background, bg);
+        try row.setStyleField(.color, fg);
+        if (tree.find(row)) |row_box| {
+            const rs = row_box.stylePtr();
+            rs.background = bg;
+            rs.color = fg;
+        }
+        if (slot.accel) |accel| {
+            const accel_fg = if (!enabled)
+                theme.disabled
+            else if (selected)
+                theme.selection_foreground
+            else
+                theme.accelerator;
+            try accel.setStyleField(.color, accel_fg);
+            if (tree.find(accel)) |accel_box| accel_box.stylePtr().color = accel_fg;
+        }
+    }
+
+    fn appendLevelDomTracked(
+        self: *const ContextMenu,
+        doc: *dom.Document,
+        layer: *dom.Node,
+        level: *const Level,
+        cell_borders: bool,
+    ) !LevelDom {
+        const rect = level.rect;
+        const theme = self.options.theme;
+        const frame = try doc.createElement(.div);
+        if (rect.width == 0 or rect.height == 0 or
+            rect.x >= doc.cols or rect.y >= doc.rows or
+            rect.x + rect.width > doc.cols or rect.y + rect.height > doc.rows)
+        {
+            try frame.setStyle(.{ .position = .absolute, .visibility = .hidden });
+            _ = try layer.appendChild(frame);
+            return .{
+                .frame = frame,
+                .items_ptr = level.items.ptr,
+                .items_len = level.items.len,
+                .scroll_top = level.scroll_top,
+                .visible = level.visible,
+                .rect = rect,
+                .focused = level.focused,
+                .shown = false,
+                .rows = try self.allocator.alloc(RowDom, 0),
+            };
+        }
+        try frame.setStyle(.{
             .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .percent = 100 },
-            .height = .{ .percent = 100 },
+            .left = .{ .cells = @floatFromInt(rect.x) },
+            .top = .{ .cells = @floatFromInt(rect.y) },
+            .width = .{ .cells = @floatFromInt(level.inner_width) },
+            .height = .{ .cells = @floatFromInt(level.visible) },
+            .padding = if (cell_borders) style.EdgeDecl.all(border_cells) else null,
+            .border = style.EdgeDecl.all(border_cells),
+            .border_style = .rounded,
+            .border_color = theme.border,
+            .display = .flex,
+            .flex_direction = .column,
+            .background = theme.background,
+            .color = theme.foreground,
+            .overflow = .hidden,
         });
-        doc.setRoot(root);
+        _ = try layer.appendChild(frame);
 
-        const layer = try doc.createElement(.div);
-        _ = try root.appendChild(layer);
-        try self.buildDomInto(&doc, layer, cell_borders);
-        try tree.rebuild(&doc);
-        try layout_mod.layoutTree(&tree, &doc);
-        try paint_mod.paintTreeWithBorderCapabilities(&tree, &doc, grid, caps);
+        const rows = try self.allocator.alloc(RowDom, level.visible);
+        errdefer self.allocator.free(rows);
+        @memset(rows, .{});
+        var row_index: usize = 0;
+        while (row_index < level.visible) : (row_index += 1) {
+            const index = level.scroll_top + row_index;
+            if (index >= level.items.len) break;
+            rows[row_index] = try self.appendItemDomTracked(doc, frame, level, &level.items[index], index);
+        }
+        return .{
+            .frame = frame,
+            .items_ptr = level.items.ptr,
+            .items_len = level.items.len,
+            .scroll_top = level.scroll_top,
+            .visible = level.visible,
+            .rect = rect,
+            .focused = level.focused,
+            .shown = true,
+            .rows = rows,
+        };
+    }
+
+    fn appendItemDomTracked(
+        self: *const ContextMenu,
+        doc: *dom.Document,
+        frame: *dom.Node,
+        level: *const Level,
+        item: *const Item,
+        index: usize,
+    ) !RowDom {
+        const theme = self.options.theme;
+        if (item.type == .separator) {
+            const sep = try doc.createElement(.hr);
+            try sep.setStyle(.{
+                .height = .{ .cells = 1 },
+                .flex_shrink = 0,
+                .padding = .{ .left = 1, .right = 1 },
+                .border_color = theme.separator,
+            });
+            _ = try frame.appendChild(sep);
+            return .{};
+        }
+
+        const selected = level.focused != null and level.focused.? == index;
+        const enabled = item.enabled;
+        const fg = if (!enabled)
+            theme.disabled
+        else if (selected)
+            theme.selection_foreground
+        else
+            theme.foreground;
+
+        const row = try doc.createElement(.div);
+        try row.setAttribute("role", "menuitem");
+        const row_left_pad: usize = if (item.checked) left_padding else left_padding + check_width + check_gap;
+        try row.setStyle(.{
+            .display = .flex,
+            .flex_direction = .row,
+            .align_items = .center,
+            .height = .{ .cells = 1 },
+            .flex_shrink = 0,
+            .padding = .{ .left = @floatFromInt(row_left_pad), .right = right_padding },
+            .background = if (selected) theme.selection_background else null,
+            .color = fg,
+            .dim = !enabled,
+            .pointer = if (enabled) .pointer else .default,
+            .overflow = .hidden,
+        });
+        _ = try frame.appendChild(row);
+
+        if (item.checked) {
+            const indicator = try doc.createElement(.span);
+            try indicator.setStyle(.{
+                .width = .{ .cells = check_width + check_gap },
+                .height = .{ .cells = 1 },
+                .flex_shrink = 0,
+                .white_space = .pre,
+            });
+            _ = try indicator.appendText(if (item.type == .radio) theme.radio_text else theme.check_text);
+            _ = try row.appendChild(indicator);
+        }
+
+        const label = try doc.createElement(.span);
+        try label.setStyle(.{
+            .flex_grow = 1,
+            .flex_shrink = 1,
+            .height = .{ .cells = 1 },
+            .white_space = .nowrap,
+            .overflow = .hidden,
+            .text_overflow = .ellipsis,
+        });
+        if (item.label.len > 0) _ = try label.appendText(item.label);
+        _ = try row.appendChild(label);
+
+        var accel_node: ?*dom.Node = null;
+        const submenu = item.submenu.len > 0;
+        const accelerator_width = textWidth(item.accelerator);
+        const content_end = level.inner_width -| right_padding -| (if (submenu) @as(usize, 2) else 0);
+        if (accelerator_width > 0 and content_end >= label_offset + 1 + accelerator_width) {
+            const accel = try doc.createElement(.span);
+            try accel.setStyle(.{
+                .margin = .{ .left = .{ .cells = 1 } },
+                .flex_shrink = 0,
+                .height = .{ .cells = 1 },
+                .white_space = .nowrap,
+                .color = if (!enabled)
+                    theme.disabled
+                else if (selected)
+                    theme.selection_foreground
+                else
+                    theme.accelerator,
+                .dim = true,
+            });
+            _ = try accel.appendText(item.accelerator);
+            _ = try row.appendChild(accel);
+            accel_node = accel;
+        }
+
+        if (submenu) {
+            const arrow = try doc.createElement(.span);
+            try arrow.setStyle(.{
+                .margin = .{ .left = .{ .cells = 1 } },
+                .flex_shrink = 0,
+                .height = .{ .cells = 1 },
+                .white_space = .nowrap,
+                .dim = true,
+            });
+            _ = try arrow.appendText(theme.submenu_text);
+            _ = try row.appendChild(arrow);
+        }
+        return .{ .row = row, .accel = accel_node };
     }
 
     /// Consumes one key while the menu is open. Returns `.closed` only when the
@@ -688,13 +1051,14 @@ pub const ContextMenu = struct {
 
         const row = try doc.createElement(.div);
         try row.setAttribute("role", "menuitem");
+        const row_left_pad: usize = if (item.checked) left_padding else left_padding + check_width + check_gap;
         try row.setStyle(.{
             .display = .flex,
             .flex_direction = .row,
             .align_items = .center,
             .height = .{ .cells = 1 },
             .flex_shrink = 0,
-            .padding = .{ .left = left_padding, .right = right_padding },
+            .padding = .{ .left = @floatFromInt(row_left_pad), .right = right_padding },
             .background = if (selected) theme.selection_background else null,
             .color = fg,
             .dim = !enabled,
@@ -703,17 +1067,17 @@ pub const ContextMenu = struct {
         });
         _ = try frame.appendChild(row);
 
-        const indicator = try doc.createElement(.span);
-        try indicator.setStyle(.{
-            .width = .{ .cells = check_width + check_gap },
-            .height = .{ .cells = 1 },
-            .flex_shrink = 0,
-            .white_space = .pre,
-        });
         if (item.checked) {
+            const indicator = try doc.createElement(.span);
+            try indicator.setStyle(.{
+                .width = .{ .cells = check_width + check_gap },
+                .height = .{ .cells = 1 },
+                .flex_shrink = 0,
+                .white_space = .pre,
+            });
             _ = try indicator.appendText(if (item.type == .radio) theme.radio_text else theme.check_text);
+            _ = try row.appendChild(indicator);
         }
-        _ = try row.appendChild(indicator);
 
         const label = try doc.createElement(.span);
         try label.setStyle(.{

@@ -114,6 +114,76 @@ pub const Dialog = struct {
     message_node: ?*dom.Node = null,
     detail_node: ?*dom.Node = null,
     button_nodes: []?*dom.Node,
+    scratch: ?*ScratchSurface = null,
+
+    const ScratchSurface = struct {
+        allocator: Allocator,
+        doc: dom.Document,
+        tree: *box.BoxTree,
+        backdrop: *dom.Node,
+        cols: usize,
+        rows: usize,
+        cell_borders: bool,
+        compact: bool = false,
+        button_window_start: usize = 0,
+        button_window_count: usize = 0,
+        built_theme: Theme = .{},
+        built_severity: Severity = .warning,
+        built_focused: usize = 0,
+        built_hovered: ?usize = null,
+        card_node: ?*dom.Node = null,
+        message_node: ?*dom.Node = null,
+        detail_node: ?*dom.Node = null,
+        button_nodes: []?*dom.Node,
+
+        fn init(allocator: Allocator, cols: usize, rows: usize, cell_borders: bool, button_count: usize) !*ScratchSurface {
+            const self = try allocator.create(ScratchSurface);
+            errdefer allocator.destroy(self);
+            const tree = try box.BoxTree.create(allocator);
+            errdefer tree.destroy();
+            tree.cell_borders = cell_borders;
+            const nodes = try allocator.alloc(?*dom.Node, button_count);
+            errdefer allocator.free(nodes);
+            @memset(nodes, null);
+            self.* = .{
+                .allocator = allocator,
+                .doc = try dom.Document.init(allocator, .{ .cols = cols, .rows = rows }),
+                .tree = tree,
+                .backdrop = undefined,
+                .cols = cols,
+                .rows = rows,
+                .cell_borders = cell_borders,
+                .button_nodes = nodes,
+            };
+            errdefer self.doc.deinit();
+            self.doc.setObserver(tree.observer());
+            errdefer self.doc.setObserver(null);
+            self.doc.setGeometryProvider(tree.geometryProvider());
+            errdefer self.doc.setGeometryProvider(null);
+            const root = try self.doc.createElement(.div);
+            try root.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = 0 },
+                .top = .{ .cells = 0 },
+                .width = .{ .percent = 100 },
+                .height = .{ .percent = 100 },
+            });
+            self.doc.setRoot(root);
+            const backdrop = try self.doc.createElement(.div);
+            _ = try root.appendChild(backdrop);
+            self.backdrop = backdrop;
+            return self;
+        }
+
+        fn deinit(self: *ScratchSurface) void {
+            self.doc.setObserver(null);
+            self.doc.setGeometryProvider(null);
+            self.doc.deinit();
+            self.tree.destroy();
+            self.allocator.free(self.button_nodes);
+            self.allocator.destroy(self);
+        }
+    };
 
     pub fn init(
         allocator: Allocator,
@@ -162,6 +232,10 @@ pub const Dialog = struct {
 
     pub fn deinit(self: *Dialog) void {
         self.unmount();
+        if (self.scratch) |scratch| {
+            scratch.deinit();
+            self.scratch = null;
+        }
         for (self.buttons[0..self.button_count]) |label| self.allocator.free(label);
         self.allocator.free(self.buttons);
         self.allocator.free(self.button_rects);
@@ -356,52 +430,115 @@ pub const Dialog = struct {
         const cell_borders = caps.has(.round);
         const frame_cells: usize = if (cell_borders) 0 else border_width;
 
-        var doc = try dom.Document.init(self.allocator, .{ .cols = grid.cols, .rows = grid.rows });
-        defer doc.deinit();
-        var tree = try box.BoxTree.init(self.allocator);
-        defer tree.deinit();
-        tree.cell_borders = cell_borders;
-        doc.setGeometryProvider(tree.geometryProvider());
-        defer doc.setGeometryProvider(null);
-
-        const root = try doc.createElement(.div);
-        try root.setStyle(.{
-            .position = .absolute,
-            .left = .{ .cells = 0 },
-            .top = .{ .cells = 0 },
-            .width = .{ .percent = 100 },
-            .height = .{ .percent = 100 },
-        });
-        doc.setRoot(root);
-
-        const backdrop = try doc.createElement(.div);
-        _ = try root.appendChild(backdrop);
-
         const saved_card = self.card_node;
         const saved_msg = self.message_node;
         const saved_detail = self.detail_node;
+        const saved_buttons = self.button_nodes;
         defer {
             self.card_node = saved_card;
             self.message_node = saved_msg;
             self.detail_node = saved_detail;
-            @memset(self.button_nodes, null);
+            self.button_nodes = saved_buttons;
         }
 
-        try self.buildDomInto(&doc, backdrop, frame_cells, false);
-        try tree.rebuild(&doc);
-        try layout_mod.layoutTree(&tree, &doc);
-
-        var compact = false;
-        if (self.card_node) |card| {
-            if (card.boundingRect().h.snap() > grid.rows) {
-                compact = true;
-                try self.buildDomInto(&doc, backdrop, frame_cells, true);
-                try tree.rebuild(&doc);
-                try layout_mod.layoutTree(&tree, &doc);
+        var needs_build = false;
+        if (self.scratch) |scratch| {
+            const same_env = scratch.cols == grid.cols and
+                scratch.rows == grid.rows and
+                scratch.cell_borders == cell_borders and
+                std.meta.eql(scratch.built_theme, self.theme) and
+                scratch.built_severity == self.severity;
+            const same_window = !scratch.compact or
+                (scratch.button_window_count > 0 and
+                self.focused >= scratch.button_window_start and
+                self.focused < scratch.button_window_start + scratch.button_window_count);
+            if (!same_env) {
+                scratch.deinit();
+                self.scratch = null;
+                needs_build = true;
+            } else if (!same_window) {
+                needs_build = true;
             }
+        } else {
+            needs_build = true;
         }
-        self.captureGeometry(frame_cells, compact);
-        try paint_mod.paintTreeWithBorderCapabilities(&tree, &doc, grid, caps);
+
+        if (self.scratch == null) {
+            self.scratch = try ScratchSurface.init(self.allocator, grid.cols, grid.rows, cell_borders, self.button_count);
+            needs_build = true;
+        }
+        const scratch = self.scratch.?;
+        self.button_nodes = scratch.button_nodes;
+
+        if (needs_build) {
+            try self.buildDomInto(&scratch.doc, scratch.backdrop, frame_cells, false);
+            try scratch.tree.rebuild(&scratch.doc);
+            try layout_mod.layoutTree(scratch.tree, &scratch.doc);
+
+            var compact = false;
+            if (self.card_node) |card| {
+                if (card.boundingRect().h.snap() > grid.rows) {
+                    compact = true;
+                    try self.buildDomInto(&scratch.doc, scratch.backdrop, frame_cells, true);
+                    try scratch.tree.rebuild(&scratch.doc);
+                    try layout_mod.layoutTree(scratch.tree, &scratch.doc);
+                }
+            }
+            scratch.compact = compact;
+            scratch.card_node = self.card_node;
+            scratch.message_node = self.message_node;
+            scratch.detail_node = self.detail_node;
+            scratch.built_theme = self.theme;
+            scratch.built_severity = self.severity;
+            scratch.built_focused = self.focused;
+            scratch.built_hovered = self.hovered;
+            if (compact) {
+                const width = dialogWidth(grid.cols);
+                const content_w = contentWidth(width, frame_cells);
+                const count = @min(self.button_count, @max(1, (content_w + 1) / 4));
+                const start = @min((self.focused / count) * count, self.button_count - count);
+                scratch.button_window_start = start;
+                scratch.button_window_count = count;
+            } else {
+                scratch.button_window_start = 0;
+                scratch.button_window_count = self.button_count;
+            }
+            self.captureGeometry(frame_cells, compact);
+        } else {
+            self.card_node = scratch.card_node;
+            self.message_node = scratch.message_node;
+            self.detail_node = scratch.detail_node;
+            if (scratch.built_focused != self.focused or scratch.built_hovered != self.hovered) {
+                try self.updateButtonState(scratch.tree, scratch.built_focused);
+                try self.updateButtonState(scratch.tree, self.focused);
+                if (scratch.built_hovered) |old_hover| try self.updateButtonState(scratch.tree, old_hover);
+                if (self.hovered) |new_hover| try self.updateButtonState(scratch.tree, new_hover);
+                scratch.built_focused = self.focused;
+                scratch.built_hovered = self.hovered;
+            }
+            if (scratch.tree.needs_rebuild) try scratch.tree.rebuild(&scratch.doc);
+            if (scratch.tree.needs_layout) try layout_mod.layoutTree(scratch.tree, &scratch.doc);
+        }
+        try paint_mod.paintTreeWithBorderCapabilities(scratch.tree, &scratch.doc, grid, caps);
+    }
+
+    fn updateButtonState(self: *const Dialog, tree: *box.BoxTree, index: usize) !void {
+        if (index >= self.button_nodes.len) return;
+        const button = self.button_nodes[index] orelse return;
+        const primary = index == 0;
+        const focused = index == self.focused;
+        const hovered = self.hovered != null and self.hovered.? == index;
+        var background = if (primary) self.theme.primary_background else self.theme.secondary_background;
+        if (hovered or focused) {
+            background = if (primary) self.theme.primary_focused_background else self.theme.secondary_focused_background;
+        }
+        try button.setStyleField(.background, background);
+        try button.setStyleField(.bold, focused);
+        if (tree.find(button)) |btn_box| {
+            const elem_style = btn_box.stylePtr();
+            elem_style.background = background;
+            elem_style.setBold(focused);
+        }
     }
 
     fn buildDomInto(
