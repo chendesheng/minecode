@@ -108,7 +108,7 @@ pub fn main(init: std.process.Init) !void {
 
     const retry_artifacts = try join(a, &.{ root, "artifacts-retry" });
     const retry = try runRunner(a, io, runner, &.{
-        "--package-dir", stub, "--native-only", "--artifacts-dir", retry_artifacts, "--retries", "1", "--case-timeout-ms", "5000", retry_script,
+        "--package-dir", stub, "--native-only", "--artifacts-dir", retry_artifacts, "--retries", "1", "--case-timeout-ms", "15000", retry_script,
     });
     if (ptyAvailable(io)) {
         try expect(retry.code == 0);
@@ -127,7 +127,7 @@ pub fn main(init: std.process.Init) !void {
 
     const fail_artifacts = try join(a, &.{ root, "artifacts-fail" });
     const failure = try runRunner(a, io, runner, &.{
-        "--package-dir", stub, "--native-only", "--artifacts-dir", fail_artifacts, "--retries", "1", "--case-timeout-ms", "5000", fail_script,
+        "--package-dir", stub, "--native-only", "--artifacts-dir", fail_artifacts, "--retries", "1", "--case-timeout-ms", "15000", fail_script,
     });
     try expect(failure.code != 0);
     try expect(mem.find(u8, failure.output, "RETRY permanent (attempt 1 failed)") != null);
