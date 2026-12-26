@@ -50,6 +50,7 @@ pub fn doHandleExtensionPoints(registry: *catalog.ExtensionsRegistry, previous: 
                     .location = extension.contribution_path orelse extension.path,
                     .version = DescriptionDelta.version(extension),
                     .display_name = if (display_name) |name| if (name == .string) name.string else null else null,
+                    .is_builtin = extension.is_builtin,
                 },
                 .value = value,
             });

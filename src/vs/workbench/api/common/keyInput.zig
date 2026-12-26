@@ -2,9 +2,10 @@
 //
 // Upstream VS Code has no raw key hook for extensions: keybindings dispatch
 // command ids and printable text arrives through the `type` command. The
-// terminal already owns a single decoded key stream, so a built-in extension
-// can register one handler and receive that stream in order. This is a
-// deliberate addition, not an upstream port.
+// terminal resolves workbench, editor and extension keybindings first; a
+// built-in modal extension registers this fallback stream for keys the core
+// did not claim. Between commands, `allow_user_keybindings` temporarily
+// yields resolution while a pending prefix/argument owns the next key.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.ArrayList;
@@ -32,11 +33,11 @@ pub const Handler = struct {
     /// modal editors from inspecting every key while another surface has
     /// focus.
     is_enabled: ?*const fn (context: *anyopaque) bool = null,
-    /// A modal handler can yield to the window resolver between commands
-    /// while retaining prompts, prefixes and pending argument input.
+    /// Whether the core resolver may claim the next key. A modal handler
+    /// returns false while a pending prefix/argument needs the key first.
     allow_user_keybindings: ?*const fn (*anyopaque) bool = null,
-    /// Returns true when the event was consumed. Returning false passes the
-    /// key to the next handler and then to the workbench.
+    /// Returns true when the fallback consumed the event. Returning false
+    /// passes the key to the next handler and then to editor defaults.
     handle: *const fn (context: *anyopaque, event: *const KeyInputEvent) anyerror!bool,
     /// Called when an external action (pointer selection, tab switch) makes
     /// pending modal state stale. Optional.

@@ -110,6 +110,7 @@ pub const KeybindingsRegistry = struct {
     items: ItemList = .empty,
     rules: RuleList = .empty,
     extension_items: std.ArrayList(*IKeybindingItem),
+    builtin_extension_items: std.ArrayList(*IKeybindingItem),
     aliases: std.ArrayList(KeybindingAlias),
     commands: ?*commands.CommandRegistry = null,
 
@@ -117,6 +118,7 @@ pub const KeybindingsRegistry = struct {
         return .{
             .allocator = allocator,
             .extension_items = .empty,
+            .builtin_extension_items = .empty,
             .aliases = .empty,
         };
     }
@@ -133,6 +135,11 @@ pub const KeybindingsRegistry = struct {
             self.allocator.destroy(item);
         }
         self.extension_items.deinit(self.allocator);
+        for (self.builtin_extension_items.items) |item| {
+            item.deinit(self.allocator);
+            self.allocator.destroy(item);
+        }
+        self.builtin_extension_items.deinit(self.allocator);
         self.rules.deinit(self.allocator);
         self.aliases.deinit(self.allocator);
     }
@@ -242,11 +249,47 @@ pub const KeybindingsRegistry = struct {
                 .weight1 = rule.weight,
                 .weight2 = 0,
                 .extensionId = rule.extension_id,
-                .isBuiltinExtension = rule.is_builtin_extension orelse false,
+                .isBuiltinExtension = rule.is_builtin_extension,
             };
             try self.extension_items.append(self.allocator, item);
         }
     }
+
+    /// Registers a keybinding owned by a compiled built-in extension. The
+    /// caller keeps the rule metadata alive until the returned registration is
+    /// disposed; the registry owns the decoded keybinding.
+    pub fn registerBuiltinExtensionKeybindingRule(self: *KeybindingsRegistry, rule: IExtensionKeybindingRule) !BuiltinExtensionRegistration {
+        const keybinding = rule.keybinding orelse return error.InvalidKeybinding;
+        const item = try self.allocator.create(IKeybindingItem);
+        errdefer self.allocator.destroy(item);
+        item.* = .{
+            .keybinding = keybinding,
+            .command = rule.id,
+            .commandArgs = rule.args,
+            .when = rule.when,
+            .weight1 = rule.weight,
+            .weight2 = 0,
+            .extensionId = rule.extension_id,
+            .isBuiltinExtension = true,
+        };
+        try self.builtin_extension_items.append(self.allocator, item);
+        return .{ .registry = self, .item = item };
+    }
+
+    pub const BuiltinExtensionRegistration = struct {
+        registry: *KeybindingsRegistry,
+        item: *IKeybindingItem,
+
+        pub fn dispose(self: *BuiltinExtensionRegistration) void {
+            for (self.registry.builtin_extension_items.items, 0..) |entry, index| {
+                if (entry != self.item) continue;
+                _ = self.registry.builtin_extension_items.orderedRemove(index);
+                self.item.deinit(self.registry.allocator);
+                self.registry.allocator.destroy(self.item);
+                return;
+            }
+        }
+    };
 
     pub fn registerKeybindingAlias(self: *KeybindingsRegistry, alias: KeybindingAlias) !void {
         try self.aliases.append(self.allocator, alias);
@@ -276,6 +319,7 @@ pub const KeybindingsRegistry = struct {
         var item_iter = self.items.iterator();
         while (item_iter.next()) |entry| try result.append(allocator, entry.item);
         for (self.extension_items.items) |item| try result.append(allocator, item);
+        for (self.builtin_extension_items.items) |item| try result.append(allocator, item);
         support_sort.stable(*const IKeybindingItem, result.items, {}, itemLessThan);
         return result.toOwnedSlice(allocator);
     }

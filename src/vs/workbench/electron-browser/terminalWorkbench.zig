@@ -87,6 +87,11 @@ const WorkingCopyService = working_copy_service_mod.WorkingCopyService;
 const WorkingCopyBackupTracker = @import("../services/workingCopy/electron-browser/workingCopyBackupTracker.zig").WorkingCopyBackupTracker;
 const keybinding_service = @import("../services/keybinding/browser/keybindingService.zig");
 const context_key_mod = @import("../../platform/contextkey/common/contextkey.zig");
+const keybinding_parser = @import("../../base/common/keybindingParser.zig");
+const keybindings_registry = @import("../../platform/keybinding/common/keybindingsRegistry.zig");
+const keybindings_base = @import("../../base/common/keybindings.zig");
+const configuration_values = @import("../../platform/configuration/common/configuration.zig");
+const extension_api = @import("../api/common/extensionApi.zig");
 const user_keybindings_mod = @import("../services/keybinding/browser/userKeybindings.zig");
 const theme_controller_mod = @import("../services/themes/browser/workbenchThemeController.zig");
 const themes_contribution = @import("../contrib/themes/browser/themes.contribution.zig");
@@ -163,6 +168,25 @@ pub const IWorkbenchOptions = desktop_main.IWorkbenchOptions;
 const views_service = @import("../services/views/common/viewsService.zig");
 
 const ViewsService = @import("../services/views/browser/viewsService.zig").ViewsService;
+
+const BuiltinKeybindingRegistration = struct {
+    workbench: *TerminalWorkbench,
+    arena: std.heap.ArenaAllocator,
+    registration: keybindings_registry.KeybindingsRegistry.BuiltinExtensionRegistration,
+
+    fn dispose(self: *@This()) void {
+        const allocator = self.workbench.allocator;
+        self.registration.dispose();
+        self.workbench.window_keybindings.updateResolver() catch {};
+        self.arena.deinit();
+        allocator.destroy(self);
+    }
+};
+
+fn registerBuiltinKeybinding(context: *anyopaque, rule: extension_api.KeybindingRule) anyerror!extension_api.IDisposable {
+    const self: *TerminalWorkbench = @ptrCast(@alignCast(context));
+    return self.registerBuiltinKeybindingRule(rule);
+}
 
 pub const TerminalWorkbench = struct {
     core: desktop_main.PortableWorkbench,
@@ -367,6 +391,9 @@ pub const TerminalWorkbench = struct {
     menu_service: @import("../../platform/actions/common/menuService.zig").MenuService,
     tabs_input: @import("../browser/parts/editor/multiEditorTabsControl.zig").MultiEditorTabsControl,
     extension_points: extensions_registry.ExtensionsRegistry,
+    keybindings_extension_point: ?keybinding_service.ExtensionKeybindings = null,
+    keybindings_point_handler: IDisposable = .none,
+    builtin_keybinding_next_weight: i64 = @backingInt(keybindings_registry.KeybindingWeight.BuiltinExtension) + 1,
     configuration_point_handlers: [2]IDisposable = .{ .none, .none },
     /// Workbench-owned bundled/contributed language catalog consumed by every
     /// editor document.
@@ -429,6 +456,9 @@ pub const TerminalWorkbench = struct {
         const previous_editor_state = if (state) |previous| previous.data else null;
         self.references_view_registered = false;
         self.focus_hints = null;
+        self.keybindings_extension_point = null;
+        self.keybindings_point_handler = .none;
+        self.builtin_keybinding_next_weight = @backingInt(keybindings_registry.KeybindingWeight.BuiltinExtension) + 1;
         self.markers_controller = markers_window_controller.Controller.init(allocator);
         self.allocator = allocator;
         self.view_factory = view_factory;
@@ -856,6 +886,7 @@ pub const TerminalWorkbench = struct {
         _ = try self.services.set(@import("../../editor/contrib/wordHighlighter/browser/wordHighlighter.zig").session_service_id, &self.word_highlight_session);
         _ = try self.services.set(@import("../../platform/markers/common/markerService.zig").marker_service_id, &self.marker_service);
         try self.initQuickAccess();
+        try self.initKeybindingsExtensionPoint();
         try self.global_activity_status.attach();
         self.focus_hints = .{
             .allocator = allocator,
@@ -1582,6 +1613,69 @@ pub const TerminalWorkbench = struct {
         });
     }
 
+    fn registerBuiltinKeybindingRule(self: *TerminalWorkbench, rule: extension_api.KeybindingRule) !extension_api.IDisposable {
+        const allocator = self.allocator;
+        const holder = try allocator.create(BuiltinKeybindingRegistration);
+        errdefer allocator.destroy(holder);
+        holder.* = .{
+            .workbench = self,
+            .arena = std.heap.ArenaAllocator.init(allocator),
+            .registration = undefined,
+        };
+        errdefer holder.arena.deinit();
+        const a = holder.arena.allocator();
+        const command = try a.dupe(u8, rule.command);
+        const chord_allocator = self.commands.bindings.allocator;
+        const keybinding = (try keybinding_parser.KeybindingParser.parseKeybinding(chord_allocator, rule.key)) orelse return error.InvalidKeybinding;
+        var owns_keybinding = true;
+        errdefer if (owns_keybinding) keybindings_base.freeChords(chord_allocator, keybinding);
+        var when: ?*const context_key_mod.Expr = null;
+        if (rule.when) |text| {
+            if (text.len > 0) {
+                const owned = try a.dupe(u8, text);
+                var parser = context_key_mod.Parser.init(a, .{});
+                defer parser.deinit();
+                when = parser.parse(owned) catch null;
+            }
+        }
+        var args: ?*const std.json.Value = null;
+        if (rule.args) |value| {
+            const copy = try a.create(std.json.Value);
+            copy.* = try configuration_values.cloneValue(a, value);
+            args = copy;
+        }
+        const weight = self.builtin_keybinding_next_weight;
+        self.builtin_keybinding_next_weight += 1;
+        holder.registration = try self.commands.bindings.registerBuiltinExtensionKeybindingRule(.{
+            .keybinding = keybinding,
+            .id = command,
+            .args = args,
+            .weight = weight,
+            .when = when,
+            .extension_id = "builtin",
+            .is_builtin_extension = true,
+        });
+        owns_keybinding = false;
+        self.window_keybindings.updateResolver() catch |err| {
+            holder.registration.dispose();
+            return err;
+        };
+        return extension_api.IDisposable.from(BuiltinKeybindingRegistration, holder, BuiltinKeybindingRegistration.dispose);
+    }
+
+    fn initKeybindingsExtensionPoint(self: *TerminalWorkbench) !void {
+        self.keybindings_extension_point = keybinding_service.ExtensionKeybindings.init(
+            self.allocator,
+            &self.commands,
+            &self.window_keybindings,
+        );
+        errdefer {
+            self.keybindings_extension_point.?.deinit();
+            self.keybindings_extension_point = null;
+        }
+        self.keybindings_point_handler = try self.keybindings_extension_point.?.register(&self.extension_points);
+    }
+
     pub fn builtinExtensionServices(self: *TerminalWorkbench) @import("../api/browser/builtinExtensionHost.zig").Services {
         return .{
             .io = self.io,
@@ -1600,6 +1694,7 @@ pub const TerminalWorkbench = struct {
             .configuration = self.configuration_api,
             .group_actions = &self.group_actions,
             .clipboard = self.clipboard_api,
+            .keybindings = .{ .context = self, .register_fn = registerBuiltinKeybinding },
         };
     }
 
@@ -1893,6 +1988,9 @@ pub const TerminalWorkbench = struct {
         self.clipboard_service.deinit();
         // Per-editor menus unsubscribe from the menu registry and context
         // keys when their owning editor contributions are disposed.
+        self.keybindings_point_handler.dispose();
+        if (self.keybindings_extension_point) |*point| point.deinit();
+        self.keybindings_extension_point = null;
         self.menu_service.deinit();
         self.commands.deinit();
         self.configuration_context.deinit();

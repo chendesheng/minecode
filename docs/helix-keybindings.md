@@ -26,7 +26,7 @@ Enable Helix with **Helix: Enable**. Open **Preferences: Open Keyboard Shortcuts
 
 In Select mode, `o` swaps each selection's anchor and head. Escape collapses the selections to their block cursors, keeps the primary one and enters Normal mode. Removing the overrides restores the default keys.
 
-`helix.mode` is `normal`, `select` or `insert` while Helix is active in an editor. Use `editorTextFocus` to keep shortcuts out of other controls. Matching user bindings take precedence over Helix defaults between commands. Prompts, prefix keys and pending arguments such as the character after `f` retain their own input.
+`helix.mode` is `normal`, `select` or `insert` while Helix is active in an editor. The built-in Vim extension exposes `vim.mode` the same way. Core, user and extension-contributed keybindings resolve before Helix's modal fallback between commands, while Helix prefixes/prompts such as `g` or the character after `f` temporarily own the next key. Use `editorTextFocus` to keep shortcuts out of other controls.
 
 `runCommands` accepts command IDs and objects such as `{"command":"example.command","args":[1,2]}`. An array in a step supplies positional arguments. Wrap an array in another array to pass it as one argument. Steps run in order. A failed command stops the remaining steps.
 

@@ -19,6 +19,8 @@ fn tabDispatchEditorKey(context: *anyopaque, event: *const KeyInputEvent, fallba
     // action. Run that action (including suggest and snippet handling) without
     // dispatching the same keydown again. Synthetic commands still need it.
     if (event.document != null) key.in_default_action = true;
+    editor.beginModalKeyDispatch();
+    defer editor.endModalKeyDispatch();
     tab.handleEditorKey(&key, time_compat.milliTimestamp(editor.clockIo()), fallback) catch |err| {
         editor.setMessage("edit failed: {s}", .{@errorName(err)});
     };
@@ -28,12 +30,6 @@ fn tabSuggestionsOpen(context: *anyopaque) bool {
     const tab: *Tab = @ptrCast(@alignCast(context));
     const suggest = (textControl(tab) orelse return false).getInstantiatedContribution(@import("../../../editor/contrib/suggest/browser/suggestController.zig").SuggestController) orelse return false;
     return suggest.isOpen();
-}
-
-fn tabInlineCompletionKey(context: *anyopaque, event: *const KeyInputEvent) bool {
-    const tab: *Tab = @ptrCast(@alignCast(context));
-    const editor = textControl(tab) orelse return false;
-    return editor.dispatchInlineCompletionKey(event.*);
 }
 
 fn tabCancelEditorSuggestions(context: *anyopaque) void {
@@ -104,6 +100,7 @@ pub const Services = struct {
     configuration: IConfigurationService,
     group_actions: *@import("../../browser/parts/editor/editorActions.zig").GroupActions,
     clipboard: IClipboardService,
+    keybindings: ?extension_api.IKeybindingService = null,
 };
 
 pub const BuiltinExtensionHost = struct {
@@ -115,7 +112,7 @@ pub const BuiltinExtensionHost = struct {
     local_keys: key_input.KeyInputRegistry,
     window_keys: *key_input.KeyInputRegistry,
     key_editor_change: ?extension_api.IDisposable = null,
-    key_down: ?Subscription = null,
+    key_fallback_editor: ?*Editor = null,
     key_mouse: ?Subscription = null,
     key_editor_dispose: ?Subscription = null,
     extensions: builtin_extension.BuiltinExtensionRegistry,
@@ -152,6 +149,7 @@ pub const BuiltinExtensionHost = struct {
                 .request_locations_fn = requestLocationProvider,
             },
             .context_keys = services.commands.context_keys,
+            .keybindings = services.keybindings,
             .key_input = .{ .context = self, .register_fn = registerKeyHandler },
             .editors = .{
                 .context = self,
@@ -206,36 +204,24 @@ pub const BuiltinExtensionHost = struct {
         return child;
     }
 
-    // The extension API observes the editor with text focus. A focused
-    // widget keeps its keys, even when a modal extension is enabled.
-    fn onEditorKey(event: *KeyInputEvent, self: *BuiltinExtensionHost) !void {
-        // A modal extension can issue an editing command while interpreting
-        // the original key. Do not feed that command back to the extension.
-        if (event.default_prevented or self.window_keys.delivery != null) return;
-        if (self.dispatchEditorKey(event)) {
-            event.preventDefault();
-            event.stopPropagation();
-        }
+    // The extension key stream is a fallback: core keybindings, focused
+    // widgets and editor contributions run before it. Modal extensions still
+    // own their mode state and prompt input, but no longer capture every key
+    // ahead of extension keybindings or editor defaults.
+    fn fallbackCapturesNextKey(context: *anyopaque) bool {
+        const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+        if (!self.hasKeyHandlers()) return false;
+        // Mirrors the previous modal yield rule: the first active handler's
+        // `allow_user_keybindings` callback says whether the key stream is in
+        // an explicit pending prefix/argument that owns the next key.
+        return !self.window_keys.allowsUserKeybindings();
     }
 
-    fn dispatchEditorKey(self: *BuiltinExtensionHost, event: *KeyInputEvent) bool {
+    fn onFallbackKey(context: *anyopaque, event: *KeyInputEvent) bool {
+        const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
         if (event.from_paste or event.key == .paste_start or event.key == .paste_end) return false;
         if (!self.hasKeyHandlers()) return false;
         const tab = self.services.editors.activeEditorPane() orelse return false;
-        // The compiled modal handlers have no upstream browser equivalent.
-        // Yield reserved window bindings before the extension interprets raw
-        // keys. The window resolver owns execution and user remappings.
-        if (textControl(tab)) |editor| if (editor.keybinding_dispatch) |dispatch| {
-            if (dispatch.soft_dispatch) |resolve| if (resolve(dispatch.context, event.*)) |result| {
-                if ((result.isUser or result.inChordMode) and self.window_keys.allowsUserKeybindings()) return false;
-                if (result.commandId) |id| {
-                    if (std.mem.eql(u8, id, "workbench.action.quit") or
-                        std.mem.eql(u8, id, "workbench.action.quickOpen") or
-                        std.mem.eql(u8, id, "workbench.action.showCommands")) return false;
-                }
-            };
-        };
-        if (!tab.prepareTextInput(event)) return false;
         if (!self.dispatchKey(event)) return false;
         // A command can synchronously close or replace its own pane.
         if (self.services.editors.activeEditorPane() == tab) tab.revealTextInput();
@@ -270,8 +256,8 @@ pub const BuiltinExtensionHost = struct {
     }
 
     fn clearKeyEditor(self: *BuiltinExtensionHost) void {
-        if (self.key_down) |listener| listener.dispose();
-        self.key_down = null;
+        if (self.key_fallback_editor) |editor| editor.clearKeyFallbackHandler(self);
+        self.key_fallback_editor = null;
         if (self.key_mouse) |listener| listener.dispose();
         if (self.key_editor_dispose) |listener| listener.dispose();
         self.key_mouse = null;
@@ -292,7 +278,8 @@ pub const BuiltinExtensionHost = struct {
         const editor = editorFrom((active orelse return).context);
         self.key_editor_dispose = try editor.on_will_dispose.listenSignal(self, onKeyEditorDisposed);
         errdefer self.clearKeyEditor();
-        self.key_down = try editor.on_did_key_down.listenDisposable(self, onEditorKey);
+        editor.setKeyFallbackHandler(.{ .context = self, .handle = onFallbackKey, .captures_next_key = fallbackCapturesNextKey });
+        self.key_fallback_editor = editor;
         self.key_mouse = try editor.on_did_mouse_event.listenDisposable(self, onEditorMouse);
     }
 
@@ -346,7 +333,6 @@ pub const BuiltinExtensionHost = struct {
             .dispatch = tabDispatchEditorKey,
             .cancel_suggestions = tabCancelEditorSuggestions,
             .suggestions_open = tabSuggestionsOpen,
-            .inline_completion_key = tabInlineCompletionKey,
         };
         return editor;
     }

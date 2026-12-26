@@ -237,6 +237,22 @@ pub const ICommandService = struct {
     }
 };
 
+pub const KeybindingRule = struct {
+    command: []const u8,
+    key: []const u8,
+    when: ?[]const u8 = null,
+    args: ?std.json.Value = null,
+};
+
+pub const IKeybindingService = struct {
+    context: *anyopaque,
+    register_fn: *const fn (context: *anyopaque, rule: KeybindingRule) anyerror!IDisposable,
+
+    pub fn register(self: IKeybindingService, rule: KeybindingRule) !IDisposable {
+        return self.register_fn(self.context, rule);
+    }
+};
+
 pub const IKeyInputService = struct {
     context: *anyopaque,
     register_fn: *const fn (context: *anyopaque, handler: KeyInputHandler) anyerror!IDisposable,
@@ -256,6 +272,7 @@ pub const IExtensionContext = struct {
     disposables: *DisposableStore,
     commands: ICommandService,
     context_keys: ?IContextKeyService = null,
+    keybindings: ?IKeybindingService = null,
     key_input: IKeyInputService,
     editors: IEditorService,
     window: IWindowService,

@@ -290,6 +290,99 @@ test "app: Helix insert mode yields Tab to a visible inline suggestion" {
     try std.testing.expectEqualStrings("hello world", line.items);
 }
 
+test "app: extension contributed keybindings resolve ahead of modal keymaps" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "extension-keys.txt", .data = "hello" });
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path_len = try tmp.dir.realPathFile(io, "extension-keys.txt", &path_buffer);
+    const window = try TestWindow.init(allocator, io, &.{path_buffer[0..path_len]}, 80, 20);
+    defer window.deinit();
+    const workbench = window.workbench;
+    workbench.focusEditor();
+    var out: Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try terminal_workbench.renderFrame(workbench, &out.writer);
+
+    const State = struct {
+        calls: usize = 0,
+        arg: []const u8 = "",
+        fn run(context: *anyopaque) anyerror!void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.calls += 1;
+        }
+        fn runWithArgument(context: *anyopaque, argument: @import("../vs/platform/commands/common/commands.zig").CommandArgument) anyerror!void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            const args = argument.jsonArguments() orelse return error.InvalidArgument;
+            if (args.len == 0 or args[0] != .object) return error.InvalidArgument;
+            const source = args[0].object.get("source") orelse return error.InvalidArgument;
+            if (source != .string) return error.InvalidArgument;
+            self.calls += 1;
+            self.arg = source.string;
+        }
+    };
+    var state = State{};
+    const command_id = "fixture.extension.echo";
+    try workbench.commands.registerCommand(
+        .{ .id = command_id, .context = &state, .run = State.run, .run_with_argument = State.runWithArgument },
+        .{ .id = command_id, .title = "Extension Echo" },
+        .{},
+    );
+
+    var parsed = try std.json.parseFromSlice(std.json.Value, allocator,
+        \\[{"command":"fixture.extension.echo","key":"ctrl+shift+e","when":"editorTextFocus","args":{"source":"extension"}}]
+    , .{});
+    defer parsed.deinit();
+    const point = workbench.extension_points.getExtensionPoint("keybindings") orelse return error.MissingKeybindingsExtensionPoint;
+    try point.acceptUsers(&.{.{
+        .description = .{ .identifier = "pub.fixture", .location = "/fixture", .version = "1.0.0" },
+        .value = parsed.value,
+    }});
+
+    const helix = try HelixRuntime.init(allocator, workbench.builtin_host);
+    defer helix.deinit();
+    try helix.enable();
+
+    const bindings = try workbench.window_keybindings.get();
+    var chord = ui.KeyEvent{ .key = .{ .char = 'e' }, .mods = .{ .ctrl = true, .shift = true } };
+    try std.testing.expectEqualStrings(command_id, bindings.softDispatch(chord).commandId orelse "");
+    workbench.ui_window.document().dispatchEvent(&chord);
+    try std.testing.expectEqual(@as(usize, 1), state.calls);
+    try std.testing.expectEqualStrings("extension", state.arg);
+
+    var insert = ui.KeyEvent{ .key = .{ .char = 'i' } };
+    workbench.ui_window.document().dispatchEvent(&insert);
+    try std.testing.expectEqualStrings("insert", workbench.context_keys.getValue("helix.mode").string);
+    workbench.ui_window.document().dispatchEvent(&chord);
+    try std.testing.expectEqual(@as(usize, 2), state.calls);
+    try std.testing.expectEqualStrings("extension", state.arg);
+    var text = ui.KeyEvent{ .key = .{ .text = "x" } };
+    workbench.ui_window.document().dispatchEvent(&text);
+    const line = try workbench.activeTab().?.editor.model.getLineContent(1);
+    defer line.deinit();
+    // Helix still receives the unbound insert text after the extension
+    // keybinding won resolution.
+    try std.testing.expect(std.mem.indexOf(u8, line.items, "xhello") != null);
+
+    // Compiled built-in extensions register through the same core keybinding
+    // registry and can dispose their bindings on deactivation.
+    const builtin_registration = try workbench.builtin_host.context.keybindings.?.register(.{
+        .command = command_id,
+        .key = "ctrl+shift+b",
+        .when = "editorTextFocus",
+    });
+    var builtin_chord = ui.KeyEvent{ .key = .{ .char = 'b' }, .mods = .{ .ctrl = true, .shift = true } };
+    const refreshed = try workbench.window_keybindings.get();
+    try std.testing.expectEqualStrings(command_id, refreshed.softDispatch(builtin_chord).commandId orelse "");
+    workbench.ui_window.document().dispatchEvent(&builtin_chord);
+    try std.testing.expectEqual(@as(usize, 3), state.calls);
+    builtin_registration.dispose();
+    const after_dispose = try workbench.window_keybindings.get();
+    try std.testing.expect(!std.mem.eql(u8, after_dispose.softDispatch(builtin_chord).commandId orelse "", command_id));
+}
+
 test "app: inline edit alternative action and preview-editor Tab bindings" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

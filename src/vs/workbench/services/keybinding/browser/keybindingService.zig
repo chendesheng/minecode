@@ -34,6 +34,10 @@ const us_module = @import("../../../../platform/keybinding/common/usLayoutResolv
 const notification_mod = @import("../../../../platform/notification/common/notification.zig");
 const abstract_mod = @import("../../../../platform/keybinding/common/abstractKeybindingService.zig");
 const keybinding_mod = @import("../../../../platform/keybinding/common/keybinding.zig");
+const keybinding_parser = @import("../../../../base/common/keybindingParser.zig");
+const configuration = @import("../../../../platform/configuration/common/configuration.zig");
+const extension_points = @import("../../extensions/common/extensionsRegistry.zig");
+const support_sort = @import("../../../../../support/sort.zig");
 
 const ResolvedKeybindingItem = item_module.ResolvedKeybindingItem;
 const USLayoutResolvedKeybinding = us_module.USLayoutResolvedKeybinding;
@@ -156,7 +160,6 @@ pub const WindowKeybindings = struct {
             .context = self,
             .dispatch = dispatchEditor,
             .soft_dispatch = softDispatchEditor,
-            .inline_completion_key = dispatchInlineCompletion,
             .lookup = lookupEditor,
         };
     }
@@ -205,19 +208,10 @@ pub const WindowKeybindings = struct {
         return self.softDispatch(event);
     }
 
-    fn isInlineCompletionCommand(command_id: []const u8) bool {
-        return std.mem.eql(u8, command_id, "editor.action.inlineSuggest.commit") or
-            std.mem.eql(u8, command_id, "editor.action.inlineSuggest.commitAlternativeAction") or
-            std.mem.eql(u8, command_id, "editor.action.inlineSuggest.jump");
-    }
-
-    fn dispatchInlineCompletion(ctx: *anyopaque, event: input.KeyEvent) bool {
-        const self: *WindowKeybindings = @ptrCast(@alignCast(ctx));
-        const service = self.get() catch return false;
-        const result = service.softDispatch(event);
-        const command_id = result.commandId orelse return false;
-        if (!isInlineCompletionCommand(command_id)) return false;
-        return service.dispatch(event);
+    fn isReservedModalWindowCommand(command_id: []const u8) bool {
+        return std.mem.eql(u8, command_id, "workbench.action.quit") or
+            std.mem.eql(u8, command_id, "workbench.action.quickOpen") or
+            std.mem.eql(u8, command_id, "workbench.action.showCommands");
     }
 
     pub fn softDispatch(self: *WindowKeybindings, event: input.KeyEvent) ?resolver_module.ResolutionResult {
@@ -253,6 +247,12 @@ pub const WindowKeybindings = struct {
     fn isKnownCommand(ctx: *anyopaque, id: []const u8) bool {
         const self: *WindowKeybindings = @ptrCast(@alignCast(ctx));
         if (self.commands.get(id) != null) return true;
+        for (self.commands.bindings.extension_items.items) |item| if (item.command) |command| {
+            if (std.mem.eql(u8, command, id)) return true;
+        };
+        for (self.commands.bindings.builtin_extension_items.items) |item| if (item.command) |command| {
+            if (std.mem.eql(u8, command, id)) return true;
+        };
         for (self.defaults) |rule| {
             if (std.mem.eql(u8, rule.id, id)) return true;
         }
@@ -287,7 +287,27 @@ pub const WindowKeybindings = struct {
         if (event.default_prevented or event.from_paste) return;
         const self: *WindowKeybindings = @ptrCast(@alignCast(ctx.?));
         const service = self.get() catch |err| return self.report_failure(self.context, err);
-        if (service.dispatch(event.*)) event.preventDefault();
+        const was_in_chord = service.inChordMode();
+        if (!was_in_chord) {
+            const active = self.editors.getFocusedCodeEditor() orelse self.editors.getActiveCodeEditor();
+            if (active) |control| if (Editor.fromInterface(control)) |editor| {
+                if (editor.hasTextFocus() and editor.keyFallbackCapturesNextKey()) {
+                    // A modal prefix/argument owns this key. Keep the
+                    // workbench's reserved window escapes reachable.
+                    if (service.softDispatch(event.*).commandId) |id| {
+                        if (isReservedModalWindowCommand(id)) {
+                            if (service.dispatch(event.*)) event.preventDefault();
+                            return;
+                        }
+                    }
+                    return;
+                }
+            };
+        }
+        const consumed = service.dispatch(event.*);
+        // Canceling a pending chord consumes the terminating key; it must not
+        // fall through to editor defaults or modal extension keymaps.
+        if (consumed or was_in_chord) event.preventDefault();
     }
 };
 
@@ -328,6 +348,70 @@ pub const KeybindingService = struct {
         // with the requested OS; the registry's own items are unused here.
         const registry_items = try registry.getDefaultKeybindingsForOS(allocator, bindingOS());
         defer registry_module.deinitKeybindings(allocator, registry_items);
+        const DefaultSource = struct {
+            keybinding: key_bindings.Keybinding,
+            command: ?[]const u8,
+            command_args: ?*const std.json.Value,
+            when: ?*const contextkey.Expr,
+            weight1: i64,
+            weight2: i64,
+            extension_id: ?[]const u8,
+            is_builtin_extension: bool,
+        };
+        var sources: std.ArrayList(DefaultSource) = .empty;
+        defer sources.deinit(allocator);
+        for (registry_items) |item| {
+            const keybinding = item.keybinding orelse continue;
+            try sources.append(allocator, .{
+                .keybinding = keybinding,
+                .command = item.command,
+                .command_args = item.commandArgs,
+                .when = item.when,
+                .weight1 = item.weight1,
+                .weight2 = item.weight2,
+                .extension_id = item.extensionId,
+                .is_builtin_extension = item.isBuiltinExtension,
+            });
+        }
+        if (options.contributions) |contributions| {
+            for (contributions.extension_items.items) |item| {
+                const keybinding = item.keybinding orelse continue;
+                try sources.append(allocator, .{
+                    .keybinding = keybinding,
+                    .command = item.command,
+                    .command_args = item.commandArgs,
+                    .when = item.when,
+                    .weight1 = item.weight1,
+                    .weight2 = item.weight2,
+                    .extension_id = item.extensionId,
+                    .is_builtin_extension = item.isBuiltinExtension,
+                });
+            }
+            for (contributions.builtin_extension_items.items) |item| {
+                const keybinding = item.keybinding orelse continue;
+                try sources.append(allocator, .{
+                    .keybinding = keybinding,
+                    .command = item.command,
+                    .command_args = item.commandArgs,
+                    .when = item.when,
+                    .weight1 = item.weight1,
+                    .weight2 = item.weight2,
+                    .extension_id = item.extensionId,
+                    .is_builtin_extension = item.isBuiltinExtension,
+                });
+            }
+        }
+        support_sort.stable(DefaultSource, sources.items, {}, struct {
+            fn lessThan(_: void, a: DefaultSource, b: DefaultSource) bool {
+                if (a.weight1 != b.weight1) return a.weight1 < b.weight1;
+                if (a.command != null and b.command != null) {
+                    const order = std.mem.order(u8, a.command.?, b.command.?);
+                    if (order != .eq) return order == .lt;
+                }
+                if (a.weight2 != b.weight2) return a.weight2 < b.weight2;
+                return false;
+            }
+        }.lessThan);
 
         const context = if (options.context) |shared|
             shared
@@ -348,9 +432,8 @@ pub const KeybindingService = struct {
             .service = undefined,
         };
 
-        for (registry_items) |item| {
-            const keybinding = item.keybinding orelse continue;
-            const resolved_value = (try USLayoutResolvedKeybinding.resolveKeybinding(allocator, keybinding, bindingOS())) orelse continue;
+        for (sources.items) |item| {
+            const resolved_value = (try USLayoutResolvedKeybinding.resolveKeybinding(allocator, item.keybinding, bindingOS())) orelse continue;
             const held = try allocator.create(USLayoutResolvedKeybinding);
             held.* = resolved_value;
             try self.resolved.append(self.allocator, held);
@@ -359,11 +442,11 @@ pub const KeybindingService = struct {
                 allocator,
                 held.interface(),
                 item.command,
-                item.commandArgs,
+                item.command_args,
                 item.when,
                 true,
-                item.extensionId,
-                item.isBuiltinExtension,
+                item.extension_id,
+                item.is_builtin_extension,
                 false,
             );
             try self.items.append(self.allocator, entry);
@@ -535,6 +618,160 @@ fn noopStatus(context: *anyopaque, _: notification_mod.NotificationMessage, _: ?
     return .{ .context = context, .close_fn = noopClose };
 }
 fn noopClose(_: *anyopaque) void {}
+
+/// Extension point handler for manifest `contributes.keybindings`.
+///
+/// Mirrors `WorkbenchKeybindingService`'s keybindings extension point:
+/// built-in extensions receive `BuiltinExtension + index`, other extensions
+/// `ExternalExtension + index`, command preconditions are combined with the
+/// manifest `when` clause, and replacing the user snapshot rebuilds the
+/// window resolver.
+pub const ExtensionKeybindings = struct {
+    allocator: Allocator,
+    commands: *@import("../../../browser/commands.zig").CommandRegistry,
+    window_keybindings: *WindowKeybindings,
+    arena: std.heap.ArenaAllocator,
+
+    pub fn init(
+        allocator: Allocator,
+        commands: *@import("../../../browser/commands.zig").CommandRegistry,
+        window_keybindings: *WindowKeybindings,
+    ) ExtensionKeybindings {
+        return .{
+            .allocator = allocator,
+            .commands = commands,
+            .window_keybindings = window_keybindings,
+            .arena = std.heap.ArenaAllocator.init(allocator),
+        };
+    }
+
+    pub fn deinit(self: *ExtensionKeybindings) void {
+        self.arena.deinit();
+    }
+
+    pub fn register(self: *ExtensionKeybindings, points: *extension_points.ExtensionsRegistry) !@import("../../../../base/common/lifecycle.zig").IDisposable {
+        const point = points.getExtensionPoint("keybindings") orelse try points.registerExtensionPoint("keybindings");
+        return point.setHandler(.{ .context = self, .handle = handleExtensionKeybindings });
+    }
+
+    fn handleExtensionKeybindings(context: *anyopaque, users: []const extension_points.ExtensionPointUser, _: extension_points.ExtensionPointUserDelta) !void {
+        const self: *ExtensionKeybindings = @ptrCast(@alignCast(context));
+        var new_arena = std.heap.ArenaAllocator.init(self.allocator);
+        const a = new_arena.allocator();
+        var committed = false;
+        var rules: std.ArrayList(registry_module.IExtensionKeybindingRule) = .empty;
+        var parsed_keybindings: std.ArrayList(key_bindings.Keybinding) = .empty;
+        const chord_allocator = self.commands.bindings.allocator;
+        errdefer if (!committed) {
+            for (parsed_keybindings.items) |keybinding| key_bindings.freeChords(chord_allocator, keybinding);
+            new_arena.deinit();
+        };
+
+        for (users) |user| {
+            if (user.value == .array) {
+                for (user.value.array.items, 0..) |raw, index| {
+                    try self.appendRule(a, chord_allocator, &rules, &parsed_keybindings, user, raw, index + 1);
+                }
+            } else if (user.value == .object) {
+                try self.appendRule(a, chord_allocator, &rules, &parsed_keybindings, user, user.value, 1);
+            }
+        }
+
+        self.commands.bindings.setExtensionKeybindings(rules.items) catch |err| {
+            for (parsed_keybindings.items) |keybinding| key_bindings.freeChords(chord_allocator, keybinding);
+            new_arena.deinit();
+            return err;
+        };
+        committed = true;
+        const old_arena = self.arena;
+        self.arena = new_arena;
+        self.window_keybindings.updateResolver() catch |err| {
+            old_arena.deinit();
+            return err;
+        };
+        old_arena.deinit();
+    }
+
+    fn appendRule(
+        self: *ExtensionKeybindings,
+        scratch: Allocator,
+        chord_allocator: Allocator,
+        rules: *std.ArrayList(registry_module.IExtensionKeybindingRule),
+        parsed_keybindings: *std.ArrayList(key_bindings.Keybinding),
+        user: extension_points.ExtensionPointUser,
+        raw: std.json.Value,
+        index: usize,
+    ) !void {
+        if (raw != .object) return;
+        const object = raw.object;
+        const command_value = object.get("command") orelse return;
+        if (command_value != .string or command_value.string.len == 0) return;
+
+        const platform_key = switch (@import("builtin").os.tag) {
+            .macos => "mac",
+            .windows => "win",
+            else => "linux",
+        };
+        var key_value: ?[]const u8 = null;
+        if (object.get(platform_key)) |specific| {
+            if (specific == .string and specific.string.len > 0) key_value = specific.string;
+        }
+        if (key_value == null) {
+            if (object.get("key")) |key| {
+                if (key == .string and key.string.len > 0) key_value = key.string;
+            }
+        }
+        const key_string = key_value orelse return;
+        const keybinding = (try keybinding_parser.KeybindingParser.parseKeybinding(chord_allocator, key_string)) orelse return;
+        errdefer key_bindings.freeChords(chord_allocator, keybinding);
+
+        const command = try scratch.dupe(u8, command_value.string);
+        const extension_id = try scratch.dupe(u8, user.description.identifier);
+        var args: ?*const std.json.Value = null;
+        if (object.get("args")) |raw_args| {
+            const copy = try scratch.create(std.json.Value);
+            copy.* = try configuration.cloneValue(scratch, raw_args);
+            args = copy;
+        }
+        var when: ?*const contextkey.Expr = null;
+        if (object.get("when")) |raw_when| {
+            if (raw_when == .string and raw_when.string.len > 0) {
+                const text = try scratch.dupe(u8, raw_when.string);
+                var parser = contextkey.Parser.init(scratch, .{});
+                defer parser.deinit();
+                when = parser.parse(text) catch null;
+            }
+        }
+        if (self.commands.menus.getCommand(command)) |descriptor| {
+            if (descriptor.precondition) |precondition| {
+                if (when) |manifest_when| {
+                    const combined = try scratch.create(contextkey.Expr);
+                    const terms = try scratch.alloc(*const contextkey.Expr, 2);
+                    terms[0] = precondition;
+                    terms[1] = manifest_when;
+                    combined.* = .{ .And = terms };
+                    when = combined;
+                } else {
+                    when = precondition;
+                }
+            }
+        }
+        const base_weight: i64 = @backingInt(if (user.description.is_builtin)
+            registry_module.KeybindingWeight.BuiltinExtension
+        else
+            registry_module.KeybindingWeight.ExternalExtension);
+        try rules.append(scratch, .{
+            .keybinding = keybinding,
+            .id = command,
+            .args = args,
+            .weight = base_weight + @as(i64, @intCast(index)),
+            .when = when,
+            .extension_id = extension_id,
+            .is_builtin_extension = user.description.is_builtin,
+        });
+        try parsed_keybindings.append(scratch, keybinding);
+    }
+};
 
 test "keybinding service dispatches single and multi-chord bindings" {
     const allocator = std.testing.allocator;

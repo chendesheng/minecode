@@ -325,6 +325,24 @@ pub const VimEngine = struct {
         if (self.history) |history| history.recordNavigation();
     }
 
+    /// True while Vim owns the next key as a pending operator, count,
+    /// register, find/replace argument, or prompt. User and extension
+    /// keybindings yield during these states so the modal command receives
+    /// its argument.
+    pub fn isCommandPrefix(self: *const VimEngine) bool {
+        return switch (self.mode) {
+            .command_line, .search_forward, .search_backward, .operator_pending => true,
+            else => false,
+        } or self.operator != .none or
+            self.pending_register_name or self.pending_register != null or
+            self.pending_text_object != null or self.pending_visual_text_object != null or
+            self.pending_g or self.pending_z or self.pending_window or
+            self.pending_find != null or self.pending_replace or
+            self.pending_mark_set or self.pending_mark_jump_exact != null or
+            self.pending_macro_record or self.pending_macro_play or
+            self.insert_register;
+    }
+
     pub fn handleKey(self: *VimEngine, event: *const KeyInputEvent) !bool {
         self.motion_failed = false;
         self.register_name_this_key = false;

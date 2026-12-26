@@ -55,9 +55,6 @@ pub const ITextEditor = struct {
         dispatch: *const fn (context: *anyopaque, event: *const KeyInputEvent, fallback: ?KeyInputEvent) void,
         cancel_suggestions: ?*const fn (context: *anyopaque) void = null,
         suggestions_open: ?*const fn (context: *anyopaque) bool = null,
-        /// Lets a modal keymap yield Tab to a resolved inline completion
-        /// command (accept/jump) without running other editor defaults.
-        inline_completion_key: ?*const fn (context: *anyopaque, event: *const KeyInputEvent) bool = null,
     },
 
     get_selection_fn: *const fn (context: *anyopaque) Selection,
@@ -154,10 +151,6 @@ pub const ITextEditor = struct {
     pub fn editorSuggestionsOpen(self: ITextEditor) bool {
         const open = self.keyboard_input.suggestions_open orelse return false;
         return open(self.keyboard_input.context);
-    }
-    pub fn dispatchInlineCompletionKey(self: ITextEditor, event: *const KeyInputEvent) bool {
-        const handler = self.keyboard_input.inline_completion_key orelse return false;
-        return handler(self.keyboard_input.context, event);
     }
     pub fn newline(self: ITextEditor) !void {
         return self.newline_fn(self.context);
@@ -332,7 +325,7 @@ pub fn editorInterface(editor: *Editor) ITextEditor {
         .model = editor.model,
         .path = editor.path,
         .language_id = editor.languageId(),
-        .keyboard_input = .{ .context = editor, .dispatch = editorDispatchKey, .inline_completion_key = editorInlineCompletionKey },
+        .keyboard_input = .{ .context = editor, .dispatch = editorDispatchKey },
         .get_selection_fn = editorGetSelection,
         .get_selections_fn = editorGetSelections,
         .set_selections_fn = editorSetSelections,
@@ -420,10 +413,6 @@ fn editorFrom(context: *anyopaque) *Editor {
 
 fn editorDispatchKey(context: *anyopaque, event: *const KeyInputEvent, fallback: ?KeyInputEvent) void {
     editor_input_dispatch.dispatch(editorFrom(context), fallback orelse event.*);
-}
-
-fn editorInlineCompletionKey(context: *anyopaque, event: *const KeyInputEvent) bool {
-    return editorFrom(context).dispatchInlineCompletionKey(event.*);
 }
 
 fn editorGetSelection(context: *anyopaque) Selection {

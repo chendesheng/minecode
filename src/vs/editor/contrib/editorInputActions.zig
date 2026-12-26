@@ -53,6 +53,11 @@ pub fn handleKeyEvent(
         if (highlighter.handleKey(event)) return;
     }
     if (view.dispatchKey(event)) return;
+    if (editor.dispatchKeyFallback(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+    }
     return dispatch(editor, fallback orelse event.*);
 }
 

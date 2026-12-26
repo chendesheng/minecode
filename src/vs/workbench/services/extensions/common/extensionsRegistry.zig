@@ -22,6 +22,7 @@ pub const ExtensionPointUser = struct {
         location: []const u8,
         version: []const u8,
         display_name: ?[]const u8 = null,
+        is_builtin: bool = false,
     },
     value: std.json.Value,
 
@@ -85,6 +86,7 @@ pub const ExtensionPoint = struct {
                         .location = try a.dupe(u8, user.description.location),
                         .version = try a.dupe(u8, user.description.version),
                         .display_name = if (user.description.display_name) |name| try a.dupe(u8, name) else null,
+                        .is_builtin = user.description.is_builtin,
                     },
                     .value = try configuration.cloneValue(a, user.value),
                 };

@@ -22,6 +22,7 @@ const VimExtensionState = struct {
     engines: std.AutoHashMap(*const anyopaque, *VimEngine),
     registers: Registers,
     active: bool = false,
+    mode_key: ?extension_api.IContextKey = null,
 
     fn init(allocator: Allocator) VimExtensionState {
         return .{
@@ -35,6 +36,10 @@ const VimExtensionState = struct {
     fn deinit(self: *VimExtensionState) void {
         if (self.active) {
             self.active = false;
+            if (self.mode_key) |key| {
+                key.reset();
+                key.dispose();
+            }
             if (self.status) |status| status.setText("");
             self.context.editors.setActiveCursorStyle(null) catch {};
         }
@@ -71,6 +76,7 @@ const VimExtensionState = struct {
             self.prompt_engine = null;
         }
         const editor = active_editor orelse {
+            if (self.mode_key) |key| key.reset();
             status.setText("");
             pending.setText("");
             self.context.editors.setActiveCursorStyle(null) catch {};
@@ -79,6 +85,7 @@ const VimExtensionState = struct {
         // Active-editor events can arrive while an engine is executing a
         // command that switches panes. Read its mode without rebinding it.
         const engine = self.engines.get(@ptrCast(editor.model));
+        if (self.mode_key) |key| key.set(.{ .string = if (engine) |value| @tagName(value.mode) else "normal" });
         self.context.editors.setActiveCursorStyle(switch (if (engine) |value| value.mode else .normal) {
             .insert => .Line,
             .replace => .Underline,
@@ -120,6 +127,7 @@ fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
     const state = stateFrom(context);
     state.context = api.*;
     state.active = true;
+    if (api.context_keys) |keys| state.mode_key = try keys.createKey("vim.mode", null);
     const status = try api.window.createStatusEntry("vim.status", "Vim", .{});
     state.status = status;
     api.disposables.add(status.disposable());
@@ -130,6 +138,7 @@ fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
         .context = state,
         .priority = .builtin_extension,
         .is_enabled = isEnabled,
+        .allow_user_keybindings = allowUserKeybindings,
         .handle = handleKey,
         .reset = resetInteraction,
     }));
@@ -153,6 +162,13 @@ fn deactivate(context: *anyopaque) void {
 fn isEnabled(context: *anyopaque) bool {
     const state = stateFrom(context);
     return state.active and state.context.editors.activeTextEditor() != null;
+}
+
+fn allowUserKeybindings(context: *anyopaque) bool {
+    const state = stateFrom(context);
+    const editor = state.context.editors.activeTextEditor() orelse return false;
+    const engine = state.engines.get(@ptrCast(editor.model)) orelse return true;
+    return !engine.isCommandPrefix();
 }
 
 fn resetInteraction(context: *anyopaque) void {
