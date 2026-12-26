@@ -18,7 +18,7 @@ const keybindings_registry = @import("../../../../../platform/keybinding/common/
 const text_focus = Expr{ .Defined = "editorTextFocus" };
 const no_snippet = Expr{ .Not = "inSnippetMode" };
 const no_suggest = Expr{ .Not = "suggestWidgetVisible" };
-const no_hover = Expr{ .Not = "hoverFocused" };
+const no_hover = Expr{ .Not = "editorHoverFocused" };
 const tab_inserts = Expr{ .Not = "editorTabMovesFocus" };
 const editor_scope = Expr{ .And = @constCast(&[_]*const Expr{ &text_focus, &no_snippet, &no_suggest, &no_hover }) };
 // Tab acceptance follows upstream `commands.ts` literally: the action

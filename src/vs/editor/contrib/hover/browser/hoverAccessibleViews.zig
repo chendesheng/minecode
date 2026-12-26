@@ -12,8 +12,8 @@ const code_editors = @import("../../../browser/services/codeEditorService.zig");
 const HoverController = @import("contentHoverController.zig").ContentHoverController;
 const VerbosityAction = @import("../../../common/languages.zig").HoverVerbosityAction;
 const ids = @import("hoverActionIds.zig");
-const hover_focused = Expr{ .Defined = "hoverFocused" };
-const hover_visible = Expr{ .Defined = "hoverVisible" };
+const hover_focused = Expr{ .Defined = "editorHoverFocused" };
+const hover_visible = Expr{ .Defined = "editorHoverVisible" };
 
 pub const HoverAccessibleView = struct {
     pub const registration: registry.IAccessibleViewImplementation = .{ .kind = .View, .priority = 95, .name = "hover", .when = &hover_focused, .get_provider = getProvider };

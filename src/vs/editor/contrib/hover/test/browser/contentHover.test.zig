@@ -637,12 +637,12 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try renderFrame(workbench, &out.writer);
             try tab.editor.setCursorPosition(Position.init(2, 2));
             const keys = workbench.context_keys.interface();
-            try std.testing.expect(!keys.getContextKeyValue("hoverVisible").boolean);
+            try std.testing.expect(!keys.getContextKeyValue("editorHoverVisible").boolean);
             try std.testing.expect(try workbench.commands.platform.execute("editor.action.showHover"));
             const controllers = tab.controllers orelse return error.TestUnexpectedResult;
             try std.testing.expect(controllers.editor.getInstantiatedContribution(@import("../../browser/contentHoverController.zig").ContentHoverController).?.isVisible());
-            try std.testing.expect(keys.getContextKeyValue("hoverVisible").boolean);
-            try std.testing.expect(!keys.getContextKeyValue("hoverFocused").boolean);
+            try std.testing.expect(keys.getContextKeyValue("editorHoverVisible").boolean);
+            try std.testing.expect(!keys.getContextKeyValue("editorHoverFocused").boolean);
             const content = controllers.editor.getInstantiatedContribution(@import("../../browser/contentHoverController.zig").ContentHoverController).?.widget().getWidgetContent() orelse return error.TestUnexpectedResult;
             try std.testing.expect(std.mem.indexOf(u8, content, "Error: boom") != null);
 
@@ -671,18 +671,18 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             const hover = controllers.editor.getInstantiatedContribution(@import("../../browser/contentHoverController.zig").ContentHoverController).?;
             try std.testing.expect(!hover.onKeyDown(&prefix));
             try std.testing.expect(!(try workbench.window_keybindings.get()).inChordMode());
-            try std.testing.expect(keys.getContextKeyValue("hoverVisible").boolean);
+            try std.testing.expect(keys.getContextKeyValue("editorHoverVisible").boolean);
             try std.testing.expect(dispatchWindowKey(workbench, &prefix));
             var show: ui.KeyEvent = .{ .key = .{ .char = 'i' }, .mods = .{ .ctrl = true } };
             try std.testing.expect(!hover.onKeyDown(&show));
             try std.testing.expect((try workbench.window_keybindings.get()).inChordMode());
-            try std.testing.expect(keys.getContextKeyValue("hoverVisible").boolean);
+            try std.testing.expect(keys.getContextKeyValue("editorHoverVisible").boolean);
             try std.testing.expect(dispatchWindowKey(workbench, &show));
-            try std.testing.expect(keys.getContextKeyValue("hoverFocused").boolean);
+            try std.testing.expect(keys.getContextKeyValue("editorHoverFocused").boolean);
             try workbench.commands.execute("editor.action.goToBottomHover");
             try workbench.commands.execute("editor.action.hideHover");
-            try std.testing.expect(!keys.getContextKeyValue("hoverVisible").boolean);
-            try std.testing.expect(!keys.getContextKeyValue("hoverFocused").boolean);
+            try std.testing.expect(!keys.getContextKeyValue("editorHoverVisible").boolean);
+            try std.testing.expect(!keys.getContextKeyValue("editorHoverFocused").boolean);
         }
 
         fn expectGlyphHoverVisible(workbench: *Workbench, widget: *@import("../../browser/glyphHoverWidget.zig").GlyphHoverWidget) !void {

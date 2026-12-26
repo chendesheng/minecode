@@ -176,7 +176,9 @@ const helix_when_normal = "editorTextFocus && helix.mode != 'insert'";
 
 const helix_keybindings = [_]HelixKeySpec{
     // Mode-agnostic editing & navigation keys
-    .{ .key = "escape", .arg = "escape", .when = helix_when_any },
+    // An unfocused hover still owns Escape. In Insert mode finishInsert
+    // dismisses the suggestion menu and exits Insert in the same command.
+    .{ .key = "escape", .arg = "escape", .when = "editorTextFocus && !editorHoverVisible && !inlineSuggestionVisible && !inSnippetMode && (!suggestWidgetVisible || helix.mode == 'insert')" },
     .{ .key = "enter", .arg = "enter", .when = helix_when_insert_suggest_aware },
     .{ .key = "backspace", .arg = "backspace", .when = helix_when_any },
     .{ .key = "delete", .arg = "delete", .when = helix_when_any },

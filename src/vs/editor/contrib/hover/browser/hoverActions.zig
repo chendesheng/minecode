@@ -16,8 +16,8 @@ const codes = @import("../../../../base/common/keyCodes.zig");
 const actions = @import("../../../../platform/actions/common/actions.zig");
 const contextkey = @import("../../../../platform/contextkey/common/contextkey.zig");
 const keybindings = @import("../../../../platform/keybinding/common/keybindingsRegistry.zig");
-const hover_focused = contextkey.Expr{ .Defined = "hoverFocused" };
-const hover_visible = contextkey.Expr{ .Defined = "hoverVisible" };
+const hover_focused = contextkey.Expr{ .Defined = "editorHoverFocused" };
+const hover_visible = contextkey.Expr{ .Defined = "editorHoverVisible" };
 const editor_text_focus = contextkey.Expr{ .Defined = "editorTextFocus" };
 
 pub const show_or_focus_hover_action = blk: {
