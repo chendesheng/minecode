@@ -38,11 +38,11 @@ pub const Part = struct {
     pub fn init(allocator: std.mem.Allocator, id: service.Parts, comptime T: type) Part {
         const Adapter = struct {
             fn get(part: *const Part) bool {
-                const parent: *const T = @fieldParentPtr("base", part);
+                const parent: *const T = @alignCast(@fieldParentPtr("base", part));
                 return parent.visible;
             }
             fn set(part: *Part, visible: bool) !void {
-                const parent: *T = @fieldParentPtr("base", part);
+                const parent: *T = @alignCast(@fieldParentPtr("base", part));
                 try parent.setVisible(visible);
             }
         };

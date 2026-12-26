@@ -689,6 +689,83 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             try std.testing.expectEqual(area.floatW(), workbench.part.viewport.floatW());
         }
 
+        test "Workbench: zen mode centered borders drag resize and reset" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+
+            const path = try seedFile(allocator, io, &tmp, "zen-resize.txt", "alpha\nbeta\n");
+            defer allocator.free(path);
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+
+            try workbench.commands.execute(zen_mode_contribution.toggle_zen_mode_id);
+            try std.testing.expect(workbench.layout.isZenModeActive());
+            try std.testing.expect(workbench.layout.isMainEditorCenteredEffective());
+
+            const area = workbench.part.base.bounds.?;
+            const initial = workbench.part.viewport;
+            const initial_left_margin = initial.floatX() - area.floatX();
+            const initial_right_margin = area.floatRight() - initial.floatRight();
+            try std.testing.expect(initial.floatW() < area.floatW());
+            try std.testing.expectEqual(initial_left_margin, initial_right_margin);
+
+            const y = ui.cell.snap(initial.floatY() + initial.floatH() / 2);
+            const left_border = ui.cell.snap(initial.floatX());
+            try std.testing.expectEqual(ui.Pointer.ew_resize, (try workbench.ui_window.pointerAt(left_border, y)).?);
+            try dispatchWindowPointer(workbench, .{ .kind = .down, .button = .left, .x = left_border, .y = y });
+            try dispatchWindowPointer(workbench, .{ .kind = .move, .button = .left, .x = left_border + 4, .y = y });
+
+            // The pointer already resizes synchronously, before the release.
+            const left_dragged = workbench.part.viewport;
+            try std.testing.expectEqual(initial_left_margin + 4, left_dragged.floatX() - area.floatX());
+            try std.testing.expectEqual(initial_right_margin + 4, area.floatRight() - left_dragged.floatRight());
+            try std.testing.expectEqual(initial.floatW() - 8, left_dragged.floatW());
+
+            try dispatchWindowPointer(workbench, .{ .kind = .up, .button = .left, .x = left_border + 4, .y = y });
+            try std.testing.expectEqual(left_dragged, workbench.part.viewport);
+            try std.testing.expect(workbench.layout.profileState().@"editorpart.centeredview" != null);
+
+            const right_border = ui.cell.snap(left_dragged.floatRight()) - 1;
+            try std.testing.expectEqual(ui.Pointer.ew_resize, (try workbench.ui_window.pointerAt(right_border, y)).?);
+            try dispatchWindowPointer(workbench, .{ .kind = .down, .button = .left, .x = right_border, .y = y });
+            try dispatchWindowPointer(workbench, .{ .kind = .move, .button = .left, .x = right_border + 6, .y = y });
+            try dispatchWindowPointer(workbench, .{ .kind = .up, .button = .left, .x = right_border + 6, .y = y });
+
+            const right_dragged = workbench.part.viewport;
+            try std.testing.expectEqual(initial_left_margin - 2, right_dragged.floatX() - area.floatX());
+            try std.testing.expectEqual(initial_right_margin - 2, area.floatRight() - right_dragged.floatRight());
+            try std.testing.expectEqual(initial.floatW() + 4, right_dragged.floatW());
+
+            const saved = workbench.layout.profileState().@"editorpart.centeredview".?;
+            const profile_path = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/centered-layout-profile.json", .{tmp.sub_path});
+            defer allocator.free(profile_path);
+            const storage = @import("../../../platform/storage/common/storage.zig");
+            try storage.writeStateFile(allocator, io, profile_path, workbench.layout.profileState());
+            const parsed_profile = (try storage.readStateFile(LayoutModel.ProfileState, allocator, io, profile_path)).?;
+            defer parsed_profile.deinit();
+            const restored_window = try TestWindow.init(allocator, io, &.{path}, 80, 20);
+            defer restored_window.deinit();
+            try std.testing.expectEqual(saved, parsed_profile.value.@"editorpart.centeredview".?);
+            try restored_window.workbench.layout.restorePartSizes(parsed_profile.value);
+            try restored_window.workbench.commands.execute(zen_mode_contribution.toggle_zen_mode_id);
+            try std.testing.expectEqual(right_dragged.x, restored_window.workbench.part.viewport.x);
+            try std.testing.expectEqual(right_dragged.w, restored_window.workbench.part.viewport.w);
+
+            const reset_border = ui.cell.snap(right_dragged.floatX());
+            try dispatchWindowPointer(workbench, .{ .kind = .dblclick, .button = .left, .x = reset_border, .y = y });
+            try std.testing.expectEqual(initial, workbench.part.viewport);
+            try std.testing.expect(workbench.layout.profileState().@"editorpart.centeredview" == null);
+
+            try workbench.commands.execute(zen_mode_contribution.exit_zen_mode_id);
+            try std.testing.expect(!workbench.layout.isMainEditorCenteredEffective());
+            try std.testing.expectEqual(workbench.part.base.bounds.?, workbench.part.viewport);
+            try std.testing.expect(workbench.part.viewport.floatW() > initial.floatW());
+        }
+
         test "Workbench: panel positions, alignment and orthogonal sash sizes follow Layout" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;

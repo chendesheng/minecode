@@ -208,8 +208,19 @@ pub const SplitViewState = struct {
     end_snapping_enabled: bool = true,
     layout_observer: ?LayoutObserver = null,
     visibility_observer: ?VisibilityObserver = null,
+    sash_drag: ?DragState = null,
 
     const IntListView = std.ArrayList(ViewItem);
+    const DragState = struct {
+        index: usize,
+        start: usize,
+        current: usize,
+        sizes: []usize,
+        min_delta: i128,
+        max_delta: i128,
+        alt: bool,
+        raw_alt: bool,
+    };
 
     pub fn init(allocator: Allocator) SplitViewState {
         return .{ .allocator = allocator, .view_items = .empty };
@@ -235,6 +246,7 @@ pub const SplitViewState = struct {
     }
 
     pub fn deinit(self: *SplitViewState) void {
+        if (self.sash_drag) |drag| self.allocator.free(drag.sizes);
         if (self.proportions) |*proportions| proportions.deinit(self.allocator);
         self.view_items.deinit(self.allocator);
     }
@@ -406,6 +418,150 @@ pub const SplitViewState = struct {
         item.size = jsClamp(size, item.effectiveMinimum(), @min(item.effectiveMaximum(), self.size));
 
         try self.relayout(low.items, high.items, false);
+    }
+
+    /// Port of the sash drag sequence in `SplitView.onSashStart`,
+    /// `onSashChange` and `onSashEnd` for the portable state. The centered
+    /// layout uses non-snap margins; snap-bearing views are rejected instead of
+    /// silently ignoring their snap limits.
+    pub fn startSashDrag(self: *SplitViewState, index: usize, start: usize, alt: bool) !void {
+        if (index + 1 >= self.view_items.items.len) return error.InvalidSash;
+        if (self.sash_drag != null) return error.SashDragActive;
+        for (self.view_items.items) |item| if (item.snap) return error.SnapNotSupported;
+        try self.resetSashDragState(index, start, alt);
+    }
+
+    /// Index of the sash currently being dragged, if any.
+    pub fn sashDragIndex(self: *const SplitViewState) ?usize {
+        return if (self.sash_drag) |drag| drag.index else null;
+    }
+
+    /// Port of `SplitView.onSashChange`. The pointer coordinate is compared
+    /// with the snapshot taken at drag start, like upstream. The terminal
+    /// reports Alt modifier changes with the next mouse move, so a change
+    /// recreates the snapshot at the current position.
+    pub fn changeSashDrag(self: *SplitViewState, current: usize, alt: bool) !void {
+        const initial = self.sash_drag orelse return error.NoSashDrag;
+        if (initial.raw_alt != alt) {
+            try self.resetSashDragState(initial.index, initial.current, alt);
+        }
+
+        const drag = &self.sash_drag.?;
+        drag.current = current;
+        const new_delta = try self.resize(
+            drag.index,
+            offset(current, drag.start),
+            drag.sizes,
+            null,
+            null,
+            drag.min_delta,
+            drag.max_delta,
+            null,
+            null,
+        );
+
+        if (drag.alt) {
+            const is_last = drag.index == self.view_items.items.len - 2;
+            const new_sizes = try self.allocator.alloc(usize, self.view_items.items.len);
+            defer self.allocator.free(new_sizes);
+            for (self.view_items.items, 0..) |item, index| new_sizes[index] = item.size;
+
+            const view_index = if (is_last) drag.index else drag.index + 1;
+            const item = self.view_items.items[view_index];
+            const new_min = @as(i128, @intCast(item.size)) - @as(i128, @intCast(item.effectiveMaximum()));
+            const new_max = @as(i128, @intCast(item.size)) - @as(i128, @intCast(item.effectiveMinimum()));
+            const resize_index: ?usize = if (is_last)
+                if (drag.index == 0) null else drag.index - 1
+            else
+                drag.index + 1;
+            if (resize_index) |index| {
+                _ = try self.resize(index, -new_delta, new_sizes, null, null, new_min, new_max, null, null);
+            }
+        }
+
+        try self.distributeEmptySpace(null);
+        try self.layoutViews();
+    }
+
+    /// Port of `SplitView.onSashEnd`'s callback boundary. Returns the sash
+    /// index so the host can fire its change event.
+    pub fn endSashDrag(self: *SplitViewState) !?usize {
+        const drag = self.sash_drag orelse return null;
+        self.sash_drag = null;
+        self.allocator.free(drag.sizes);
+        try self.saveProportions();
+        return drag.index;
+    }
+
+    /// Cancel pointer ownership without invoking the change callback. Already
+    /// applied sizes remain in place, as with the workbench grid's cancel.
+    pub fn cancelSashDrag(self: *SplitViewState) void {
+        const drag = self.sash_drag orelse return;
+        self.sash_drag = null;
+        self.allocator.free(drag.sizes);
+    }
+
+    fn resetSashDragState(self: *SplitViewState, index: usize, start: usize, raw_alt: bool) !void {
+        const count = self.view_items.items.len;
+        const sizes = try self.allocator.alloc(usize, count);
+        errdefer self.allocator.free(sizes);
+        for (self.view_items.items, 0..) |item, item_index| sizes[item_index] = item.size;
+
+        var alt = raw_alt;
+        if (self.inverse_alt_behavior) alt = !alt;
+        var min_delta: i128 = std.math.minInt(i128);
+        var max_delta: i128 = std.math.maxInt(i128);
+
+        if (alt) {
+            const is_last = index == count - 2;
+            if (is_last) {
+                const item = self.view_items.items[index];
+                min_delta = @divTrunc(@as(i128, @intCast(item.effectiveMinimum())) - @as(i128, @intCast(item.size)), 2);
+                max_delta = @divTrunc(@as(i128, @intCast(item.effectiveMaximum())) - @as(i128, @intCast(item.size)), 2);
+            } else {
+                const item = self.view_items.items[index + 1];
+                min_delta = @divTrunc(@as(i128, @intCast(item.size)) - @as(i128, @intCast(item.effectiveMaximum())), 2);
+                max_delta = @divTrunc(@as(i128, @intCast(item.size)) - @as(i128, @intCast(item.effectiveMinimum())), 2);
+            }
+        } else {
+            var min_delta_up: i128 = 0;
+            var max_delta_up: i128 = 0;
+            var cursor = index + 1;
+            while (cursor > 0) {
+                cursor -= 1;
+                const item = self.view_items.items[cursor];
+                const old: i128 = @intCast(sizes[cursor]);
+                min_delta_up += @as(i128, @intCast(item.effectiveMinimum())) - old;
+                max_delta_up += @as(i128, @intCast(item.effectiveMaximum())) - old;
+            }
+
+            var min_delta_down: i128 = std.math.minInt(i128);
+            var max_delta_down: i128 = std.math.maxInt(i128);
+            if (index + 1 < count) {
+                min_delta_down = 0;
+                max_delta_down = 0;
+                for (self.view_items.items[index + 1 ..], index + 1..) |item, item_index| {
+                    const old: i128 = @intCast(sizes[item_index]);
+                    max_delta_down += old - @as(i128, @intCast(item.effectiveMinimum()));
+                    min_delta_down += old - @as(i128, @intCast(item.effectiveMaximum()));
+                }
+            }
+
+            min_delta = @max(min_delta_up, min_delta_down);
+            max_delta = @min(max_delta_down, max_delta_up);
+        }
+
+        if (self.sash_drag) |old| self.allocator.free(old.sizes);
+        self.sash_drag = .{
+            .index = index,
+            .start = start,
+            .current = start,
+            .sizes = sizes,
+            .min_delta = min_delta,
+            .max_delta = max_delta,
+            .alt = alt,
+            .raw_alt = raw_alt,
+        };
     }
 
     /// Port of `SplitView.distributeViewSizes`.

@@ -16,6 +16,7 @@ const grid = @import("../../base/browser/ui/grid/grid.zig");
 const split_view = @import("../../base/browser/ui/splitview/splitview.zig");
 const config_keys = @import("../../platform/configuration/common/configuration.zig");
 const zen = @import("workbench.zenMode.contribution.zig");
+const centered_view_layout = @import("../../base/browser/ui/centered/centeredViewLayout.zig");
 const platform_layout = @import("../../platform/layout/browser/layoutService.zig");
 const layout_service = @import("../services/layout/browser/layoutService.zig");
 const WorkspaceContextService = @import("../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
@@ -297,10 +298,9 @@ pub const Layout = struct {
     zen_tabs: IDisposable = .none,
     zen_mode_active: bool = false,
     zen_mode_exit_info: ZenModeExitInfo = .{},
-    /// Port of `LayoutStateKeys.MAIN_EDITOR_CENTERED`. The requested state is
-    /// kept separately from the effective state, like upstream
-    /// `centerMainEditorLayout` keeping the runtime value while disabling the
-    /// centered split view for multiple groups or complex editors.
+    /// Port of `LayoutStateKeys.MAIN_EDITOR_CENTERED`. When an editor part is
+    /// attached, its `CenteredViewLayout` owns the effective active state;
+    /// this fallback serves portable layout tests without a terminal part.
     main_editor_centered: bool = false,
     main_editor_centered_effective: bool = false,
     on_did_change: Emitter(void),
@@ -625,7 +625,6 @@ pub const Layout = struct {
         }
         const rects = geometry.workbenchGridLayout();
         self.layoutParts(geometry.cols, geometry.rows, rects, geometry.statusBarRect());
-        if (self.isVisible(.editor)) geometry.part.layout(self.centeredEditorRect(rects.editor));
         geometry.part.modal.layoutContainer(self.main_container, geometry.cols, geometry.rows, 0);
         self.layoutSashes(if (geometry.panelShown()) geometry.panel_part.pane.activeToolbarWidth(geometry.panelRect()) else 0) catch {};
         if (self.main_container) |container| self.handleContainerDidLayout(container, .{ .width = geometry.cols, .height = geometry.rows });
@@ -1159,6 +1158,7 @@ pub const Layout = struct {
         @"panel.lastNonMaximizedHeight": ?usize = null,
         @"panel.lastNonMaximizedWidth": ?usize = null,
         @"panel.alignment": ?PanelAlignment = null,
+        @"editorpart.centeredview": ?centered_view_layout.CenteredViewState = null,
     };
 
     pub fn workspaceState(self: *const Layout) WorkspaceState {
@@ -1269,6 +1269,7 @@ pub const Layout = struct {
             .@"panel.lastNonMaximizedHeight" = self.panel_last_non_maximized_height,
             .@"panel.lastNonMaximizedWidth" = self.panel_last_non_maximized_width,
             .@"panel.alignment" = self.panel_alignment,
+            .@"editorpart.centeredview" = if (self.terminal_geometry) |geometry| geometry.part.centeredViewState() else null,
         };
     }
 
@@ -1279,6 +1280,7 @@ pub const Layout = struct {
         if (state.@"panel.lastNonMaximizedWidth") |width| self.panel_last_non_maximized_width = width;
         const primary = if (isHorizontal(self.panel_position)) state.@"panel.lastNonMaximizedHeight" else state.@"panel.lastNonMaximizedWidth";
         if (primary orelse state.@"workbench.panel.size") |size_in_cells| try self.setSize(.panel, size_in_cells);
+        if (self.terminal_geometry) |geometry| geometry.part.restoreCenteredViewState(state.@"editorpart.centeredview");
         if (state.@"panel.alignment") |alignment| {
             if (alignment != .center and isHorizontal(self.panel_position) and self.isPanelMaximized()) try self.setEditorHidden(false);
             self.panel_alignment = alignment;
@@ -1479,29 +1481,20 @@ pub const Layout = struct {
         self.main_editor_centered = active;
         const disable = options.auto_resize and ((options.multiple_columns and !options.maximized_group) or options.complex_editor);
         const effective = active and !disable;
-        if (self.main_editor_centered_effective != effective) {
-            self.main_editor_centered_effective = effective;
+        if (self.isMainEditorCenteredEffective() != effective) {
+            if (self.terminal_geometry) |geometry| {
+                try geometry.part.centerLayout(effective);
+            } else {
+                self.main_editor_centered_effective = effective;
+            }
             if (!skip_layout) try self.layoutChanged();
         }
         try self.on_did_change_main_editor_centered.fire(active);
     }
 
     pub fn isMainEditorCenteredEffective(self: *const Layout) bool {
+        if (self.terminal_geometry) |geometry| return geometry.part.isLayoutCentered();
         return self.main_editor_centered_effective;
-    }
-
-    /// Port of `CenteredViewLayout`'s proportional split view: the editor part
-    /// occupies the centered width and the margins use the configured
-    /// `editorPane.background`.
-    const centered_layout_margin_ratio: f64 = 0.1909;
-    const centered_layout_min_width: usize = 20;
-
-    pub fn centeredEditorRect(self: *const Layout, base: ui.Rect) ui.Rect {
-        if (!self.isMainEditorCenteredEffective()) return base;
-        const width = base.w.snap();
-        const margin = @as(usize, @intFromFloat(@floor(@as(f64, @floatFromInt(width)) * centered_layout_margin_ratio)));
-        if (width <= margin * 2 + centered_layout_min_width) return base;
-        return ui.Rect.fromFloats(base.floatX() + @as(f64, @floatFromInt(margin)), base.floatY(), base.floatW() - @as(f64, @floatFromInt(margin * 2)), base.floatH());
     }
 };
 

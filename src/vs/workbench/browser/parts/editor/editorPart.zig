@@ -35,6 +35,7 @@ const editor_panes = @import("editorPanes.zig");
 const grid = @import("../../../../base/browser/ui/grid/grid.zig");
 const split_view = @import("../../../../base/browser/ui/splitview/splitview.zig");
 const sash_mod = @import("../../../../base/browser/ui/sash/sash.zig");
+const centered_view_layout = @import("../../../../base/browser/ui/centered/centeredViewLayout.zig");
 const editor_groups = @import("../../../services/editor/common/editorGroupsService.zig");
 const editor_mod = @import("../../../common/editor.zig");
 
@@ -87,6 +88,10 @@ pub fn EditorPart(comptime GroupView: type) type {
         boundary_sashes: ?sash_mod.IBoundarySashes = null,
         /// Last viewport assigned by `layout`; sash resizes reuse it.
         viewport: ui.Rect = .{},
+        /// Full editor area supplied by Layout; the centered view derives
+        /// `viewport` from this rectangle.
+        outer_viewport: ui.Rect = .{},
+        centered_view: centered_view_layout.CenteredViewLayout,
         color_changes: ?*@import("../../themeColors.zig").ColorChanges = null,
         window: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
         editor_focused: bool = true,
@@ -136,7 +141,7 @@ pub fn EditorPart(comptime GroupView: type) type {
                         break :blk ui.Rect.fromFloats(@floatFromInt(rects.sidebarSashCell()), rects.sidebar.floatY(), 1, rects.sidebar.floatH());
                     } else null;
                     return .{
-                        .centered = manager.isMainEditorCenteredEffective(),
+                        .centered = binding.part.isLayoutCentered(),
                         .collapsed_sash = collapsed_sash,
                     };
                 }
@@ -194,7 +199,8 @@ pub fn EditorPart(comptime GroupView: type) type {
         }
 
         fn layoutContents(base: *Part) void {
-            const self: *Self = @fieldParentPtr("base", base);
+            const self: *Self = @alignCast(@fieldParentPtr("base", base));
+            if (self.visible) if (self.base.bounds) |bounds| self.layout(bounds);
             self.requestUpdate();
         }
 
@@ -274,7 +280,15 @@ pub fn EditorPart(comptime GroupView: type) type {
                 .service = service,
                 .group_views = .empty,
                 .root = undefined,
+                .centered_view = undefined,
             };
+            self.centered_view = centered_view_layout.CenteredViewLayout.init(allocator, .{
+                .context = self,
+                .get_minimum_width = centeredViewMinimumWidth,
+                .get_maximum_width = centeredViewMaximumWidth,
+                .layout = layoutCenteredView,
+            }, null);
+            errdefer self.centered_view.deinit();
             self.base.create_content_area = createContentArea;
             self.base.layout_contents = layoutContents;
             errdefer self.base.deinit();
@@ -306,7 +320,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         }
 
         fn createContentArea(base: *Part, parent: *ui.Node) !*ui.Node {
-            const self: *Self = @fieldParentPtr("base", base);
+            const self: *Self = @alignCast(@fieldParentPtr("base", base));
             const css = @import("../../workbenchCss.zig");
             const container = try parent.ownerDocument().createElement(.div);
             try container.addClass(css.editor_group.Class.grid_view_container);
@@ -315,6 +329,7 @@ pub fn EditorPart(comptime GroupView: type) type {
             try grid_element.addClass(css.gridview.Class.monaco_grid_view);
             _ = try container.appendChild(grid_element);
             self.grid_element = grid_element;
+            self.centered_view.attachSashes(grid_element);
             if (@hasDecl(GroupView, "createContainer")) for (self.group_views.items) |view| try self.mountGroup(view, grid_element);
             if (@hasDecl(GroupView, "setEmptyGroupFocus"))
                 try self.when_restored.wait(self.allocator, .{ .context = self, .run = restoreGroupFocus });
@@ -348,10 +363,33 @@ pub fn EditorPart(comptime GroupView: type) type {
             for (self.group_views.items) |view| view.setVisible(self.groupViewVisible(view));
         }
 
+        /// Port of `EditorPart.centerLayout`: the centered widget owns the
+        /// split state and activates or removes it atomically.
+        pub fn centerLayout(self: *Self, active: bool) !void {
+            try self.centered_view.activate(active);
+        }
+
+        /// Port of `EditorPart.isLayoutCentered`.
+        pub fn isLayoutCentered(self: *const Self) bool {
+            return self.centered_view.isActive();
+        }
+
+        /// Upstream persists this state in `profileMemento`; the workbench
+        /// profile storage stores the same value when it differs from default.
+        pub fn centeredViewState(self: *const Self) ?centered_view_layout.CenteredViewState {
+            if (self.centered_view.isDefault(self.centered_view.state)) return null;
+            return self.centered_view.state;
+        }
+
+        pub fn restoreCenteredViewState(self: *Self, state: ?centered_view_layout.CenteredViewState) void {
+            self.centered_view.state = state orelse centered_view_layout.default_state;
+        }
+
         /// Upstream `EditorPart.setBoundarySashes`: the grid widget hands the
         /// boundary sashes to every group view.
         pub fn setBoundarySashes(self: *Self, sashes: sash_mod.IBoundarySashes) void {
             self.boundary_sashes = sashes;
+            self.centered_view.boundary_sashes = sashes;
             if (!@hasDecl(GroupView, "setBoundarySashes")) return;
             for (self.group_views.items) |view| view.setBoundarySashes(sashes);
         }
@@ -376,6 +414,7 @@ pub fn EditorPart(comptime GroupView: type) type {
                 host.release(host.context);
                 self.group_host = null;
             }
+            self.centered_view.deinit();
             self.sashes.deinit(self.allocator);
             self.when_restored.deinit(self.allocator);
             if (self.part_configuration_listener) |listener| listener.dispose();
@@ -476,6 +515,11 @@ pub fn EditorPart(comptime GroupView: type) type {
         }
 
         pub fn minimumWidth(self: *const Self, height: usize) usize {
+            if (self.centered_view.isActive()) return self.centered_view.minimumWidth();
+            return self.gridMinimumWidth(height);
+        }
+
+        fn gridMinimumWidth(self: *const Self, height: usize) usize {
             const width = self.root.minimumWidth(min_pane_width, @intFromBool(!self.cell_borders));
             // The glyph frame surrounds the grid only above its compact cutoff.
             return if (!self.cell_borders and width >= 24 and height >= 14) width + 2 else width;
@@ -1218,6 +1262,22 @@ pub fn EditorPart(comptime GroupView: type) type {
                 .background = colors.background,
                 .centered = true,
             } });
+            if (self.centered_view.isActive()) {
+                if (self.centered_view.isSashHighlighted(.left)) try self.base.decorate(self.viewport, .{ .rule = .{
+                    .edge = .left,
+                    .shared = false,
+                    .highlighted = true,
+                    .color = colors.hover,
+                    .background = colors.background,
+                } });
+                if (self.centered_view.isSashHighlighted(.right)) try self.base.decorate(self.viewport, .{ .rule = .{
+                    .edge = .right,
+                    .shared = false,
+                    .highlighted = true,
+                    .color = colors.hover,
+                    .background = colors.background,
+                } });
+            }
             if (self.maximized_group == null) try self.renderDividers(self.root, hovered, colors);
             if (colors.collapsed_sash) |sash| try self.base.decorate(sash, .{ .highlight_background = colors.hover });
         }
@@ -1249,19 +1309,45 @@ pub fn EditorPart(comptime GroupView: type) type {
         pub fn setCellBorders(self: *Self, enabled: bool) void {
             if (self.cell_borders == enabled) return;
             self.cell_borders = enabled;
-            self.layout(self.viewport);
+            self.layoutCurrent();
         }
 
         // Terminal grid mutations synchronously size the retained panes,
         // as GridView does for a split, move, maximize or removal.
         fn layoutGrid(self: *Self) void {
-            self.layout(self.viewport);
+            self.layoutCurrent();
             self.requestUpdate();
         }
 
-        /// Assigns rectangles to every group view and lays out its title
-        /// control and active editor pane.
+        fn centeredViewMinimumWidth(context: *anyopaque) usize {
+            const self: *Self = @ptrCast(@alignCast(context));
+            return self.gridMinimumWidth(@max(@as(usize, 1), ui.cell.snap(self.outer_viewport.floatH())));
+        }
+
+        fn centeredViewMaximumWidth(_: *anyopaque) usize {
+            return std.math.maxInt(usize);
+        }
+
+        fn layoutCenteredView(context: *anyopaque, width: usize, height: f64, top: f64, left: f64) void {
+            const self: *Self = @ptrCast(@alignCast(context));
+            self.layoutView(ui.Rect.fromFloats(left, top, @floatFromInt(width), height));
+        }
+
+        /// Port of `EditorPart.layout`: CenteredViewLayout receives the full
+        /// editor area and calls `layoutView` with the center view rectangle.
         pub fn layout(self: *Self, rect: ui.Rect) void {
+            self.outer_viewport = rect;
+            self.centered_view.layout(rect.floatW(), rect.floatH(), rect.floatY(), rect.floatX()) catch {};
+        }
+
+        fn layoutCurrent(self: *Self) void {
+            self.layout(self.outer_viewport);
+        }
+
+        /// Assigns rectangles to every group view and lays out its title
+        /// control and active editor pane. This is the wrapped grid view
+        /// callback of `CenteredViewLayout`.
+        fn layoutView(self: *Self, rect: ui.Rect) void {
             self.viewport = rect;
             grid.layoutNode(*GroupView, self.root, self.contentRect(), self, gapCallback, min_pane_width);
             self.syncRects(self.root);
@@ -1284,6 +1370,7 @@ pub fn EditorPart(comptime GroupView: type) type {
         }
 
         pub fn cancelSashDrag(self: *Self) void {
+            self.centered_view.cancelSashDrag();
             self.sashes.cancel();
             self.active_sash = null;
         }
@@ -1421,7 +1508,7 @@ pub fn EditorPart(comptime GroupView: type) type {
                 if (child.kind == .leaf) {
                     if (child.kind.leaf != group) return;
                     split.direction = if (split.direction == .horizontal) .vertical else .horizontal;
-                    self.layout(self.viewport);
+                    self.layoutCurrent();
                     return;
                 }
                 node = child;
@@ -1477,7 +1564,7 @@ pub fn EditorPart(comptime GroupView: type) type {
                 );
                 split.ratio = clamped / available;
             }
-            self.layout(self.viewport);
+            self.layoutCurrent();
         }
 
         /// Gutter cells between two panes. Cell borders need none.
@@ -1906,6 +1993,7 @@ test "EditorPart: part visibility, maximization and boundary sashes reach group 
     part.setBoundarySashes(.{ .bottom = &marker });
     try std.testing.expectEqual(@intFromPtr(&marker), @intFromPtr(first.boundary_sashes.?.bottom.?));
     try std.testing.expectEqual(@intFromPtr(&marker), @intFromPtr(second.boundary_sashes.?.bottom.?));
+    try std.testing.expectEqual(@intFromPtr(&marker), @intFromPtr(part.centered_view.boundary_sashes.bottom.?));
 
     part.setMaximizedGroup(second);
     try std.testing.expect(!first.visible);

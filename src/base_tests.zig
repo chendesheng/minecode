@@ -10,6 +10,7 @@ comptime {
     _ = @import("./vs/base/test/browser/ui/grid/grid.test.zig");
     _ = @import("./vs/base/test/browser/ui/sash/sash.test.zig");
     _ = @import("./vs/base/test/browser/ui/splitview/splitview.test.zig");
+    _ = @import("./vs/base/test/browser/ui/centered/centeredViewLayout.test.zig");
     _ = @import("./vs/base/test/common/labels.test.zig");
     _ = @import("./vs/base/test/common/resourceTree.test.zig");
     _ = @import("./vs/base/parts/storage/test/node/storage.test.zig");
