@@ -74,3 +74,24 @@ test "keybindingIO.test: systemWide parses a boolean" {
     , .{}));
     try std.testing.expect(item.system_wide);
 }
+
+test "keybindingIO: reads the <any> wildcard string and keeps * literal" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    const wildcard = try keybinding_io.readUserKeybindingItem(allocator, allocator, try std.json.parseFromSliceLeaky(std.json.Value, allocator,
+        \\{ "key": "<any>", "command": "wild", "args": { "x": 1 } }
+    , .{}));
+    try std.testing.expect(wildcard.keybinding != null);
+    try std.testing.expectEqual(@as(usize, 1), wildcard.keybinding.?.chords.len);
+    try std.testing.expect(wildcard.keybinding.?.chords[0] == .any);
+    try std.testing.expectEqualStrings("<any>", wildcard.source_key.?);
+    try std.testing.expect(wildcard.command_args != null);
+
+    const star = try keybinding_io.readUserKeybindingItem(allocator, allocator, try std.json.parseFromSliceLeaky(std.json.Value, allocator,
+        \\{ "key": "*", "command": "literal" }
+    , .{}));
+    try std.testing.expect(star.keybinding != null);
+    try std.testing.expect(star.keybinding.?.chords[0] != .any);
+}

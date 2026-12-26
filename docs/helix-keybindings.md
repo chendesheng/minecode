@@ -26,7 +26,23 @@ Enable Helix with **Helix: Enable**. Open **Preferences: Open Keyboard Shortcuts
 
 In Select mode, `o` swaps each selection's anchor and head. Escape collapses the selections to their block cursors, keeps the primary one and enters Normal mode. Removing the overrides restores the default keys.
 
-`helix.mode` is `normal`, `select` or `insert` while Helix is active in an editor. The built-in Vim extension exposes `vim.mode` the same way. Core, user and extension-contributed keybindings resolve before Helix's modal fallback between commands, while Helix prefixes/prompts such as `g` or the character after `f` temporarily own the next key. Use `editorTextFocus` to keep shortcuts out of other controls.
+`helix.mode` is `normal`, `select` or `insert` while Helix is active in an editor. The built-in Vim extension exposes `vim.mode` the same way. Use `editorTextFocus` to keep shortcuts out of other controls.
+
+### Wildcard keybindings
+
+Helix and Vim register built-in extension keybindings with the Minecode-only wildcard key string `<any>`:
+
+```json
+{
+  "key": "<any>",
+  "command": "helix.key",
+  "when": "editorTextFocus"
+}
+```
+
+`<any>` is a single, modifierless chord. It matches any decoded key event that reaches the editor input pipeline, including modified keys and literal characters. `"*"` is not a wildcard: it remains a literal star key (for example Helix search-selection and Vim search-word), and the original key event is delivered to the wildcard command.
+
+Resolution order stays core-owned: focused widgets and editor contributions run first, concrete user, manifest and extension keybindings resolve before wildcard rules, and wildcard rules resolve before editor default typing. Among wildcard rules, user additions and removals follow normal keybinding precedence and `when` clauses still apply. Helix/Vim prefixes and prompts such as `g`, the character after `f` or a search prompt temporarily own the next key. Both engines currently register the wildcard for all editor modes, including insert/replace, so their insert sessions and dot repeat keep their existing key-level bookkeeping; core keybindings and contributions still resolve first, and the engine forwards unclaimed insert keys into the editor input pipeline. `<any>` is not upstream VS Code `contributes.keybindings` syntax.
 
 `runCommands` accepts command IDs and objects such as `{"command":"example.command","args":[1,2]}`. An array in a step supplies positional arguments. Wrap an array in another array to pass it as one argument. Steps run in order. A failed command stops the remaining steps.
 

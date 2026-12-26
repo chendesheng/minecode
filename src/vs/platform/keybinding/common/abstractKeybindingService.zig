@@ -63,6 +63,9 @@ pub const CommandExecutor = struct {
     /// Optional arg-aware variant. User keybindings may carry `args`; hosts
     /// that do not consume arguments keep using `execute`.
     execute_with_args: ?*const fn (context: *anyopaque, command_id: []const u8, command_args: ?*const std.json.Value) anyerror!void = null,
+    /// Minecode-only wildcard dispatch. `payload` is the opaque decoded key
+    /// event supplied by the host; returns whether the event was consumed.
+    execute_with_wildcard: ?*const fn (context: *anyopaque, command_id: []const u8, command_args: ?*const std.json.Value, payload: ?*const anyopaque) anyerror!bool = null,
 };
 
 pub const AbstractKeybindingService = struct {
@@ -182,6 +185,25 @@ pub const AbstractKeybindingService = struct {
         const keybinding = self.resolveKeyboardEvent(event) catch return false;
         const resolved = keybinding orelse return false;
         return self.doDispatch(resolved, false, context);
+    }
+
+    /// Dispatches a Minecode-only `<any>` wildcard binding. Callers invoke this
+    /// after concrete bindings and editor contributions have been offered the
+    /// key. Returns whether the wildcard command consumed the event.
+    pub fn dispatchWildcardEvent(self: *AbstractKeybindingService, context: contextkey.IContext, payload: ?*const anyopaque) bool {
+        if (self.inChordMode()) return false;
+        const result = self.resolver.resolveWildcard(context);
+        if (result.kind != .KbFound) return false;
+        const command_id = result.commandId orelse return false;
+        if (command_id.len == 0) return false;
+        const execute = self.command_service.execute_with_wildcard orelse return false;
+        self.currently_dispatching = command_id;
+        defer self.currently_dispatching = null;
+        const consumed = execute(self.command_service.context, command_id, result.commandArgs, payload) catch |err| {
+            self.notification_service.warn(.{ .error_message = @errorName(err) });
+            return false;
+        };
+        return consumed and !result.isBubble;
     }
 
     pub fn softDispatch(self: *AbstractKeybindingService, allocator: Allocator, event: IKeyboardEvent) !ResolutionResult {

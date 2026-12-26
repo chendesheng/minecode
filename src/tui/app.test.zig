@@ -620,7 +620,8 @@ test "app: vim motions reach the hover before the extension key handler" {
     const FakeHost = struct {
         calls: usize = 0,
 
-        fn handle(context_ptr: *anyopaque, event: *const ui.KeyEvent) !bool {
+        fn run(_: *anyopaque) !void {}
+        fn handle(context_ptr: *anyopaque, event: *const ui.KeyEvent, _: ?*const std.json.Value) !bool {
             const self: *@This() = @ptrCast(@alignCast(context_ptr));
             self.calls += 1;
             return switch (event.key) {
@@ -630,7 +631,14 @@ test "app: vim motions reach the hover before the extension key handler" {
         }
     };
     var host = FakeHost{};
-    const keys = try workbench.builtin_host.context.key_input.register(.{ .context = &host, .handle = FakeHost.handle });
+    const command = try workbench.builtin_host.context.commands.register("test.hover.key", "Test", .{
+        .context = &host,
+        .run = FakeHost.run,
+        .run_with_key_event = FakeHost.handle,
+    });
+    defer command.dispose();
+    const keybindings = workbench.builtin_host.context.keybindings orelse return error.MissingKeybindingService;
+    const keys = try keybindings.register(.{ .command = "test.hover.key", .key = "<any>" });
     defer keys.dispose();
     var open = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
     try tab.editor.on_did_key_down.fire(&open);

@@ -232,6 +232,32 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expectEqualStrings("hello\n", workbench.clipboard_service.text.?);
         }
 
+        test "Helix extension: literal * key is delivered to insert mode" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            try tmp.dir.writeFile(io, .{ .sub_path = "star.txt", .data = "hello\n" });
+            var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            const relative_len = try tmp.dir.realPathFile(io, "star.txt", &path_buffer);
+            const relative = path_buffer[0..relative_len];
+
+            const workbench_window = try TestWindow.init(allocator, io, &.{relative}, 80, 24);
+            const workbench = workbench_window.workbench;
+            defer workbench_window.deinit();
+
+            var host = try BuiltinExtensionHost.init(allocator, workbench.builtinExtensionServices());
+            defer host.deinit();
+            try host.registerBuiltin(try helix_extension.create(allocator));
+            host.activate();
+
+            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = 'i' } }));
+            try std.testing.expect(host.dispatchKey(&.{ .key = .{ .char = '*' } }));
+            const value = try workbench.activeTab().?.editor.model.getValue(.LF, false);
+            defer value.deinit();
+            try std.testing.expectEqualStrings("*hello\n", value.items);
+        }
+
         test "Helix extension: deactivation removes its key handler" {
             const allocator = std.testing.allocator;
             const io = std.testing.io;

@@ -20,6 +20,9 @@ pub const KeybindingDispatch = struct {
     /// Query the window resolver without executing the command or entering
     /// chord mode. Standalone editors may have no workbench resolver.
     soft_dispatch: ?*const fn (context: *anyopaque, event: input.KeyEvent) ?@import("../../../platform/keybinding/common/keybindingResolver.zig").ResolutionResult = null,
+    /// Minecode-only `<any>` wildcard dispatch. Runs after focused widgets and
+    /// editor contributions have declined the key and before default input.
+    dispatch_wildcard: ?*const fn (context: *anyopaque, target: *anyopaque, event: input.KeyEvent) bool = null,
     /// Resolves a command's first keybinding for labels and menus.
     lookup: *const fn (context: *anyopaque, allocator: Allocator, command_id: []const u8) anyerror!?ResolvedKeybinding,
 };

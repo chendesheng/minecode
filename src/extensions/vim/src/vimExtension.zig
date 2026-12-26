@@ -23,6 +23,7 @@ const VimExtensionState = struct {
     registers: Registers,
     active: bool = false,
     mode_key: ?extension_api.IContextKey = null,
+    capture_key: ?extension_api.IContextKey = null,
 
     fn init(allocator: Allocator) VimExtensionState {
         return .{
@@ -37,6 +38,10 @@ const VimExtensionState = struct {
         if (self.active) {
             self.active = false;
             if (self.mode_key) |key| {
+                key.reset();
+                key.dispose();
+            }
+            if (self.capture_key) |key| {
                 key.reset();
                 key.dispose();
             }
@@ -77,6 +82,7 @@ const VimExtensionState = struct {
         }
         const editor = active_editor orelse {
             if (self.mode_key) |key| key.reset();
+            if (self.capture_key) |key| key.set(.{ .boolean = false });
             status.setText("");
             pending.setText("");
             self.context.editors.setActiveCursorStyle(null) catch {};
@@ -86,6 +92,7 @@ const VimExtensionState = struct {
         // command that switches panes. Read its mode without rebinding it.
         const engine = self.engines.get(@ptrCast(editor.model));
         if (self.mode_key) |key| key.set(.{ .string = if (engine) |value| @tagName(value.mode) else "normal" });
+        if (self.capture_key) |key| key.set(.{ .boolean = if (engine) |value| value.isCommandPrefix() else false });
         self.context.editors.setActiveCursorStyle(switch (if (engine) |value| value.mode else .normal) {
             .insert => .Line,
             .replace => .Underline,
@@ -127,21 +134,27 @@ fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
     const state = stateFrom(context);
     state.context = api.*;
     state.active = true;
-    if (api.context_keys) |keys| state.mode_key = try keys.createKey("vim.mode", null);
-    const status = try api.window.createStatusEntry("vim.status", "Vim", .{});
+    if (api.context_keys) |keys| {
+        state.mode_key = try keys.createKey("vim.mode", null);
+        state.capture_key = try keys.createKey("keybindingCaptureNextKey", .{ .boolean = false });
+    }
+    api.disposables.add(try api.commands.register("vim.key", "Vim: Key", .{
+        .category = "Vim",
+        .context = state,
+        .run = noopCommand,
+        .run_with_key_event = handleWildcardKey,
+    }));
+    const status = try api.window.createStatusEntry("vim.status", "Vim", .{
+        .key_handler = .{ .context = state, .handle = handleKey, .reset = resetInteraction },
+    });
     state.status = status;
     api.disposables.add(status.disposable());
     const pending = try api.window.createStatusEntry("vim.pending", "Vim Pending Keys", .{ .priority = 49 });
     state.pending = pending;
     api.disposables.add(pending.disposable());
-    api.disposables.add(try api.key_input.register(.{
-        .context = state,
-        .priority = .builtin_extension,
-        .is_enabled = isEnabled,
-        .allow_user_keybindings = allowUserKeybindings,
-        .handle = handleKey,
-        .reset = resetInteraction,
-    }));
+    if (api.keybindings) |keybindings| {
+        api.disposables.add(try keybindings.register(.{ .command = "vim.key", .key = "<any>" }));
+    }
     api.disposables.add(try api.editors.onDidChangeActiveEditor(.{
         .context = state,
         .callback = activeEditorChanged,
@@ -159,24 +172,18 @@ fn deactivate(context: *anyopaque) void {
     state.allocator.destroy(state);
 }
 
-fn isEnabled(context: *anyopaque) bool {
-    const state = stateFrom(context);
-    return state.active and state.context.editors.activeTextEditor() != null;
-}
-
-fn allowUserKeybindings(context: *anyopaque) bool {
-    const state = stateFrom(context);
-    const editor = state.context.editors.activeTextEditor() orelse return false;
-    const engine = state.engines.get(@ptrCast(editor.model)) orelse return true;
-    return !engine.isCommandPrefix();
-}
-
 fn resetInteraction(context: *anyopaque) void {
     const state = stateFrom(context);
     const editor = state.context.editors.activeTextEditor() orelse return;
     const engine = state.engineFor(editor) catch return;
     engine.resetInteractionState();
     state.updateStatus();
+}
+
+fn noopCommand(_: *anyopaque) anyerror!void {}
+
+fn handleWildcardKey(context: *anyopaque, event: *const extension_api.KeyInputEvent, _: ?*const std.json.Value) anyerror!bool {
+    return handleKey(context, event);
 }
 
 fn handleKey(context: *anyopaque, event: *const extension_api.KeyInputEvent) anyerror!bool {

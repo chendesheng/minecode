@@ -126,15 +126,7 @@ test "BuiltinExtensionRegistry: activation is isolated and disposable" {
                 .context = self,
                 .run = command.run,
             }));
-            api.disposables.add(try api.key_input.register(.{
-                .context = self,
-                .handle = keyHandler,
-            }));
             try self.registered.append(std.testing.allocator, 1);
-        }
-
-        fn keyHandler(_: *anyopaque, _: *const extension_api.KeyInputEvent) anyerror!bool {
-            return false;
         }
 
         fn deactivate(context: *anyopaque) void {
@@ -156,18 +148,10 @@ test "BuiltinExtensionRegistry: activation is isolated and disposable" {
     });
 
     // A context without real services is enough for this lifecycle test; the
-    // fake command/key-input services just need stable function pointers.
-    var key_registry = @import("./keyInput.zig").KeyInputRegistry.init(allocator);
-    defer key_registry.deinit();
+    // fake command service just needs stable function pointers.
     var commands = @import("../../../platform/commands/common/commands.zig").CommandRegistry.init(allocator);
     defer commands.deinit();
 
-    const key_service = struct {
-        fn register(context: *anyopaque, handler: extension_api.KeyInputHandler) anyerror!extension_api.IDisposable {
-            const registry_ptr: *@import("./keyInput.zig").KeyInputRegistry = @ptrCast(@alignCast(context));
-            return registry_ptr.register(handler);
-        }
-    };
     const command_service = struct {
         fn register(_: *anyopaque, _: []const u8, _: []const u8, _: extension_api.CommandHandler) anyerror!extension_api.IDisposable {
             return extension_api.IDisposable.none;
@@ -219,7 +203,6 @@ test "BuiltinExtensionRegistry: activation is isolated and disposable" {
         .allocator = allocator,
         .disposables = undefined,
         .commands = .{ .context = &commands, .register_fn = command_service.register, .execute_fn = command_service.execute },
-        .key_input = .{ .context = &key_registry, .register_fn = key_service.register },
         .editors = .{ .context = undefined, .active_text_editor_fn = no_editor.active, .on_did_change_active_editor_fn = no_editor.listen, .register_selection_formatter_fn = no_editor.registerFormatter, .set_active_cursor_fn = no_editor.setCursor, .set_active_cursor_colors_fn = no_editor.setCursorColors },
         .window = .{
             .context = undefined,

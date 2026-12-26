@@ -444,14 +444,14 @@ test "platform-specific binding overrides the generic one" {
     try std.testing.expectEqual(@as(usize, 1), windows.len);
     try std.testing.expectEqualStrings("B", switch (windows[0].keybinding.?.chords[0]) {
         .key_code => |chord| key_codes.KeyCodeUtils.toString(chord.key_code),
-        .scan_code => unreachable,
+        .scan_code, .any => unreachable,
     });
 
     const linux = try registry.getDefaultKeybindingsForOS(allocator, .Linux);
     defer deinitKeybindings(allocator, linux);
     try std.testing.expectEqualStrings("A", switch (linux[0].keybinding.?.chords[0]) {
         .key_code => |chord| key_codes.KeyCodeUtils.toString(chord.key_code),
-        .scan_code => unreachable,
+        .scan_code, .any => unreachable,
     });
 }
 

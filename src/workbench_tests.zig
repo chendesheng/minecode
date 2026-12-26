@@ -306,7 +306,6 @@ comptime {
     _ = @import("./vs/workbench/api/test/browser/mainThreadDocumentsAndEditors.test.zig");
     _ = @import("./vs/workbench/api/test/browser/mainThreadDocumentContentProviders.test.zig");
     _ = @import("./vs/workbench/api/test/browser/mainThreadMessageService.test.zig");
-    _ = @import("./vs/workbench/api/common/keyInput.zig");
     _ = @import("./vs/workbench/api/common/extensionApi.zig");
     _ = @import("./vs/workbench/api/common/builtinExtension.zig");
     _ = @import("./vs/workbench/api/browser/builtinExtensionHost.zig");

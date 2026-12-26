@@ -69,8 +69,7 @@ const TextModel = @import("../../../editor/common/model/textModel.zig").TextMode
 const commands = @import("../../../platform/commands/common/commands.zig");
 const ui = @import("ui");
 const statusbar_part = @import("../../browser/parts/statusbar/statusbarPart.zig");
-const key_input = @import("../common/keyInput.zig");
-const KeyInputEvent = key_input.KeyInputEvent;
+const KeyInputEvent = extension_api.KeyInputEvent;
 const tunnel = @import("../../../platform/tunnel/common/tunnel.zig");
 const TunnelProvider = @import("../../../../extensions/tunnel-forwarding/portForwarding.zig").TunnelProvider;
 const extension_api = @import("../common/extensionApi.zig");
@@ -109,10 +108,8 @@ pub const BuiltinExtensionHost = struct {
     allocator: Allocator,
     services: Services,
     modal_actions: @import("modalHostAdapter.zig").ModalActions,
-    local_keys: key_input.KeyInputRegistry,
-    window_keys: *key_input.KeyInputRegistry,
+    reset_handlers: std.ArrayList(extension_api.StatusEntryKeyHandler) = .empty,
     key_editor_change: ?extension_api.IDisposable = null,
-    key_fallback_editor: ?*Editor = null,
     key_mouse: ?Subscription = null,
     key_editor_dispose: ?Subscription = null,
     extensions: builtin_extension.BuiltinExtensionRegistry,
@@ -131,12 +128,9 @@ pub const BuiltinExtensionHost = struct {
             .allocator = allocator,
             .services = services,
             .modal_actions = .{ .allocator = allocator, .io = services.io, .quick_input = services.quick_input, .actions = services.group_actions, .opening = services.editor_opening, .history = services.history, .scm_service = services.scm_service },
-            .local_keys = key_input.KeyInputRegistry.init(allocator),
-            .window_keys = &self.local_keys,
             .extensions = builtin_extension.BuiltinExtensionRegistry.init(allocator),
             .context = undefined,
         };
-        self.local_keys.setErrorCallback(.{ .context = self, .report = reportKeyError });
         self.extensions.setErrorCallback(.{ .context = self, .report = reportActivationError });
         self.context = .{
             .allocator = allocator,
@@ -150,7 +144,6 @@ pub const BuiltinExtensionHost = struct {
             },
             .context_keys = services.commands.context_keys,
             .keybindings = services.keybindings,
-            .key_input = .{ .context = self, .register_fn = registerKeyHandler },
             .editors = .{
                 .context = self,
                 .active_text_editor_fn = activeTextEditor,
@@ -191,45 +184,26 @@ pub const BuiltinExtensionHost = struct {
             },
             .clipboard = services.clipboard,
         };
+        self.key_editor_change = try onDidChangeActiveEditor(self, .{ .context = self, .callback = onKeyEditorChanged });
+        errdefer if (self.key_editor_change) |listener| listener.dispose();
+        try self.bindKeyEditor(self.activeEditorInterface());
         try self.tunnel_provider.activate(&self.context);
         return self;
     }
 
-    /// All compiled extensions in a window register into the same ordered
-    /// key stream. A child owns its registrations and drops them on disable
-    /// before the window host releases the registry.
+    /// All compiled extensions in a window share the workbench keybinding
+    /// resolver. A child owns its command/content registrations and drops them
+    /// on disable before the window host releases them.
     pub fn createChild(self: *BuiltinExtensionHost) !*BuiltinExtensionHost {
-        const child = try init(self.allocator, self.services);
-        child.window_keys = self.window_keys;
-        return child;
-    }
-
-    // The extension key stream is a fallback: core keybindings, focused
-    // widgets and editor contributions run before it. Modal extensions still
-    // own their mode state and prompt input, but no longer capture every key
-    // ahead of extension keybindings or editor defaults.
-    fn fallbackCapturesNextKey(context: *anyopaque) bool {
-        const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
-        if (!self.hasKeyHandlers()) return false;
-        // Mirrors the previous modal yield rule: the first active handler's
-        // `allow_user_keybindings` callback says whether the key stream is in
-        // an explicit pending prefix/argument that owns the next key.
-        return !self.window_keys.allowsUserKeybindings();
-    }
-
-    fn onFallbackKey(context: *anyopaque, event: *KeyInputEvent) bool {
-        const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
-        if (event.from_paste or event.key == .paste_start or event.key == .paste_end) return false;
-        if (!self.hasKeyHandlers()) return false;
-        const tab = self.services.editors.activeEditorPane() orelse return false;
-        if (!self.dispatchKey(event)) return false;
-        // A command can synchronously close or replace its own pane.
-        if (self.services.editors.activeEditorPane() == tab) tab.revealTextInput();
-        return true;
+        return init(self.allocator, self.services);
     }
 
     pub fn hasKeyHandlers(self: *const BuiltinExtensionHost) bool {
-        return self.window_keys.hasHandlers();
+        var iterator = self.services.commands.platform.iterator();
+        while (iterator.next()) |command| {
+            if (command.run_with_keybinding_trigger != null) return true;
+        }
+        return false;
     }
 
     pub fn deinit(self: *BuiltinExtensionHost) void {
@@ -239,7 +213,7 @@ pub const BuiltinExtensionHost = struct {
         self.clearCursorOverride();
         if (self.key_editor_change) |listener| listener.dispose();
         self.clearKeyEditor();
-        self.local_keys.deinit();
+        self.reset_handlers.deinit(self.allocator);
         self.allocator.destroy(self);
     }
 
@@ -251,13 +225,17 @@ pub const BuiltinExtensionHost = struct {
         self.extensions.activateAll(self.context);
     }
 
-    pub fn dispatchKey(self: *BuiltinExtensionHost, event: *const key_input.KeyInputEvent) bool {
-        return self.window_keys.dispatch(event);
+    pub fn dispatchKey(self: *BuiltinExtensionHost, event: *const KeyInputEvent) bool {
+        // Direct harness/prompt dispatch routes through the editor's wildcard
+        // keybinding phase. Interactive key events arrive through the window.
+        const pane = self.services.editors.activeEditorPane() orelse return false;
+        const editor = textControl(pane) orelse return false;
+        if (event.from_paste or event.key == .paste_start or event.key == .paste_end) return false;
+        var key = event.*;
+        return editor.dispatchWildcardKey(&key);
     }
 
     fn clearKeyEditor(self: *BuiltinExtensionHost) void {
-        if (self.key_fallback_editor) |editor| editor.clearKeyFallbackHandler(self);
-        self.key_fallback_editor = null;
         if (self.key_mouse) |listener| listener.dispose();
         if (self.key_editor_dispose) |listener| listener.dispose();
         self.key_mouse = null;
@@ -278,8 +256,6 @@ pub const BuiltinExtensionHost = struct {
         const editor = editorFrom((active orelse return).context);
         self.key_editor_dispose = try editor.on_will_dispose.listenSignal(self, onKeyEditorDisposed);
         errdefer self.clearKeyEditor();
-        editor.setKeyFallbackHandler(.{ .context = self, .handle = onFallbackKey, .captures_next_key = fallbackCapturesNextKey });
-        self.key_fallback_editor = editor;
         self.key_mouse = try editor.on_did_mouse_event.listenDisposable(self, onEditorMouse);
     }
 
@@ -289,7 +265,18 @@ pub const BuiltinExtensionHost = struct {
     }
 
     pub fn resetKeyInput(self: *BuiltinExtensionHost) void {
-        self.window_keys.reset();
+        for (self.reset_handlers.items) |handler| {
+            if (handler.reset) |reset| reset(handler.context);
+        }
+    }
+
+    fn removeResetHandler(self: *BuiltinExtensionHost, context: *anyopaque) void {
+        for (self.reset_handlers.items, 0..) |handler, index| {
+            if (handler.context == context) {
+                _ = self.reset_handlers.swapRemove(index);
+                return;
+            }
+        }
     }
 
     fn reportKeyError(context: *anyopaque, err: anyerror) void {
@@ -436,17 +423,6 @@ fn onDidChangeActiveEditor(context: *anyopaque, listener: extension_api.EditorCh
     return extension_api.IDisposable.from(ActiveEditorRegistration, registration, ActiveEditorRegistration.dispose);
 }
 
-fn registerKeyHandler(context: *anyopaque, handler: extension_api.KeyInputHandler) anyerror!extension_api.IDisposable {
-    const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
-    if (self.key_editor_change == null) {
-        const listener = try onDidChangeActiveEditor(self, .{ .context = self, .callback = BuiltinExtensionHost.onKeyEditorChanged });
-        errdefer listener.dispose();
-        try self.bindKeyEditor(self.activeEditorInterface());
-        self.key_editor_change = listener;
-    }
-    return self.window_keys.register(handler);
-}
-
 const CommandState = struct {
     host: *BuiltinExtensionHost,
     id: []u8,
@@ -457,6 +433,18 @@ const CommandState = struct {
 fn runRegisteredCommand(context: *anyopaque) anyerror!void {
     const state: *CommandState = @ptrCast(@alignCast(context));
     return state.handler.run(state.handler.context);
+}
+
+fn runRegisteredCommandWithKeyTrigger(context: *anyopaque, trigger: commands.KeybindingTrigger) anyerror!bool {
+    const state: *CommandState = @ptrCast(@alignCast(context));
+    const handler = state.handler;
+    if (handler.run_with_key_event) |run| {
+        const opaque_event = trigger.event orelse return false;
+        const event: *const ui.KeyEvent = @ptrCast(@alignCast(opaque_event));
+        return run(handler.context, event, trigger.args);
+    }
+    try handler.run(handler.context);
+    return true;
 }
 
 const CommandRegistration = struct {
@@ -489,7 +477,12 @@ fn registerCommand(
     state.* = .{ .host = self, .id = id_copy, .label = label_copy, .handler = handler };
     const registration = try self.allocator.create(CommandRegistration);
     errdefer self.allocator.destroy(registration);
-    try self.services.commands.registerCommand(.{ .id = state.id, .context = state, .run = runRegisteredCommand }, .{ .id = state.id, .title = state.label, .category = handler.category }, .{});
+    try self.services.commands.registerCommand(.{
+        .id = state.id,
+        .context = state,
+        .run = runRegisteredCommand,
+        .run_with_keybinding_trigger = if (handler.run_with_key_event != null) runRegisteredCommandWithKeyTrigger else null,
+    }, .{ .id = state.id, .title = state.label, .category = handler.category }, .{});
     registration.* = .{ .host = self, .state = state };
     return .{ .context = registration, .disposeFn = CommandRegistration.dispose };
 }
@@ -667,8 +660,10 @@ const StatusEntryState = struct {
     name: []u8,
     accessor: statusbar_part.EntryAccessor,
     document: ?*ui.Document,
+    options: extension_api.StatusEntryOptions = .{},
     text: [256]u8 = undefined,
     text_len: usize = 0,
+    has_reset_handler: bool = false,
 
     // Minecode's modal extensions lend their status entry a prompt. Listen
     // after Quick Input and before the focused InputBox edits the event.
@@ -681,6 +676,10 @@ const StatusEntryState = struct {
         if (event.default_prevented or self.accessor.activeInput() == null) return;
         event.preventDefault();
         event.stopImmediatePropagation();
+        if (self.options.key_handler) |handler| {
+            _ = handler.handle(handler.context, event) catch |err| BuiltinExtensionHost.reportKeyError(self.host, err);
+            return;
+        }
         _ = self.host.dispatchKey(event);
     }
 
@@ -688,7 +687,11 @@ const StatusEntryState = struct {
         const self: *StatusEntryState = @ptrCast(@alignCast(context.?));
         const input = self.accessor.activeInput() orelse return;
         if (input.currentNode()) |node| if (node.contains(event.target)) return;
-        self.host.resetKeyInput();
+        if (self.options.key_handler) |handler| {
+            if (handler.reset) |reset| reset(handler.context);
+        } else {
+            self.host.resetKeyInput();
+        }
     }
 
     fn setText(context: *anyopaque, text: []const u8, input: ?*ui.InputBox) void {
@@ -706,6 +709,7 @@ const StatusEntryState = struct {
 
     fn dispose(context: *anyopaque) void {
         const self: *StatusEntryState = @ptrCast(@alignCast(context));
+        if (self.has_reset_handler) self.host.removeResetHandler(self.options.key_handler.?.context);
         if (self.document) |doc| _ = doc.removeEventListener(self.listeners());
         self.accessor.dispose();
         self.host.allocator.free(self.id);
@@ -732,8 +736,15 @@ fn createStatusEntry(context: *anyopaque, id: []const u8, name: []const u8, opti
         .name = name_copy,
         .accessor = accessor,
         .document = if (accessor.part.ui_window) |window| window.document() else null,
+        .options = options,
     };
     errdefer accessor.dispose();
+    if (options.key_handler) |handler| {
+        if (handler.reset != null) {
+            try self.reset_handlers.append(self.allocator, handler);
+            state.has_reset_handler = true;
+        }
+    }
     if (state.document) |doc| try doc.addEventListener(state.listeners());
     return .{
         .context = state,

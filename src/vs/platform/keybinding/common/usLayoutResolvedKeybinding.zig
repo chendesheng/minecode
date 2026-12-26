@@ -49,6 +49,10 @@ pub const USLayoutResolvedKeybinding = struct {
                         key_code,
                     );
                 },
+                .any => {
+                    allocator.free(chords);
+                    return null;
+                },
             }
         }
 

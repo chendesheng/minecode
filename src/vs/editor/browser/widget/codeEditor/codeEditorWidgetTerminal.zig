@@ -255,14 +255,6 @@ pub const DataToCopy = struct {
     }
 };
 
-pub const KeyFallbackHandler = struct {
-    context: *anyopaque,
-    handle: *const fn (*anyopaque, *input.KeyEvent) bool,
-    /// True while the extension owns the next key as a pending modal
-    /// prefix/argument; core keybindings yield except reserved window commands.
-    captures_next_key: ?*const fn (*anyopaque) bool = null,
-};
-
 pub const Editor = struct {
     allocator: Allocator,
     io: Io,
@@ -536,11 +528,8 @@ pub const Editor = struct {
     /// workbench resolves the rules (including user overrides) and routes the
     /// resolved command back to this editor.
     keybinding_dispatch: ?keybinding_dispatch.KeybindingDispatch = null,
-    /// Extension-owned fallback keymap. Core keybindings, focused widgets and
-    /// editor contribution key handlers run before this callback; modal
-    /// extensions only see keys they have not claimed.
-    key_fallback_handler: ?KeyFallbackHandler = null,
-    dispatching_key_fallback: bool = false,
+    /// Depth of synthetic modal editor-key dispatch, which suppresses nested
+    /// wildcard resolution while the editor default action runs.
     modal_key_dispatch_depth: u32 = 0,
 
     shortcut_commands: CommandRegistry,
@@ -1558,16 +1547,6 @@ pub const Editor = struct {
         return true;
     }
 
-    pub fn setKeyFallbackHandler(self: *Editor, handler: ?KeyFallbackHandler) void {
-        self.key_fallback_handler = handler;
-    }
-
-    pub fn clearKeyFallbackHandler(self: *Editor, context: *anyopaque) void {
-        if (self.key_fallback_handler) |handler| {
-            if (handler.context == context) self.key_fallback_handler = null;
-        }
-    }
-
     pub fn beginModalKeyDispatch(self: *Editor) void {
         self.modal_key_dispatch_depth += 1;
     }
@@ -1576,20 +1555,17 @@ pub const Editor = struct {
         self.modal_key_dispatch_depth -|= 1;
     }
 
-    pub fn keyFallbackCapturesNextKey(self: *const Editor) bool {
-        const handler = self.key_fallback_handler orelse return false;
-        const captures = handler.captures_next_key orelse return false;
-        return captures(handler.context);
-    }
-
-    /// Dispatches a key to the modal extension fallback after the core
-    /// resolver and focused widgets have declined it.
-    pub fn dispatchKeyFallback(self: *Editor, event: *input.KeyEvent) bool {
-        if (self.dispatching_key_fallback or self.modal_key_dispatch_depth != 0) return false;
-        const handler = self.key_fallback_handler orelse return false;
-        self.dispatching_key_fallback = true;
-        defer self.dispatching_key_fallback = false;
-        return handler.handle(handler.context, event);
+    /// Dispatches a Minecode-only `<any>` wildcard binding through the core
+    /// keybinding service. Runs only when no concrete binding, focused widget,
+    /// or editor contribution claimed the key.
+    pub fn dispatchWildcardKey(self: *Editor, event: *input.KeyEvent) bool {
+        if (self.modal_key_dispatch_depth != 0) return false;
+        const dispatch = self.keybinding_dispatch orelse return false;
+        const handler = dispatch.dispatch_wildcard orelse return false;
+        // A wildcard command can close its own editor; do not touch `self`
+        // after the callback returns. Reentrancy is guarded by the window
+        // keybinding adapter.
+        return handler(dispatch.context, self, event.*);
     }
 
     /// Attaches the workbench's shared language services. Idempotent so both

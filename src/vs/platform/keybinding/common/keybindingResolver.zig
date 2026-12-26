@@ -31,6 +31,8 @@ pub const ResolutionResult = struct {
     isUser: bool = false,
     /// An unmatched continuation must still reach the resolver to cancel.
     inChordMode: bool = false,
+    /// True when this result came from the Minecode-only `<any>` fallback.
+    wildcard: bool = false,
 };
 
 pub const no_matching_kb = ResolutionResult{ .kind = .NoMatchingKb };
@@ -66,6 +68,7 @@ pub const KeybindingResolver = struct {
     defaultBoundCommands: std.StringHashMap(bool),
     map: std.StringHashMap(std.ArrayList(*const ResolvedKeybindingItem)),
     lookupMap: std.StringHashMap(std.ArrayList(*const ResolvedKeybindingItem)),
+    wildcard_items: std.ArrayList(*const ResolvedKeybindingItem),
     ownedKeys: std.ArrayList([]u8),
 
     pub fn init(allocator: Allocator, default_keybindings: ItemList, overrides: ItemList) !KeybindingResolver {
@@ -90,6 +93,7 @@ pub const KeybindingResolver = struct {
             .defaultBoundCommands = std.StringHashMap(bool).init(allocator),
             .map = std.StringHashMap(std.ArrayList(*const ResolvedKeybindingItem)).init(allocator),
             .lookupMap = std.StringHashMap(std.ArrayList(*const ResolvedKeybindingItem)).init(allocator),
+            .wildcard_items = .empty,
             .ownedKeys = .empty,
         };
         errdefer resolver.deinit();
@@ -102,11 +106,15 @@ pub const KeybindingResolver = struct {
         }
 
         for (merged) |item| {
-            if (item.chords.len == 0) continue; // unbound
             const when = if (item.when) |expression| expression.substituteConstants() else null;
             if (when) |expression| {
                 if (std.meta.activeTag(expression.*) == .False) continue;
             }
+            if (item.is_wildcard) {
+                try resolver.wildcard_items.append(allocator, item);
+                continue;
+            }
+            if (item.chords.len == 0) continue; // unbound
             try resolver.addKeyPress(item.chords[0], item);
         }
 
@@ -125,6 +133,7 @@ pub const KeybindingResolver = struct {
         for (self.ownedKeys.items) |key| self.allocator.free(key);
         self.ownedKeys.deinit(self.allocator);
 
+        self.wildcard_items.deinit(self.allocator);
         self.defaultBoundCommands.deinit();
         self.allocator.free(self.keybindings);
         self.keybindings = &.{};
@@ -173,6 +182,29 @@ pub const KeybindingResolver = struct {
             .isBubble = result.bubble,
             .isUser = !result.isDefault,
         };
+    }
+
+    /// Resolves a minecode-only `<any>` fallback rule. Callers invoke this
+    /// only after concrete resolution (and focused widgets/contributions) have
+    /// declined the key.
+    pub fn resolveWildcard(self: *const KeybindingResolver, context: contextkey.IContext) ResolutionResult {
+        var index = self.wildcard_items.items.len;
+        while (index > 0) {
+            index -= 1;
+            const item = self.wildcard_items.items[index];
+            const command = item.command orelse continue;
+            if (command.len == 0 or command[0] == '-') continue;
+            if (!contextMatchesRules(context, item.when)) continue;
+            return .{
+                .kind = .KbFound,
+                .commandId = command,
+                .commandArgs = item.commandArgs,
+                .isBubble = item.bubble,
+                .isUser = !item.isDefault,
+                .wildcard = true,
+            };
+        }
+        return no_matching_kb;
     }
 
     fn findCommand(self: *KeybindingResolver, context: contextkey.IContext, matches: []const *const ResolvedKeybindingItem) ?*const ResolvedKeybindingItem {
@@ -350,7 +382,7 @@ pub const KeybindingResolver = struct {
 
             var is_removed = false;
             for (command_removals.items) |removal| {
-                if (isTargetedForRemoval(rule, removal.chords, removal.when)) {
+                if (isTargetedForRemoval(rule, removal.chords, removal.is_wildcard, removal.when)) {
                     is_removed = true;
                     break;
                 }
@@ -422,7 +454,7 @@ pub const KeybindingResolver = struct {
                     const expected = try std.fmt.allocPrint(allocator, "-{s}", .{alias.source});
                     defer allocator.free(expected);
                     if (!std.mem.eql(u8, removal.command.?, expected)) continue;
-                    if (isTargetedForRemoval(rule, removal.chords, null)) {
+                    if (isTargetedForRemoval(rule, removal.chords, removal.is_wildcard, null)) {
                         removed_with_source = true;
                         break;
                     }
@@ -494,9 +526,10 @@ fn contextMatchesRules(context: contextkey.IContext, rules: ?*const contextkey.E
 fn isTargetedForRemoval(
     default_kb: *const ResolvedKeybindingItem,
     keypress: []const []const u8,
+    keypress_wildcard: bool,
     when: ?*const contextkey.Expr,
 ) bool {
-    if (keypress.len > 0) {
+    if (!keypress_wildcard and keypress.len > 0) {
         var index: usize = 0;
         while (index < keypress.len) : (index += 1) {
             if (index >= default_kb.chords.len) return false;

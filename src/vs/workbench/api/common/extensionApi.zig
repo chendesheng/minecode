@@ -15,12 +15,10 @@ const Range = @import("../../../editor/common/core/range.zig").Range;
 const Selection = @import("../../../editor/common/core/selection.zig").Selection;
 const TextModel = @import("../../../editor/common/model/textModel.zig").TextModel;
 const IClipboardService = @import("../../../platform/clipboard/common/clipboardService.zig").IClipboardService;
-const key_input = @import("./keyInput.zig");
 
 pub const IDisposable = lifecycle.IDisposable;
 pub const DisposableStore = lifecycle.DisposableStore;
-pub const KeyInputHandler = key_input.Handler;
-pub const KeyInputEvent = key_input.KeyInputEvent;
+pub const KeyInputEvent = ui.KeyEvent;
 pub const ITextEdit = @import("../../../editor/contrib/modal/common/modalHost.zig").ITextEdit;
 pub const ITextEditor = @import("../../../editor/contrib/modal/common/modalHost.zig").ITextEditor;
 pub const TextEditorCursorStyle = @import("../../../editor/common/config/editorOptions.zig").TextEditorCursorStyle;
@@ -67,9 +65,19 @@ pub const IEditorService = struct {
     }
 };
 
+pub const StatusEntryKeyHandler = struct {
+    context: *anyopaque,
+    handle: *const fn (context: *anyopaque, event: *const KeyInputEvent) anyerror!bool,
+    reset: ?*const fn (context: *anyopaque) void = null,
+};
+
 pub const StatusEntryOptions = struct {
     alignment: @import("../../services/statusbar/browser/statusbar.zig").StatusbarAlignment = .left,
     priority: f64 = 50,
+    /// Focused prompt input owned by this status entry (for example a modal
+    /// extension's `:` or search prompt). Receives keys directly while the
+    /// prompt has focus.
+    key_handler: ?StatusEntryKeyHandler = null,
 };
 
 pub const IStatusEntry = struct {
@@ -199,6 +207,9 @@ pub const CommandHandler = struct {
     category: []const u8 = "",
     context: *anyopaque,
     run: *const fn (context: *anyopaque) anyerror!void,
+    /// Minecode wildcard-keybinding entry point. Receives the original decoded
+    /// key event and the binding's static args; returns whether it consumed it.
+    run_with_key_event: ?*const fn (context: *anyopaque, event: *const KeyInputEvent, args: ?*const std.json.Value) anyerror!bool = null,
 };
 
 pub const LocationLink = @import("../../../editor/common/languages.zig").LocationLink;
@@ -253,15 +264,6 @@ pub const IKeybindingService = struct {
     }
 };
 
-pub const IKeyInputService = struct {
-    context: *anyopaque,
-    register_fn: *const fn (context: *anyopaque, handler: KeyInputHandler) anyerror!IDisposable,
-
-    pub fn register(self: IKeyInputService, handler: KeyInputHandler) !IDisposable {
-        return self.register_fn(self.context, handler);
-    }
-};
-
 pub const IContextKey = contextkey.IContextKey;
 pub const IContextKeyService = contextkey.IContextKeyService;
 
@@ -273,7 +275,6 @@ pub const IExtensionContext = struct {
     commands: ICommandService,
     context_keys: ?IContextKeyService = null,
     keybindings: ?IKeybindingService = null,
-    key_input: IKeyInputService,
     editors: IEditorService,
     window: IWindowService,
     workspace: IWorkspaceService,

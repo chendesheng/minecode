@@ -137,7 +137,7 @@ pub const KeyCodeChord = struct {
                 self.alt_key == chord.alt_key and
                 self.meta_key == chord.meta_key and
                 self.key_code == chord.key_code,
-            .scan_code => false,
+            .scan_code, .any => false,
         };
     }
 
@@ -192,7 +192,7 @@ pub const ScanCodeChord = struct {
                 self.alt_key == chord.alt_key and
                 self.meta_key == chord.meta_key and
                 self.scan_code == chord.scan_code,
-            .key_code => false,
+            .key_code, .any => false,
         };
     }
 
@@ -221,11 +221,15 @@ pub const ScanCodeChord = struct {
 pub const Chord = union(enum) {
     key_code: KeyCodeChord,
     scan_code: ScanCodeChord,
+    /// Minecode-only wildcard chord, parsed from `<any>`. It is not an
+    /// upstream key chord and is matched by the resolver's fallback phase.
+    any: void,
 
     pub fn equals(self: Chord, other: Chord) bool {
         return switch (self) {
             .key_code => |chord| chord.equals(other),
             .scan_code => |chord| chord.equals(other),
+            .any => other == .any,
         };
     }
 
@@ -234,6 +238,7 @@ pub const Chord = union(enum) {
         return switch (self) {
             .key_code => |chord| chord.getHashCode(allocator),
             .scan_code => |chord| chord.getHashCode(allocator),
+            .any => allocator.dupe(u8, "A"),
         };
     }
 
@@ -241,6 +246,7 @@ pub const Chord = union(enum) {
         return switch (self) {
             .key_code => |chord| chord.isDuplicateModifierCase(),
             .scan_code => |chord| chord.isDuplicateModifierCase(),
+            .any => false,
         };
     }
 };

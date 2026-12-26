@@ -17,18 +17,37 @@ const ScanCodeChord = key_bindings.ScanCodeChord;
 const Chord = key_bindings.Chord;
 const Keybinding = key_bindings.Keybinding;
 
+/// Minecode-only wildcard key token. Literal characters such as `*` remain
+/// ordinary character events and are never treated as wildcards.
+pub const wildcard_token = "<any>";
+
 pub const KeybindingParser = struct {
-    /// Upstream `KeybindingParser.parseKeybinding`.
+    /// Upstream `KeybindingParser.parseKeybinding`, plus the Minecode-only
+    /// `<any>` wildcard token. A wildcard must be the sole modifierless chord.
     pub fn parseKeybinding(allocator: Allocator, input: []const u8) !?Keybinding {
         if (input.len == 0) return null;
 
         var chords: ArrayList(Chord) = .empty;
         errdefer chords.deinit(allocator);
         var remaining = input;
+        var saw_wildcard = false;
         while (true) {
             const trimmed = std.mem.trim(u8, remaining, " \t\r\n");
             if (trimmed.len == 0) break;
-            const parsed = parseChord(&remaining);
+            const parsed = parseChord(&remaining) orelse {
+                chords.deinit(allocator);
+                return null;
+            };
+            if (parsed == .any) {
+                if (chords.items.len != 0 or saw_wildcard) {
+                    chords.deinit(allocator);
+                    return null;
+                }
+                saw_wildcard = true;
+            } else if (saw_wildcard) {
+                chords.deinit(allocator);
+                return null;
+            }
             try chords.append(allocator, parsed);
         }
         if (chords.items.len == 0) {
@@ -64,8 +83,8 @@ pub const KeybindingParser = struct {
     }
 
     /// Parses one chord and leaves the rest (including the separating space)
-    /// in `input`.
-    fn parseChord(input: *[]const u8) Chord {
+    /// in `input`. Returns null for malformed wildcard chords.
+    fn parseChord(input: *[]const u8) ?Chord {
         const mods = readModifiers(input);
         var rest = input.*;
         const key_end = std.mem.indexOfScalar(u8, rest, ' ') orelse rest.len;
@@ -73,6 +92,10 @@ pub const KeybindingParser = struct {
         rest = rest[key_end..];
         input.* = rest;
 
+        if (std.mem.eql(u8, key, wildcard_token)) {
+            if (mods.ctrl or mods.shift or mods.alt or mods.meta) return null;
+            return .any;
+        }
         if (key.len >= 2 and key[0] == '[' and key[key.len - 1] == ']') {
             const scan_code = key_codes.ScanCodeUtils.lowerCaseToEnum(key[1 .. key.len - 1]);
             return .{ .scan_code = ScanCodeChord.init(mods.ctrl, mods.shift, mods.alt, mods.meta, scan_code) };
@@ -156,4 +179,22 @@ test "keybindingParser: aliases, separators and scan codes" {
 
 test "keybindingParser: empty input is not a keybinding" {
     try std.testing.expect((try KeybindingParser.parseKeybinding(std.testing.allocator, "")) == null);
+}
+
+test "keybindingParser: <any> is the wildcard and * is a literal key token" {
+    const allocator = std.testing.allocator;
+
+    const wildcard = (try KeybindingParser.parseKeybinding(allocator, "<any>")).?;
+    defer key_bindings.freeChords(allocator, wildcard);
+    try std.testing.expectEqual(@as(usize, 1), wildcard.chords.len);
+    try std.testing.expect(wildcard.chords[0] == .any);
+
+    const star = (try KeybindingParser.parseKeybinding(allocator, "*")).?;
+    defer key_bindings.freeChords(allocator, star);
+    try std.testing.expect(star.chords[0] != .any);
+
+    try std.testing.expect((try KeybindingParser.parseKeybinding(allocator, "ctrl+<any>")) == null);
+    try std.testing.expect((try KeybindingParser.parseKeybinding(allocator, "<any> <any>")) == null);
+    try std.testing.expect((try KeybindingParser.parseKeybinding(allocator, "a <any>")) == null);
+    try std.testing.expect((try KeybindingParser.parseKeybinding(allocator, "<any> a")) == null);
 }

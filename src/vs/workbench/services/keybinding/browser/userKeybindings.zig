@@ -134,26 +134,43 @@ pub const UserKeybindings = struct {
 
     fn append(self: *UserKeybindings, parsed: keybinding_io.UserKeybindingItem, is_removal: bool) !void {
         const allocator = self.key_arena.allocator();
-        var resolved_interface: ?key_bindings.ResolvedKeybinding = null;
-        if (parsed.keybinding) |keybinding| {
-            if (try USLayoutResolvedKeybinding.resolveKeybinding(allocator, keybinding, keybinding_service.bindingOS())) |resolved| {
-                const held = try allocator.create(USLayoutResolvedKeybinding);
-                held.* = resolved;
-                resolved_interface = held.interface();
-            }
-        }
         const item = try allocator.create(ResolvedKeybindingItem);
-        item.* = try ResolvedKeybindingItem.init(
-            allocator,
-            resolved_interface,
-            parsed.command,
-            parsed.command_args,
-            parsed.when,
-            false,
-            null,
-            false,
-            parsed.system_wide,
-        );
+        var wildcard = false;
+        if (parsed.keybinding) |keybinding| {
+            wildcard = keybinding.chords.len == 1 and keybinding.chords[0] == .any;
+        }
+        if (wildcard) {
+            item.* = try ResolvedKeybindingItem.initWildcard(
+                allocator,
+                parsed.command,
+                parsed.command_args,
+                parsed.when,
+                false,
+                null,
+                false,
+            );
+            item.systemWide = parsed.system_wide;
+        } else {
+            var resolved_interface: ?key_bindings.ResolvedKeybinding = null;
+            if (parsed.keybinding) |keybinding| {
+                if (try USLayoutResolvedKeybinding.resolveKeybinding(allocator, keybinding, keybinding_service.bindingOS())) |resolved| {
+                    const held = try allocator.create(USLayoutResolvedKeybinding);
+                    held.* = resolved;
+                    resolved_interface = held.interface();
+                }
+            }
+            item.* = try ResolvedKeybindingItem.init(
+                allocator,
+                resolved_interface,
+                parsed.command,
+                parsed.command_args,
+                parsed.when,
+                false,
+                null,
+                false,
+                parsed.system_wide,
+            );
+        }
         if (is_removal) {
             try self.removal_items.append(self.allocator, item);
         } else {

@@ -141,7 +141,8 @@ pub const ITextEditor = struct {
     pub fn dispatchEditorKey(self: ITextEditor, event: *const KeyInputEvent) void {
         self.keyboard_input.dispatch(self.keyboard_input.context, event, null);
     }
-    /// Editor contributions see the original key before the fallback runs.
+    /// Editor contributions see the original key before the fallback key is
+    /// dispatched as editor input.
     pub fn dispatchEditorKeyWithFallback(self: ITextEditor, event: *const KeyInputEvent, fallback: KeyInputEvent) void {
         self.keyboard_input.dispatch(self.keyboard_input.context, event, fallback);
     }

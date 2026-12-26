@@ -91,6 +91,7 @@ pub const WindowKeybindings = struct {
     editor_defaults: registry_module.KeybindingsRegistry,
     editor_resolver: ?*KeybindingService = null,
     target: ?*Editor = null,
+    wildcard_dispatch_depth: u32 = 0,
     command_listener: ?event_mod.SignalSubscription = null,
     user_listener: ?event_mod.SignalSubscription = null,
     on_did_update_keybindings: event_mod.Emitter(void),
@@ -160,6 +161,7 @@ pub const WindowKeybindings = struct {
             .context = self,
             .dispatch = dispatchEditor,
             .soft_dispatch = softDispatchEditor,
+            .dispatch_wildcard = dispatchWildcardEditor,
             .lookup = lookupEditor,
         };
     }
@@ -236,7 +238,12 @@ pub const WindowKeybindings = struct {
         const service = try KeybindingService.initWithOptions(self.allocator, .{
             .rules = self.defaults,
             .contributions = &self.commands.bindings,
-            .executor = .{ .context = self, .execute = executeCommand, .execute_with_args = executeWithArgs },
+            .executor = .{
+                .context = self,
+                .execute = executeCommand,
+                .execute_with_args = executeWithArgs,
+                .execute_with_wildcard = executeWithWildcard,
+            },
             .context = self.context_keys,
             .overrides = overrides,
         });
@@ -271,6 +278,33 @@ pub const WindowKeybindings = struct {
         try command.executeJson(self.allocator, &.{value.*});
     }
 
+    fn executeWithWildcard(ctx: *anyopaque, id: []const u8, args: ?*const std.json.Value, payload: ?*const anyopaque) !bool {
+        const self: *WindowKeybindings = @ptrCast(@alignCast(ctx));
+        const command = self.commands.get(id) orelse return false;
+        const trigger = @import("../../../../platform/commands/common/commands.zig").KeybindingTrigger{
+            .event = payload,
+            .args = args,
+        };
+        if (command.run_with_keybinding_trigger) |run| return run(command.context, trigger);
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const wrapper = try wildcardTriggerJson(arena.allocator(), payload, args);
+        try command.executeJson(arena.allocator(), &.{wrapper});
+        return true;
+    }
+
+    fn dispatchWildcardEditor(ctx: *anyopaque, _: *anyopaque, event: input.KeyEvent) bool {
+        const self: *WindowKeybindings = @ptrCast(@alignCast(ctx));
+        if (self.wildcard_dispatch_depth != 0) return false;
+        self.wildcard_dispatch_depth += 1;
+        defer self.wildcard_dispatch_depth -|= 1;
+        const service = self.get() catch |err| {
+            self.report_failure(self.context, err);
+            return false;
+        };
+        return service.dispatchWildcard(event);
+    }
+
     /// The read-only defaults document includes both terminal dispatch scopes.
     pub fn defaultKeybindingsContent(ctx: *anyopaque, allocator: Allocator) ![]u8 {
         const self: *WindowKeybindings = @ptrCast(@alignCast(ctx));
@@ -291,7 +325,11 @@ pub const WindowKeybindings = struct {
         if (!was_in_chord) {
             const active = self.editors.getFocusedCodeEditor() orelse self.editors.getActiveCodeEditor();
             if (active) |control| if (Editor.fromInterface(control)) |editor| {
-                if (editor.hasTextFocus() and editor.keyFallbackCapturesNextKey()) {
+                const captures_next_key = switch (self.context_keys.getValue("keybindingCaptureNextKey")) {
+                    .boolean => |value| value,
+                    else => false,
+                };
+                if (editor.hasTextFocus() and captures_next_key) {
                     // A modal prefix/argument owns this key. Keep the
                     // workbench's reserved window escapes reachable.
                     if (service.softDispatch(event.*).commandId) |id| {
@@ -433,11 +471,27 @@ pub const KeybindingService = struct {
         };
 
         for (sources.items) |item| {
-            const resolved_value = (try USLayoutResolvedKeybinding.resolveKeybinding(allocator, item.keybinding, bindingOS())) orelse continue;
+            const entry = try allocator.create(ResolvedKeybindingItem);
+            if (item.keybinding.chords.len == 1 and item.keybinding.chords[0] == .any) {
+                entry.* = try ResolvedKeybindingItem.initWildcard(
+                    allocator,
+                    item.command,
+                    item.command_args,
+                    item.when,
+                    true,
+                    item.extension_id,
+                    item.is_builtin_extension,
+                );
+                try self.items.append(self.allocator, entry);
+                continue;
+            }
+            const resolved_value = (try USLayoutResolvedKeybinding.resolveKeybinding(allocator, item.keybinding, bindingOS())) orelse {
+                allocator.destroy(entry);
+                continue;
+            };
             const held = try allocator.create(USLayoutResolvedKeybinding);
             held.* = resolved_value;
             try self.resolved.append(self.allocator, held);
-            const entry = try allocator.create(ResolvedKeybindingItem);
             entry.* = try ResolvedKeybindingItem.init(
                 allocator,
                 held.interface(),
@@ -458,7 +512,12 @@ pub const KeybindingService = struct {
         self.service = AbstractKeybindingService.init(
             allocator,
             self.context.interface(),
-            .{ .context = self, .execute = executeCommand, .execute_with_args = executeWithArgs },
+            .{
+                .context = self,
+                .execute = executeCommand,
+                .execute_with_args = executeWithArgs,
+                .execute_with_wildcard = executeWithWildcardService,
+            },
             notificationService(self),
             &self.resolver,
             self,
@@ -510,6 +569,20 @@ pub const KeybindingService = struct {
     /// the service finish or cancel the chord before the widget sees the key.
     pub fn inChordMode(self: *const KeybindingService) bool {
         return self.service.inChordMode();
+    }
+
+    /// Dispatches a Minecode-only `<any>` wildcard binding after editor
+    /// contributions and concrete keybindings have declined the key.
+    pub fn dispatchWildcard(self: *KeybindingService, event: input.KeyEvent) bool {
+        self.references += 1;
+        defer self.deinit();
+        if (event.from_paste) return false;
+        const keyboard = keyboard_event.StandardKeyboardEvent.init(event.asKeyboardEvent());
+        if (keyboard.key_code == .KEY_IN_COMPOSITION or key_codes.isModifierKey(keyboard.key_code)) return false;
+        if (self.service.inChordMode()) return false;
+        var key = event;
+        self.last_command = null;
+        return self.service.dispatchWildcardEvent(getContext(self.context, event.target), @ptrCast(&key));
     }
 
     /// Resolve the same key without consuming a chord or executing a command.
@@ -592,6 +665,43 @@ pub const KeybindingService = struct {
 // The browser-shaped source event and the faithful `StandardKeyboardEvent`
 // live in `src/vs/base/browser/keyboardEvent.zig`; the service above only
 // adapts its ported platform event shape.
+
+fn executeWithWildcardService(context: *anyopaque, id: []const u8, args: ?*const std.json.Value, payload: ?*const anyopaque) !bool {
+    const self: *KeybindingService = @ptrCast(@alignCast(context));
+    self.last_command = id;
+    const execute = self.commands.execute_with_wildcard orelse return false;
+    return execute(self.commands.context, id, args, payload);
+}
+
+/// JSON contract for ordinary (non-built-in) commands matched by an `<any>`
+/// binding: one object containing the binding's static args and decoded key.
+pub fn wildcardTriggerJson(allocator: Allocator, payload: ?*const anyopaque, args: ?*const std.json.Value) !std.json.Value {
+    var object = std.json.ObjectMap{};
+    try object.put(allocator, "args", if (args) |value| try configuration.cloneValue(allocator, value.*) else .null);
+    const key_object = if (payload) |opaque_payload| blk: {
+        const event: *const input.KeyEvent = @ptrCast(@alignCast(opaque_payload));
+        var key = std.json.ObjectMap{};
+        try key.put(allocator, "key", .{ .string = @tagName(event.key) });
+        switch (event.key) {
+            .char => |codepoint| {
+                var buffer: [4]u8 = undefined;
+                const encoded_len = std.unicode.utf8Encode(codepoint, &buffer) catch 0;
+                try key.put(allocator, "char", .{ .string = try allocator.dupe(u8, buffer[0..encoded_len]) });
+            },
+            .text => |text| try key.put(allocator, "text", .{ .string = text }),
+            else => {},
+        }
+        var mods = std.json.ObjectMap{};
+        try mods.put(allocator, "ctrl", .{ .bool = event.mods.ctrl });
+        try mods.put(allocator, "shift", .{ .bool = event.mods.shift });
+        try mods.put(allocator, "alt", .{ .bool = event.mods.alt });
+        try key.put(allocator, "mods", .{ .object = mods });
+        try key.put(allocator, "from_paste", .{ .bool = event.from_paste });
+        break :blk std.json.Value{ .object = key };
+    } else std.json.Value.null;
+    try object.put(allocator, "key", key_object);
+    return .{ .object = object };
+}
 
 fn notificationService(service: *KeybindingService) notification_mod.INotificationService {
     return .{

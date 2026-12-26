@@ -44,12 +44,23 @@ pub const Completion = struct {
     finish: *const fn (*anyopaque, ?anyerror) void,
 };
 
+/// Minecode-only trigger passed to commands matched by an `<any>` wildcard
+/// keybinding. `event` is an opaque pointer to the host's decoded key event;
+/// commands that understand it are responsible for casting/validating it.
+pub const KeybindingTrigger = struct {
+    event: ?*const anyopaque,
+    args: ?*const std.json.Value,
+};
+
 pub const Command = struct {
     run_async: ?*const fn (*anyopaque, []const std.json.Value, Completion) anyerror!void = null,
     id: []const u8,
     context: *anyopaque,
     run: *const fn (context: *anyopaque) anyerror!void,
     run_with_argument: ?*const fn (context: *anyopaque, argument: CommandArgument) anyerror!void = null,
+    /// Executes a command resolved by a wildcard keybinding. Returns whether
+    /// the event was consumed; false lets the editor run its default action.
+    run_with_keybinding_trigger: ?*const fn (context: *anyopaque, trigger: KeybindingTrigger) anyerror!bool = null,
 
     pub fn execute(self: Command) !void {
         return self.run(self.context);
