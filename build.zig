@@ -649,8 +649,16 @@ fn terminalVtModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: s
     // sources. The MSVC-targeted build does not supply them, and in a
     // cross-compiled aarch64 build the simdutf/highway artifacts are built
     // for the host. Use the scalar fallback for those targets.
+    // Ghostty switches an unspecified Windows ABI to MSVC internally, but the
+    // rest of this build uses Zig's native GNU ABI. Wuffs cannot be translated
+    // with that mixed ABI, so make the matching GNU target explicit here.
+    const ghostty_target = if (target.result.os.tag == .windows and target.query.abi == null) blk: {
+        var query = target.query;
+        query.abi = .gnu;
+        break :blk b.resolveTargetQuery(query);
+    } else target;
     const dep = b.lazyDependency("ghostty", .{
-        .target = target,
+        .target = ghostty_target,
         .optimize = optimize,
         .@"vt-features" = "+kitty-graphics",
         .simd = target.result.os.tag != .windows and target.result.cpu.arch != .aarch64,
