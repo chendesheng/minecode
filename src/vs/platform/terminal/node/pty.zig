@@ -123,7 +123,7 @@ const PosixPtyProcess = struct {
         // initial winsize (glibc's openpty path on Linux leaves them zero).
         // Apply the complete window through the same master ioctl used by
         // resize.
-        if (std.c.ioctl(master_fd, winsizeRequest(), @intFromPtr(&window)) != 0) return error.PtyOpenFailed;
+        if (std.c.ioctl(master_fd, setWinsizeRequest(), @intFromPtr(&window)) != 0) return error.PtyOpenFailed;
         try setNonBlocking(master_fd);
         const monitor = try monitorExit(pid);
         return .{
@@ -235,7 +235,7 @@ const PosixPtyProcess = struct {
             .xpixel = xpixel,
             .ypixel = ypixel,
         };
-        const rc = std.c.ioctl(self.master, winsizeRequest(), @intFromPtr(&window));
+        const rc = std.c.ioctl(self.master, setWinsizeRequest(), @intFromPtr(&window));
         if (rc != 0) return error.WriteFailed;
     }
 
@@ -381,7 +381,7 @@ fn setNonBlocking(fd: posix.fd_t) !void {
     if (rc < 0) return error.PtyOpenFailed;
 }
 
-fn winsizeRequest() c_int {
+fn setWinsizeRequest() c_int {
     return switch (builtin.os.tag) {
         .macos => @bitCast(@as(u32, 0x80087467)),
         else => @intCast(posix.T.IOCSWINSZ),
@@ -484,7 +484,7 @@ test "pty: spawn and resize report pixel extents through TIOCGWINSZ" {
     const allocator = std.testing.allocator;
     var process = PtyProcess.spawn(allocator, .{
         .executable = "/bin/sh",
-        .args = &.{ "-c", "sleep 0.1; stty size" },
+        .args = &.{ "-c", "read -r ready && stty size" },
         .cols = 40,
         .rows = 12,
         .xpixel = 720,
@@ -496,16 +496,19 @@ test "pty: spawn and resize report pixel extents through TIOCGWINSZ" {
     defer process.deinit();
 
     var window: posix.winsize = std.mem.zeroes(posix.winsize);
-    try std.testing.expectEqual(@as(c_int, 0), std.c.ioctl(process.master, winsizeRequest(), @intFromPtr(&window)));
+    try std.testing.expectEqual(@as(c_int, 0), std.c.ioctl(process.master, posix.T.IOCGWINSZ, @intFromPtr(&window)));
+    try std.testing.expectEqual(@as(u16, 40), window.col);
+    try std.testing.expectEqual(@as(u16, 12), window.row);
     try std.testing.expectEqual(@as(u16, 720), window.xpixel);
     try std.testing.expectEqual(@as(u16, 432), window.ypixel);
 
     try process.resizeWithPixels(80, 20, 1440, 720);
-    try std.testing.expectEqual(@as(c_int, 0), std.c.ioctl(process.master, winsizeRequest(), @intFromPtr(&window)));
+    try std.testing.expectEqual(@as(c_int, 0), std.c.ioctl(process.master, posix.T.IOCGWINSZ, @intFromPtr(&window)));
     try std.testing.expectEqual(@as(u16, 80), window.col);
     try std.testing.expectEqual(@as(u16, 20), window.row);
     try std.testing.expectEqual(@as(u16, 1440), window.xpixel);
     try std.testing.expectEqual(@as(u16, 720), window.ypixel);
+    try process.write("ready\n");
 
     var output: std.ArrayList(u8) = .empty;
     defer output.deinit(allocator);
