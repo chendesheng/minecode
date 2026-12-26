@@ -648,7 +648,9 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype, compti
             wb.focusEditor();
             try std.testing.expect(!context.getContextKeyValue("statusBarFocused").boolean);
             try std.testing.expect(wb.commands.get("workbench.statusBar.focusFirst") != null);
-            try std.testing.expect(!dispatchWindowShortcut(wb, &.{ .key = .home }));
+            try std.testing.expectEqualStrings("cursorHome", wb.window_keybindings.softDispatch(.{ .key = .home }).?.commandId.?);
+            _ = dispatchWindowShortcut(wb, &.{ .key = .home });
+            try std.testing.expect(!wb.statusbar.main_part.isEntryFocused());
             wb.focusStatusBar();
             try std.testing.expect(context.getContextKeyValue("statusBarFocused").boolean);
             try std.testing.expect(context.getContextKeyValue("statusBarFocus").boolean);

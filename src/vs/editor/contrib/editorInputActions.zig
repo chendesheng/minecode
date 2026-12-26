@@ -14,7 +14,6 @@ const hoverTypes = @import("./hover/browser/hoverTypes.zig");
 const SuggestController = @import("./suggest/browser/suggestController.zig").SuggestController;
 const SnippetController2 = @import("./snippet/browser/snippetController2.zig").SnippetController2;
 const dispatchMod = @import("../browser/widget/codeEditor/codeEditorWidgetTerminalInput.zig");
-const dispatch = dispatchMod.dispatch;
 
 /// Runs the editor contributions and editor command for a decoded key.
 pub fn handleKeyEvent(
@@ -53,12 +52,7 @@ pub fn handleKeyEvent(
         if (highlighter.handleKey(event)) return;
     }
     if (view.dispatchKey(event)) return;
-    if (editor.dispatchWildcardKey(event)) {
-        event.preventDefault();
-        event.stopPropagation();
-        return;
-    }
-    return dispatch(editor, fallback orelse event.*);
+    if (dispatchMod.dispatchWithResult(editor, fallback orelse event.*)) event.preventDefault();
 }
 
 pub fn handleMouseEvent(

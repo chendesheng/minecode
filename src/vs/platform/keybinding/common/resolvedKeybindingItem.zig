@@ -25,9 +25,6 @@ pub const ResolvedKeybindingItem = struct {
     extensionId: ?[]const u8,
     isBuiltinExtension: bool,
     systemWide: bool,
-    /// Minecode-only `<any>` fallback rule; resolvedKeybinding is null and the
-    /// resolver stores the item in its wildcard candidate list.
-    is_wildcard: bool = false,
 
     pub fn init(
         allocator: Allocator,
@@ -68,20 +65,6 @@ pub const ResolvedKeybindingItem = struct {
             .isBuiltinExtension = is_builtin_extension,
             .systemWide = system_wide,
         };
-    }
-
-    pub fn initWildcard(
-        allocator: Allocator,
-        command: ?[]const u8,
-        command_args: ?*const std.json.Value,
-        when: ?ContextKeyExpression,
-        is_default: bool,
-        extension_id: ?[]const u8,
-        is_builtin_extension: bool,
-    ) !ResolvedKeybindingItem {
-        var item = try init(allocator, null, command, command_args, when, is_default, extension_id, is_builtin_extension, false);
-        item.is_wildcard = true;
-        return item;
     }
 
     pub fn deinit(self: *ResolvedKeybindingItem, allocator: Allocator) void {

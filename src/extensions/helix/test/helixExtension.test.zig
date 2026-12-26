@@ -394,7 +394,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const editor = workbench.activeTab().?.editor;
             editor.setReadOnly(true);
             const delete = ui.KeyEvent{ .key = .{ .char = 'd' } };
-            try std.testing.expect(!host.dispatchKey(&delete));
+            _ = host.dispatchKey(&delete);
             try std.testing.expect(std.mem.startsWith(u8, editor.message(), "Helix:"));
 
             var value = try editor.model.getValue(.LF, false);

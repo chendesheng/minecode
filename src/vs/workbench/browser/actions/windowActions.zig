@@ -5,7 +5,23 @@ const recent = @import("../../../platform/workspaces/common/workspaces.zig");
 const dialogs = @import("../../services/dialogs/browser/abstractFileDialogService.zig");
 const Accessor = @import("../../../platform/instantiation/common/instantiation.zig").ServicesAccessor;
 const keys = @import("../../../base/common/keyCodes.zig");
-pub const open_recent = @import("../../../platform/actions/common/actions.zig").paletteAction("File", "workbench.action.openRecent", "Open Recent...", open, null, .{ .primary = keys.KeyMod.CtrlCmd | @backingInt(keys.KeyCode.KeyR), .mac = .{ .primary = keys.KeyMod.WinCtrl | @backingInt(keys.KeyCode.KeyR) } });
+const keybindings = @import("../../../platform/keybinding/common/keybindingsRegistry.zig");
+// Terminal adaptation: Ctrl+H is Backspace in terminals, so editor Replace
+// uses Ctrl+R when `editorTextFocus` is active; Open Recent keeps Ctrl+R
+// everywhere else.
+const no_editor_text_focus = contextkey.Expr{ .Not = "editorTextFocus" };
+pub const open_recent = actions.Action2{
+    .command = .{ .id = "workbench.action.openRecent", .title = "Open Recent...", .category = "File" },
+    .context = @constCast(&{}),
+    .run_fn = open,
+    .f1 = true,
+    .keybindings = &.{.{
+        .id = "workbench.action.openRecent",
+        .weight = @backingInt(keybindings.KeybindingWeight.WorkbenchContrib),
+        .when = &no_editor_text_focus,
+        .bindings = .{ .primary = keys.KeyMod.CtrlCmd | @backingInt(keys.KeyCode.KeyR), .mac = .{ .primary = keys.KeyMod.WinCtrl | @backingInt(keys.KeyCode.KeyR) } },
+    }},
+};
 
 fn open(_: *anyopaque, accessor: Accessor) !void {
     const services = try dialogs.OpenServices.init(accessor);

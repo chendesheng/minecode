@@ -15,10 +15,10 @@ fn tabDispatchEditorKey(context: *anyopaque, event: *const KeyInputEvent, fallba
     const tab: *Tab = @ptrCast(@alignCast(context));
     var key = event.*;
     const editor = textControl(tab) orelse return;
-    // Modal extensions receive the DOM keydown before the editor's default
-    // action. Run that action (including suggest and snippet handling) without
-    // dispatching the same keydown again. Synthetic commands still need it.
-    if (event.document != null) key.in_default_action = true;
+    // Modal extensions already ran during the DOM keydown/type phase. Mark
+    // `in_default_action` so `handleEditorKey` applies the editor's own
+    // editing/contribution action without re-entering window keybindings.
+    key.in_default_action = true;
     editor.beginModalKeyDispatch();
     defer editor.endModalKeyDispatch();
     tab.handleEditorKey(&key, time_compat.milliTimestamp(editor.clockIo()), fallback) catch |err| {
@@ -139,6 +139,7 @@ pub const BuiltinExtensionHost = struct {
                 .context = self,
                 .register_fn = registerCommand,
                 .execute_fn = executeCommand,
+                .execute_with_argument_fn = executeCommandWithArgument,
                 .locations_fn = executeLocationProvider,
                 .request_locations_fn = requestLocationProvider,
             },
@@ -199,11 +200,7 @@ pub const BuiltinExtensionHost = struct {
     }
 
     pub fn hasKeyHandlers(self: *const BuiltinExtensionHost) bool {
-        var iterator = self.services.commands.platform.iterator();
-        while (iterator.next()) |command| {
-            if (command.run_with_keybinding_trigger != null) return true;
-        }
-        return false;
+        return self.services.commands.platform.hasStackedOverride("type") or self.reset_handlers.items.len > 0;
     }
 
     pub fn deinit(self: *BuiltinExtensionHost) void {
@@ -226,13 +223,16 @@ pub const BuiltinExtensionHost = struct {
     }
 
     pub fn dispatchKey(self: *BuiltinExtensionHost, event: *const KeyInputEvent) bool {
-        // Direct harness/prompt dispatch routes through the editor's wildcard
-        // keybinding phase. Interactive key events arrive through the window.
-        const pane = self.services.editors.activeEditorPane() orelse return false;
-        const editor = textControl(pane) orelse return false;
+        if (!self.hasKeyHandlers()) return false;
         if (event.from_paste or event.key == .paste_start or event.key == .paste_end) return false;
+        const win = self.services.statusbar.main_part.ui_window orelse return false;
         var key = event.*;
-        return editor.dispatchWildcardKey(&key);
+        if (win.document().focusedElement() == null) {
+            if (self.services.editors.activeEditorPane()) |pane| {
+                pane.focusEditor();
+            }
+        }
+        return ui.event.dispatchEventInFocusScope(win.document(), &key, null);
     }
 
     fn clearKeyEditor(self: *BuiltinExtensionHost) void {
@@ -435,25 +435,24 @@ fn runRegisteredCommand(context: *anyopaque) anyerror!void {
     return state.handler.run(state.handler.context);
 }
 
-fn runRegisteredCommandWithKeyTrigger(context: *anyopaque, trigger: commands.KeybindingTrigger) anyerror!bool {
+fn runRegisteredCommandWithArgument(context: *anyopaque, argument: commands.CommandArgument) anyerror!void {
     const state: *CommandState = @ptrCast(@alignCast(context));
-    const handler = state.handler;
-    if (handler.run_with_key_event) |run| {
-        const opaque_event = trigger.event orelse return false;
-        const event: *const ui.KeyEvent = @ptrCast(@alignCast(opaque_event));
-        return run(handler.context, event, trigger.args);
-    }
-    try handler.run(handler.context);
-    return true;
+    if (state.handler.run_with_argument) |run| return run(state.handler.context, argument);
+    return state.handler.run(state.handler.context);
 }
 
 const CommandRegistration = struct {
     host: *BuiltinExtensionHost,
     state: *CommandState,
+    stacked: ?commands.CommandRegistry.Registration = null,
 
     fn dispose(context: *anyopaque) void {
         const self: *CommandRegistration = @ptrCast(@alignCast(context));
-        self.host.services.commands.unregister(self.state.id);
+        if (self.stacked) |*reg| {
+            reg.dispose();
+        } else {
+            self.host.services.commands.unregister(self.state.id);
+        }
         self.host.allocator.free(self.state.id);
         self.host.allocator.free(self.state.label);
         self.host.allocator.destroy(self.state);
@@ -477,19 +476,30 @@ fn registerCommand(
     state.* = .{ .host = self, .id = id_copy, .label = label_copy, .handler = handler };
     const registration = try self.allocator.create(CommandRegistration);
     errdefer self.allocator.destroy(registration);
-    try self.services.commands.registerCommand(.{
+    const cmd = commands.Command{
         .id = state.id,
         .context = state,
         .run = runRegisteredCommand,
-        .run_with_keybinding_trigger = if (handler.run_with_key_event != null) runRegisteredCommandWithKeyTrigger else null,
-    }, .{ .id = state.id, .title = state.label, .category = handler.category }, .{});
-    registration.* = .{ .host = self, .state = state };
+        .run_with_argument = if (handler.run_with_argument != null) runRegisteredCommandWithArgument else null,
+    };
+    if (!handler.show_in_palette) {
+        const stacked = try self.services.commands.platform.registerStacked(cmd);
+        registration.* = .{ .host = self, .state = state, .stacked = stacked };
+    } else {
+        try self.services.commands.registerCommand(cmd, .{ .id = state.id, .title = state.label, .category = handler.category }, .{});
+        registration.* = .{ .host = self, .state = state };
+    }
     return .{ .context = registration, .disposeFn = CommandRegistration.dispose };
 }
 
 fn executeCommand(context: *anyopaque, id: []const u8) anyerror!bool {
     const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
     return self.services.commands.platform.execute(id);
+}
+
+fn executeCommandWithArgument(context: *anyopaque, id: []const u8, argument: commands.CommandArgument) anyerror!bool {
+    const self: *BuiltinExtensionHost = @ptrCast(@alignCast(context));
+    return self.services.commands.platform.executeWithArgument(id, argument);
 }
 
 /// Built-in API command IDs map to the model-and-position commands in goToSymbol.ts.

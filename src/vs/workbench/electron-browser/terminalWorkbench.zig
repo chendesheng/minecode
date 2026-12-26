@@ -616,12 +616,11 @@ pub const TerminalWorkbench = struct {
             .commands = &self.commands,
             .editors = &self.code_editor_api,
             .context_keys = &self.context_keys,
-            .editor_defaults = .init(allocator),
+            .window_queue = &self.window_events,
             .on_did_update_keybindings = .init(allocator),
         };
         errdefer self.window_keybindings.deinit();
         try self.window_keybindings.registerKeyListeners();
-        try @import("../workbench.common.main.zig").registerEditorShortcutKeybindings(&self.window_keybindings.editor_defaults);
         self.search_window = undefined;
         self.search_window.view = null;
         self.search_window.service = null;
@@ -1007,10 +1006,6 @@ pub const TerminalWorkbench = struct {
             .instantiation = self.instantiation,
         };
         self.editors = .{ .part = self.part, .opening = &self.editor_opening };
-        self.window_keybindings.editor_shortcuts = .{
-            .context = &self.editors,
-            .lookup = editor_service_mod.EditorService.lookupShortcut,
-        };
         self.scm.view_options = .{
             .instantiation = self.instantiation,
             .sidebar = &self.sidebar_part,
@@ -1473,6 +1468,7 @@ pub const TerminalWorkbench = struct {
         self.notification_service = try @import("../services/notification/common/notificationService.zig").NotificationService.create(self.allocator, self.storage_service);
         errdefer self.notification_service.deinit();
         self.notification_api = self.notification_service.interface();
+        self.window_keybindings.setNotificationService(self.notification_api);
         self.text_file_service.notifications = self.notification_api;
         self.layout.notification_service = self.notification_api;
         self.statusbar = try StatusbarService.init(self.allocator);
@@ -1532,6 +1528,7 @@ pub const TerminalWorkbench = struct {
         self.language_status.deinit();
         self.progress_service.deinit();
         self.global_activity_status.deinit();
+        self.window_keybindings.setNotificationService(null);
         self.statusbar.deinit();
         self.notification_service.deinit();
         self.secrets_service.deinit();

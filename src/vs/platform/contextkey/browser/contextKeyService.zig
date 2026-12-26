@@ -46,6 +46,7 @@ pub const InputContextKeys = struct {
 /// Port of getContext(target) and findContextAttr. Resolve the closest
 /// registered element without writing service data into the UI document.
 pub fn getContext(root: *keys.ContextKeyService, target: ?*const @import("ui").Node) keys.IContext {
+    if (root.targets.count() == 0) return root.asContext();
     var node = target;
     while (node) |element| : (node = element.parent) {
         if (root.targets.get(element)) |scope| return scope.asContext();

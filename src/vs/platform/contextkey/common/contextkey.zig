@@ -18,6 +18,7 @@ const support_sort = @import("../../../../support/sort.zig");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.ArrayList;
 const Emitter = @import("../../../base/common/event.zig").Emitter;
+const platform = @import("../../../base/common/platform.zig");
 const scanner_module = @import("scanner.zig");
 const Scanner = scanner_module.Scanner;
 const Token = scanner_module.Token;
@@ -93,6 +94,10 @@ pub const Expr = union(ExprType) {
     SmallerEquals: NumericValue,
 
     pub fn evaluate(self: *const Expr, context: IContext) bool {
+        return self.evaluateWithCache(context, null);
+    }
+
+    pub fn evaluateWithCache(self: *const Expr, context: IContext, regex_cache: ?*const CompiledRegexCache) bool {
         return switch (self.*) {
             .False => false,
             .True => true,
@@ -102,15 +107,15 @@ pub const Expr = union(ExprType) {
             .NotEquals => |entry| !looseEquals(context.getValue(entry.key), entry.value),
             .And => |items| blk: {
                 for (items) |item| {
-                    if (!item.evaluate(context)) break :blk false;
+                    if (!item.evaluateWithCache(context, regex_cache)) break :blk false;
                 }
                 break :blk true;
             },
-            .Regex => |entry| regexMatches(context.getValue(entry.key), entry),
-            .NotRegex => |entry| !regexMatches(context.getValue(entry.key), entry),
+            .Regex => |entry| matchRegex(context.getValue(entry.key), entry, regex_cache),
+            .NotRegex => |entry| !matchRegex(context.getValue(entry.key), entry, regex_cache),
             .Or => |items| blk: {
                 for (items) |item| {
-                    if (item.evaluate(context)) break :blk true;
+                    if (item.evaluateWithCache(context, regex_cache)) break :blk true;
                 }
                 break :blk false;
             },
@@ -247,9 +252,77 @@ pub const Expr = union(ExprType) {
         };
     }
 
+    const constant_true_expr = Expr{ .True = {} };
+    const constant_false_expr = Expr{ .False = {} };
+
+    /// Built-in platform constants from upstream `CONSTANT_VALUES` in
+    /// `src/vs/platform/contextkey/common/contextkey.ts`.
+    pub fn constantValue(key: []const u8) ?bool {
+        if (std.mem.eql(u8, key, "false")) return false;
+        if (std.mem.eql(u8, key, "true")) return true;
+        if (std.mem.eql(u8, key, "isMac")) return platform.isMacintosh();
+        if (std.mem.eql(u8, key, "isLinux")) return platform.isLinux();
+        if (std.mem.eql(u8, key, "isWindows")) return platform.isWindows();
+        if (std.mem.eql(u8, key, "isMacNative")) return platform.isMacintosh();
+        if (std.mem.eql(u8, key, "isWeb")) return false;
+        if (std.mem.eql(u8, key, "isChromeOS")) return false;
+        if (std.mem.eql(u8, key, "isEdge")) return false;
+        if (std.mem.eql(u8, key, "isFirefox")) return false;
+        if (std.mem.eql(u8, key, "isChrome")) return false;
+        if (std.mem.eql(u8, key, "isSafari")) return false;
+        return null;
+    }
+
     pub fn substituteConstants(self: *const Expr) *const Expr {
-        // See the file header: late-bound constants are not ported.
-        return self;
+        return switch (self.*) {
+            .False, .True, .Regex, .NotRegex, .In, .NotIn, .Greater, .GreaterEquals, .Smaller, .SmallerEquals => self,
+            .Defined => |key| if (constantValue(key)) |value| (if (value) &constant_true_expr else &constant_false_expr) else self,
+            .Not => |key| if (constantValue(key)) |value| (if (value) &constant_false_expr else &constant_true_expr) else self,
+            .Equals => |entry| if (constantValue(entry.key)) |value|
+                (if (looseEquals(.{ .boolean = value }, entry.value)) &constant_true_expr else &constant_false_expr)
+            else
+                self,
+            .NotEquals => |entry| if (constantValue(entry.key)) |value|
+                (if (!looseEquals(.{ .boolean = value }, entry.value)) &constant_true_expr else &constant_false_expr)
+            else
+                self,
+            .And => |items| blk: {
+                var remaining_count: usize = 0;
+                var single: ?*const Expr = null;
+                for (items) |item| {
+                    const sub = item.substituteConstants();
+                    switch (sub.*) {
+                        .False => break :blk &constant_false_expr,
+                        .True => {},
+                        else => {
+                            remaining_count += 1;
+                            single = sub;
+                        },
+                    }
+                }
+                if (remaining_count == 0) break :blk &constant_true_expr;
+                if (remaining_count == 1) break :blk single.?;
+                break :blk self;
+            },
+            .Or => |items| blk: {
+                var remaining_count: usize = 0;
+                var single: ?*const Expr = null;
+                for (items) |item| {
+                    const sub = item.substituteConstants();
+                    switch (sub.*) {
+                        .True => break :blk &constant_true_expr,
+                        .False => {},
+                        else => {
+                            remaining_count += 1;
+                            single = sub;
+                        },
+                    }
+                }
+                if (remaining_count == 0) break :blk &constant_false_expr;
+                if (remaining_count == 1) break :blk single.?;
+                break :blk self;
+            },
+        };
     }
 
     pub fn equalsExpr(self: *const Expr, other: *const Expr) bool {
@@ -831,6 +904,72 @@ pub const ContextKeyExpr = struct {
     }
 };
 
+/// Cache of pre-compiled Oniguruma regexes for `Expr.evaluateWithCache`.
+/// Owned by long-lived evaluators (such as `KeybindingResolver`) so C regex
+/// objects are compiled once and released deterministically on `deinit`.
+pub const CompiledRegexCache = struct {
+    const Key = struct {
+        source: []const u8,
+        flags: []const u8,
+    };
+
+    const KeyContext = struct {
+        pub fn hash(_: KeyContext, key: Key) u64 {
+            var hasher = std.hash.Wyhash.init(0);
+            hasher.update(key.source);
+            hasher.update(&.{0});
+            hasher.update(key.flags);
+            return hasher.final();
+        }
+        pub fn eql(_: KeyContext, a: Key, b: Key) bool {
+            return std.mem.eql(u8, a.source, b.source) and std.mem.eql(u8, a.flags, b.flags);
+        }
+    };
+
+    allocator: Allocator,
+    entries: std.HashMapUnmanaged(Key, ?regexp.RegExp, KeyContext, 80) = .empty,
+
+    pub fn init(allocator: Allocator) CompiledRegexCache {
+        return .{ .allocator = allocator };
+    }
+
+    pub fn deinit(self: *CompiledRegexCache) void {
+        var iter = self.entries.iterator();
+        while (iter.next()) |entry| {
+            if (entry.value_ptr.*) |*compiled| compiled.deinit();
+            self.allocator.free(entry.key_ptr.source);
+            self.allocator.free(entry.key_ptr.flags);
+        }
+        self.entries.deinit(self.allocator);
+    }
+
+    pub fn precompileExpr(self: *CompiledRegexCache, expr: *const Expr) Allocator.Error!void {
+        switch (expr.*) {
+            .Regex => |entry| try self.precompile(entry.source, entry.flags),
+            .NotRegex => |entry| try self.precompile(entry.source, entry.flags),
+            .And => |items| for (items) |item| try self.precompileExpr(item),
+            .Or => |items| for (items) |item| try self.precompileExpr(item),
+            else => {},
+        }
+    }
+
+    fn precompile(self: *CompiledRegexCache, source: []const u8, flags: []const u8) Allocator.Error!void {
+        const lookup = Key{ .source = source, .flags = flags };
+        if (self.entries.contains(lookup)) return;
+        const owned_source = try self.allocator.dupe(u8, source);
+        errdefer self.allocator.free(owned_source);
+        const owned_flags = try self.allocator.dupe(u8, flags);
+        errdefer self.allocator.free(owned_flags);
+        const compiled = compileRegex(owned_source, owned_flags);
+        errdefer if (compiled) |*value| value.deinit();
+        try self.entries.put(self.allocator, .{ .source = owned_source, .flags = owned_flags }, compiled);
+    }
+
+    pub fn get(self: *const CompiledRegexCache, source: []const u8, flags: []const u8) ?*const ?regexp.RegExp {
+        return self.entries.getPtr(.{ .source = source, .flags = flags });
+    }
+};
+
 fn regexOptions(flags: []const u8) regexp.Options {
     var options = regexp.DefaultOption;
     if (std.mem.indexOfScalar(u8, flags, 'i') != null) options.ignore_case = true;
@@ -841,12 +980,17 @@ fn compileRegex(source: []const u8, flags: []const u8) ?regexp.RegExp {
     return regexp.RegExp.init(source, regexOptions(flags)) catch null;
 }
 
-fn regexMatches(value: ContextKeyValue, entry: RegexValue) bool {
-    var regex = compileRegex(entry.source, entry.flags) orelse return false;
-    defer regex.deinit();
-
+fn matchRegex(value: ContextKeyValue, entry: RegexValue, regex_cache: ?*const CompiledRegexCache) bool {
     var buffer: [64]u8 = undefined;
     const text = valueAsString(value, &buffer) orelse return false;
+    if (regex_cache) |cache| {
+        if (cache.get(entry.source, entry.flags)) |slot| {
+            const compiled = if (slot.*) |*re| re else return false;
+            return compiled.isMatch(text);
+        }
+    }
+    var regex = compileRegex(entry.source, entry.flags) orelse return false;
+    defer regex.deinit();
     return regex.isMatch(text);
 }
 
@@ -1707,7 +1851,9 @@ pub const ContextKeyService = struct {
 
     fn getValueFallback(self: *ContextKeyService, key: []const u8) ContextKeyValue {
         if (std.mem.startsWith(u8, key, "config.")) if (self.configuration_context) |context| return context.getValue(key);
-        return self.values.get(key) orelse .{ .undefined_value = {} };
+        if (self.values.get(key)) |value| return value;
+        if (Expr.constantValue(key)) |value| return .{ .boolean = value };
+        return .{ .undefined_value = {} };
     }
 
     fn createScopedFn(context: *anyopaque, target: *const anyopaque) !*ScopedContextKeyService {

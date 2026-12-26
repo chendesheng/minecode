@@ -1,9 +1,10 @@
 // Port of `src/vs/platform/keybinding/common/baseResolvedKeybinding.ts`.
 //
 // Terminal adaptation: the abstract `_getLabel`/`_getAriaLabel`/...
-// implementations are a `Methods` vtable, and the resolved strings are
-// computed once in `init` instead of on every getter. The caller owns the
-// object lifetime with `deinit`; getters return slices into its storage.
+// implementations are a `Methods` vtable. Matching upstream, UI/ARIA/Electron/
+// UserSettings labels and `ResolvedChord` lists are computed lazily on first
+// getter access and cached until `deinit`; `init` only materializes the
+// dispatch strings needed by `KeybindingResolver`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const key_bindings = @import("../../../base/common/keybindings.zig");
@@ -38,10 +39,15 @@ pub fn BaseResolvedKeybinding(comptime T: type) type {
         methods: Methods,
 
         label: ?[]u8 = null,
+        label_ready: bool = false,
         aria_label: ?[]u8 = null,
+        aria_label_ready: bool = false,
         electron_accelerator: ?[]u8 = null,
+        electron_accelerator_ready: bool = false,
         user_settings_label: ?[]u8 = null,
+        user_settings_label_ready: bool = false,
         resolved_chords: []ResolvedChord = &.{},
+        resolved_chords_ready: bool = false,
         dispatch_chords: []?[]const u8 = &.{},
         single_modifier_dispatch: []?SingleModifierChord = &.{},
         ui_labels: []?[]u8 = &.{},
@@ -58,7 +64,7 @@ pub fn BaseResolvedKeybinding(comptime T: type) type {
                 .methods = methods,
             };
             errdefer self.deinit();
-            try self.resolve();
+            try self.resolveDispatch();
             return self;
         }
 
@@ -82,11 +88,16 @@ pub fn BaseResolvedKeybinding(comptime T: type) type {
             if (self.single_modifier_dispatch.len > 0) allocator.free(self.single_modifier_dispatch);
 
             self.label = null;
+            self.label_ready = false;
             self.aria_label = null;
+            self.aria_label_ready = false;
             self.electron_accelerator = null;
+            self.electron_accelerator_ready = false;
             self.user_settings_label = null;
+            self.user_settings_label_ready = false;
             self.dispatch_chords = &.{};
             self.resolved_chords = &.{};
+            self.resolved_chords_ready = false;
             self.single_modifier_dispatch = &.{};
             self.ui_labels = &.{};
             self.aria_labels = &.{};
@@ -94,19 +105,44 @@ pub fn BaseResolvedKeybinding(comptime T: type) type {
             self.user_settings_labels = &.{};
         }
 
-        pub fn getLabel(self: *const Self) ?[]const u8 {
+        pub fn getLabel(self: *Self) ?[]const u8 {
+            if (!self.label_ready) {
+                self.ensureUiLabels() catch return null;
+                self.label = labels.UILabelProvider.toLabel(self.allocator, self.os, self.chords, self.ui_labels) catch return null;
+                self.label_ready = true;
+            }
             return self.label;
         }
 
-        pub fn getAriaLabel(self: *const Self) ?[]const u8 {
+        pub fn getAriaLabel(self: *Self) ?[]const u8 {
+            if (!self.aria_label_ready) {
+                self.ensureAriaLabels() catch return null;
+                self.aria_label = labels.AriaLabelProvider.toLabel(self.allocator, self.os, self.chords, self.aria_labels) catch return null;
+                self.aria_label_ready = true;
+            }
             return self.aria_label;
         }
 
-        pub fn getElectronAccelerator(self: *const Self) ?[]const u8 {
+        pub fn getElectronAccelerator(self: *Self) ?[]const u8 {
+            if (!self.electron_accelerator_ready) {
+                if (self.chords.len > 1 or self.methods.is_duplicate_modifier_case(self.chords[0])) {
+                    // Electron cannot handle chords or modifier-only keybindings.
+                    self.electron_accelerator = null;
+                } else {
+                    self.ensureElectronLabels() catch return null;
+                    self.electron_accelerator = labels.ElectronAcceleratorLabelProvider.toLabel(self.allocator, self.os, self.chords, self.electron_labels) catch return null;
+                }
+                self.electron_accelerator_ready = true;
+            }
             return self.electron_accelerator;
         }
 
-        pub fn getUserSettingsLabel(self: *const Self) ?[]const u8 {
+        pub fn getUserSettingsLabel(self: *Self) ?[]const u8 {
+            if (!self.user_settings_label_ready) {
+                self.ensureUserSettingsLabels() catch return null;
+                self.user_settings_label = labels.UserSettingsLabelProvider.toLabel(self.allocator, self.os, self.chords, self.user_settings_labels) catch return null;
+                self.user_settings_label_ready = true;
+            }
             return self.user_settings_label;
         }
 
@@ -114,7 +150,24 @@ pub fn BaseResolvedKeybinding(comptime T: type) type {
             return self.chords.len > 1;
         }
 
-        pub fn getChords(self: *const Self) []const ResolvedChord {
+        pub fn getChords(self: *Self) []const ResolvedChord {
+            if (!self.resolved_chords_ready) {
+                self.ensureUiLabels() catch return &.{};
+                self.ensureAriaLabels() catch return &.{};
+                const out = self.allocator.alloc(ResolvedChord, self.chords.len) catch return &.{};
+                for (self.chords, 0..) |chord, index| {
+                    out[index] = .{
+                        .ctrl_key = chord.ctrl_key,
+                        .shift_key = chord.shift_key,
+                        .alt_key = chord.alt_key,
+                        .meta_key = chord.meta_key,
+                        .key_label = self.ui_labels[index],
+                        .key_aria_label = self.aria_labels[index],
+                    };
+                }
+                self.resolved_chords = out;
+                self.resolved_chords_ready = true;
+            }
             return self.resolved_chords;
         }
 
@@ -126,48 +179,53 @@ pub fn BaseResolvedKeybinding(comptime T: type) type {
             return self.single_modifier_dispatch;
         }
 
-        fn resolve(self: *Self) !void {
+        fn ensureUiLabels(self: *Self) !void {
+            if (self.ui_labels.len != 0) return;
+            const entries = try self.allocator.alloc(?[]u8, self.chords.len);
+            @memset(entries, null);
+            errdefer freeLabels(self.allocator, entries);
+            for (self.chords, 0..) |chord, index| {
+                entries[index] = try self.methods.get_label(self.methods.context, self.allocator, self.os, chord);
+            }
+            self.ui_labels = entries;
+        }
+
+        fn ensureAriaLabels(self: *Self) !void {
+            if (self.aria_labels.len != 0) return;
+            const entries = try self.allocator.alloc(?[]u8, self.chords.len);
+            @memset(entries, null);
+            errdefer freeLabels(self.allocator, entries);
+            for (self.chords, 0..) |chord, index| {
+                entries[index] = try self.methods.get_aria_label(self.methods.context, self.allocator, chord);
+            }
+            self.aria_labels = entries;
+        }
+
+        fn ensureElectronLabels(self: *Self) !void {
+            if (self.electron_labels.len != 0) return;
+            const entries = try self.allocator.alloc(?[]u8, self.chords.len);
+            @memset(entries, null);
+            errdefer freeLabels(self.allocator, entries);
+            for (self.chords, 0..) |chord, index| {
+                entries[index] = try self.methods.get_electron_accelerator(self.methods.context, self.allocator, chord);
+            }
+            self.electron_labels = entries;
+        }
+
+        fn ensureUserSettingsLabels(self: *Self) !void {
+            if (self.user_settings_labels.len != 0) return;
+            const entries = try self.allocator.alloc(?[]u8, self.chords.len);
+            @memset(entries, null);
+            errdefer freeLabels(self.allocator, entries);
+            for (self.chords, 0..) |chord, index| {
+                entries[index] = try self.methods.get_user_settings_label(self.methods.context, self.allocator, chord);
+            }
+            self.user_settings_labels = entries;
+        }
+
+        fn resolveDispatch(self: *Self) !void {
             const allocator = self.allocator;
             const count = self.chords.len;
-
-            self.ui_labels = try allocator.alloc(?[]u8, count);
-            @memset(self.ui_labels, null);
-            self.aria_labels = try allocator.alloc(?[]u8, count);
-            @memset(self.aria_labels, null);
-            self.electron_labels = try allocator.alloc(?[]u8, count);
-            @memset(self.electron_labels, null);
-            self.user_settings_labels = try allocator.alloc(?[]u8, count);
-            @memset(self.user_settings_labels, null);
-
-            for (self.chords, 0..) |chord, index| {
-                self.ui_labels[index] = try self.methods.get_label(self.methods.context, allocator, self.os, chord);
-                self.aria_labels[index] = try self.methods.get_aria_label(self.methods.context, allocator, chord);
-                self.electron_labels[index] = try self.methods.get_electron_accelerator(self.methods.context, allocator, chord);
-                self.user_settings_labels[index] = try self.methods.get_user_settings_label(self.methods.context, allocator, chord);
-            }
-
-            self.label = try labels.UILabelProvider.toLabel(allocator, self.os, self.chords, self.ui_labels);
-            self.aria_label = try labels.AriaLabelProvider.toLabel(allocator, self.os, self.chords, self.aria_labels);
-            self.user_settings_label = try labels.UserSettingsLabelProvider.toLabel(allocator, self.os, self.chords, self.user_settings_labels);
-
-            if (self.chords.len > 1 or self.methods.is_duplicate_modifier_case(self.chords[0])) {
-                // Electron cannot handle chords or modifier-only keybindings.
-                self.electron_accelerator = null;
-            } else {
-                self.electron_accelerator = try labels.ElectronAcceleratorLabelProvider.toLabel(allocator, self.os, self.chords, self.electron_labels);
-            }
-
-            self.resolved_chords = try allocator.alloc(ResolvedChord, count);
-            for (self.chords, 0..) |chord, index| {
-                self.resolved_chords[index] = .{
-                    .ctrl_key = chord.ctrl_key,
-                    .shift_key = chord.shift_key,
-                    .alt_key = chord.alt_key,
-                    .meta_key = chord.meta_key,
-                    .key_label = self.ui_labels[index],
-                    .key_aria_label = self.aria_labels[index],
-                };
-            }
 
             self.dispatch_chords = try allocator.alloc(?[]const u8, count);
             @memset(self.dispatch_chords, null);

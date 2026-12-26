@@ -558,7 +558,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
             var exit_bar = ui.KeyEvent{ .key = .escape };
             doc.dispatchEvent(&exit_bar);
             try std.testing.expectEqual(.editor, workbench.focus);
-            try std.testing.expect(resolver.softDispatch(.{ .key = .left }).commandId == null);
+            try std.testing.expectEqualStrings("cursorLeft", resolver.softDispatch(.{ .key = .left }).commandId.?);
             try workbench.commands.execute("breadcrumbs.focus");
             var enter = ui.KeyEvent{ .key = .enter };
             doc.dispatchEvent(&enter);

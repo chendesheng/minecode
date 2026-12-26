@@ -24,6 +24,12 @@ pub fn isCtrlChar(event: input.KeyEvent, wanted: u21) bool {
 
 /// Apply a decoded editor event. Only the window lifecycle can request exit.
 pub fn dispatch(editor: *Editor, event: input.KeyEvent) void {
+    _ = dispatchWithResult(editor, event);
+}
+
+/// Apply a decoded editor event, returning true when a stacked `"type"`
+/// command override consumed printable text input.
+pub fn dispatchWithResult(editor: *Editor, event: input.KeyEvent) bool {
     editor.onBeforeInteractionEvent();
     editor.clearMessage();
 
@@ -31,34 +37,34 @@ pub fn dispatch(editor: *Editor, event: input.KeyEvent) void {
         if (event.key == .text and event.key.text.len != 0) {
             editor.pasteText(event.key.text) catch |err| editor.setMessage("edit failed: {s}", .{@errorName(err)});
         }
-        return;
+        return false;
     }
 
     if (editor.dispatchShortcut(event) catch |err| blk: {
         editor.setMessage("shortcut failed: {s}", .{@errorName(err)});
         break :blk false;
     }) {
-        return;
+        return false;
     }
 
     switch (event.key) {
-        .paste_start, .paste_end => return,
+        .paste_start, .paste_end => return false,
         .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12 => {},
         .text => |text| {
-            var offset: usize = 0;
-            while (offset < text.len) {
-                const length = std.unicode.utf8ByteSequenceLength(text[offset]) catch 1;
-                const end = @min(offset + length, text.len);
-                editor.typeCharacter(text[offset..end]) catch |err| editor.setMessage("edit failed: {s}", .{@errorName(err)});
-                offset = end;
-            }
-            return;
+            if (event.mods.ctrl or event.mods.alt) return false;
+            return editor.dispatchTypeText(text) catch |err| blk: {
+                editor.setMessage("edit failed: {s}", .{@errorName(err)});
+                break :blk false;
+            };
         },
         .char => |ch| {
+            if (event.mods.ctrl or event.mods.alt) return false;
             var buffer: [4]u8 = undefined;
-            const encoded = std.unicode.utf8Encode(ch, &buffer) catch return;
-            editor.typeCharacter(buffer[0..encoded]) catch |err| editor.setMessage("edit failed: {s}", .{@errorName(err)});
-            return;
+            const encoded = std.unicode.utf8Encode(ch, &buffer) catch return false;
+            return editor.dispatchTypeText(buffer[0..encoded]) catch |err| blk: {
+                editor.setMessage("edit failed: {s}", .{@errorName(err)});
+                break :blk false;
+            };
         },
         .enter => editor.newline() catch |err| editor.setMessage("edit failed: {s}", .{@errorName(err)}),
         .tab => editor.insertTab() catch |err| editor.setMessage("edit failed: {s}", .{@errorName(err)}),
@@ -134,6 +140,7 @@ pub fn dispatch(editor: *Editor, event: input.KeyEvent) void {
         .page_down => editor.movePageDown(event.mods.shift) catch |err| editor.setMessage("move failed: {s}", .{@errorName(err)}),
         .insert => {},
     }
+    return false;
 }
 
 const ContributionView = @import("terminalEditorView.zig").IEditorView;

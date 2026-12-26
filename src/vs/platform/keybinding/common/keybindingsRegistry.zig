@@ -107,16 +107,23 @@ const RuleList = LinkedList(RuleEntry);
 
 pub const KeybindingsRegistry = struct {
     allocator: Allocator,
+    target_os: platform.OperatingSystem = platform.OS,
     items: ItemList = .empty,
     rules: RuleList = .empty,
     extension_items: std.ArrayList(*IKeybindingItem),
     builtin_extension_items: std.ArrayList(*IKeybindingItem),
     aliases: std.ArrayList(KeybindingAlias),
+    cached_merged: ?[]*const IKeybindingItem = null,
     commands: ?*commands.CommandRegistry = null,
 
     pub fn init(allocator: Allocator) KeybindingsRegistry {
+        return initForOS(allocator, platform.OS);
+    }
+
+    pub fn initForOS(allocator: Allocator, os: platform.OperatingSystem) KeybindingsRegistry {
         return .{
             .allocator = allocator,
+            .target_os = os,
             .extension_items = .empty,
             .builtin_extension_items = .empty,
             .aliases = .empty,
@@ -124,6 +131,7 @@ pub const KeybindingsRegistry = struct {
     }
 
     pub fn deinit(self: *KeybindingsRegistry) void {
+        self.invalidateCache();
         var item_iter = self.items.iterator();
         while (item_iter.next()) |entry| {
             entry.item.deinit(self.allocator);
@@ -142,6 +150,13 @@ pub const KeybindingsRegistry = struct {
         self.builtin_extension_items.deinit(self.allocator);
         self.rules.deinit(self.allocator);
         self.aliases.deinit(self.allocator);
+    }
+
+    fn invalidateCache(self: *KeybindingsRegistry) void {
+        if (self.cached_merged) |cached| {
+            self.allocator.free(cached);
+            self.cached_merged = null;
+        }
     }
 
     pub fn rulesIterator(self: *const KeybindingsRegistry) RuleList.Iterator {
@@ -164,13 +179,14 @@ pub const KeybindingsRegistry = struct {
         return .{ .primary = rule.bindings.primary, .secondary = rule.bindings.secondary };
     }
 
-    /// Registers the rule for the current platform (decoding primary and
+    /// Registers the rule for the registry's target OS (decoding primary and
     /// secondary bindings) and keeps the rule for other platforms.
     pub fn registerKeybindingRule(self: *KeybindingsRegistry, rule: IKeybindingRule) !Registration {
         const rule_node = try self.rules.push(self.allocator, .{ .rule = rule });
         errdefer self.unregisterRuleNode(rule_node);
 
-        try self.registerRule(rule_node, rule, platform.OS);
+        try self.registerRule(rule_node, rule, self.target_os);
+        self.invalidateCache();
         return .{ .registry = self, .rule_node = rule_node };
     }
 
@@ -253,6 +269,7 @@ pub const KeybindingsRegistry = struct {
             };
             try self.extension_items.append(self.allocator, item);
         }
+        self.invalidateCache();
     }
 
     /// Registers a keybinding owned by a compiled built-in extension. The
@@ -273,6 +290,7 @@ pub const KeybindingsRegistry = struct {
             .isBuiltinExtension = true,
         };
         try self.builtin_extension_items.append(self.allocator, item);
+        self.invalidateCache();
         return .{ .registry = self, .item = item };
     }
 
@@ -286,6 +304,7 @@ pub const KeybindingsRegistry = struct {
                 _ = self.registry.builtin_extension_items.orderedRemove(index);
                 self.item.deinit(self.registry.allocator);
                 self.registry.allocator.destroy(self.item);
+                self.registry.invalidateCache();
                 return;
             }
         }
@@ -309,19 +328,33 @@ pub const KeybindingsRegistry = struct {
             current = next;
         }
         self.rules.remove(self.allocator, rule_node);
+        self.invalidateCache();
+    }
+
+    /// Returns the cached merged default keybindings sorted by weight/command.
+    /// Borrowed until the next mutation or `deinit`.
+    pub fn getDefaultKeybindingsBorrowed(self: *KeybindingsRegistry) ![]const *const IKeybindingItem {
+        if (self.cached_merged) |cached| return cached;
+        var result = try ArrayList(*const IKeybindingItem).initCapacity(
+            self.allocator,
+            self.items.size() + self.extension_items.items.len + self.builtin_extension_items.items.len,
+        );
+        errdefer result.deinit(self.allocator);
+        var item_iter = self.items.iterator();
+        while (item_iter.next()) |entry| result.appendAssumeCapacity(entry.item);
+        for (self.extension_items.items) |item| result.appendAssumeCapacity(item);
+        for (self.builtin_extension_items.items) |item| result.appendAssumeCapacity(item);
+        support_sort.stable(*const IKeybindingItem, result.items, {}, itemLessThan);
+        const owned = try result.toOwnedSlice(self.allocator);
+        self.cached_merged = owned;
+        return owned;
     }
 
     /// Returns the merged default keybindings sorted by weight/command.
     /// Items are borrowed; the caller frees only the outer slice.
     pub fn getDefaultKeybindings(self: *KeybindingsRegistry, allocator: Allocator) ![]const *const IKeybindingItem {
-        var result: ArrayList(*const IKeybindingItem) = .empty;
-        errdefer result.deinit(allocator);
-        var item_iter = self.items.iterator();
-        while (item_iter.next()) |entry| try result.append(allocator, entry.item);
-        for (self.extension_items.items) |item| try result.append(allocator, item);
-        for (self.builtin_extension_items.items) |item| try result.append(allocator, item);
-        support_sort.stable(*const IKeybindingItem, result.items, {}, itemLessThan);
-        return result.toOwnedSlice(allocator);
+        const cached = try self.getDefaultKeybindingsBorrowed();
+        return allocator.dupe(*const IKeybindingItem, cached);
     }
 
     /// Resolves the rules for a specific OS (used by tests and other hosts).
@@ -444,14 +477,14 @@ test "platform-specific binding overrides the generic one" {
     try std.testing.expectEqual(@as(usize, 1), windows.len);
     try std.testing.expectEqualStrings("B", switch (windows[0].keybinding.?.chords[0]) {
         .key_code => |chord| key_codes.KeyCodeUtils.toString(chord.key_code),
-        .scan_code, .any => unreachable,
+        .scan_code => unreachable,
     });
 
     const linux = try registry.getDefaultKeybindingsForOS(allocator, .Linux);
     defer deinitKeybindings(allocator, linux);
     try std.testing.expectEqualStrings("A", switch (linux[0].keybinding.?.chords[0]) {
         .key_code => |chord| key_codes.KeyCodeUtils.toString(chord.key_code),
-        .scan_code, .any => unreachable,
+        .scan_code => unreachable,
     });
 }
 

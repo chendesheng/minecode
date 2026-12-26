@@ -336,6 +336,7 @@ pub const Editor = struct {
     on_did_change_rename: Emitter(void),
     on_did_change_markers_navigation: Emitter(bool),
     on_did_change_find_widget_visible: Emitter(bool),
+    on_did_change_suggest_widget_visible: Emitter(bool),
     on_did_change_reference_search_visible: Emitter(bool),
     on_did_change_snippet_state: Emitter(SnippetState),
     on_mouse_leave: Emitter(view_input.IEditorMouseEvent),
@@ -377,6 +378,7 @@ pub const Editor = struct {
     parameter_hints_multiple: bool = false,
     markers_navigation_visible: bool = false,
     find_widget_visible: bool = false,
+    suggest_widget_visible: bool = false,
     reference_search_visible: bool = false,
     linked_editing_visible: bool = false,
     standalone_color_picker_visible: bool = false,
@@ -754,6 +756,7 @@ pub const Editor = struct {
             .on_did_change_rename = .init(allocator),
             .on_did_change_markers_navigation = .init(allocator),
             .on_did_change_find_widget_visible = .init(allocator),
+            .on_did_change_suggest_widget_visible = .init(allocator),
             .on_did_change_reference_search_visible = .init(allocator),
             .on_did_change_snippet_state = .init(allocator),
             .on_mouse_leave = .init(allocator),
@@ -879,6 +882,7 @@ pub const Editor = struct {
             if (std.mem.eql(u8, key, "editorLangId")) return .{ .string = if (target.getModel()) |model| model.getLanguageId() else "" };
             if (std.mem.eql(u8, key, "resourceScheme")) return .{ .string = if (target.getModel()) |model| model.uri().scheme else "" };
             if (std.mem.eql(u8, key, "inSnippetMode")) return .{ .boolean = target.snippet_state.in_snippet_mode };
+            if (std.mem.eql(u8, key, "suggestWidgetVisible")) return .{ .boolean = target.suggest_widget_visible };
             if (std.mem.eql(u8, key, "hasNextTabstop")) return .{ .boolean = target.snippet_state.has_next_tabstop };
             if (std.mem.eql(u8, key, "hasPrevTabstop")) return .{ .boolean = target.snippet_state.has_prev_tabstop };
             if (std.mem.eql(u8, key, "inSnippetChoice")) return .{ .boolean = target.snippet_state.in_snippet_choice };
@@ -1514,14 +1518,17 @@ pub const Editor = struct {
     /// command on the editor that owns the key event.
     pub fn executeShortcutCommand(self: *Editor, command_id: []const u8) !bool {
         try self.ensureShortcutCommands();
+        if (self.shortcut_commands.get(command_id) == null) return false;
+        self.onBeforeInteractionEvent();
+        self.clearMessage();
         return self.shortcut_commands.execute(command_id);
     }
 
-    /// Resolves a shortcut through the keybinding registry. Ctrl/Alt character
-    /// combinations are always consumed (they can never type text); navigation
-    /// keys are consumed only when a keybinding matched (or started a chord),
-    /// so unregistered combinations keep falling back to the legacy switch.
+    /// Resolves a shortcut through a standalone editor keybinding dispatch host
+    /// (used by standalone editor tests without a workbench window listener).
     pub fn dispatchShortcut(self: *Editor, event: input.KeyEvent) !bool {
+        const dispatch = self.keybinding_dispatch orelse return false;
+        const dispatch_fn = dispatch.dispatch orelse return false;
         const is_char = std.meta.activeTag(event.key) == .char;
         const is_navigation = switch (event.key) {
             .left, .right, .up, .down, .home, .end, .page_up, .page_down => true,
@@ -1539,10 +1546,8 @@ pub const Editor = struct {
         if (!is_navigation and !is_editing and !is_insert) {
             if (!is_char or !blocked) return false;
         }
-        if (is_editing and blocked) return false;
 
-        const dispatch = self.keybinding_dispatch orelse return false;
-        const consumed = try dispatch.dispatch(dispatch.context, self, event);
+        const consumed = try dispatch_fn(dispatch.context, self, event);
         if (is_navigation or is_editing or is_insert) return consumed;
         return true;
     }
@@ -1555,17 +1560,32 @@ pub const Editor = struct {
         self.modal_key_dispatch_depth -|= 1;
     }
 
-    /// Dispatches a Minecode-only `<any>` wildcard binding through the core
-    /// keybinding service. Runs only when no concrete binding, focused widget,
-    /// or editor contribution claimed the key.
-    pub fn dispatchWildcardKey(self: *Editor, event: *input.KeyEvent) bool {
-        if (self.modal_key_dispatch_depth != 0) return false;
-        const dispatch = self.keybinding_dispatch orelse return false;
-        const handler = dispatch.dispatch_wildcard orelse return false;
-        // A wildcard command can close its own editor; do not touch `self`
-        // after the callback returns. Reentrancy is guarded by the window
-        // keybinding adapter.
-        return handler(dispatch.context, self, event.*);
+    /// Inserts printable text character-by-character through `typeCharacter`
+    /// (the base `"default:type"` handler).
+    pub fn typeText(self: *Editor, text: []const u8) !void {
+        var offset: usize = 0;
+        while (offset < text.len) {
+            const length = std.unicode.utf8ByteSequenceLength(text[offset]) catch 1;
+            const end = @min(offset + length, text.len);
+            try self.typeCharacter(text[offset..end]);
+            offset = end;
+        }
+    }
+
+    /// Routes printable typing through the workbench `"type"` command when
+    /// attached (matching upstream `CoreEditingCommands.Type`), falling back
+    /// to direct `typeText` for standalone editors or re-entrant modal dispatch.
+    /// Returns true when a stacked `"type"` override handled the text.
+    pub fn dispatchTypeText(self: *Editor, text: []const u8) !bool {
+        if (self.modal_key_dispatch_depth == 0) {
+            if (self.keybinding_dispatch) |dispatch| {
+                if (dispatch.execute_type) |execute_type| {
+                    return execute_type(dispatch.context, self, text);
+                }
+            }
+        }
+        try self.typeText(text);
+        return false;
     }
 
     /// Attaches the workbench's shared language services. Idempotent so both
@@ -1974,6 +1994,7 @@ pub const Editor = struct {
         self.on_did_change_rename.deinit();
         self.on_did_change_markers_navigation.deinit();
         self.on_did_change_find_widget_visible.deinit();
+        self.on_did_change_suggest_widget_visible.deinit();
         self.on_did_change_reference_search_visible.deinit();
         self.on_did_change_snippet_state.deinit();
         self.on_mouse_leave.deinit();
@@ -2668,6 +2689,12 @@ pub const Editor = struct {
         if (self.find_widget_visible == visible) return;
         self.find_widget_visible = visible;
         self.on_did_change_find_widget_visible.fire(visible) catch {};
+    }
+
+    pub fn setSuggestWidgetVisible(self: *Editor, visible: bool) void {
+        if (self.suggest_widget_visible == visible) return;
+        self.suggest_widget_visible = visible;
+        self.on_did_change_suggest_widget_visible.fire(visible) catch {};
     }
 
     pub fn setMarkersNavigationVisible(self: *Editor, visible: bool) void {
@@ -5544,6 +5571,14 @@ fn digitsFor(line_count: usize) usize {
 }
 
 const text_input_focus = contextkey.Expr{ .Defined = "textInputFocus" };
+const editor_text_focus = contextkey.Expr{ .Defined = "editorTextFocus" };
+const not_terminal_focus = contextkey.Expr{ .Not = "terminalFocus" };
+const not_tab_moves_focus = contextkey.Expr{ .Not = "editorTabMovesFocus" };
+const not_suggest_visible = contextkey.Expr{ .Not = "suggestWidgetVisible" };
+const not_accessible_diff = contextkey.Expr{ .Not = "accessibleDiffViewerVisible" };
+const undo_when = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{ &text_input_focus, &not_terminal_focus }) };
+const tab_when = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{ &text_input_focus, &not_tab_moves_focus, &not_suggest_visible }) };
+const nav_overlay_when = contextkey.Expr{ .And = @constCast(&[_]*const contextkey.Expr{ &text_input_focus, &not_suggest_visible, &not_accessible_diff }) };
 const core_weight = @backingInt(keybinding_registry.KeybindingWeight.EditorCore);
 const contrib_weight = @backingInt(keybinding_registry.KeybindingWeight.EditorContrib);
 
@@ -5562,22 +5597,22 @@ pub const shortcut_actions = [_]Editor.ShortcutAction{
     .{ .id = "workbench.action.files.save", .run = cmdSave },
     .{ .id = "editor.action.formatDocument", .run = cmdFormatDocument },
     Editor.ShortcutAction.initWithKeybindings("actions.find", cmdFind, &.{
-        .{ .weight = contrib_weight, .bindings = .{ .primary = KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyF) } },
+        .{ .weight = contrib_weight, .when = &editor_text_focus, .bindings = .{ .primary = KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyF) } },
     }),
     Editor.ShortcutAction.initWithKeybindings("editor.action.startFindReplaceAction", cmdStartFindReplace, &.{
-        .{ .weight = contrib_weight, .bindings = .{ .primary = KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyR) } },
+        .{ .weight = contrib_weight, .when = &editor_text_focus, .bindings = .{ .primary = KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyR) } },
     }),
     Editor.ShortcutAction.initWithKeybindings("undo", cmdUndo, &.{
-        .{ .id = "undo", .weight = core_weight, .bindings = .{ .primary = KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyZ) } },
+        .{ .id = "undo", .weight = core_weight, .when = &undo_when, .bindings = .{ .primary = KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyZ) } },
     }),
     Editor.ShortcutAction.initWithKeybindings("redo", cmdRedo, &.{
-        .{ .id = "redo", .weight = core_weight, .bindings = .{
+        .{ .id = "redo", .weight = core_weight, .when = &text_input_focus, .bindings = .{
             .primary = KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyY),
             .secondary = &.{KeyMod.CtrlCmd | KeyMod.Shift | @backingInt(key_codes.KeyCode.KeyZ)},
         } },
     }),
     Editor.ShortcutAction.initWithKeybindings("editor.action.selectAll", cmdSelectAll, &.{
-        .{ .id = "editor.action.selectAll", .weight = core_weight, .bindings = .{ .primary = KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyA) } },
+        .{ .id = "editor.action.selectAll", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyA) } },
     }),
     Editor.ShortcutAction.initWithKeybindings("expandLineSelection", cmdExpandLineSelection, &.{
         .{ .id = "expandLineSelection", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyL) } },
@@ -5610,25 +5645,25 @@ pub const shortcut_actions = [_]Editor.ShortcutAction{
         .{ .id = "cursorWordRightSelect", .weight = contrib_weight, .when = &text_input_focus, .bindings = .{ .primary = KeyMod.CtrlCmd | KeyMod.Shift | @backingInt(key_codes.KeyCode.RightArrow) } },
     }),
     Editor.ShortcutAction.initWithKeybindings("cursorUp", cmd_cursorUp, &.{
-        .{ .id = "cursorUp", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.UpArrow) } },
+        .{ .id = "cursorUp", .weight = core_weight, .when = &nav_overlay_when, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.UpArrow) } },
     }),
     Editor.ShortcutAction.initWithKeybindings("cursorUpSelect", cmd_cursorUpSelect, &.{
         .{ .id = "cursorUpSelect", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = KeyMod.Shift | @backingInt(key_codes.KeyCode.UpArrow) } },
     }),
     Editor.ShortcutAction.initWithKeybindings("cursorDown", cmd_cursorDown, &.{
-        .{ .id = "cursorDown", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.DownArrow) } },
+        .{ .id = "cursorDown", .weight = core_weight, .when = &nav_overlay_when, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.DownArrow) } },
     }),
     Editor.ShortcutAction.initWithKeybindings("cursorDownSelect", cmd_cursorDownSelect, &.{
         .{ .id = "cursorDownSelect", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = KeyMod.Shift | @backingInt(key_codes.KeyCode.DownArrow) } },
     }),
     Editor.ShortcutAction.initWithKeybindings("cursorPageUp", cmd_cursorPageUp, &.{
-        .{ .id = "cursorPageUp", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.PageUp) } },
+        .{ .id = "cursorPageUp", .weight = core_weight, .when = &nav_overlay_when, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.PageUp) } },
     }),
     Editor.ShortcutAction.initWithKeybindings("cursorPageUpSelect", cmd_cursorPageUpSelect, &.{
         .{ .id = "cursorPageUpSelect", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = KeyMod.Shift | @backingInt(key_codes.KeyCode.PageUp) } },
     }),
     Editor.ShortcutAction.initWithKeybindings("cursorPageDown", cmd_cursorPageDown, &.{
-        .{ .id = "cursorPageDown", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.PageDown) } },
+        .{ .id = "cursorPageDown", .weight = core_weight, .when = &nav_overlay_when, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.PageDown) } },
     }),
     Editor.ShortcutAction.initWithKeybindings("cursorPageDownSelect", cmd_cursorPageDownSelect, &.{
         .{ .id = "cursorPageDownSelect", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = KeyMod.Shift | @backingInt(key_codes.KeyCode.PageDown) } },
@@ -5660,16 +5695,16 @@ pub const shortcut_actions = [_]Editor.ShortcutAction{
     .{ .id = "scrollLeft", .run = cmd_scrollLeft },
     .{ .id = "scrollRight", .run = cmd_scrollRight },
     Editor.ShortcutAction.initWithKeybindings("lineBreakInsert", cmd_lineBreakInsert, &.{
-        .{ .id = "lineBreakInsert", .weight = core_weight, .when = &text_input_focus, .bindings = .{
+        .{ .id = "lineBreakInsert", .weight = core_weight, .when = &nav_overlay_when, .bindings = .{
             .primary = @backingInt(key_codes.KeyCode.Enter),
             .secondary = &.{KeyMod.Shift | @backingInt(key_codes.KeyCode.Enter)},
         } },
     }),
     Editor.ShortcutAction.initWithKeybindings("tab", cmd_tab, &.{
-        .{ .id = "tab", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Tab) } },
+        .{ .id = "tab", .weight = core_weight, .when = &tab_when, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Tab) } },
     }),
     Editor.ShortcutAction.initWithKeybindings("outdent", cmd_outdent, &.{
-        .{ .id = "outdent", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = KeyMod.Shift | @backingInt(key_codes.KeyCode.Tab) } },
+        .{ .id = "outdent", .weight = core_weight, .when = &tab_when, .bindings = .{ .primary = KeyMod.Shift | @backingInt(key_codes.KeyCode.Tab) } },
     }),
     Editor.ShortcutAction.initWithKeybindings("deleteLeft", cmd_deleteLeft, &.{
         .{ .id = "deleteLeft", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Backspace) } },
@@ -5678,7 +5713,7 @@ pub const shortcut_actions = [_]Editor.ShortcutAction{
         .{ .id = "deleteRight", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Delete) } },
     }),
     Editor.ShortcutAction.initWithKeybindings("editor.action.cancelSelection", cmd_editor_action_cancelSelection, &.{
-        .{ .id = "editor.action.cancelSelection", .weight = core_weight, .when = &text_input_focus, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Escape) } },
+        .{ .id = "editor.action.cancelSelection", .weight = core_weight, .when = &nav_overlay_when, .bindings = .{ .primary = @backingInt(key_codes.KeyCode.Escape) } },
     }),
 };
 

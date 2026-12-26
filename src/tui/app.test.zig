@@ -191,7 +191,7 @@ test "app: quick input owns keyboard focus with an empty editor and extension ho
     try std.testing.expect(ctrl.show(.init(1, 1, 1, 1), "\tindent", false, null));
     try std.testing.expect(context_keys.getValue("inlineSuggestionHasIndentation").boolean);
     try std.testing.expect(!context_keys.getValue("inlineSuggestionHasIndentationLessThanTabSize").boolean);
-    try std.testing.expect(bindings.softDispatch(tab).commandId == null);
+    try std.testing.expectEqualStrings("tab", bindings.softDispatch(tab).commandId orelse "");
     doc.dispatchEvent(&escape);
 
     try ctrl.trigger();
@@ -633,25 +633,20 @@ test "app: vim motions reach the hover before the extension key handler" {
         calls: usize = 0,
 
         fn run(_: *anyopaque) !void {}
-        fn handle(context_ptr: *anyopaque, event: *const ui.KeyEvent, _: ?*const std.json.Value) !bool {
+        fn handleType(context_ptr: *anyopaque, argument: @import("../vs/workbench/api/common/extensionApi.zig").CommandArgument) !void {
             const self: *@This() = @ptrCast(@alignCast(context_ptr));
-            self.calls += 1;
-            return switch (event.key) {
-                .char => |char| char == 'j',
-                else => false,
-            };
+            const text = @import("../vs/workbench/api/browser/modalHostAdapter.zig").typeTextFromArgument(argument) orelse return;
+            if (std.mem.eql(u8, text, "j")) self.calls += 1;
         }
     };
     var host = FakeHost{};
-    const command = try workbench.builtin_host.context.commands.register("test.hover.key", "Test", .{
+    const command = try workbench.builtin_host.context.commands.register("type", "", .{
         .context = &host,
         .run = FakeHost.run,
-        .run_with_key_event = FakeHost.handle,
+        .run_with_argument = FakeHost.handleType,
+        .show_in_palette = false,
     });
     defer command.dispose();
-    const keybindings = workbench.builtin_host.context.keybindings orelse return error.MissingKeybindingService;
-    const keys = try keybindings.register(.{ .command = "test.hover.key", .key = "<any>" });
-    defer keys.dispose();
     var open = ui.KeyEvent{ .key = .{ .char = 'p' }, .mods = .{ .ctrl = true } };
     try tab.editor.on_did_key_down.fire(&open);
     try std.testing.expect(!open.default_prevented);

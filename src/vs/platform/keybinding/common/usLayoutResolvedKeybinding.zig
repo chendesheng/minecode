@@ -49,10 +49,6 @@ pub const USLayoutResolvedKeybinding = struct {
                         key_code,
                     );
                 },
-                .any => {
-                    allocator.free(chords);
-                    return null;
-                },
             }
         }
 
@@ -120,6 +116,14 @@ pub const USLayoutResolvedKeybinding = struct {
             .BracketLeft => .BracketLeft,
             .BracketRight => .BracketRight,
             .Backslash => .Backslash,
+            .IntlHash => .Unknown,
+            .Semicolon => .Semicolon,
+            .Quote => .Quote,
+            .Backquote => .Backquote,
+            .Comma => .Comma,
+            .Period => .Period,
+            .Slash => .Slash,
+            .IntlBackslash => .IntlBackslash,
             else => .Unknown,
         };
     }
@@ -177,21 +181,188 @@ pub const USLayoutResolvedKeybinding = struct {
         return singleModifierChordDispatch(chord);
     }
 
+    /// Formats the upstream dispatch string into a stack buffer with zero heap
+    /// allocations. Returns null for modifier-only chords.
+    pub fn formatDispatchStr(buf: *[64]u8, chord: KeyCodeChord) ?[]const u8 {
+        if (chord.isModifierKey()) return null;
+        var pos: usize = 0;
+        const append = struct {
+            fn slice(dst: *[64]u8, cursor: *usize, text: []const u8) void {
+                @memcpy(dst[cursor.* .. cursor.* + text.len], text);
+                cursor.* += text.len;
+            }
+        }.slice;
+        if (chord.ctrl_key) append(buf, &pos, "ctrl+");
+        if (chord.shift_key) append(buf, &pos, "shift+");
+        if (chord.alt_key) append(buf, &pos, "alt+");
+        if (chord.meta_key) append(buf, &pos, "meta+");
+        append(buf, &pos, KeyCodeUtils.toString(chord.key_code));
+        return buf[0..pos];
+    }
+
     /// Upstream `USLayoutResolvedKeybinding.getDispatchStr`. The caller owns the
     /// returned string.
     pub fn getDispatchStr(allocator: Allocator, chord: KeyCodeChord) !?[]u8 {
-        if (chord.isModifierKey()) return null;
-        var result: std.ArrayList(u8) = .empty;
-        errdefer result.deinit(allocator);
-
-        if (chord.ctrl_key) try result.appendSlice(allocator, "ctrl+");
-        if (chord.shift_key) try result.appendSlice(allocator, "shift+");
-        if (chord.alt_key) try result.appendSlice(allocator, "alt+");
-        if (chord.meta_key) try result.appendSlice(allocator, "meta+");
-        try result.appendSlice(allocator, KeyCodeUtils.toString(chord.key_code));
-
-        return try result.toOwnedSlice(allocator);
+        var buf: [64]u8 = undefined;
+        const formatted = formatDispatchStr(&buf, chord) orelse return null;
+        return try allocator.dupe(u8, formatted);
     }
+
+    /// Stack-allocated `ResolvedKeybinding` for a single decoded keyboard event.
+    /// Avoids heap allocations on the per-keypress dispatch hot path while
+    /// preserving the full `ResolvedKeybinding` interface contract.
+    pub const StackSingleChord = struct {
+        os: OperatingSystem,
+        chord: KeyCodeChord,
+        dispatch_buf: [64]u8 = undefined,
+        dispatch_chords: [1]?[]const u8 = .{null},
+        single_modifier: [1]?SingleModifierChord = .{null},
+        label_buf: [64]u8 = undefined,
+        label: ?[]const u8 = null,
+        label_ready: bool = false,
+        aria_buf: [64]u8 = undefined,
+        aria_label: ?[]const u8 = null,
+        aria_ready: bool = false,
+        user_buf: [64]u8 = undefined,
+        user_label: ?[]const u8 = null,
+        user_ready: bool = false,
+        electron_buf: [64]u8 = undefined,
+        electron_label: ?[]const u8 = null,
+        electron_ready: bool = false,
+        resolved_chords: [1]key_bindings.ResolvedChord = undefined,
+
+        pub fn init(os: OperatingSystem, chord: KeyCodeChord) StackSingleChord {
+            var self = StackSingleChord{
+                .os = os,
+                .chord = chord,
+                .single_modifier = .{singleModifierChordDispatch(chord)},
+            };
+            self.resolved_chords[0] = .{
+                .ctrl_key = chord.ctrl_key,
+                .shift_key = chord.shift_key,
+                .alt_key = chord.alt_key,
+                .meta_key = chord.meta_key,
+                .key_label = if (chord.isDuplicateModifierCase()) "" else keyCodeToUILabel(chord.key_code, os),
+                .key_aria_label = if (chord.isDuplicateModifierCase()) "" else KeyCodeUtils.toString(chord.key_code),
+            };
+            return self;
+        }
+
+        pub fn interface(self: *StackSingleChord) ResolvedKeybinding {
+            self.dispatch_chords[0] = formatDispatchStr(&self.dispatch_buf, self.chord);
+            return .{
+                .context = self,
+                .get_label_fn = getLabelFn,
+                .get_aria_label_fn = getAriaLabelFn,
+                .get_electron_accelerator_fn = getElectronFn,
+                .get_user_settings_label_fn = getUserSettingsFn,
+                .is_wysiwyg_fn = isWysiwygFn,
+                .has_multiple_chords_fn = hasMultipleFn,
+                .get_chords_fn = getChordsFn,
+                .get_dispatch_chords_fn = getDispatchFn,
+                .get_single_modifier_dispatch_chords_fn = getSingleModifierFn,
+            };
+        }
+
+        fn formatLabelInto(buf: *[64]u8, chord: KeyCodeChord, key_text: []const u8, mod_labels: @import("../../../base/common/keybindingLabels.zig").ModifierLabels) []const u8 {
+            var pos: usize = 0;
+            var first = true;
+            const appendPart = struct {
+                fn part(dst: *[64]u8, cursor: *usize, first_ptr: *bool, sep: []const u8, value: []const u8) void {
+                    if (!first_ptr.*) {
+                        @memcpy(dst[cursor.* .. cursor.* + sep.len], sep);
+                        cursor.* += sep.len;
+                    }
+                    @memcpy(dst[cursor.* .. cursor.* + value.len], value);
+                    cursor.* += value.len;
+                    first_ptr.* = false;
+                }
+            }.part;
+            if (chord.ctrl_key) appendPart(buf, &pos, &first, mod_labels.separator, mod_labels.ctrl_key);
+            if (chord.shift_key) appendPart(buf, &pos, &first, mod_labels.separator, mod_labels.shift_key);
+            if (chord.alt_key) appendPart(buf, &pos, &first, mod_labels.separator, mod_labels.alt_key);
+            if (chord.meta_key) appendPart(buf, &pos, &first, mod_labels.separator, mod_labels.meta_key);
+            if (key_text.len != 0) appendPart(buf, &pos, &first, mod_labels.separator, key_text);
+            return buf[0..pos];
+        }
+
+        fn getLabelFn(ctx: *anyopaque) ?[]const u8 {
+            const self: *StackSingleChord = @ptrCast(@alignCast(ctx));
+            if (!self.label_ready) {
+                const key_text = if (self.chord.isDuplicateModifierCase()) "" else keyCodeToUILabel(self.chord.key_code, self.os);
+                const labels_mod = @import("../../../base/common/keybindingLabels.zig");
+                self.label = formatLabelInto(&self.label_buf, self.chord, key_text, labels_mod.UILabelProvider.labelsFor(self.os));
+                self.label_ready = true;
+            }
+            return self.label;
+        }
+
+        fn getAriaLabelFn(ctx: *anyopaque) ?[]const u8 {
+            const self: *StackSingleChord = @ptrCast(@alignCast(ctx));
+            if (!self.aria_ready) {
+                const key_text = if (self.chord.isDuplicateModifierCase()) "" else KeyCodeUtils.toString(self.chord.key_code);
+                const labels_mod = @import("../../../base/common/keybindingLabels.zig");
+                self.aria_label = formatLabelInto(&self.aria_buf, self.chord, key_text, labels_mod.AriaLabelProvider.labelsFor(self.os));
+                self.aria_ready = true;
+            }
+            return self.aria_label;
+        }
+
+        fn getElectronFn(ctx: *anyopaque) ?[]const u8 {
+            const self: *StackSingleChord = @ptrCast(@alignCast(ctx));
+            if (!self.electron_ready) {
+                if (self.chord.isDuplicateModifierCase()) {
+                    self.electron_label = null;
+                } else if (KeyCodeUtils.toElectronAccelerator(self.chord.key_code)) |key_text| {
+                    const labels_mod = @import("../../../base/common/keybindingLabels.zig");
+                    self.electron_label = formatLabelInto(&self.electron_buf, self.chord, key_text, labels_mod.ElectronAcceleratorLabelProvider.labelsFor(self.os));
+                } else {
+                    self.electron_label = null;
+                }
+                self.electron_ready = true;
+            }
+            return self.electron_label;
+        }
+
+        fn getUserSettingsFn(ctx: *anyopaque) ?[]const u8 {
+            const self: *StackSingleChord = @ptrCast(@alignCast(ctx));
+            if (!self.user_ready) {
+                const labels_mod = @import("../../../base/common/keybindingLabels.zig");
+                var lower_buf: [32]u8 = undefined;
+                const key_text = if (self.chord.isDuplicateModifierCase()) "" else blk: {
+                    const raw = KeyCodeUtils.toUserSettingsUS(self.chord.key_code);
+                    for (raw, 0..) |ch, i| lower_buf[i] = std.ascii.toLower(ch);
+                    break :blk lower_buf[0..raw.len];
+                };
+                self.user_label = formatLabelInto(&self.user_buf, self.chord, key_text, labels_mod.UserSettingsLabelProvider.labelsFor(self.os));
+                self.user_ready = true;
+            }
+            return self.user_label;
+        }
+
+        fn isWysiwygFn(_: *anyopaque) bool {
+            return true;
+        }
+
+        fn hasMultipleFn(_: *anyopaque) bool {
+            return false;
+        }
+
+        fn getChordsFn(ctx: *anyopaque) []const key_bindings.ResolvedChord {
+            const self: *StackSingleChord = @ptrCast(@alignCast(ctx));
+            return &self.resolved_chords;
+        }
+
+        fn getDispatchFn(ctx: *anyopaque) []const ?[]const u8 {
+            const self: *StackSingleChord = @ptrCast(@alignCast(ctx));
+            return &self.dispatch_chords;
+        }
+
+        fn getSingleModifierFn(ctx: *anyopaque) []const ?SingleModifierChord {
+            const self: *StackSingleChord = @ptrCast(@alignCast(ctx));
+            return &self.single_modifier;
+        }
+    };
 
     fn singleModifierChordDispatch(chord: KeyCodeChord) ?SingleModifierChord {
         if (chord.key_code == .Ctrl and !chord.shift_key and !chord.alt_key and !chord.meta_key) return .ctrl;

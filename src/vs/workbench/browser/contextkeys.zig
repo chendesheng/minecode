@@ -33,6 +33,7 @@ const WindowContextKeys = struct {
     hover_focused: contextkeys.IContextKey,
     markers_navigation_visible: contextkeys.IContextKey,
     find_widget_visible: contextkeys.IContextKey,
+    suggest_widget_visible: contextkeys.IContextKey,
     reference_search_visible: contextkeys.IContextKey,
     linked_editing_visible: contextkeys.IContextKey,
     standalone_color_picker_visible: contextkeys.IContextKey,
@@ -66,6 +67,7 @@ const WindowContextKeys = struct {
             .hover_focused = try service.createKey("hoverFocused", .{ .boolean = false }),
             .markers_navigation_visible = try service.createKey("markersNavigationVisible", .{ .boolean = false }),
             .find_widget_visible = try service.createKey("findWidgetVisible", .{ .boolean = false }),
+            .suggest_widget_visible = try service.createKey("suggestWidgetVisible", .{ .boolean = false }),
             .reference_search_visible = try service.createKey("referenceSearchVisible", .{ .boolean = false }),
             .linked_editing_visible = try service.createKey("LinkedEditingInputVisible", .{ .boolean = false }),
             .standalone_color_picker_visible = try service.createKey("standaloneColorPickerVisible", .{ .boolean = false }),
@@ -121,6 +123,7 @@ pub const WorkbenchContextKeysHandler = struct {
     hover_state_listener: ?usize = null,
     markers_navigation_listener: ?usize = null,
     find_widget_listener: ?usize = null,
+    suggest_widget_listener: ?usize = null,
     reference_search_listener: ?usize = null,
     linked_editing_listener: ?usize = null,
     standalone_color_picker_visible_listener: ?usize = null,
@@ -313,6 +316,8 @@ pub const WorkbenchContextKeysHandler = struct {
         errdefer active.on_did_change_selection_diagnostics.unlisten(self.diagnostics_listener.?);
         self.find_widget_listener = try active.on_did_change_find_widget_visible.listen(self, onFindWidgetChanged);
         errdefer active.on_did_change_find_widget_visible.unlisten(self.find_widget_listener.?);
+        self.suggest_widget_listener = try active.on_did_change_suggest_widget_visible.listen(self, onSuggestWidgetChanged);
+        errdefer active.on_did_change_suggest_widget_visible.unlisten(self.suggest_widget_listener.?);
         self.markers_navigation_listener = try active.on_did_change_markers_navigation.listen(self, onMarkersNavigationChanged);
         errdefer active.on_did_change_markers_navigation.unlisten(self.markers_navigation_listener.?);
         self.snippet_state_listener = try active.on_did_change_snippet_state.listen(self, onSnippetStateChanged);
@@ -333,6 +338,7 @@ pub const WorkbenchContextKeysHandler = struct {
         self.updateRename(active);
         self.window_keys.markers_navigation_visible.set(.{ .boolean = active.markers_navigation_visible });
         self.window_keys.find_widget_visible.set(.{ .boolean = active.find_widget_visible });
+        self.window_keys.suggest_widget_visible.set(.{ .boolean = active.suggest_widget_visible });
         self.window_keys.reference_search_visible.set(.{ .boolean = active.reference_search_visible });
         self.window_keys.linked_editing_visible.set(.{ .boolean = active.linked_editing_visible });
         self.window_keys.standalone_color_picker_visible.set(.{ .boolean = active.standalone_color_picker_visible });
@@ -377,6 +383,9 @@ pub const WorkbenchContextKeysHandler = struct {
         if (self.find_widget_listener) |listener| editor.on_did_change_find_widget_visible.unlisten(listener);
         self.find_widget_listener = null;
         self.window_keys.find_widget_visible.set(.{ .boolean = false });
+        if (self.suggest_widget_listener) |listener| editor.on_did_change_suggest_widget_visible.unlisten(listener);
+        self.suggest_widget_listener = null;
+        self.window_keys.suggest_widget_visible.set(.{ .boolean = false });
         if (self.reference_search_listener) |listener| editor.on_did_change_reference_search_visible.unlisten(listener);
         if (self.linked_editing_listener) |listener| editor.on_did_change_linked_editing.unlisten(listener);
         if (self.standalone_color_picker_visible_listener) |listener| editor.on_did_change_standalone_color_picker_visible.unlisten(listener);
@@ -519,6 +528,10 @@ pub const WorkbenchContextKeysHandler = struct {
 
     fn onFindWidgetChanged(visible: bool, self: *@This()) !void {
         self.window_keys.find_widget_visible.set(.{ .boolean = visible });
+    }
+
+    fn onSuggestWidgetChanged(visible: bool, self: *@This()) !void {
+        self.window_keys.suggest_widget_visible.set(.{ .boolean = visible });
     }
 
     fn onMarkersNavigationChanged(visible: bool, self: *@This()) !void {

@@ -12,7 +12,10 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const key_codes = @import("../../../base/common/keyCodes.zig");
 const key_bindings = @import("../../../base/common/keybindings.zig");
+const time_compat = @import("../../../base/common/timeCompat.zig");
+const window_dispatch = @import("../../../base/common/windowDispatch.zig");
 const contextkey = @import("../../contextkey/common/contextkey.zig");
+const log_mod = @import("../../log/common/log.zig");
 const notification_mod = @import("../../notification/common/notification.zig");
 const keybinding_mod = @import("./keybinding.zig");
 const resolver_mod = @import("./keybindingResolver.zig");
@@ -63,9 +66,6 @@ pub const CommandExecutor = struct {
     /// Optional arg-aware variant. User keybindings may carry `args`; hosts
     /// that do not consume arguments keep using `execute`.
     execute_with_args: ?*const fn (context: *anyopaque, command_id: []const u8, command_args: ?*const std.json.Value) anyerror!void = null,
-    /// Minecode-only wildcard dispatch. `payload` is the opaque decoded key
-    /// event supplied by the host; returns whether the event was consumed.
-    execute_with_wildcard: ?*const fn (context: *anyopaque, command_id: []const u8, command_args: ?*const std.json.Value, payload: ?*const anyopaque) anyerror!bool = null,
 };
 
 pub const AbstractKeybindingService = struct {
@@ -83,10 +83,16 @@ pub const AbstractKeybindingService = struct {
 
     current_chords: std.ArrayList(CurrentChord),
     current_chord_status: ?IStatusHandle = null,
+    window_queue: ?*window_dispatch.Queue = null,
+    chord_checker: ?window_dispatch.Task = null,
+    chord_last_interacted_ms: i64 = 0,
+    single_modifier_timer: ?window_dispatch.Task = null,
     ignore_single_modifiers: ModifierSet = .{},
     current_single_modifier: ?SingleModifierChord = null,
     logging: bool = false,
+    log_service: ?log_mod.ILogger = null,
     currently_dispatching: ?[]const u8 = null,
+    custom_keybindings_count: usize = 0,
     onDidUpdateKeybindings: emitter.Emitter(void),
 
     pub fn init(
@@ -118,11 +124,32 @@ pub const AbstractKeybindingService = struct {
         };
     }
 
+    pub fn attachWindowQueue(self: *AbstractKeybindingService, queue: *window_dispatch.Queue) void {
+        self.cancelTimers();
+        self.window_queue = queue;
+        self.chord_checker = .{ .queue = queue, .context = self, .run = onChordCheckDeadline };
+        self.single_modifier_timer = .{ .queue = queue, .context = self, .run = onSingleModifierClearDeadline };
+    }
+
+    fn cancelTimers(self: *AbstractKeybindingService) void {
+        if (self.chord_checker) |*task| task.detach();
+        if (self.single_modifier_timer) |*task| task.detach();
+    }
+
     pub fn deinit(self: *AbstractKeybindingService) void {
         self.leaveChordMode();
+        self.cancelTimers();
         self.current_chords.deinit(self.allocator);
         self.onDidUpdateKeybindings.deinit();
         self.arena.deinit();
+    }
+
+    fn log(self: *const AbstractKeybindingService, comptime fmt: []const u8, args: anytype) void {
+        if (!self.logging) return;
+        const logger = self.log_service orelse return;
+        var buf: [256]u8 = undefined;
+        const msg = std.fmt.bufPrint(&buf, "[KeybindingService]: " ++ fmt, args) catch return;
+        logger.info(msg, &.{}) catch {};
     }
 
     pub fn inChordMode(self: *const AbstractKeybindingService) bool {
@@ -142,8 +169,8 @@ pub const AbstractKeybindingService = struct {
         return self.resolver.getKeybindings();
     }
 
-    pub fn customKeybindingsCount(_: *const AbstractKeybindingService) usize {
-        return 0;
+    pub fn customKeybindingsCount(self: *const AbstractKeybindingService) usize {
+        return self.custom_keybindings_count;
     }
 
     pub fn resolveKeyboardEvent(self: *AbstractKeybindingService, event: IKeyboardEvent) !?ResolvedKeybinding {
@@ -170,9 +197,12 @@ pub const AbstractKeybindingService = struct {
     }
 
     pub fn lookupKeybinding(self: *AbstractKeybindingService, allocator: Allocator, command_id: []const u8, enforce_context_check: bool) !?ResolvedKeybinding {
-        const context = self.context_key_service.getContext();
-        const item = self.resolver.lookupPrimaryKeybinding(command_id, context, enforce_context_check) orelse return null;
         _ = allocator;
+        return self.lookupKeybindingInContext(command_id, self.context_key_service.getContext(), enforce_context_check);
+    }
+
+    pub fn lookupKeybindingInContext(self: *const AbstractKeybindingService, command_id: []const u8, context: contextkey.IContext, enforce_context_check: bool) ?ResolvedKeybinding {
+        const item = self.resolver.lookupPrimaryKeybinding(command_id, context, enforce_context_check) orelse return null;
         return item.resolvedKeybinding;
     }
 
@@ -187,23 +217,11 @@ pub const AbstractKeybindingService = struct {
         return self.doDispatch(resolved, false, context);
     }
 
-    /// Dispatches a Minecode-only `<any>` wildcard binding. Callers invoke this
-    /// after concrete bindings and editor contributions have been offered the
-    /// key. Returns whether the wildcard command consumed the event.
-    pub fn dispatchWildcardEvent(self: *AbstractKeybindingService, context: contextkey.IContext, payload: ?*const anyopaque) bool {
-        if (self.inChordMode()) return false;
-        const result = self.resolver.resolveWildcard(context);
-        if (result.kind != .KbFound) return false;
-        const command_id = result.commandId orelse return false;
-        if (command_id.len == 0) return false;
-        const execute = self.command_service.execute_with_wildcard orelse return false;
-        self.currently_dispatching = command_id;
-        defer self.currently_dispatching = null;
-        const consumed = execute(self.command_service.context, command_id, result.commandArgs, payload) catch |err| {
-            self.notification_service.warn(.{ .error_message = @errorName(err) });
-            return false;
-        };
-        return consumed and !result.isBubble;
+    /// Dispatches an already-resolved single-chord keyboard event (e.g. a
+    /// stack-allocated `USLayoutResolvedKeybinding.StackSingleChord`) without
+    /// heap-allocating through `resolveKeyboardEvent`.
+    pub fn dispatchResolvedEvent(self: *AbstractKeybindingService, resolved: ResolvedKeybinding, context: contextkey.IContext) bool {
+        return self.doDispatch(resolved, false, context);
     }
 
     pub fn softDispatch(self: *AbstractKeybindingService, allocator: Allocator, event: IKeyboardEvent) !ResolutionResult {
@@ -221,9 +239,20 @@ pub const AbstractKeybindingService = struct {
     }
 
     pub fn softDispatchChordInContext(self: *AbstractKeybindingService, allocator: Allocator, first: []const u8, context: contextkey.IContext) !ResolutionResult {
-        const current = try self.currentChordKeys(allocator);
-        defer allocator.free(current);
-        var result = try self.resolver.resolve(context, current, first);
+        var stack_chords: [8][]const u8 = undefined;
+        var heap_chords: ?[]const []const u8 = null;
+        defer if (heap_chords) |holder| allocator.free(holder);
+        const current: []const []const u8 = if (self.current_chords.items.len == 0)
+            &.{}
+        else if (self.current_chords.items.len <= stack_chords.len) blk: {
+            for (self.current_chords.items, 0..) |chord, index| stack_chords[index] = chord.keypress;
+            break :blk stack_chords[0..self.current_chords.items.len];
+        } else blk: {
+            const holder = try self.currentChordKeys(allocator);
+            heap_chords = holder;
+            break :blk holder;
+        };
+        var result = self.resolver.resolve(context, current, first);
         result.inChordMode = self.inChordMode();
         return result;
     }
@@ -244,23 +273,28 @@ pub const AbstractKeybindingService = struct {
         if (single) |modifier| {
             if (self.ignore_single_modifiers.has(modifier)) {
                 self.ignore_single_modifiers = .{};
+                self.cancelSingleModifierTimer();
                 self.current_single_modifier = null;
                 return false;
             }
             self.ignore_single_modifiers = .{};
             if (self.current_single_modifier == null) {
                 self.current_single_modifier = modifier;
+                self.scheduleSingleModifierClear();
                 return false;
             }
             if (self.current_single_modifier.? == modifier) {
+                self.cancelSingleModifierTimer();
                 self.current_single_modifier = null;
                 return self.doDispatch(resolved, true, self.context_key_service.getContext());
             }
+            self.cancelSingleModifierTimer();
             self.current_single_modifier = null;
             return false;
         }
         const chords = resolved.getChords();
         self.ignore_single_modifiers = ModifierSet.fromChord(if (chords.len > 0) chords[0] else null);
+        self.cancelSingleModifierTimer();
         self.current_single_modifier = null;
         return false;
     }
@@ -286,6 +320,7 @@ pub const AbstractKeybindingService = struct {
         if (user_keypress.hasMultipleChords()) return false;
 
         var user_pressed_chord: ?[]const u8 = null;
+        var stack_chords: [8][]const u8 = undefined;
         var current_chords: []const []const u8 = &.{};
         var current_holder: ?[]const []const u8 = null;
         defer if (current_holder) |holder| self.allocator.free(holder);
@@ -295,46 +330,53 @@ pub const AbstractKeybindingService = struct {
             const single = if (singles.len > 0) singles[0] else null;
             if (single) |modifier| {
                 user_pressed_chord = singleModifierName(modifier);
-                const holder = self.allocator.alloc([]const u8, 1) catch return false;
-                holder[0] = user_pressed_chord.?;
-                current_holder = holder;
-                current_chords = holder;
+                stack_chords[0] = user_pressed_chord.?;
+                current_chords = stack_chords[0..1];
             }
         } else {
             const dispatch_chords = user_keypress.getDispatchChords();
             user_pressed_chord = if (dispatch_chords.len > 0) dispatch_chords[0] else null;
-            const holder = self.currentChordKeys(self.allocator) catch return false;
-            current_holder = holder;
-            current_chords = holder;
+            if (self.current_chords.items.len == 0) {
+                current_chords = &.{};
+            } else if (self.current_chords.items.len <= stack_chords.len) {
+                for (self.current_chords.items, 0..) |chord, index| stack_chords[index] = chord.keypress;
+                current_chords = stack_chords[0..self.current_chords.items.len];
+            } else {
+                const holder = self.currentChordKeys(self.allocator) catch return false;
+                current_holder = holder;
+                current_chords = holder;
+            }
         }
 
         const keypress = user_pressed_chord orelse return false;
-        const label = user_keypress.getLabel();
-        const result = self.resolver.resolve(context, current_chords, keypress) catch return false;
+        const result = self.resolver.resolve(context, current_chords, keypress);
 
         switch (result.kind) {
             .NoMatchingKb => {
+                self.log("No matching keybinding for {s}", .{keypress});
                 if (self.inChordMode()) {
-                    self.reportMissingChord(label);
+                    self.reportMissingChord(user_keypress.getLabel());
                     self.leaveChordMode();
                     return true;
                 }
                 return false;
             },
             .MoreChordsNeeded => {
-                self.expectAnotherChord(keypress, label);
+                self.log("More chords needed after {s}", .{keypress});
+                self.expectAnotherChord(keypress, user_keypress.getLabel());
                 return true;
             },
             .KbFound => {
                 const command_id = result.commandId;
                 if (command_id == null or command_id.?.len == 0) {
                     if (self.inChordMode()) {
-                        self.reportMissingChord(label);
+                        self.reportMissingChord(user_keypress.getLabel());
                         self.leaveChordMode();
                         return true;
                     }
                     return false;
                 }
+                self.log("Invoking command {s} for {s}", .{ command_id.?, keypress });
                 if (self.inChordMode()) self.leaveChordMode();
                 const prevent_default = !result.isBubble;
                 self.currently_dispatching = command_id;
@@ -359,15 +401,61 @@ pub const AbstractKeybindingService = struct {
         return keys;
     }
 
+    fn scheduleLeaveChordMode(self: *AbstractKeybindingService) void {
+        const queue = self.window_queue orelse return;
+        const checker = &(self.chord_checker orelse return);
+        const now = time_compat.milliTimestamp(queue.io);
+        self.chord_last_interacted_ms = now;
+        checker.schedule(now + 500);
+    }
+
+    fn onChordCheckDeadline(ctx: *anyopaque, now_ms: i64, _: bool) bool {
+        const self: *AbstractKeybindingService = @ptrCast(@alignCast(ctx));
+        if (!self.inChordMode()) return false;
+        if (!self.document_has_focus_fn(self.listener_context)) {
+            self.leaveChordMode();
+            return true;
+        }
+        if (now_ms - self.chord_last_interacted_ms > 5000) {
+            self.leaveChordMode();
+            return true;
+        }
+        if (self.chord_checker) |*checker| checker.schedule(now_ms + 500);
+        return false;
+    }
+
+    fn scheduleSingleModifierClear(self: *AbstractKeybindingService) void {
+        const queue = self.window_queue orelse return;
+        const timer = &(self.single_modifier_timer orelse return);
+        timer.schedule(time_compat.milliTimestamp(queue.io) + 300);
+    }
+
+    fn cancelSingleModifierTimer(self: *AbstractKeybindingService) void {
+        if (self.single_modifier_timer) |*timer| timer.schedule(null);
+    }
+
+    fn onSingleModifierClearDeadline(ctx: *anyopaque, _: i64, _: bool) bool {
+        const self: *AbstractKeybindingService = @ptrCast(@alignCast(ctx));
+        self.current_single_modifier = null;
+        return false;
+    }
+
     fn expectAnotherChord(self: *AbstractKeybindingService, first_chord: []const u8, keypress_label: ?[]const u8) void {
-        self.current_chords.append(self.allocator, .{ .keypress = first_chord, .label = keypress_label }) catch return;
-        const label = keypress_label orelse "";
+        const arena = self.arena.allocator();
+        const owned_chord = arena.dupe(u8, first_chord) catch return;
+        const owned_label: ?[]const u8 = if (keypress_label) |value| (arena.dupe(u8, value) catch return) else null;
+        self.current_chords.append(self.allocator, .{ .keypress = owned_chord, .label = owned_label }) catch return;
+        const label = owned_label orelse "";
         const message = if (self.current_chords.items.len == 1)
-            std.fmt.allocPrint(self.arena.allocator(), "({s}) was pressed. Waiting for second key of chord...", .{label}) catch return
+            std.fmt.allocPrint(arena, "({s}) was pressed. Waiting for second key of chord...", .{label}) catch return
         else
-            std.fmt.allocPrint(self.arena.allocator(), "({s}) was pressed. Waiting for next key of chord...", .{self.joinedLabels()}) catch return;
-        if (self.current_chord_status) |status| status.close();
+            std.fmt.allocPrint(arena, "({s}) was pressed. Waiting for next key of chord...", .{self.joinedLabels()}) catch return;
+        if (self.current_chord_status) |status| {
+            status.close();
+            status.release();
+        }
         self.current_chord_status = self.notification_service.status(.{ .text = message }, null);
+        self.scheduleLeaveChordMode();
     }
 
     fn joinedLabels(self: *AbstractKeybindingService) []const u8 {
@@ -385,12 +473,15 @@ pub const AbstractKeybindingService = struct {
             "The key combination ({s}, {s}) is not a command.",
             .{ self.joinedLabels(), keypress_label orelse "" },
         ) catch return;
-        _ = self.notification_service.status(.{ .text = message }, null);
+        const handle = self.notification_service.status(.{ .text = message }, .{ .hide_after = 10 * 1000 });
+        handle.release();
     }
 
     pub fn leaveChordMode(self: *AbstractKeybindingService) void {
+        if (self.chord_checker) |*checker| checker.schedule(null);
         if (self.current_chord_status) |status| {
             status.close();
+            status.release();
             self.current_chord_status = null;
         }
         self.current_chords.clearRetainingCapacity();

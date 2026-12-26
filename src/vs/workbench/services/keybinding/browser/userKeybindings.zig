@@ -135,42 +135,25 @@ pub const UserKeybindings = struct {
     fn append(self: *UserKeybindings, parsed: keybinding_io.UserKeybindingItem, is_removal: bool) !void {
         const allocator = self.key_arena.allocator();
         const item = try allocator.create(ResolvedKeybindingItem);
-        var wildcard = false;
+        var resolved_interface: ?key_bindings.ResolvedKeybinding = null;
         if (parsed.keybinding) |keybinding| {
-            wildcard = keybinding.chords.len == 1 and keybinding.chords[0] == .any;
-        }
-        if (wildcard) {
-            item.* = try ResolvedKeybindingItem.initWildcard(
-                allocator,
-                parsed.command,
-                parsed.command_args,
-                parsed.when,
-                false,
-                null,
-                false,
-            );
-            item.systemWide = parsed.system_wide;
-        } else {
-            var resolved_interface: ?key_bindings.ResolvedKeybinding = null;
-            if (parsed.keybinding) |keybinding| {
-                if (try USLayoutResolvedKeybinding.resolveKeybinding(allocator, keybinding, keybinding_service.bindingOS())) |resolved| {
-                    const held = try allocator.create(USLayoutResolvedKeybinding);
-                    held.* = resolved;
-                    resolved_interface = held.interface();
-                }
+            if (try USLayoutResolvedKeybinding.resolveKeybinding(allocator, keybinding, keybinding_service.bindingOS())) |resolved| {
+                const held = try allocator.create(USLayoutResolvedKeybinding);
+                held.* = resolved;
+                resolved_interface = held.interface();
             }
-            item.* = try ResolvedKeybindingItem.init(
-                allocator,
-                resolved_interface,
-                parsed.command,
-                parsed.command_args,
-                parsed.when,
-                false,
-                null,
-                false,
-                parsed.system_wide,
-            );
         }
+        item.* = try ResolvedKeybindingItem.init(
+            allocator,
+            resolved_interface,
+            parsed.command,
+            parsed.command_args,
+            parsed.when,
+            false,
+            null,
+            false,
+            parsed.system_wide,
+        );
         if (is_removal) {
             try self.removal_items.append(self.allocator, item);
         } else {
@@ -281,6 +264,27 @@ pub const UserKeybindingsLoader = struct {
     pub fn removals(self: *const UserKeybindingsLoader) []const *const ResolvedKeybindingItem {
         const bindings = self.current orelse return &.{};
         return bindings.removals();
+    }
+
+    pub fn itemCount(self: *const UserKeybindingsLoader) usize {
+        const bindings = self.current orelse return 0;
+        return bindings.userItems().len + bindings.removals().len;
+    }
+
+    /// Returns all parsed user keybinding items (additions, empty/null
+    /// unbindings, and `-command` removals), matching upstream
+    /// `WorkbenchKeybindingService._resolveUserKeybindingItems`.
+    pub fn allOverrides(self: *UserKeybindingsLoader) ![]const *const ResolvedKeybindingItem {
+        self.ensureLoaded() catch return &.{};
+        const bindings = self.current orelse return &.{};
+        var overrides = try std.ArrayList(*const ResolvedKeybindingItem).initCapacity(
+            self.allocator,
+            bindings.userItems().len + bindings.removals().len,
+        );
+        errdefer overrides.deinit(self.allocator);
+        overrides.appendSliceAssumeCapacity(bindings.userItems());
+        overrides.appendSliceAssumeCapacity(bindings.removals());
+        return overrides.toOwnedSlice(self.allocator);
     }
 
     pub fn filteredOverrides(self: *UserKeybindingsLoader, context: *anyopaque, known: *const fn (*anyopaque, []const u8) bool) ![]const *const ResolvedKeybindingItem {

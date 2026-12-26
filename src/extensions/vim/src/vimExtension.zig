@@ -130,6 +130,55 @@ fn stateFrom(context: *anyopaque) *VimExtensionState {
     return @ptrCast(@alignCast(context));
 }
 
+const VimKeySpec = struct {
+    key: []const u8,
+    arg: []const u8,
+    when: []const u8,
+};
+
+const vim_when_any = "editorTextFocus && !suggestWidgetVisible && !inlineSuggestionVisible && !editorHoverFocused && !inSnippetMode";
+const vim_when_insert_nav = "editorTextFocus && (vim.mode == 'insert' || vim.mode == 'replace') && !suggestWidgetVisible && !inlineSuggestionVisible && !editorHoverFocused && !inSnippetMode";
+const vim_when_insert_ctrl = "editorTextFocus && (vim.mode == 'insert' || vim.mode == 'replace') && !suggestWidgetVisible && !editorHoverFocused";
+const vim_when_normal = "editorTextFocus && vim.mode != 'insert' && vim.mode != 'replace'";
+
+const vim_keybindings = [_]VimKeySpec{
+    // Mode-agnostic editing & navigation keys (handled across normal/visual/insert/replace)
+    .{ .key = "escape", .arg = "escape", .when = vim_when_any },
+    .{ .key = "enter", .arg = "enter", .when = vim_when_any },
+    .{ .key = "backspace", .arg = "backspace", .when = vim_when_any },
+    .{ .key = "delete", .arg = "delete", .when = vim_when_any },
+    .{ .key = "left", .arg = "left", .when = vim_when_any },
+    .{ .key = "right", .arg = "right", .when = vim_when_any },
+    .{ .key = "up", .arg = "up", .when = vim_when_any },
+    .{ .key = "down", .arg = "down", .when = vim_when_any },
+    .{ .key = "home", .arg = "home", .when = vim_when_any },
+    .{ .key = "end", .arg = "end", .when = vim_when_any },
+    .{ .key = "pageup", .arg = "pageup", .when = vim_when_any },
+    .{ .key = "pagedown", .arg = "pagedown", .when = vim_when_any },
+    // Insert & replace mode keys
+    .{ .key = "tab", .arg = "tab", .when = vim_when_insert_nav },
+    .{ .key = "shift+tab", .arg = "shift+tab", .when = vim_when_insert_nav },
+    .{ .key = "ctrl+w", .arg = "ctrl+w", .when = vim_when_insert_ctrl },
+    .{ .key = "ctrl+u", .arg = "ctrl+u", .when = vim_when_insert_ctrl },
+    .{ .key = "ctrl+r", .arg = "ctrl+r", .when = vim_when_insert_ctrl },
+    .{ .key = "ctrl+[", .arg = "ctrl+[", .when = vim_when_insert_ctrl },
+    // Normal / visual / operator-pending Ctrl motions & commands
+    .{ .key = "ctrl+r", .arg = "ctrl+r", .when = vim_when_normal },
+    .{ .key = "ctrl+w", .arg = "ctrl+w", .when = vim_when_normal },
+    .{ .key = "ctrl+d", .arg = "ctrl+d", .when = vim_when_normal },
+    .{ .key = "ctrl+u", .arg = "ctrl+u", .when = vim_when_normal },
+    .{ .key = "ctrl+f", .arg = "ctrl+f", .when = vim_when_normal },
+    .{ .key = "ctrl+b", .arg = "ctrl+b", .when = vim_when_normal },
+    .{ .key = "ctrl+e", .arg = "ctrl+e", .when = vim_when_normal },
+    .{ .key = "ctrl+y", .arg = "ctrl+y", .when = vim_when_normal },
+    .{ .key = "ctrl+]", .arg = "ctrl+]", .when = vim_when_normal },
+    .{ .key = "ctrl+o", .arg = "ctrl+o", .when = vim_when_normal },
+    .{ .key = "ctrl+i", .arg = "ctrl+i", .when = vim_when_normal },
+    .{ .key = "ctrl+v", .arg = "ctrl+v", .when = vim_when_normal },
+    .{ .key = "ctrl+a", .arg = "ctrl+a", .when = vim_when_normal },
+    .{ .key = "ctrl+x", .arg = "ctrl+x", .when = vim_when_normal },
+};
+
 fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
     const state = stateFrom(context);
     state.context = api.*;
@@ -138,11 +187,17 @@ fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
         state.mode_key = try keys.createKey("vim.mode", null);
         state.capture_key = try keys.createKey("keybindingCaptureNextKey", .{ .boolean = false });
     }
+    api.disposables.add(try api.commands.register("type", "", .{
+        .context = state,
+        .run = noopCommand,
+        .run_with_argument = handleTypeCommand,
+        .show_in_palette = false,
+    }));
     api.disposables.add(try api.commands.register("vim.key", "Vim: Key", .{
         .category = "Vim",
         .context = state,
         .run = noopCommand,
-        .run_with_key_event = handleWildcardKey,
+        .run_with_argument = handleKeyCommand,
     }));
     const status = try api.window.createStatusEntry("vim.status", "Vim", .{
         .key_handler = .{ .context = state, .handle = handleKey, .reset = resetInteraction },
@@ -153,7 +208,14 @@ fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
     state.pending = pending;
     api.disposables.add(pending.disposable());
     if (api.keybindings) |keybindings| {
-        api.disposables.add(try keybindings.register(.{ .command = "vim.key", .key = "<any>" }));
+        for (vim_keybindings) |spec| {
+            api.disposables.add(try keybindings.register(.{
+                .command = "vim.key",
+                .key = spec.key,
+                .when = spec.when,
+                .args = .{ .string = spec.arg },
+            }));
+        }
     }
     api.disposables.add(try api.editors.onDidChangeActiveEditor(.{
         .context = state,
@@ -182,8 +244,33 @@ fn resetInteraction(context: *anyopaque) void {
 
 fn noopCommand(_: *anyopaque) anyerror!void {}
 
-fn handleWildcardKey(context: *anyopaque, event: *const extension_api.KeyInputEvent, _: ?*const std.json.Value) anyerror!bool {
-    return handleKey(context, event);
+fn handleTypeCommand(context: *anyopaque, argument: extension_api.CommandArgument) anyerror!void {
+    const state = stateFrom(context);
+    const text = modal_adapter.typeTextFromArgument(argument) orelse return;
+    if (text.len == 0) return;
+    const event: extension_api.KeyInputEvent = if (std.unicode.utf8ByteSequenceLength(text[0]) catch 0 == text.len)
+        .{ .key = .{ .char = std.unicode.utf8Decode(text) catch return } }
+    else
+        .{ .key = .{ .text = text } };
+    const editor = state.context.editors.activeTextEditor() orelse return;
+    const engine = try state.engineFor(editor);
+    const consumed = engine.handleKey(&event) catch |err| {
+        var buffer: [128]u8 = undefined;
+        const msg = std.fmt.bufPrint(&buffer, "Vim: {s}", .{@errorName(err)}) catch "Vim error";
+        state.context.window.setMessage(msg);
+        state.updateStatus();
+        return;
+    };
+    state.updateStatus();
+    if (!consumed) {
+        _ = try state.context.commands.executeWithArgument("default:type", argument);
+    }
+}
+
+fn handleKeyCommand(context: *anyopaque, argument: extension_api.CommandArgument) anyerror!void {
+    const name = modal_adapter.keyNameFromArgument(argument) orelse return;
+    const event = modal_adapter.keyInputEventFromName(name) orelse return;
+    _ = try handleKey(context, &event);
 }
 
 fn handleKey(context: *anyopaque, event: *const extension_api.KeyInputEvent) anyerror!bool {

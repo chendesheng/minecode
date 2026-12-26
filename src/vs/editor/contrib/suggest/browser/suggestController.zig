@@ -720,12 +720,14 @@ pub const SuggestController = struct {
         self.overtyping_capturer.lock();
         const anchor = self.model.anchor orelse self.editor.modelCursorPosition();
         self.widget.show(anchor);
+        self.editor.setSuggestWidgetVisible(true);
         self.layoutWidgets();
     }
 
     fn hideWidget(self: *SuggestController) void {
         if (!self.model.isOpen()) self.overtyping_capturer.unlock();
         self.widget.hide();
+        self.editor.setSuggestWidgetVisible(false);
         self.layoutWidgets();
     }
 };

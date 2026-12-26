@@ -244,14 +244,19 @@ fn typeAction(comptime id: []const u8) actions.Action2 {
         }.run,
         .run_with_argument_fn = struct {
             fn run(_: *anyopaque, accessor: Accessor, argument: CommandArgument) !void {
-                const args = argument.jsonArguments() orelse return error.InvalidCommandArgument;
-                if (args.len == 0 or args[0] != .object) return;
-                const text = args[0].object.get("text") orelse return;
-                if (text != .string) return;
+                const text: []const u8 = if (argument.as(@import("../../platform/commands/common/commands.zig").TypeCommandArgs)) |typed|
+                    typed.text
+                else blk: {
+                    const args = argument.jsonArguments() orelse return error.InvalidCommandArgument;
+                    if (args.len == 0 or args[0] != .object) return;
+                    const value = args[0].object.get("text") orelse return;
+                    if (value != .string) return;
+                    break :blk value.string;
+                };
                 const service = try accessor.get(@import("services/codeEditorService.zig").code_editor_service_id);
                 const control = service.getFocusedCodeEditor() orelse service.getActiveCodeEditor() orelse return;
                 const editor = Editor.fromInterface(control) orelse return;
-                try editor.typeCharacter(text.string);
+                try editor.typeText(text);
             }
         }.run,
     };

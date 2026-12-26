@@ -11,7 +11,7 @@ const contextkey = @import("../../contextkey/common/contextkey.zig");
 const KeyCode = key_codes.KeyCode;
 const Keybinding = key_bindings.Keybinding;
 const ResolvedKeybinding = key_bindings.ResolvedKeybinding;
-const IKeybindingItem = @import("./keybindingsRegistry.zig").IKeybindingItem;
+const ResolvedKeybindingItem = @import("./resolvedKeybindingItem.zig").ResolvedKeybindingItem;
 const ResolutionResult = @import("./keybindingResolver.zig").ResolutionResult;
 const IContextKeyService = contextkey.IContextKeyService;
 
@@ -43,8 +43,8 @@ pub const IKeybindingService = struct {
     soft_dispatch_fn: *const fn (context: *anyopaque, event: IKeyboardEvent, target: ?*anyopaque) ResolutionResult,
     lookup_keybinding_fn: *const fn (context: *anyopaque, allocator: Allocator, command_id: []const u8, context_service: ?*IContextKeyService, enforce_context_check: bool) anyerror!?ResolvedKeybinding,
     lookup_keybindings_fn: *const fn (context: *anyopaque, allocator: Allocator, command_id: []const u8) anyerror![]ResolvedKeybinding,
-    get_default_keybindings_fn: *const fn (context: *anyopaque) []const *const IKeybindingItem,
-    get_keybindings_fn: *const fn (context: *anyopaque) []const *const IKeybindingItem,
+    get_default_keybindings_fn: *const fn (context: *anyopaque) []const *const ResolvedKeybindingItem,
+    get_keybindings_fn: *const fn (context: *anyopaque) []const *const ResolvedKeybindingItem,
     custom_keybindings_count_fn: *const fn (context: *anyopaque) usize,
     might_produce_printable_character_fn: *const fn (context: *anyopaque, event: IKeyboardEvent) bool,
     append_keybinding_fn: *const fn (context: *anyopaque, allocator: Allocator, label: []const u8, command_id: ?[]const u8, context_service: ?*IContextKeyService, enforce_context_check: bool) anyerror![]u8,
@@ -77,10 +77,10 @@ pub const IKeybindingService = struct {
     pub fn lookupKeybindings(self: IKeybindingService, allocator: Allocator, command_id: []const u8) ![]ResolvedKeybinding {
         return self.lookup_keybindings_fn(self.context, allocator, command_id);
     }
-    pub fn getDefaultKeybindings(self: IKeybindingService) []const *const IKeybindingItem {
+    pub fn getDefaultKeybindings(self: IKeybindingService) []const *const ResolvedKeybindingItem {
         return self.get_default_keybindings_fn(self.context);
     }
-    pub fn getKeybindings(self: IKeybindingService) []const *const IKeybindingItem {
+    pub fn getKeybindings(self: IKeybindingService) []const *const ResolvedKeybindingItem {
         return self.get_keybindings_fn(self.context);
     }
     pub fn customKeybindingsCount(self: IKeybindingService) usize {

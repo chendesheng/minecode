@@ -28,6 +28,7 @@ const Harness = struct {
     executed: std.ArrayList([]const u8),
     statuses: std.ArrayList([]const u8),
     statuses_closed: std.ArrayList([]const u8),
+    focused: bool = true,
     service: abstract_mod.AbstractKeybindingService,
 
     fn init(allocator: Allocator, encoded_keybindings: []const u32) !*Harness {
@@ -164,8 +165,9 @@ const Harness = struct {
         return &.{};
     }
 
-    fn hasFocus(_: *anyopaque) bool {
-        return true;
+    fn hasFocus(context: *anyopaque) bool {
+        const self: *Harness = @ptrCast(@alignCast(context));
+        return self.focused;
     }
 };
 
@@ -561,4 +563,63 @@ test "appendKeybinding appends even when the label is empty" {
     const expected = try std.fmt.allocPrint(allocator, " ({s})", .{label});
     defer allocator.free(expected);
     try std.testing.expectEqualStrings(expected, result);
+}
+
+test "chord mode times out via window deadline queue on blur (500ms) and inactivity (5s)" {
+    const allocator = std.testing.allocator;
+    const window_dispatch = @import("../../../../base/common/windowDispatch.zig");
+    const time_compat = @import("../../../../base/common/timeCompat.zig");
+    var queue = window_dispatch.Queue{ .io = std.testing.io };
+    defer queue.cancelScheduled();
+
+    const encoded = key_codes.KeyChord(key_codes.KeyMod.CtrlCmd | @backingInt(KeyCode.KeyK), key_codes.KeyMod.CtrlCmd | @backingInt(KeyCode.KeyI));
+    const harness = try Harness.init(allocator, &.{encoded});
+    defer harness.deinit();
+    harness.service.attachWindowQueue(&queue);
+
+    // Entering chord mode schedules the 500ms focus check.
+    const start = time_compat.milliTimestamp(std.testing.io);
+    try std.testing.expect(harness.service.dispatchEvent(eventFor(key_codes.KeyMod.CtrlCmd | @backingInt(KeyCode.KeyK))));
+    try std.testing.expect(harness.service.inChordMode());
+    try std.testing.expect(queue.nextTimeout(start, 60_000) <= 600);
+
+    // While focused, firing after 500ms keeps chord mode alive and reschedules the next 500ms check.
+    _ = queue.dispatch(start + 600);
+    try std.testing.expect(harness.service.inChordMode());
+    try std.testing.expect(queue.nextTimeout(start + 600, 60_000) <= 600);
+
+    // Firing after the 5s inactivity deadline leaves chord mode and closes the status message.
+    _ = queue.dispatch(start + 6000);
+    try std.testing.expect(!harness.service.inChordMode());
+    try std.testing.expectEqual(@as(usize, 1), harness.statuses_closed.items.len);
+
+    // When blurred, the 500ms check leaves chord mode immediately.
+    const blur_start = time_compat.milliTimestamp(std.testing.io);
+    try std.testing.expect(harness.service.dispatchEvent(eventFor(key_codes.KeyMod.CtrlCmd | @backingInt(KeyCode.KeyK))));
+    try std.testing.expect(harness.service.inChordMode());
+    harness.focused = false;
+    _ = queue.dispatch(blur_start + 600);
+    try std.testing.expect(!harness.service.inChordMode());
+}
+
+test "singleModifierDispatch cancels pending double-tap after 300ms timeout" {
+    const allocator = std.testing.allocator;
+    const window_dispatch = @import("../../../../base/common/windowDispatch.zig");
+    const time_compat = @import("../../../../base/common/timeCompat.zig");
+    var queue = window_dispatch.Queue{ .io = std.testing.io };
+    defer queue.cancelScheduled();
+
+    const harness = try Harness.init(allocator, &.{});
+    defer harness.deinit();
+    harness.service.attachWindowQueue(&queue);
+
+    // First Ctrl tap arms the 300ms timer.
+    const start = time_compat.milliTimestamp(std.testing.io);
+    const ctrl_event = IKeyboardEvent{ .ctrl = true, .shift = false, .alt = false, .meta = false, .key_code = .Ctrl };
+    try std.testing.expect(!harness.service.singleModifierDispatch(ctrl_event));
+    try std.testing.expect(queue.nextTimeout(start, 60_000) <= 400);
+
+    // After 300ms elapses, the modifier state is cleared so the next tap is a fresh first tap.
+    _ = queue.dispatch(start + 500);
+    try std.testing.expect(!harness.service.singleModifierDispatch(ctrl_event));
 }

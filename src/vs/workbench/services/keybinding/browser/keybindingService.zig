@@ -60,7 +60,7 @@ pub fn bindingOS() platform.OperatingSystem {
 
 pub const Options = struct {
     rules: []const registry_module.IKeybindingRule,
-    contributions: ?*const registry_module.KeybindingsRegistry = null,
+    contributions: ?*registry_module.KeybindingsRegistry = null,
     executor: abstract_mod.CommandExecutor,
     /// Shared workbench context key service. When null the service owns one
     /// (tests and standalone hosts).
@@ -68,6 +68,12 @@ pub const Options = struct {
     /// User-keybinding overrides, including `-command` removal entries. The
     /// resolver borrows the items (not the pointer slice) for its lifetime.
     overrides: []const *const ResolvedKeybindingItem = &.{},
+    /// Optional notification service for chord status messages and command
+    /// execution warnings. Defaults to a no-op service in standalone hosts.
+    notification_service: ?notification_mod.INotificationService = null,
+    /// Optional window deadline queue for upstream 500 ms / 5 s chord timeout
+    /// and 300 ms single-modifier timeout.
+    window_queue: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
 };
 
 /// Port of _registerKeyListeners and _getResolver. The window subscription
@@ -84,19 +90,17 @@ pub const WindowKeybindings = struct {
     context_keys: *contextkey.ContextKeyService,
     commands: *@import("../../../browser/commands.zig").CommandRegistry,
     editors: *const CodeEditors,
-    editor_shortcuts: ?struct {
-        context: *anyopaque,
-        lookup: *const fn (*anyopaque, []const u8) anyerror!?key_bindings.ResolvedKeybinding,
-    } = null,
-    editor_defaults: registry_module.KeybindingsRegistry,
-    editor_resolver: ?*KeybindingService = null,
+    notification_service: ?notification_mod.INotificationService = null,
+    window_queue: ?*@import("../../../../base/common/windowDispatch.zig").Queue = null,
+    is_composing_key: ?contextkey.IContextKey = null,
     target: ?*Editor = null,
-    wildcard_dispatch_depth: u32 = 0,
-    command_listener: ?event_mod.SignalSubscription = null,
     user_listener: ?event_mod.SignalSubscription = null,
     on_did_update_keybindings: event_mod.Emitter(void),
 
     pub fn registerKeyListeners(self: *WindowKeybindings) !void {
+        if (self.is_composing_key == null) {
+            self.is_composing_key = try self.context_keys.createKey("inComposition", .{ .boolean = false });
+        }
         _ = try self.on_did_update_keybindings.listen(self.window, onDidUpdateKeybindings);
         self.user_listener = try self.users.on_did_change.listenDisposable(self, onUserKeybindingsChanged);
         try self.window.addEventListener(.{ .context = self, .key_down = onKeyDown });
@@ -104,27 +108,28 @@ pub const WindowKeybindings = struct {
 
     pub fn deinit(self: *WindowKeybindings) void {
         _ = self.window.removeEventListener(.{ .context = self, .key_down = onKeyDown });
-        if (self.command_listener) |listener| listener.dispose();
         if (self.user_listener) |listener| listener.dispose();
+        if (self.is_composing_key) |key| key.dispose();
         self.on_did_update_keybindings.deinit();
         self.clearResolvers();
-        self.editor_defaults.deinit();
     }
 
     fn onDidUpdateKeybindings(_: void, window: *ui.Window) !void {
         window.requestPresentation();
     }
 
-    fn onCommandsChanged(id: []const u8, self: *WindowKeybindings) !void {
-        if (self.current == null) return;
-        const bindings = self.users.current orelse return;
-        for (bindings.userItems()) |item| {
-            if (std.mem.eql(u8, item.command orelse continue, id)) return self.updateResolver();
-        }
-    }
-
     fn onUserKeybindingsChanged(_: void, self: *WindowKeybindings) !void {
         try self.updateResolver();
+    }
+
+    pub fn setNotificationService(self: *WindowKeybindings, service: ?notification_mod.INotificationService) void {
+        if (service == null) {
+            if (self.current) |current| current.service.leaveChordMode();
+        }
+        self.notification_service = service;
+        if (self.current) |current| {
+            current.service.notification_service = service orelse notificationService(current);
+        }
     }
 
     pub fn updateResolver(self: *WindowKeybindings) !void {
@@ -135,64 +140,44 @@ pub const WindowKeybindings = struct {
     fn clearResolvers(self: *WindowKeybindings) void {
         if (self.current) |service| service.deinit();
         self.current = null;
-        if (self.editor_resolver) |service| service.deinit();
-        self.editor_resolver = null;
-    }
-
-    /// Editor defaults execute against the event target after focused widgets
-    /// have had their chance. User additions participate in window dispatch.
-    /// Removals also suppress editor defaults in this terminal-specific scope.
-    pub fn getEditorResolver(self: *WindowKeybindings) !*KeybindingService {
-        if (self.editor_resolver) |service| return service;
-        self.users.ensureLoaded() catch {};
-        const service = try KeybindingService.initWithOptions(self.allocator, .{
-            .rules = &.{},
-            .contributions = &self.editor_defaults,
-            .context = self.context_keys,
-            .executor = .{ .context = self, .execute = executeEditorCommand },
-            .overrides = self.users.removals(),
-        });
-        self.editor_resolver = service;
-        return service;
     }
 
     pub fn interface(self: *WindowKeybindings) KeybindingDispatch {
         return .{
             .context = self,
-            .dispatch = dispatchEditor,
+            .dispatch = null,
             .soft_dispatch = softDispatchEditor,
-            .dispatch_wildcard = dispatchWildcardEditor,
-            .lookup = lookupEditor,
+            .execute_type = executeTypeEditor,
+            .lookup = lookupGlobal,
         };
     }
 
-    fn executeEditorCommand(ctx: *anyopaque, command_id: []const u8) !void {
+    fn executeTypeEditor(ctx: *anyopaque, target: *anyopaque, text: []const u8) !bool {
         const self: *WindowKeybindings = @ptrCast(@alignCast(ctx));
-        const editor = self.target orelse Editor.fromInterface(self.editors.getFocusedCodeEditor()) orelse return;
-        if (try editor.executeShortcutCommand(command_id)) return;
-        try self.commands.execute(command_id);
-    }
-
-    fn dispatchEditor(ctx: *anyopaque, target: *anyopaque, event: input.KeyEvent) !bool {
-        const self: *WindowKeybindings = @ptrCast(@alignCast(ctx));
+        const commands_mod = @import("../../../../platform/commands/common/commands.zig");
         const previous = self.target;
         self.target = @ptrCast(@alignCast(target));
         defer self.target = previous;
-        return (try self.getEditorResolver()).dispatch(event);
+        const overridden = self.commands.platform.hasStackedOverride("type");
+        const args = commands_mod.TypeCommandArgs{ .text = text };
+        if (!try self.commands.platform.executeWithArgument("type", .from(commands_mod.TypeCommandArgs, &args))) {
+            const editor: *Editor = @ptrCast(@alignCast(target));
+            try editor.typeText(text);
+            return false;
+        }
+        return overridden;
     }
 
-    fn lookupEditor(ctx: *anyopaque, allocator: Allocator, command_id: []const u8) !?key_bindings.ResolvedKeybinding {
+    fn lookupGlobal(ctx: *anyopaque, allocator: Allocator, command_id: []const u8) !?key_bindings.ResolvedKeybinding {
         const self: *WindowKeybindings = @ptrCast(@alignCast(ctx));
-        return (try self.getEditorResolver()).service.lookupKeybinding(allocator, command_id, false);
+        return self.lookupKeybinding(allocator, command_id);
     }
 
-    /// Both scopes are lazy. Labels borrow the resolved binding until the
-    /// next resolver update, including user overrides and removals.
+    /// Labels borrow the resolved binding until the next resolver update,
+    /// including user overrides and removals.
     pub fn lookupKeybinding(self: *WindowKeybindings, allocator: Allocator, id: []const u8) !?key_bindings.ResolvedKeybinding {
         const bindings = try self.get();
-        if (try bindings.service.lookupKeybinding(allocator, id, false)) |binding| return binding;
-        const shortcuts = self.editor_shortcuts orelse return null;
-        return shortcuts.lookup(shortcuts.context, id);
+        return bindings.service.lookupKeybinding(allocator, id, false);
     }
 
     pub fn commandLabels(self: *WindowKeybindings) keybinding_mod.CommandKeybindingLabels {
@@ -228,12 +213,13 @@ pub const WindowKeybindings = struct {
         return (self.get() catch return false).inChordMode();
     }
 
+    pub fn customKeybindingsCount(self: *const WindowKeybindings) usize {
+        return self.users.itemCount();
+    }
+
     pub fn get(self: *WindowKeybindings) !*KeybindingService {
         if (self.current) |service| return service;
-        if (self.command_listener == null) {
-            self.command_listener = try self.commands.on_did_change_commands.listenDisposable(self, onCommandsChanged);
-        }
-        const overrides = try self.users.filteredOverrides(self, isKnownCommand);
+        const overrides = try self.users.allOverrides();
         defer self.users.allocator.free(overrides);
         const service = try KeybindingService.initWithOptions(self.allocator, .{
             .rules = self.defaults,
@@ -242,32 +228,22 @@ pub const WindowKeybindings = struct {
                 .context = self,
                 .execute = executeCommand,
                 .execute_with_args = executeWithArgs,
-                .execute_with_wildcard = executeWithWildcard,
             },
             .context = self.context_keys,
             .overrides = overrides,
+            .notification_service = self.notification_service,
+            .window_queue = self.window_queue,
         });
         self.current = service;
         return service;
     }
 
-    fn isKnownCommand(ctx: *anyopaque, id: []const u8) bool {
-        const self: *WindowKeybindings = @ptrCast(@alignCast(ctx));
-        if (self.commands.get(id) != null) return true;
-        for (self.commands.bindings.extension_items.items) |item| if (item.command) |command| {
-            if (std.mem.eql(u8, command, id)) return true;
-        };
-        for (self.commands.bindings.builtin_extension_items.items) |item| if (item.command) |command| {
-            if (std.mem.eql(u8, command, id)) return true;
-        };
-        for (self.defaults) |rule| {
-            if (std.mem.eql(u8, rule.id, id)) return true;
-        }
-        return false;
-    }
-
     fn executeCommand(ctx: *anyopaque, id: []const u8) !void {
         const self: *WindowKeybindings = @ptrCast(@alignCast(ctx));
+        if (self.commands.get(id) != null) return self.commands.execute(id);
+        if (self.target orelse Editor.fromInterface(self.editors.getFocusedCodeEditor() orelse self.editors.getActiveCodeEditor())) |editor| {
+            if (try editor.executeShortcutCommand(id)) return;
+        }
         try self.commands.execute(id);
     }
 
@@ -275,72 +251,65 @@ pub const WindowKeybindings = struct {
         const self: *WindowKeybindings = @ptrCast(@alignCast(ctx));
         const value = args orelse return executeCommand(ctx, id);
         const command = self.commands.get(id) orelse return error.UnknownCommand;
-        try command.executeJson(self.allocator, &.{value.*});
+        const slice: []const std.json.Value = &.{value.*};
+        try command.executeWithArgument(.from([]const std.json.Value, &slice));
     }
 
-    fn executeWithWildcard(ctx: *anyopaque, id: []const u8, args: ?*const std.json.Value, payload: ?*const anyopaque) !bool {
-        const self: *WindowKeybindings = @ptrCast(@alignCast(ctx));
-        const command = self.commands.get(id) orelse return false;
-        const trigger = @import("../../../../platform/commands/common/commands.zig").KeybindingTrigger{
-            .event = payload,
-            .args = args,
-        };
-        if (command.run_with_keybinding_trigger) |run| return run(command.context, trigger);
-        var arena = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena.deinit();
-        const wrapper = try wildcardTriggerJson(arena.allocator(), payload, args);
-        try command.executeJson(arena.allocator(), &.{wrapper});
-        return true;
-    }
-
-    fn dispatchWildcardEditor(ctx: *anyopaque, _: *anyopaque, event: input.KeyEvent) bool {
-        const self: *WindowKeybindings = @ptrCast(@alignCast(ctx));
-        if (self.wildcard_dispatch_depth != 0) return false;
-        self.wildcard_dispatch_depth += 1;
-        defer self.wildcard_dispatch_depth -|= 1;
-        const service = self.get() catch |err| {
-            self.report_failure(self.context, err);
-            return false;
-        };
-        return service.dispatchWildcard(event);
-    }
-
-    /// The read-only defaults document includes both terminal dispatch scopes.
+    /// Upstream `WorkbenchKeybindingService.getDefaultKeybindingsContent`.
     pub fn defaultKeybindingsContent(ctx: *anyopaque, allocator: Allocator) ![]u8 {
         const self: *WindowKeybindings = @ptrCast(@alignCast(ctx));
         const global = try self.get();
-        const editor = try self.getEditorResolver();
-        var items: std.ArrayList(*ResolvedKeybindingItem) = .empty;
-        defer items.deinit(allocator);
-        try items.appendSlice(allocator, global.items.items);
-        try items.appendSlice(allocator, editor.items.items);
-        return keybinding_io.writeDefaultKeybindings(allocator, items.items);
+        return global.getDefaultKeybindingsContent(allocator);
     }
 
     fn onKeyDown(ctx: ?*anyopaque, event: *ui.KeyEvent) void {
         if (event.default_prevented or event.from_paste) return;
         const self: *WindowKeybindings = @ptrCast(@alignCast(ctx.?));
         const service = self.get() catch |err| return self.report_failure(self.context, err);
+        if (self.is_composing_key) |composing| composing.set(.{ .boolean = event.asKeyboardEvent().is_composing });
+        defer if (self.is_composing_key) |composing| composing.set(.{ .boolean = false });
         const was_in_chord = service.inChordMode();
+        const active = self.editors.getFocusedCodeEditor() orelse self.editors.getActiveCodeEditor();
+        const active_editor = if (active) |control| Editor.fromInterface(control) else null;
         if (!was_in_chord) {
-            const active = self.editors.getFocusedCodeEditor() orelse self.editors.getActiveCodeEditor();
-            if (active) |control| if (Editor.fromInterface(control)) |editor| {
+            if (active_editor) |editor| {
                 const captures_next_key = switch (self.context_keys.getValue("keybindingCaptureNextKey")) {
                     .boolean => |value| value,
                     else => false,
                 };
                 if (editor.hasTextFocus() and captures_next_key) {
                     // A modal prefix/argument owns this key. Keep the
-                    // workbench's reserved window escapes reachable.
-                    if (service.softDispatch(event.*).commandId) |id| {
+                    // workbench's reserved window escapes reachable, and let
+                    // built-in modal keybindings (e.g. Escape canceling a
+                    // pending prefix) run without firing user overrides.
+                    const result = service.softDispatch(event.*);
+                    if (result.commandId) |id| {
                         if (isReservedModalWindowCommand(id)) {
                             if (service.dispatch(event.*)) event.preventDefault();
                             return;
                         }
                     }
+                    const keyboard = keyboard_event.StandardKeyboardEvent.init(event.asKeyboardEvent());
+                    var chord_buf: [64]u8 = undefined;
+                    if (USLayoutResolvedKeybinding.formatDispatchStr(&chord_buf, keyboard.toKeyCodeChord())) |chord| {
+                        const default_result = service.resolver.resolveDefaultsOnly(getContext(self.context_keys, event.target), &.{}, chord);
+                        if (default_result.kind == .KbFound) {
+                            if (default_result.commandId) |id| {
+                                if (std.mem.eql(u8, id, "helix.key") or std.mem.eql(u8, id, "vim.key")) {
+                                    executeWithArgs(self, id, default_result.commandArgs) catch |err| self.report_failure(self.context, err);
+                                    event.preventDefault();
+                                    return;
+                                }
+                            }
+                        }
+                    }
                     return;
                 }
-            };
+                if (editor.hasTextFocus() and event.key != .escape) {
+                    const ViewBinding = @import("../../../../editor/browser/widget/codeEditor/terminalEditorView.zig").ViewBinding;
+                    if (ViewBinding.input(editor)) |handler| handler.before_key(editor, event);
+                }
+            }
         }
         const consumed = service.dispatch(event.*);
         // Canceling a pending chord consumes the terminating key; it must not
@@ -358,6 +327,7 @@ pub const KeybindingService = struct {
     commands: abstract_mod.CommandExecutor,
     items: std.ArrayList(*ResolvedKeybindingItem),
     resolved: std.ArrayList(*USLayoutResolvedKeybinding),
+    aliases: ?resolver_module.Aliases = null,
     resolver: resolver_module.KeybindingResolver,
     service: AbstractKeybindingService,
     last_command: ?[]const u8 = null,
@@ -372,20 +342,7 @@ pub const KeybindingService = struct {
         const self = try allocator.create(KeybindingService);
         errdefer allocator.destroy(self);
 
-        var registry = registry_module.KeybindingsRegistry.init(allocator);
-        defer registry.deinit();
-        for (options.rules) |rule| {
-            _ = try registry.registerKeybindingRule(rule);
-        }
-        if (options.contributions) |contributions| {
-            var rules_iter = contributions.rulesIterator();
-            while (rules_iter.next()) |entry| _ = try registry.registerKeybindingRule(entry.rule);
-        }
-        // Decode the rules for the terminal's modifier model, not the host
-        // GUI's. `getDefaultKeybindingsForOS` re-decodes the registered rules
-        // with the requested OS; the registry's own items are unused here.
-        const registry_items = try registry.getDefaultKeybindingsForOS(allocator, bindingOS());
-        defer registry_module.deinitKeybindings(allocator, registry_items);
+        const target_os = bindingOS();
         const DefaultSource = struct {
             keybinding: key_bindings.Keybinding,
             command: ?[]const u8,
@@ -396,60 +353,149 @@ pub const KeybindingService = struct {
             extension_id: ?[]const u8,
             is_builtin_extension: bool,
         };
+
+        var decoded_temp: std.ArrayList(key_bindings.Keybinding) = .empty;
+        defer {
+            for (decoded_temp.items) |kb| key_bindings.freeChords(allocator, kb);
+            decoded_temp.deinit(allocator);
+        }
+        var extra_os_items: ?[]const registry_module.IKeybindingItem = null;
+        defer if (extra_os_items) |items| registry_module.deinitKeybindings(allocator, items);
+
         var sources: std.ArrayList(DefaultSource) = .empty;
         defer sources.deinit(allocator);
-        for (registry_items) |item| {
-            const keybinding = item.keybinding orelse continue;
-            try sources.append(allocator, .{
-                .keybinding = keybinding,
-                .command = item.command,
-                .command_args = item.commandArgs,
-                .when = item.when,
-                .weight1 = item.weight1,
-                .weight2 = item.weight2,
-                .extension_id = item.extensionId,
-                .is_builtin_extension = item.isBuiltinExtension,
-            });
-        }
-        if (options.contributions) |contributions| {
-            for (contributions.extension_items.items) |item| {
-                const keybinding = item.keybinding orelse continue;
-                try sources.append(allocator, .{
-                    .keybinding = keybinding,
-                    .command = item.command,
-                    .command_args = item.commandArgs,
-                    .when = item.when,
-                    .weight1 = item.weight1,
-                    .weight2 = item.weight2,
-                    .extension_id = item.extensionId,
-                    .is_builtin_extension = item.isBuiltinExtension,
-                });
-            }
-            for (contributions.builtin_extension_items.items) |item| {
-                const keybinding = item.keybinding orelse continue;
-                try sources.append(allocator, .{
-                    .keybinding = keybinding,
-                    .command = item.command,
-                    .command_args = item.commandArgs,
-                    .when = item.when,
-                    .weight1 = item.weight1,
-                    .weight2 = item.weight2,
-                    .extension_id = item.extensionId,
-                    .is_builtin_extension = item.isBuiltinExtension,
-                });
-            }
-        }
-        support_sort.stable(DefaultSource, sources.items, {}, struct {
-            fn lessThan(_: void, a: DefaultSource, b: DefaultSource) bool {
-                if (a.weight1 != b.weight1) return a.weight1 < b.weight1;
-                if (a.command != null and b.command != null) {
-                    const order = std.mem.order(u8, a.command.?, b.command.?);
-                    if (order != .eq) return order == .lt;
+
+        const appendRuleForOS = struct {
+            fn call(
+                alloc: Allocator,
+                list: *std.ArrayList(DefaultSource),
+                owned: *std.ArrayList(key_bindings.Keybinding),
+                rule: registry_module.IKeybindingRule,
+                os: platform.OperatingSystem,
+            ) !void {
+                const platform_binding: ?registry_module.PlatformBinding = switch (os) {
+                    .Windows => rule.bindings.win,
+                    .Macintosh => rule.bindings.mac,
+                    .Linux => rule.bindings.linux,
+                };
+                const primary = if (platform_binding) |b| b.primary else rule.bindings.primary;
+                const secondary = if (platform_binding) |b| b.secondary else rule.bindings.secondary;
+                if (primary) |encoded| {
+                    if (try key_bindings.decodeKeybinding(alloc, .{ .single = encoded }, os)) |kb| {
+                        try owned.append(alloc, kb);
+                        try list.append(alloc, .{
+                            .keybinding = kb,
+                            .command = rule.id,
+                            .command_args = rule.args,
+                            .when = rule.when,
+                            .weight1 = rule.weight,
+                            .weight2 = 0,
+                            .extension_id = null,
+                            .is_builtin_extension = false,
+                        });
+                    }
                 }
-                if (a.weight2 != b.weight2) return a.weight2 < b.weight2;
-                return false;
+                if (secondary) |sec| {
+                    for (sec, 0..) |encoded, index| {
+                        if (try key_bindings.decodeKeybinding(alloc, .{ .single = encoded }, os)) |kb| {
+                            try owned.append(alloc, kb);
+                            try list.append(alloc, .{
+                                .keybinding = kb,
+                                .command = rule.id,
+                                .command_args = rule.args,
+                                .when = rule.when,
+                                .weight1 = rule.weight,
+                                .weight2 = -@as(i64, @intCast(index)) - 1,
+                                .extension_id = null,
+                                .is_builtin_extension = false,
+                            });
+                        }
+                    }
+                }
             }
-        }.lessThan);
+        }.call;
+
+        for (options.rules) |rule| {
+            try appendRuleForOS(allocator, &sources, &decoded_temp, rule, target_os);
+        }
+
+        var already_sorted = false;
+        if (options.contributions) |contributions| {
+            if (contributions.target_os == target_os) {
+                const cached = try contributions.getDefaultKeybindingsBorrowed();
+                try sources.ensureUnusedCapacity(allocator, cached.len);
+                for (cached) |item| {
+                    const keybinding = item.keybinding orelse continue;
+                    sources.appendAssumeCapacity(.{
+                        .keybinding = keybinding,
+                        .command = item.command,
+                        .command_args = item.commandArgs,
+                        .when = item.when,
+                        .weight1 = item.weight1,
+                        .weight2 = item.weight2,
+                        .extension_id = item.extensionId,
+                        .is_builtin_extension = item.isBuiltinExtension,
+                    });
+                }
+                already_sorted = options.rules.len == 0;
+            } else {
+                const os_items = try contributions.getDefaultKeybindingsForOS(allocator, target_os);
+                extra_os_items = os_items;
+                try sources.ensureUnusedCapacity(allocator, os_items.len + contributions.extension_items.items.len + contributions.builtin_extension_items.items.len);
+                for (os_items) |item| {
+                    const keybinding = item.keybinding orelse continue;
+                    sources.appendAssumeCapacity(.{
+                        .keybinding = keybinding,
+                        .command = item.command,
+                        .command_args = item.commandArgs,
+                        .when = item.when,
+                        .weight1 = item.weight1,
+                        .weight2 = item.weight2,
+                        .extension_id = item.extensionId,
+                        .is_builtin_extension = item.isBuiltinExtension,
+                    });
+                }
+                for (contributions.extension_items.items) |item| {
+                    const keybinding = item.keybinding orelse continue;
+                    sources.appendAssumeCapacity(.{
+                        .keybinding = keybinding,
+                        .command = item.command,
+                        .command_args = item.commandArgs,
+                        .when = item.when,
+                        .weight1 = item.weight1,
+                        .weight2 = item.weight2,
+                        .extension_id = item.extensionId,
+                        .is_builtin_extension = item.isBuiltinExtension,
+                    });
+                }
+                for (contributions.builtin_extension_items.items) |item| {
+                    const keybinding = item.keybinding orelse continue;
+                    sources.appendAssumeCapacity(.{
+                        .keybinding = keybinding,
+                        .command = item.command,
+                        .command_args = item.commandArgs,
+                        .when = item.when,
+                        .weight1 = item.weight1,
+                        .weight2 = item.weight2,
+                        .extension_id = item.extensionId,
+                        .is_builtin_extension = item.isBuiltinExtension,
+                    });
+                }
+            }
+        }
+        if (!already_sorted) {
+            support_sort.stable(DefaultSource, sources.items, {}, struct {
+                fn lessThan(_: void, a: DefaultSource, b: DefaultSource) bool {
+                    if (a.weight1 != b.weight1) return a.weight1 < b.weight1;
+                    if (a.command != null and b.command != null) {
+                        const order = std.mem.order(u8, a.command.?, b.command.?);
+                        if (order != .eq) return order == .lt;
+                    }
+                    if (a.weight2 != b.weight2) return a.weight2 < b.weight2;
+                    return false;
+                }
+            }.lessThan);
+        }
 
         const context = if (options.context) |shared|
             shared
@@ -466,26 +512,15 @@ pub const KeybindingService = struct {
             .commands = options.executor,
             .items = .empty,
             .resolved = .empty,
+            .aliases = null,
             .resolver = undefined,
             .service = undefined,
         };
 
+        try self.items.ensureTotalCapacity(self.allocator, sources.items.len);
         for (sources.items) |item| {
             const entry = try allocator.create(ResolvedKeybindingItem);
-            if (item.keybinding.chords.len == 1 and item.keybinding.chords[0] == .any) {
-                entry.* = try ResolvedKeybindingItem.initWildcard(
-                    allocator,
-                    item.command,
-                    item.command_args,
-                    item.when,
-                    true,
-                    item.extension_id,
-                    item.is_builtin_extension,
-                );
-                try self.items.append(self.allocator, entry);
-                continue;
-            }
-            const resolved_value = (try USLayoutResolvedKeybinding.resolveKeybinding(allocator, item.keybinding, bindingOS())) orelse {
+            const resolved_value = (try USLayoutResolvedKeybinding.resolveKeybinding(allocator, item.keybinding, target_os)) orelse {
                 allocator.destroy(entry);
                 continue;
             };
@@ -503,11 +538,20 @@ pub const KeybindingService = struct {
                 item.is_builtin_extension,
                 false,
             );
-            try self.items.append(self.allocator, entry);
+            self.items.appendAssumeCapacity(entry);
         }
         const item_ptrs = try self.arena.allocator().alloc(*const ResolvedKeybindingItem, self.items.items.len);
         for (self.items.items, 0..) |item, index| item_ptrs[index] = item;
-        self.resolver = try resolver_module.KeybindingResolver.init(allocator, item_ptrs, options.overrides);
+
+        const alias_rules = if (options.contributions) |contributions| contributions.getKeybindingAliases() else &.{};
+        if (alias_rules.len > 0) {
+            var aliased = try resolver_module.KeybindingResolver.applyAliases(allocator, item_ptrs, options.overrides, alias_rules);
+            errdefer aliased.deinit(allocator);
+            self.resolver = try resolver_module.KeybindingResolver.init(allocator, aliased.defaults, aliased.overrides);
+            self.aliases = aliased;
+        } else {
+            self.resolver = try resolver_module.KeybindingResolver.init(allocator, item_ptrs, options.overrides);
+        }
 
         self.service = AbstractKeybindingService.init(
             allocator,
@@ -516,9 +560,8 @@ pub const KeybindingService = struct {
                 .context = self,
                 .execute = executeCommand,
                 .execute_with_args = executeWithArgs,
-                .execute_with_wildcard = executeWithWildcardService,
             },
-            notificationService(self),
+            options.notification_service orelse notificationService(self),
             &self.resolver,
             self,
             resolveEvent,
@@ -526,6 +569,8 @@ pub const KeybindingService = struct {
             resolveUserBinding,
             hasFocus,
         );
+        self.service.custom_keybindings_count = options.overrides.len;
+        if (options.window_queue) |queue| self.service.attachWindowQueue(queue);
         return self;
     }
 
@@ -534,6 +579,7 @@ pub const KeybindingService = struct {
         if (self.references != 0) return;
         self.service.deinit();
         self.resolver.deinit();
+        if (self.aliases) |*aliased| aliased.deinit(self.allocator);
         for (self.items.items) |item| {
             item.deinit(self.allocator);
             self.allocator.destroy(item);
@@ -552,7 +598,9 @@ pub const KeybindingService = struct {
         self.allocator.destroy(self);
     }
 
-    /// Dispatches a decoded terminal key. Returns whether the key was consumed.
+    /// Dispatches a decoded terminal key. Returns whether the key was consumed
+    /// (preventDefault). Bubbling (`^command`) bindings execute without
+    /// consuming the event, matching upstream `AbstractKeybindingService`.
     pub fn dispatch(self: *KeybindingService, event: input.KeyEvent) bool {
         self.references += 1;
         defer self.deinit();
@@ -560,8 +608,9 @@ pub const KeybindingService = struct {
         // Paste content is text input, never a key press.
         if (event.from_paste) return false;
         const keyboard = keyboard_event.StandardKeyboardEvent.init(event.asKeyboardEvent());
-        const prevented = self.service.dispatchEventInContext(keyboard.interface(), getContext(self.context, event.target));
-        return prevented or self.last_command != null or self.service.inChordMode();
+        if (keyboard.key_code == .KEY_IN_COMPOSITION) return false;
+        var resolved = USLayoutResolvedKeybinding.StackSingleChord.init(bindingOS(), keyboard.toKeyCodeChord());
+        return self.service.dispatchResolvedEvent(resolved.interface(), getContext(self.context, event.target));
     }
 
     /// True while a multi-chord keybinding is partially typed. Hosts that
@@ -571,30 +620,14 @@ pub const KeybindingService = struct {
         return self.service.inChordMode();
     }
 
-    /// Dispatches a Minecode-only `<any>` wildcard binding after editor
-    /// contributions and concrete keybindings have declined the key.
-    pub fn dispatchWildcard(self: *KeybindingService, event: input.KeyEvent) bool {
-        self.references += 1;
-        defer self.deinit();
-        if (event.from_paste) return false;
-        const keyboard = keyboard_event.StandardKeyboardEvent.init(event.asKeyboardEvent());
-        if (keyboard.key_code == .KEY_IN_COMPOSITION or key_codes.isModifierKey(keyboard.key_code)) return false;
-        if (self.service.inChordMode()) return false;
-        var key = event;
-        self.last_command = null;
-        return self.service.dispatchWildcardEvent(getContext(self.context, event.target), @ptrCast(&key));
-    }
-
     /// Resolve the same key without consuming a chord or executing a command.
     pub fn softDispatch(self: *KeybindingService, event: input.KeyEvent) @import("../../../../platform/keybinding/common/keybindingResolver.zig").ResolutionResult {
         const resolver = @import("../../../../platform/keybinding/common/keybindingResolver.zig");
         if (event.from_paste) return resolver.no_matching_kb;
         const keyboard = keyboard_event.StandardKeyboardEvent.init(event.asKeyboardEvent());
         if (keyboard.key_code == .KEY_IN_COMPOSITION or key_codes.isModifierKey(keyboard.key_code)) return resolver.no_matching_kb;
-        // A lookup only needs the dispatch string. Keep it local to the event
-        // instead of allocating labels and retaining them in the service arena.
-        const chord = (USLayoutResolvedKeybinding.getDispatchStr(self.allocator, keyboard.toKeyCodeChord()) catch return resolver.no_matching_kb) orelse return resolver.no_matching_kb;
-        defer self.allocator.free(chord);
+        var chord_buf: [64]u8 = undefined;
+        const chord = USLayoutResolvedKeybinding.formatDispatchStr(&chord_buf, keyboard.toKeyCodeChord()) orelse return resolver.no_matching_kb;
         return self.service.softDispatchChordInContext(self.allocator, chord, getContext(self.context, event.target)) catch resolver.no_matching_kb;
     }
 
@@ -628,15 +661,11 @@ pub const KeybindingService = struct {
     fn resolveEvent(context: *anyopaque, _: Allocator, event: keybinding_mod.IKeyboardEvent) anyerror!?key_bindings.ResolvedKeybinding {
         const self: *KeybindingService = @ptrCast(@alignCast(context));
         const allocator = self.arena.allocator();
-        var encoded: u32 = @intCast(@backingInt(event.key_code));
-        if (event.ctrl) encoded |= key_codes.KeyMod.CtrlCmd;
-        if (event.shift) encoded |= key_codes.KeyMod.Shift;
-        if (event.alt) encoded |= key_codes.KeyMod.Alt;
         const resolved = (try USLayoutResolvedKeybinding.resolveKeybinding(allocator, .{ .chords = &.{.{ .key_code = .{
             .ctrl_key = event.ctrl,
             .shift_key = event.shift,
             .alt_key = event.alt,
-            .meta_key = false,
+            .meta_key = event.meta,
             .key_code = event.key_code,
         } }} }, bindingOS())) orelse return null;
         const held = try allocator.create(USLayoutResolvedKeybinding);
@@ -644,17 +673,22 @@ pub const KeybindingService = struct {
         return held.interface();
     }
 
-    fn resolveKeybinding(context: *anyopaque, _: Allocator, keybinding: key_bindings.Keybinding) anyerror![]key_bindings.ResolvedKeybinding {
+    fn resolveKeybinding(context: *anyopaque, out_allocator: Allocator, keybinding: key_bindings.Keybinding) anyerror![]key_bindings.ResolvedKeybinding {
         const self: *KeybindingService = @ptrCast(@alignCast(context));
-        const allocator = self.arena.allocator();
-        var resolved = (try USLayoutResolvedKeybinding.resolveKeybinding(allocator, keybinding, bindingOS())) orelse return &.{};
-        const result = try allocator.alloc(key_bindings.ResolvedKeybinding, 1);
-        result[0] = resolved.interface();
+        const arena = self.arena.allocator();
+        const resolved = (try USLayoutResolvedKeybinding.resolveKeybinding(arena, keybinding, bindingOS())) orelse return &.{};
+        const held = try arena.create(USLayoutResolvedKeybinding);
+        held.* = resolved;
+        const result = try out_allocator.alloc(key_bindings.ResolvedKeybinding, 1);
+        result[0] = held.interface();
         return result;
     }
 
-    fn resolveUserBinding(_: *anyopaque, _: Allocator, _: []const u8) anyerror![]key_bindings.ResolvedKeybinding {
-        return &.{};
+    fn resolveUserBinding(context: *anyopaque, out_allocator: Allocator, label: []const u8) anyerror![]key_bindings.ResolvedKeybinding {
+        const self: *KeybindingService = @ptrCast(@alignCast(context));
+        const parsed = (try keybinding_parser.KeybindingParser.parseKeybinding(out_allocator, label)) orelse return &.{};
+        defer key_bindings.freeChords(out_allocator, parsed);
+        return resolveKeybinding(self, out_allocator, parsed);
     }
 
     fn hasFocus(_: *anyopaque) bool {
@@ -665,43 +699,6 @@ pub const KeybindingService = struct {
 // The browser-shaped source event and the faithful `StandardKeyboardEvent`
 // live in `src/vs/base/browser/keyboardEvent.zig`; the service above only
 // adapts its ported platform event shape.
-
-fn executeWithWildcardService(context: *anyopaque, id: []const u8, args: ?*const std.json.Value, payload: ?*const anyopaque) !bool {
-    const self: *KeybindingService = @ptrCast(@alignCast(context));
-    self.last_command = id;
-    const execute = self.commands.execute_with_wildcard orelse return false;
-    return execute(self.commands.context, id, args, payload);
-}
-
-/// JSON contract for ordinary (non-built-in) commands matched by an `<any>`
-/// binding: one object containing the binding's static args and decoded key.
-pub fn wildcardTriggerJson(allocator: Allocator, payload: ?*const anyopaque, args: ?*const std.json.Value) !std.json.Value {
-    var object = std.json.ObjectMap{};
-    try object.put(allocator, "args", if (args) |value| try configuration.cloneValue(allocator, value.*) else .null);
-    const key_object = if (payload) |opaque_payload| blk: {
-        const event: *const input.KeyEvent = @ptrCast(@alignCast(opaque_payload));
-        var key = std.json.ObjectMap{};
-        try key.put(allocator, "key", .{ .string = @tagName(event.key) });
-        switch (event.key) {
-            .char => |codepoint| {
-                var buffer: [4]u8 = undefined;
-                const encoded_len = std.unicode.utf8Encode(codepoint, &buffer) catch 0;
-                try key.put(allocator, "char", .{ .string = try allocator.dupe(u8, buffer[0..encoded_len]) });
-            },
-            .text => |text| try key.put(allocator, "text", .{ .string = text }),
-            else => {},
-        }
-        var mods = std.json.ObjectMap{};
-        try mods.put(allocator, "ctrl", .{ .bool = event.mods.ctrl });
-        try mods.put(allocator, "shift", .{ .bool = event.mods.shift });
-        try mods.put(allocator, "alt", .{ .bool = event.mods.alt });
-        try key.put(allocator, "mods", .{ .object = mods });
-        try key.put(allocator, "from_paste", .{ .bool = event.from_paste });
-        break :blk std.json.Value{ .object = key };
-    } else std.json.Value.null;
-    try object.put(allocator, "key", key_object);
-    return .{ .object = object };
-}
 
 fn notificationService(service: *KeybindingService) notification_mod.INotificationService {
     return .{
@@ -817,10 +814,10 @@ pub const ExtensionKeybindings = struct {
         const command_value = object.get("command") orelse return;
         if (command_value != .string or command_value.string.len == 0) return;
 
-        const platform_key = switch (@import("builtin").os.tag) {
-            .macos => "mac",
-            .windows => "win",
-            else => "linux",
+        const platform_key = switch (bindingOS()) {
+            .Macintosh => "mac",
+            .Windows => "win",
+            .Linux => "linux",
         };
         var key_value: ?[]const u8 = null;
         if (object.get(platform_key)) |specific| {

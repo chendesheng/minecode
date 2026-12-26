@@ -60,6 +60,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 }
             }
             try std.testing.expect(saw_enable and saw_disable);
+            workbench.quick_access.controller.hide();
 
             try workbench.commands.execute("vim.enable");
             try std.testing.expect(runtime.isEnabled());

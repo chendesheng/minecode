@@ -203,13 +203,17 @@ pub const IWorkspaceService = struct {
     }
 };
 
+pub const CommandArgument = @import("../../../platform/commands/common/commands.zig").CommandArgument;
+pub const TypeCommandArgs = @import("../../../platform/commands/common/commands.zig").TypeCommandArgs;
+
 pub const CommandHandler = struct {
     category: []const u8 = "",
     context: *anyopaque,
     run: *const fn (context: *anyopaque) anyerror!void,
-    /// Minecode wildcard-keybinding entry point. Receives the original decoded
-    /// key event and the binding's static args; returns whether it consumed it.
-    run_with_key_event: ?*const fn (context: *anyopaque, event: *const KeyInputEvent, args: ?*const std.json.Value) anyerror!bool = null,
+    run_with_argument: ?*const fn (context: *anyopaque, argument: CommandArgument) anyerror!void = null,
+    /// When false, registers on the command stack without adding a Command
+    /// Palette entry (used for internal overrides like `"type"`).
+    show_in_palette: bool = true,
 };
 
 pub const LocationLink = @import("../../../editor/common/languages.zig").LocationLink;
@@ -228,6 +232,7 @@ pub const ICommandService = struct {
     context: *anyopaque,
     register_fn: *const fn (context: *anyopaque, id: []const u8, label: []const u8, handler: CommandHandler) anyerror!IDisposable,
     execute_fn: *const fn (context: *anyopaque, id: []const u8) anyerror!bool,
+    execute_with_argument_fn: ?*const fn (context: *anyopaque, id: []const u8, argument: CommandArgument) anyerror!bool = null,
 
     pub fn requestLocationProvider(self: ICommandService, arena: Allocator, id: []const u8, model: *TextModel, position: Position, callback: LocationProviderCallback) !?IDisposable {
         if (self.request_locations_fn) |request| return request(self.context, arena, id, model, position, callback);
@@ -245,6 +250,10 @@ pub const ICommandService = struct {
     }
     pub fn execute(self: ICommandService, id: []const u8) !bool {
         return self.execute_fn(self.context, id);
+    }
+    pub fn executeWithArgument(self: ICommandService, id: []const u8, argument: CommandArgument) !bool {
+        if (self.execute_with_argument_fn) |call| return call(self.context, id, argument);
+        return self.execute(id);
     }
 };
 

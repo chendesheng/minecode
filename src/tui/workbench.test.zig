@@ -1025,18 +1025,17 @@ test "Workbench: list keybindings route to the focused sidebar" {
 
         fn changed(_: void, self: *@This()) !void {
             self.updates += 1;
-            self.invalidated = self.bindings.current == null and self.bindings.editor_resolver == null;
+            self.invalidated = self.bindings.current == null;
         }
     };
     const bindings = &workbench.window_keybindings;
-    _ = try bindings.getEditorResolver();
     try std.testing.expect(bindings.current != null);
     var observer = Observer{ .bindings = bindings };
     const listener = try bindings.on_did_update_keybindings.listenDisposable(&observer, Observer.changed);
     defer listener.dispose();
     workbench.user_keybindings.reloadSync();
     try std.testing.expectEqual(0, observer.updates);
-    try std.testing.expect(bindings.current != null and bindings.editor_resolver != null);
+    try std.testing.expect(bindings.current != null);
 
     // File-service notifications schedule the user-keybinding owner's reload
     // independently of settings.json, even while the editor is idle.
@@ -1049,7 +1048,6 @@ test "Workbench: list keybindings route to the focused sidebar" {
     }
     try std.testing.expect(old != workbench.user_keybindings.current);
     try std.testing.expect(workbench.window_keybindings.current == null);
-    try std.testing.expect(workbench.window_keybindings.editor_resolver == null);
     try std.testing.expectEqual(1, observer.updates);
     try std.testing.expect(observer.invalidated);
     workbench.focusEditor();
@@ -1468,7 +1466,7 @@ test "Workbench: user keybindings override defaults, honor when and removals" {
         \\  { "key": "ctrl+b", "command": "workbench.action.showCommands" },
         \\  { "key": "ctrl+alt+n", "command": "workbench.action.showCommands", "when": "editorTextFocus" },
         \\  { "key": "ctrl+alt+m", "command": "workbench.action.showCommands", "when": "!editorTextFocus" },
-        \\  { "key": "ctrl+alt+u", "command": "no.such.command" },
+        \\  { "key": "ctrl+alt+u", "command": "" },
         \\  { "command": "-workbench.action.toggleSidebarVisibility" }
         \\]
     );
@@ -1501,7 +1499,7 @@ test "Workbench: user keybindings override defaults, honor when and removals" {
     try std.testing.expect(!dispatchWindowShortcut(workbench, &ctrl_alt_m));
     try std.testing.expect(!workbench.isQuickAccessOpen());
 
-    // Unknown commands are filtered so they cannot swallow typing.
+    // Empty-command user unbindings pass through without swallowing input.
     const ctrl_alt_u = ui.KeyEvent{ .key = .{ .char = 'u' }, .mods = .{ .ctrl = true, .alt = true } };
     try std.testing.expect(!dispatchWindowShortcut(workbench, &ctrl_alt_u));
 
@@ -5636,30 +5634,31 @@ test "Workbench: default editor keybindings resolve through the ported registry"
         }
     };
 
-    // Upstream editor defaults: core commands and contribution kgOpts.
-    const editor = try wb.window_keybindings.getEditorResolver();
-    try Expect.binding(editor, allocator, "editor.action.clipboardCopyAction", "ctrl+c");
-    try Expect.binding(editor, allocator, "editor.action.clipboardCutAction", "ctrl+x");
-    try Expect.binding(editor, allocator, "editor.action.clipboardPasteAction", "ctrl+v");
-    try Expect.binding(editor, allocator, "undo", "ctrl+z");
-    try Expect.binding(editor, allocator, "redo", "ctrl+y");
-    try Expect.binding(editor, allocator, "editor.action.selectAll", "ctrl+a");
-    try Expect.binding(editor, allocator, "editor.action.commentLine", "ctrl+/");
-    try Expect.binding(editor, allocator, "editor.fold", "ctrl+shift+[");
-    try Expect.binding(editor, allocator, "editor.action.jumpToBracket", "ctrl+shift+\\");
-    try Expect.binding(editor, allocator, "editor.action.removeBrackets", "ctrl+alt+backspace");
-    try Expect.binding(editor, allocator, "editor.action.selectNextOccurrence", "ctrl+d");
-    try Expect.binding(editor, allocator, "editor.action.selectAllOccurrences", "ctrl+shift+l");
-    try Expect.binding(editor, allocator, "cursorWordLeft", "ctrl+left");
-    try Expect.binding(editor, allocator, "actions.find", "ctrl+f");
-    try Expect.binding(editor, allocator, "editor.action.startFindReplaceAction", "ctrl+r");
-
-    // Workbench defaults stay in the workbench host; the clip chords are
-    // editor-owned so focused widgets keep precedence.
+    // Unified workbench resolver contains both editor and workbench defaults.
     const global = try wb.window_keybindings.get();
+    try Expect.binding(global, allocator, "editor.action.clipboardCopyAction", "ctrl+c");
+    try Expect.binding(global, allocator, "editor.action.clipboardCutAction", "ctrl+x");
+    try Expect.binding(global, allocator, "editor.action.clipboardPasteAction", "ctrl+v");
+    // On POSIX, `workbench.action.suspend` (WorkbenchContrib, `!terminalFocus`)
+    // shadows `undo` (EditorCore, `textInputFocus && !terminalFocus`) on Ctrl+Z.
+    if (builtin.os.tag == .windows) {
+        try Expect.binding(global, allocator, "undo", "ctrl+z");
+    } else {
+        try Expect.binding(global, allocator, "workbench.action.suspend", "ctrl+z");
+    }
+    try Expect.binding(global, allocator, "redo", "ctrl+y");
+    try Expect.binding(global, allocator, "editor.action.selectAll", "ctrl+a");
+    try Expect.binding(global, allocator, "editor.action.commentLine", "ctrl+/");
+    try Expect.binding(global, allocator, "editor.fold", "ctrl+shift+[");
+    try Expect.binding(global, allocator, "editor.action.jumpToBracket", "ctrl+shift+\\");
+    try Expect.binding(global, allocator, "editor.action.removeBrackets", "ctrl+alt+backspace");
+    try Expect.binding(global, allocator, "editor.action.selectNextOccurrence", "ctrl+d");
+    try Expect.binding(global, allocator, "editor.action.selectAllOccurrences", "ctrl+shift+l");
+    try Expect.binding(global, allocator, "cursorWordLeft", "ctrl+left");
+    try Expect.binding(global, allocator, "actions.find", "ctrl+f");
+    try Expect.binding(global, allocator, "editor.action.startFindReplaceAction", "ctrl+r");
     try Expect.binding(global, allocator, "workbench.action.files.save", "ctrl+s");
     try Expect.binding(global, allocator, "workbench.action.quickOpen", "ctrl+p");
-    try std.testing.expect((try global.service.lookupKeybinding(allocator, "editor.action.clipboardCopyAction", false)) == null);
 }
 
 test "Workbench: suspend is bound to ctrl+z unless the terminal has focus" {

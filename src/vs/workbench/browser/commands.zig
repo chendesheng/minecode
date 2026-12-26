@@ -49,7 +49,7 @@ pub const CommandRegistry = struct {
         return .{
             .allocator = allocator,
             .menus = actions.MenuRegistry.init(allocator),
-            .bindings = KeybindingsRegistry.init(allocator),
+            .bindings = KeybindingsRegistry.initForOS(allocator, @import("../services/keybinding/browser/keybindingService.zig").bindingOS()),
             .platform = platform_commands.CommandRegistry.init(allocator),
             .on_did_change_commands = .init(allocator),
         };

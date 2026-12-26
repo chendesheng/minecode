@@ -35,7 +35,16 @@ pub const show_or_focus_hover_action = blk: {
     break :blk action;
 };
 
-pub const hide_hover_action = EditorCommand.action(.{ .id = ids.HIDE_HOVER_ACTION_ID, .title = "Hide Hover" }, false, hide);
+pub const hide_hover_action = blk: {
+    var action = EditorCommand.action(.{ .id = ids.HIDE_HOVER_ACTION_ID, .title = "Hide Hover" }, false, hide);
+    action.keybindings = &.{.{
+        .id = ids.HIDE_HOVER_ACTION_ID,
+        .weight = @backingInt(keybindings.KeybindingWeight.EditorContrib),
+        .when = &hover_visible,
+        .bindings = .{ .primary = @backingInt(codes.KeyCode.Escape) },
+    }};
+    break :blk action;
+};
 pub const scroll_actions = [_]actions.Action2{
     scrollAction(ids.SCROLL_UP_HOVER_ACTION_ID, "Scroll Up Hover", "Scroll up the editor hover.", .UpArrow, null, .scrollUp),
     scrollAction(ids.SCROLL_DOWN_HOVER_ACTION_ID, "Scroll Down Hover", "Scroll down the editor hover.", .DownArrow, null, .scrollDown),

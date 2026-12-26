@@ -237,107 +237,81 @@ test "KeybindingService: soft and real dispatch share the original event target"
     try testing.expectEqual(1, counter.calls);
 }
 
-test "keybindingService: wildcard dispatch delivers the key event and static args" {
+test "keybindingService: bubbling (^command) runs without preventing default" {
     const ui = @import("ui");
-    const Capture = struct {
+    const Counter = struct {
         calls: usize = 0,
-        command: ?[]const u8 = null,
-        args: ?*const std.json.Value = null,
-        event: ?ui.KeyEvent = null,
-        consumed: bool = true,
-
-        fn execute(_: *anyopaque, _: []const u8) !void {}
-        fn executeWildcard(ctx: *anyopaque, command_id: []const u8, args: ?*const std.json.Value, payload: ?*const anyopaque) !bool {
+        fn execute(ctx: *anyopaque, _: []const u8) !void {
             const self: *@This() = @ptrCast(@alignCast(ctx));
             self.calls += 1;
-            self.command = command_id;
-            self.args = args;
-            self.event = @as(*const ui.KeyEvent, @ptrCast(@alignCast(payload.?))).*;
-            return self.consumed;
         }
     };
-    var capture = Capture{};
-    var args_value = std.json.Value{ .integer = 1 };
-    const allocator = testing.allocator;
-    const wildcard = try allocator.create(ResolvedKeybindingItem);
-    defer {
-        wildcard.deinit(allocator);
-        allocator.destroy(wildcard);
-    }
-    wildcard.* = try ResolvedKeybindingItem.initWildcard(allocator, "wild", &args_value, null, false, null, false);
-    const overrides = [_]*const ResolvedKeybindingItem{wildcard};
+    var counter = Counter{};
+    const service = try KeybindingService.init(testing.allocator, &.{.{
+        .id = "^spy.command",
+        .weight = 200,
+        .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyK) },
+    }}, .{ .context = &counter, .execute = Counter.execute });
+    defer service.deinit();
 
-    const service = try KeybindingService.initWithOptions(allocator, .{
+    const key = ui.KeyEvent{ .key = .{ .char = 'k' }, .mods = .{ .ctrl = true } };
+    try testing.expect(!service.dispatch(key));
+    try testing.expectEqual(@as(usize, 1), counter.calls);
+    try testing.expectEqualStrings("spy.command", service.lastCommand().?);
+}
+
+test "keybindingService: resolveUserBinding, aliases, and zero-leak dispatch" {
+    const ui = @import("ui");
+    const Counter = struct {
+        last: ?[]const u8 = null,
+        calls: usize = 0,
+        fn execute(ctx: *anyopaque, id: []const u8) !void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.last = id;
+            self.calls += 1;
+        }
+    };
+    var counter = Counter{};
+    var registry = keybindings_registry.KeybindingsRegistry.initForOS(testing.allocator, keybinding_mod.bindingOS());
+    defer registry.deinit();
+    _ = try registry.registerKeybindingRule(.{
+        .id = "source.cmd",
+        .weight = 200,
+        .bindings = .{ .primary = key_codes.KeyMod.CtrlCmd | @backingInt(key_codes.KeyCode.KeyL) },
+    });
+    const alias_when = contextkey.Expr{ .Defined = "aliasActive" };
+    try registry.registerKeybindingAlias(.{
+        .command = "alias.cmd",
+        .source = "source.cmd",
+        .when = &alias_when,
+    });
+
+    const service = try KeybindingService.initWithOptions(testing.allocator, .{
         .rules = &.{},
-        .executor = .{
-            .context = &capture,
-            .execute = Capture.execute,
-            .execute_with_wildcard = Capture.executeWildcard,
-        },
-        .overrides = &overrides,
+        .contributions = &registry,
+        .executor = .{ .context = &counter, .execute = Counter.execute },
     });
     defer service.deinit();
 
-    const star = ui.KeyEvent{ .key = .{ .char = '*' }, .mods = .{ .ctrl = true, .shift = true } };
-    try testing.expect(service.dispatchWildcard(star));
-    try testing.expectEqual(@as(usize, 1), capture.calls);
-    try testing.expectEqualStrings("wild", capture.command.?);
-    try testing.expect(capture.args == &args_value);
-    try testing.expect(capture.event.?.key == .char and capture.event.?.key.char == '*');
-    try testing.expect(capture.event.?.mods.ctrl and capture.event.?.mods.shift);
+    // Alias resolves when its condition holds and falls back to source otherwise.
+    const ctrl_l = ui.KeyEvent{ .key = .{ .char = 'l' }, .mods = .{ .ctrl = true } };
+    try testing.expect(service.dispatch(ctrl_l));
+    try testing.expectEqualStrings("source.cmd", counter.last.?);
+    const alias_key = try service.context.createKey("aliasActive", .{ .boolean = true });
+    alias_key.set(.{ .boolean = true });
+    try testing.expect(service.dispatch(ctrl_l));
+    try testing.expectEqualStrings("alias.cmd", counter.last.?);
 
-    // A concrete/window dispatch does not run the wildcard phase.
-    try testing.expect(!service.dispatch(star));
-    try testing.expectEqual(@as(usize, 1), capture.calls);
-    try testing.expectEqual(.NoMatchingKb, service.softDispatch(star).kind);
+    // dispatchByUserSettingsLabel resolves via resolveUserBinding.
+    try service.service.dispatchByUserSettingsLabel("ctrl+l");
+    try testing.expectEqual(@as(usize, 3), counter.calls);
 
-    // A paste event is text input, not a wildcard key.
-    var paste = star;
-    paste.from_paste = true;
-    try testing.expect(!service.dispatchWildcard(paste));
-    try testing.expectEqual(@as(usize, 1), capture.calls);
-
-    // Unconsumed wildcard commands let editor defaults handle the key.
-    capture.consumed = false;
-    try testing.expect(!service.dispatchWildcard(star));
-    try testing.expectEqual(@as(usize, 2), capture.calls);
-}
-
-test "userKeybindings: <any> entries load as wildcard bindings and removals" {
-    const allocator = testing.allocator;
-    const io = testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.writeFile(io, .{ .sub_path = "keybindings.json", .data =
-        \\[
-        \\  { "key": "<any>", "command": "wild", "when": "editorTextFocus" },
-        \\  { "key": "<any>", "command": "-wild" }
-        \\]
-    });
-    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const path_len = try tmp.dir.realPathFile(io, "keybindings.json", &path_buffer);
-    const loaded = try @import("../../browser/userKeybindings.zig").UserKeybindings.load(allocator, io, &.{path_buffer[0..path_len]});
-    defer loaded.deinit();
-    try testing.expectEqual(@as(usize, 1), loaded.userItems().len);
-    try testing.expect(loaded.userItems()[0].is_wildcard);
-    try testing.expect(loaded.userItems()[0].when != null);
-    try testing.expectEqual(@as(usize, 1), loaded.removals().len);
-    try testing.expect(loaded.removals()[0].is_wildcard);
-    try testing.expectEqualStrings("-wild", loaded.removals()[0].command.?);
-}
-
-test "keybindingService: wildcard trigger JSON encodes key and static args" {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-    var static_args = std.json.Value{ .integer = 7 };
-    var event = @import("ui").KeyEvent{ .key = .{ .char = '*' }, .mods = .{ .ctrl = true } };
-    const trigger = try keybinding_mod.wildcardTriggerJson(allocator, @ptrCast(&event), &static_args);
-    const object = trigger.object;
-    try testing.expectEqual(@as(i64, 7), object.get("args").?.integer);
-    const key = object.get("key").?.object;
-    try testing.expectEqualStrings("char", key.get("key").?.string);
-    try testing.expectEqualStrings("*", key.get("char").?.string);
-    try testing.expect(key.get("mods").?.object.get("ctrl").?.bool);
-    try testing.expect(!key.get("mods").?.object.get("alt").?.bool);
+    // Repeated dispatch and softDispatch do not grow the service arena.
+    const before_arena = service.arena.queryCapacity();
+    const unmatched = ui.KeyEvent{ .key = .{ .char = 'x' } };
+    for (0..256) |_| {
+        try testing.expect(!service.dispatch(unmatched));
+        try testing.expectEqual(.NoMatchingKb, service.softDispatch(unmatched).kind);
+    }
+    try testing.expectEqual(before_arena, service.arena.queryCapacity());
 }

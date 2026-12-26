@@ -163,6 +163,99 @@ fn stateFrom(context: *anyopaque) *HelixExtensionState {
     return @ptrCast(@alignCast(context));
 }
 
+const HelixKeySpec = struct {
+    key: []const u8,
+    arg: []const u8,
+    when: []const u8,
+};
+
+const helix_when_any = "editorTextFocus && !suggestWidgetVisible && !inlineSuggestionVisible && !editorHoverFocused && !inSnippetMode";
+const helix_when_insert_suggest_aware = "editorTextFocus && !inlineSuggestionVisible && !editorHoverFocused && !inSnippetMode";
+const helix_when_insert = "editorTextFocus && helix.mode == 'insert' && !suggestWidgetVisible && !inlineSuggestionVisible && !editorHoverFocused && !inSnippetMode";
+const helix_when_normal = "editorTextFocus && helix.mode != 'insert'";
+
+const helix_keybindings = [_]HelixKeySpec{
+    // Mode-agnostic editing & navigation keys
+    .{ .key = "escape", .arg = "escape", .when = helix_when_any },
+    .{ .key = "enter", .arg = "enter", .when = helix_when_insert_suggest_aware },
+    .{ .key = "backspace", .arg = "backspace", .when = helix_when_any },
+    .{ .key = "delete", .arg = "delete", .when = helix_when_any },
+    .{ .key = "left", .arg = "left", .when = helix_when_any },
+    .{ .key = "right", .arg = "right", .when = helix_when_any },
+    .{ .key = "up", .arg = "up", .when = helix_when_any },
+    .{ .key = "down", .arg = "down", .when = helix_when_any },
+    .{ .key = "home", .arg = "home", .when = helix_when_any },
+    .{ .key = "end", .arg = "end", .when = helix_when_any },
+    .{ .key = "pageup", .arg = "pageup", .when = helix_when_any },
+    .{ .key = "pagedown", .arg = "pagedown", .when = helix_when_any },
+    .{ .key = "tab", .arg = "tab", .when = helix_when_insert_suggest_aware },
+    // Insert mode keys
+    .{ .key = "shift+tab", .arg = "shift+tab", .when = helix_when_insert },
+    .{ .key = "alt+backspace", .arg = "alt+backspace", .when = helix_when_insert },
+    .{ .key = "alt+delete", .arg = "alt+delete", .when = helix_when_insert },
+    .{ .key = "ctrl+w", .arg = "ctrl+w", .when = helix_when_insert },
+    .{ .key = "ctrl+u", .arg = "ctrl+u", .when = helix_when_insert },
+    .{ .key = "ctrl+k", .arg = "ctrl+k", .when = helix_when_insert },
+    .{ .key = "ctrl+r", .arg = "ctrl+r", .when = helix_when_insert },
+    .{ .key = "ctrl+s", .arg = "ctrl+s", .when = helix_when_insert },
+    .{ .key = "ctrl+d", .arg = "ctrl+d", .when = helix_when_insert },
+    .{ .key = "ctrl+h", .arg = "ctrl+h", .when = helix_when_insert },
+    .{ .key = "ctrl+j", .arg = "ctrl+j", .when = helix_when_insert },
+    .{ .key = "ctrl+c", .arg = "ctrl+c", .when = helix_when_insert },
+    .{ .key = "ctrl+x", .arg = "ctrl+x", .when = helix_when_insert },
+    .{ .key = "alt+d", .arg = "alt+d", .when = helix_when_insert },
+    .{ .key = "alt+`", .arg = "alt+`", .when = helix_when_insert },
+    // Normal / select / minor-mode Ctrl commands
+    .{ .key = "ctrl+w", .arg = "ctrl+w", .when = helix_when_normal },
+    .{ .key = "ctrl+z", .arg = "ctrl+z", .when = helix_when_normal },
+    .{ .key = "ctrl+s", .arg = "ctrl+s", .when = helix_when_normal },
+    .{ .key = "ctrl+c", .arg = "ctrl+c", .when = helix_when_normal },
+    .{ .key = "ctrl+r", .arg = "ctrl+r", .when = helix_when_normal },
+    .{ .key = "ctrl+o", .arg = "ctrl+o", .when = helix_when_normal },
+    .{ .key = "ctrl+i", .arg = "ctrl+i", .when = helix_when_normal },
+    .{ .key = "ctrl+a", .arg = "ctrl+a", .when = helix_when_normal },
+    .{ .key = "ctrl+x", .arg = "ctrl+x", .when = helix_when_normal },
+    .{ .key = "ctrl+d", .arg = "ctrl+d", .when = helix_when_normal },
+    .{ .key = "ctrl+u", .arg = "ctrl+u", .when = helix_when_normal },
+    .{ .key = "ctrl+f", .arg = "ctrl+f", .when = helix_when_normal },
+    .{ .key = "ctrl+b", .arg = "ctrl+b", .when = helix_when_normal },
+    // Normal / select Alt arrow & structural/selection commands
+    .{ .key = "alt+left", .arg = "alt+left", .when = helix_when_normal },
+    .{ .key = "alt+right", .arg = "alt+right", .when = helix_when_normal },
+    .{ .key = "alt+up", .arg = "alt+up", .when = helix_when_normal },
+    .{ .key = "alt+down", .arg = "alt+down", .when = helix_when_normal },
+    .{ .key = "alt+shift+down", .arg = "alt+shift+down", .when = helix_when_normal },
+    .{ .key = "alt+.", .arg = "alt+.", .when = helix_when_normal },
+    .{ .key = "alt+;", .arg = "alt+;", .when = helix_when_normal },
+    .{ .key = "alt+shift+;", .arg = "alt+:", .when = helix_when_normal },
+    .{ .key = "alt+u", .arg = "alt+u", .when = helix_when_normal },
+    .{ .key = "alt+shift+u", .arg = "alt+U", .when = helix_when_normal },
+    .{ .key = "alt+b", .arg = "alt+b", .when = helix_when_normal },
+    .{ .key = "alt+e", .arg = "alt+e", .when = helix_when_normal },
+    .{ .key = "alt+n", .arg = "alt+n", .when = helix_when_normal },
+    .{ .key = "alt+p", .arg = "alt+p", .when = helix_when_normal },
+    .{ .key = "alt+a", .arg = "alt+a", .when = helix_when_normal },
+    .{ .key = "alt+shift+i", .arg = "alt+I", .when = helix_when_normal },
+    .{ .key = "alt+o", .arg = "alt+o", .when = helix_when_normal },
+    .{ .key = "alt+i", .arg = "alt+i", .when = helix_when_normal },
+    .{ .key = "alt+shift+\\", .arg = "alt+|", .when = helix_when_normal },
+    .{ .key = "alt+shift+1", .arg = "alt+!", .when = helix_when_normal },
+    .{ .key = "alt+,", .arg = "alt+,", .when = helix_when_normal },
+    .{ .key = "alt+shift+c", .arg = "alt+C", .when = helix_when_normal },
+    .{ .key = "alt+shift+k", .arg = "alt+K", .when = helix_when_normal },
+    .{ .key = "alt+shift+9", .arg = "alt+(", .when = helix_when_normal },
+    .{ .key = "alt+shift+0", .arg = "alt+)", .when = helix_when_normal },
+    .{ .key = "alt+shift+j", .arg = "alt+J", .when = helix_when_normal },
+    .{ .key = "alt+d", .arg = "alt+d", .when = helix_when_normal },
+    .{ .key = "alt+c", .arg = "alt+c", .when = helix_when_normal },
+    .{ .key = "alt+x", .arg = "alt+x", .when = helix_when_normal },
+    .{ .key = "alt+s", .arg = "alt+s", .when = helix_when_normal },
+    .{ .key = "alt+-", .arg = "alt+-", .when = helix_when_normal },
+    .{ .key = "alt+shift+-", .arg = "alt+_", .when = helix_when_normal },
+    .{ .key = "alt+shift+8", .arg = "alt+*", .when = helix_when_normal },
+    .{ .key = "alt+`", .arg = "alt+`", .when = helix_when_normal },
+};
+
 fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
     const state = stateFrom(context);
     state.context = api.*;
@@ -186,11 +279,17 @@ fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
             }.run,
         }));
     }
+    api.disposables.add(try api.commands.register("type", "", .{
+        .context = state,
+        .run = noopCommand,
+        .run_with_argument = handleTypeCommand,
+        .show_in_palette = false,
+    }));
     api.disposables.add(try api.commands.register("helix.key", "Helix: Key", .{
         .category = "Helix",
         .context = state,
         .run = noopCommand,
-        .run_with_key_event = handleWildcardKey,
+        .run_with_argument = handleKeyCommand,
     }));
     const status = try api.window.createStatusEntry("helix.status", "Helix", .{
         .key_handler = .{ .context = state, .handle = handleKey, .reset = resetInteraction },
@@ -202,7 +301,14 @@ fn activate(context: *anyopaque, api: *const IExtensionContext) anyerror!void {
     api.disposables.add(pending.disposable());
     api.disposables.add(try api.editors.registerSelectionFormatter(formatSelection));
     if (api.keybindings) |keybindings| {
-        api.disposables.add(try keybindings.register(.{ .command = "helix.key", .key = "<any>" }));
+        for (helix_keybindings) |spec| {
+            api.disposables.add(try keybindings.register(.{
+                .command = "helix.key",
+                .key = spec.key,
+                .when = spec.when,
+                .args = .{ .string = spec.arg },
+            }));
+        }
     }
     api.disposables.add(try api.editors.onDidChangeActiveEditor(.{
         .context = state,
@@ -243,8 +349,33 @@ fn resetInteraction(context: *anyopaque) void {
 
 fn noopCommand(_: *anyopaque) anyerror!void {}
 
-fn handleWildcardKey(context: *anyopaque, event: *const extension_api.KeyInputEvent, _: ?*const std.json.Value) anyerror!bool {
-    return handleKey(context, event);
+fn handleTypeCommand(context: *anyopaque, argument: extension_api.CommandArgument) anyerror!void {
+    const state = stateFrom(context);
+    const text = modal_adapter.typeTextFromArgument(argument) orelse return;
+    if (text.len == 0) return;
+    const event: extension_api.KeyInputEvent = if (std.unicode.utf8ByteSequenceLength(text[0]) catch 0 == text.len)
+        .{ .key = .{ .char = std.unicode.utf8Decode(text) catch return } }
+    else
+        .{ .key = .{ .text = text } };
+    const editor = state.context.editors.activeTextEditor() orelse return;
+    const engine = try state.engineFor(editor);
+    const consumed = engine.handleKey(&event) catch |err| {
+        var buffer: [128]u8 = undefined;
+        const msg = std.fmt.bufPrint(&buffer, "Helix: {s}", .{@errorName(err)}) catch "Helix error";
+        state.context.window.setMessage(msg);
+        state.updateStatus();
+        return;
+    };
+    state.updateStatus();
+    if (!consumed) {
+        _ = try state.context.commands.executeWithArgument("default:type", argument);
+    }
+}
+
+fn handleKeyCommand(context: *anyopaque, argument: extension_api.CommandArgument) anyerror!void {
+    const name = modal_adapter.keyNameFromArgument(argument) orelse return;
+    const event = modal_adapter.keyInputEventFromName(name) orelse return;
+    _ = try handleKey(context, &event);
 }
 
 fn handleKey(context: *anyopaque, event: *const extension_api.KeyInputEvent) anyerror!bool {

@@ -31,8 +31,6 @@ pub const ResolutionResult = struct {
     isUser: bool = false,
     /// An unmatched continuation must still reach the resolver to cancel.
     inChordMode: bool = false,
-    /// True when this result came from the Minecode-only `<any>` fallback.
-    wildcard: bool = false,
 };
 
 pub const no_matching_kb = ResolutionResult{ .kind = .NoMatchingKb };
@@ -68,20 +66,13 @@ pub const KeybindingResolver = struct {
     defaultBoundCommands: std.StringHashMap(bool),
     map: std.StringHashMap(std.ArrayList(*const ResolvedKeybindingItem)),
     lookupMap: std.StringHashMap(std.ArrayList(*const ResolvedKeybindingItem)),
-    wildcard_items: std.ArrayList(*const ResolvedKeybindingItem),
-    ownedKeys: std.ArrayList([]u8),
+    regex_cache: contextkey.CompiledRegexCache,
 
     pub fn init(allocator: Allocator, default_keybindings: ItemList, overrides: ItemList) !KeybindingResolver {
-        var combined: ArrayList(?*const ResolvedKeybindingItem) = .empty;
-        defer combined.deinit(allocator);
-        for (default_keybindings) |item| try combined.append(allocator, item);
-        for (overrides) |item| try combined.append(allocator, item);
-
-        var rules: std.ArrayList(*const ResolvedKeybindingItem) = .empty;
+        var rules = try ArrayList(*const ResolvedKeybindingItem).initCapacity(allocator, default_keybindings.len + overrides.len);
         defer rules.deinit(allocator);
-        for (combined.items) |maybe| {
-            if (maybe) |item| try rules.append(allocator, item);
-        }
+        rules.appendSliceAssumeCapacity(default_keybindings);
+        rules.appendSliceAssumeCapacity(overrides);
 
         const merged = try handleRemovals(allocator, rules.items);
         errdefer allocator.free(merged);
@@ -93,8 +84,7 @@ pub const KeybindingResolver = struct {
             .defaultBoundCommands = std.StringHashMap(bool).init(allocator),
             .map = std.StringHashMap(std.ArrayList(*const ResolvedKeybindingItem)).init(allocator),
             .lookupMap = std.StringHashMap(std.ArrayList(*const ResolvedKeybindingItem)).init(allocator),
-            .wildcard_items = .empty,
-            .ownedKeys = .empty,
+            .regex_cache = contextkey.CompiledRegexCache.init(allocator),
         };
         errdefer resolver.deinit();
 
@@ -106,15 +96,12 @@ pub const KeybindingResolver = struct {
         }
 
         for (merged) |item| {
+            if (item.chords.len == 0) continue; // unbound
             const when = if (item.when) |expression| expression.substituteConstants() else null;
             if (when) |expression| {
                 if (std.meta.activeTag(expression.*) == .False) continue;
+                try resolver.regex_cache.precompileExpr(expression);
             }
-            if (item.is_wildcard) {
-                try resolver.wildcard_items.append(allocator, item);
-                continue;
-            }
-            if (item.chords.len == 0) continue; // unbound
             try resolver.addKeyPress(item.chords[0], item);
         }
 
@@ -130,97 +117,82 @@ pub const KeybindingResolver = struct {
         while (lookup_iterator.next()) |list| list.deinit(self.allocator);
         self.lookupMap.deinit();
 
-        for (self.ownedKeys.items) |key| self.allocator.free(key);
-        self.ownedKeys.deinit(self.allocator);
-
-        self.wildcard_items.deinit(self.allocator);
+        self.regex_cache.deinit();
         self.defaultBoundCommands.deinit();
         self.allocator.free(self.keybindings);
         self.keybindings = &.{};
     }
 
     pub fn resolve(
-        self: *KeybindingResolver,
+        self: *const KeybindingResolver,
         context: contextkey.IContext,
         current_chords: []const []const u8,
         keypress: []const u8,
-    ) !ResolutionResult {
-        var pressed: std.ArrayList([]const u8) = .empty;
-        defer pressed.deinit(self.allocator);
-        try pressed.appendSlice(self.allocator, current_chords);
-        try pressed.append(self.allocator, keypress);
+    ) ResolutionResult {
+        return self.resolveFiltered(context, current_chords, keypress, false);
+    }
 
-        const kb_candidates = self.map.get(pressed.items[0]) orelse return no_matching_kb;
+    /// Resolves only default (built-in / extension) bindings, skipping user
+    /// overrides. Used during `keybindingCaptureNextKey` so a pending modal
+    /// prefix receives keys like Escape without firing user overrides.
+    pub fn resolveDefaultsOnly(
+        self: *const KeybindingResolver,
+        context: contextkey.IContext,
+        current_chords: []const []const u8,
+        keypress: []const u8,
+    ) ResolutionResult {
+        return self.resolveFiltered(context, current_chords, keypress, true);
+    }
 
-        var lookup: std.ArrayList(*const ResolvedKeybindingItem) = .empty;
-        defer lookup.deinit(self.allocator);
+    fn resolveFiltered(
+        self: *const KeybindingResolver,
+        context: contextkey.IContext,
+        current_chords: []const []const u8,
+        keypress: []const u8,
+        defaults_only: bool,
+    ) ResolutionResult {
+        const first = if (current_chords.len > 0) current_chords[0] else keypress;
+        const total_len = current_chords.len + 1;
 
-        if (pressed.items.len < 2) {
-            try lookup.appendSlice(self.allocator, kb_candidates.items);
-        } else {
-            for (kb_candidates.items) |candidate| {
-                if (pressed.items.len > candidate.chords.len) continue;
+        const kb_candidates = self.map.get(first) orelse return no_matching_kb;
+
+        var index = kb_candidates.items.len;
+        while (index > 0) {
+            index -= 1;
+            const candidate = kb_candidates.items[index];
+            if (defaults_only and !candidate.isDefault) continue;
+            if (total_len >= 2) {
+                if (total_len > candidate.chords.len) continue;
                 var prefix_matches = true;
-                var index: usize = 1;
-                while (index < pressed.items.len) : (index += 1) {
-                    if (!std.mem.eql(u8, candidate.chords[index], pressed.items[index])) {
+                var chord_index: usize = 1;
+                while (chord_index < current_chords.len) : (chord_index += 1) {
+                    if (!std.mem.eql(u8, candidate.chords[chord_index], current_chords[chord_index])) {
                         prefix_matches = false;
                         break;
                     }
                 }
-                if (prefix_matches) try lookup.append(self.allocator, candidate);
+                if (!prefix_matches) continue;
+                if (!std.mem.eql(u8, candidate.chords[current_chords.len], keypress)) continue;
             }
-        }
+            if (!contextMatchesRules(context, candidate.when, &self.regex_cache)) continue;
 
-        const result = self.findCommand(context, lookup.items) orelse return no_matching_kb;
-
-        if (pressed.items.len < result.chords.len) return .{ .kind = .MoreChordsNeeded, .isUser = !result.isDefault };
-        return .{
-            .kind = .KbFound,
-            .commandId = result.command,
-            .commandArgs = result.commandArgs,
-            .isBubble = result.bubble,
-            .isUser = !result.isDefault,
-        };
-    }
-
-    /// Resolves a minecode-only `<any>` fallback rule. Callers invoke this
-    /// only after concrete resolution (and focused widgets/contributions) have
-    /// declined the key.
-    pub fn resolveWildcard(self: *const KeybindingResolver, context: contextkey.IContext) ResolutionResult {
-        var index = self.wildcard_items.items.len;
-        while (index > 0) {
-            index -= 1;
-            const item = self.wildcard_items.items[index];
-            const command = item.command orelse continue;
-            if (command.len == 0 or command[0] == '-') continue;
-            if (!contextMatchesRules(context, item.when)) continue;
+            if (total_len < candidate.chords.len) {
+                return .{ .kind = .MoreChordsNeeded, .isUser = !candidate.isDefault };
+            }
             return .{
                 .kind = .KbFound,
-                .commandId = command,
-                .commandArgs = item.commandArgs,
-                .isBubble = item.bubble,
-                .isUser = !item.isDefault,
-                .wildcard = true,
+                .commandId = candidate.command,
+                .commandArgs = candidate.commandArgs,
+                .isBubble = candidate.bubble,
+                .isUser = !candidate.isDefault,
             };
         }
+
         return no_matching_kb;
     }
 
-    fn findCommand(self: *KeybindingResolver, context: contextkey.IContext, matches: []const *const ResolvedKeybindingItem) ?*const ResolvedKeybindingItem {
-        _ = self;
-        var index = matches.len;
-        while (index > 0) {
-            index -= 1;
-            const item = matches[index];
-            if (!contextMatchesRules(context, item.when)) continue;
-            return item;
-        }
-        return null;
-    }
-
     fn addKeyPress(self: *KeybindingResolver, keypress: []const u8, item: *const ResolvedKeybindingItem) !void {
-        const entry = try self.map.getOrPut(try self.internKey(keypress));
+        const entry = try self.map.getOrPut(keypress);
         if (!entry.found_existing) {
             entry.value_ptr.* = .empty;
         }
@@ -251,13 +223,6 @@ pub const KeybindingResolver = struct {
 
         try conflicts.append(self.allocator, item);
         try self.addToLookupMap(item);
-    }
-
-    fn internKey(self: *KeybindingResolver, key: []const u8) ![]const u8 {
-        const copy = try self.allocator.dupe(u8, key);
-        errdefer self.allocator.free(copy);
-        try self.ownedKeys.append(self.allocator, copy);
-        return copy;
     }
 
     fn addToLookupMap(self: *KeybindingResolver, item: *const ResolvedKeybindingItem) !void {
@@ -326,7 +291,7 @@ pub const KeybindingResolver = struct {
         while (index > 0) {
             index -= 1;
             const item = items.items[index];
-            if (contextMatchesRules(context, item.when)) return item;
+            if (contextMatchesRules(context, item.when, &self.regex_cache)) return item;
         }
 
         if (enforce_context_check) return null;
@@ -382,7 +347,7 @@ pub const KeybindingResolver = struct {
 
             var is_removed = false;
             for (command_removals.items) |removal| {
-                if (isTargetedForRemoval(rule, removal.chords, removal.is_wildcard, removal.when)) {
+                if (isTargetedForRemoval(rule, removal.chords, removal.when)) {
                     is_removed = true;
                     break;
                 }
@@ -450,11 +415,9 @@ pub const KeybindingResolver = struct {
             for (aliases) |alias| {
                 if (rule.command == null or !std.mem.eql(u8, rule.command.?, alias.command)) continue;
                 for (source_removals.items) |removal| {
-                    if (removal.command == null) continue;
-                    const expected = try std.fmt.allocPrint(allocator, "-{s}", .{alias.source});
-                    defer allocator.free(expected);
-                    if (!std.mem.eql(u8, removal.command.?, expected)) continue;
-                    if (isTargetedForRemoval(rule, removal.chords, removal.is_wildcard, null)) {
+                    const removal_command = removal.command orelse continue;
+                    if (!isRemovalCommandFor(removal_command, alias.source)) continue;
+                    if (isTargetedForRemoval(rule, removal.chords, null)) {
                         removed_with_source = true;
                         break;
                     }
@@ -477,11 +440,9 @@ pub const KeybindingResolver = struct {
         rule: *const ResolvedKeybindingItem,
         aliases: []const KeybindingAlias,
     ) !void {
+        const command = rule.command orelse return;
         for (aliases) |alias| {
-            if (rule.command == null) continue;
-            const expected = try std.fmt.allocPrint(allocator, "-{s}", .{alias.source});
-            defer allocator.free(expected);
-            if (std.mem.eql(u8, rule.command.?, expected)) {
+            if (isRemovalCommandFor(command, alias.source)) {
                 try list.append(allocator, rule);
                 return;
             }
@@ -518,18 +479,21 @@ fn inheritRules(
     }
 }
 
-fn contextMatchesRules(context: contextkey.IContext, rules: ?*const contextkey.Expr) bool {
+fn isRemovalCommandFor(command: []const u8, source: []const u8) bool {
+    return command.len == source.len + 1 and command[0] == '-' and std.mem.eql(u8, command[1..], source);
+}
+
+fn contextMatchesRules(context: contextkey.IContext, rules: ?*const contextkey.Expr, regex_cache: *const contextkey.CompiledRegexCache) bool {
     const expression = rules orelse return true;
-    return expression.evaluate(context);
+    return expression.evaluateWithCache(context, regex_cache);
 }
 
 fn isTargetedForRemoval(
     default_kb: *const ResolvedKeybindingItem,
     keypress: []const []const u8,
-    keypress_wildcard: bool,
     when: ?*const contextkey.Expr,
 ) bool {
-    if (!keypress_wildcard and keypress.len > 0) {
+    if (keypress.len > 0) {
         var index: usize = 0;
         while (index < keypress.len) : (index += 1) {
             if (index >= default_kb.chords.len) return false;

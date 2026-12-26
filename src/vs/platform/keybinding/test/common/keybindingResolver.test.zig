@@ -83,15 +83,6 @@ const Harness = struct {
         return self.kbInput(.{ .multiple = chords }, command, args, when, is_default);
     }
 
-    fn kbWildcard(self: *Harness, command: ?[]const u8, args: ?*const std.json.Value, when: ?*const contextkey.Expr, is_default: bool) !*TestItem {
-        const item = try self.allocator.create(TestItem);
-        errdefer self.allocator.destroy(item);
-        item.resolved = null;
-        item.item = try ResolvedKeybindingItem.initWildcard(self.allocator, command, args, when, is_default, null, false);
-        try self.items.append(self.allocator, item);
-        return item;
-    }
-
     fn eq(self: *Harness, key: []const u8, value: []const u8) !*const contextkey.Expr {
         return self.factory.equals(key, .{ .string = value });
     }
@@ -156,12 +147,12 @@ test "resolve key" {
     defer context.deinit();
     try context.values.put("bar", .{ .string = "baz" });
 
-    const found = try resolver.resolve(context.context(), &.{}, item.item.chords[0]);
+    const found = resolver.resolve(context.context(), &.{}, item.item.chords[0]);
     try std.testing.expectEqual(ResultKind.KbFound, found.kind);
     try std.testing.expectEqualStrings("yes", found.commandId.?);
 
     try context.values.put("bar", .{ .string = "bz" });
-    const missing = try resolver.resolve(context.context(), &.{}, item.item.chords[0]);
+    const missing = resolver.resolve(context.context(), &.{}, item.item.chords[0]);
     try std.testing.expectEqual(ResultKind.NoMatchingKb, missing.kind);
 }
 
@@ -182,7 +173,7 @@ test "resolve key with arguments" {
     defer context.deinit();
     try context.values.put("bar", .{ .string = "baz" });
 
-    const found = try resolver.resolve(context.context(), &.{}, item.item.chords[0]);
+    const found = resolver.resolve(context.context(), &.{}, item.item.chords[0]);
     try std.testing.expectEqual(ResultKind.KbFound, found.kind);
     try std.testing.expect(found.commandArgs == &args);
 }
@@ -385,7 +376,7 @@ fn expectResolve(
     defer previous.deinit(h.allocator);
 
     for (expected.item.chords, 0..) |chord, index| {
-        const result = try resolver.resolve(context, previous.items, chord);
+        const result = resolver.resolve(context, previous.items, chord);
         if (index == expected.item.chords.len - 1) {
             try std.testing.expectEqual(ResultKind.KbFound, result.kind);
             try std.testing.expectEqualStrings(command, result.commandId.?);
@@ -794,7 +785,7 @@ fn resolveWithAliases(
     try context.values.put(context_key, .{ .boolean = true });
 
     const item = try h.kb(encoded, "probe", null, null, true);
-    const result = try resolver.resolve(context.context(), &.{}, item.item.chords[0]);
+    const result = resolver.resolve(context.context(), &.{}, item.item.chords[0]);
     return if (result.kind == .KbFound) result.commandId else null;
 }
 
@@ -891,56 +882,51 @@ test "keybinding aliases - keeps inherited user keybindings when source removals
     try std.testing.expectEqualStrings("sessions", any_key_b.?);
 }
 
-test "wildcard resolver: context, ordering, overrides, removals and chord mode" {
+test "resolver: precompiled regex cache, constant pruning, and zero-alloc resolve" {
     const allocator = std.testing.allocator;
     var harness = Harness.init(allocator);
     defer harness.deinit();
 
-    const normal = try harness.eq("mode", "normal");
-    const insert = try harness.eq("mode", "insert");
-    const low = try harness.kbWildcard("low", null, normal, true);
-    const high = try harness.kbWildcard("high", null, normal, true);
-    const concrete = try harness.kb(@backingInt(key_codes.KeyCode.KeyA), "concrete", null, null, true);
-    const defaults = [_]*const ResolvedKeybindingItem{ &low.item, &high.item, &concrete.item };
-
-    var context = TestContext.init(allocator);
-    defer context.deinit();
-    try context.values.put("mode", .{ .string = "normal" });
+    const regex_when = try harness.parseRequired("resourceFilename =~ /^foo.*\\.zig$/i");
+    const false_when = try harness.parseRequired("isWeb && editorTextFocus");
+    const matched = try harness.kb(@backingInt(key_codes.KeyCode.KeyA), "matched.regex", null, regex_when, true);
+    const pruned = try harness.kb(@backingInt(key_codes.KeyCode.KeyB), "pruned.web", null, false_when, true);
+    const defaults = [_]*const ResolvedKeybindingItem{ &matched.item, &pruned.item };
 
     var resolver = try KeybindingResolver.init(allocator, &defaults, &.{});
     defer resolver.deinit();
 
-    const concrete_result = try resolver.resolve(context.context(), &.{}, concrete.item.chords[0]);
-    try std.testing.expectEqualStrings("concrete", concrete_result.commandId.?);
-    try std.testing.expectEqualStrings("high", resolver.resolveWildcard(context.context()).commandId.?);
-    try std.testing.expect(resolver.resolveWildcard(context.context()).wildcard);
+    // `isWeb` folds to false at resolver construction time and is pruned.
+    try std.testing.expectEqual(@as(usize, 0), (try resolver.lookupKeybindings(allocator, "pruned.web")).len);
 
-    // A pending chord does not fall through to wildcard resolution.
-    const chord_wait = try resolver.resolve(context.context(), &.{"g"}, "a");
-    try std.testing.expectEqual(ResultKind.NoMatchingKb, chord_wait.kind);
+    var context = TestContext.init(allocator);
+    defer context.deinit();
+    try context.values.put("resourceFilename", .{ .string = "FOO_bar.ZIG" });
+    const hit = resolver.resolve(context.context(), &.{}, matched.item.chords[0]);
+    try std.testing.expectEqual(ResultKind.KbFound, hit.kind);
+    try std.testing.expectEqualStrings("matched.regex", hit.commandId.?);
 
-    // Context mismatch skips wildcard rules entirely.
-    try context.values.put("mode", .{ .string = "insert" });
-    try std.testing.expectEqual(ResultKind.NoMatchingKb, resolver.resolveWildcard(context.context()).kind);
+    try context.values.put("resourceFilename", .{ .string = "other.txt" });
+    try std.testing.expectEqual(ResultKind.NoMatchingKb, resolver.resolve(context.context(), &.{}, matched.item.chords[0]).kind);
+}
 
-    // User wildcard additions are appended after defaults and win.
-    try context.values.put("mode", .{ .string = "normal" });
-    const override = try harness.kbWildcard("override", null, normal, false);
-    const overrides = [_]*const ResolvedKeybindingItem{&override.item};
-    var overridden = try KeybindingResolver.init(allocator, &defaults, &overrides);
-    defer overridden.deinit();
-    try std.testing.expectEqualStrings("override", overridden.resolveWildcard(context.context()).commandId.?);
-
-    // A wildcard removal suppresses matching wildcard defaults.
-    const removal = try harness.kbWildcard("-high", null, normal, false);
-    const with_removal = [_]*const ResolvedKeybindingItem{&removal.item};
-    var removed = try KeybindingResolver.init(allocator, &defaults, &with_removal);
-    defer removed.deinit();
-    try std.testing.expectEqualStrings("low", removed.resolveWildcard(context.context()).commandId.?);
-
-    // Insert-mode context is stored but no wildcard applies there in this test.
-    const insert_only = [_]*const ResolvedKeybindingItem{&(try harness.kbWildcard("insertOnly", null, insert, true)).item};
-    var insert_resolver = try KeybindingResolver.init(allocator, &insert_only, &.{});
-    defer insert_resolver.deinit();
-    try std.testing.expectEqual(ResultKind.NoMatchingKb, insert_resolver.resolveWildcard(context.context()).kind);
+test "USLayoutResolvedKeybinding: maps punctuation and intl scan codes" {
+    const allocator = std.testing.allocator;
+    const cases = [_]struct { scan: key_codes.ScanCode, expected: []const u8 }{
+        .{ .scan = .Semicolon, .expected = ";" },
+        .{ .scan = .Quote, .expected = "'" },
+        .{ .scan = .Backquote, .expected = "`" },
+        .{ .scan = .Comma, .expected = "," },
+        .{ .scan = .Period, .expected = "." },
+        .{ .scan = .Slash, .expected = "/" },
+        .{ .scan = .IntlBackslash, .expected = "OEM_102" },
+    };
+    for (cases) |case| {
+        const kb = key_bindings.Keybinding{ .chords = &.{.{ .scan_code = key_bindings.ScanCodeChord.init(true, false, false, false, case.scan) }} };
+        var resolved = (try USLayoutResolvedKeybinding.resolveKeybinding(allocator, kb, .Linux)) orelse return error.MissingKeybinding;
+        defer resolved.deinit();
+        const expected = try std.fmt.allocPrint(allocator, "ctrl+{s}", .{case.expected});
+        defer allocator.free(expected);
+        try std.testing.expectEqualStrings(expected, resolved.interface().getDispatchChords()[0].?);
+    }
 }
