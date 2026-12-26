@@ -216,6 +216,183 @@ test "app: quick input owns keyboard focus with an empty editor and extension ho
     try std.testing.expect(!probe.pending);
 }
 
+test "app: Helix insert mode yields Tab to a visible inline suggestion" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "helix-inline.txt", .data = "hello" });
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path_len = try tmp.dir.realPathFile(io, "helix-inline.txt", &path_buffer);
+    const window = try TestWindow.init(allocator, io, &.{path_buffer[0..path_len]}, 80, 20);
+    defer window.deinit();
+    const workbench = window.workbench;
+    const helix = try HelixRuntime.init(allocator, workbench.builtin_host);
+    defer helix.deinit();
+    try helix.enable();
+    workbench.focusEditor();
+    var out: Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try terminal_workbench.renderFrame(workbench, &out.writer);
+
+    const editor_tab = workbench.activeTab().?;
+    const editor = editor_tab.editor;
+    const doc = workbench.ui_window.document();
+    var append = ui.KeyEvent{ .key = .{ .char = 'A' } };
+    doc.dispatchEvent(&append);
+    try std.testing.expect(append.default_prevented);
+    try std.testing.expectEqual(Position.init(1, 6), editor.modelCursorPosition());
+
+    const Probe = struct {
+        accepts: usize = 0,
+        fn enabled(_: *anyopaque) bool {
+            return true;
+        }
+        fn request(_: *anyopaque, _: i64) !void {}
+        fn cancel(_: *anyopaque, _: bool) void {}
+        fn accepted(context: *anyopaque) !void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.accepts += 1;
+        }
+        fn hasRequest(_: *anyopaque) bool {
+            return false;
+        }
+        fn noop(_: *anyopaque) void {}
+    };
+    var probe = Probe{};
+    const Inline = @import("../vs/editor/contrib/inlineCompletions/browser/controller/inlineCompletionsController.zig").InlineCompletionsController;
+    const Keys = @import("../vs/editor/contrib/inlineCompletions/browser/controller/inlineCompletionContextKeys.zig").InlineCompletionContextKeys;
+    var keys = try Keys.init(workbench.context_keys.interface());
+    defer keys.deinit();
+    const ctrl = editor.getContribution(Inline).?;
+    ctrl.bind(.{
+        .context = &probe,
+        .window = &workbench.window_events,
+        .keys = &keys,
+        .has_request = Probe.hasRequest,
+        .enabled = Probe.enabled,
+        .request = Probe.request,
+        .cancel = Probe.cancel,
+        .accepted = Probe.accepted,
+        .refresh = Probe.noop,
+        .detach = Probe.noop,
+    });
+    defer ctrl.unbind();
+    try ctrl.trigger();
+    try std.testing.expect(ctrl.show(Range.init(1, 1, 1, 6), "hello world", false, null));
+
+    var tab = ui.KeyEvent{ .key = .tab };
+    doc.dispatchEvent(&tab);
+    try std.testing.expect(tab.default_prevented);
+    try std.testing.expectEqual(@as(usize, 1), probe.accepts);
+    const line = try editor.model.getLineContent(1);
+    defer line.deinit();
+    try std.testing.expectEqualStrings("hello world", line.items);
+}
+
+test "app: inline edit alternative action and preview-editor Tab bindings" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "alt.txt", .data = "sample" });
+    var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path_len = try tmp.dir.realPathFile(io, "alt.txt", &path_buffer);
+    const window = try TestWindow.init(allocator, io, &.{path_buffer[0..path_len]}, 80, 20);
+    defer window.deinit();
+    const workbench = window.workbench;
+    workbench.focusEditor();
+    var out: Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try terminal_workbench.renderFrame(workbench, &out.writer);
+
+    const editor_tab = workbench.activeTab().?;
+    const editor = editor_tab.editor;
+    const doc = workbench.ui_window.document();
+    const Probe = struct {
+        accepts: usize = 0,
+        alternatives: usize = 0,
+        fn enabled(_: *anyopaque) bool {
+            return true;
+        }
+        fn request(_: *anyopaque, _: i64) !void {}
+        fn cancel(_: *anyopaque, _: bool) void {}
+        fn accepted(context: *anyopaque) !void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.accepts += 1;
+        }
+        fn acceptedAlternative(context: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.alternatives += 1;
+        }
+        fn hasRequest(_: *anyopaque) bool {
+            return false;
+        }
+        fn noop(_: *anyopaque) void {}
+    };
+    var probe = Probe{};
+    const Inline = @import("../vs/editor/contrib/inlineCompletions/browser/controller/inlineCompletionsController.zig").InlineCompletionsController;
+    const Keys = @import("../vs/editor/contrib/inlineCompletions/browser/controller/inlineCompletionContextKeys.zig").InlineCompletionContextKeys;
+    const Alt = @import("../vs/editor/contrib/inlineCompletions/browser/model/inlineSuggestAlternativeAction.zig").InlineSuggestAlternativeAction;
+    var keys = try Keys.init(workbench.context_keys.interface());
+    defer keys.deinit();
+    const ctrl = editor.getContribution(Inline).?;
+    ctrl.bind(.{
+        .context = &probe,
+        .window = &workbench.window_events,
+        .keys = &keys,
+        .has_request = Probe.hasRequest,
+        .enabled = Probe.enabled,
+        .request = Probe.request,
+        .cancel = Probe.cancel,
+        .accepted = Probe.accepted,
+        .accepted_alternative_action = Probe.acceptedAlternative,
+        .refresh = Probe.noop,
+        .detach = Probe.noop,
+    });
+    defer ctrl.unbind();
+    try ctrl.trigger();
+    const alternative = Alt{ .label = "Rename", .command = .{ .id = "test.renameSymbol", .title = "Rename" } };
+    try std.testing.expect(ctrl.showWithAlternativeAction(Range.init(1, 5, 1, 6), "z", true, .init(1, 5), alternative));
+    try std.testing.expect(workbench.context_keys.getValue("inlineEditIsVisible").boolean);
+    try std.testing.expect(workbench.context_keys.getValue("inlineSuggestionAlternativeActionVisible").boolean);
+
+    const bindings = try workbench.window_keybindings.get();
+    var shift_tab = ui.KeyEvent{ .key = .backtab };
+    try std.testing.expectEqualStrings(
+        "editor.action.inlineSuggest.commitAlternativeAction",
+        bindings.softDispatch(shift_tab).commandId orelse "",
+    );
+    doc.dispatchEvent(&shift_tab);
+    try std.testing.expect(shift_tab.default_prevented);
+    try std.testing.expectEqual(@as(usize, 1), probe.alternatives);
+    try std.testing.expectEqual(@as(usize, 0), probe.accepts);
+    try std.testing.expect(!editor_tab.view.ghost_text.isVisible());
+    try std.testing.expect(!workbench.context_keys.getValue("inlineSuggestionAlternativeActionVisible").boolean);
+    const unchanged = try editor.model.getLineContent(1);
+    defer unchanged.deinit();
+    try std.testing.expectEqualStrings("sample", unchanged.items);
+
+    // A preview-editor scope raises Tab/Shift+Tab to the weight 202/203 raw
+    // rules even when the normal editor action conditions do not match.
+    try std.testing.expect(!workbench.context_keys.getValue("inInlineEditsPreviewEditor").boolean);
+    try ctrl.trigger();
+    try std.testing.expect(ctrl.show(Range.init(1, 1, 1, 1), "new ", false, null));
+    try workbench.commands.execute("editor.action.toggleTabFocusMode");
+    const tab = ui.KeyEvent{ .key = .tab };
+    try std.testing.expect(bindings.softDispatch(tab).commandId == null);
+    var preview_key = try workbench.context_keys.createKey("inInlineEditsPreviewEditor", .{ .boolean = false });
+    defer {
+        preview_key.set(.{ .boolean = false });
+        preview_key.dispose();
+    }
+    preview_key.set(.{ .boolean = true });
+    try std.testing.expectEqualStrings("editor.action.inlineSuggest.commit", bindings.softDispatch(tab).commandId orelse "");
+    try std.testing.expectEqualStrings("editor.action.inlineSuggest.commitAlternativeAction", bindings.softDispatch(shift_tab).commandId orelse "");
+    preview_key.set(.{ .boolean = false });
+    try workbench.commands.execute("editor.action.toggleTabFocusMode");
+}
+
 test "app: Find takes focus before the next decoded key in a batch" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

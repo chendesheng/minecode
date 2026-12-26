@@ -22,6 +22,7 @@ const snippetParser = @import("../../../editor/contrib/snippet/browser/snippetPa
 const SnippetController2 = @import("../../../editor/contrib/snippet/browser/snippetController2.zig").SnippetController2;
 
 const Controller = @import("../../../editor/contrib/inlineCompletions/browser/controller/inlineCompletionsController.zig").InlineCompletionsController;
+const inline_alt = @import("../../../editor/contrib/inlineCompletions/browser/model/inlineSuggestAlternativeAction.zig");
 
 const CancelReason = enum { accepted, rejected, ignored };
 
@@ -63,6 +64,9 @@ pub const Session = struct {
     snippet_template: ?[]const u8 = null,
     snippet_preview: ?[]const u8 = null,
     snippet_range: ?Range = null,
+    alternative_action_json: ?std.json.Value = null,
+    accepted_alternative_action: bool = false,
+    execute_command: ?*const fn (context: *anyopaque, id: []const u8, args: []const std.json.Value, arena: Allocator) anyerror!?std.json.Value = null,
     pub fn start(self: *Session, actor: *features.MainThreadLanguageFeatures) !void {
         self.actor = actor;
         self.request_task = .{ .queue = self.window, .context = self, .run = onRequestDeadline };
@@ -138,6 +142,8 @@ pub const Session = struct {
         self.snippet_template = null;
         self.snippet_preview = null;
         self.snippet_range = null;
+        self.alternative_action_json = null;
+        self.accepted_alternative_action = false;
         _ = self.arena.reset(.retain_capacity);
     }
 
@@ -160,7 +166,7 @@ pub const Session = struct {
         var arena = std.heap.ArenaAllocator.init(self.allocator());
         defer arena.deinit();
         const a = arena.allocator();
-        const reason_json = endOfLifeReasonJson(a, reason) catch return;
+        const reason_json = endOfLifeReasonJson(a, reason, self.accepted_alternative_action) catch return;
         self.host.notify(endpoint, "$handleInlineCompletionEndOfLifetime", &.{
             .{ .json = .{ .integer = self.handle } },
             .{ .json = .{ .integer = id } },
@@ -180,11 +186,16 @@ pub const Session = struct {
     fn accepted(context: *anyopaque) !void {
         const self = from(context);
         self.accepted_suggestion = true;
+        self.accepted_alternative_action = false;
         if (self.snippet_template) |template| {
             if (self.snippet_preview) |preview| {
                 if (self.snippet_range) |range| try self.acceptSnippet(template, preview, range);
             }
         }
+        try self.executeCompletionCommand();
+    }
+
+    fn executeCompletionCommand(self: *Session) !void {
         if (self.command) |cmd| {
             if (cmd == .object) {
                 if (cmd.object.get("id")) |id| {
@@ -192,6 +203,36 @@ pub const Session = struct {
                     if (id == .string and args == .array) try self.host.executeContributedCommand(id.string, args.array.items);
                 }
             }
+        }
+    }
+
+    fn acceptedAlternativeAction(context: *anyopaque) void {
+        const self = from(context);
+        self.accepted_suggestion = true;
+        self.accepted_alternative_action = true;
+        self.executeAlternativeActionCommand();
+        self.executeCompletionCommand() catch |err| {
+            std.log.scoped(.inline_completions).warn("inline completion command failed: {s}", .{@errorName(err)});
+        };
+    }
+
+    fn executeAlternativeActionCommand(self: *Session) void {
+        const raw = self.alternative_action_json orelse return;
+        if (raw != .object) return;
+        const command = raw.object.get("command") orelse return;
+        if (command != .object) return;
+        const id_value = command.object.get("id") orelse return;
+        if (id_value != .string) return;
+        const args_value = command.object.get("arguments") orelse .null;
+        const args: []const std.json.Value = if (args_value == .array) args_value.array.items else &.{};
+        if (self.execute_command) |execute| {
+            _ = execute(self.host_context, id_value.string, args, self.arena.allocator()) catch |err| {
+                std.log.scoped(.inline_completions).warn("inline completion alternative action failed: {s}", .{@errorName(err)});
+            };
+        } else {
+            self.host.executeContributedCommand(id_value.string, args) catch |err| {
+                std.log.scoped(.inline_completions).warn("inline completion alternative action failed: {s}", .{@errorName(err)});
+            };
         }
     }
 
@@ -235,7 +276,7 @@ pub const Session = struct {
         const tab = next orelse return;
         if (tab.editor.read_only or tab.isImage() or tab.terminal_control != null or tab.markdown_preview != null) return;
         const controller = tab.editor.getContribution(Controller) orelse return;
-        controller.bind(.{ .context = self, .keys = &self.keys, .window = self.window, .enabled = enabled, .request = startRequest, .cancel = cancel, .has_request = hasRequest, .accepted = accepted, .refresh = refresh, .detach = detached });
+        controller.bind(.{ .context = self, .keys = &self.keys, .window = self.window, .enabled = enabled, .request = startRequest, .cancel = cancel, .has_request = hasRequest, .accepted = accepted, .accepted_alternative_action = acceptedAlternativeAction, .refresh = refresh, .detach = detached });
         self.controller = controller;
     }
 
@@ -352,7 +393,15 @@ pub const Session = struct {
             const range = if (item.object.get("range")) |raw| features.rangeFromJson(editor.model.interface(), raw) orelse continue else getDefaultRange(editor.model, p);
 
             const jump_position = if (item.object.get("jumpToPosition")) |raw| positionFromJson(editor.model, raw) else range.startPosition();
-            if (!ctrl.show(range, text, is_edit, jump_position)) continue;
+            var alternative_action: ?inline_alt.InlineSuggestAlternativeAction = null;
+            var alternative_action_json: ?std.json.Value = null;
+            if (is_edit) {
+                if (item.object.get("alternativeAction")) |raw| {
+                    alternative_action = inline_alt.InlineSuggestAlternativeAction.fromJson(a, raw) catch null;
+                    if (alternative_action != null) alternative_action_json = rpc.cloneJsonValue(a, raw) catch null;
+                }
+            }
+            if (!ctrl.showWithAlternativeAction(range, text, is_edit, jump_position, alternative_action)) continue;
             self.remaining = &.{};
             self.is_edit = is_edit;
             self.list_id = id.integer;
@@ -362,6 +411,7 @@ pub const Session = struct {
             self.snippet_template = snippet_template;
             self.snippet_preview = if (snippet_template != null) text else null;
             self.snippet_range = if (snippet_template != null) range else null;
+            self.alternative_action_json = alternative_action_json;
             if (is_edit) {
                 if (self.statusbar) |statusbar| {
                     var buffer: [160]u8 = undefined;
@@ -460,14 +510,18 @@ pub fn inlineCompletionTriggerKind(explicit: bool) i64 {
     return if (explicit) 1 else 0;
 }
 
-fn endOfLifeReasonJson(allocator: Allocator, reason: CancelReason) !std.json.ObjectMap {
+fn endOfLifeReasonJson(allocator: Allocator, reason: CancelReason, alternative_action: bool) !std.json.ObjectMap {
     var result: std.json.ObjectMap = .empty;
     try result.put(allocator, "kind", .{ .integer = switch (reason) {
         .accepted => 0,
         .rejected => 1,
         .ignored => 2,
     } });
-    if (reason == .ignored) try result.put(allocator, "userTypingDisagreed", .{ .bool = false });
+    if (reason == .accepted) {
+        try result.put(allocator, "alternativeAction", .{ .bool = alternative_action });
+    } else if (reason == .ignored) {
+        try result.put(allocator, "userTypingDisagreed", .{ .bool = false });
+    }
     return result;
 }
 
@@ -572,12 +626,47 @@ test "inlineCompletionSession: cancellation maps accepted, rejected and ignored 
 
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
-    const accepted = try endOfLifeReasonJson(arena.allocator(), .accepted);
+    const accepted = try endOfLifeReasonJson(arena.allocator(), .accepted, false);
     try std.testing.expectEqual(@as(i64, 0), accepted.get("kind").?.integer);
     try std.testing.expect(accepted.get("userTypingDisagreed") == null);
-    const rejected = try endOfLifeReasonJson(arena.allocator(), .rejected);
+    try std.testing.expect(!accepted.get("alternativeAction").?.bool);
+    const accepted_alternative = try endOfLifeReasonJson(arena.allocator(), .accepted, true);
+    try std.testing.expect(accepted_alternative.get("alternativeAction").?.bool);
+    const rejected = try endOfLifeReasonJson(arena.allocator(), .rejected, false);
     try std.testing.expectEqual(@as(i64, 1), rejected.get("kind").?.integer);
-    const ignored = try endOfLifeReasonJson(arena.allocator(), .ignored);
+    const ignored = try endOfLifeReasonJson(arena.allocator(), .ignored, false);
     try std.testing.expectEqual(@as(i64, 2), ignored.get("kind").?.integer);
     try std.testing.expect(!ignored.get("userTypingDisagreed").?.bool);
+}
+
+test "inlineCompletionSession: alternative action executes its command with arguments" {
+    const Capture = struct {
+        id: ?[]const u8 = null,
+        args: ?[]const u8 = null,
+        fn execute(context: *anyopaque, id: []const u8, args: []const std.json.Value, arena: Allocator) anyerror!?std.json.Value {
+            _ = arena;
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.id = id;
+            if (args.len > 0 and args[0] == .string) self.args = args[0].string;
+            return null;
+        }
+    };
+    const allocator = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var capture = Capture{};
+    var session: Session = undefined;
+    session.accepted_suggestion = false;
+    session.accepted_alternative_action = false;
+    session.alternative_action_json = try std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(),
+        \\{"label":"Rename","command":{"id":"editor.action.inlineSuggest.renameSymbol","title":"Rename","arguments":["source"]}}
+    , .{});
+    session.command = null;
+    session.execute_command = Capture.execute;
+    session.host_context = &capture;
+    Session.acceptedAlternativeAction(&session);
+    try std.testing.expect(session.accepted_suggestion);
+    try std.testing.expect(session.accepted_alternative_action);
+    try std.testing.expectEqualStrings("editor.action.inlineSuggest.renameSymbol", capture.id.?);
+    try std.testing.expectEqualStrings("source", capture.args.?);
 }

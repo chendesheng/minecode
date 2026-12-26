@@ -384,6 +384,7 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     for (contributions.search_editor.actionDescriptors()) |action| try commands.registerAction(instantiation, action);
     for (search_contribution.result_actions) |action| try commands.registerAction(instantiation, action);
     try editor_all.registerActions(commands.actionRegistrar(instantiation));
+    try editor_all.registerInlineCompletionKeybindings(&commands.bindings);
 }
 
 /// The editor navigation actions come after the built-in extensions have

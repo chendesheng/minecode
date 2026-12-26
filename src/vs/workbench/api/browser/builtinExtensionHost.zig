@@ -30,6 +30,12 @@ fn tabSuggestionsOpen(context: *anyopaque) bool {
     return suggest.isOpen();
 }
 
+fn tabInlineCompletionKey(context: *anyopaque, event: *const KeyInputEvent) bool {
+    const tab: *Tab = @ptrCast(@alignCast(context));
+    const editor = textControl(tab) orelse return false;
+    return editor.dispatchInlineCompletionKey(event.*);
+}
+
 fn tabCancelEditorSuggestions(context: *anyopaque) void {
     const tab: *Tab = @ptrCast(@alignCast(context));
     const suggest = (textControl(tab) orelse return).getInstantiatedContribution(@import("../../../editor/contrib/suggest/browser/suggestController.zig").SuggestController) orelse return;
@@ -340,6 +346,7 @@ pub const BuiltinExtensionHost = struct {
             .dispatch = tabDispatchEditorKey,
             .cancel_suggestions = tabCancelEditorSuggestions,
             .suggestions_open = tabSuggestionsOpen,
+            .inline_completion_key = tabInlineCompletionKey,
         };
         return editor;
     }

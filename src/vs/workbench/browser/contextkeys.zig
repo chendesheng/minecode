@@ -23,6 +23,7 @@ const WindowContextKeys = struct {
     editor_text_focus: contextkeys.IContextKey,
     text_input_focus: contextkeys.IContextKey,
     editor_tab_moves_focus: contextkeys.IContextKey,
+    in_inline_edits_preview_editor: contextkeys.IContextKey,
     editor_lang_id: contextkeys.IContextKey,
     editor_has_code_lens_provider: contextkeys.IContextKey,
     editor_has_code_actions_provider: contextkeys.IContextKey,
@@ -88,6 +89,10 @@ const WindowContextKeys = struct {
             .editor_text_focus = try service.createKey("editorTextFocus", .{ .boolean = false }),
             .text_input_focus = try service.createKey("textInputFocus", .{ .boolean = false }),
             .editor_tab_moves_focus = try service.createKey("editorTabMovesFocus", .{ .boolean = false }),
+            // Upstream binds this key as the default `true` on the scoped
+            // context of an inline-edits preview editor. The terminal has no
+            // preview editor yet, so the root window context starts false.
+            .in_inline_edits_preview_editor = try service.createKey("inInlineEditsPreviewEditor", .{ .boolean = false }),
             .editor_read_only = try service.createKey("editorReadonly", .{ .boolean = false }),
             .legacy_editor_read_only = try service.createKey("editorReadOnly", .{ .boolean = false }),
         };

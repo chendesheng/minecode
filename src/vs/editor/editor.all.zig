@@ -53,6 +53,12 @@ pub fn registerSymbolIconColors(registry: *@import("../platform/theme/common/col
     try @import("contrib/symbolIcons/browser/symbolIcons.zig").register(registry);
 }
 
+/// Raw inline-completion rules registered outside editor actions
+/// (`commands.ts` calls `KeybindingsRegistry.registerKeybindingRule`).
+pub fn registerInlineCompletionKeybindings(registry: *@import("../platform/keybinding/common/keybindingsRegistry.zig").KeybindingsRegistry) !void {
+    try @import("contrib/inlineCompletions/browser/controller/commands.zig").registerKeybindings(registry);
+}
+
 pub fn installContributions(editor: *Editor) !void {
     const view_binding = try ViewBinding.ensure(editor);
     view_binding.contribution_input = &@import("contrib/editorInputActions.zig").view_input;

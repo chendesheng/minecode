@@ -16,6 +16,7 @@ const Position = @import("../../../common/core/position.zig").Position;
 const Range = @import("../../../common/core/range.zig").Range;
 const view_events = @import("../../../common/viewEvents.zig");
 const model_types = @import("../../../common/model.zig");
+const inline_alt = @import("model/inlineSuggestAlternativeAction.zig");
 const ViewZones = @import("../../../browser/viewParts/viewZones/viewZones.zig").ViewZones;
 const RenderInfo = @import("../../../browser/editorBrowser.zig").IViewZone.RenderInfo;
 const editor_view = @import("../../../browser/widget/codeEditor/terminalEditorView.zig");
@@ -26,6 +27,7 @@ pub const GhostText = struct {
     text: ?[]u8 = null,
     proposed: ?[]u8 = null,
     removed: ?[]u8 = null,
+    alternative_action: ?inline_alt.InlineSuggestAlternativeAction = null,
     anchor: Position = .{ .lineNumber = 1, .column = 1 },
     range: ?Range = null,
     jump_position: ?Position = null,
@@ -45,7 +47,11 @@ pub const GhostText = struct {
     background: ?ui.Color = null,
     removed_background: ?ui.Color = null,
 
-    pub fn clear(self: *GhostText) void {
+    /// Removes the injected text, hidden-range decorations and view zone
+    /// without releasing the proposal or resetting the mode. Acceptance uses
+    /// this before editing so the synchronous cursor reveal sees the accepted
+    /// line rather than both the injected ghost and the inserted text.
+    fn clearDecorations(self: *GhostText) void {
         self.removeZone();
         if (self.additional_lines) |lines| self.editor.allocator.free(lines);
         self.additional_lines = null;
@@ -60,6 +66,10 @@ pub const GhostText = struct {
             option.* = null;
         }
         self.has_additional_lines = false;
+    }
+
+    pub fn clear(self: *GhostText) void {
+        self.clearDecorations();
         if (self.text) |text| self.editor.allocator.free(text);
         self.text = null;
         if (self.proposed) |proposed| self.editor.allocator.free(proposed);
@@ -68,9 +78,23 @@ pub const GhostText = struct {
         self.removed = null;
         if (self.trailing) |tail| self.editor.allocator.free(tail);
         self.trailing = null;
+        if (self.alternative_action) |action| action.deinit(self.editor.allocator);
+        self.alternative_action = null;
         self.mode = .completion;
         self.range = null;
         self.jump_position = null;
+    }
+
+    /// Stores the item's alternative accept action for inline edits. The
+    /// action is owned by the ghost text and released with `clear()`.
+    pub fn setAlternativeAction(self: *GhostText, action: ?inline_alt.InlineSuggestAlternativeAction) !void {
+        if (self.alternative_action) |old| old.deinit(self.editor.allocator);
+        self.alternative_action = null;
+        if (action) |value| self.alternative_action = try value.clone(self.editor.allocator);
+    }
+
+    pub fn alternativeAction(self: *const GhostText) ?inline_alt.InlineSuggestAlternativeAction {
+        return self.alternative_action;
     }
 
     pub fn isVisible(self: *GhostText) bool {
@@ -300,12 +324,17 @@ pub const GhostText = struct {
         if (self.mode == .edit) {
             const range = self.range orelse return false;
             const proposed = self.proposed orelse return false;
+            self.clearDecorations();
+            errdefer self.clear();
             try self.editor.replaceRange(range, proposed);
             self.clear();
             return true;
         }
         const p = self.anchor;
-        try self.editor.replaceRange(Range.init(p.lineNumber, p.column, p.lineNumber, self.replacement_end), self.text.?);
+        const text = self.text orelse return false;
+        self.clearDecorations();
+        errdefer self.clear();
+        try self.editor.replaceRange(Range.init(p.lineNumber, p.column, p.lineNumber, self.replacement_end), text);
         self.clear();
         return true;
     }
@@ -430,6 +459,15 @@ pub const GhostText = struct {
                 const s: *GhostText = @ptrCast(@alignCast(context));
                 s.jump_position = value;
             }
+            fn setAlternativeAction(context: *anyopaque, action: ?*const anyopaque) anyerror!void {
+                const s: *GhostText = @ptrCast(@alignCast(context));
+                const typed: ?inline_alt.InlineSuggestAlternativeAction = if (action) |handle| @as(*const inline_alt.InlineSuggestAlternativeAction, @ptrCast(@alignCast(handle))).* else null;
+                try s.setAlternativeAction(typed);
+            }
+            fn hasAlternativeAction(context: *anyopaque) bool {
+                const s: *GhostText = @ptrCast(@alignCast(context));
+                return s.alternative_action != null;
+            }
             fn text(context: *anyopaque) ?[]const u8 {
                 const s: *GhostText = @ptrCast(@alignCast(context));
                 return s.text;
@@ -459,6 +497,8 @@ pub const GhostText = struct {
             .jump = Adapter.jump,
             .jump_position = Adapter.jumpPosition,
             .set_jump_position = Adapter.setJumpPosition,
+            .set_alternative_action = Adapter.setAlternativeAction,
+            .has_alternative_action = Adapter.hasAlternativeAction,
             .text = Adapter.text,
             .clear = Adapter.clear,
             .show = Adapter.show,

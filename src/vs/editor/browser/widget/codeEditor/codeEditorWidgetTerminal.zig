@@ -1543,6 +1543,16 @@ pub const Editor = struct {
         return true;
     }
 
+    /// Executes the editor keybinding resolved for `event` when it targets an
+    /// inline completion command. Modal keymaps (Helix insert mode) own Tab but
+    /// must still let a visible inline suggestion accept or jump through the
+    /// normal editor keybinding conditions.
+    pub fn dispatchInlineCompletionKey(self: *Editor, event: input.KeyEvent) bool {
+        const dispatch = self.keybinding_dispatch orelse return false;
+        const handler = dispatch.inline_completion_key orelse return false;
+        return handler(dispatch.context, event);
+    }
+
     /// Attaches the workbench's shared language services. Idempotent so both
     /// pre-existing and newly opened tabs can be wired.
     pub fn attachCodeEditorService(self: *Editor, service: @import("../../services/codeEditorService.zig").ICodeEditorService, services: ?*@import("../../../../platform/instantiation/common/instantiationService.zig").InstantiationService) !void {

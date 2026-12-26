@@ -54,6 +54,10 @@ pub const IGhostText = struct {
         jump: *const fn (*anyopaque) anyerror!bool,
         jump_position: *const fn (*anyopaque) ?Position,
         set_jump_position: *const fn (*anyopaque, ?Position) void,
+        /// Opaque alternative-action handle owned by the inline completions
+        /// contribution; the view clones it without depending on that layer.
+        set_alternative_action: *const fn (*anyopaque, ?*const anyopaque) anyerror!void,
+        has_alternative_action: *const fn (*anyopaque) bool,
         text: *const fn (*anyopaque) ?[]const u8,
         clear: *const fn (*anyopaque) void,
         show: *const fn (*anyopaque, Range, []const u8) anyerror!bool,
@@ -87,6 +91,14 @@ pub const IGhostText = struct {
 
     pub fn setJumpPosition(self: IGhostText, position: ?Position) void {
         self.vtable.set_jump_position(self.context, position);
+    }
+
+    pub fn setAlternativeAction(self: IGhostText, action: ?*const anyopaque) anyerror!void {
+        return self.vtable.set_alternative_action(self.context, action);
+    }
+
+    pub fn hasAlternativeAction(self: IGhostText) bool {
+        return self.vtable.has_alternative_action(self.context);
     }
 
     pub fn text(self: IGhostText) ?[]const u8 {

@@ -9,22 +9,31 @@ const actions = @import("../../../../../platform/actions/common/actions.zig");
 const menu = actions.menu_ids;
 const Expr = @import("../../../../../platform/contextkey/common/contextkey.zig").Expr;
 const KeyCode = @import("../../../../../base/common/keyCodes.zig").KeyCode;
+const KeyMod = @import("../../../../../base/common/keyCodes.zig").KeyMod;
 const Weight = @import("../../../../../platform/keybinding/common/keybindingsRegistry.zig").KeybindingWeight;
+const keybindings_registry = @import("../../../../../platform/keybinding/common/keybindingsRegistry.zig");
 
-// The terminal resolver shares a window context. Scope these bindings to
-// editor text, leaving Tab and Escape to a focused widget or snippet.
+// Escape remains scoped to editor text so focused widgets and snippets keep
+// their own Escape handling.
 const text_focus = Expr{ .Defined = "editorTextFocus" };
 const no_snippet = Expr{ .Not = "inSnippetMode" };
 const no_suggest = Expr{ .Not = "suggestWidgetVisible" };
 const no_hover = Expr{ .Not = "hoverFocused" };
 const tab_inserts = Expr{ .Not = "editorTabMovesFocus" };
 const editor_scope = Expr{ .And = @constCast(&[_]*const Expr{ &text_focus, &no_snippet, &no_suggest, &no_hover }) };
-const tab_scope = Expr{ .And = @constCast(&[_]*const Expr{ &editor_scope, &tab_inserts }) };
+// Tab acceptance follows upstream `commands.ts` literally: the action
+// precondition supplies visibility; the keybinding expression only checks
+// focus-moving Tab, suggest/hover conflicts and the acceptance conditions.
+const tab_scope = Expr{ .And = @constCast(&[_]*const Expr{ &no_suggest, &no_hover, &tab_inserts }) };
 const accept_text = Expr{ .And = @constCast(&[_]*const Expr{ &keys.suggestion_visible, &keys.no_selection, &keys.short_indent }) };
 const accept_edit = Expr{ .And = @constCast(&[_]*const Expr{ &keys.edit_visible, &keys.tab_accept }) };
 const accept_either = Expr{ .Or = @constCast(&[_]*const Expr{ &accept_text, &accept_edit }) };
 const accept_when = Expr{ .And = @constCast(&[_]*const Expr{ &tab_scope, &accept_either }) };
-const jump_when = Expr{ .And = @constCast(&[_]*const Expr{ &tab_scope, &keys.tab_jump }) };
+const jump_when = Expr{ .And = @constCast(&[_]*const Expr{ &tab_scope, &keys.edit_visible, &keys.tab_jump }) };
+const alternative_action_when = Expr{ .And = @constCast(&[_]*const Expr{ &keys.alternative_action_visible, &keys.edit_visible }) };
+
+const shift_tab = KeyMod.Shift | @backingInt(KeyCode.Tab);
+const shift_escape_secondary: []const u32 = &.{KeyMod.Shift | @backingInt(KeyCode.Escape)};
 
 pub const trigger = EditorCommand.action(.{
     .id = "editor.action.inlineSuggest.trigger",
@@ -61,6 +70,28 @@ pub const accept = blk: {
 fn acceptSuggestion(editor: ICodeEditor) !void {
     const controller = editor.getInstantiatedContribution(Controller) orelse return;
     _ = try controller.accept();
+}
+
+pub const accept_alternative = blk: {
+    var action = EditorCommand.action(.{
+        .id = "editor.action.inlineSuggest.commitAlternativeAction",
+        .title = "Accept Inline Suggestion Alternative Action",
+        .category = "Editor",
+        .precondition = &alternative_action_when,
+    }, false, acceptAlternativeSuggestion);
+    action.f1 = false;
+    action.keybindings = &.{.{
+        .id = action.command.id,
+        .weight = 203,
+        .when = null,
+        .bindings = .{ .primary = shift_tab },
+    }};
+    break :blk action;
+};
+
+fn acceptAlternativeSuggestion(editor: ICodeEditor) !void {
+    const controller = editor.getInstantiatedContribution(Controller) orelse return;
+    _ = try controller.acceptAlternative();
 }
 
 pub const hide = blk: {
@@ -105,4 +136,28 @@ pub const jump = blk: {
 fn jumpToNextEdit(editor: ICodeEditor) !void {
     const controller = editor.getInstantiatedContribution(Controller) orelse return;
     _ = try controller.jump();
+}
+
+/// Raw rules registered outside editor actions, matching upstream
+/// `KeybindingsRegistry.registerKeybindingRule` calls in `commands.ts`:
+/// inline-edits preview editors own Tab (202), Shift+Tab (203) and Escape (-1).
+pub fn registerKeybindings(registry: *keybindings_registry.KeybindingsRegistry) !void {
+    _ = try registry.registerKeybindingRule(.{
+        .id = accept.command.id,
+        .weight = 202,
+        .when = &keys.in_inline_edits_preview_editor,
+        .bindings = .{ .primary = @backingInt(KeyCode.Tab) },
+    });
+    _ = try registry.registerKeybindingRule(.{
+        .id = accept_alternative.command.id,
+        .weight = 203,
+        .when = &keys.in_inline_edits_preview_editor,
+        .bindings = .{ .primary = shift_tab },
+    });
+    _ = try registry.registerKeybindingRule(.{
+        .id = hide.command.id,
+        .weight = -1,
+        .when = &keys.in_inline_edits_preview_editor,
+        .bindings = .{ .primary = @backingInt(KeyCode.Escape), .secondary = shift_escape_secondary },
+    });
 }

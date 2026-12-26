@@ -12,6 +12,7 @@ const TextReplacement = @import("../../../../common/core/edits/textEdit.zig").Te
 const model = @import("../model/inlineCompletionsModel.zig");
 const visibility = @import("../model/inlineCompletionIsVisible.zig");
 const inline_view = @import("../view/inlineEdits/inlineEditsViewInterface.zig");
+const inline_alt = @import("../model/inlineSuggestAlternativeAction.zig");
 const SuggestController = @import("../../../suggest/browser/suggestController.zig").SuggestController;
 const Subscription = @import("../../../../../base/common/event.zig").SignalSubscription;
 const dispatch = @import("../../../../../base/common/windowDispatch.zig");
@@ -28,6 +29,7 @@ pub const InlineCompletionsController = struct {
         cancel: *const fn (*anyopaque, bool) void,
         has_request: ?*const fn (*anyopaque) bool = null,
         accepted: *const fn (*anyopaque) anyerror!void,
+        accepted_alternative_action: ?*const fn (*anyopaque) void = null,
         refresh: *const fn (*anyopaque) void,
         detach: *const fn (*anyopaque) void,
     };
@@ -173,12 +175,24 @@ pub const InlineCompletionsController = struct {
     }
 
     pub fn show(self: *@This(), range: Range, text: []const u8, is_edit: bool, target: ?Position) bool {
+        return self.showWithAlternativeAction(range, text, is_edit, target, null);
+    }
+
+    pub fn showWithAlternativeAction(self: *@This(), range: Range, text: []const u8, is_edit: bool, target: ?Position, alternative_action: ?inline_alt.InlineSuggestAlternativeAction) bool {
         if (!self.isCurrent()) return false;
         const surface = view.ViewBinding.currentView(self.editor) orelse return false;
         const ghost = surface.ghost_text;
+        var has_alternative_action = false;
         if (is_edit) {
             if (!(ghost.showEdit(range, text) catch false)) return false;
             ghost.setJumpPosition(target);
+            if (alternative_action) |action| {
+                ghost.setAlternativeAction(@ptrCast(&action)) catch {
+                    ghost.clear();
+                    return false;
+                };
+                has_alternative_action = true;
+            }
         } else {
             const replacement = TextReplacement.init(range, text);
             if (!(visibility.inlineCompletionIsVisible(self.editor.allocator, replacement, null, self.editor.model, self.position) catch false)) return false;
@@ -195,6 +209,7 @@ pub const InlineCompletionsController = struct {
                 keys.less_than_tab.set(.{ .boolean = info.less_than_tab_size });
                 keys.selection.set(.{ .boolean = !self.editor.modelSelection().isEmpty() });
             }
+            keys.setAlternativeActionVisible(has_alternative_action);
         }
         surface.layoutContentWidget(surface.ghost_text.widget());
         return true;
@@ -232,9 +247,26 @@ pub const InlineCompletionsController = struct {
     }
 
     pub fn accept(self: *@This()) !bool {
+        return self.acceptWithAlternative(false);
+    }
+
+    pub fn acceptAlternative(self: *@This()) !bool {
+        return self.acceptWithAlternative(true);
+    }
+
+    fn acceptWithAlternative(self: *@This(), alternative: bool) !bool {
         const host = self.transport orelse return false;
         const ghost = (view.ViewBinding.currentView(self.editor) orelse return false).ghost_text;
         if (!self.eligible() or !ghost.isVisible()) return false;
+        if (alternative and ghost.mode() == .edit and ghost.hasAlternativeAction()) {
+            self.accepting = true;
+            defer self.accepting = false;
+            if (host.accepted_alternative_action) |callback| callback(host.context);
+            self.dismiss();
+            self.schedule(true);
+            host.refresh(host.context);
+            return true;
+        }
         self.accepting = true;
         defer self.accepting = false;
         const was_edit = ghost.mode() == .edit;

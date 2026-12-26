@@ -5108,6 +5108,46 @@ test "View: multi-line ghost text uses an additional-lines view zone" {
     view.ghost_text.clear();
 }
 
+test "View: accepting inline completion does not scroll for a wider line" {
+    const allocator = std.testing.allocator;
+    const editor = try editor_all.createFromText(
+        allocator,
+        std.testing.io,
+        "abc\nthis line is much wider than the editor viewport\nlast",
+        "test.txt",
+        40,
+        6,
+    );
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    editor.setWordWrapOptions(.off, 80, .Same, false);
+    const view = try View.init(allocator, editor);
+    defer view.deinit();
+    try editor.setCursorPosition(Position.init(1, 4));
+
+    var proposed: [30]u8 = undefined;
+    @memcpy(proposed[0..3], "abc");
+    @memset(proposed[3..], 'd');
+    try std.testing.expect(try view.ghost_text.show(Range.init(1, 1, 1, 4), &proposed));
+    var out = std.Io.Writer.Allocating.init(allocator);
+    defer out.deinit();
+    try view.renderAnsi(&out.writer);
+    try std.testing.expect(editor.maxScrollLeft() > 0);
+    try std.testing.expectEqual(@as(usize, 0), editor.scrollLeft());
+
+    // The ghost decoration must be removed before the edit triggers cursor
+    // reveal; otherwise the injected and inserted text are both counted and
+    // the view scrolls to the wider line's maximum horizontal offset.
+    try std.testing.expect(try view.ghost_text.accept());
+    try view.renderAnsi(&out.writer);
+    var line = try editor.model.getLineContent(1);
+    defer line.deinit();
+    try std.testing.expectEqualStrings(&proposed, line.items);
+    try std.testing.expectEqual(@as(usize, 0), editor.scrollLeft());
+}
+
 test "View: inline completion displays the projected suffix and accepts the provider range" {
     const allocator = std.testing.allocator;
     const editor = try editor_all.createFromText(allocator, std.testing.io, "f() + 1", "test.py", 42, 8);

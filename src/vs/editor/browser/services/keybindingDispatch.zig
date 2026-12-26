@@ -20,6 +20,10 @@ pub const KeybindingDispatch = struct {
     /// Query the window resolver without executing the command or entering
     /// chord mode. Standalone editors may have no workbench resolver.
     soft_dispatch: ?*const fn (context: *anyopaque, event: input.KeyEvent) ?@import("../../../platform/keybinding/common/keybindingResolver.zig").ResolutionResult = null,
+    /// Resolve and execute an inline completion accept/jump keybinding through
+    /// the window resolver. Modal keymaps (Helix insert mode) own Tab but yield
+    /// it to a visible inline suggestion without running other editor defaults.
+    inline_completion_key: ?*const fn (context: *anyopaque, event: input.KeyEvent) bool = null,
     /// Resolves a command's first keybinding for labels and menus.
     lookup: *const fn (context: *anyopaque, allocator: Allocator, command_id: []const u8) anyerror!?ResolvedKeybinding,
 };

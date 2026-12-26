@@ -152,7 +152,13 @@ pub const WindowKeybindings = struct {
     }
 
     pub fn interface(self: *WindowKeybindings) KeybindingDispatch {
-        return .{ .context = self, .dispatch = dispatchEditor, .soft_dispatch = softDispatchEditor, .lookup = lookupEditor };
+        return .{
+            .context = self,
+            .dispatch = dispatchEditor,
+            .soft_dispatch = softDispatchEditor,
+            .inline_completion_key = dispatchInlineCompletion,
+            .lookup = lookupEditor,
+        };
     }
 
     fn executeEditorCommand(ctx: *anyopaque, command_id: []const u8) !void {
@@ -197,6 +203,21 @@ pub const WindowKeybindings = struct {
     fn softDispatchEditor(ctx: *anyopaque, event: input.KeyEvent) ?resolver_module.ResolutionResult {
         const self: *WindowKeybindings = @ptrCast(@alignCast(ctx));
         return self.softDispatch(event);
+    }
+
+    fn isInlineCompletionCommand(command_id: []const u8) bool {
+        return std.mem.eql(u8, command_id, "editor.action.inlineSuggest.commit") or
+            std.mem.eql(u8, command_id, "editor.action.inlineSuggest.commitAlternativeAction") or
+            std.mem.eql(u8, command_id, "editor.action.inlineSuggest.jump");
+    }
+
+    fn dispatchInlineCompletion(ctx: *anyopaque, event: input.KeyEvent) bool {
+        const self: *WindowKeybindings = @ptrCast(@alignCast(ctx));
+        const service = self.get() catch return false;
+        const result = service.softDispatch(event);
+        const command_id = result.commandId orelse return false;
+        if (!isInlineCompletionCommand(command_id)) return false;
+        return service.dispatch(event);
     }
 
     pub fn softDispatch(self: *WindowKeybindings, event: input.KeyEvent) ?resolver_module.ResolutionResult {

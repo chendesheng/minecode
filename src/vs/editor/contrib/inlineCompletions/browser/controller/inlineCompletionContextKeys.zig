@@ -4,9 +4,11 @@
 const context = @import("../../../../../platform/contextkey/common/contextkey.zig");
 
 pub const suggestion_visible = context.Expr{ .Defined = "inlineSuggestionVisible" };
+pub const alternative_action_visible = context.Expr{ .Defined = "inlineSuggestionAlternativeActionVisible" };
 pub const edit_visible = context.Expr{ .Defined = "inlineEditIsVisible" };
 pub const visible = context.Expr{ .Or = @constCast(&[_]*const context.Expr{ &suggestion_visible, &edit_visible }) };
 pub const not_at_edit = context.Expr{ .Not = "cursorAtInlineEdit" };
+pub const in_inline_edits_preview_editor = context.Expr{ .Defined = "inInlineEditsPreviewEditor" };
 
 pub const tab_accept = context.Expr{ .Defined = "tabShouldAcceptInlineEdit" };
 pub const tab_jump = context.Expr{ .Defined = "tabShouldJumpToInlineEdit" };
@@ -15,6 +17,7 @@ pub const no_selection = context.Expr{ .Not = "editor.hasSelection" };
 
 pub const InlineCompletionContextKeys = struct {
     suggestion: context.IContextKey,
+    alternative_action: context.IContextKey,
     edit: context.IContextKey,
     at_edit: context.IContextKey,
     should_accept: context.IContextKey,
@@ -27,6 +30,7 @@ pub const InlineCompletionContextKeys = struct {
         var result: @This() = undefined;
         const names = .{
             .suggestion = suggestion_visible.Defined,
+            .alternative_action = alternative_action_visible.Defined,
             .edit = edit_visible.Defined,
             .at_edit = not_at_edit.Not,
             .should_accept = tab_accept.Defined,
@@ -49,6 +53,10 @@ pub const InlineCompletionContextKeys = struct {
         self.at_edit.set(.{ .boolean = at_edit });
         self.should_jump.set(.{ .boolean = !at_edit });
         self.should_accept.set(.{ .boolean = at_edit });
+    }
+
+    pub fn setAlternativeActionVisible(self: @This(), visible_: bool) void {
+        self.alternative_action.set(.{ .boolean = visible_ });
     }
 
     pub fn clear(self: @This()) void {

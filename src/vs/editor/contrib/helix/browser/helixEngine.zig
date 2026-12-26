@@ -2194,6 +2194,7 @@ pub const HelixEngine = struct {
             },
             .tab => {
                 self.desired_column = null;
+                if (self.editor.dispatchInlineCompletionKey(event)) return true;
                 try self.dispatchCommand(.jump_forward);
                 return true;
             },
@@ -4363,10 +4364,12 @@ pub const HelixEngine = struct {
                 return true;
             },
             .tab => {
+                if (self.editor.dispatchInlineCompletionKey(event)) return true;
                 try self.dispatchCommand(.smart_tab);
                 return true;
             },
             .backtab => {
+                if (self.editor.dispatchInlineCompletionKey(event)) return true;
                 self.editor.dispatchEditorKeyWithFallback(event, .{ .key = .{ .text = "\t" } });
                 return true;
             },
