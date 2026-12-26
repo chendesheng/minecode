@@ -734,6 +734,7 @@ pub const QuickPickWidget = struct {
 
         if (index > 0 and picker.items.items[index - 1] == .separator and index != picker.rows.items[0]) {
             const line = try doc.createElement(.div);
+            line.setPointerEvents(false);
             try line.setStyle(.{
                 .position = .absolute,
                 .left = .{ .cells = 0 },
@@ -2579,12 +2580,14 @@ test "QuickPickWidget: description hover is delayed and canceled when leaving th
     defer picker.deinit();
     picker.can_select_many = true;
     try picker.setItems(&.{
+        .{ .item = .{ .id = "top", .label = "top" } },
+        .{ .separator = .{ .label = "remote branches" } },
         .{ .item = .{ .id = "main", .label = "main", .description = "abc1234" } },
         .{ .item = .{ .id = "next", .label = "next" } },
     });
     const layout = try renderTestWidget(widget, &window, &picker, 0);
     const description = findPart(doc.root.?, "description").?;
-    var event = ui.MouseEvent{ .kind = .move, .x = ui.cell.snap(description.boundingRect().floatX()) + 2, .y = layout.inputContent().y + 1 };
+    var event = ui.MouseEvent{ .kind = .move, .x = ui.cell.snap(description.boundingRect().floatX()) + 2, .y = layout.inputContent().y + 2 };
     try std.testing.expect(widget.handleMouse(&picker, &event));
     const deadline = widget.description_hover.delayed.deadline.at orelse return error.MissingHover;
     _ = queue.dispatch(deadline - 1);
