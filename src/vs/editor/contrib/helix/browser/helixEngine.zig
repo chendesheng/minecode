@@ -872,6 +872,9 @@ pub const HelixEngine = struct {
     last_insert_text: std.ArrayList(u8),
     insert_buffer: std.ArrayList(u8),
     insert_segment: ?InsertSegment = null,
+    insert_content_listener: ?usize = null,
+    insert_content_will_dispose: ?usize = null,
+    insert_content_model: ?*TextModel = null,
     /// Helix insert-mode ranges while an insert session is active. They are
     /// mapped through the typed edits so Esc can produce the same selection
     /// the reference produces (Helix `Document::selections`).
@@ -934,6 +937,7 @@ pub const HelixEngine = struct {
     pub fn deinit(self: *HelixEngine) void {
         // The owner closes any open editor undo group before destroying the
         // editor; deinit must not touch an editor that may already be gone.
+        self.stopInsertTracking();
         self.cancelStructure();
         self.clearExpansions();
         self.expansions.deinit(self.allocator);
@@ -1058,6 +1062,8 @@ pub const HelixEngine = struct {
         self.resetPending();
         if (self.mode == .insert) {
             self.finishInsert() catch {};
+        } else {
+            self.stopInsertTracking();
         }
         self.surround = null;
         self.minor_select = false;
@@ -3792,6 +3798,7 @@ pub const HelixEngine = struct {
             insert_ranges[index] = helixSelection.Range.point(offset);
         }
         try self.beginInsertRanges(insert_ranges);
+        try self.startInsertTracking();
         self.insert_restore_cursor = false;
         self.last_insert_entry = .change;
         self.mode = .insert;
@@ -4112,6 +4119,7 @@ pub const HelixEngine = struct {
         self.beginUndoGroup();
         errdefer self.endUndoGroup();
         try self.editor.setSelections(points);
+        try self.startInsertTracking();
         self.insert_restore_cursor = kind == .after;
         self.last_insert_entry = switch (kind) {
             .before => .insert,
@@ -4201,6 +4209,7 @@ pub const HelixEngine = struct {
         // Helix `open` places a point selection on each new line; the insert
         // range is that point's one-grapheme range.
         try self.beginInsertRanges(ranges.items);
+        try self.startInsertTracking();
         self.insert_restore_cursor = false;
         self.last_insert_entry = if (above) .open_above else .open_below;
         self.mode = .insert;
@@ -4210,6 +4219,7 @@ pub const HelixEngine = struct {
     }
 
     fn finishInsert(self: *HelixEngine) !void {
+        self.stopInsertTracking();
         self.editor.cancelEditorSuggestions();
         if (self.insert_buffer.items.len > 0) {
             self.last_insert_text.clearRetainingCapacity();
@@ -4261,6 +4271,38 @@ pub const HelixEngine = struct {
         }
     }
 
+    /// Keep insert-mode range mapping and insertion recording active for the
+    /// whole session. Keys handled outside Helix (inline completion acceptance,
+    /// extension/API edits) must not leave `insert_ranges` stale.
+    fn startInsertTracking(self: *HelixEngine) !void {
+        if (self.insert_content_model != null) return;
+        const model = self.editor.model;
+        const listener = try model.onDidChangeContentWithContextId(self, recordInsertChanges);
+        errdefer model.removeDidChangeContentListener(listener);
+        const dispose_listener = try model.listenWillDispose(self, onInsertModelWillDispose);
+        self.insert_content_listener = listener;
+        self.insert_content_will_dispose = dispose_listener;
+        self.insert_content_model = model;
+    }
+
+    fn stopInsertTracking(self: *HelixEngine) void {
+        if (self.insert_content_model) |model| {
+            if (self.insert_content_listener) |listener| model.removeDidChangeContentListener(listener);
+            if (self.insert_content_will_dispose) |listener| model.unlistenWillDispose(listener);
+        }
+        self.insert_content_listener = null;
+        self.insert_content_will_dispose = null;
+        self.insert_content_model = null;
+    }
+
+    fn onInsertModelWillDispose(_: void, self: *HelixEngine) anyerror!void {
+        // TextModel fires willDispose before deinit; the emitter unmounts these
+        // listeners itself, so only clear references that could become stale.
+        self.insert_content_listener = null;
+        self.insert_content_will_dispose = null;
+        self.insert_content_model = null;
+    }
+
     const InsertInput = union(enum) { key: KeyInputEvent, command: Command };
 
     fn handleInsert(self: *HelixEngine, input: InsertInput) !bool {
@@ -4277,8 +4319,6 @@ pub const HelixEngine = struct {
         else
             next_segment;
 
-        const listener = try model.onDidChangeContentWithContextId(self, recordInsertChanges);
-        defer model.removeDidChangeContentListener(listener);
         switch (input) {
             .key => |event| return self.dispatchInsertKey(&event),
             .command => |command| {

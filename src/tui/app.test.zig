@@ -288,6 +288,18 @@ test "app: Helix insert mode yields Tab to a visible inline suggestion" {
     const line = try editor.model.getLineContent(1);
     defer line.deinit();
     try std.testing.expectEqualStrings("hello world", line.items);
+
+    // Accepting the suggestion moves the insert cursor to the new line end.
+    // Escape must enter normal mode without reverting to the pre-suggestion
+    // cursor position.
+    try std.testing.expectEqual(Position.init(1, 12), editor.modelCursorPosition());
+    var escape = ui.KeyEvent{ .key = .escape };
+    doc.dispatchEvent(&escape);
+    try std.testing.expect(escape.default_prevented);
+    try std.testing.expectEqualStrings("normal", workbench.context_keys.getValue("helix.mode").string);
+    try std.testing.expectEqual(Position.init(1, 12), editor.modelCursorPosition());
+    const status_text = workbench.statusbar.main_part.model.findEntry("helix.status").?.item.text();
+    try std.testing.expectEqualStrings("NOR", status_text);
 }
 
 test "app: extension contributed keybindings resolve ahead of modal keymaps" {

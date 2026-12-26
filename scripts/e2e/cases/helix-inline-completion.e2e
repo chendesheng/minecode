@@ -1,0 +1,22 @@
+# Helix insert-mode bookkeeping must follow edits accepted outside a Helix key,
+# such as an inline completion supplied by an installed extension.
+package-fixture language-features
+install-extension fixtures/language-features.vsix --proposed-api
+settings {"helix.enabled": true, "editor.inlineSuggest.enabled": true}
+file inline.json "hello\n"
+launch inline.json
+expect extension-host() ready
+expect screen(.editor) "hello"
+type "A"
+expect screen(.status) " INS "
+type " "
+expect screen(.editor) "hello  inline result" --timeout 20
+type Tab
+expect screen(.editor) "hello  inline result"
+expect screen(.status) " INS "
+# Escape switches to Normal mode without reverting to the old insert cursor.
+type Escape
+expect screen(.status) " NOR "
+expect screen(.status) "1 sel  Ln 1, Col 21"
+type Ctrl+S
+expect file("inline.json") equals "hello  inline result\n"
