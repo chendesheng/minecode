@@ -6,17 +6,19 @@ settings {"helix.enabled": true, "editor.inlineSuggest.enabled": true}
 file inline.json "hello\n"
 launch inline.json
 expect extension-host() ready
-expect screen(.editor) "hello"
+# The fixture registers its inline provider before its CodeLens provider.
+expect screen(.editor) ":hello"
 type "A"
 expect screen(.status) " INS "
 type " "
 expect screen(.editor) "hello  inline result" --timeout 20
 type Tab
 expect screen(.editor) "hello  inline result"
+expect screen(.status) "1 sel  Ln 1, Col 21"
 expect screen(.status) " INS "
 # Escape switches to Normal mode without reverting to the old insert cursor.
 type Escape
 expect screen(.status) " NOR "
 expect screen(.status) "1 sel  Ln 1, Col 21"
-type Ctrl+S
+type ":w" Enter
 expect file("inline.json") equals "hello  inline result\n"
