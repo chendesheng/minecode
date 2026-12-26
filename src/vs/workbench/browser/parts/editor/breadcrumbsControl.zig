@@ -562,14 +562,18 @@ pub const BreadcrumbsControl = struct {
             },
             .move => self.hover(event.x),
             .down => {
-                const editor_type = event.button == .left and self.hitEditorTypeAt(event.x);
+                // Upstream listens for the DOM `click` event, which only
+                // primary-button presses fire. The terminal dispatches the
+                // press here; other buttons leave the breadcrumb untouched.
+                if (event.button != .left) return;
+                const editor_type = self.hitEditorTypeAt(event.x);
                 if (self.host.activate_group) |activate| activate(self.host.context, !editor_type);
                 if (editor_type) {
                     _ = self.clickEditorType(event.x, true) catch false;
                     return;
                 }
                 self.setFocused(true);
-                _ = self.click(event.x) catch false;
+                _ = self.clickEvent(event) catch false;
             },
             else => {},
         }
@@ -622,6 +626,15 @@ pub const BreadcrumbsControl = struct {
     pub fn click(self: *BreadcrumbsControl, x: usize) !bool {
         const index = self.widget.hitAt(x) orelse return false;
         return self.activateIndex(index, .pick, self.anchorFor(index, x));
+    }
+
+    /// Port of upstream's delegated `BreadcrumbsWidget._onClick`: the event
+    /// target belongs to the item container that owns its text and trailing
+    /// separator. Geometry covers the window before a model change repaints.
+    pub fn clickEvent(self: *BreadcrumbsControl, event: *const ui.MouseEvent) !bool {
+        if (event.button != .left) return false;
+        const index = self.widget.itemIndexAtEvent(event) orelse return false;
+        return self.activateIndex(index, .pick, self.anchorFor(index, event.x));
     }
 
     pub fn selectIndex(self: *BreadcrumbsControl, index: usize) !bool {

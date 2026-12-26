@@ -89,6 +89,69 @@ test "breadcrumbsWidget draws items, separators and hits" {
     try std.testing.expectEqual(@as(?usize, 1), widget.hitAt(file_x));
 }
 
+test "breadcrumbsWidget: separator belongs to the item container" {
+    const allocator = std.testing.allocator;
+    var row: TestRow = undefined;
+    try row.init(allocator, 24);
+    defer row.deinit();
+
+    var widget = BreadcrumbsWidget.init(allocator);
+    defer widget.deinit();
+    const items = [_]Item{
+        .{ .label = "src", .kind = .folder },
+        .{ .label = "file.ts", .kind = .file },
+    };
+    try widget.setItems(&items);
+    const hover_color = ui.Color{ .r = 200, .g = 210, .b = 220 };
+    const style = Style{
+        .background = .{},
+        .item = .{},
+        .focused = .{},
+        .focused_selected = .{},
+        .hovered = .{ .color = hover_color },
+        .separator = .{},
+        .icon = .{},
+    };
+    try row.draw(&widget, style, true);
+
+    const separator = widget.hitStart(0).? + widget_mod.itemWidth(items[0]);
+    // Upstream appends the separator to the item node, so all three cells of
+    // its slot hit the preceding item. The next item starts after the slot.
+    try std.testing.expectEqual(@as(?usize, 0), widget.hitAt(separator));
+    try std.testing.expectEqual(@as(?usize, 0), widget.hitAt(separator + 1));
+    try std.testing.expectEqual(@as(?usize, 0), widget.hitAt(separator + 2));
+    try std.testing.expectEqual(separator + widget_mod.separator_width, widget.hitStart(1).?);
+    try std.testing.expectEqual(widget.hitStart(1).?, widget.hitEnd(0).?);
+
+    const target = (try row.surface.elementFromPoint(separator + 1, 0)) orelse return error.TestUnexpectedResult;
+    var inside_item = false;
+    var current: ?*ui.Node = target;
+    while (current) |node| : (current = node.parent) {
+        if (node == widget.item_nodes.items[0]) inside_item = true;
+    }
+    try std.testing.expect(inside_item);
+    const event: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = separator + 1, .y = 0, .target = target };
+    try std.testing.expectEqual(@as(?usize, 0), widget.itemIndexAtEvent(&event));
+
+    // Hovering the separator applies the owning item's color to both the item
+    // and its separator, matching the item node's inherited CSS color.
+    widget.hovered = 0;
+    try row.draw(&widget, style, true);
+    const grid = row.surface.grid();
+    var separator_glyph: ?usize = null;
+    for (0..row.width) |x| {
+        if (grid.cluster[grid.index(x, 0)] == '>') separator_glyph = x;
+    }
+    try std.testing.expectEqual(ui.cell.packColor(hover_color), grid.fg[grid.index(separator_glyph.?, 0)]);
+
+    // setItems leaves the painted item nodes behind until the next drawDom;
+    // the geometry fallback must still resolve the separator to its item.
+    try widget.setItems(&items);
+    try std.testing.expectEqual(@as(?usize, 0), widget.itemIndexAtEvent(&event));
+    widget.setEnabled(false);
+    try std.testing.expect(widget.itemIndexAtEvent(&event) == null);
+}
+
 test "breadcrumbsWidget scrolls to reveal the last item" {
     const allocator = std.testing.allocator;
     var row: TestRow = undefined;

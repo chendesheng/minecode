@@ -297,6 +297,88 @@ test "BreadcrumbsControl: editor-type dropdown appears for markdown files and ha
     try std.testing.expect(control.editor_type_label == null);
 }
 
+test "BreadcrumbsControl: separator hover and click activate its item" {
+    const allocator = std.testing.allocator;
+    const State = struct {
+        opened: usize = 0,
+        selected: ?Selection = null,
+
+        fn activeResource(_: *anyopaque) ?control_mod.Resource {
+            return .{ .path = "/repo/src/file.ts" };
+        }
+        fn activeLanguage(_: *anyopaque) []const u8 {
+            return "typescript";
+        }
+        fn outlineEditor(_: *anyopaque) ?OutlineEditor {
+            return null;
+        }
+        fn fileIcon(_: *anyopaque) ?file_icon.Icon {
+            return null;
+        }
+        fn symbol(_: *anyopaque, _: ?u32) []const u8 {
+            return "ƒ";
+        }
+        fn open(context: *anyopaque, selection: Selection, _: SelectMode, _: control_mod.Anchor) !void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.opened += 1;
+            self.selected = selection;
+        }
+        fn reveal(_: *anyopaque, _: *IOutline, _: *anyopaque) !void {}
+        fn render(_: *anyopaque) void {}
+        fn focus(_: *anyopaque) void {}
+    };
+
+    var state: State = .{};
+    var workspace = try WorkspaceContextService.initWithFolders(allocator, "w", &.{"/repo"});
+    defer workspace.deinit();
+    const control = try BreadcrumbsControl.init(allocator, .{
+        .context = &state,
+        .active_resource = State.activeResource,
+        .active_language = State.activeLanguage,
+        .outline_editor = State.outlineEditor,
+        .file_icon = State.fileIcon,
+        .symbol_icon = State.symbol,
+        .open_element = State.open,
+        .reveal_element = State.reveal,
+        .request_render = State.render,
+        .focus_editor = State.focus,
+    }, workspace, null, null, null);
+    try std.testing.expectEqual(@as(usize, 2), control.widget.itemCount());
+
+    var surface = try ui.Window.init(allocator, .{ .cols = 40, .rows = 1 });
+    defer surface.deinit();
+    defer control.deinit();
+    const doc = surface.document();
+    const root = try doc.createElement(.div);
+    try root.setStyle(.{
+        .position = .absolute,
+        .left = .{ .cells = 0 },
+        .top = .{ .cells = 0 },
+        .width = .{ .cells = 40 },
+        .height = .{ .cells = 1 },
+    });
+    doc.setRoot(root);
+    try control.drawDom(doc, root, 0, 0, 40, true);
+    try surface.paintFrame();
+    const separator = control.widget.hitEnd(0).? - 1;
+
+    var move = ui.MouseEvent{ .kind = .move, .x = separator, .y = 0 };
+    _ = try surface.dispatchMouseAt(&move);
+    try std.testing.expectEqual(@as(?usize, 0), control.widget.hovered);
+
+    // The browser's click event only fires for the primary button.
+    var right = ui.MouseEvent{ .kind = .down, .button = .right, .x = separator, .y = 0 };
+    _ = try surface.dispatchMouseAt(&right);
+    try std.testing.expectEqual(@as(usize, 0), state.opened);
+    try std.testing.expect(!control.isFocused());
+
+    var press = ui.MouseEvent{ .kind = .down, .button = .left, .x = separator, .y = 0 };
+    _ = try surface.dispatchMouseAt(&press);
+    try std.testing.expectEqual(@as(usize, 1), state.opened);
+    const first = control.model.?.getElements()[0].file;
+    try std.testing.expectEqualStrings(first.path, state.selected.?.file.path);
+}
+
 const ITextModel = @import("../../../../../editor/common/model.zig").ITextModel;
 const Allocator = std.mem.Allocator;
 const Io = std.Io;

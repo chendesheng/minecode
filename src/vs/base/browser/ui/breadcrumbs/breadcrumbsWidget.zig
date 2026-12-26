@@ -4,10 +4,13 @@
 // each ending in a chevron separator; it tracks focus/selection and delegates
 // rendering to `BreadcrumbsItem.render`. The terminal widget keeps the same
 // state machine (items, focused index, selected index, minimal reveal) and
-// builds one DOM row of item/separator spans (`drawDom`). The host mounts the
-// row under the editor group's title node. The row delegates pointer events.
-// Cell coordinates replace the browser's item-node lookup using the current
-// scroll geometry, including between setItems and the next drawDom.
+// builds one DOM row of item containers (`drawDom`). Like upstream's item
+// nodes, each container includes the item's trailing separator, so the
+// separator belongs to that item for hover and click handling. The host
+// mounts the row under the editor group's title node. The row delegates
+// pointer events. Browser event targets resolve through the item containers;
+// cell coordinates replace that lookup using the current scroll geometry,
+// including between setItems and the next drawDom.
 //
 // Terminal adaptations:
 // - The one-cell row cannot accommodate a separate horizontal scrollbar.
@@ -79,6 +82,10 @@ pub const BreadcrumbsWidget = struct {
     on_did_select_item: Emitter(usize),
     on_did_focus_item: Emitter(usize),
     on_did_change_focus: Emitter(bool),
+    /// Item containers built by the most recent `drawDom`, mirroring
+    /// upstream's `_nodes`. `setItems` clears them because the DOM then
+    /// trails the item list until the next draw.
+    item_nodes: std.ArrayList(*ui.Node) = .empty,
     focused: ?usize = null,
     selected: ?usize = null,
     hovered: ?usize = null,
@@ -99,6 +106,7 @@ pub const BreadcrumbsWidget = struct {
 
     pub fn deinit(self: *BreadcrumbsWidget) void {
         self.items.deinit(self.allocator);
+        self.item_nodes.deinit(self.allocator);
         self.on_did_select_item.deinit();
         self.on_did_focus_item.deinit();
         self.on_did_change_focus.deinit();
@@ -124,6 +132,7 @@ pub const BreadcrumbsWidget = struct {
     pub fn setItems(self: *BreadcrumbsWidget, items: []const Item) !void {
         self.items.clearRetainingCapacity();
         try self.items.appendSlice(self.allocator, items);
+        self.item_nodes.clearRetainingCapacity();
         self.focused = null;
         self.selected = null;
         self.hovered = null;
@@ -223,17 +232,23 @@ pub const BreadcrumbsWidget = struct {
         return measuredItemWidth(self.items.items[index], self.scroll.viewport, index + 1 < self.items.items.len);
     }
 
+    fn itemSpanWidthAt(self: *const BreadcrumbsWidget, index: usize) usize {
+        return self.itemWidthAt(index) +
+            if (index + 1 < self.items.items.len) separator_width else 0;
+    }
+
     fn itemOffset(self: *const BreadcrumbsWidget, index: usize) usize {
         var col = paddingLeft(self.scroll.viewport);
-        for (0..index) |i| col += self.itemWidthAt(i) + separator_width;
+        for (0..index) |i| col += self.itemSpanWidthAt(i);
         return col;
     }
 
     fn layout(self: *BreadcrumbsWidget, width: usize) void {
         var extent = paddingLeft(width);
         for (self.items.items, 0..) |item, i| {
-            if (i > 0) extent += separator_width;
-            extent += measuredItemWidth(item, width, i + 1 < self.items.items.len);
+            const has_separator = i + 1 < self.items.items.len;
+            extent += measuredItemWidth(item, width, has_separator);
+            if (has_separator) extent += separator_width;
         }
         self.scroll.setExtents(width, extent);
         if (self.pending_reveal) |pending| {
@@ -250,7 +265,7 @@ pub const BreadcrumbsWidget = struct {
     fn itemHit(self: *const BreadcrumbsWidget, index: usize) ?Hit {
         if (index >= self.items.items.len or self.scroll.viewport == 0) return null;
         const offset = self.itemOffset(index);
-        return self.clippedHit(index, offset, offset + self.itemWidthAt(index));
+        return self.clippedHit(index, offset, offset + self.itemSpanWidthAt(index));
     }
 
     fn clippedHit(self: *const BreadcrumbsWidget, index: usize, item_start: usize, item_end: usize) ?Hit {
@@ -271,21 +286,38 @@ pub const BreadcrumbsWidget = struct {
         var start = paddingLeft(width);
         for (0..self.items.items.len) |index| {
             if (col < start) return null;
-            const end = start + self.itemWidthAt(index);
+            const end = start + self.itemSpanWidthAt(index);
             if (col < end) return index;
-            start = end + separator_width;
+            start = end;
         }
         return null;
     }
 
-    /// Start column of an item's painted rectangle, used to anchor the
-    /// breadcrumb picker below the focused item when it is opened from the
-    /// keyboard.
+    /// Upstream `BreadcrumbsWidget._onClick` walks from the event target up
+    /// to one of `this._nodes` and takes that item's index. The same walk is
+    /// used here while the node list matches the current items. Between
+    /// setItems and the next drawDom there are no current item nodes, so the
+    /// cell geometry resolves the press instead.
+    pub fn itemIndexAtEvent(self: *const BreadcrumbsWidget, event: *const ui.MouseEvent) ?usize {
+        if (!self.enabled) return null;
+        var current = event.target;
+        while (current) |node| : (current = node.parent) {
+            for (self.item_nodes.items, 0..) |item_node, index| {
+                if (item_node == node) return index;
+            }
+        }
+        return self.hitAt(event.x);
+    }
+
+    /// Start column of an item's painted rectangle (including its trailing
+    /// separator when it has one), used to anchor the breadcrumb picker below
+    /// the focused item when it is opened from the keyboard.
     pub fn hitStart(self: *const BreadcrumbsWidget, index: usize) ?usize {
         return if (self.itemHit(index)) |hit| hit.start else null;
     }
 
-    /// End column (exclusive) of an item's painted rectangle.
+    /// End column (exclusive) of an item's painted rectangle (including its
+    /// trailing separator when it has one).
     pub fn hitEnd(self: *const BreadcrumbsWidget, index: usize) ?usize {
         return if (self.itemHit(index)) |hit| hit.end else null;
     }
@@ -304,6 +336,7 @@ pub const BreadcrumbsWidget = struct {
         style: Style,
         focused_widget: bool,
     ) !void {
+        self.item_nodes.clearRetainingCapacity();
         if (width == 0) {
             self.scroll.setExtents(0, 0);
             return;
@@ -325,16 +358,23 @@ pub const BreadcrumbsWidget = struct {
             .background = style.background.background,
         });
         const root = viewport.contentNode();
+        errdefer self.item_nodes.clearRetainingCapacity();
         var col = paddingLeft(width);
-        for (self.items.items, 0..) |_, index| {
-            if (index > 0) {
-                const separator_text = style.separator_text;
-                const separator_text_width = textWidth(separator_text);
-                const separator_x = col + (separator_width -| separator_text_width) / 2;
-                _ = try textSpan(doc, root, separator_x, separator_text, style.separator, null);
-                col += separator_width;
-            }
-            const item = self.items.items[index];
+        for (self.items.items, 0..) |item, index| {
+            const has_separator = index + 1 < self.items.items.len;
+            const item_width = self.itemWidthAt(index);
+            const item_node = try doc.createElement(.div);
+            try item_node.setStyle(.{
+                .position = .absolute,
+                .left = .{ .cells = @floatFromInt(col) },
+                .top = .{ .cells = 0 },
+                .width = .{ .cells = @floatFromInt(item_width + (if (has_separator) separator_width else 0)) },
+                .height = .{ .cells = 1 },
+                .pointer = .pointer,
+            });
+            _ = try root.appendChild(item_node);
+            try self.item_nodes.append(self.allocator, item_node);
+
             var paint = style.item;
             if (focused_widget and self.focused == index and self.selected == index) {
                 paint = style.focused_selected;
@@ -344,10 +384,8 @@ pub const BreadcrumbsWidget = struct {
                 paint = style.hovered;
             }
 
-            const start = col;
-            const item_end = start + self.itemWidthAt(index);
             var icon_width: usize = 0;
-            const icon_fits = item.icon.width() + 1 < item_end - start;
+            const icon_fits = item.icon.width() + 1 < item_width;
             switch (item.icon) {
                 .none => {},
                 .glyph => |icon| {
@@ -357,31 +395,39 @@ pub const BreadcrumbsWidget = struct {
                         if (length > 0) {
                             var glyph_style = style.icon;
                             glyph_style.color = icon.color;
-                            _ = try textSpan(doc, root, col, buffer[0..length], glyph_style, null);
+                            _ = try textSpan(doc, item_node, 0, buffer[0..length], glyph_style, null);
                             icon_width = 1;
                         }
                     }
                 },
                 .text => |text| {
                     if (text.len > 0 and icon_fits) {
-                        _ = try textSpan(doc, root, col, text, style.icon, null);
+                        _ = try textSpan(doc, item_node, 0, text, style.icon, null);
                         icon_width = textWidth(text);
                     }
                 },
             }
-            col += icon_width;
-            if (icon_width > 0) col += 1;
+            const label_start = icon_width + @as(usize, @intFromBool(icon_width > 0));
 
-            const available = item_end - col;
+            const available = item_width -| label_start;
             if (available > 0) {
-                const label = try textSpan(doc, root, col, item.label, paint, null);
+                const label = try textSpan(doc, item_node, label_start, item.label, paint, null);
                 var label_style = label.style();
                 label_style.width = .{ .cells = @floatFromInt(available) };
                 label_style.text_overflow = .ellipsis;
                 label_style.white_space = .pre;
                 try label.setStyle(label_style);
             }
-            col = item_end;
+            if (has_separator) {
+                const separator_text_width = textWidth(style.separator_text);
+                const separator_x = item_width + (separator_width -| separator_text_width) / 2;
+                // The separator is part of the item node, so it inherits the
+                // item's focused/selected/hovered color in upstream CSS.
+                var separator_paint = style.separator;
+                separator_paint.color = paint.color;
+                _ = try textSpan(doc, item_node, separator_x, style.separator_text, separator_paint, null);
+            }
+            col += self.itemSpanWidthAt(index);
         }
     }
 };
@@ -504,7 +550,8 @@ test "breadcrumbs widget: disabled hits, focus order and focused selection" {
     try surface.paintFrame();
     try std.testing.expectEqual(@as(usize, 0), widget.scroll.offset);
     try std.testing.expectEqual(@as(?usize, 0), widget.hitAt(1));
-    try std.testing.expectEqual(@as(?usize, null), widget.hitAt(4));
+    // Like an upstream item node, the separator after an item belongs to it.
+    try std.testing.expectEqual(@as(?usize, 0), widget.hitAt(4));
     // Vertical wheel is mapped to the same horizontal axis.
     try std.testing.expect(widget.scrollBy(0, 10));
     try std.testing.expectEqual(@as(usize, 1), widget.scroll.offset);
