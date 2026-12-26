@@ -37,14 +37,14 @@ jobs:
           key: zig-packages-v1-${{ runner.os }}-${{ hashFiles('build.zig.zon', 'ui/build.zig.zon', 'textmate/build.zig.zon', 'minimist/build.zig.zon') }}
       - name: Build minecode
         run: |
-          zig build -Dtarget=aarch64-linux-musl -Doptimize=ReleaseSmall -Donig-static=true
+          zig build install terminal-vt-shim -Dtarget=aarch64-linux-musl -Doptimize=ReleaseSmall -Donig-static=true
       - name: Inspect binary
         run: |
           file zig-out/bin/minecode
           readelf -h zig-out/bin/minecode | head -20
       - name: Check that the terminal shim leaves allocation to libc
         run: |
-          symbols=$(nm -g --defined-only "${ZIG_LOCAL_CACHE_DIR:-.zig-cache}"/o/*/libghostty_vt_shim.a)
+          symbols=$(nm -g --defined-only zig-out/lib/libghostty_vt_shim.a)
           if grep -E ' (calloc|free)$' <<< "$symbols"; then
             echo "::error::Terminal shim exports allocator stubs that override musl"
             exit 1

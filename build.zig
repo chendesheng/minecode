@@ -682,6 +682,7 @@ fn terminalVtModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: s
     applyCodegenDeep(b, engine, codegen);
     const archive = b.addLibrary(.{ .name = "ghostty_vt_shim", .linkage = .static, .root_module = engine });
     applyCompileOptions(archive, codegen);
+    b.step("terminal-vt-shim", "Install the terminal archive for symbol inspection").dependOn(&b.addInstallArtifact(archive, .{}).step);
     abi.linkLibrary(archive);
     return abi;
 }
