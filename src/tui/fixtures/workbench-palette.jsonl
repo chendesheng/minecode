@@ -628,6 +628,7 @@
 ["toggleSuggestionFocus","Toggle Suggestion Focus","","",false,true,false,false,false]
 ["editor.action.inlineSuggest.trigger","Trigger Inline Suggestion","Editor","",true,true,true,false,true]
 ["editor.action.inlineSuggest.commit","Accept Inline Suggestion","Editor","",true,true,true,false,false]
+["editor.action.inlineSuggest.commitAlternativeAction","Accept Inline Suggestion Alternative Action","Editor","",false,true,true,false,false]
 ["editor.action.inlineSuggest.hide","Hide Inline Suggestion","Editor","",true,true,true,false,false]
 ["editor.action.inlineSuggest.jump","Jump to next inline edit","Editor","",true,true,true,false,false]
 ["editor.action.commentLine","Toggle Line Comment","Editor","",true,true,true,false,true]
