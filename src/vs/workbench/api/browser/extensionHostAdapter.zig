@@ -11,6 +11,8 @@ const std = @import("std");
 const builtin = @import("builtin");
 const ext_host_proxy = @import("../common/extHostProxy.zig");
 const api_coverage = @import("../common/extHostApiCoverage.zig");
+const product_mod = @import("../../../platform/product/common/product.zig");
+const telemetry_mod = @import("../../../platform/telemetry/node/telemetryUtils.zig");
 const build_options = @import("build_options");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -481,7 +483,7 @@ pub const Extensions = struct {
             };
             if (product_bytes) |bytes| {
                 defer self.allocator.free(bytes);
-                product_config = try std.json.parseFromSlice(std.json.Value, self.allocator, bytes, .{ .allocate = .alloc_always });
+                product_config = try product_mod.parseProductConfig(self.allocator, bytes);
             }
 
             if (self.startup.canceled.load(.acquire)) return error.Canceled;
@@ -714,7 +716,7 @@ pub const Extensions = struct {
         };
         if (product_bytes) |bytes| {
             defer allocator.free(bytes);
-            product_config = try std.json.parseFromSlice(std.json.Value, allocator, bytes, .{ .allocate = .alloc_always });
+            product_config = try product_mod.parseProductConfig(allocator, bytes);
         }
         var effective_policy = policy;
         if (product_config) |config| effective_policy.product = config.value;
@@ -804,6 +806,7 @@ pub const Extensions = struct {
             .statusbar = services.common.statusbar.interface(),
             .host = self.host,
             .arena = .init(allocator),
+            .execute_command = executeInlineCompletionCommand,
         };
         errdefer self.inline_completions.deinit();
         self.message_service = .{ .allocator = allocator, .notification_service = services.notification, .dialog_service = services.dialog };
@@ -864,6 +867,16 @@ pub const Extensions = struct {
         } };
         try self.accounts.init(allocator, services.common.commands, services.common.quick_input, services.common.statusbar.interface(), self.host, services.window, self.descriptions, services.storage, &.{});
         errdefer self.accounts.deinit();
+        // Upstream AuthenticationAccessService receives the product service
+        // and reads `trustedExtensionAuthAccess`; pass the merged product
+        // value to the same owner before any extension can query sessions.
+        if (self.product_config) |config| {
+            if (config.value == .object) {
+                if (config.value.object.get("trustedExtensionAuthAccess")) |trusted| {
+                    self.accounts.service.access.setTrustedProductAccess(trusted);
+                }
+            }
+        }
         self.task_service.attachExtensionHost(self.descriptions, .{
             .context = self,
             .activate = activateTaskType,
@@ -2552,6 +2565,7 @@ pub const Extensions = struct {
         const arena = arena_instance.allocator();
         const cwd = try std.Io.Dir.cwd().realPathFileAlloc(self.io, ".", arena);
         const workspace = try @import("mainThreadWorkspace.zig").workspaceData(arena, self.io, self.services.workspace);
+        const telemetry_info = try telemetry_mod.resolveTelemetryInfo(arena, self.io, self.services.storage);
         const init_data = try manager.buildInitData(arena, .{
             .host_script = "",
             .log_level = self.services.log_level,
@@ -2562,6 +2576,7 @@ pub const Extensions = struct {
             .user_data_dir = self.user_data_dir,
             .app_root = try std.fs.path.resolve(arena, &.{ cwd, runtime_dir }),
             .parent_pid = @intCast(manager.currentProcessId()),
+            .telemetry_info = telemetry_info,
         });
         try self.host.sendInitData(init_data);
         if (is_async) {
@@ -3529,6 +3544,12 @@ fn runTaskInTerminal(context: *anyopaque, arena: Allocator, task: std.json.Value
 fn findInFiles(views: @import("../../services/views/common/viewsService.zig").IViewsService) !void {
     const search = @import("../../contrib/search/browser/searchActionsBase.zig");
     if (try search.openSearchView(views, true)) |view| try search.findInFiles(view);
+}
+
+fn executeInlineCompletionCommand(context: *anyopaque, command: []const u8, args: []const std.json.Value, arena: Allocator) anyerror!?std.json.Value {
+    var command_args = std.json.Value{ .array = std.json.Array.init(arena) };
+    try command_args.array.appendSlice(args);
+    return executeHostCommand(context, command, command_args, arena);
 }
 
 fn executeHostCommand(context: *anyopaque, command: []const u8, command_args: std.json.Value, arena: Allocator) anyerror!?std.json.Value {
