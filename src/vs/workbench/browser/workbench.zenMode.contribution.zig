@@ -7,6 +7,8 @@
 // Terminal adaptations:
 // - `workbench.zenMode.contribution.ts` has no tests; the portable values and
 //   the command metadata are tested here and through the workbench shell tests.
+//   The configuration is registered as typed properties (`properties`) so the
+//   Settings editor catalog renders the same Zen Mode section and metadata.
 // - `zenMode.fullScreen` has no terminal equivalent: the TUI cannot full-screen
 //   its host terminal window. `zenMode.centerLayout` activates the ported
 //   `CenteredViewLayout` in `EditorPart`; its sashes resize the centered
@@ -58,20 +60,73 @@ fn exit(_: *anyopaque, accessor: ServicesAccessor) anyerror!void {
 
 /// Port of the configuration registered by
 /// `registerZenModeConfiguration` in `workbench.zenMode.contribution.ts`.
-pub const defaults_json =
-    \\{
-    \\  "zenMode": {
-    \\    "fullScreen": true,
-    \\    "centerLayout": true,
-    \\    "showTabs": "multiple",
-    \\    "hideStatusBar": true,
-    \\    "hideActivityBar": true,
-    \\    "hideLineNumbers": true,
-    \\    "restore": true,
-    \\    "silentNotifications": true
-    \\  }
-    \\}
-;
+pub const properties = [_]configuration_registry.PropertySchema{
+    .{
+        .key = ZenModeSettings.full_screen,
+        .value_type = "boolean",
+        .default = .{ .bool = true },
+        .description = "Controls whether turning on Zen Mode also puts the workbench into full screen mode.",
+    },
+    .{
+        .key = ZenModeSettings.center_layout,
+        .value_type = "boolean",
+        .default = .{ .bool = true },
+        .description = "Controls whether turning on Zen Mode also centers the layout.",
+    },
+    .{
+        .key = ZenModeSettings.show_tabs,
+        .value_type = "string",
+        .enum_values = &.{ .{ .string = "multiple" }, .{ .string = "single" }, .{ .string = "none" } },
+        .enum_descriptions = &.{
+            "Each editor is displayed as a tab in the editor title area.",
+            "The active editor is displayed as a single large tab in the editor title area.",
+            "The editor title area is not displayed.",
+        },
+        .default = .{ .string = "multiple" },
+        .description = "Controls whether turning on Zen Mode should show multiple editor tabs, a single editor tab, or hide the editor title area completely.",
+    },
+    .{
+        .key = ZenModeSettings.hide_status_bar,
+        .value_type = "boolean",
+        .default = .{ .bool = true },
+        .description = "Controls whether turning on Zen Mode also hides the status bar at the bottom of the workbench.",
+    },
+    .{
+        .key = ZenModeSettings.hide_activity_bar,
+        .value_type = "boolean",
+        .default = .{ .bool = true },
+        .description = "Controls whether turning on Zen Mode also hides the activity bar either at the left or right of the workbench.",
+    },
+    .{
+        .key = ZenModeSettings.hide_line_numbers,
+        .value_type = "boolean",
+        .default = .{ .bool = true },
+        .description = "Controls whether turning on Zen Mode also hides the editor line numbers.",
+    },
+    .{
+        .key = ZenModeSettings.restore,
+        .value_type = "boolean",
+        .default = .{ .bool = true },
+        .description = "Controls whether a window should restore to Zen Mode if it was exited in Zen Mode.",
+    },
+    .{
+        .key = ZenModeSettings.silent_notifications,
+        .value_type = "boolean",
+        .default = .{ .bool = true },
+        .description = "Controls whether notifications do not disturb mode should be enabled while in Zen Mode. If true, only error notifications will pop out.",
+    },
+};
+
+/// Port of `registerZenModeConfiguration` in
+/// `workbench.zenMode.contribution.ts`.
+pub fn registerZenModeConfiguration(registry: *configuration_registry.ConfigurationRegistry) !void {
+    try registry.registerConfigurationNode(.{
+        .id = "zenMode",
+        .title = "Zen Mode",
+        .order = 9,
+        .properties = &properties,
+    });
+}
 
 /// Port of the toggle action's id/label/category
 /// (`workbench.action.toggleZenMode`).
@@ -162,11 +217,43 @@ pub fn showTabsValue(mode: EditorTabsMode) []const u8 {
     };
 }
 
-test "zen mode contribution: defaults match the upstream configuration" {
+test "zen mode contribution: schema and defaults match the upstream configuration" {
     const allocator = std.testing.allocator;
     const registry = try configuration_registry.ConfigurationRegistry.init(allocator);
     defer registry.deinit();
-    try registry.registerDefaultsJson(defaults_json);
+    try registerZenModeConfiguration(registry);
+
+    const schema = registry.getConfigurationProperties();
+    try std.testing.expectEqual(@as(usize, 8), schema.count());
+    var entries = schema.valueIterator();
+    while (entries.next()) |property| {
+        try std.testing.expectEqualStrings("zenMode", property.section_id.?);
+        try std.testing.expectEqualStrings("Zen Mode", property.section_title.?);
+        try std.testing.expectEqual(@as(?i64, 9), property.section_order);
+    }
+    const show_tabs = schema.get(ZenModeSettings.show_tabs).?;
+    try std.testing.expectEqualStrings("string", show_tabs.value_type);
+    try std.testing.expectEqualStrings("multiple", show_tabs.default.string);
+    try std.testing.expectEqualStrings(
+        "Controls whether turning on Zen Mode should show multiple editor tabs, a single editor tab, or hide the editor title area completely.",
+        show_tabs.description.?,
+    );
+    try std.testing.expectEqual(@as(usize, 3), show_tabs.enum_values.?.len);
+    for ([_][]const u8{ "multiple", "single", "none" }, show_tabs.enum_values.?) |expected, value| {
+        try std.testing.expectEqualStrings(expected, value.string);
+    }
+    try std.testing.expectEqual(@as(usize, 3), show_tabs.enum_descriptions.?.len);
+    try std.testing.expectEqualStrings(
+        "The active editor is displayed as a single large tab in the editor title area.",
+        show_tabs.enum_descriptions.?[1],
+    );
+    const full_screen = schema.get(ZenModeSettings.full_screen).?;
+    try std.testing.expectEqualStrings("boolean", full_screen.value_type);
+    try std.testing.expect(full_screen.default.bool);
+    try std.testing.expectEqualStrings(
+        "Controls whether turning on Zen Mode also puts the workbench into full screen mode.",
+        full_screen.description.?,
+    );
 
     var model = try registry.buildDefaultModel(allocator);
     defer model.deinit();

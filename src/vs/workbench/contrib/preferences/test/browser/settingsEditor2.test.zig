@@ -640,6 +640,47 @@ pub fn Tests(comptime Host: type, comptime createView: anytype) type {
             try std.testing.expectEqual(@as(u32, '4'), wb.ui_window.grid().cluster[wb.ui_window.grid().index(1, y)]);
         }
 
+        test "Workbench: Settings shows the ported Zen Mode configuration" {
+            const allocator = std.testing.allocator;
+            const window = try TestWindow.init(allocator, std.testing.io, &.{}, 140, 40);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.setUserSettingsPaths(&.{});
+            try wb.commands.execute("workbench.action.openSettings");
+            const pane = settings_editor.fromTab(wb.activeTab().?).?;
+
+            const zen_keys = [_][]const u8{
+                "zenMode.centerLayout",
+                "zenMode.fullScreen",
+                "zenMode.hideActivityBar",
+                "zenMode.hideLineNumbers",
+                "zenMode.hideStatusBar",
+                "zenMode.restore",
+                "zenMode.showTabs",
+                "zenMode.silentNotifications",
+            };
+            for (zen_keys) |key| {
+                const element = pane.tree.elements_by_key.get(key) orelse return error.MissingZenModeSetting;
+                const group = element.parent orelse return error.MissingZenModeGroup;
+                try std.testing.expectEqualStrings("workbench/zenmode", group.id);
+                try std.testing.expectEqualStrings("Zen Mode", group.label);
+                try std.testing.expectEqual(@as(usize, zen_keys.len), group.count);
+            }
+
+            pane.setOptions("@id:zenMode.*", .user);
+            try std.testing.expectEqual(@as(usize, zen_keys.len), pane.settings_count);
+            for (zen_keys) |key| {
+                var found = false;
+                for (pane.rows.items) |row| {
+                    if (row.element.setting != null and std.mem.eql(u8, row.element.id, key)) found = true;
+                }
+                try std.testing.expect(found);
+            }
+            try paintSettingsPane(wb, pane, 140, 40);
+            try std.testing.expect(try containsAnyRow(allocator, wb.ui_window, "Zen Mode"));
+            try std.testing.expect(try containsAnyRow(allocator, wb.ui_window, "Show Tabs"));
+        }
+
         test "Workbench: Settings wraps linked descriptions, reveals the target and commits an enum choice" {
             const allocator = std.testing.allocator;
             var tmp = std.testing.tmpDir(.{});

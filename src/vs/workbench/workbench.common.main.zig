@@ -136,7 +136,6 @@ pub const configuration_defaults: []const []const u8 = &.{
     @import("contrib/terminal/browser/terminalWindowController.zig").defaults_json,
     @import("services/themes/common/themeConfiguration.zig").defaults_json,
     @import("browser/workbenchConfiguration.zig").defaults_json,
-    @import("browser/workbench.zenMode.contribution.zig").defaults_json,
     @import("contrib/accessibility/browser/accessibilityConfiguration.zig").defaults_json,
 };
 
@@ -159,6 +158,7 @@ pub fn registerConfigurations(registry: *@import("../platform/configuration/comm
     try registry.registerConfiguration("workbench", &@import("browser/workbenchConfiguration.zig").settings_editor_properties);
     try registry.registerConfiguration("workbench", &@import("services/editor/common/editorResolverService.zig").properties);
     try registry.registerConfiguration("task", &@import("contrib/tasks/browser/task.contribution.zig").properties);
+    try zen_mode_contribution.registerZenModeConfiguration(registry);
 }
 
 pub fn registerConfigurationMigrations(registry: *@import("common/configuration.zig").ConfigurationMigrationRegistry) !void {
