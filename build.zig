@@ -316,7 +316,7 @@ pub fn build(b: *std.Build) void {
         };
         if (pool.workers == 0) @panic("-Dtest-workers must be at least 1");
         const tests = setupTests(b, pool, target, optimize, codegen, onig, workspace_search, vscode_textmate, ui, ui_dep.module("ui_tests"), minimist, servers, vscode_syntax, terminal_vt, sqlite, onig_paths, onig_static, ui_bench_args);
-        tests.dependOn(setupInstalledTests(b, pool, target, optimize, codegen, terminal_vt, workspace_search.pcre2, host, gallery_test_step));
+        tests.dependOn(setupInstalledTests(b, pool, target, optimize, codegen, terminal_vt, ui, workspace_search.pcre2, host, gallery_test_step));
         if (!skip_boundaries) tests.dependOn(boundaries);
     }
 
@@ -342,9 +342,10 @@ const TestPoolOptions = struct {
     }
 };
 
-fn setupInstalledTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, codegen: CodegenOptions, vt: *std.Build.Module, pcre2: *std.Build.Module, host: *std.Build.Step, gallery: *std.Build.Step) *std.Build.Step {
+fn setupInstalledTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, codegen: CodegenOptions, vt: *std.Build.Module, ui: *std.Build.Module, pcre2: *std.Build.Module, host: *std.Build.Step, gallery: *std.Build.Step) *std.Build.Step {
     const support = b.createModule(.{ .root_source_file = b.path("src/e2e_support.zig"), .target = target, .optimize = optimize, .link_libc = true });
     support.addImport("terminal-vt", vt);
+    support.addImport("ui", ui);
     linkPtyLibraries(b, support, target);
     const module = b.createModule(.{ .root_source_file = b.path("scripts/e2e/main.zig"), .target = target, .optimize = optimize, .link_libc = true });
     module.addImport("support", support);
