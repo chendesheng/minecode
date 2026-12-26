@@ -254,6 +254,7 @@ const Level = struct {
     scroll_top: usize = 0,
     visible: usize = 0,
     inner_width: usize = 0,
+    natural_width: ?usize = null,
     /// Keep the focused row in the window on the next layout. Wheel scrolling
     /// clears it so the window can move while the selection stays off-screen.
     reveal_focus: bool = true,
@@ -285,10 +286,13 @@ pub const ContextMenu = struct {
     const RowDom = struct {
         row: ?*dom.Node = null,
         accel: ?*dom.Node = null,
+        row_box: ?*box.LayoutBox = null,
+        accel_box: ?*box.LayoutBox = null,
     };
 
     const LevelDom = struct {
         frame: *dom.Node,
+        frame_box: ?*box.LayoutBox = null,
         items_ptr: [*]const Item,
         items_len: usize,
         scroll_top: usize,
@@ -501,33 +505,43 @@ pub const ContextMenu = struct {
             }
         }
 
+        if (scratch.tree.needs_rebuild) {
+            try scratch.tree.rebuild(&scratch.doc);
+            for (scratch.levels.items) |*cached| {
+                cached.frame_box = scratch.tree.find(cached.frame);
+                for (cached.rows) |*slot| {
+                    slot.row_box = if (slot.row) |r| scratch.tree.find(r) else null;
+                    slot.accel_box = if (slot.accel) |a| scratch.tree.find(a) else null;
+                }
+            }
+        }
+        if (scratch.tree.needs_layout) try layout_mod.layoutTree(scratch.tree, &scratch.doc);
+
         for (self.levels.items, 0..) |*level, idx| {
             const cached = &scratch.levels.items[idx];
             if (!cached.shown) {
-                try cached.frame.setStyleField(.visibility, .visible);
-                if (scratch.tree.find(cached.frame)) |fb| fb.stylePtr().visibility = .visible;
+                try cached.frame.setStyleField(.display, .flex);
+                if (cached.frame_box) |fb| fb.stylePtr().display = .flex;
                 cached.shown = true;
             }
             if (cached.focused != level.focused) {
-                if (cached.focused) |old| try self.updateTrackedRowFocus(scratch.tree, level, cached, old, false);
-                if (level.focused) |new| try self.updateTrackedRowFocus(scratch.tree, level, cached, new, true);
+                if (cached.focused) |old| try self.updateTrackedRowFocus(level, cached, old, false);
+                if (level.focused) |new| try self.updateTrackedRowFocus(level, cached, new, true);
                 cached.focused = level.focused;
             }
         }
         for (scratch.levels.items[self.levels.items.len..]) |*hidden| {
             if (hidden.shown) {
-                try hidden.frame.setStyleField(.visibility, .hidden);
-                if (scratch.tree.find(hidden.frame)) |fb| fb.stylePtr().visibility = .hidden;
+                try hidden.frame.setStyleField(.display, .none);
+                if (hidden.frame_box) |fb| fb.stylePtr().display = .none;
                 hidden.shown = false;
             }
         }
 
-        if (scratch.tree.needs_rebuild) try scratch.tree.rebuild(&scratch.doc);
-        if (scratch.tree.needs_layout) try layout_mod.layoutTree(scratch.tree, &scratch.doc);
         try paint_mod.paintTreeWithBorderCapabilities(scratch.tree, &scratch.doc, grid, caps);
     }
 
-    fn updateTrackedRowFocus(self: *const ContextMenu, tree: *box.BoxTree, level: *const Level, cached: *const LevelDom, index: usize, selected: bool) !void {
+    fn updateTrackedRowFocus(self: *const ContextMenu, level: *const Level, cached: *const LevelDom, index: usize, selected: bool) !void {
         if (index < level.scroll_top or index >= level.scroll_top + level.visible) return;
         const row_idx = index - level.scroll_top;
         if (row_idx >= cached.rows.len) return;
@@ -545,7 +559,7 @@ pub const ContextMenu = struct {
         const bg = if (selected) theme.selection_background else null;
         try row.setStyleField(.background, bg);
         try row.setStyleField(.color, fg);
-        if (tree.find(row)) |row_box| {
+        if (slot.row_box) |row_box| {
             const rs = row_box.stylePtr();
             rs.background = bg;
             rs.color = fg;
@@ -558,7 +572,7 @@ pub const ContextMenu = struct {
             else
                 theme.accelerator;
             try accel.setStyleField(.color, accel_fg);
-            if (tree.find(accel)) |accel_box| accel_box.stylePtr().color = accel_fg;
+            if (slot.accel_box) |accel_box| accel_box.stylePtr().color = accel_fg;
         }
     }
 
@@ -916,11 +930,15 @@ pub const ContextMenu = struct {
     }
 
     fn measureLevel(self: *ContextMenu, level: *Level, cols: usize, rows: usize) void {
-        var natural_width: usize = 0;
-        for (level.items) |*item| {
-            if (item.type == .separator) continue;
-            natural_width = @max(natural_width, itemNaturalWidth(item));
-        }
+        var natural_width = level.natural_width orelse blk: {
+            var measured: usize = 0;
+            for (level.items) |*item| {
+                if (item.type == .separator) continue;
+                measured = @max(measured, itemNaturalWidth(item));
+            }
+            level.natural_width = measured;
+            break :blk measured;
+        };
         natural_width = @max(natural_width, self.options.min_width);
 
         const available_width = cols -| (2 * border_cells);
@@ -1483,7 +1501,8 @@ fn focusable(item: Item) bool {
 fn itemNaturalWidth(item: *const Item) usize {
     if (item.type == .separator) return 0;
     var width = label_offset + textWidth(item.label) + right_padding;
-    if (textWidth(item.accelerator) > 0) width += 1 + textWidth(item.accelerator);
+    const accel_width = textWidth(item.accelerator);
+    if (accel_width > 0) width += 1 + accel_width;
     if (item.submenu.len > 0) width += 2;
     return width;
 }

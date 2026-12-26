@@ -1250,16 +1250,7 @@ fn layoutElement(
     }
 
     if (current.owner) |node| {
-        if (node.isTag(.hr) and elem.content_rect.w.raw > 0) {
-            const width = elem.content_rect.w;
-            const frags = try ctx.allocator.dupe(box.TextFragment, &.{.{
-                .x = elem.content_rect.x,
-                .y = elem.content_rect.y,
-                .width = width,
-                .text = try table.horizontalRule(ctx.allocator, width.snap()),
-            }});
-            try setDecorationFragments(ctx, current, frags);
-        } else if (node.isTag(.blockquote) or node.summaryOwner() != null) {
+        if (node.isTag(.blockquote) or node.summaryOwner() != null) {
             const quote = node.isTag(.blockquote);
             const count = if (quote) content_height.snap() else @min(1, content_height.snap());
             const glyph = std.mem.trimEnd(u8, if (quote) dom.quote_prefix else dom.disclosure(node.summaryOwner().?.getAttribute("open") != null), " ");

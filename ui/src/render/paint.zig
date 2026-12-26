@@ -288,13 +288,17 @@ fn paintBoxContent(
             if (visible) {
                 const paints_background = style.background != null or (style.reverse() orelse false) or
                     (hover != null and (hover.?.background != null or (hover.?.reverse orelse false)));
-                const border = style_mod.borderWidthsPtr(style);
-                const cell_border_edges = if (borders.cell_borders) borders.tree.cellBorderFor(current) else style_mod.Edges{};
-                const border_color = if (hover) |value|
-                    value.border_color orelse style.border_color
+                const has_border = style.border_style != .none and (if (borders.cell_borders)
+                    current.bits.has_cell_border
                 else
-                    style.border_color;
+                    (style.border.left.raw > 0 or style.border.right.raw > 0 or style.border.top.raw > 0 or style.border.bottom.raw > 0));
                 if (elem.inline_fragments.len > 0) {
+                    const border = if (has_border) style_mod.borderWidthsPtr(style) else style_mod.Edges{};
+                    const cell_border_edges = if (has_border and borders.cell_borders) borders.tree.cellBorderFor(current) else style_mod.Edges{};
+                    const border_color = if (has_border) (if (hover) |value|
+                        value.border_color orelse style.border_color
+                    else
+                        style.border_color) else null;
                     for (elem.inline_fragments) |fragment| {
                         const fragment_rect = Rect{
                             .x = fragment.x,
@@ -307,13 +311,21 @@ fn paintBoxContent(
                             grid.fillLayoutRect(fill, own);
                         }
                         if (style.backgroundPattern() == .diagonal) drawDiagonalFill(grid, Rect.intersect(fragment_rect, clip), own);
-                        if (borders.cell_borders) {
-                            drawCellBorder(grid, fragment_rect, cell_border_edges, style.border_style, border_color, own, clip);
-                        } else {
-                            drawBorder(grid, fragment_rect, border, border_color, own, clip, style.border_style == .rounded);
+                        if (has_border) {
+                            if (borders.cell_borders) {
+                                drawCellBorder(grid, fragment_rect, cell_border_edges, style.border_style, border_color, own, clip);
+                            } else {
+                                drawBorder(grid, fragment_rect, border, border_color, own, clip, style.border_style == .rounded);
+                            }
                         }
                     }
-                } else {
+                } else if (has_border) {
+                    const border = style_mod.borderWidthsPtr(style);
+                    const cell_border_edges = if (borders.cell_borders) borders.tree.cellBorderFor(current) else style_mod.Edges{};
+                    const border_color = if (hover) |value|
+                        value.border_color orelse style.border_color
+                    else
+                        style.border_color;
                     const round = style.border_style == .rounded;
                     // In cell-border mode the style border is zeroed during box
                     // derivation; the protocol edges live on `cell_border`, and
@@ -340,6 +352,11 @@ fn paintBoxContent(
                     } else {
                         drawBorder(grid, rect, border, border_color, own, clip, round);
                     }
+                } else {
+                    if (paints_background) {
+                        grid.fillLayoutRect(Rect.intersect(rect, clip), own);
+                    }
+                    if (style.backgroundPattern() == .diagonal) drawDiagonalFill(grid, Rect.intersect(rect, clip), own);
                 }
             }
 
@@ -351,10 +368,25 @@ fn paintBoxContent(
 
             // Table rules, horizontal rules and disclosure markers belong to
             // the element's box, outside its selectable text children.
-            if (visible and current.bits.has_decoration_fragments and !child_clip.isEmpty()) {
-                var decoration = own;
-                if (style.border_color) |color| decoration.fg = cell.packColor(color);
-                for (borders.tree.decorationFragmentsFor(current)) |fragment| drawSelectableText(doc, current, grid, fragment, decoration, true, child_clip, !tableRuleOwner(current.owner));
+            if (visible and !child_clip.isEmpty()) {
+                if (current.owner) |owner| if (owner.isTag(.hr) and elem.content_rect.w.raw > 0) {
+                    const signed_row = elem.content_rect.y.round();
+                    if (signed_row >= 0 and signed_row < grid.rows) {
+                        var decoration = own;
+                        if (style.border_color) |color| decoration.fg = cell.packColor(color);
+                        const bounds = ClipBounds.init(grid, child_clip);
+                        const x0: i64 = elem.content_rect.x.round();
+                        const x1: i64 = x0 + @as(i64, @intCast(elem.content_rect.w.snap()));
+                        if (x1 > 0) {
+                            fillBorderRun(grid, bounds, @intCast(signed_row), @intCast(@max(x0, 0)), @intCast(x1), '─', decoration);
+                        }
+                    }
+                };
+                if (current.bits.has_decoration_fragments) {
+                    var decoration = own;
+                    if (style.border_color) |color| decoration.fg = cell.packColor(color);
+                    for (borders.tree.decorationFragmentsFor(current)) |fragment| drawSelectableText(doc, current, grid, fragment, decoration, true, child_clip, !tableRuleOwner(current.owner));
+                }
             }
 
             if (visible and current.bits.has_list_marker and !child_clip.isEmpty()) if (borders.tree.list_markers.get(current)) |marker| {
