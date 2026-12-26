@@ -119,6 +119,11 @@ const PosixPtyProcess = struct {
             _ = std.c.kill(pid, .KILL);
             _ = reapChild(pid);
         }
+        // forkpty does not reliably preserve the optional pixel fields on the
+        // initial winsize (glibc's openpty path on Linux leaves them zero).
+        // Apply the complete window through the same master ioctl used by
+        // resize.
+        if (std.c.ioctl(master_fd, winsizeRequest(), @intFromPtr(&window)) != 0) return error.PtyOpenFailed;
         try setNonBlocking(master_fd);
         const monitor = try monitorExit(pid);
         return .{
