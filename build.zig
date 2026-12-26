@@ -665,7 +665,10 @@ fn terminalVtModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: s
     }) orelse @panic("libghostty-vt dependency was not resolved");
     const abi_source = b.path("src/vs/workbench/contrib/terminal/browser/terminalVtAbi.zig");
     const abi = b.createModule(.{ .root_source_file = abi_source, .target = target, .optimize = optimize });
-    const engine = b.createModule(.{ .root_source_file = b.path("src/vs/workbench/contrib/terminal/browser/terminalVtEngine.zig"), .target = target, .optimize = optimize });
+    // Wuffs exports weak calloc/free stubs when compiled without libc.
+    // In a static musl executable those can satisfy other libraries' calls
+    // before libc is searched, breaking Oniguruma during editor startup.
+    const engine = b.createModule(.{ .root_source_file = b.path("src/vs/workbench/contrib/terminal/browser/terminalVtEngine.zig"), .target = target, .optimize = optimize, .link_libc = true });
     const ghostty_vt = dep.module("ghostty-vt");
     engine.addImport("ghostty-vt", ghostty_vt);
     // Ghostty adds the Wuffs module to the ghostty-vt import table only when
