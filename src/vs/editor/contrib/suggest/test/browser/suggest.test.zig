@@ -1201,6 +1201,50 @@ pub fn Tests(comptime ViewType: type) type {
             try std.testing.expectEqualStrings("console.log", line.items);
         }
 
+        test "SuggestDetailsWidget: multi-line markdown documentation renders fenced code blocks" {
+            const allocator = std.testing.allocator;
+            const editor = try editor_all.createFromText(allocator, std.testing.io, "log", "test.js", 80, 12);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+            try editor.setCursorPosition(Position.init(1, 4));
+            var provider = StaticProvider{ .items = &.{.{
+                .label = "log",
+                .insert_text = "console.log()",
+                .detail = "Log to the console",
+                .documentation = "Log to the console\n\n```js\nconsole.log();\n```",
+                .documentation_is_markdown = true,
+            }} };
+            const providers = [_]completion.CompletionItemProvider{provider.interface()};
+            var harness = makeHarness(editor);
+            const controller = try makeController(allocator, editor, &harness, &providers);
+            defer controller.deinit();
+            const view = try View.init(allocator, editor);
+            defer view.deinit();
+            try view.addContentWidget(controller.widgetInterface());
+            try view.addOverlayWidget(controller.widget.details.interface());
+            try controller.triggerSuggest(0);
+            try view.refresh();
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try view.renderAnsi(&out.writer);
+            controller.widget.toggleDetails();
+            try std.testing.expect(controller.widget.details.isVisible());
+            try view.refresh();
+            try view.renderAnsi(&out.writer);
+            var found_code = false;
+            for (0..12) |row| {
+                const text = try view.surface.grid().rowText(allocator, row);
+                defer allocator.free(text);
+                if (std.mem.indexOf(u8, text, "console.log(") != null) {
+                    found_code = true;
+                    break;
+                }
+            }
+            try std.testing.expect(found_code);
+        }
+
         test "SuggestController: focus cancels the previous resolver and retains the list until dismissal" {
             const Disposable = @import("../../../../../base/common/lifecycle.zig").IDisposable;
             const Provider = struct {

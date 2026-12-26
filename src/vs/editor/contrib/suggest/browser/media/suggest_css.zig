@@ -106,7 +106,7 @@ fn rules(t: Theme) [@backingInt(Class.status_actions) - base + 1]ui.Style {
         .{ .position = .absolute, .top = .{ .cells = 0 }, .height = one, .width = .{ .cells = 2 }, .text_align = .center, .pointer = .pointer, .user_select = .none, .z_index = 1 },
         .{ .padding = .{ .left = 1, .right = 2 }, .white_space = .pre_wrap, .overflow_wrap = .break_word },
         .{ .padding = .{ .left = 1, .right = 1 }, .white_space = .pre_wrap, .overflow_wrap = .break_word },
-        .{ .white_space = .pre, .height = one, .flex_shrink = 0, .overflow = .hidden },
+        .{ .display = .flex, .flex_direction = .column, .width = full, .flex_shrink = 0 },
         .{ .color = t.selected_icon },
         .{},
         .{},

@@ -125,11 +125,6 @@ pub const SuggestDetailsWidget = struct {
             try docs_node.setTextContent(docs);
             try ui.text_selection.markRow(docs_node);
         } else try docs_node.addClass(css.Class.hidden);
-        if (root.ownerDocument().defaultView()) |win| {
-            win.ensureLayout() catch {};
-            const measured = @max(@as(usize, 1), body.boundingRect().h.snap());
-            self.scroll.setContentSize(self.scroll.viewportWidth(), measured);
-        }
     }
 };
 
