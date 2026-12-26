@@ -128,3 +128,118 @@ pub extern fn minecode_vt_mouse(h: *const Handle, mouse: *const MouseEvent, out:
 pub extern fn minecode_vt_paste(h: *const Handle, data: [*]u8, len: usize, parts: *[3]Bytes) void;
 pub extern fn minecode_vt_row(h: *const Handle, y: usize, start: usize, cells: [*]Cell, count: usize) void;
 pub extern fn minecode_vt_grapheme(base: u32, cluster: *const Grapheme, count: usize, out: *Output) void;
+
+/// The layer an image is drawn in, relative to the terminal text. These
+/// match `RenderState.ImageLayer` from the Ghostty render state.
+pub const ImageLayer = enum(u8) { below_background, below_text, above_text };
+pub const PlacementKind = enum(u8) { virtual, relative, fixed };
+
+/// A Kitty graphics placement that has no placeholder cells of its own: a
+/// placement fixed to a screen cell, or one positioned relative to another
+/// placement. `x`/`y` are viewport cells and may be negative for a placement
+/// that is partly above the captured rows; `cols`/`rows` is the covered cell
+/// rectangle. The remaining fields are the placement geometry in image and
+/// pixel coordinates, as described by `RenderState.ImagePlacement`.
+pub const Placement = extern struct {
+    kind: PlacementKind = .fixed,
+    image_id: u32 = 0,
+    placement_id: u32 = 0,
+    image_generation: u64 = 0,
+    layer: ImageLayer = .above_text,
+    z: i32 = 0,
+    x: i32 = 0,
+    y: i32 = 0,
+    cols: u32 = 0,
+    rows: u32 = 0,
+    offset_x: u32 = 0,
+    offset_y: u32 = 0,
+    width: u32 = 0,
+    height: u32 = 0,
+    source_x: u32 = 0,
+    source_y: u32 = 0,
+    source_width: u32 = 0,
+    source_height: u32 = 0,
+};
+
+/// A run of adjacent Unicode placeholder cells in one viewport row. `x` and
+/// `width` are cells in the run, `row` and `col` index the image's cell grid
+/// (the diacritics the placeholder cells carry), and `grid_cols`/`grid_rows`
+/// is the virtual placement's full cell grid. The renderer uses the grid to
+/// declare the virtual placement for the image it transmits to the outer
+/// terminal.
+pub const Placeholder = extern struct {
+    x: u32 = 0,
+    y: i32 = 0,
+    width: u32 = 0,
+    image_id: u32 = 0,
+    placement_id: u32 = 0,
+    row: u32 = 0,
+    col: u32 = 0,
+    image_generation: u64 = 0,
+    grid_cols: u32 = 0,
+    grid_rows: u32 = 0,
+};
+
+/// Decoded RGBA pixels returned for one image ID. The caller owns `ptr` and
+/// frees it with the allocator it passed to `minecode_vt_image_rgba`.
+pub const ImagePixels = extern struct {
+    ptr: [*]u8,
+    len: usize,
+    width: u32,
+    height: u32,
+};
+
+/// Sets the pixel geometry of one terminal cell. Kitty graphics placement
+/// geometry is defined in pixels; without this every placement is hidden.
+pub extern fn minecode_vt_cell_size(h: *Handle, width_px: u32, height_px: u32) Status;
+/// Fills `out` with up to `capacity` non-placeholder placements and returns
+/// their total count. A null `out` only returns the count.
+pub extern fn minecode_vt_placements(h: *const Handle, out: ?[*]Placement, capacity: usize) usize;
+/// Fills `out` with up to `capacity` visible placeholder runs and returns
+/// their total count. A null `out` only returns the count.
+pub extern fn minecode_vt_placeholders(h: *const Handle, out: ?[*]Placeholder, capacity: usize) usize;
+/// Returns a newly allocated RGBA copy of the image currently displayed for
+/// `image_id`. The copy is owned by `a` and is passed back to the caller.
+pub extern fn minecode_vt_image_rgba(h: *const Handle, image_id: u32, a: *const std.mem.Allocator, out: *ImagePixels) Status;
+
+/// The pointer shape an application requested with OSC 22. These names match
+/// W3C's cursor keywords (with the protocol's hyphenated names written as
+/// underscores), as parsed by Ghostty's mouse shape enum.
+pub const MouseShape = enum(u8) {
+    default,
+    context_menu,
+    help,
+    pointer,
+    progress,
+    wait,
+    cell,
+    crosshair,
+    text,
+    vertical_text,
+    alias,
+    copy,
+    move,
+    no_drop,
+    not_allowed,
+    grab,
+    grabbing,
+    all_scroll,
+    col_resize,
+    row_resize,
+    n_resize,
+    e_resize,
+    s_resize,
+    w_resize,
+    ne_resize,
+    nw_resize,
+    se_resize,
+    sw_resize,
+    ew_resize,
+    ns_resize,
+    nesw_resize,
+    nwse_resize,
+    zoom_in,
+    zoom_out,
+};
+/// Returns the current OSC 22 pointer shape for the active screen.
+pub extern fn minecode_vt_mouse_shape(h: *const Handle) MouseShape;

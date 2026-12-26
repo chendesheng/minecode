@@ -760,10 +760,11 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
         }
     }
 
+    const placeholder_hint = ui.session.placeholderHint(init.environ_map);
     const probe_result = terminal_session.finishProbe(
         allocator,
         probe_session,
-        ui.session.placeholderHint(init.environ_map),
+        placeholder_hint,
     ) catch |err| blk: {
         infoLog(log_service, "terminal capability probe failed: {s}", .{@errorName(err)});
         break :blk ui.probe.Result{};
@@ -776,10 +777,11 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
         border_probe.capabilities.version,
         border_probe.capabilities.features,
     });
-    infoLog(log_service, "image protocol: {s} (graphics={} feature={})", .{
+    infoLog(log_service, "image protocol: {s} (graphics={} feature={} hint={})", .{
         @tagName(image_probe.capability),
         image_probe.graphics_ok,
         image_probe.feature_ok,
+        placeholder_hint,
     });
     infoLog(log_service, "startup: probes={d}ms", .{
         std.Io.Timestamp.now(io, .awake).toMilliseconds() - startup_start_ms,

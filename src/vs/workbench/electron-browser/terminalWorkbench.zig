@@ -2589,6 +2589,7 @@ fn terminalWindowHost(workbench: *TerminalWorkbench) terminal_window_controller.
         .layout_api = &workbench.layout_api,
         .dialogs = &workbench.dialog_api,
         .context_menu = &workbench.context_menu_api,
+        .clipboard_api = &workbench.clipboard_api,
         .tab_focus = &workbench.tab_focus,
         .views = &workbench.views_api,
         .update_part_focus = Adapter.updatePartFocus,

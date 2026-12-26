@@ -324,14 +324,18 @@ pub const PtyHostService = struct {
     }
 
     pub fn request(self: *PtyHostService, kind: []const u8, id: u32) void {
-        self.writeControl(kind, id, null, null);
+        self.writeControl(kind, id, null, null, null, null);
     }
 
     pub fn requestSize(self: *PtyHostService, id: u32, cols: u16, rows: u16) void {
-        self.writeControl("resize", id, cols, rows);
+        self.requestSizeWithPixels(id, cols, rows, 0, 0);
     }
 
-    fn writeControl(self: *PtyHostService, kind: []const u8, id: u32, cols: ?u16, rows: ?u16) void {
+    pub fn requestSizeWithPixels(self: *PtyHostService, id: u32, cols: u16, rows: u16, xpixel: u16, ypixel: u16) void {
+        self.writeControl("resize", id, cols, rows, xpixel, ypixel);
+    }
+
+    fn writeControl(self: *PtyHostService, kind: []const u8, id: u32, cols: ?u16, rows: ?u16, xpixel: ?u16, ypixel: ?u16) void {
         if (self.closed) return;
         const connection = self.connection orelse return;
         var arena = std.heap.ArenaAllocator.init(self.allocator);
@@ -342,6 +346,8 @@ pub const PtyHostService = struct {
         object.put(a, "id", .{ .integer = id }) catch return;
         if (cols) |value| object.put(a, "cols", .{ .integer = value }) catch return;
         if (rows) |value| object.put(a, "rows", .{ .integer = value }) catch return;
+        if (xpixel) |value| object.put(a, "xpixel", .{ .integer = value }) catch return;
+        if (ypixel) |value| object.put(a, "ypixel", .{ .integer = value }) catch return;
         protocol.writeValue(self.allocator, self.io, connection, .{ .object = object }) catch {};
     }
 
@@ -369,6 +375,8 @@ pub const PtyHostService = struct {
         try process_object.put(a, "inheritEnv", .{ .bool = options.inherit_env });
         try process_object.put(a, "cols", .{ .integer = options.cols });
         try process_object.put(a, "rows", .{ .integer = options.rows });
+        try process_object.put(a, "xpixel", .{ .integer = options.xpixel });
+        try process_object.put(a, "ypixel", .{ .integer = options.ypixel });
         var message: std.json.ObjectMap = .empty;
         const request_id = self.next_request;
         self.next_request += 1;
@@ -439,6 +447,8 @@ pub const PtyHostService = struct {
         inherit_env: bool = true,
         cols: u16 = 80,
         rows: u16 = 24,
+        xpixel: u16 = 0,
+        ypixel: u16 = 0,
     };
 };
 
@@ -494,6 +504,10 @@ pub const Process = struct {
 
     pub fn resize(self: *Process, cols: u16, rows: u16) !void {
         self.host.requestSize(self.id, cols, rows);
+    }
+
+    pub fn resizeWithPixels(self: *Process, cols: u16, rows: u16, xpixel: u16, ypixel: u16) !void {
+        self.host.requestSizeWithPixels(self.id, cols, rows, xpixel, ypixel);
     }
 
     pub fn kill(self: *Process) void {

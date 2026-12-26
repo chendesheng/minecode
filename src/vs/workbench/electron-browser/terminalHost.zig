@@ -304,6 +304,7 @@ pub fn setImageProtocol(self: *Workbench, capability: ui.image.Capability) void 
 pub fn setCellPixelSize(self: *Workbench, width_px: usize, height_px: usize) void {
     if (width_px == 0 or height_px == 0) return;
     self.images.setCellSize(width_px, height_px);
+    self.terminal_controller.setCellPixelSize(@intCast(@min(width_px, std.math.maxInt(u16))), @intCast(@min(height_px, std.math.maxInt(u16))));
 }
 
 /// Native terminal state for the POSIX job-control stop behind

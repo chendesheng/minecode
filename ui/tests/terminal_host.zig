@@ -71,6 +71,9 @@ test "session: Ghostty and Rex environments enable Unicode placeholders" {
     try environ.put("TERM", "xterm-256color");
     try std.testing.expect(!ui.session.placeholderHint(&environ));
 
+    try environ.put("TERM_PROGRAM", "ghostty");
+    try std.testing.expect(ui.session.placeholderHint(&environ));
+
     try environ.put("TERM_PROGRAM", "rex");
     try std.testing.expect(ui.session.placeholderHint(&environ));
 
@@ -78,6 +81,20 @@ test "session: Ghostty and Rex environments enable Unicode placeholders" {
     try std.testing.expect(!ui.session.placeholderHint(&environ));
 
     try environ.put("TERM", "xterm-rex");
+    try std.testing.expect(ui.session.placeholderHint(&environ));
+
+    try environ.put("TERM", "xterm-kitty");
+    try std.testing.expect(ui.session.placeholderHint(&environ));
+
+    try environ.put("TERM", "xterm-256color");
+    try std.testing.expect(!ui.session.placeholderHint(&environ));
+    try environ.put("GHOSTTY_RESOURCES_DIR", "/Applications/Ghostty.app/Contents/Resources/ghostty");
+    try std.testing.expect(ui.session.placeholderHint(&environ));
+    _ = environ.swapRemove("GHOSTTY_RESOURCES_DIR");
+    try environ.put("GHOSTTY_SURFACE_ID", "0x1");
+    try std.testing.expect(ui.session.placeholderHint(&environ));
+    _ = environ.swapRemove("GHOSTTY_SURFACE_ID");
+    try environ.put("TERM_PROGRAM", "kitty");
     try std.testing.expect(ui.session.placeholderHint(&environ));
 }
 

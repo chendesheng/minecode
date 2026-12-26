@@ -60,7 +60,14 @@ pub const Options = struct {
     /// Fallback dimensions until `layout` receives the view's cell size.
     cols: u16 = Constants.DefaultCols,
     rows: u16 = Constants.DefaultRows,
+    /// Host terminal cell pixel geometry (from TIOCGWINSZ). Propagated to
+    /// the child pty's ws_xpixel/ws_ypixel so nested TUIs measure images.
+    cell_width_px: u16 = 0,
+    cell_height_px: u16 = 0,
     scrollback_lines: usize = 1000,
+    /// `terminal.integrated.enableImages`; null inherits the host terminal
+    /// capability that enables the window image runtime.
+    enable_images: ?bool = null,
     colors: emulator_mod.Colors = .{},
     profile_name: []const u8 = "shell",
     workspace_folder: ?[]const u8 = null,
@@ -69,6 +76,12 @@ pub const Options = struct {
     separator: []const u8 = " - ",
     multi_root: bool = false,
 };
+
+/// Pixel extent reported to a pty's TIOCGWINSZ. A zero cell dimension keeps
+/// the previous pixel-unaware behavior of leaving ws_xpixel/ws_ypixel at 0.
+fn pixelExtent(cells: u16, cell_px: u16) u16 {
+    return @intCast(@min(@as(usize, cells) * @as(usize, cell_px), std.math.maxInt(u16)));
+}
 
 pub const ExitHandler = struct { context: *anyopaque, callback: *const fn (*anyopaque, usize) void };
 
@@ -93,6 +106,10 @@ pub const TerminalInstance = struct {
     emulator: TerminalEmulator,
     process_state: ProcessState = .running,
     keyboard: ?Keyboard = null,
+    /// Terminal-editor context menu hook. Panel terminals are covered by the
+    /// tabbed view's MouseHost instead.
+    context_menu: ?ContextMenu = null,
+
     exit: ?pty.Exit = null,
     onExit: Emitter(pty.Exit),
     onDidDispose: ?Emitter(*TerminalInstance) = null,
@@ -121,6 +138,8 @@ pub const TerminalInstance = struct {
     task_group: ?[]u8 = null,
     cols: u16,
     rows: u16,
+    cell_width_px: u16 = 0,
+    cell_height_px: u16 = 0,
     /// Title sequence reported through OSC 0/2, if any.
     sequence: ?[]u8 = null,
     /// Current working directory reported through OSC 7, if any.
@@ -160,6 +179,8 @@ pub const TerminalInstance = struct {
                         .inherit_env = options.inherit_env,
                         .cols = options.cols,
                         .rows = options.rows,
+                        .xpixel = pixelExtent(options.cols, options.cell_width_px),
+                        .ypixel = pixelExtent(options.rows, options.cell_height_px),
                     });
                 } else |err| {
                     std.log.warn("pty host unavailable, using in-process terminal: {s}", .{@errorName(err)});
@@ -172,6 +193,8 @@ pub const TerminalInstance = struct {
                         .inherit_env = options.inherit_env,
                         .cols = options.cols,
                         .rows = options.rows,
+                        .xpixel = pixelExtent(options.cols, options.cell_width_px),
+                        .ypixel = pixelExtent(options.rows, options.cell_height_px),
                     });
                 }
             } else {
@@ -184,6 +207,8 @@ pub const TerminalInstance = struct {
                     .inherit_env = options.inherit_env,
                     .cols = options.cols,
                     .rows = options.rows,
+                    .xpixel = pixelExtent(options.cols, options.cell_width_px),
+                    .ypixel = pixelExtent(options.rows, options.cell_height_px),
                 });
             }
         }
@@ -214,6 +239,8 @@ pub const TerminalInstance = struct {
             .emulator = undefined,
             .cols = options.cols,
             .rows = options.rows,
+            .cell_width_px = options.cell_width_px,
+            .cell_height_px = options.cell_height_px,
             .process_name = try allocator.dupe(u8, options.profile_name),
             .profile_name = try allocator.dupe(u8, options.profile_name),
             .initial_cwd = if (options.cwd) |cwd| try allocator.dupe(u8, cwd) else null,
@@ -266,6 +293,7 @@ pub const TerminalInstance = struct {
                 .line_data = hostLineData,
             },
         });
+        self.emulator.enable_images = options.enable_images;
         if (options.initial_text) |initial| self.emulator.feed(initial);
         if (options.window) |window| {
             self.ready_task = .{ .queue = window, .context = self, .run = dispatchNativeReady, .progress = true };
@@ -330,6 +358,8 @@ pub const TerminalInstance = struct {
                 .inherit_env = options.inherit_env,
                 .cols = self.cols,
                 .rows = self.rows,
+                .xpixel = pixelExtent(self.cols, self.cell_width_px),
+                .ypixel = pixelExtent(self.rows, self.cell_height_px),
             });
         } else {
             new_process = try pty.PtyProcess.spawn(self.allocator, .{
@@ -341,6 +371,8 @@ pub const TerminalInstance = struct {
                 .inherit_env = options.inherit_env,
                 .cols = self.cols,
                 .rows = self.rows,
+                .xpixel = pixelExtent(self.cols, self.cell_width_px),
+                .ypixel = pixelExtent(self.rows, self.cell_height_px),
             });
         }
         errdefer {
@@ -607,6 +639,11 @@ pub const TerminalInstance = struct {
         return true;
     }
 
+    pub const ContextMenu = struct {
+        context: *anyopaque,
+        show: *const fn (*anyopaque, *const ui.MouseEvent) bool,
+    };
+
     pub const Keyboard = struct {
         context: *anyopaque,
         configuration: *const @import("terminalConfigurationService.zig").TerminalConfigurationService,
@@ -672,6 +709,24 @@ pub const TerminalInstance = struct {
         self.scrollToBottom();
     }
 
+    /// Terminal paste from the clipboard: the emulator answers with the
+    /// bracketed-paste envelope when the program enabled it.
+    pub fn pasteText(self: *TerminalInstance, text: []const u8) void {
+        if (text.len == 0) return;
+        var out: std.ArrayList(u8) = .empty;
+        defer out.deinit(self.allocator);
+        self.input_encoder.paste(&self.emulator, self.allocator, text, &out) catch return;
+        if (out.items.len == 0) return;
+        self.writeInput(out.items);
+        self.scrollToBottom();
+    }
+
+    /// xterm's clearBuffer: clear the active display and the scrollback.
+    pub fn clearBuffer(self: *TerminalInstance) void {
+        self.emulator.feed("\x1b[2J\x1b[3J\x1b[H");
+        self.scrollToBottom();
+    }
+
     pub fn flushInput(self: *TerminalInstance) void {
         if (self.process) |*native| native.flush() catch {};
     }
@@ -684,9 +739,22 @@ pub const TerminalInstance = struct {
         self.cols = @max(cols, 1);
         self.rows = @max(rows, 1);
         try self.emulator.resize(self.cols, self.rows);
-        if (self.host_process) |host| try host.resize(self.cols, self.rows);
-        if (self.process) |*native| try native.resize(self.cols, self.rows);
+        const xpixel = pixelExtent(self.cols, self.cell_width_px);
+        const ypixel = pixelExtent(self.rows, self.cell_height_px);
+        if (self.host_process) |host| try host.resizeWithPixels(self.cols, self.rows, xpixel, ypixel);
+        if (self.process) |*native| try native.resizeWithPixels(self.cols, self.rows, xpixel, ypixel);
         if (self.onDidChangeDimensions) |*event| event.fire({}) catch {};
+    }
+
+    /// The window's measured cell pixel geometry changed. Existing terminals
+    /// get a no-op cell resize plus the pixel fields TIOCGWINSZ reports.
+    pub fn setCellPixelSize(self: *TerminalInstance, width_px: u16, height_px: u16) void {
+        if (self.cell_width_px == width_px and self.cell_height_px == height_px) return;
+        self.cell_width_px = width_px;
+        self.cell_height_px = height_px;
+        self.resize(self.cols, self.rows) catch {
+            self.title_error = true;
+        };
     }
 
     /// Port of `TerminalInstance.layout`: apply the view's dimensions to the
@@ -944,4 +1012,46 @@ test "TerminalLabelComputer: process/cwd/workspace templates" {
     labels.description_template = "${process}${separator}${task}${separator}${workspaceFolder}${separator}";
     try std.testing.expect(try labels.refresh(allocator, &instance));
     try std.testing.expectEqualStrings("zsh - root", labels.description);
+}
+
+test "TerminalInstance: clipboard paste uses bracketed paste and right click reports when captured" {
+    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const ProcessRequest = @import("./terminalProcessExtHostProxy.zig").Request;
+    const Probe = struct {
+        buf: std.ArrayList(u8) = .empty,
+
+        fn request(context: *anyopaque, _: usize, value: ProcessRequest) anyerror!void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            switch (value) {
+                .input => |data| try self.buf.appendSlice(allocator, data),
+                else => {},
+            }
+        }
+    };
+    var probe = Probe{};
+    defer probe.buf.deinit(allocator);
+    const instance = try TerminalInstance.create(allocator, io, 7, .{
+        .shell = "shell",
+        .profile_name = "shell",
+        .extension_pty = .{ .context = &probe, .request = Probe.request },
+    });
+    defer instance.deinit();
+
+    instance.emulator.feed("\x1b[?2004h");
+    instance.pasteText("hello\nworld");
+    try std.testing.expectEqualStrings("\x1b[200~hello\nworld\x1b[201~", probe.buf.items);
+
+    probe.buf.clearRetainingCapacity();
+    instance.emulator.feed("\x1b[?1000h");
+    var event: ui.MouseEvent = .{ .kind = .down, .button = .right, .x = 3, .y = 2 };
+    instance.handleMouseEvent(ui.Rect.fromFloats(0, 0, 20, 5), &event);
+    try std.testing.expect(probe.buf.items.len > 0);
+    try std.testing.expect(probe.buf.items[0] == 0x1b);
+
+    probe.buf.clearRetainingCapacity();
+    var click: ui.MouseEvent = .{ .kind = .down, .button = .left, .x = 3, .y = 2 };
+    instance.handleMouseEvent(ui.Rect.fromFloats(0, 0, 20, 5), &click);
+    try std.testing.expect(probe.buf.items.len > 0);
 }

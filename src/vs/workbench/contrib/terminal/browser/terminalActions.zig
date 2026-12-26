@@ -88,6 +88,31 @@ pub fn appendTabMenu(service: *TerminalService, menu: *Menu, index: usize) !void
     try appendTabListActions(Config.load(service.options.configuration), menu);
 }
 
+/// Right-click menu for a terminal's content area. It mirrors the subset of
+/// upstream's terminal instance menu that the ported terminal supports: edit
+/// actions back the clipboard/clear capabilities, and the rest reuse the tab
+/// actions that already operate on a terminal instance.
+pub fn appendInstanceMenu(service: *TerminalService, menu: *Menu, instance_id: usize) !void {
+    const instance = service.getInstanceFromId(instance_id) orelse return;
+    const arena = menu.arena.allocator();
+    try menu.add(try std.fmt.allocPrint(arena, "paste:{d}", .{instance.id}), .{ .label = "Paste" });
+    try menu.add(try std.fmt.allocPrint(arena, "clear:{d}", .{instance.id}), .{ .label = "Clear" });
+    try menu.separator();
+    try menu.add(try std.fmt.allocPrint(arena, "split:{d}", .{instance.id}), .{ .label = "Split Terminal" });
+    try menu.add(try std.fmt.allocPrint(arena, "rename:{d}", .{instance.id}), .{ .label = "Rename Terminal" });
+    try menu.add(try std.fmt.allocPrint(arena, "move:{d}", .{instance.id}), .{ .label = "Move Terminal into Editor Area" });
+    try menu.add(try std.fmt.allocPrint(arena, "kill:{d}", .{instance.id}), .{ .label = "Kill Terminal" });
+}
+
+/// Editor terminals share the clipboard actions but not the panel tab
+/// actions; their instance is found by id across the editor instance list.
+pub fn appendEditorInstanceMenu(service: *TerminalService, menu: *Menu, instance_id: usize) !void {
+    if (service.getInstanceFromId(instance_id) == null) return;
+    const arena = menu.arena.allocator();
+    try menu.add(try std.fmt.allocPrint(arena, "paste:{d}", .{instance_id}), .{ .label = "Paste" });
+    try menu.add(try std.fmt.allocPrint(arena, "clear:{d}", .{instance_id}), .{ .label = "Clear" });
+}
+
 pub fn appendTabListActions(config: Config, menu: *Menu) !void {
     const move_left = config.tabs_location == .right;
     try menu.add(if (move_left) "tabs:left" else "tabs:right", .{ .label = if (move_left) "Move Tabs Left" else "Move Tabs Right" });
@@ -156,6 +181,8 @@ pub const TerminalActionServices = struct {
     slot: *?*TerminalService,
     configuration: *?*ConfigurationService,
     configuration_api: @import("../../../../platform/configuration/common/configuration.zig").IConfigurationService,
+    clipboard: @import("../../../../platform/clipboard/common/clipboardService.zig").IClipboardService,
+    menus: @import("../../../../platform/contextview/browser/contextMenuService.zig").IContextMenuService,
     part: *EditorPart,
     tabbed_view: *TerminalTabbedView,
     input: *quick_input.QuickInputService,
@@ -174,7 +201,7 @@ pub const TerminalActionServices = struct {
     layout_service: @import("../../../services/layout/browser/layoutService.zig").IWorkbenchLayoutService,
     panel_instances_removed: *const fn (*anyopaque, *TerminalService) anyerror!void,
 
-    pub const MenuKind = union(enum) { switch_instance, profiles: ?GroupIdentifier, tab: usize, tab_list };
+    pub const MenuKind = union(enum) { switch_instance, profiles: ?GroupIdentifier, tab: usize, tab_list, instance: usize, editor_instance: usize };
 
     /// Terminal menu actions and captured arguments belong to the terminal
     /// contribution; the host supplies only the context-menu anchor.
@@ -193,6 +220,8 @@ pub const TerminalActionServices = struct {
             .profiles => |group| try appendProfileMenu(service, menu, group),
             .tab => |index| try appendTabMenu(service, menu, index),
             .tab_list => try appendTabListActions(Config.load(self.configuration.*), menu),
+            .instance => |instance_id| try appendInstanceMenu(service, menu, instance_id),
+            .editor_instance => |instance_id| try appendEditorInstanceMenu(service, menu, instance_id),
         }
         try context_menu.showContextMenu(menu, anchor);
     }
@@ -234,6 +263,17 @@ pub const TerminalActionServices = struct {
             return self.reveal_editor(self.context, false);
         }
         const id = std.fmt.parseUnsigned(usize, argument, 10) catch return;
+        if (std.mem.eql(u8, action, "paste") or std.mem.eql(u8, action, "clear")) {
+            const instance = service.getInstanceFromId(id) orelse return;
+            if (std.mem.eql(u8, action, "paste")) {
+                const text = self.clipboard.readText(service.allocator) catch return;
+                defer service.allocator.free(text);
+                instance.pasteText(text);
+            } else {
+                instance.clearBuffer();
+            }
+            return;
+        }
         if (std.mem.eql(u8, action, "profile")) {
             if (id >= service.profiles.items.len) return;
             _ = try service.createWithProfile(service.profiles.items[id]);

@@ -95,6 +95,12 @@ pub const WindowsPtyProcess = struct {
         if (minecode_conpty_resize(self.state, cols, rows) == .FALSE) return error.WriteFailed;
     }
 
+    /// ConPTY exposes only cell dimensions; pixel extents are a POSIX
+    /// TIOCGWINSZ feature and are ignored here.
+    pub fn resizeWithPixels(self: *WindowsPtyProcess, cols: u16, rows: u16, _: u16, _: u16) !void {
+        return self.resize(cols, rows);
+    }
+
     pub fn waitForExit(self: *const WindowsPtyProcess, timeout_ms: i32) bool {
         const timeout: u32 = if (timeout_ms < 0) std.math.maxInt(u32) else @intCast(timeout_ms);
         return minecode_conpty_wait(self.state, timeout) != .FALSE;

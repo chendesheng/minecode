@@ -1,6 +1,6 @@
 // Port of src/vs/workbench/contrib/terminal/browser/terminalConfigurationService.ts.
-// Keyboard settings follow configuration changes. Font metrics and browser
-// font normalization do not apply to a host terminal's fixed cell grid.
+// Keyboard and terminal image settings follow configuration changes. Font
+// metrics and browser font normalization do not apply to a host terminal's fixed cell grid.
 const std = @import("std");
 const terminal = @import("../common/terminal.zig");
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
@@ -11,7 +11,14 @@ pub const TerminalConfigurationService = struct {
     listener: ?usize = null,
     allow_chords: bool = true,
     send_keybindings_to_shell: bool = false,
+    enable_images: ?bool = null,
     commands: ?Commands = null,
+    images_listener: ?ImagesListener = null,
+
+    pub const ImagesListener = struct {
+        context: *anyopaque,
+        changed: *const fn (*anyopaque, ?bool) void,
+    };
 
     const Commands = struct {
         arena: std.heap.ArenaAllocator,
@@ -62,6 +69,14 @@ pub const TerminalConfigurationService = struct {
         self.commands = next;
         self.allow_chords = service.getBool("terminal.integrated.allowChords", true);
         self.send_keybindings_to_shell = service.getBool("terminal.integrated.sendKeybindingsToShell", false);
+        const enable_images: ?bool = blk: {
+            const found = service.getValue("terminal.integrated.enableImages", .{}) orelse break :blk null;
+            break :blk if (found.* == .bool) found.bool else null;
+        };
+        if (enable_images != self.enable_images) {
+            self.enable_images = enable_images;
+            if (self.images_listener) |listener| listener.changed(listener.context, enable_images);
+        }
     }
 
     pub fn shouldCommandSkipShell(self: *const TerminalConfigurationService, id: []const u8) bool {

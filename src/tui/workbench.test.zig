@@ -6044,3 +6044,166 @@ test "Workbench: e2e test ids mark parts, editor groups and clear when disabled"
     try disabled_host.render();
     try std.testing.expect(std.mem.indexOf(u8, disabled_out.written(), "minecode-testids") == null);
 }
+
+test "Workbench: integrated terminal kitty images reach the window image runtime" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const workbench_window = try TestWindow.init(allocator, io, &.{}, 80, 24);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    const service = try TerminalService.init(allocator, io, .{});
+    try workbench.terminal_controller.attachService(service);
+    const host = struct {
+        fn request(_: *anyopaque, _: usize, _: @import("../vs/workbench/contrib/terminal/browser/terminalProcessExtHostProxy.zig").Request) anyerror!void {}
+    };
+    const instance = try service.createExtensionTerminal(.{
+        .extension_pty = .{ .context = undefined, .request = host.request },
+        .name = "images",
+    });
+    try workbench.terminal_controller.showTerminal();
+    workbench.layout.layout();
+    terminal_workbench.setImageProtocol(workbench, .unicode_placeholders);
+    terminal_workbench.setCellPixelSize(workbench, 10, 10);
+    const content = workbench.terminal_controller.tabbed_view.layoutForService(workbench.geometry().panelRect(), service).terminal;
+    try std.testing.expect(content.w.snap() >= 4 and content.h.snap() >= 2);
+
+    const pixels = [_]u8{ 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255 };
+    var encoded: [std.base64.standard.Encoder.calcSize(pixels.len)]u8 = undefined;
+    const b64 = std.base64.standard.Encoder.encode(&encoded, &pixels);
+    var command: std.ArrayList(u8) = .empty;
+    defer command.deinit(allocator);
+    try command.appendSlice(allocator, "\x1b_Ga=t,f=32,s=2,v=2,i=1;");
+    try command.appendSlice(allocator, b64);
+    try command.appendSlice(allocator, "\x1b\\\x1b_Ga=p,U=1,i=1,p=1,c=2,r=2;\x1b\\");
+    try command.appendSlice(allocator, "\x1b[38;5;1m\x1b[58;5;1m");
+    try command.appendSlice(allocator, "\u{10EEEE}\u{0305}\u{0305}\u{10EEEE}\u{0305}\u{030D}");
+    instance.emulator.feed(command.items);
+
+    var frame = std.Io.Writer.Allocating.init(allocator);
+    defer frame.deinit();
+    try renderFrame(workbench, &frame.writer);
+    // The image transmission and virtual placement are flushed before the
+    // frame's placeholder cells.
+    const placement_at = std.mem.indexOf(u8, frame.written(), "\x1b_Ga=p,U=1") orelse return error.MissingImagePlacement;
+    const placeholder_at = std.mem.indexOf(u8, frame.written(), "\u{10EEEE}") orelse return error.MissingPlaceholder;
+    try std.testing.expect(placement_at < placeholder_at);
+    const grid = workbench.ui_window.grid();
+    const cell = grid.index(content.x.snap(), content.y.snap());
+    try std.testing.expectEqual(@as(u32, 0x1000001), grid.fg[cell]);
+    try std.testing.expectEqualStrings("\u{10EEEE}\u{0305}\u{0305}", grid.graphemeAt(content.x.snap(), content.y.snap()));
+}
+
+test "Workbench: terminal content follows OSC 22 pointers and opens a right click menu" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const workbench_window = try TestWindow.init(allocator, io, &.{}, 80, 24);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    const service = try TerminalService.init(allocator, io, .{ .launch = launchFakeTerminal });
+    try workbench.terminal_controller.attachService(service);
+    try workbench.terminal_controller.newTerminal();
+    workbench.setPointerShapes(true);
+    try workbench.terminal_controller.showTerminal();
+    workbench.layout.layout();
+
+    const instance = service.at(0).?;
+    var frame = std.Io.Writer.Allocating.init(allocator);
+    defer frame.deinit();
+    try renderFrame(workbench, &frame.writer);
+    const content = workbench.terminal_controller.tabbed_view.layoutForService(workbench.geometry().panelRect(), service).terminal;
+    try std.testing.expect(content.w.snap() >= 2 and content.h.snap() >= 2);
+    const x = content.x.snap();
+    const y = content.y.snap();
+
+    // OSC 22 sets the pointer the view resolves under terminal cells and the
+    // pointer the host reports to the outer terminal.
+    instance.emulator.feed("\x1b]22;pointer\x1b\\");
+    try renderFrame(workbench, &frame.writer);
+    var move: ui.MouseEvent = .{ .kind = .move, .x = x, .y = y };
+    _ = try workbench.ui_window.dispatchMouseAt(&move);
+    try std.testing.expectEqual(ui.Pointer.pointer, workbench.pointerShape());
+    try std.testing.expectEqual(@as(?ui.Pointer, .pointer), try workbench.ui_window.pointerAt(x, y));
+
+    // Right click without mouse reporting opens the terminal context menu.
+    var right: ui.MouseEvent = .{ .kind = .down, .button = .right, .x = x, .y = y };
+    _ = try workbench.ui_window.dispatchMouseAt(&right);
+    try std.testing.expect(right.default_prevented);
+    const menu = workbench.context_menu_service.current orelse return error.MissingTerminalContextMenu;
+    var has_paste = false;
+    var has_clear = false;
+    var has_kill = false;
+    for (menu.items.items) |item| {
+        if (std.mem.eql(u8, item.label, "Paste")) has_paste = true;
+        if (std.mem.eql(u8, item.label, "Clear")) has_clear = true;
+        if (std.mem.eql(u8, item.label, "Kill Terminal")) has_kill = true;
+    }
+    try std.testing.expect(has_paste and has_clear and has_kill);
+    workbench.context_menu_service.hideContextMenu();
+    try std.testing.expect(workbench.context_menu_service.current == null);
+
+    // An application that captured mouse reporting receives right clicks
+    // instead of the context menu.
+    instance.emulator.feed("\x1b[?1000h");
+    var tracked: ui.MouseEvent = .{ .kind = .down, .button = .right, .x = x, .y = y };
+    _ = try workbench.ui_window.dispatchMouseAt(&tracked);
+    try std.testing.expect(tracked.default_prevented);
+    try std.testing.expect(workbench.context_menu_service.current == null);
+    try std.testing.expectEqual(ui.Pointer.pointer, workbench.pointerShape());
+
+    // Shift forces the menu even while mouse reporting is active.
+    var forced = tracked;
+    forced.mods.shift = true;
+    _ = try workbench.ui_window.dispatchMouseAt(&forced);
+    try std.testing.expect(workbench.context_menu_service.current != null);
+    workbench.context_menu_service.hideContextMenu();
+
+    // Moving the terminal into an editor keeps the right click menu: the
+    // editor path uses the same clipboard/clear instance menu.
+    instance.emulator.feed("\x1b[?1000l");
+    try workbench.commands.execute(terminal_ids.move_to_editor);
+    try renderFrame(workbench, &frame.writer);
+    const pane = workbench.activePane().?;
+    try std.testing.expect(pane.activeTab().?.terminal_control != null);
+    var editor_right: ui.MouseEvent = .{
+        .kind = .down,
+        .button = .right,
+        .x = pane.rect.x.snap(),
+        .y = pane.rect.y.snap() + pane.chromeHeight(),
+    };
+    _ = try workbench.ui_window.dispatchMouseAt(&editor_right);
+    try std.testing.expect(editor_right.default_prevented);
+    try std.testing.expect(workbench.context_menu_service.current != null);
+    workbench.context_menu_service.hideContextMenu();
+}
+
+test "TerminalService: cell pixel size reaches existing and new terminals" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const workbench_window = try TestWindow.init(allocator, io, &.{}, 80, 24);
+    const workbench = workbench_window.workbench;
+    defer workbench_window.deinit();
+    const service = try TerminalService.init(allocator, io, .{});
+    try workbench.terminal_controller.attachService(service);
+    const host = struct {
+        fn request(_: *anyopaque, _: usize, _: @import("../vs/workbench/contrib/terminal/browser/terminalProcessExtHostProxy.zig").Request) anyerror!void {}
+    };
+
+    const first = try service.createExtensionTerminal(.{
+        .extension_pty = .{ .context = undefined, .request = host.request },
+        .name = "first",
+    });
+    try std.testing.expectEqual(@as(u16, 0), first.cell_width_px);
+    service.setCellPixelSize(18, 44);
+    try std.testing.expectEqual(@as(u16, 18), first.cell_width_px);
+    try std.testing.expectEqual(@as(u16, 44), first.cell_height_px);
+
+    const second = try service.createExtensionTerminal(.{
+        .extension_pty = .{ .context = undefined, .request = host.request },
+        .name = "second",
+    });
+    try std.testing.expectEqual(@as(u16, 18), second.cell_width_px);
+    try std.testing.expectEqual(@as(u16, 44), second.cell_height_px);
+}

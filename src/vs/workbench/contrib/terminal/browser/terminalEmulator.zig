@@ -2,6 +2,7 @@
 // the parser and VT state. Rows are borrowed until the next engine update.
 const std = @import("std");
 const abi = @import("terminal-vt");
+const terminal_images = @import("./terminalImages.zig");
 const Allocator = std.mem.Allocator;
 const RGB = abi.RGB;
 /// RGB terminal colors. The default 256-color palette is ghostty's; the first
@@ -80,6 +81,12 @@ pub const TerminalEmulator = struct {
     frame: abi.Frame = std.mem.zeroes(abi.Frame),
     line_data_enabled: bool = false,
     line_data_cursor_moves: bool = @import("builtin").os.tag == .windows,
+    /// Kitty graphics uploads and virtual placements owned by the view. The
+    /// renderer begins and finishes one pass per frame.
+    images: terminal_images.State = .{},
+    /// `terminal.integrated.enableImages`: null follows the window image
+    /// runtime (which is enabled only when the host terminal supports it).
+    enable_images: ?bool = null,
     /// The stream delivers synchronous effects through the host stored at this address.
     /// Keep the emulator in place until deinit.
     pub fn init(self: *TerminalEmulator, allocator: Allocator, io: std.Io, options: Options) !void {
@@ -96,7 +103,14 @@ pub const TerminalEmulator = struct {
         try abi.minecode_vt_create(&allocator, &io, &init_options, &self.handle).check();
     }
     pub fn deinit(self: *TerminalEmulator) void {
+        self.images.deinit();
         abi.minecode_vt_destroy(self.handle);
+    }
+    /// The view supplies the measured cell size; kitty graphics placement
+    /// geometry is only defined in pixels once it is known.
+    pub fn setCellSize(self: *TerminalEmulator, width_px: u32, height_px: u32) !void {
+        if (width_px == 0 or height_px == 0) return;
+        try abi.minecode_vt_cell_size(self.handle, width_px, height_px).check();
     }
     pub fn feed(self: *TerminalEmulator, bytes: []const u8) void {
         abi.minecode_vt_feed(self.handle, abi.Bytes.from(bytes), self.line_data_enabled and self.host.line_data != null, self.line_data_cursor_moves);
@@ -148,6 +162,10 @@ pub const TerminalEmulator = struct {
     }
     pub fn mouseReporting(self: *const TerminalEmulator) bool {
         return abi.minecode_vt_mouse_reporting(self.handle);
+    }
+    /// The pointer shape the running application selected with OSC 22.
+    pub fn mouseShape(self: *const TerminalEmulator) abi.MouseShape {
+        return abi.minecode_vt_mouse_shape(self.handle);
     }
     pub fn encodeFocus(self: *const TerminalEmulator, writer: *std.Io.Writer, focused: bool) !void {
         var buffer: [32]u8 = undefined;

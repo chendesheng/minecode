@@ -18,13 +18,20 @@ const pointer = @import("pointer.zig");
 /// recognized through `KITTY_WINDOW_ID`.
 pub fn placeholderHint(environ: *const std.process.Environ.Map) bool {
     if (environ.get("KITTY_WINDOW_ID") != null) return true;
+    // Ghostty is also identifiable when it is launched without TERM_PROGRAM
+    // (for example through a desktop entry or a wrapper) and through its
+    // versioned terminfo name.
+    if (environ.get("GHOSTTY_RESOURCES_DIR") != null) return true;
+    if (environ.get("GHOSTTY_SURFACE_ID") != null) return true;
     if (environ.get("TERM_PROGRAM")) |program| {
         if (std.ascii.eqlIgnoreCase(program, "ghostty")) return true;
         if (std.ascii.eqlIgnoreCase(program, "rex")) return true;
+        if (std.ascii.eqlIgnoreCase(program, "kitty")) return true;
     }
     if (environ.get("TERM")) |term| {
         if (std.ascii.eqlIgnoreCase(term, "xterm-ghostty")) return true;
         if (std.ascii.eqlIgnoreCase(term, "xterm-rex")) return true;
+        if (std.ascii.eqlIgnoreCase(term, "xterm-kitty")) return true;
     }
     return false;
 }

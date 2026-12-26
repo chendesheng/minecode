@@ -21,6 +21,8 @@ const configuration_common = @import("../../../../platform/configuration/common/
 const context_key_mod = @import("../../../../platform/contextkey/common/contextkey.zig");
 const dialogs_mod = @import("../../../../platform/dialogs/common/dialogs.zig");
 const context_menus = @import("../../../../platform/contextview/browser/contextMenuService.zig");
+const clipboard_common = @import("../../../../platform/clipboard/common/clipboardService.zig");
+const terminal_renderer = @import("terminalRenderer.zig");
 const list_service = @import("../../../../platform/list/browser/listService.zig");
 const QuickInputService = @import("../../../../platform/quickinput/browser/quickInputService.zig").QuickInputService;
 const terminal_platform = @import("../../../../platform/terminal/common/terminal.zig");
@@ -68,6 +70,7 @@ pub const Host = struct {
     layout_api: *const layout_service_mod.IWorkbenchLayoutService,
     dialogs: *const dialogs_mod.IDialogService,
     context_menu: *const context_menus.IContextMenuService,
+    clipboard_api: *const clipboard_common.IClipboardService,
     tab_focus: *const @import("../../../../editor/browser/config/tabFocus.zig").TabFocus,
     views: *const @import("../../../services/views/common/viewsService.zig").IViewsService,
     update_part_focus: *const fn (*anyopaque) anyerror!void,
@@ -97,6 +100,8 @@ pub const Controller = struct {
     output_subscription: ?SignalSubscription = null,
     workspace_listener: ?SignalSubscription = null,
     readiness: ?Readiness = null,
+    cell_width_px: u16 = 0,
+    cell_height_px: u16 = 0,
 
     pub fn initInPlace(self: *Controller, host: Host, pty_host_enabled: bool) !void {
         self.* = .{
@@ -265,6 +270,15 @@ pub const Controller = struct {
         return service.instanceCount();
     }
 
+    /// Called when the native window's TIOCGWINSZ cell metrics change. The
+    /// service keeps them for future spawns and updates existing ptys.
+    pub fn setCellPixelSize(self: *Controller, width_px: u16, height_px: u16) void {
+        if (width_px == 0 or height_px == 0) return;
+        self.cell_width_px = width_px;
+        self.cell_height_px = height_px;
+        if (self.service) |service| service.setCellPixelSize(width_px, height_px);
+    }
+
     pub fn ensureService(self: *Controller) !*TerminalService {
         if (self.service) |service| return service;
         if (self.pty_host == null and self.pty_host_enabled) {
@@ -285,6 +299,7 @@ pub const Controller = struct {
 
     pub fn attachService(self: *Controller, service: *TerminalService) !void {
         errdefer service.deinit();
+        if (self.cell_width_px != 0 and self.cell_height_px != 0) service.setCellPixelSize(self.cell_width_px, self.cell_height_px);
         try self.suggest.register(self.host.allocator, &service.contributions);
         service.options.configuration_api = self.host.configuration_api.*;
         self.instances_subscription = try service.group.on_did_change_instances.listenSignal(self, onInstancesChanged);
@@ -303,6 +318,7 @@ pub const Controller = struct {
             self.output_subscription = null;
         }
         if (self.context_keys_initialized) try self.context_keys.attach(service);
+        self.configuration.images_listener = .{ .context = service, .changed = onImagesConfigurationChanged };
         service.options.keyboard = .{
             .context = self,
             .configuration = &self.configuration,
@@ -325,6 +341,11 @@ pub const Controller = struct {
     fn reportError(context: *anyopaque, err: anyerror) void {
         const self: *Controller = @ptrCast(@alignCast(context));
         self.host.report_error(self.host.context, err);
+    }
+
+    fn onImagesConfigurationChanged(context: *anyopaque, enabled: ?bool) void {
+        const service: *TerminalService = @ptrCast(@alignCast(context));
+        service.setImagesEnabled(enabled);
     }
 
     fn skipsShellForInstance(context: *anyopaque, command_id: []const u8) bool {
@@ -657,7 +678,7 @@ pub const Controller = struct {
                     const controller: *Controller = @ptrCast(@alignCast(ctx));
                     const service = controller.service orelse return false;
                     const instance = service.at(index) orelse return false;
-                    controller.host.surface.pointer = .text;
+                    controller.host.surface.pointer = terminal_renderer.pointerFor(&instance.emulator);
                     instance.handleMouseEvent(rect, event);
                     return true;
                 }
@@ -714,6 +735,8 @@ pub const Controller = struct {
             .slot = &self.service,
             .configuration = self.host.configuration,
             .configuration_api = self.host.configuration_api.*,
+            .clipboard = self.host.clipboard_api.*,
+            .menus = self.host.context_menu.*,
             .part = self.host.part.*,
             .tabbed_view = &self.tabbed_view,
             .input = self.quick_input,

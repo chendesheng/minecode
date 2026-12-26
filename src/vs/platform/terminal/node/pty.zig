@@ -33,6 +33,11 @@ pub const SpawnOptions = struct {
     inherit_env: bool = true,
     cols: u16 = 80,
     rows: u16 = 24,
+    /// Total pixel extent of the grid (`TIOCGWINSZ` ws_xpixel/ws_ypixel).
+    /// `forkpty` has no separate cell-size option, so callers multiply the
+    /// terminal's measured cell size by cols/rows. Zero leaves pixels unset.
+    xpixel: u16 = 0,
+    ypixel: u16 = 0,
 };
 
 pub const Size = struct {
@@ -93,8 +98,8 @@ const PosixPtyProcess = struct {
         var window = posix.winsize{
             .row = options.rows,
             .col = options.cols,
-            .xpixel = 0,
-            .ypixel = 0,
+            .xpixel = options.xpixel,
+            .ypixel = options.ypixel,
         };
         const pid = forkpty(&master, null, null, &window);
         if (pid < 0) return error.PtyOpenFailed;
@@ -213,13 +218,17 @@ const PosixPtyProcess = struct {
     }
 
     pub fn resize(self: *PosixPtyProcess, cols: u16, rows: u16) !void {
+        return self.resizeWithPixels(cols, rows, 0, 0);
+    }
+
+    pub fn resizeWithPixels(self: *PosixPtyProcess, cols: u16, rows: u16, xpixel: u16, ypixel: u16) !void {
         if (comptime is_windows) return error.UnsupportedPlatform;
         if (!self.master_open) return;
         var window = posix.winsize{
             .row = rows,
             .col = cols,
-            .xpixel = 0,
-            .ypixel = 0,
+            .xpixel = xpixel,
+            .ypixel = ypixel,
         };
         const rc = std.c.ioctl(self.master, winsizeRequest(), @intFromPtr(&window));
         if (rc != 0) return error.WriteFailed;
@@ -463,4 +472,54 @@ test "pty: last explicit environment override wins including removal" {
 
 test {
     _ = @import("ptyWindows.zig");
+}
+
+test "pty: spawn and resize report pixel extents through TIOCGWINSZ" {
+    if (comptime is_windows) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    var process = PtyProcess.spawn(allocator, .{
+        .executable = "/bin/sh",
+        .args = &.{ "-c", "sleep 0.1; stty size" },
+        .cols = 40,
+        .rows = 12,
+        .xpixel = 720,
+        .ypixel = 432,
+    }) catch |err| switch (err) {
+        error.PtyOpenFailed => return error.SkipZigTest,
+        else => return err,
+    };
+    defer process.deinit();
+
+    var window: posix.winsize = std.mem.zeroes(posix.winsize);
+    try std.testing.expectEqual(@as(c_int, 0), std.c.ioctl(process.master, winsizeRequest(), @intFromPtr(&window)));
+    try std.testing.expectEqual(@as(u16, 720), window.xpixel);
+    try std.testing.expectEqual(@as(u16, 432), window.ypixel);
+
+    try process.resizeWithPixels(80, 20, 1440, 720);
+    try std.testing.expectEqual(@as(c_int, 0), std.c.ioctl(process.master, winsizeRequest(), @intFromPtr(&window)));
+    try std.testing.expectEqual(@as(u16, 80), window.col);
+    try std.testing.expectEqual(@as(u16, 20), window.row);
+    try std.testing.expectEqual(@as(u16, 1440), window.xpixel);
+    try std.testing.expectEqual(@as(u16, 720), window.ypixel);
+
+    var output: std.ArrayList(u8) = .empty;
+    defer output.deinit(allocator);
+    var buffer: [4096]u8 = undefined;
+    var fds = [_]posix.pollfd{
+        .{ .fd = process.master, .events = posix.POLL.IN, .revents = 0 },
+        .{ .fd = process.exit_fd, .events = posix.POLL.IN, .revents = 0 },
+    };
+    while (process.exit == null) {
+        try std.testing.expect(try posix.poll(&fds, 5000) != 0);
+        if (fds[0].revents != 0 or fds[1].revents != 0) {
+            while (true) {
+                const n = try process.read(&buffer);
+                if (n == 0) break;
+                try output.appendSlice(allocator, buffer[0..n]);
+            }
+            fds[0].fd = process.fd() orelse -1;
+        }
+        if (fds[1].revents != 0) _ = process.reap();
+    }
+    try std.testing.expect(std.mem.indexOf(u8, output.items, "20 80") != null);
 }

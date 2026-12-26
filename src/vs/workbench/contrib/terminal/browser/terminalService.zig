@@ -92,6 +92,8 @@ pub const TerminalService = struct {
     on_did_create_instance: Emitter(*TerminalInstance),
     contributions: @import("terminalExtensions.zig").TerminalContributionRegistry = .{},
     next_id: usize = 1,
+    cell_width_px: u16 = 0,
+    cell_height_px: u16 = 0,
     on_did_change_output: Emitter(void),
     readiness: ?@import("../../../../platform/terminal/node/ptyHostService.zig").Readiness = null,
     readiness_sources: std.ArrayList(*ReadinessSource) = .empty,
@@ -151,6 +153,26 @@ pub const TerminalService = struct {
 
     pub fn count(self: *const TerminalService) usize {
         return self.group.count();
+    }
+
+    /// Applies `terminal.integrated.enableImages` to new and existing
+    /// terminals. Null restores inherited host capability.
+    pub fn setImagesEnabled(self: *TerminalService, enabled: ?bool) void {
+        self.config.enable_images = enabled;
+        for (0..self.instanceCount()) |index| {
+            if (self.instanceAt(index)) |instance| instance.emulator.enable_images = enabled;
+        }
+    }
+
+    /// The window's terminal cell pixel geometry changed. Existing native
+    /// ptys get the updated TIOCGWINSZ pixel extents; new terminals inherit
+    /// these values through their launch options.
+    pub fn setCellPixelSize(self: *TerminalService, width_px: u16, height_px: u16) void {
+        self.cell_width_px = width_px;
+        self.cell_height_px = height_px;
+        for (0..self.instanceCount()) |index| {
+            if (self.instanceAt(index)) |instance| instance.setCellPixelSize(width_px, height_px);
+        }
     }
 
     pub fn active(self: *const TerminalService) ?*TerminalInstance {
@@ -411,6 +433,9 @@ pub const TerminalService = struct {
             .initial_text = if (extension) |config| config.initial_text else null,
             .inherit_env = !strict_env and self.config.inherit_env,
             .scrollback_lines = self.config.scrollback,
+            .cell_width_px = self.cell_width_px,
+            .cell_height_px = self.cell_height_px,
+            .enable_images = self.config.enable_images,
             .colors = self.options.colors,
             .profile_name = profile_name,
             .workspace_folder = self.options.workspace_root,

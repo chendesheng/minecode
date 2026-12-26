@@ -640,11 +640,9 @@ fn linkMacFrameworks(module: *std.Build.Module, target: std.Build.ResolvedTarget
 }
 
 fn terminalVtModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions) *std.Build.Module {
-    // The workbench renders kitty images itself;
-    // the integrated-terminal engine still has no kitty-graphics support, so
-    // keep the feature off here. Besides avoiding unused code, this keeps the
-    // Wuffs C image decoder out of the build graph: it does not compile with
-    // the MSVC-targeted Zig toolchain on Windows.
+    // Kitty graphics is the integrated terminal's image protocol. Ghostty
+    // wires its Wuffs pixel helpers into the ghostty-vt module when the
+    // feature is on; the engine reuses that same module for PNG decoding.
     //
     // Ghostty's SIMD path also needs libc++ and the simdutf/highway C++
     // sources. The MSVC-targeted build does not supply them, and in a
@@ -653,13 +651,18 @@ fn terminalVtModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: s
     const dep = b.lazyDependency("ghostty", .{
         .target = target,
         .optimize = optimize,
-        .@"vt-features" = "-kitty-graphics",
+        .@"vt-features" = "+kitty-graphics",
         .simd = target.result.os.tag != .windows and target.result.cpu.arch != .aarch64,
     }) orelse @panic("libghostty-vt dependency was not resolved");
     const abi_source = b.path("src/vs/workbench/contrib/terminal/browser/terminalVtAbi.zig");
     const abi = b.createModule(.{ .root_source_file = abi_source, .target = target, .optimize = optimize });
     const engine = b.createModule(.{ .root_source_file = b.path("src/vs/workbench/contrib/terminal/browser/terminalVtEngine.zig"), .target = target, .optimize = optimize });
-    engine.addImport("ghostty-vt", dep.module("ghostty-vt"));
+    const ghostty_vt = dep.module("ghostty-vt");
+    engine.addImport("ghostty-vt", ghostty_vt);
+    // Ghostty adds the Wuffs module to the ghostty-vt import table only when
+    // kitty graphics is enabled. The engine decodes PNG transmissions with
+    // the same module instead of carrying a second C decoder build.
+    if (ghostty_vt.import_table.get("wuffs")) |wuffs| engine.addImport("wuffs", wuffs);
     // The engine uses the same ABI declarations without linking back to itself.
     const types = b.createModule(.{ .root_source_file = abi_source });
     engine.addImport("terminal-vt", types);

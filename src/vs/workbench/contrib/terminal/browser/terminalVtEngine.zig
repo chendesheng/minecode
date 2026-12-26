@@ -7,11 +7,19 @@
 //
 // The ghostty Zig module API is not stable, but the engine is: we pin
 // libghostty-vt 1.0.1 in `build.zig.zon`. Only our private ABI is visible to the workbench.
+//
+// Kitty graphics is enabled in the pinned build. The engine supplies the PNG
+// decoder (Wuffs, already linked by the kitty-graphics feature) that the
+// library artifact leaves to the embedder, receives the view's cell pixel
+// geometry, and exposes the render state's image placements and decoded
+// pixels through the private ABI. The workbench turns those placements into
+// the outer terminal's Unicode placeholder cells and kitty commands.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const ghostty = @import("ghostty-vt");
+const wuffs = @import("wuffs");
 const line_data_addon = @import("xterm/lineDataEventAddon.zig");
 
 pub const RenderState = ghostty.RenderState;
@@ -56,6 +64,11 @@ const Engine = struct {
     render_hold: bool = false,
     line_data_enabled: bool = false,
     line_data_cursor_moves: bool = @import("builtin").os.tag == .windows,
+    /// Pixel geometry of one cell when known. Kitty graphics positioning and
+    /// placeholder sizing are defined in pixels, so placements stay hidden
+    /// until the view supplies it.
+    cell_width_px: u32 = 0,
+    cell_height_px: u32 = 0,
 
     /// Initializes in place. The stream handler points at `self.terminal`, so
     /// the emulator must never be moved after this call.
@@ -70,11 +83,22 @@ const Engine = struct {
         self.line_data_enabled = false;
         self.line_data_cursor_moves = @import("builtin").os.tag == .windows;
         self.render_state = .empty;
+        self.cell_width_px = 0;
+        self.cell_height_px = 0;
+
+        // libghostty-vt's library artifact leaves PNG decoding to the
+        // embedder. Wuffs is already linked in with the kitty-graphics
+        // feature, so use the same decoder the Ghostty app does.
+        ghostty.sys.decode_png = &decodePng;
 
         self.terminal = try Terminal.init(io, allocator, .{
             .cols = cols,
             .rows = rows,
             .max_scrollback_lines = if (options.has_scrollback_limit) options.scrollback_lines else null,
+            // libghostty defaults to 10MB, which cannot hold even one of the
+            // README screenshots (2728x1626 RGBA is ~17.7MB). Match the
+            // Ghostty app's 320MB kitty image storage limit instead.
+            .kitty_image_storage_limit = 320 * 1000 * 1000,
         });
         errdefer self.terminal.deinit(allocator);
 
@@ -132,11 +156,28 @@ const Engine = struct {
         try self.terminal.resize(self.allocator, .{
             .cols = @max(cols, 1),
             .rows = @max(rows, 1),
-            .cell_size_px = null,
+            .cell_size_px = if (self.cell_width_px > 0 and self.cell_height_px > 0)
+                .{ .width = self.cell_width_px, .height = self.cell_height_px }
+            else
+                null,
         });
         self.cols = self.terminal.cols;
         self.rows = self.terminal.rows;
         self.render_hold = false;
+    }
+
+    /// Updates the cell pixel geometry. A cell-size-only change still goes
+    /// through resize so ghostty recomputes its placement geometry.
+    pub fn setCellSize(self: *Engine, width_px: u32, height_px: u32) !void {
+        if (width_px == 0 or height_px == 0) return;
+        if (self.cell_width_px == width_px and self.cell_height_px == height_px) return;
+        self.cell_width_px = width_px;
+        self.cell_height_px = height_px;
+        try self.terminal.resize(self.allocator, .{
+            .cols = self.terminal.cols,
+            .rows = self.terminal.rows,
+            .cell_size_px = .{ .width = width_px, .height = height_px },
+        });
     }
 
     pub fn scrollViewport(self: *Engine, delta: isize) void {
@@ -525,4 +566,131 @@ export fn minecode_vt_grapheme(base: u32, cluster: *const abi.Grapheme, count: u
         len += size;
     }
     out.len = len;
+}
+
+fn decodePng(allocator: Allocator, data: []const u8) ghostty.sys.DecodeError!ghostty.sys.Image {
+    const decoded = wuffs.png.decode(allocator, data) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.WuffsError, error.Overflow => return error.InvalidData,
+    };
+    return .{ .width = decoded.width, .height = decoded.height, .data = decoded.data };
+}
+
+fn abiImageLayer(layer: RenderState.ImageLayer) abi.ImageLayer {
+    return switch (layer) {
+        inline else => |kind| @field(abi.ImageLayer, @tagName(kind)),
+    };
+}
+
+fn abiPlacementKind(kind: RenderState.KittyPlacement.Kind) abi.PlacementKind {
+    return switch (kind) {
+        inline else => |value| @field(abi.PlacementKind, @tagName(value)),
+    };
+}
+
+export fn minecode_vt_cell_size(h: *abi.Handle, width_px: u32, height_px: u32) abi.Status {
+    engine(h).setCellSize(width_px, height_px) catch |err| return .from(err);
+    return .ok;
+}
+
+export fn minecode_vt_placements(h: *const abi.Handle, out: ?[*]abi.Placement, capacity: usize) usize {
+    const placed = reader(h).render_state.kitty.placed.items;
+    if (out) |buffer| {
+        const count = @min(capacity, placed.len);
+        for (placed[0..count], buffer[0..count]) |placement, *slot| {
+            const kitty = placement.protocol.kitty;
+            slot.* = .{
+                .kind = abiPlacementKind(kitty.kind),
+                .image_id = placement.image_id,
+                .placement_id = kitty.placement_id,
+                .image_generation = placement.image_generation,
+                .layer = abiImageLayer(placement.layer),
+                .z = placement.z,
+                .x = placement.x,
+                .y = placement.y,
+                .cols = placement.cols,
+                .rows = placement.rows,
+                .offset_x = placement.offset_x,
+                .offset_y = placement.offset_y,
+                .width = placement.width,
+                .height = placement.height,
+                .source_x = placement.source_x,
+                .source_y = placement.source_y,
+                .source_width = placement.source_width,
+                .source_height = placement.source_height,
+            };
+        }
+    }
+    return placed.len;
+}
+
+/// The cell grid a virtual placement addresses. Ghostty resolves unspecified
+/// columns or rows from the image dimensions and the cell pixel size.
+fn placeholderGrid(self: *const Engine, image_id: u32, placement_id: u32) struct { cols: u32, rows: u32 } {
+    const storage = &self.terminal.screens.active.kitty_images;
+    const target = storage.placeholderTarget(image_id, placement_id) orelse return .{ .cols = 0, .rows = 0 };
+    var cols = target.placement.columns;
+    var rows = target.placement.rows;
+    if (cols == 0 or rows == 0) {
+        const image = storage.imageById(image_id) orelse return .{ .cols = 0, .rows = 0 };
+        const cell_width = self.terminal.width_px / @max(self.terminal.cols, 1);
+        const cell_height = self.terminal.height_px / @max(self.terminal.rows, 1);
+        if (cell_width == 0 or cell_height == 0) return .{ .cols = 0, .rows = 0 };
+        if (cols == 0) cols = (image.width + cell_width - 1) / cell_width;
+        if (rows == 0) rows = (image.height + cell_height - 1) / cell_height;
+    }
+    return .{ .cols = cols, .rows = rows };
+}
+
+export fn minecode_vt_placeholders(h: *const abi.Handle, out: ?[*]abi.Placeholder, capacity: usize) usize {
+    const self = reader(h);
+    const state = &self.render_state;
+    const placeholders = state.row_data.items(.placeholders);
+    const range = state.rowDataRange();
+    var total: usize = 0;
+    for (range.start..range.end) |row_index| {
+        for (placeholders[row_index].items) |run| {
+            if (run.state != .visible) continue;
+            if (out) |buffer| if (total < capacity) {
+                const grid = placeholderGrid(self, run.image_id, run.placement_id);
+                buffer[total] = .{
+                    .x = run.x,
+                    .y = @intCast(state.viewportY(row_index)),
+                    .width = run.width,
+                    .image_id = run.image_id,
+                    .placement_id = run.placement_id,
+                    .row = run.row,
+                    .col = run.col,
+                    .image_generation = run.geometry.image_generation,
+                    .grid_cols = grid.cols,
+                    .grid_rows = grid.rows,
+                };
+            };
+            total += 1;
+        }
+    }
+    return total;
+}
+
+export fn minecode_vt_image_rgba(h: *const abi.Handle, image_id: u32, a: *const std.mem.Allocator, out: *abi.ImagePixels) abi.Status {
+    const storage = &reader(h).terminal.screens.active.kitty_images;
+    const image = storage.imageById(image_id) orelse return .invalid_value;
+    const data = image.renderData().bytes() orelse return .invalid_value;
+    if (image.width == 0 or image.height == 0 or image.format == .png) return .invalid_value;
+    const rgba = ghostty.kitty.graphics.pixel.rgbaFromFormat(a.*, image.format, data) catch |err| switch (err) {
+        error.OutOfMemory => return .out_of_memory,
+    };
+    out.* = .{
+        .ptr = rgba.ptr,
+        .len = rgba.len,
+        .width = image.width,
+        .height = image.height,
+    };
+    return .ok;
+}
+
+export fn minecode_vt_mouse_shape(h: *const abi.Handle) abi.MouseShape {
+    return switch (reader(h).terminal.mouse_shape) {
+        inline else => |shape| @field(abi.MouseShape, @tagName(shape)),
+    };
 }

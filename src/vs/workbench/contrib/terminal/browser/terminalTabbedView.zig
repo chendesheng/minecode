@@ -317,6 +317,11 @@ pub const TerminalTabbedView = struct {
         self.tab_list.drag_target = null;
     }
 
+    fn isContextClick(event: *const ui.MouseEvent) bool {
+        if (event.kind != .down) return false;
+        return event.button == .right or (event.button == .left and @import("builtin").os.tag == .macos and event.mods.ctrl);
+    }
+
     fn inputListener(self: *TerminalTabbedView) ui.Listener {
         return .{ .context = self, .mouse_down = onMouse, .mouse_up = onMouse, .mouse_move = onMouse, .mouse_leave = onMouseLeave, .wheel = onMouse, .key_down = onKey };
     }
@@ -555,6 +560,16 @@ pub const TerminalTabbedView = struct {
                     host.actions.focus_panel(host.actions.context);
                     self.setListFocused(false);
                     _ = service.setActive(pane.index);
+                }
+                if (isContextClick(event)) {
+                    // Shift forces the context menu for applications that
+                    // asked for mouse reporting; otherwise a captured right
+                    // click belongs to the application.
+                    const instance = service.at(pane.index) orelse return true;
+                    if (event.mods.shift or !instance.emulator.mouseReporting()) {
+                        host.actions.showMenu(.{ .instance = instance.id }, host.menus, .mouse(event)) catch {};
+                        return true;
+                    }
                 }
                 return host.report_mouse(host.context, pane.index, pane.rect, event);
             },

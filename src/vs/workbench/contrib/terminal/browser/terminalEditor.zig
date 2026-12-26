@@ -59,7 +59,21 @@ fn createTab(context: *anyopaque, base: *EditorInput, _: @import("../../../brows
         .layout = layoutControl,
         .release_input = releaseInput,
     };
+    input.menu_actions = factory.actions;
+    input.instance.context_menu = .{ .context = input, .show = onContextMenu };
     return tab;
+}
+
+fn contextClick(event: *const ui.MouseEvent) bool {
+    if (event.kind != .down) return false;
+    return event.button == .right or (event.button == .left and @import("builtin").os.tag == .macos and event.mods.ctrl);
+}
+
+fn onContextMenu(context: ?*anyopaque, event: *const ui.MouseEvent) bool {
+    const input: *Input = @ptrCast(@alignCast(context orelse return false));
+    const actions = input.menu_actions orelse return false;
+    actions.showMenu(.{ .editor_instance = input.instance.id }, actions.menus, .mouse(event)) catch return false;
+    return true;
 }
 
 fn onKey(context: ?*anyopaque, event: *ui.KeyEvent) void {
@@ -77,7 +91,14 @@ fn onMouse(context: ?*anyopaque, event: *ui.MouseEvent) void {
     const instance: *TerminalInstance = @ptrCast(@alignCast(context.?));
     const element = event.current_target orelse return;
     const window = element.ownerDocument().defaultView() orelse return;
-    window.pointer = .text;
+    window.pointer = renderer.pointerFor(&instance.emulator);
+    if (contextClick(event) and (event.mods.shift or !instance.emulator.mouseReporting())) {
+        if (instance.context_menu) |menu| if (menu.show(menu.context, event)) {
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+        };
+    }
     event.preventDefault();
     event.stopPropagation();
     instance.handleMouseEvent(element.boundingRect(), event);

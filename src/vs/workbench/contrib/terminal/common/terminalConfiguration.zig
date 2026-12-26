@@ -3,8 +3,9 @@
 //
 // The settings registry is JSON-driven here; the workbench composition root
 // registers `defaults_json` next to the search defaults. Settings that only
-// affect browser/xterm rendering (font, GPU, images, smooth scrolling) are not
-// part of this slice.
+// affect browser/xterm rendering (font, GPU, smooth scrolling) are not part of
+// this slice. Terminal images need no setting: they inherit the host
+// terminal's capability from the window image runtime.
 
 const std = @import("std");
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
@@ -31,6 +32,7 @@ pub const defaults_json =
     \\      "sendKeybindingsToShell": false,
     \\      "commandsToSkipShell": [],
     \\      "scrollback": 1000,
+    \\      "enableImages": null,
     \\      "cursorStyle": "block",
     \\      "cursorStyleInactive": "outline",
     \\      "cursorBlinking": false,
@@ -78,6 +80,10 @@ pub const Config = struct {
     description: []const u8 = "${task}${separator}${local}${separator}${cwdFolder}",
     separator: []const u8 = " - ",
     scrollback: usize = 1000,
+    /// `terminal.integrated.enableImages`. Null inherits the host terminal's
+    /// image capability (the window image runtime), matching Minecode's TUI
+    /// architecture; true/false explicitly enables or disables the view.
+    enable_images: ?bool = null,
     cursor_style: []const u8 = "block",
     cursor_style_inactive: []const u8 = "outline",
     cursor_blinking: bool = false,
@@ -105,6 +111,7 @@ pub const Config = struct {
         if (stringValue(config, "terminal.integrated.tabs.description")) |found| result.description = found;
         if (stringValue(config, "terminal.integrated.tabs.separator")) |found| result.separator = found;
         if (numberValue(config, "terminal.integrated.scrollback")) |found| result.scrollback = found;
+        result.enable_images = boolValue(config, "terminal.integrated.enableImages");
         if (stringValue(config, "terminal.integrated.cursorStyle")) |found| result.cursor_style = found;
         if (stringValue(config, "terminal.integrated.cursorStyleInactive")) |found| result.cursor_style_inactive = found;
         if (boolValue(config, "terminal.integrated.cursorBlinking")) |found| result.cursor_blinking = found;
@@ -158,6 +165,8 @@ test "terminalConfiguration: defaults parse and load without a service" {
     const config = Config.load(null);
     try std.testing.expectEqualStrings("${process}", config.title);
     try std.testing.expectEqual(@as(usize, 1000), config.scrollback);
+    try std.testing.expectEqual(@as(?bool, null), config.enable_images);
+    try std.testing.expect(std.mem.indexOf(u8, defaults_json, "\"enableImages\": null") != null);
     try std.testing.expectEqual(Config.HideOnStartup.never, config.hide_on_startup);
     try std.testing.expect(config.inherit_env);
 }
@@ -226,6 +235,18 @@ pub const properties = [_]@import("../../../../platform/configuration/common/con
     .{ .key = "terminal.integrated.sendKeybindingsToShell", .value_type = "boolean", .default = .{ .bool = false }, .description = "Send most keybindings to the shell, overriding terminal.integrated.commandsToSkipShell." },
     .{ .key = "terminal.integrated.commandsToSkipShell", .value_type = "array", .items_json = "{\"type\":\"string\"}", .default_json = "[]", .description = "Commands handled by the workbench when the terminal has focus. Prefix a command ID with '-' to send its shortcut to the shell." },
     .{ .key = "terminal.integrated.scrollback", .value_type = "number", .description = "Controls the maximum amount of lines the terminal keeps in its buffer.", .default = .{ .integer = 1000 } },
+    .{
+        // Upstream defaults this to false because the image addon needs the
+        // WebGL renderer. Minecode has one cell renderer and inherits the
+        // host terminal's probed image capability instead; an explicit
+        // boolean overrides that inherited capability.
+        .key = "terminal.integrated.enableImages",
+        .value_type = "boolean",
+        .value_types = &.{ "boolean", "null" },
+        .description = "Enables image support in the terminal. When null, inherits whether the host terminal supports images; true or false overrides that capability.",
+        .default = .null,
+        .restricted = true,
+    },
     .{
         .key = "terminal.integrated.cursorStyle",
         .value_type = "string",

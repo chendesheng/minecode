@@ -84,3 +84,24 @@ test "probe: DA1-only reply disables both capabilities without waiting" {
     try std.testing.expect(!result.image.graphics_ok);
     try std.testing.expectEqual(ui.image.Capability.none, result.image.capability);
 }
+
+test "probe: Ghostty graphics-only reply is enough for unicode placeholders" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var environ: std.process.Environ.Map = .init(allocator);
+    defer environ.deinit();
+    try environ.put("TERM", "xterm-ghostty");
+    try environ.put("TERM_PROGRAM", "ghostty");
+    try environ.put("GHOSTTY_RESOURCES_DIR", "/Applications/Ghostty.app/Contents/Resources/ghostty");
+
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    // Ghostty answers the graphics query but not the newer feature query.
+    var fake = FakeProbeHost{ .chunks = &.{"\x1b_Gi=31;OK\x1b\\\x1b[?62;22c"} };
+    const result = try ui.probe.probe(allocator, io, &out.writer, fake.host(), ui.session.placeholderHint(&environ));
+    defer result.deinit(allocator);
+
+    try std.testing.expect(result.image.graphics_ok);
+    try std.testing.expect(!result.image.feature_ok);
+    try std.testing.expectEqual(ui.image.Capability.unicode_placeholders, result.image.capability);
+}

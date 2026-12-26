@@ -25,6 +25,7 @@ pub const TerminalEditorInput = struct {
     resource: []u8,
     instance: *TerminalInstance,
     host: ?*TerminalEditorService = null,
+    menu_actions: ?*@import("./terminalActions.zig").TerminalActionServices = null,
     title_listener: ?@import("../../../../base/common/event.zig").SignalSubscription = null,
 
     pub fn init(allocator: std.mem.Allocator, instance: *TerminalInstance) !*TerminalEditorInput {
@@ -59,6 +60,10 @@ pub const TerminalEditorInput = struct {
     }
 
     pub fn deinit(self: *TerminalEditorInput) void {
+        if (self.instance.context_menu) |menu| {
+            if (menu.context == @as(*anyopaque, @ptrCast(self))) self.instance.context_menu = null;
+        }
+        self.menu_actions = null;
         if (self.title_listener) |listener| listener.dispose();
         self.base.dispose();
         self.base.deinit();

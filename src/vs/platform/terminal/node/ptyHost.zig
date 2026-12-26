@@ -70,9 +70,11 @@ const Host = struct {
             const process = self.processById(jsonInt(message, "id")) orelse return;
             const cols: u16 = @intCast(@max(jsonInt(message, "cols") orelse 80, 1));
             const rows: u16 = @intCast(@max(jsonInt(message, "rows") orelse 24, 1));
+            const xpixel: u16 = @intCast(@max(jsonInt(message, "xpixel") orelse 0, 0));
+            const ypixel: u16 = @intCast(@max(jsonInt(message, "ypixel") orelse 0, 0));
             process.mutex.lockUncancelable(self.io);
             defer process.mutex.unlock(self.io);
-            process.process.resize(cols, rows) catch {};
+            process.process.resizeWithPixels(cols, rows, xpixel, ypixel) catch {};
         } else if (std.mem.eql(u8, type_name, "kill")) {
             if (self.processById(jsonInt(message, "id"))) |process| {
                 if (comptime builtin.os.tag != .windows) process.process.signal(std.posix.SIG.KILL);
@@ -109,6 +111,8 @@ const Host = struct {
         const inherit_env = if (objectField(spec, "inheritEnv")) |value| value == .bool and value.bool else true;
         const cols: u16 = @intCast(@max(jsonInt(spec, "cols") orelse 80, 1));
         const rows: u16 = @intCast(@max(jsonInt(spec, "rows") orelse 24, 1));
+        const xpixel: u16 = @intCast(@max(jsonInt(spec, "xpixel") orelse 0, 0));
+        const ypixel: u16 = @intCast(@max(jsonInt(spec, "ypixel") orelse 0, 0));
         const process = pty.PtyProcess.spawn(self.allocator, .{
             .executable = executable,
             .args = args.items,
@@ -118,6 +122,8 @@ const Host = struct {
             .inherit_env = inherit_env,
             .cols = cols,
             .rows = rows,
+            .xpixel = xpixel,
+            .ypixel = ypixel,
         }) catch {
             try self.respond(message, null, "spawn failed");
             return;
