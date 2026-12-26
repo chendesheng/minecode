@@ -2140,6 +2140,17 @@ pub const ExtensionEditor = struct {
         }
     }
 
+    fn setCodeFlash(code_node: *ui.Node, flash: ?ui.text_selection.Paint) void {
+        var child = code_node.firstChild();
+        if (child == null) {
+            code_node.setTextFlash(flash);
+            return;
+        }
+        while (child) |line_node| : (child = line_node.nextSibling()) {
+            line_node.setTextFlash(flash);
+        }
+    }
+
     fn applyMountedSelectionAndFlash(
         self: *ExtensionEditor,
         mounted: *const markdown_dom.MountedDocument,
@@ -2147,14 +2158,21 @@ pub const ExtensionEditor = struct {
         active_area: bool,
         selection_color: ui.Color,
     ) void {
-        for (mounted.code_blocks.items) |cb| cb.code.setTextFlash(null);
-        for (mounted.blocks.items) |blk| blk.content_node.setTextSelection(null);
+        for (mounted.code_blocks.items) |cb| setCodeFlash(cb.code, null);
+        for (mounted.blocks.items) |blk| {
+            if (blk.content_node.isTag(.code)) {
+                var ln = blk.content_node.firstChild();
+                while (ln) |line_node| : (ln = line_node.nextSibling()) line_node.setTextSelection(null);
+            } else {
+                blk.content_node.setTextSelection(null);
+            }
+        }
         if (!active_area) return;
         if (self.selection.flash.effect.active()) {
             if (self.flashed_code_block) |idx| {
                 if (idx < mounted.code_blocks.items.len) {
                     const fb = if (self.selection.feedback) |f| f.colors else ui.SelectionFlash.Colors{};
-                    mounted.code_blocks.items[idx].code.setTextFlash(.{
+                    setCodeFlash(mounted.code_blocks.items[idx].code, .{
                         .range = .{ .start = 0, .end = std.math.maxInt(usize) },
                         .background = fb.background,
                         .foreground = fb.foreground,
@@ -2165,10 +2183,23 @@ pub const ExtensionEditor = struct {
             self.flashed_code_block = null;
         }
         if (!self.selection.selection.nonempty()) return;
-        const wrap_top = body_wrap.boundingRect().y.snap();
+        const wrap_top = body_wrap.boundingRect().floatY();
         for (mounted.blocks.items) |blk| {
+            if (blk.content_node.isTag(.code)) {
+                var ln = blk.content_node.firstChild();
+                while (ln) |line_node| : (ln = line_node.nextSibling()) {
+                    const row_y: usize = @intFromFloat(@max(0, @round(line_node.boundingRect().floatY() - wrap_top)));
+                    if (self.selection.selection.rowRange(row_y)) |range| {
+                        line_node.setTextSelection(.{
+                            .range = range,
+                            .background = selection_color,
+                        });
+                    }
+                }
+                continue;
+            }
             const rect = blk.content_node.boundingRect();
-            const start_row = rect.y.snap() -| wrap_top;
+            const start_row: usize = @intFromFloat(@max(0, @round(rect.floatY() - wrap_top)));
             const end_row = start_row + @max(rect.h.snap(), 1);
             var row = start_row;
             while (row < end_row) : (row += 1) {

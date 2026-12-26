@@ -347,6 +347,15 @@ pub const MarkdownPreview = struct {
                 const tab: *Tab = @ptrCast(@alignCast(ctx.?));
                 const surface = tab.markdown_preview orelse return;
                 const manager: *Manager = @ptrCast(@alignCast(surface.delegate));
+                if (surface.body.element) |body| {
+                    const doc = body.ownerDocument();
+                    if (ui.text_selection.isCopyKey(event) and doc.text_selection.hasSelectionWithin(body)) {
+                        if (doc.text_selection.handleKey(doc, event, .{
+                            .context = manager.clipboard.context,
+                            .write = manager.clipboard.write_text,
+                        })) return;
+                    }
+                }
                 if (get(surface.context).handleKey(event, manager.clipboard) catch false) {
                     event.preventDefault();
                     event.stopPropagation();
@@ -365,12 +374,64 @@ pub const MarkdownPreview = struct {
                 var local = event.*;
                 local.x -|= origin.x.snap();
                 local.y -|= origin.y.snap();
-                event.preventDefault();
-                event.stopPropagation();
                 if (event.kind == .move) tab.hideEditorHovers();
-                const manager: *Manager = @ptrCast(@alignCast(surface.delegate));
-                const click = get(surface.context).handleMouse(&local) orelse return;
-                manager.handlePreviewClick(tab, click) catch |err| manager.reportLinkError(err);
+                const preview = get(surface.context);
+                if (preview.handleMermaidPointer(&local)) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    return;
+                }
+                if (event.kind == .wheel) {
+                    if (preview.handleMermaidWheel(&local)) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        return;
+                    }
+                    if (preview.scroll_view) |view| {
+                        if (view.handleWheel(&local)) {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            return;
+                        }
+                    }
+                    preview.scrollBy(local.delta_y);
+                    event.preventDefault();
+                    event.stopPropagation();
+                    return;
+                }
+                if (event.kind == .down and event.button == .left) {
+                    if (preview.selection.selection.nonempty()) {
+                        preview.selection.clear();
+                        preview.clearMountedSelection();
+                        preview.requestFindFrame();
+                    }
+                    const inside_find = if (preview.find_widget) |w|
+                        if (w.rootNode()) |root|
+                            if (event.target) |t| root.contains(t) else false
+                        else
+                            false
+                    else
+                        false;
+                    if (!inside_find and body.ownerDocument().focusedElement() != body) {
+                        _ = @import("../../../../vs/base/browser/ui/viewBody.zig").ViewBody.focusElement(body);
+                    }
+                    // Let ui.Document's native DOM text selection own dragging
+                    // directly on the semantic Markdown DOM.
+                    return;
+                }
+                if (event.kind == .move) return;
+                if (event.kind == .up or event.kind == .click) {
+                    if (event.kind == .up and event.button != .left) return;
+                    const doc = body.ownerDocument();
+                    if (doc.text_selection.suppress_click) return;
+                    const click = preview.handleDomClick(&local) orelse return;
+                    doc.text_selection.clear();
+                    if (event.kind == .up) doc.text_selection.suppress_click = true;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    const manager: *Manager = @ptrCast(@alignCast(surface.delegate));
+                    manager.handlePreviewClick(tab, click) catch |err| manager.reportLinkError(err);
+                }
             }
             fn setIo(ctx: *anyopaque, io: Io) void {
                 get(ctx).setAsyncIo(io);
@@ -946,14 +1007,46 @@ pub const MarkdownPreview = struct {
         _ = parent.removeChild(node);
     }
 
+    fn clearMountedSelection(self: *MarkdownPreview) void {
+        const mounted = if (self.mounted) |*m| m else return;
+        for (mounted.blocks.items) |blk| {
+            if (blk.content_node.isTag(.table)) {
+                var section = blk.content_node.firstChild();
+                while (section) |sec| : (section = sec.nextSibling()) {
+                    var tr = sec.firstChild();
+                    while (tr) |row_node| : (tr = row_node.nextSibling()) {
+                        if (row_node.isTag(.tr)) row_node.setTextSelection(null);
+                    }
+                }
+            } else if (blk.content_node.isTag(.code)) {
+                var ln = blk.content_node.firstChild();
+                while (ln) |line_node| : (ln = line_node.nextSibling()) line_node.setTextSelection(null);
+            } else {
+                blk.content_node.setTextSelection(null);
+            }
+        }
+    }
+
+    fn setCodeFlash(code_node: *ui.Node, flash: ?ui.text_selection.Paint) void {
+        var child = code_node.firstChild();
+        if (child == null) {
+            code_node.setTextFlash(flash);
+            return;
+        }
+        while (child) |line_node| : (child = line_node.nextSibling()) {
+            line_node.setTextFlash(flash);
+        }
+    }
+
     fn applyDomSelectionAndFlash(self: *MarkdownPreview, body_wrap: *ui.Node) void {
         const mounted = if (self.mounted) |*m| m else return;
+        for (mounted.code_blocks.items) |cb| setCodeFlash(cb.code, null);
         if (self.selection.flash.effect.active()) {
             if (self.flashed_code_block) |idx| {
                 if (idx < mounted.code_blocks.items.len) {
                     const colors = if (self.selection.feedback) |fb| fb.colors else ui.SelectionFlash.Colors{};
                     const code_node = mounted.code_blocks.items[idx].code;
-                    code_node.setTextFlash(.{
+                    setCodeFlash(code_node, .{
                         .range = .{ .start = 0, .end = std.math.maxInt(usize) },
                         .background = colors.background,
                         .foreground = colors.foreground,
@@ -964,7 +1057,7 @@ pub const MarkdownPreview = struct {
             self.flashed_code_block = null;
         }
         if (!self.selection.selection.nonempty()) return;
-        const wrap_top = body_wrap.boundingRect().y.snap();
+        const wrap_top = body_wrap.boundingRect().floatY();
         const bg = if (self.theme) |palette|
             palette.colorOr("editor.selectionBackground", (ui.text_selection.Paint{ .range = .{ .start = 0, .end = 0 } }).background)
         else
@@ -976,7 +1069,7 @@ pub const MarkdownPreview = struct {
                     var tr = sec.firstChild();
                     while (tr) |row_node| : (tr = row_node.nextSibling()) {
                         if (!row_node.isTag(.tr)) continue;
-                        const row_y = row_node.boundingRect().y.snap() -| wrap_top;
+                        const row_y: usize = @intFromFloat(@max(0, @round(row_node.boundingRect().floatY() - wrap_top)));
                         if (self.selection.selection.rowRange(row_y)) |range| {
                             row_node.setTextSelection(.{
                                 .range = range,
@@ -987,8 +1080,21 @@ pub const MarkdownPreview = struct {
                 }
                 continue;
             }
+            if (blk.content_node.isTag(.code)) {
+                var ln = blk.content_node.firstChild();
+                while (ln) |line_node| : (ln = line_node.nextSibling()) {
+                    const row_y: usize = @intFromFloat(@max(0, @round(line_node.boundingRect().floatY() - wrap_top)));
+                    if (self.selection.selection.rowRange(row_y)) |range| {
+                        line_node.setTextSelection(.{
+                            .range = range,
+                            .background = bg,
+                        });
+                    }
+                }
+                continue;
+            }
             const rect = blk.content_node.boundingRect();
-            const start_row = rect.y.snap() -| wrap_top;
+            const start_row: usize = @intFromFloat(@max(0, @round(rect.floatY() - wrap_top)));
             const end_row = start_row + @max(rect.h.snap(), 1);
             var row = start_row;
             while (row < end_row) : (row += 1) {
@@ -1496,6 +1602,25 @@ pub const MarkdownPreview = struct {
         self.mermaid_wheel_node = root;
     }
 
+    fn handleDomClick(self: *MarkdownPreview, event: *const ui.MouseEvent) ?Click {
+        if (!self.visible) return null;
+        const row = self.scroll + event.y;
+        const dom_link = self.domLinkAt(event);
+        const link = dom_link orelse if (self.document) |*doc| doc.linkAt(row, event.x -| 1) else null;
+        if (event.detail <= 1) {
+            if (link) |href| {
+                self.selection.clear();
+                return .{ .open_link = href };
+            }
+        }
+        if (event.detail == 2 and self.options.double_click_to_switch_to_editor) {
+            if (link != null) return null;
+            self.selection.clear();
+            return .{ .show_source = self.sourceLineAt(row) orelse return null };
+        }
+        return null;
+    }
+
     /// Translate the virtual preview viewport to the UI selection provider.
     /// The browser expands the selection to a word or paragraph on the press;
     /// completed clicks then resolve links and the upstream double-click
@@ -1561,6 +1686,7 @@ pub const MarkdownPreview = struct {
             .ignored => return null,
             .changed, .click => {
                 self.dirty = true;
+                self.requestFindFrame();
                 return null;
             },
         }
@@ -1868,7 +1994,7 @@ pub const MarkdownPreview = struct {
         const root = scroll.contentNode();
         var content_style = root.style();
         content_style.pointer = .text;
-        content_style.user_select = .text;
+        content_style.user_select = .none;
         root.setStyle(content_style) catch {};
         self.content_root = root;
         self.clearMountedDom();

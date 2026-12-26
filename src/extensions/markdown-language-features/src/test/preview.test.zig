@@ -558,6 +558,90 @@ pub fn Tests(comptime terminal_workbench: type, comptime createView: anytype) ty
             up.x = 1;
             try previewPointer(wb, preview, up);
             try std.testing.expect(!preview.selection.selection.nonempty());
+            try std.testing.expect(!wb.ui_window.document().text_selection.hasSelectionWithin(preview.body.element.?));
+        }
+
+        test "Workbench: markdown preview selects scrolled text and code blocks" {
+            const a = std.testing.allocator;
+            const io = std.testing.io;
+            var tmp = std.testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const readme =
+                \\<div align="center">
+                \\
+                \\**VSCode editor in terminal.**
+                \\
+                \\</div>
+                \\
+                \\Line 1
+                \\
+                \\Line 2
+                \\
+                \\Line 3
+                \\
+                \\Line 4
+                \\
+                \\Line 5
+                \\
+                \\## Quick start
+                \\
+                \\```sh
+                \\git clone https://example.org/repo.git
+                \\cd repo
+                \\```
+            ;
+            const path = try seedFile(a, io, &tmp, "README.md", readme);
+            defer a.free(path);
+            const window = try TestWindow.init(a, io, &.{path}, 80, 14);
+            defer window.deinit();
+            const wb = window.workbench;
+            try wb.markdown_previews.openDynamicPreview(true);
+            const preview = terminal_markdown_preview.fromTab(wb.activeTab().?).?;
+            var frame: std.Io.Writer.Allocating = .init(a);
+            defer frame.deinit();
+            try renderFrame(wb, &frame.writer);
+
+            // Scroll down so the code block is in view and scroll > 0.
+            for (0..6) |_| {
+                try previewPointer(wb, preview, .{ .kind = .wheel, .x = 4, .y = 2, .delta_y = 3 });
+                try renderFrame(wb, &frame.writer);
+            }
+            try std.testing.expect(preview.scroll > 0);
+            const grid = wb.ui_window.grid();
+            const origin = preview.body.element.?.boundingRect();
+            var git_row: ?usize = null;
+            var git_col: ?usize = null;
+            for (0..preview.height) |row| {
+                const start_idx = grid.index(origin.x.snap(), origin.y.snap() + row);
+                const slice = grid.cluster[start_idx..][0..preview.width];
+                for (0..slice.len -| 9) |col| {
+                    var ok = true;
+                    for ("git clone", 0..) |ch, k| {
+                        if (slice[col + k] != ch) {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if (ok) {
+                        git_row = row;
+                        git_col = col;
+                        break;
+                    }
+                }
+                if (git_row != null) break;
+            }
+            const r = git_row orelse return error.MissingScrolledCodeRow;
+            const c = git_col.?;
+            try previewPointer(wb, preview, .{ .kind = .down, .button = .left, .x = c, .y = r });
+            try previewPointer(wb, preview, .{ .kind = .move, .button = .left, .x = c + 9, .y = r });
+            try previewPointer(wb, preview, .{ .kind = .up, .button = .left, .x = c + 9, .y = r });
+            try renderFrame(wb, &frame.writer);
+            const copy: ui.KeyEvent = .{ .key = .{ .char = 'c' }, .mods = .{ .ctrl = true } };
+            try std.testing.expect(dispatchWindowKey(wb, &copy));
+            try std.testing.expectEqualStrings("git clone", wb.clipboard_service.text.?);
+            const after = wb.ui_window.grid();
+            try std.testing.expect(after.bg[after.index(origin.x.snap() + c, origin.y.snap() + r)] !=
+                after.bg[after.index(origin.x.snap() + c + 10, origin.y.snap() + r)]);
         }
 
         test "Workbench: markdown code blocks pad, reveal copy and flash copied code" {

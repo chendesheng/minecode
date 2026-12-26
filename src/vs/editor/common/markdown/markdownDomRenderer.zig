@@ -541,7 +541,6 @@ const Builder = struct {
 
             const code = try self.doc.createElement(.code);
             try code.setStyle(.{ .display = .block, .white_space = .pre_wrap });
-            try code.setSelectableTextRow(.{});
             _ = try pre.appendChild(code);
 
             self.open_code = .{
@@ -553,15 +552,24 @@ const Builder = struct {
         }
         const open = &self.open_code.?;
         if (open.line_count > 0) {
-            _ = try open.code.appendText("\n");
             try open.text.append(self.allocator, '\n');
         }
         open.line_count += 1;
+        const line_div = try self.doc.createElement(.div);
+        var has_text = false;
         for (stripped.spans) |span| {
             if (span.role == .indent and span.is_code) continue;
+            if (span.text.len > 0) has_text = true;
             try open.text.appendSlice(self.allocator, span.text);
-            try self.appendInlineSpan(open.code, span);
+            try self.appendInlineSpan(line_div, span);
         }
+        try line_div.setStyle(.{
+            .display = .block,
+            .white_space = .pre_wrap,
+            .height = if (!has_text) .{ .cells = 1 } else null,
+        });
+        try line_div.setSelectableTextRow(.{ .inline_flow = true });
+        _ = try open.code.appendChild(line_div);
     }
 
     fn flushCodeBlock(self: *Builder) !void {
@@ -719,7 +727,7 @@ const Builder = struct {
         if (line.tag == .summary) {
             const summary = try self.doc.createElement(.summary);
             try summary.setStyle(.{ .white_space = .normal, .overflow_wrap = .break_word, .text_align = line.text_align, .background = line.background });
-            try summary.setSelectableTextRow(.{});
+            try summary.setSelectableTextRow(.{ .inline_flow = true });
             _ = try parent.appendChild(summary);
             try self.appendSpans(summary, stripped.spans);
             try self.recordBlock(summary, summary, line.block, if (line.details) |d| d.parent else null);
@@ -742,7 +750,7 @@ const Builder = struct {
         if (self.takeGap()) style.margin = .{ .top = .{ .cells = 1 } };
         if (tag == .h1 or tag == .h2) style.underline = true;
         try elem.setStyle(style);
-        try elem.setSelectableTextRow(.{});
+        try elem.setSelectableTextRow(.{ .inline_flow = true });
         _ = try parent.appendChild(elem);
         try self.appendSpans(elem, stripped.spans);
         try self.recordBlock(elem, elem, line.block, line.details);
