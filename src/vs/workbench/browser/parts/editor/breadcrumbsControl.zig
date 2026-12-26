@@ -23,6 +23,7 @@ const ui = @import("ui");
 const theme_colors_mod = @import("../../themeColors.zig");
 const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
+const languages = @import("../../../../editor/common/languages.zig");
 
 const GroupIdentifier = @import("../../../common/editor.zig").GroupIdentifier;
 const WorkspaceContextService = @import("../../../services/workspaces/common/workspaceContextService.zig").WorkspaceContextService;
@@ -354,13 +355,22 @@ pub const BreadcrumbsControl = struct {
                     });
                 },
                 .outline => |outline| {
+                    var icon: widget_mod.Icon = .none;
+                    var icon_color: ?ui.Color = null;
+                    if (self.settings.icons and !outline.placeholder) {
+                        const symbol_icon = languages.SymbolKinds.terminalIcon(outline.symbol_kind orelse 0);
+                        icon = .{ .text = if (self.theme) |palette| palette.icon(symbol_icon) else symbol_icon.fallback };
+                        if (self.theme) |palette| {
+                            if (languages.SymbolIconColors.foregroundForIcon(symbol_icon.theme_icon)) |color_id| {
+                                icon_color = palette.colorOptional(color_id);
+                            }
+                        }
+                    }
                     try items.append(self.allocator, .{
                         .label = outline.label,
                         .kind = if (outline.placeholder) .placeholder else .symbol,
-                        .icon = if (self.settings.icons and !outline.placeholder)
-                            .{ .text = @import("../../../../editor/common/languages.zig").SymbolKinds.terminalGlyphWith(outline.symbol_kind orelse 0, if (self.theme) |palette| palette.icons else null) }
-                        else
-                            .none,
+                        .icon = icon,
+                        .icon_color = icon_color,
                     });
                 },
             }

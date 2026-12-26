@@ -241,6 +241,98 @@ pub fn Tests(comptime ViewType: type) type {
             try std.testing.expectEqualStrings("alpha", line.items);
         }
 
+        test "SuggestController: suggestion icons use symbol colors unless focused" {
+            const allocator = std.testing.allocator;
+            const io = std.testing.io;
+            const editor = try editor_all.createFromText(allocator, io, "a", "test.txt", 60, 14);
+            defer {
+                editor.deinit();
+                allocator.destroy(editor);
+            }
+
+            const Color = @import("../../../../../base/common/color.zig").Color;
+            const IColorTheme = @import("../../../../../platform/theme/common/themeService.zig").IColorTheme;
+            const TestTheme = struct {
+                class_color: Color = .{ .r = 0x10, .g = 0x20, .b = 0x30, .a = 1 },
+                method_color: Color = .{ .r = 0x40, .g = 0x50, .b = 0x60, .a = 1 },
+                selected_icon_color: Color = .{ .r = 0xA0, .g = 0xB0, .b = 0xC0, .a = 1 },
+
+                fn interface(self: *@This()) IColorTheme {
+                    return .{ .theme_type = .DARK, .label = "test", .context = self, .vtable = &vtable };
+                }
+                const vtable = IColorTheme.VTable{
+                    .getColor = getColor,
+                    .defines = defines,
+                    .getTokenStyleMetadata = getTokenStyleMetadata,
+                };
+                fn getColor(context: *anyopaque, id: []const u8, _: bool) ?Color {
+                    const self: *@This() = @ptrCast(@alignCast(context));
+                    if (std.mem.eql(u8, id, "symbolIcon.classForeground")) return self.class_color;
+                    if (std.mem.eql(u8, id, "symbolIcon.methodForeground")) return self.method_color;
+                    if (std.mem.eql(u8, id, "editorSuggestWidget.selectedIconForeground")) return self.selected_icon_color;
+                    return null;
+                }
+                fn defines(_: *anyopaque, _: []const u8) bool {
+                    return false;
+                }
+                fn getTokenStyleMetadata(_: *anyopaque, _: []const u8, _: []const []const u8, _: []const u8) ?@import("../../../../../platform/theme/common/themeService.zig").ITokenStyle {
+                    return null;
+                }
+            };
+            var theme_state = TestTheme{};
+            const items = [_]completion.CompletionItem{
+                .{ .label = "alpha", .insert_text = "alpha", .kind = .Class },
+                .{ .label = "beta", .insert_text = "beta", .kind = .Method },
+                .{ .label = "gamma", .insert_text = "gamma", .kind = .Class },
+            };
+            var provider = StaticProvider{ .items = &items };
+            const providers = [_]completion.CompletionItemProvider{provider.interface()};
+            var harness = makeHarness(editor);
+            const controller = try makeController(allocator, editor, &harness, &providers);
+            defer controller.deinit();
+            controller.widget.setTheme(.{
+                .color_theme = theme_state.interface(),
+                .selected_icon = .{ .r = 0xA0, .g = 0xB0, .b = 0xC0 },
+            });
+            const view = try View.init(allocator, editor);
+            defer view.deinit();
+            try view.addContentWidget(controller.widgetInterface());
+            _ = try controller.model.triggerExplicit(0);
+            _ = try controller.onTick(10);
+            controller.widget.show(Position.init(1, 1));
+            try view.refresh();
+
+            var out: std.Io.Writer.Allocating = .init(allocator);
+            defer out.deinit();
+            try view.renderAnsi(&out.writer);
+            const grid = view.surface.grid();
+            var saw_class = false;
+            var saw_method = false;
+            var saw_selected = false;
+            for (grid.fg) |cell| {
+                if (cell == ui.cell.packColor(.{ .r = 0x10, .g = 0x20, .b = 0x30 })) saw_class = true;
+                if (cell == ui.cell.packColor(.{ .r = 0x40, .g = 0x50, .b = 0x60 })) saw_method = true;
+                if (cell == ui.cell.packColor(.{ .r = 0xA0, .g = 0xB0, .b = 0xC0 })) saw_selected = true;
+            }
+            try std.testing.expect(saw_class);
+            try std.testing.expect(saw_method);
+            try std.testing.expect(saw_selected);
+
+            // A live color theme change repaints the inline icon color.
+            theme_state.class_color = .{ .r = 0x11, .g = 0x22, .b = 0x33, .a = 1 };
+            controller.widget.setTheme(.{
+                .color_theme = theme_state.interface(),
+                .selected_icon = .{ .r = 0xA0, .g = 0xB0, .b = 0xC0 },
+            });
+            try view.refresh();
+            try view.renderAnsi(&out.writer);
+            var saw_new_class = false;
+            for (view.surface.grid().fg) |cell| {
+                if (cell == ui.cell.packColor(.{ .r = 0x11, .g = 0x22, .b = 0x33 })) saw_new_class = true;
+            }
+            try std.testing.expect(saw_new_class);
+        }
+
         const completion = @import("../../../../common/languages/completion.zig");
         const Range = @import("../../../../common/core/range.zig").Range;
         const Selection = @import("../../../../common/core/selection.zig").Selection;

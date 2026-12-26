@@ -663,8 +663,8 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
                 fn dispose(_: *anyopaque) void {}
             };
             var context: u8 = 0;
-            Fake.elements[0] = .{ .element = @ptrCast(@constCast(&Fake.labels[0])), .label = Fake.labels[0] };
-            Fake.elements[1] = .{ .element = @ptrCast(@constCast(&Fake.labels[1])), .label = Fake.labels[1] };
+            Fake.elements[0] = .{ .element = @ptrCast(@constCast(&Fake.labels[0])), .label = Fake.labels[0], .symbol_kind = 5 };
+            Fake.elements[1] = .{ .element = @ptrCast(@constCast(&Fake.labels[1])), .label = Fake.labels[1], .symbol_kind = 4 };
             Fake.outline = .{
                 .context = @ptrCast(&context),
                 .uri = path,
@@ -683,6 +683,7 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
             const workbench_window = try TestWindow.init(allocator, io, &.{}, 60, 10);
             const workbench = workbench_window.workbench;
             defer workbench_window.deinit();
+            workbench.theme_controller.applyThemeSettings();
             const outlines = try workbench.instantiation.invokeFunction(outline_mod.getOutlineService, .{});
             const registration = try outlines.registerOutlineCreator(.{
                 .context = @ptrCast(&context),
@@ -701,6 +702,24 @@ pub fn MountedTests(comptime Desktop: type, comptime createView: anytype) type {
             defer allocator.free(row);
             try std.testing.expect(std.mem.indexOf(u8, row, "parseAuthority") != null);
             try std.testing.expect(std.mem.indexOf(u8, row, "port") != null);
+
+            // Symbol breadcrumbs use the symbol-kind color, not the bar's
+            // general foreground.
+            const palette = workbench.theme_controller.theme_palette orelse return error.TestUnexpectedResult;
+            const symbol_icons = @import("../../../../../editor/contrib/symbolIcons/browser/symbolIcons.zig");
+            const active = workbench.breadcrumbs.activeControl() orelse return error.TestUnexpectedResult;
+            var saw_method = false;
+            var saw_class = false;
+            for (active.widget.items.items) |item| {
+                if (std.mem.eql(u8, item.label, "parseAuthority")) {
+                    try std.testing.expectEqual(palette.color(symbol_icons.method_foreground, .{ 0, 0, 0 }), item.icon_color.?);
+                    saw_method = true;
+                } else if (std.mem.eql(u8, item.label, "port")) {
+                    try std.testing.expectEqual(palette.color(symbol_icons.class_foreground, .{ 0, 0, 0 }), item.icon_color.?);
+                    saw_class = true;
+                }
+            }
+            try std.testing.expect(saw_method and saw_class);
         }
 
         test "Workbench: disabling breadcrumbs removes the row and shifts content" {

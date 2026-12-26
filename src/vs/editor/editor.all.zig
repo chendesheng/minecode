@@ -47,6 +47,12 @@ pub fn registerShortcutKeybindings(registry: *@import("../platform/keybinding/co
     }
 }
 
+/// Registers the symbol icon colors that upstream contributes by importing
+/// `symbolIcons.ts` for its module side effect.
+pub fn registerSymbolIconColors(registry: *@import("../platform/theme/common/colorUtils.zig").ColorRegistry) !void {
+    try @import("contrib/symbolIcons/browser/symbolIcons.zig").register(registry);
+}
+
 pub fn installContributions(editor: *Editor) !void {
     const view_binding = try ViewBinding.ensure(editor);
     view_binding.contribution_input = &@import("contrib/editorInputActions.zig").view_input;

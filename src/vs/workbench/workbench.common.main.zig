@@ -7,11 +7,15 @@ const SingletonRegistry = @import("../platform/instantiation/common/extensions.z
 const MenuRegistry = @import("../platform/actions/common/actions.zig").MenuRegistry;
 
 const snippet_contribution = @import("contrib/snippets/browser/snippets.service.contribution.zig");
+const settings_editor_color_registry = @import("contrib/preferences/common/settingsEditorColorRegistry.zig");
 pub const EditorFeatures = editor_all.EditorFeatures;
 
-/// Preferences editors import their color registrations as module side
-/// effects upstream. Register them in the window's own color registry.
-pub const registerColors = @import("contrib/preferences/common/settingsEditorColorRegistry.zig").register;
+/// Preferences editors and symbol icons import their color registrations as
+/// module side effects upstream. Register them in the window's own registry.
+pub fn registerColors(registry: *@import("../platform/theme/common/colorUtils.zig").ColorRegistry) !void {
+    try settings_editor_color_registry.register(registry);
+    try editor_all.registerSymbolIconColors(registry);
+}
 
 /// The shared editor contributions supply the dynamic stylesheet participant.
 /// Standalone views install the same ranges on their own documents.

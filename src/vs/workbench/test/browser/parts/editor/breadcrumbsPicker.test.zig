@@ -576,6 +576,102 @@ test "breadcrumbsPicker: outline rows keep a trailing ellipsis" {
     try std.testing.expect(findText(outline_picker.rootNode().?, long_label) != null);
 }
 
+test "breadcrumbsPicker: outline symbol icons use their symbol colors" {
+    const allocator = std.testing.allocator;
+    const color_utils = @import("../../../../../platform/theme/common/colorUtils.zig");
+    const color_theme = @import("../../../../services/themes/common/colorThemeData.zig");
+    const symbol_icons = @import("../../../../../editor/contrib/symbolIcons/browser/symbolIcons.zig");
+    const theme_colors_mod = @import("../../../../browser/themeColors.zig");
+
+    const Fixture = struct {
+        var nodes: [4]u8 = .{ 1, 2, 3, 4 };
+        var roots: [4]outline_mod.TreeElement = undefined;
+
+        fn rootsFor(_: *anyopaque) []const outline_mod.TreeElement {
+            return roots[0..];
+        }
+        fn reveal(_: *anyopaque, _: *outline_mod.IOutline, _: *anyopaque) anyerror!void {}
+        fn revealElement(_: *anyopaque, _: *anyopaque, _: outline_mod.RevealOptions) anyerror!void {}
+        fn breadcrumbElements(_: *anyopaque) []const outline_mod.BreadcrumbsOutlineElement {
+            return &.{};
+        }
+    };
+    const labels = [_][]const u8{ "class", "method", "field", "property" };
+    const kinds = [_]u32{ 4, 5, 7, 6 };
+    for (labels, kinds, 0..) |label, kind, index| {
+        Fixture.roots[index] = .{
+            .element = @ptrCast(&Fixture.nodes[index]),
+            .label = label,
+            .symbol_kind = kind,
+        };
+    }
+
+    var registry = color_utils.ColorRegistry.init(allocator);
+    defer registry.deinit();
+    try symbol_icons.register(&registry);
+    const theme = try color_theme.ColorThemeData.createUnloadedTheme(allocator, &registry, "vs-dark", &.{
+        .{ "editor.background", "#1e1e1e" },
+        .{ "sideBar.background", "#181818" },
+        .{ "sideBar.foreground", "#cccccc" },
+        .{ "list.activeSelectionBackground", "#04395e" },
+        .{ "list.activeSelectionForeground", "#ffffff" },
+    });
+    defer theme.deinit();
+    const palette = theme_colors_mod.ThemeColors.init(theme);
+
+    var surface = try ui.Window.init(allocator, .{ .cols = 40, .rows = 12 });
+    defer surface.deinit();
+    surface.document().setRoot(try surface.document().createElement(.div));
+
+    var context: u8 = 0;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const outline_picker = try picker.OutlinePicker.init(allocator, .{
+        .context = @ptrCast(&context),
+        .arena = arena.allocator(),
+        .reveal = Fixture.reveal,
+    });
+    defer outline_picker.deinit();
+    outline_picker.setThemeColors(&palette);
+    var outline = outline_mod.IOutline{
+        .context = @ptrCast(&context),
+        .uri = null,
+        .outline_kind = "test",
+        .config = .{
+            .breadcrumbs_data_source = .{ .context = @ptrCast(&context), .get_breadcrumb_elements = Fixture.breadcrumbElements },
+            .tree_data_source = .{ .context = @ptrCast(&context), .get_roots = Fixture.rootsFor },
+        },
+        .revealFn = Fixture.revealElement,
+        .disposeFn = struct {
+            fn dispose(_: *anyopaque) void {}
+        }.dispose,
+    };
+    try outline_picker.show(&outline, null);
+    try outline_picker.renderDom(surface.document().root.?, false);
+    try surface.paintFrame();
+
+    const expected_colors = [_]ui.Color{
+        .{ .r = 0xEE, .g = 0x9D, .b = 0x28 }, // class
+        .{ .r = 0xB1, .g = 0x80, .b = 0xD7 }, // method
+        .{ .r = 0x75, .g = 0xBE, .b = 0xFF }, // field
+        .{ .r = 0xCC, .g = 0xCC, .b = 0xCC }, // property (foreground alias)
+    };
+    const glyphs = [_]u32{ 0x25C7, 0x192, 0xB7, 0xB7 };
+    const grid = surface.grid();
+    const frame_y = ui.cell.snap(outline_picker.rect.y);
+    for (expected_colors, glyphs, 0..) |expected, glyph, row| {
+        var found = false;
+        for (0..40) |col| {
+            const index = grid.index(col, frame_y + 1 + row);
+            if (grid.cluster[index] != glyph) continue;
+            try std.testing.expectEqual(ui.cell.packColor(expected), grid.fg[index]);
+            found = true;
+            break;
+        }
+        try std.testing.expect(found);
+    }
+}
+
 test "breadcrumbsPicker: cell borders round the DOM frame" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

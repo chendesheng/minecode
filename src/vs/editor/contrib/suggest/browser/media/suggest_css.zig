@@ -6,6 +6,7 @@
 // A non-shrinking final flex cell reserves the right-aligned chevron,
 // since the grid cannot overlay a glyph on part of the preceding cell.
 const ui = @import("ui");
+const IColorTheme = @import("../../../../../platform/theme/common/themeService.zig").IColorTheme;
 
 pub const Theme = struct {
     background: ui.Color = .{ .r = 30, .g = 31, .b = 38 },
@@ -15,6 +16,7 @@ pub const Theme = struct {
     selected_foreground: ui.Color = .{ .r = 255, .g = 255, .b = 255 },
     scrollbar_foreground: ui.Color = .{ .r = 160, .g = 160, .b = 170 },
     icons: ?@import("../../../../../platform/theme/common/iconPresentation.zig").IIconPresenter = null,
+    color_theme: ?IColorTheme = null,
     border: ui.Color = .{ .r = 69, .g = 69, .b = 69 },
     focus_border: ui.Color = .{ .r = 0, .g = 122, .b = 204 },
     selected_icon: ui.Color = .{ .r = 255, .g = 255, .b = 255 },

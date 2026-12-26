@@ -183,6 +183,7 @@ pub const SuggestController = struct {
         const resolveColor = @import("../../../common/editorTheme.zig").resolveColor;
         self.setTheme(.{
             .icons = theme.iconPresenter(),
+            .color_theme = theme,
             .background = resolveColor(theme, "editorSuggestWidget.background", .{ 30, 31, 38 }),
             .foreground = resolveColor(theme, "editorSuggestWidget.foreground", .{ 220, 220, 220 }),
             .dim_foreground = resolveColor(theme, "editorSuggestWidget.highlightForeground", .{ 140, 142, 150 }),

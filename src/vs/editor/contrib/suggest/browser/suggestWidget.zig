@@ -200,7 +200,13 @@ pub const SuggestWidget = struct {
 
     pub fn setTheme(self: *SuggestWidget, theme: Theme) void {
         self.theme = theme;
-        if (self.element) |element| css.registerTheme(element.root.ownerDocument(), theme) catch {};
+        if (self.element) |element| {
+            const doc = element.root.ownerDocument();
+            css.registerTheme(doc, theme) catch {};
+            // Unfocused rows paint their symbol color as an inline style from
+            // the color theme, so refresh the rendered rows with the new palette.
+            _ = update(self, doc, element.root) catch {};
+        }
     }
 
     pub fn scrollBy(self: *SuggestWidget, delta: isize) void {

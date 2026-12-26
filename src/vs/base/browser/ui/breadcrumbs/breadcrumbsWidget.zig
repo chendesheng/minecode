@@ -54,6 +54,9 @@ pub const Item = struct {
     label: []const u8,
     kind: ItemKind = .file,
     icon: Icon = .none,
+    /// Foreground for a pre-rendered `.text` icon. Null uses `Style.icon`
+    /// (symbol colors come from their `symbolIcon.*` theme color).
+    icon_color: ?ui.Color = null,
 };
 
 pub const Hit = struct {
@@ -402,7 +405,9 @@ pub const BreadcrumbsWidget = struct {
                 },
                 .text => |text| {
                     if (text.len > 0 and icon_fits) {
-                        _ = try textSpan(doc, item_node, 0, text, style.icon, null);
+                        var icon_style = style.icon;
+                        if (item.icon_color) |color| icon_style.color = color;
+                        _ = try textSpan(doc, item_node, 0, text, icon_style, null);
                         icon_width = textWidth(text);
                     }
                 },

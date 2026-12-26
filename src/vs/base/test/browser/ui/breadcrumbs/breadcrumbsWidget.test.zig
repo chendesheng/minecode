@@ -89,6 +89,52 @@ test "breadcrumbsWidget draws items, separators and hits" {
     try std.testing.expectEqual(@as(?usize, 1), widget.hitAt(file_x));
 }
 
+test "breadcrumbsWidget: text icons can carry their own color" {
+    const allocator = std.testing.allocator;
+    var row: TestRow = undefined;
+    try row.init(allocator, 32);
+    defer row.deinit();
+
+    var widget = BreadcrumbsWidget.init(allocator);
+    defer widget.deinit();
+    const symbol_color = ui.Color{ .r = 177, .g = 128, .b = 215 };
+    const plain_color = ui.Color{ .r = 180, .g = 180, .b = 180 };
+    const items = [_]Item{
+        .{ .label = "method", .kind = .symbol, .icon = .{ .text = "ƒ" }, .icon_color = symbol_color },
+        .{ .label = "plain", .kind = .symbol, .icon = .{ .text = "·" } },
+    };
+    try widget.setItems(&items);
+    const style = Style{
+        .background = .{},
+        .item = .{},
+        .focused = .{},
+        .focused_selected = .{},
+        .hovered = .{},
+        .separator = .{},
+        .icon = .{ .color = plain_color },
+    };
+    try row.draw(&widget, style, true);
+
+    const grid = row.surface.grid();
+    var saw_symbol = false;
+    var saw_plain = false;
+    for (0..grid.cols) |col| {
+        const index = grid.index(col, 0);
+        switch (grid.cluster[index]) {
+            0x192 => {
+                try std.testing.expectEqual(ui.cell.packColor(symbol_color), grid.fg[index]);
+                saw_symbol = true;
+            },
+            0xB7 => {
+                try std.testing.expectEqual(ui.cell.packColor(plain_color), grid.fg[index]);
+                saw_plain = true;
+            },
+            else => {},
+        }
+    }
+    try std.testing.expect(saw_symbol and saw_plain);
+}
+
 test "breadcrumbsWidget: separator belongs to the item container" {
     const allocator = std.testing.allocator;
     var row: TestRow = undefined;

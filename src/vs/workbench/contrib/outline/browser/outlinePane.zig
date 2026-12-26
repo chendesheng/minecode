@@ -929,8 +929,15 @@ pub const OutlinePane = struct {
             " ";
         try setFlexRun(template.twistie, 2, 0, twistie, paint.fg);
 
-        const glyph = languages.SymbolKinds.terminalGlyphWith(item.symbol_kind orelse 0, if (self.theme) |palette| palette.icons else null);
-        try setFlexRun(template.glyph, null, 1, glyph, paint.fg);
+        const icon = languages.SymbolKinds.terminalIcon(item.symbol_kind orelse 0);
+        const glyph = if (self.theme) |palette| palette.icon(icon) else icon.fallback;
+        var glyph_color = paint.fg;
+        if (self.theme) |palette| {
+            if (languages.SymbolIconColors.foregroundForIcon(icon.theme_icon)) |color_id| {
+                glyph_color = palette.colorOr(color_id, paint.fg);
+            }
+        }
+        try setFlexRun(template.glyph, null, 1, glyph, glyph_color);
 
         try template.label.setStyle(.{
             .flex_grow = 1,
@@ -1502,6 +1509,132 @@ test "OutlinePane: tree rows, collapsing, filtering and sorting" {
     const restored_row = try ui_window.grid().rowText(allocator, 1);
     defer allocator.free(restored_row);
     try std.testing.expect(std.mem.indexOf(u8, restored_row, "zeta") != null);
+
+    pane.outline = null;
+}
+
+test "OutlinePane: symbol kind icons use their symbol colors" {
+    const allocator = std.testing.allocator;
+    const color_utils = @import("../../../../platform/theme/common/colorUtils.zig");
+    const color_theme = @import("../../../services/themes/common/colorThemeData.zig");
+    const symbol_icons = @import("../../../../editor/contrib/symbolIcons/browser/symbolIcons.zig");
+
+    const Fixture = struct {
+        const labels = [_][]const u8{ "class", "method", "field", "property" };
+        const kinds = [_]u32{ 4, 5, 7, 6 };
+        var nodes: [4]u8 = .{ 1, 2, 3, 4 };
+        var elements: [4]TreeElement = undefined;
+
+        fn getRoots(_: *anyopaque) []const TreeElement {
+            return elements[0..];
+        }
+        fn breadcrumbs(_: *anyopaque) []const outline_mod.BreadcrumbsOutlineElement {
+            return &.{};
+        }
+        fn reveal(_: *anyopaque, _: *anyopaque, _: outline_mod.RevealOptions) !void {}
+        fn dispose(_: *anyopaque) void {}
+    };
+    for (Fixture.labels, Fixture.kinds, 0..) |label, kind, index| {
+        Fixture.elements[index] = .{
+            .element = @ptrCast(&Fixture.nodes[index]),
+            .label = label,
+            .symbol_kind = kind,
+            .id = label,
+        };
+    }
+
+    var registry = color_utils.ColorRegistry.init(allocator);
+    defer registry.deinit();
+    try symbol_icons.register(&registry);
+    _ = try registry.registerColor("foreground", .{
+        .dark = .{ .string = "#CCCCCC" },
+        .light = .{ .string = "#616161" },
+        .hc_dark = .{ .string = "#FFFFFF" },
+        .hc_light = .{ .string = "#292929" },
+    }, null, "Overall foreground color", false);
+    const theme = try color_theme.ColorThemeData.createUnloadedTheme(allocator, &registry, "vs-dark", &.{
+        .{ "editor.background", "#1e1e1e" },
+        .{ "editor.foreground", "#cccccc" },
+        .{ "sideBar.background", "#181818" },
+        .{ "sideBar.foreground", "#cccccc" },
+    });
+    defer theme.deinit();
+    const palette = theme_colors_mod.ThemeColors.init(theme);
+
+    var service = OutlineService.init(allocator);
+    defer service.deinit();
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 24, .rows = 6 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
+    const pane = try OutlinePane.init(allocator, .{}, service.interface());
+    defer pane.deinit();
+    pane.setThemeColors(&palette);
+
+    var fake_outline = IOutline{
+        .context = @ptrCast(&service),
+        .uri = null,
+        .outline_kind = "test",
+        .config = .{
+            .breadcrumbs_data_source = .{ .context = @ptrCast(&service), .get_breadcrumb_elements = Fixture.breadcrumbs },
+            .tree_data_source = .{ .context = @ptrCast(&service), .get_roots = Fixture.getRoots },
+        },
+        .revealFn = Fixture.reveal,
+        .disposeFn = Fixture.dispose,
+    };
+    pane.outline = &fake_outline;
+    try pane.rebuildInput();
+    try pane.body.mount(parent);
+    try pane.render(ui.Rect.fromFloats(0, 0, 24, 6), true);
+    try ui_window.paintFrame();
+
+    const expected_colors = [_]ui.Color{
+        .{ .r = 0xEE, .g = 0x9D, .b = 0x28 }, // class
+        .{ .r = 0xB1, .g = 0x80, .b = 0xD7 }, // method
+        .{ .r = 0x75, .g = 0xBE, .b = 0xFF }, // field
+        .{ .r = 0xCC, .g = 0xCC, .b = 0xCC }, // property (foreground alias)
+    };
+    const glyphs = [_]u32{ 0x25C7, 0x192, 0xB7, 0xB7 };
+    const grid = ui_window.grid();
+    for (expected_colors, glyphs, 0..) |expected, glyph, row| {
+        var found = false;
+        for (0..24) |col| {
+            const index = grid.index(col, row);
+            if (grid.cluster[index] != glyph) continue;
+            try std.testing.expectEqual(ui.cell.packColor(expected), grid.fg[index]);
+            found = true;
+            break;
+        }
+        try std.testing.expect(found);
+    }
+
+    // A later theme, including a user override, repaints the same rows with
+    // its own symbol colors.
+    const light_theme = try color_theme.ColorThemeData.createUnloadedTheme(allocator, &registry, "test-light", &.{
+        .{ "editor.background", "#ffffff" },
+        .{ "editor.foreground", "#333333" },
+        .{ "sideBar.background", "#f3f3f3" },
+        .{ "sideBar.foreground", "#616161" },
+        .{ "symbolIcon.classForeground", "#123456" },
+    });
+    defer light_theme.deinit();
+    const light_palette = theme_colors_mod.ThemeColors.init(light_theme);
+    pane.setThemeColors(&light_palette);
+    try pane.render(ui.Rect.fromFloats(0, 0, 24, 6), true);
+    try ui_window.paintFrame();
+    const light_grid = ui_window.grid();
+    var found_override = false;
+    for (0..24) |col| {
+        const index = light_grid.index(col, 0);
+        if (light_grid.cluster[index] != glyphs[0]) continue;
+        try std.testing.expectEqual(ui.cell.packColor(.{ .r = 0x12, .g = 0x34, .b = 0x56 }), light_grid.fg[index]);
+        found_override = true;
+        break;
+    }
+    try std.testing.expect(found_override);
+    // The light theme's registered defaults apply to the other kinds.
+    try std.testing.expectEqual(ui.Color{ .r = 0x65, .g = 0x2D, .b = 0x90 }, light_palette.color(symbol_icons.method_foreground, .{ 0, 0, 0 }));
+    try std.testing.expectEqual(ui.Color{ .r = 0x00, .g = 0x7A, .b = 0xCC }, light_palette.color(symbol_icons.field_foreground, .{ 0, 0, 0 }));
 
     pane.outline = null;
 }

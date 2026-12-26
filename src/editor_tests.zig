@@ -9,6 +9,7 @@ comptime {
     _ = @import("./vs/editor/contrib/colorPicker/test/browser/colorPickerPointerMonitor.test.zig");
     _ = @import("./vs/editor/contrib/colorPicker/test/browser/colorDetector.test.zig");
     _ = @import("./vs/editor/contrib/linkedEditing/test/browser/linkedEditing.test.zig");
+    _ = @import("./vs/editor/contrib/symbolIcons/browser/symbolIcons.zig");
     _ = @import("./vs/editor/test/browser/services/decorationRenderOptions.test.zig");
     _ = @import("./vs/editor/test/browser/services/openerService.test.zig");
     _ = @import("./vs/editor/test/browser/defaultKeybindings.test.zig");

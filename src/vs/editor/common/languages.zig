@@ -791,6 +791,101 @@ pub const SymbolKinds = struct {
     }
 };
 
+/// Terminal counterpart of the `.codicon-symbol-*` foreground rules in
+/// `src/vs/editor/contrib/symbolIcons/browser/symbolIcons.css`.
+///
+/// The browser assigns a CSS class to the icon element and lets the
+/// stylesheet pick the theme color variable. Terminal cells carry no CSS, so
+/// callers pass the codicon identity to `foregroundForIcon` and resolve the
+/// returned theme color id through their palette. Icons with an explicit
+/// color, and icons outside the symbol set, inherit the surrounding
+/// foreground as they do in the browser.
+pub const SymbolIconColors = struct {
+    pub const array_foreground = "symbolIcon.arrayForeground";
+    pub const boolean_foreground = "symbolIcon.booleanForeground";
+    pub const class_foreground = "symbolIcon.classForeground";
+    pub const color_foreground = "symbolIcon.colorForeground";
+    pub const constant_foreground = "symbolIcon.constantForeground";
+    pub const constructor_foreground = "symbolIcon.constructorForeground";
+    pub const enumerator_foreground = "symbolIcon.enumeratorForeground";
+    pub const enumerator_member_foreground = "symbolIcon.enumeratorMemberForeground";
+    pub const event_foreground = "symbolIcon.eventForeground";
+    pub const field_foreground = "symbolIcon.fieldForeground";
+    pub const file_foreground = "symbolIcon.fileForeground";
+    pub const folder_foreground = "symbolIcon.folderForeground";
+    pub const function_foreground = "symbolIcon.functionForeground";
+    pub const interface_foreground = "symbolIcon.interfaceForeground";
+    pub const key_foreground = "symbolIcon.keyForeground";
+    pub const keyword_foreground = "symbolIcon.keywordForeground";
+    pub const method_foreground = "symbolIcon.methodForeground";
+    pub const module_foreground = "symbolIcon.moduleForeground";
+    pub const namespace_foreground = "symbolIcon.namespaceForeground";
+    pub const null_foreground = "symbolIcon.nullForeground";
+    pub const number_foreground = "symbolIcon.numberForeground";
+    pub const object_foreground = "symbolIcon.objectForeground";
+    pub const operator_foreground = "symbolIcon.operatorForeground";
+    pub const package_foreground = "symbolIcon.packageForeground";
+    pub const property_foreground = "symbolIcon.propertyForeground";
+    pub const reference_foreground = "symbolIcon.referenceForeground";
+    pub const snippet_foreground = "symbolIcon.snippetForeground";
+    pub const string_foreground = "symbolIcon.stringForeground";
+    pub const struct_foreground = "symbolIcon.structForeground";
+    pub const text_foreground = "symbolIcon.textForeground";
+    pub const type_parameter_foreground = "symbolIcon.typeParameterForeground";
+    pub const unit_foreground = "symbolIcon.unitForeground";
+    pub const variable_foreground = "symbolIcon.variableForeground";
+
+    const IconColor = struct {
+        icon: icon_presentation.ThemeIcon,
+        color: []const u8,
+    };
+
+    const icon_colors = [_]IconColor{
+        .{ .icon = codicons.Codicon.symbolArray, .color = array_foreground },
+        .{ .icon = codicons.Codicon.symbolBoolean, .color = boolean_foreground },
+        .{ .icon = codicons.Codicon.symbolClass, .color = class_foreground },
+        .{ .icon = codicons.Codicon.symbolColor, .color = color_foreground },
+        .{ .icon = codicons.Codicon.symbolConstant, .color = constant_foreground },
+        .{ .icon = codicons.Codicon.symbolConstructor, .color = constructor_foreground },
+        .{ .icon = codicons.Codicon.symbolEnum, .color = enumerator_foreground },
+        .{ .icon = codicons.Codicon.symbolValue, .color = enumerator_foreground },
+        .{ .icon = codicons.Codicon.symbolEnumMember, .color = enumerator_member_foreground },
+        .{ .icon = codicons.Codicon.symbolEvent, .color = event_foreground },
+        .{ .icon = codicons.Codicon.symbolField, .color = field_foreground },
+        .{ .icon = codicons.Codicon.symbolFile, .color = file_foreground },
+        .{ .icon = codicons.Codicon.symbolFolder, .color = folder_foreground },
+        .{ .icon = codicons.Codicon.symbolFunction, .color = function_foreground },
+        .{ .icon = codicons.Codicon.symbolInterface, .color = interface_foreground },
+        .{ .icon = codicons.Codicon.symbolKey, .color = key_foreground },
+        .{ .icon = codicons.Codicon.symbolKeyword, .color = keyword_foreground },
+        .{ .icon = codicons.Codicon.symbolMethod, .color = method_foreground },
+        .{ .icon = codicons.Codicon.symbolModule, .color = module_foreground },
+        .{ .icon = codicons.Codicon.symbolNamespace, .color = namespace_foreground },
+        .{ .icon = codicons.Codicon.symbolNull, .color = null_foreground },
+        .{ .icon = codicons.Codicon.symbolNumber, .color = number_foreground },
+        .{ .icon = codicons.Codicon.symbolObject, .color = object_foreground },
+        .{ .icon = codicons.Codicon.symbolOperator, .color = operator_foreground },
+        .{ .icon = codicons.Codicon.symbolPackage, .color = package_foreground },
+        .{ .icon = codicons.Codicon.symbolProperty, .color = property_foreground },
+        .{ .icon = codicons.Codicon.symbolReference, .color = reference_foreground },
+        .{ .icon = codicons.Codicon.symbolSnippet, .color = snippet_foreground },
+        .{ .icon = codicons.Codicon.symbolString, .color = string_foreground },
+        .{ .icon = codicons.Codicon.symbolStruct, .color = struct_foreground },
+        .{ .icon = codicons.Codicon.symbolText, .color = text_foreground },
+        .{ .icon = codicons.Codicon.symbolTypeParameter, .color = type_parameter_foreground },
+        .{ .icon = codicons.Codicon.symbolUnit, .color = unit_foreground },
+        .{ .icon = codicons.Codicon.symbolVariable, .color = variable_foreground },
+    };
+
+    pub fn foregroundForIcon(icon: icon_presentation.ThemeIcon) ?[]const u8 {
+        if (icon.color != null) return null;
+        for (icon_colors) |entry| {
+            if (std.mem.eql(u8, entry.icon.id, icon.id)) return entry.color;
+        }
+        return null;
+    }
+};
+
 /// Port of `ILink` from `src/vs/editor/common/languages.ts`.
 pub const ILink = struct {
     range: Range,

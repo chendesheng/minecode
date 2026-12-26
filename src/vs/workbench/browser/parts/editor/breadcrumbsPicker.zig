@@ -157,6 +157,7 @@ const async_tree_mod = @import("../../../../base/browser/ui/tree/asyncDataTree.z
 const abstract_tree = @import("../../../../base/browser/ui/tree/abstractTree.zig");
 const outline_mod = @import("../../../services/outline/browser/outline.zig");
 const SymbolKinds = @import("../../../../editor/common/languages.zig").SymbolKinds;
+const SymbolIconColors = @import("../../../../editor/common/languages.zig").SymbolIconColors;
 const markerSeverity = @import("../../../../platform/markers/common/markers.zig").MarkerSeverity;
 const list_service = @import("../../../../platform/list/browser/listService.zig");
 
@@ -993,12 +994,19 @@ pub const OutlinePicker = struct {
             if (col < inner_width) col += 1;
         }
         if (col < inner_width) {
-            const glyph = SymbolKinds.terminalGlyphWith(item.symbol_kind orelse 0, if (self.theme) |palette| palette.icons else null);
+            const icon = SymbolKinds.terminalIcon(item.symbol_kind orelse 0);
+            const glyph = if (self.theme) |palette| palette.icon(icon) else icon.fallback;
             if (glyph.len > 0) {
                 const allocator = doc.allocator;
                 const visible = try clippedText(allocator, glyph, inner_width -| col);
                 defer allocator.free(visible);
-                _ = try textSpan(doc, row, col, 0, visible, .{ .color = colors.fg });
+                var glyph_color = colors.fg;
+                if (self.theme) |palette| {
+                    if (SymbolIconColors.foregroundForIcon(icon.theme_icon)) |color_id| {
+                        glyph_color = palette.colorOr(color_id, colors.fg);
+                    }
+                }
+                _ = try textSpan(doc, row, col, 0, visible, .{ .color = glyph_color });
                 col += textWidth(visible);
             }
             if (col < inner_width) col += 1;

@@ -9,6 +9,8 @@ const filters = @import("../../../../base/common/filters.zig");
 const codicons = @import("../../../../base/common/codicons.zig");
 const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
 const completion = @import("../../../common/languages/completion.zig");
+const editor_theme = @import("../../../common/editorTheme.zig");
+const languages = @import("../../../common/languages.zig");
 const SuggestWidget = @import("suggestWidget.zig").SuggestWidget;
 const details = @import("suggestWidgetDetails.zig");
 
@@ -75,6 +77,9 @@ pub const ItemRenderer = struct {
         try css.set(t.icon, .focused_icon, focused);
         try css.set(t.icon, .hidden, !widget.show_icons);
         const icon = kindIcon(item.kind);
+        var icon_style = t.icon.style();
+        icon_style.color = if (focused) null else symbolIconColor(widget, icon);
+        try t.icon.setStyle(icon_style);
         try t.icon.setTextContent(if (widget.theme.icons) |icons| icons.resolveIcon(icon) else icon.fallback);
         const prefix = if (widget.model.completionModel()) |model| model.prefix else "";
         try css.set(t.label, .deprecated, item.deprecated);
@@ -143,6 +148,16 @@ pub const ItemRenderer = struct {
         details.stop(null, event);
     }
 };
+
+/// A completion row's icon uses its symbol-kind color, except that the
+/// focused row's icon keeps `editorSuggestWidget.selectedIconForeground`
+/// (the browser's more specific `.focused .codicon` rule).
+fn symbolIconColor(widget: *const SuggestWidget, icon: icon_presentation.Icon) ?ui.Color {
+    const color_theme = widget.theme.color_theme orelse return null;
+    const color_id = languages.SymbolIconColors.foregroundForIcon(icon.theme_icon) orelse return null;
+    const color = color_theme.getColor(color_id, true) orelse return null;
+    return editor_theme.compositeOver(color, widget.theme.background);
+}
 
 /// Upstream kind-to-codicon mapping plus the terminal fallback for each kind.
 fn kindIcon(kind: completion.CompletionItemKind) icon_presentation.Icon {
