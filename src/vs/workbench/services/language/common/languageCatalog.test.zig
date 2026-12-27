@@ -258,6 +258,9 @@ test "workspace extensions: detect .e2e and tokenize the repository grammar" {
         .{ .line = "file example.py <<PY", .word = "PY", .scope = "entity.name.tag.heredoc.minecode-e2e" },
         .{ .line = "def hello():", .word = "def", .scope = "storage.type.function.python" },
         .{ .line = "PY", .word = "PY", .scope = "entity.name.tag.heredoc.minecode-e2e" },
+        .{ .line = "file CircularBuffer.cs <<CS", .word = "CS", .scope = "entity.name.tag.heredoc.minecode-e2e" },
+        .{ .line = "class CircularBuffer {}", .word = "class", .scope = "storage.type.class.cs" },
+        .{ .line = "CS", .word = "CS", .scope = "entity.name.tag.heredoc.minecode-e2e" },
         .{ .line = "launch app.ts", .word = "launch", .scope = "keyword.control.minecode-e2e" },
     };
     var state: ?*@import("vscode_textmate").main.StateStack = null;
@@ -311,6 +314,7 @@ test "workspace extensions: embedded file heredocs load language grammars and cl
         .{ .tag = "GO", .content_scope = "meta.embedded.block.go", .sample = "package main" },
         .{ .tag = "C", .content_scope = "meta.embedded.block.c", .sample = "int main(void) { return 0; }" },
         .{ .tag = "CPP", .content_scope = "meta.embedded.block.cpp", .sample = "int main() { return 0; }" },
+        .{ .tag = "cs", .content_scope = "meta.embedded.block.csharp", .sample = "class CircularBuffer {}" },
         .{ .tag = "JAVA", .content_scope = "meta.embedded.block.java", .sample = "class Main {}" },
         .{ .tag = "SWIFT", .content_scope = "meta.embedded.block.swift", .sample = "let value = 1" },
         .{ .tag = "HTML", .content_scope = "meta.embedded.block.html", .sample = "<div>text</div>" },

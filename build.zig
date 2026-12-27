@@ -752,6 +752,7 @@ const vscode_grammars = [_]VscodeGrammar{
     .{ .language = "c", .scope = "source.c", .path = "vscode/extensions/cpp/syntaxes/c.tmLanguage.json" },
     .{ .language = "cpp", .scope = "source.cpp", .path = "vscode/extensions/cpp/syntaxes/cpp.tmLanguage.json" },
     .{ .language = "", .scope = "source.cpp.embedded.macro", .path = "vscode/extensions/cpp/syntaxes/cpp.embedded.macro.tmLanguage.json" },
+    .{ .language = "csharp", .scope = "source.cs", .path = "vscode/extensions/csharp/syntaxes/csharp.tmLanguage.json" },
     .{ .language = "java", .scope = "source.java", .path = "vscode/extensions/java/syntaxes/java.tmLanguage.json" },
     .{ .language = "swift", .scope = "source.swift", .path = "vscode/extensions/swift/syntaxes/swift.tmLanguage.json" },
     .{ .language = "html", .scope = "text.html.basic", .path = "vscode/extensions/html/syntaxes/html.tmLanguage.json" },

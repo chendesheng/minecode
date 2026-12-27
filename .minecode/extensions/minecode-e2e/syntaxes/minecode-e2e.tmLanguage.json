@@ -176,6 +176,19 @@
       "patterns": [{ "include": "source.cpp" }]
     },
     {
+      "begin": "^\\s*(file)\\s+(\"(?:\\\\.|[^\"\\\\])*\"|[^\\s\"]+)\\s+(<<)((?i:cs))\\s*$",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.minecode-e2e" },
+        "2": { "name": "string.unquoted.filename.minecode-e2e" },
+        "3": { "name": "keyword.operator.heredoc.minecode-e2e" },
+        "4": { "name": "entity.name.tag.heredoc.minecode-e2e" }
+      },
+      "contentName": "meta.embedded.block.csharp",
+      "end": "^(\\4)$",
+      "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } },
+      "patterns": [{ "include": "source.cs" }]
+    },
+    {
       "begin": "^\\s*(file)\\s+(\"(?:\\\\.|[^\"\\\\])*\"|[^\\s\"]+)\\s+(<<)((?i:java))\\s*$",
       "beginCaptures": {
         "1": { "name": "keyword.control.minecode-e2e" },

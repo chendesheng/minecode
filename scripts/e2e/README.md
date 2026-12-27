@@ -168,7 +168,7 @@ EOL formatting (`editor-guide-settings`), the SCM hunk workflow
 
 Open the repository folder in Minecode to highlight `.e2e` files with the
 [workspace grammar](../../.minecode/extensions/minecode-e2e/syntaxes/minecode-e2e.tmLanguage.json).
-A `file` heredoc tag naming a bundled language (`JSON`, `MD`, `ZIG`, `TS`,
+A `file` heredoc tag naming a bundled language (`JSON`, `MD`, `ZIG`, `CS`, `TS`,
 `PY`, `RUBY`, `RUST`, `SWIFT`, `TOML`, `YAML`, `SH`, etc., case-insensitively)
 highlights the body with that language's grammar until the delimiter line;
 other tags keep the plain heredoc scope.
