@@ -1,25 +1,27 @@
 #!/usr/bin/env bash
-# Pre-populate Zig's global package cache (`$ZIG_GLOBAL_CACHE_DIR/p/<hash>.tar.gz`)
-# using curl with retries and local `zig fetch` verification.
+# Pre-populate `zig-pkg/<hash>` using curl with retries and local `zig fetch`
+# hash verification.
 #
 # Zig 0.17.1's concurrent HTTP fetcher in `maker` can fail with
 # `HttpConnectionClosing` on macOS or crash with a general protection fault on
-# x86_64 Linux/Windows when remote package hosts reset connections. Fetching
-# the pinned archives via curl and importing them from disk keeps `zig build`
-# completely offline during package resolution while still verifying every Zig
-# multihash.
+# x86_64 Linux/Windows when remote hosts reset connections, and `zig fetch` on
+# a local archive writes a double-nested tarball under `$ZIG_GLOBAL_CACHE_DIR/p`
+# that `zig build` rejects with a hash mismatch. Unpacking the curl-downloaded
+# archive directly, verifying its Zig multihash via local `zig fetch`, and
+# placing it in `zig-pkg/<hash>` avoids both bugs while keeping package
+# resolution completely offline and hash-verified.
 set -euo pipefail
 
 global_cache="${ZIG_GLOBAL_CACHE_DIR:-.zig-cache}"
 tmp_dir=".zig-cache/prefetch"
-mkdir -p "$tmp_dir"
+mkdir -p "$tmp_dir" zig-pkg
 trap 'rm -rf "$tmp_dir"' EXIT
 
 prefetch() {
   local expected_hash="$1"
   local url="$2"
 
-  if [ -d "zig-pkg/$expected_hash" ] || [ -f "$global_cache/p/$expected_hash.tar.gz" ]; then
+  if [ -d "zig-pkg/$expected_hash" ]; then
     return 0
   fi
 
@@ -27,21 +29,52 @@ prefetch() {
   case "$url" in
     *.zip) ext=".zip" ;;
     *.tar.xz) ext=".tar.xz" ;;
-    *.tar.zst) ext=".tar.zst" ;;
   esac
 
   local archive="$tmp_dir/$expected_hash$ext"
+  local unpack="$tmp_dir/unpack-$expected_hash"
+  rm -rf "$unpack"
+  mkdir -p "$unpack"
+
   echo "Prefetching $expected_hash"
   curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors --connect-timeout 15 --max-time 90 -o "$archive" "$url"
 
-  local actual_hash
-  actual_hash=$(zig fetch "$archive" | tr -d '\r\n')
+  case "$archive" in
+    *.zip)
+      if command -v unzip >/dev/null 2>&1; then
+        unzip -q "$archive" -d "$unpack"
+      else
+        tar -xf "$archive" -C "$unpack"
+      fi
+      ;;
+    *.tar.gz)
+      tar -xzf "$archive" -C "$unpack"
+      ;;
+    *.tar.xz)
+      tar -xJf "$archive" -C "$unpack"
+      ;;
+  esac
   rm -f "$archive"
+
+  shopt -s nullglob dotglob
+  local entries=("$unpack"/*)
+  shopt -u nullglob dotglob
+  local pkg_src="$unpack"
+  if [ "${#entries[@]}" -eq 1 ] && [ -d "${entries[0]}" ]; then
+    pkg_src="${entries[0]}"
+  fi
+
+  local actual_hash
+  actual_hash=$(zig fetch "$pkg_src" | tr -d '\r\n')
+  rm -f "$global_cache/p/$expected_hash.tar.gz" "$global_cache/p/$actual_hash.tar.gz"
 
   if [ "$actual_hash" != "$expected_hash" ]; then
     echo "Hash mismatch for $url: expected $expected_hash, got $actual_hash" >&2
     exit 1
   fi
+
+  mv "$pkg_src" "zig-pkg/$expected_hash"
+  rm -rf "$unpack"
 }
 
 # Direct dependencies from build.zig.zon and ui/build.zig.zon
