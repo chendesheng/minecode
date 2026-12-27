@@ -305,6 +305,9 @@ implicit shutdown at the end of a script waits up to 10 seconds.
 | `expect file("path") equals "content"` | Wait for exact UTF-8 file contents. |
 | `expect file("path") contains "text" ["more"...]` | Wait for all substrings in the file. |
 | `expect file("path") matches "pattern" ["more"...]` | Wait for all regular expressions to match the file (PCRE2 syntax, JSON-escaped strings). |
+| `expect clipboard() equals "text"` | Wait for the text the application last wrote to the terminal clipboard (OSC 52). |
+| `expect clipboard() contains "text" ["more"...]` | Wait for all substrings in the clipboard text. |
+| `expect clipboard() matches "pattern" ["more"...]` | Wait for all regular expressions to match the clipboard text. |
 | `expect extension-host() ready` | Wait for installed extension-host readiness. |
 | `expect screen() "child" --right-of "parent"` | Wait for the first child occurrence to be indented farther right than the first parent occurrence. |
 | `expect row(:2) equals name` | Compare a single row locator with a snapshot saved by `remember-row`. |
@@ -331,13 +334,17 @@ Use `click text="target"` to search the whole screen. Quote literal targets such
 | `.picker:2` | The second visible result row. Row numbers start at 1 within the region. |
 | `.sidebar` | The sidebar part DOM node. |
 | `.editor` | The mounted visible editor group DOM nodes, including tabs and breadcrumbs. |
+| `.editor.content` | The mounted code editor view content (lines, gutter and scrollbar), excluding tabs and headers. |
+| `.markdown.preview` | The rendered Markdown preview content area, including its find overlay. |
 | `.panel` | The panel part DOM node (absent while hidden). |
 | `.status` | The status bar part DOM node across the bottom of the terminal. |
 | `:last` or `.picker:last` | The last row of the screen or of the picker results. |
 
 Locators after the dot are the built-in `data-testid` values set by the
-application (`status`, `sidebar`, `panel`, `editor`, `picker`, and the
-`sidepanel.scm*` ids). The e2e launcher sets `MINECODE_E2E_TESTIDS=1`, which
+application (`status`, `sidebar`, `panel`, `editor`, `editor.content`,
+`markdown.preview`, `picker`, and the `sidepanel.scm*` ids; the mounted context
+menu frame is `context-menu`). The
+e2e launcher sets `MINECODE_E2E_TESTIDS=1`, which
 enables `Node.setTestId` and a test-only OSC 777 metadata record containing the
 visible cell rectangles of every `data-testid` node; normal launches create no
 test-id attributes or metadata. Rectangles are clipped to the viewport and

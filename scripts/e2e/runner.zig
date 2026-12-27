@@ -263,6 +263,16 @@ fn matches(r: *Runner, a: Allocator, frame: ?screen.Screen, s: Step) !bool {
     switch (s.cmd) {
         .screen, .cursor => return frame.?.matches(s),
         .row_check => return eq(frame.?.row(s.loc) orelse return false, r.remembered.get(v[2]).?),
+        .clipboard_check => {
+            const clipboard = r.app.?.clipboardText() orelse return false;
+            if (eq(v[0], "equals")) return eq(clipboard, v[1]);
+            for (v[1..]) |needle| {
+                if (eq(v[0], "matches")) {
+                    if (!try dsl.matches(needle, clipboard)) return false;
+                } else if (mem.find(u8, clipboard, needle) == null) return false;
+            }
+            return true;
+        },
         .file_check => {
             const file = try f.file(a, v[0]);
             if (eq(v[1], "exists")) {

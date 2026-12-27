@@ -24,6 +24,8 @@ shell: bool,
 dir: Str,
 transcript: std.ArrayList(u8) = .empty,
 fed: usize = 0,
+clipboard: ?[]u8 = null,
+osc_scan: usize = 0,
 inputs: std.ArrayList(u8) = .empty,
 active: bool = true,
 exited: bool = false,
@@ -140,10 +142,50 @@ fn readOutput(self: *Session) !void {
         }
         try self.transcript.appendSlice(self.f.a, buf[0..n]);
     }
+    self.scanOsc52();
     if (self.process.waitForExit(0)) {
         _ = self.process.reap();
         self.exited = true;
     }
+}
+
+/// Tracks OSC 52 clipboard writes emitted by the application. The PTY
+/// transcript is the authoritative output stream; terminal emulators are not
+/// required to implement OSC 52.
+fn scanOsc52(self: *Session) void {
+    const data = self.transcript.items;
+    const marker = "\x1b]52;";
+    while (mem.findPos(u8, data, self.osc_scan, marker)) |start| {
+        const payload_start = start + marker.len;
+        const st = mem.findPos(u8, data, payload_start, "\x1b\\");
+        const bell = mem.findPos(u8, data, payload_start, "\x07");
+        const end = if (st != null and bell != null)
+            @min(st.?, bell.?)
+        else
+            st orelse bell orelse {
+                self.osc_scan = start;
+                return;
+            };
+        const term_len: usize = if (st != null and end == st.?) 2 else 1;
+        const body = data[payload_start..end];
+        self.osc_scan = end + term_len;
+        const separator = mem.indexOfScalar(u8, body, ';') orelse continue;
+        const selection = body[0..separator];
+        if (selection.len != 0 and !mem.eql(u8, selection, "c")) continue;
+        const encoded = body[separator + 1 ..];
+        if (encoded.len != 0 and encoded[0] == '?') continue;
+        const decoded_len = std.base64.standard.Decoder.calcSizeForSlice(encoded) catch continue;
+        const decoded = self.f.a.alloc(u8, decoded_len) catch continue;
+        std.base64.standard.Decoder.decode(decoded, encoded) catch continue;
+        self.clipboard = decoded;
+    } else {
+        // Keep a possible split OSC prefix for the next read.
+        self.osc_scan = data.len -| (marker.len - 1);
+    }
+}
+
+pub fn clipboardText(self: *const Session) ?[]const u8 {
+    return self.clipboard;
 }
 pub fn state(self: *Session, desired: Str, deadline: i64) !void {
     if (!self.shell) return error.RequiresShellLaunch;

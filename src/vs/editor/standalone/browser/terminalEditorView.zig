@@ -1842,6 +1842,7 @@ pub const View = struct {
         try root.setAttribute("role", "textbox");
         try root.setAttribute("aria-multiline", "true");
         try root.setAttribute("aria-label", self.aria_label orelse "Editor content");
+        try root.setTestId("editor.content");
         root.setFocusable(true);
         try root.addEventListener(self.captureListener());
         try root.addEventListener(.{

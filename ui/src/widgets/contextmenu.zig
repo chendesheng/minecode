@@ -586,6 +586,7 @@ pub const ContextMenu = struct {
         const rect = level.rect;
         const theme = self.options.theme;
         const frame = try doc.createElement(.div);
+        try frame.setTestId("context-menu");
         if (rect.width == 0 or rect.height == 0 or
             rect.x >= doc.cols or rect.y >= doc.rows or
             rect.x + rect.width > doc.cols or rect.y + rect.height > doc.rows)
@@ -1011,6 +1012,7 @@ pub const ContextMenu = struct {
 
         const theme = self.options.theme;
         const frame = try doc.createElement(.div);
+        try frame.setTestId("context-menu");
         try frame.setStyle(.{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(rect.x) },

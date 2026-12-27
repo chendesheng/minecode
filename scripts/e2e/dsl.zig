@@ -219,6 +219,7 @@ pub const Command = enum {
     @"extension-host",
     file_check,
     row_check,
+    clipboard_check,
     pub fn assertion(c: Command) bool {
         return @backingInt(c) >= @backingInt(Command.screen);
     }
@@ -304,9 +305,9 @@ fn parseSubject(lex: *Lexer, step: *Step, args: *std.ArrayList(Str)) !void {
     lex.rest = lex.rest[i + 1 ..];
     lex.skip();
     const names = std.StaticStringMap(Command).initComptime(.{
-        .{ "screen", .screen },                    .{ "file", .file_check },   .{ "row", .row_check },
-        .{ "app", .app },                          .{ "children", .children }, .{ "process", .process },
-        .{ "extension-host", .@"extension-host" },
+        .{ "screen", .screen },             .{ "file", .file_check },                  .{ "row", .row_check },
+        .{ "clipboard", .clipboard_check }, .{ "app", .app },                          .{ "children", .children },
+        .{ "process", .process },           .{ "extension-host", .@"extension-host" },
     });
     step.cmd = names.get(name) orelse return error.UnknownSubject;
     switch (step.cmd) {
@@ -366,6 +367,7 @@ fn parseLine(a: Allocator, source: Str, line: usize) !Step {
         .screen, .settings, .@"install-extension", .@"package-fixture", .sh, .app, .children, .@"extension-host" => n == 1,
         .file_check => n >= 2,
         .row_check => n == 3,
+        .clipboard_check => n >= 2,
         .cursor => n <= 1,
         .scroll => n == 1 or n == 2,
         else => n == 0,
@@ -390,6 +392,16 @@ fn parseLine(a: Allocator, source: Str, line: usize) !Step {
                 if (n < 3) return error.InvalidFileCheck;
                 for (v[2..]) |p| _ = try matches(p, "");
             } else return error.InvalidFileCheck;
+        },
+        .clipboard_check => {
+            if (eq(v[0], "equals")) {
+                if (n != 2) return error.InvalidClipboardCheck;
+            } else if (eq(v[0], "contains")) {
+                if (n < 2) return error.InvalidClipboardCheck;
+            } else if (eq(v[0], "matches")) {
+                if (n < 2) return error.InvalidClipboardCheck;
+                for (v[1..]) |p| _ = try matches(p, "");
+            } else return error.InvalidClipboardCheck;
         },
         .@"package-fixture" => if (!try matches("^[a-z0-9-]+$", v[0])) return error.InvalidFixture,
         .@"install-extension" => {
@@ -569,6 +581,21 @@ test "file assertions cover workspace files and logs paths" {
     try std.testing.expect(steps[4].negated and steps[4].cmd == .file_check and eq(steps[4].args[0], "logs/main.log") and
         eq(steps[4].args[1], "matches") and steps[4].args.len == 4 and steps[4].timeout.? == 5);
 }
+test "clipboard assertions mirror file matchers and validation" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var at: Location = .{};
+    const steps = try parse(arena.allocator(),
+        \\launch
+        \\expect clipboard() equals "hello"
+        \\expect-not clipboard() contains "bad"
+        \\expect clipboard() matches "^https://" --timeout 5
+    , &at);
+    try std.testing.expectEqual(@as(usize, 4), steps.len);
+    try std.testing.expect(steps[1].cmd == .clipboard_check and eq(steps[1].args[0], "equals") and eq(steps[1].args[1], "hello"));
+    try std.testing.expect(steps[2].negated and steps[2].cmd == .clipboard_check and eq(steps[2].args[0], "contains") and eq(steps[2].args[1], "bad"));
+    try std.testing.expect(steps[3].cmd == .clipboard_check and eq(steps[3].args[0], "matches") and steps[3].timeout.? == 5);
+}
 test "reject malformed commands and invalid session transitions before launch" {
     for ([_]Str{
         "launch\ninstall-extension pub.name\n",
@@ -601,6 +628,10 @@ test "reject malformed commands and invalid session transitions before launch" {
         "launch\nexpect file(\"x\") exists \"extra\"\n",
         "launch\nexpect file(\"x\") equals \"a\" \"b\"\n",
         "launch\nexpect file(\"x\") matches \"[\"\n",
+        "launch\nexpect clipboard() equals \"a\" \"b\"\n",
+        "launch\nexpect clipboard() contains\n",
+        "launch\nexpect clipboard() matches \"[\"\n",
+        "launch\nexpect clipboard(\"extra\") equals \"a\"\n",
         "launch\nexpect log(\"x\") equals \"text\"\n",
         "launch\nexpect screen(.sidepanel!scm) wrong\n",
         "launch\nexpect process(\"tsserver.js\") idle\n",
