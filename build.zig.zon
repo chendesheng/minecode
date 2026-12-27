@@ -88,14 +88,14 @@
             .url = "https://release.files.ghostty.org/libghostty-vt/1.0.1/libghostty-vt-1.0.1.tar.gz",
             .hash = "ghostty-1.4.1-dev-5UdBC7mPUgFIzAVXNJOixiryPYogwYwnmN0zZWud4iSr",
         },
+        // Use immutable archive URLs for SQLite and its Translate-C/Aro
+        // dependencies so Zig fetches the exact pinned hashes without Git
+        // HTTP negotiation (which can fail with HttpConnectionClosing or crash
+        // Zig 0.17.1's x86_64 maker on connection drops).
         .sqlite = .{
-            .url = "git+https://github.com/vrischmann/zig-sqlite#1eba1e490629897e71dc3a23aad6fe9a319e0c82",
+            .url = "https://github.com/vrischmann/zig-sqlite/archive/1eba1e490629897e71dc3a23aad6fe9a319e0c82.tar.gz",
             .hash = "sqlite-3.48.0-F2R_azOoDgB4eu7BHE5c8WtBnKufFQnhD1xqD5TgTxg4",
         },
-        // SQLite's Translate-C/Aro dependencies use Codeberg Git URLs.
-        // Supply immutable archives with the exact upstream hashes at the
-        // root so Zig resolves the same packages without Git negotiation.
-        // Keep these mirrors in sync with sqlite's pinned dependency graph.
         .translate_c = .{
             .url = "https://codeberg.org/ziglang/translate-c/archive/cfac21f3199b2b02ce3fd7db652aa456421fe4ab.tar.gz",
             .hash = "translate_c-2.0.2-Q_BUWvBNBwDnyehSiuAJmdFcMYHYGA-Jc3KiYdrV2Dqx",
