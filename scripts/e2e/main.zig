@@ -217,7 +217,7 @@ pub fn main(init: std.process.Init) !u8 {
         var validation = std.heap.ArenaAllocator.init(init.gpa);
         defer validation.deinit();
         _ = dsl.parse(validation.allocator(), raw, &at) catch |err| {
-            std.debug.print("{s}:{d}: {s} ({s})\n", .{ path, at.line, at.source, @errorName(err) });
+            std.debug.print("{s}:{d}:{d}: {s} ({s})\n", .{ path, at.line, at.col, at.source, @errorName(err) });
             return 2;
         };
         try scripts.append(a, .{ .path = path, .name = name, .source = raw });
@@ -346,10 +346,10 @@ fn runCase(init: std.process.Init, input: Str) !bool {
     const job = try std.json.parseFromSliceLeaky(Job, a, input, .{});
     const script = job.script;
     var at: dsl.Location = .{};
-    const steps = try dsl.parse(a, script.source, &at);
+    const parsed = try dsl.parse(a, script.source, &at);
     const smoke_case = script.name;
-    @import("runner.zig").run(a, init.io, init.environ_map, job.root, job.launcher, job.artifacts, script.path, smoke_case, job.dependencies, job.native_only, job.timeout_ms, steps, &at) catch |err| {
-        const message = try std.fmt.allocPrint(a, "FAIL {s}:{d}: {s} ({s})\n", .{ script.path, at.line, at.source, @errorName(err) });
+    @import("runner.zig").run(a, init.io, init.environ_map, job.root, job.launcher, job.artifacts, script.path, smoke_case, job.dependencies, job.native_only, job.timeout_ms, parsed, &at) catch |err| {
+        const message = try std.fmt.allocPrint(a, "FAIL {s}:{d}:{d}: {s} ({s})\n", .{ script.path, at.line, at.col, at.source, @errorName(err) });
         try fixture.write(init.io, try std.fs.path.join(a, &.{ job.artifacts, "failure.txt" }), message);
         return false;
     };

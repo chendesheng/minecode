@@ -1,48 +1,48 @@
 # Plain text has no hover provider; the editor must not invent token metadata.
-file no-provider.txt "unprovidedHoverWord\n"
-launch no-provider.txt
-expect screen(.editor) "unprovidedHoverWord"
-type Home Right
-type Ctrl+P ">Show or Focus Hover"
-expect screen(.picker) "Show or focus the editor hover"
-type Enter
-expect-not screen(.editor) "plaintext · Other"
-expect screen(.editor) "unprovidedHoverWord" --count 1
-type Escape Alt+Q
-expect app() stopped
+file("no-provider.txt").write("unprovidedHoverWord\n")
+app.launch("no-provider.txt")
+expect screen(.editor) contains "unprovidedHoverWord"
+app.press("Home", "Right")
+app.type(key("Ctrl+P"), ">Show or Focus Hover")
+expect screen(.picker) contains "Show or focus the editor hover"
+app.press("Enter")
+expect screen(.editor) not contains "plaintext · Other"
+expect screen(.editor).count("unprovidedHoverWord") == 1
+app.press("Escape", "Alt+Q")
+expect app.stopped
 
 # A genuine language-service result is displayed without the synthetic fallback.
-settings {"workbench.iconMode":"nerd","json.schemas":[{"fileMatch":["**/hover-document.json"],"schema":{"type":"object","properties":{"hoverFeature":{"type":"string","markdownDescription":"Provider-supplied documentation. [Reference](https://example.invalid/very/long/markdown/hover/link/destination)"},"readyCheck":{"type":"boolean"}}}}]}
-file hover-document.json <<JSON
+app.setSettings({"workbench.iconMode":"nerd","json.schemas":[{"fileMatch":["**/hover-document.json"],"schema":{"type":"object","properties":{"hoverFeature":{"type":"string","markdownDescription":"Provider-supplied documentation. [Reference](https://example.invalid/very/long/markdown/hover/link/destination)"},"readyCheck":{"type":"boolean"}}}}]})
+file("hover-document.json").write(```json
 {
   "hoverFeature": "example",
   "readyCheck": 0
 }
-JSON
-launch hover-document.json
-expect screen(.editor) "hoverFeature"
+```)
+app.launch("hover-document.json")
+expect screen(.editor) contains "hoverFeature"
 # A schema diagnostic proves the native JSON service completed initialization.
-expect screen(.status) " 1" --timeout 30
-type Ctrl+Home Down Right Right Right Right
-type Ctrl+P ">Show or Focus Hover"
-expect screen(.picker) "Show or focus the editor hover"
-type Enter
-expect screen(.editor) "Provider-supplied documentation" --timeout 30
-expect-not screen(.editor) "json · Other"
-expect-not screen(.editor) "[Copy]"
-expect screen(.editor) "Reference"
-expect-not screen(.editor) "https://example.invalid/"
-expect-not screen(.editor) ""
-hover .editor, text="Provider-supplied documentation"
-expect screen(.editor) ""
-hover .editor, text=""
-click .editor, text=""
-expect screen(.editor) "" --fg "#73c991"
-hover .editor, text="Provider-supplied documentation"
-expect screen(.editor) "" --fg "#73c991"
-hover .editor, text=""
-expect screen(.editor) "" --fg "#73c991"
-type Escape
-expect-not screen(.editor) "Provider-supplied documentation"
-type Alt+Q
-expect app() stopped
+expect(timeout=30s) screen(.status) contains " 1"
+app.press("Ctrl+Home", "Down", "Right", "Right", "Right", "Right")
+app.type(key("Ctrl+P"), ">Show or Focus Hover")
+expect screen(.picker) contains "Show or focus the editor hover"
+app.press("Enter")
+expect(timeout=30s) screen(.editor) contains "Provider-supplied documentation"
+expect screen(.editor) not contains "json · Other"
+expect screen(.editor) not contains "[Copy]"
+expect screen(.editor) contains "Reference"
+expect screen(.editor) not contains "https://example.invalid/"
+expect screen(.editor) not contains ""
+screen(.editor).hover("Provider-supplied documentation")
+expect screen(.editor) contains ""
+screen(.editor).hover("")
+screen(.editor).click("")
+expect screen(.editor, fg="#73c991") contains ""
+screen(.editor).hover("Provider-supplied documentation")
+expect screen(.editor, fg="#73c991") contains ""
+screen(.editor).hover("")
+expect screen(.editor, fg="#73c991") contains ""
+app.press("Escape")
+expect screen(.editor) not contains "Provider-supplied documentation"
+app.press("Alt+Q")
+expect app.stopped

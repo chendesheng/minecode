@@ -1,93 +1,93 @@
-settings {"files.hotExit":"off"}
+app.setSettings({"files.hotExit":"off"})
 
-file src/alpha.txt "A header\nalpha: needle!\nomit: needle!\n"
-file src/beta.txt "B header\n\nb: needle!\n"
-file src/skip.txt "略过: needle!\n"
-file other.txt "out: needle!\n"
-settings {"workbench.colorCustomizations":{"editor.findMatchHighlightBackground":"#1256ab","editor.selectionBackground":"#345678"}}
-launch
-expect screen(.sidebar) "EXPLORER"
-type Alt+F
-expect screen(.sidebar) "SEARCH"
-type "needle" Enter
-expect-all
-    expect screen(.sidebar) "5 results in 4 files"
-    expect screen(.sidebar, on-row="alpha:") "needle" --bg "#1256ab"
-    expect screen(.sidebar, on-row="略过:") "needle" --bg "#1256ab"
-    expect-not screen(.sidebar, on-row="alpha:") " " --bg "#1256ab"
-    expect-not screen(.sidebar, on-row="alpha:") "!" --bg "#1256ab"
-end
+file("src/alpha.txt").write("A header\nalpha: needle!\nomit: needle!\n")
+file("src/beta.txt").write("B header\n\nb: needle!\n")
+file("src/skip.txt").write("略过: needle!\n")
+file("other.txt").write("out: needle!\n")
+app.setSettings({"workbench.colorCustomizations":{"editor.findMatchHighlightBackground":"#1256ab","editor.selectionBackground":"#345678"}})
+app.launch()
+expect screen(.sidebar) contains "EXPLORER"
+app.press("Alt+F")
+expect screen(.sidebar) contains "SEARCH"
+app.type("needle", key("Enter"))
+expect {
+    screen(.sidebar) contains "5 results in 4 files"
+    screen(.sidebar, onRow="alpha:", bg="#1256ab") contains "needle"
+    screen(.sidebar, onRow="略过:", bg="#1256ab") contains "needle"
+    screen(.sidebar, onRow="alpha:", bg="#1256ab") not contains " "
+    screen(.sidebar, onRow="alpha:", bg="#1256ab") not contains "!"
+}
 
-click .sidebar, text="…"
-click .sidebar, text="src/**/includ"
-type "src/**"
-expect screen(.sidebar, exclude-row="e.g.") "src/**"
-type Enter
-expect-all
-    expect screen(.sidebar) "4 results in 3 files"
-    expect screen(.sidebar) "skip.txt"
-    expect-not screen(.sidebar) "other.txt"
-end
-click .sidebar, text="src/**/exc"
-type "**/skip.txt"
-expect screen(.sidebar) "**/skip.txt"
-type Enter
-expect-all
-    expect screen(.sidebar) "3 results in 2 files"
-    expect screen(.sidebar) "alpha.txt"
-    expect screen(.sidebar) "beta.txt"
-    expect-not screen(.sidebar) "略过: needle"
-end
+screen(.sidebar).click("…")
+screen(.sidebar).click("src/**/includ")
+app.type("src/**")
+expect screen(.sidebar, excludeRow="e.g.") contains "src/**"
+app.press("Enter")
+expect {
+    screen(.sidebar) contains "4 results in 3 files"
+    screen(.sidebar) contains "skip.txt"
+    screen(.sidebar) not contains "other.txt"
+}
+screen(.sidebar).click("src/**/exc")
+app.type("**/skip.txt")
+expect screen(.sidebar) contains "**/skip.txt"
+app.press("Enter")
+expect {
+    screen(.sidebar) contains "3 results in 2 files"
+    screen(.sidebar) contains "alpha.txt"
+    screen(.sidebar) contains "beta.txt"
+    screen(.sidebar) not contains "略过: needle"
+}
 
-click .sidebar, text="alpha: needle"
-expect-all
-    expect screen(.editor) "alpha.txt"
-    expect screen(.editor) "A header"
-    expect screen(.editor, on-row="alpha:") "needle" --bg "#345678"
-    expect screen(.status) "Ln 2, Col 14 (6 selected)"
-end
-click .sidebar, text="b: needle"
-expect-all
-    expect screen(.editor) "beta.txt"
-    expect screen(.editor) "B header"
-    expect screen(.editor, on-row="b:") "needle" --bg "#345678"
-    expect screen(.status) "Ln 3, Col 10 (6 selected)"
-end
+screen(.sidebar).click("alpha: needle")
+expect {
+    screen(.editor) contains "alpha.txt"
+    screen(.editor) contains "A header"
+    screen(.editor, onRow="alpha:", bg="#345678") contains "needle"
+    screen(.status) contains "Ln 2, Col 14 (6 selected)"
+}
+screen(.sidebar).click("b: needle")
+expect {
+    screen(.editor) contains "beta.txt"
+    screen(.editor) contains "B header"
+    screen(.editor, onRow="b:", bg="#345678") contains "needle"
+    screen(.status) contains "Ln 3, Col 10 (6 selected)"
+}
 
-click .sidebar, text="▸"
-click .sidebar, text="Replace"
-type "updated"
-click .sidebar, text="omit:"
-click .sidebar, on-row="omit:", text="×"
-expect-all
-    expect screen(.sidebar) "2 results in 2 files"
-    expect-not screen(.sidebar) "omit:"
-    expect screen(.sidebar) "alpha:"
-    expect file("src/alpha.txt") equals "A header\nalpha: needle!\nomit: needle!\n"
-end
-click .sidebar, text="⇄"
-expect screen() "2 occurrences"
-type Enter
-expect-all
-    expect file("src/alpha.txt") equals "A header\nalpha: updated!\nomit: needle!\n"
-    expect file("src/beta.txt") equals "B header\n\nb: updated!\n"
-    expect file("src/skip.txt") equals "略过: needle!\n"
-    expect file("other.txt") equals "out: needle!\n"
-end
+screen(.sidebar).click("▸")
+screen(.sidebar).click("Replace")
+app.type("updated")
+screen(.sidebar).click("omit:")
+screen(.sidebar, onRow="omit:").click("×")
+expect {
+    screen(.sidebar) contains "2 results in 2 files"
+    screen(.sidebar) not contains "omit:"
+    screen(.sidebar) contains "alpha:"
+    file("src/alpha.txt").text == "A header\nalpha: needle!\nomit: needle!\n"
+}
+screen(.sidebar).click("⇄")
+expect screen() contains "2 occurrences"
+app.press("Enter")
+expect {
+    file("src/alpha.txt").text == "A header\nalpha: updated!\nomit: needle!\n"
+    file("src/beta.txt").text == "B header\n\nb: updated!\n"
+    file("src/skip.txt").text == "略过: needle!\n"
+    file("other.txt").text == "out: needle!\n"
+}
 
-click .editor, text="A header"
+screen(.editor).click("A header")
 # Ctrl-Z suspends on POSIX; run Undo from the command palette.
-type Ctrl+P ">Undo"
-expect screen(.picker) "Undo"
-type Enter
-expect screen(.editor) "alpha: needle!"
-click .editor:1, text="beta.txt"
-expect screen(.editor) "b: needle!"
-type Alt+Q
-expect screen() "Save All"
-type Enter
-expect app() stopped
-expect file("src/alpha.txt") equals "A header\nalpha: needle!\nomit: needle!\n"
-expect file("src/beta.txt") equals "B header\n\nb: needle!\n"
-expect file("src/skip.txt") equals "略过: needle!\n"
-expect file("other.txt") equals "out: needle!\n"
+app.type(key("Ctrl+P"), ">Undo")
+expect screen(.picker) contains "Undo"
+app.press("Enter")
+expect screen(.editor) contains "alpha: needle!"
+screen(.editor:1).click("beta.txt")
+expect screen(.editor) contains "b: needle!"
+app.press("Alt+Q")
+expect screen() contains "Save All"
+app.press("Enter")
+expect app.stopped
+expect file("src/alpha.txt").text == "A header\nalpha: needle!\nomit: needle!\n"
+expect file("src/beta.txt").text == "B header\n\nb: needle!\n"
+expect file("src/skip.txt").text == "略过: needle!\n"
+expect file("other.txt").text == "out: needle!\n"

@@ -80,20 +80,20 @@ pub fn main(init: std.process.Init) !void {
     });
 
     const timeout_script = try join(a, &.{ cases, "timeout.e2e" });
-    try cwd().writeFile(io, .{ .sub_path = timeout_script, .data = "sh \"exec sleep 10\"\nlaunch\n" });
+    try cwd().writeFile(io, .{ .sub_path = timeout_script, .data = "sh(\"exec sleep 10\")\napp.launch()\n" });
     const marker = try mem.replaceOwned(u8, a, try join(a, &.{ state, "retry.marker" }), "\\", "/");
     const retry_script = try join(a, &.{ cases, "retry.e2e" });
     try cwd().writeFile(io, .{ .sub_path = retry_script, .data = try fmt(a,
-        \\sh <<RETRY
+        \\sh(```sh
         \\if [ -f "{s}" ]; then exit 0; fi
         \\touch "{s}"
         \\exit 1
-        \\RETRY
-        \\launch
+        \\```)
+        \\app.launch()
         \\
     , .{ marker, marker }) });
     const fail_script = try join(a, &.{ cases, "permanent.e2e" });
-    try cwd().writeFile(io, .{ .sub_path = fail_script, .data = "sh \"exit 1\"\nlaunch\n" });
+    try cwd().writeFile(io, .{ .sub_path = fail_script, .data = "sh(\"exit 1\")\napp.launch()\n" });
 
     const timeout_artifacts = try join(a, &.{ root, "artifacts-timeout" });
     const started = Io.Timestamp.now(io, .awake).toMilliseconds();

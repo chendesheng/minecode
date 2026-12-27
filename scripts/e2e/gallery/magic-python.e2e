@@ -1,10 +1,10 @@
-install-extension magicstack.MagicPython@1.1.1 --timeout 300
-settings {"workbench.colorTheme":"Dark+"}
-file example.py3 <<PY
+app.installExtension("magicstack.MagicPython@1.1.1", timeout=300s)
+app.setSettings({"workbench.colorTheme":"Dark+"})
+file("example.py3").write(```py
 @decorator
 def function(arg: int):
     return f'{arg}'
-PY
-launch example.py3
-expect screen(.status) "Python"
-expect screen(.editor) "decorator" --fg "#dcdcaa"
+```)
+app.launch("example.py3")
+expect screen(.status) contains "Python"
+expect screen(.editor, fg="#dcdcaa") contains "decorator"

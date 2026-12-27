@@ -1,7 +1,7 @@
 # A committed rename, addition and deletion must use the provider revisions.
-file "old name.txt" "Shared heading\nBeforeRename\nShared ending\n"
-file removed.txt "RemovedRevision\n"
-sh <<SETUP
+file("old name.txt").write("Shared heading\nBeforeRename\nShared ending\n")
+file("removed.txt").write("RemovedRevision\n")
+sh(```sh
     set -e
     git init -q
     git symbolic-ref HEAD refs/heads/main
@@ -14,47 +14,47 @@ sh <<SETUP
     git commit -qm Seed
     git mv "old name.txt" renamed.txt
     git rm -q removed.txt
-SETUP
-file renamed.txt "Shared heading\nAfterRename\nShared ending\n"
-file added.txt "AddedRevision\n"
-sh <<COMMIT
+    ```)
+file("renamed.txt").write("Shared heading\nAfterRename\nShared ending\n")
+file("added.txt").write("AddedRevision\n")
+sh(```sh
     set -e
     git add -- renamed.txt added.txt
     git commit -qm Versions
-COMMIT
-file added.txt "UncommittedText\n"
-settings {"scm.alwaysShowActions":true}
-launch added.txt --cols 176 --rows 52
-expect screen(.editor) "UncommittedText"
-type Ctrl+P ">Show Source Control"
-click .picker, text="Show Source Control"
-expect screen(.sidepanel.scm.graph) "Versions"
-click .sidepanel.scm.graph, on-row="Versions", text="▤"
-expect-all
-    expect screen(.editor) "Versions"
-    expect screen(.editor) "(3 files)"
-    expect-not screen(.sidepanel.scm.graph) "renamed.txt"
-end
-type Ctrl+W
-expect screen(.editor) "UncommittedText"
-click .sidepanel.scm.graph, text="Versions"
-type Right
-expect-all
-    expect screen(.sidepanel.scm.graph) "added.txt"
-    expect screen(.sidepanel.scm.graph) "removed.txt"
-    expect screen(.sidepanel.scm.graph) "renamed.txt"
-end
-click .sidepanel.scm.graph, text="added.txt"
-expect screen(.editor) "AddedRevision"
-expect-not screen(.editor) "UncommittedText"
-click .sidepanel.scm.graph, text="removed.txt"
-expect screen(.editor) "RemovedRevision"
-expect-not screen(.editor) "AddedRevision"
-click .sidepanel.scm.graph, text="renamed.txt"
-expect-all
-    expect screen(.editor) "BeforeRename"
-    expect screen(.editor) "AfterRename"
-    expect screen(.editor) "old name.txt"
-    expect screen(.editor) "renamed.txt"
-end
-expect file("added.txt") equals "UncommittedText\n"
+    ```)
+file("added.txt").write("UncommittedText\n")
+app.setSettings({"scm.alwaysShowActions":true})
+app.launch("added.txt", cols=176, rows=52)
+expect screen(.editor) contains "UncommittedText"
+app.type(key("Ctrl+P"), ">Show Source Control")
+screen(.picker).click("Show Source Control")
+expect screen(.sidepanel.scm.graph) contains "Versions"
+screen(.sidepanel.scm.graph, onRow="Versions").click("▤")
+expect {
+    screen(.editor) contains "Versions"
+    screen(.editor) contains "(3 files)"
+    screen(.sidepanel.scm.graph).visible and screen(.sidepanel.scm.graph) not contains "renamed.txt"
+}
+app.press("Ctrl+W")
+expect screen(.editor) contains "UncommittedText"
+screen(.sidepanel.scm.graph).click("Versions")
+app.press("Right")
+expect {
+    screen(.sidepanel.scm.graph) contains "added.txt"
+    screen(.sidepanel.scm.graph) contains "removed.txt"
+    screen(.sidepanel.scm.graph) contains "renamed.txt"
+}
+screen(.sidepanel.scm.graph).click("added.txt")
+expect screen(.editor) contains "AddedRevision"
+expect screen(.editor) not contains "UncommittedText"
+screen(.sidepanel.scm.graph).click("removed.txt")
+expect screen(.editor) contains "RemovedRevision"
+expect screen(.editor) not contains "AddedRevision"
+screen(.sidepanel.scm.graph).click("renamed.txt")
+expect {
+    screen(.editor) contains "BeforeRename"
+    screen(.editor) contains "AfterRename"
+    screen(.editor) contains "old name.txt"
+    screen(.editor) contains "renamed.txt"
+}
+expect file("added.txt").text == "UncommittedText\n"

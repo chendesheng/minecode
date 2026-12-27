@@ -1,49 +1,49 @@
 # Seti resolves .cs through the bundled C# language contribution.
-settings {"workbench.iconTheme":"vs-seti","multiDiffEditor.experimental.fileList":true}
-file start.txt "Start here\n"
-file src/App.cs "class Program {}\n"
-sh <<SETUP
+app.setSettings({"workbench.iconTheme":"vs-seti","multiDiffEditor.experimental.fileList":true})
+file("start.txt").write("Start here\n")
+file("src/App.cs").write("class Program {}\n")
+sh(```sh
     set -e
     git init -q
     git config user.name "E2E Fixture"
     git config user.email e2e@example.invalid
     git add -- start.txt src/App.cs
     git commit -q -m "Initial files"
-SETUP
-file src/App.cs "class Program { int saved; }\n"
-sh <<EDIT
+    ```)
+file("src/App.cs").write("class Program { int saved; }\n")
+sh(```sh
     set -e
     git add -- src/App.cs
     git commit -q -m "Edit C#"
-EDIT
-file src/App.cs "class Program { int searchNeedle; }\n"
+    ```)
+file("src/App.cs").write("class Program { int searchNeedle; }\n")
 
-launch start.txt --cols 180 --rows 45
-expect screen(.editor) "Start here"
-type Ctrl+P "App.cs"
-expect screen(.picker) " App.cs"
-type Escape
-type Alt+F
-type "searchNeedle" Enter
-expect screen(.sidebar) " App.cs"
+app.launch("start.txt", cols=180, rows=45)
+expect screen(.editor) contains "Start here"
+app.type(key("Ctrl+P"), "App.cs")
+expect screen(.picker) contains " App.cs"
+app.press("Escape")
+app.press("Alt+F")
+app.type("searchNeedle", key("Enter"))
+expect screen(.sidebar) contains " App.cs"
 
-type Ctrl+P ">Show Source Control"
-click .picker, text="Show Source Control"
-expect screen(.sidebar) " App.cs"
-click .sidebar, text="Edit C#"
-type Right
-expect screen(.sidebar) " App.cs" --count 2
-type Ctrl+P ">Git: View Changes"
-click .picker, text="Git: View Changes"
-expect screen(.editor) " App.cs"
+app.type(key("Ctrl+P"), ">Show Source Control")
+screen(.picker).click("Show Source Control")
+expect screen(.sidebar) contains " App.cs"
+screen(.sidebar).click("Edit C#")
+app.press("Right")
+expect screen(.sidebar).count(" App.cs") == 2
+app.type(key("Ctrl+P"), ">Git: View Changes")
+screen(.picker).click("Git: View Changes")
+expect screen(.editor) contains " App.cs"
 
-type Alt+Q
-expect app() stopped
-settings {"workbench.iconTheme":null}
-launch src/App.cs
-expect screen(.editor) "searchNeedle"
-expect screen(.editor) "App.cs"
-expect-not screen(.editor) ""
-type Ctrl+P "App.cs"
-expect screen(.picker) "App.cs"
-expect-not screen(.picker) ""
+app.press("Alt+Q")
+expect app.stopped
+app.setSettings({"workbench.iconTheme":null})
+app.launch("src/App.cs")
+expect screen(.editor) contains "searchNeedle"
+expect screen(.editor) contains "App.cs"
+expect screen(.editor) not contains ""
+app.type(key("Ctrl+P"), "App.cs")
+expect screen(.picker) contains "App.cs"
+expect screen(.picker) not contains ""

@@ -431,9 +431,9 @@ async function main() {
           && header && header.runs.length >= 4;
         const complete = expectedLines.every((_, index) => indices.has(index));
         const filesColored = expectedLines.every((line, index) => {
-          if (!line.startsWith('file ')) return true;
+          if (!line.startsWith('file(')) return true;
           const rendered = value.lines.find((entry) => entry.index === index);
-          return rendered && rendered.runs.length >= 4 && rendered.runs[0][0].startsWith('file') && rendered.runs[0][1] === '#C586C0';
+          return rendered && rendered.runs.length >= 4 && rendered.runs[0][0].startsWith('file') && rendered.runs[0][1] === '#DCDCAA';
         });
         if (tokenized && complete && filesColored) {
           // VS Code paints tokenized lines incrementally; let background
@@ -441,9 +441,9 @@ async function main() {
           await new Promise((resolve) => setTimeout(resolve, 2000));
           const settled = JSON.parse(await cdp.evaluate(EXTRACT));
           const settledFiles = expectedLines.every((line, index) => {
-            if (!line.startsWith('file ')) return true;
+            if (!line.startsWith('file(')) return true;
             const rendered = settled.lines.find((entry) => entry.index === index);
-            return rendered && rendered.runs.length >= 4 && rendered.runs[0][0].startsWith('file') && rendered.runs[0][1] === '#C586C0';
+            return rendered && rendered.runs.length >= 4 && rendered.runs[0][0].startsWith('file') && rendered.runs[0][1] === '#DCDCAA';
           });
           if (settledFiles) {
             extracted = settled;

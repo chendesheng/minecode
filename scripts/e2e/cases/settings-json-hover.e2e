@@ -1,77 +1,77 @@
 # An unrelated application's settings have no Minecode gutter warnings.
-settings {"helix.enabled":true}
-file antigravity-cli/settings.json <<JSON
+app.setSettings({"helix.enabled":true})
+file("antigravity-cli/settings.json").write(```json
 {
   "model": "Gemini",
   "permissions": {"allow": []}
 }
-JSON
-launch antigravity-cli/settings.json
-expect screen(.editor) "permissions"
-expect-not screen(.editor) "▲"
-type Alt+Q
-expect app() stopped
+```)
+app.launch("antigravity-cli/settings.json")
+expect screen(.editor) contains "permissions"
+expect screen(.editor) not contains "▲"
+app.press("Alt+Q")
+expect app.stopped
 
 # An unknown workspace key has a hoverable hint and zero warnings.
-file .minecode/settings.json <<JSON
+file(".minecode/settings.json").write(```json
 {
   "totally.unknown": true
 }
-JSON
-launch .minecode/settings.json
-expect screen(.editor) "totally.unknown"
-expect screen(.status) " NOR "
-type "jllll" Space "k"
-expect screen(.editor) "Unknown Configuration Setting"
-expect screen(.status) "⚠ 0"
-type Escape Alt+Q
-expect app() stopped
+```)
+app.launch(".minecode/settings.json")
+expect screen(.editor) contains "totally.unknown"
+expect screen(.status) contains " NOR "
+app.type("jllll", key("Space"), "k")
+expect screen(.editor) contains "Unknown Configuration Setting"
+expect screen(.status) contains "⚠ 0"
+app.press("Escape", "Alt+Q")
+expect app.stopped
 
 # Use the actual user profile and the Vim hover binding.
-settings {"helix.enabled":false,"vim.enabled":true,"extensions.autoUpdate":"off","unknownUserPreference":true}
-launch antigravity-cli/settings.json
-expect screen(.editor) "permissions"
-expect screen(.status) "NORMAL"
-type Ctrl+P ">Preferences: Open User Settings (JSON)"
-expect screen(.picker) "Open User Settings (JSON)"
-type Enter
-expect screen() "unknownUserPreference"
-click text="unknownUserPreference"
-expect screen(on-row="unknownUserPreference") has-cursor
-type "gh"
-expect screen() "Unknown Configuration Setting"
-expect screen(.status) "⚠ 0"
-type Escape Alt+Q
-expect app() stopped
+app.setSettings({"helix.enabled":false,"vim.enabled":true,"extensions.autoUpdate":"off","unknownUserPreference":true})
+app.launch("antigravity-cli/settings.json")
+expect screen(.editor) contains "permissions"
+expect screen(.status) contains "NORMAL"
+app.type(key("Ctrl+P"), ">Preferences: Open User Settings (JSON)")
+expect screen(.picker) contains "Open User Settings (JSON)"
+app.press("Enter")
+expect screen() contains "unknownUserPreference"
+screen().click("unknownUserPreference")
+expect screen(onRow="unknownUserPreference").cursor.visible
+app.type("gh")
+expect screen() contains "Unknown Configuration Setting"
+expect screen(.status) contains "⚠ 0"
+app.press("Escape", "Alt+Q")
+expect app.stopped
 
 # Default editor mode uses the normal hover command.
-settings {"vim.enabled":false}
-launch .minecode/settings.json
-expect screen(.editor) "totally.unknown"
-type Ctrl+Home Down Right Right Right Right
-type Ctrl+P ">Show or Focus Hover"
-expect screen(.picker) "Show or focus the editor hover"
-type Enter
-expect screen(.editor) "Unknown Configuration Setting" --timeout 5
-type Escape
-expect-not screen(.editor) "Unknown Configuration Setting"
-hover .editor, on-row="true", text="totally.unknown"
-expect screen(.editor) "Unknown Configuration Setting" --timeout 5
-type Escape Alt+Q
-expect app() stopped
+app.setSettings({"vim.enabled":false})
+app.launch(".minecode/settings.json")
+expect screen(.editor) contains "totally.unknown"
+app.press("Ctrl+Home", "Down", "Right", "Right", "Right", "Right")
+app.type(key("Ctrl+P"), ">Show or Focus Hover")
+expect screen(.picker) contains "Show or focus the editor hover"
+app.press("Enter")
+expect(timeout=5s) screen(.editor) contains "Unknown Configuration Setting"
+app.press("Escape")
+expect screen(.editor) not contains "Unknown Configuration Setting"
+screen(.editor, onRow="true").hover("totally.unknown")
+expect(timeout=5s) screen(.editor) contains "Unknown Configuration Setting"
+app.press("Escape", "Alt+Q")
+expect app.stopped
 
 # A simultaneous JSON schema warning must count exactly once.
-file .minecode/settings.json <<JSON
+file(".minecode/settings.json").write(```json
 {
   "totally.unknown": true,
   "editor.insertSpaces": "invalid"
 }
-JSON
-launch .minecode/settings.json
-expect screen(.editor) "invalid"
-expect screen(.status) "⚠ 1" --timeout 30
-hover .editor, on-row="true", text="totally.unknown"
-expect screen(.editor) "Unknown Configuration Setting"
-expect screen(.status) "⚠ 1"
-type Escape Alt+Q
-expect app() stopped
+```)
+app.launch(".minecode/settings.json")
+expect screen(.editor) contains "invalid"
+expect(timeout=30s) screen(.status) contains "⚠ 1"
+screen(.editor, onRow="true").hover("totally.unknown")
+expect screen(.editor) contains "Unknown Configuration Setting"
+expect screen(.status) contains "⚠ 1"
+app.press("Escape", "Alt+Q")
+expect app.stopped

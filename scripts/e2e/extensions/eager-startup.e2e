@@ -1,11 +1,11 @@
-install-extension fixtures/slow-startup.vsix
-file early.txt "Original\n"
-launch early.txt
-expect file("logs/exthost.log") contains "minecode.slow-startup"
-expect screen(.editor) "Original"
-type Home "Early " Ctrl+S
-expect file("early.txt") equals "Early Original\n"
-type Ctrl+P ">Release slow activation"
-expect screen(.picker) "Release slow activation"
-type Enter
-expect screen(.editor) "Slow startup ready"
+app.installExtension("fixtures/slow-startup.vsix")
+file("early.txt").write("Original\n")
+app.launch("early.txt")
+expect file("logs/exthost.log").text contains "minecode.slow-startup"
+expect screen(.editor) contains "Original"
+app.type(key("Home"), "Early ", key("Ctrl+S"))
+expect file("early.txt").text == "Early Original\n"
+app.type(key("Ctrl+P"), ">Release slow activation")
+expect screen(.picker) contains "Release slow activation"
+app.press("Enter")
+expect screen(.editor) contains "Slow startup ready"

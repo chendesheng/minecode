@@ -1,6 +1,6 @@
 # Sticky Scroll renders each header separately. Its braces must keep the
 # same nesting colors as the closing braces in the scrolled editor.
-file CircularBuffer.cs <<CS
+file("CircularBuffer.cs").write(```cs
 namespace DotZLib {
     class CircularBuffer {
         public int Get() {
@@ -18,20 +18,20 @@ namespace DotZLib {
         } // method
     } // class
 } // namespace
-CS
-settings {"workbench.colorTheme":"Dark 2026","editor.bracketPairColorization.independentColorPoolPerBracketType":true,"editor.stickyScroll.enabled":true,"editor.stickyScroll.defaultModel":"indentationModel","workbench.colorCustomizations":{"editorStickyScroll.background":"#182736"}}
-launch CircularBuffer.cs --cols 120 --rows 20
-expect screen(.status) "C#"
-expect screen(.editor,on-row="CircularBuffer {") "class" --fg "#ff7b72"
-scroll .editor, text="value += 3" down 3
-expect-all
-    expect screen(.editor,on-row="DotZLib") "{" --fg "#ffd700" --bg "#182736"
-    expect screen(.editor,on-row="CircularBuffer {") "{" --fg "#da70d6" --bg "#182736"
-    expect screen(.editor,on-row="Get()") "{" --fg "#179fff" --bg "#182736"
-    expect screen(.editor,on-row="Get()") "()" --fg "#ffd700"
-    expect screen(.editor,on-row="// method") "}" --fg "#179fff"
-    expect screen(.editor,on-row="// class") "}" --fg "#da70d6"
-    expect screen(.editor,on-row="// namespace") "}" --fg "#ffd700"
-    expect screen(.editor,on-row="CircularBuffer {") "class" --fg "#ff7b72"
-    expect screen(.editor,on-row="return value") "return" --fg "#c586c0"
-end
+```)
+app.setSettings({"workbench.colorTheme":"Dark 2026","editor.bracketPairColorization.independentColorPoolPerBracketType":true,"editor.stickyScroll.enabled":true,"editor.stickyScroll.defaultModel":"indentationModel","workbench.colorCustomizations":{"editorStickyScroll.background":"#182736"}})
+app.launch("CircularBuffer.cs", cols=120, rows=20)
+expect screen(.status) contains "C#"
+expect screen(.editor, onRow="CircularBuffer {", fg="#ff7b72") contains "class"
+screen(.editor).scroll("value += 3", "down", 3)
+expect {
+    screen(.editor, onRow="DotZLib", fg="#ffd700", bg="#182736") contains "{"
+    screen(.editor, onRow="CircularBuffer {", fg="#da70d6", bg="#182736") contains "{"
+    screen(.editor, onRow="Get()", fg="#179fff", bg="#182736") contains "{"
+    screen(.editor, onRow="Get()", fg="#ffd700") contains "()"
+    screen(.editor, onRow="// method", fg="#179fff") contains "}"
+    screen(.editor, onRow="// class", fg="#da70d6") contains "}"
+    screen(.editor, onRow="// namespace", fg="#ffd700") contains "}"
+    screen(.editor, onRow="CircularBuffer {", fg="#ff7b72") contains "class"
+    screen(.editor, onRow="return value", fg="#c586c0") contains "return"
+}

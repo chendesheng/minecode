@@ -1,5 +1,5 @@
 # C# excludes operators from bracket matching while retaining generic pairs.
-file Example.cs <<CS
+file("Example.cs").write(```cs
 class Example
 {
     private static string RequiredSetting(string name) =>
@@ -9,17 +9,17 @@ class Example
     List<string> names;
 }
 ]
-CS
-settings {"workbench.colorCustomizations":{"editorBracketHighlight.unexpectedBracket.foreground":"#07abef","editorBracketHighlight.foreground2":"#bc34ad"}}
-launch Example.cs --cols 165
-expect screen(.status) "C#"
+```)
+app.setSettings({"workbench.colorCustomizations":{"editorBracketHighlight.unexpectedBracket.foreground":"#07abef","editorBracketHighlight.foreground2":"#bc34ad"}})
+app.launch("Example.cs", cols=165)
+expect screen(.status) contains "C#"
 # The final stray bracket proves the unexpected-bracket color is active.
-expect-all
-expect screen(.editor) "]" --fg "#07abef"
-expect screen(.editor,on-row="List<string>") "<" --fg "#bc34ad"
-expect screen(.editor,on-row="List<string>") ">" --fg "#bc34ad"
-expect screen(.editor,on-row="RequiredSetting") "=>"
-expect screen(.editor,on-row="Length") "> 0"
-expect-not screen(.editor,on-row="RequiredSetting") ">" --fg "#07abef"
-expect-not screen(.editor,on-row="Length") ">" --fg "#07abef"
-end
+expect {
+screen(.editor, fg="#07abef") contains "]"
+screen(.editor, onRow="List<string>", fg="#bc34ad") contains "<"
+screen(.editor, onRow="List<string>", fg="#bc34ad") contains ">"
+screen(.editor, onRow="RequiredSetting") contains "=>"
+screen(.editor, onRow="Length") contains "> 0"
+screen(.editor, onRow="RequiredSetting", fg="#07abef") not contains ">"
+screen(.editor, onRow="Length", fg="#07abef") not contains ">"
+}

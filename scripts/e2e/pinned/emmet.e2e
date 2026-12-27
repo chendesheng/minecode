@@ -1,15 +1,15 @@
-install-extension fixtures/command-client.vsix
-file request.json <<JSON
+app.installExtension("fixtures/command-client.vsix")
+file("request.json").write(```json
 {"extension":"vscode.emmet"}
-JSON
-file index.html "ul>li*2"
-launch index.html
-expect extension-host() ready
-type Ctrl+P ">Run Fixture Command"
-expect screen(.picker) "Run Fixture Command"
-type Enter
-expect file("result.json") equals "true"
-type End Ctrl+Space
-expect screen() "Emmet Abbreviati"
-type Enter
-expect screen(.editor) "<li>"
+```)
+file("index.html").write("ul>li*2")
+app.launch("index.html")
+expect app.extensionHost.ready
+app.type(key("Ctrl+P"), ">Run Fixture Command")
+expect screen(.picker) contains "Run Fixture Command"
+app.press("Enter")
+expect file("result.json").text == "true"
+app.press("End", "Ctrl+Space")
+expect screen() contains "Emmet Abbreviati"
+app.press("Enter")
+expect screen(.editor) contains "<li>"

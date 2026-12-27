@@ -1,12 +1,12 @@
 # Ruby LSP diagnoses real Ruby syntax in a Bundler project
-install-extension Shopify.ruby-lsp@0.10.8 --timeout 300
-settings {"rubyLsp.rubyVersionManager":{"identifier":"none"},"rubyLsp.bundleGemfile":"Gemfile"}
-file lib/probe.rb "def answer(\n"
-file Gemfile <<RUBY
+app.installExtension("Shopify.ruby-lsp@0.10.8", timeout=300s)
+app.setSettings({"rubyLsp.rubyVersionManager":{"identifier":"none"},"rubyLsp.bundleGemfile":"Gemfile"})
+file("lib/probe.rb").write("def answer(\n")
+file("Gemfile").write(```ruby
 source 'https://rubygems.org'
 gem 'ruby-lsp', '0.26.11'
-RUBY
-file Gemfile.lock <<CONTENT
+```)
+file("Gemfile.lock").write(```
 GEM
   remote: https://rubygems.org/
   specs:
@@ -43,11 +43,11 @@ CHECKSUMS
 
 BUNDLED WITH
    2.7.2
-CONTENT
-sh "git init --initial-branch=main && bundle config set --local path vendor/bundle && bundle install --jobs 2 --retry 1"
-launch lib/probe.rb --cols 180 --rows 48
-expect extension-host() ready
-type Ctrl+P ">Toggle Problems"
-expect screen(.picker) "Toggle Problems" --timeout 90
-type Enter
-expect screen() "unexpected end-of-input" --timeout 240
+```)
+sh("git init --initial-branch=main && bundle config set --local path vendor/bundle && bundle install --jobs 2 --retry 1")
+app.launch("lib/probe.rb", cols=180, rows=48)
+expect app.extensionHost.ready
+app.type(key("Ctrl+P"), ">Toggle Problems")
+expect(timeout=90s) screen(.picker) contains "Toggle Problems"
+app.press("Enter")
+expect(timeout=240s) screen() contains "unexpected end-of-input"

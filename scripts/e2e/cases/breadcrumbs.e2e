@@ -1,13 +1,13 @@
 # File and symbol breadcrumbs, including pointer motion and picker overflow.
-settings {"workbench.iconMode":"nerd","explorer.compactFolders":false,"json.schemas":[{"fileMatch":["**/breadcrumbs.json"],"schema":{"type":"object","properties":{"lastEntry":{"type":"string"}}}}],"workbench.colorCustomizations":{"breadcrumb.foreground":"#a1a2a3","breadcrumb.focusForeground":"#f1f2f3","scrollbarSlider.background":"#123456","list.activeSelectionBackground":"#234567","list.hoverBackground":"#345678"}}
-file crumb-folder/child-folder/leaf.txt "Nested file target\n"
-file crumb-folder/sibling.txt "Sibling file target\n"
-file first-overflow-folder/second-overflow-folder/third-overflow-folder/overflow.md <<MD
+app.setSettings({"workbench.iconMode":"nerd","explorer.compactFolders":false,"json.schemas":[{"fileMatch":["**/breadcrumbs.json"],"schema":{"type":"object","properties":{"lastEntry":{"type":"string"}}}}],"workbench.colorCustomizations":{"breadcrumb.foreground":"#a1a2a3","breadcrumb.focusForeground":"#f1f2f3","scrollbarSlider.background":"#123456","list.activeSelectionBackground":"#234567","list.hoverBackground":"#345678"}})
+file("crumb-folder/child-folder/leaf.txt").write("Nested file target\n")
+file("crumb-folder/sibling.txt").write("Sibling file target\n")
+file("first-overflow-folder/second-overflow-folder/third-overflow-folder/overflow.md").write(```md
 # Overflow heading with a deliberately long title to exercise the breadcrumb viewport and trailing ellipsis without obscuring the editor type
 
 Body marker for breadcrumb scrolling.
-MD
-file crumb-folder/breadcrumbs.json <<JSON
+```)
+file("crumb-folder/breadcrumbs.json").write(```json
 
 {
   "nestedObject": {
@@ -33,174 +33,174 @@ file crumb-folder/breadcrumbs.json <<JSON
   "entry18": 18,
   "lastEntry": 99
 }
-JSON
-launch crumb-folder/breadcrumbs.json --cols 120 --rows 40
-expect screen(.editor) "nestedObject"
-expect screen(on-row="breadcrumbs.json") "│ crumb-folder"
-expect screen(.sidebar,on-row="child-folder") ""
+```)
+app.launch("crumb-folder/breadcrumbs.json", cols=120, rows=40)
+expect screen(.editor) contains "nestedObject"
+expect screen(onRow="breadcrumbs.json") contains "│ crumb-folder"
+expect screen(.sidebar, onRow="child-folder") contains ""
 # A file segment opens sibling files and folders, with a compact frame.
-click on-row="crumb-folder", text="breadcrumbs.json"
-expect screen(.editor) "╭────────────────────────────╮"
-expect screen(.editor,on-row="child-folder") "│"
-hover .editor, text="sibling.txt"
-expect screen(.editor,on-row="sibling.txt") "sibling.txt" --bg "#345678"
-click .editor, on-row="child-folder", text=""
-expect screen(.editor,on-row="child-folder") ""
-expect screen(.editor) "leaf.txt"
-click .editor, on-row="child-folder", text=""
-expect-not screen(.editor) "leaf.txt"
-click .editor, text="sibling.txt"
-expect screen(.editor) "Sibling file target"
-expect-not screen(.editor) "child-folder"
+screen(onRow="crumb-folder").click("breadcrumbs.json")
+expect screen(.editor) contains "╭────────────────────────────╮"
+expect screen(.editor, onRow="child-folder") contains "│"
+screen(.editor).hover("sibling.txt")
+expect screen(.editor, onRow="sibling.txt", bg="#345678") contains "sibling.txt"
+screen(.editor, onRow="child-folder").click("")
+expect screen(.editor, onRow="child-folder") contains ""
+expect screen(.editor) contains "leaf.txt"
+screen(.editor, onRow="child-folder").click("")
+expect screen(.editor) not contains "leaf.txt"
+screen(.editor).click("sibling.txt")
+expect screen(.editor) contains "Sibling file target"
+expect screen(.editor) not contains "child-folder"
 # Keyboard entry from the breadcrumb command; select a sibling and open it.
-type Ctrl+P ">Focus and Select Breadcrumbs"
-expect screen(.picker) "Focus and Select Breadcrumbs"
-type Enter Home Down
-expect screen(.editor,on-row="breadcrumbs.json") "breadcrumbs.json" --bg "#234567"
-type Enter
-expect screen(.editor) "nestedObject"
+app.type(key("Ctrl+P"), ">Focus and Select Breadcrumbs")
+expect screen(.picker) contains "Focus and Select Breadcrumbs"
+app.press("Enter", "Home", "Down")
+expect screen(.editor, onRow="breadcrumbs.json", bg="#234567") contains "breadcrumbs.json"
+app.press("Enter")
+expect screen(.editor) contains "nestedObject"
 # Wait for the real JSON language service to initialize, then move the cursor
 # through the object and back outside every symbol to expose the root ellipsis.
-expect screen(.status) " 1" --timeout 45
-type Ctrl+Home Down Down Home Right Right Right
-expect screen(.editor,on-row="breadcrumbs.json") "nestedObject" --timeout 45
-type Ctrl+Home
-expect screen(.editor,on-row="breadcrumbs.json") "…" --timeout 45
+expect(timeout=45s) screen(.status) contains " 1"
+app.press("Ctrl+Home", "Down", "Down", "Home", "Right", "Right", "Right")
+expect(timeout=45s) screen(.editor, onRow="breadcrumbs.json") contains "nestedObject"
+app.press("Ctrl+Home")
+expect(timeout=45s) screen(.editor, onRow="breadcrumbs.json") contains "…"
 # Hover after the outline refresh so it cannot replace the hovered item.
-expect screen(on-row="breadcrumbs.json") "crumb-folder" --fg "#a1a2a3"
-hover on-row="breadcrumbs.json", text="crumb-folder"
-expect screen(on-row="breadcrumbs.json") "crumb-folder" --fg "#f1f2f3"
-hover .editor, text="{"
-expect screen(on-row="breadcrumbs.json") "crumb-folder" --fg "#a1a2a3"
-click .editor, on-row="breadcrumbs.json", text="…"
-expect screen(.editor) "╭────────────────────────────╮"
+expect screen(onRow="breadcrumbs.json", fg="#a1a2a3") contains "crumb-folder"
+screen(onRow="breadcrumbs.json").hover("crumb-folder")
+expect screen(onRow="breadcrumbs.json", fg="#f1f2f3") contains "crumb-folder"
+screen(.editor).hover("{")
+expect screen(onRow="breadcrumbs.json", fg="#a1a2a3") contains "crumb-folder"
+screen(.editor, onRow="breadcrumbs.json").click("…")
+expect screen(.editor) contains "╭────────────────────────────╮"
 # Root ellipsis opens the outline tree; the shared codicon resolver supplies
 # the object symbol and Explorer's right/down chevrons.
-expect screen(.editor,on-row="nestedObject") "│  nestedObject"
+expect screen(.editor, onRow="nestedObject") contains "│  nestedObject"
 # A parent symbol label opens the symbol itself; its twistie only expands.
-click .editor, text=" nestedObject"
-expect screen(.status) "Ln 3, Col 3"
-type Ctrl+Home
-click .editor, on-row="breadcrumbs.json", text="…"
+screen(.editor).click(" nestedObject")
+expect screen(.status) contains "Ln 3, Col 3"
+app.press("Ctrl+Home")
+screen(.editor, onRow="breadcrumbs.json").click("…")
 # The breadcrumb bar can still show nestedObject with a separator while
 # the picker opens. Target the tree row inside the picker's left border.
-click .editor, on-row="│  nestedObject", text=""
-expect screen(.editor) "│  nestedObject"
-expect screen(.editor,on-row="nestedLeaf") "nestedLeaf" --count 2
-click .editor, on-row="│  nestedObject", text=""
+screen(.editor, onRow="│  nestedObject").click("")
+expect screen(.editor) contains "│  nestedObject"
+expect screen(.editor, onRow="nestedLeaf").count("nestedLeaf") == 2
+screen(.editor, onRow="│  nestedObject").click("")
 # Overflow is painted by ScrollView; inspect its thumb background, not ANSI.
-expect screen(.editor,on-row="entry01") " " --bg "#123456"
-scroll .editor, text=" entry01" down 8
-expect screen(.editor,on-row="lastEntry") "lastEntry" --count 2
-expect screen(.editor,on-row="lastEntry") " " --bg "#123456"
-type End
-expect screen(.editor,on-row="lastEntry") "lastEntry" --bg "#234567"
-type Up
-expect screen(.editor,on-row="entry18") "entry18" --bg "#234567"
-type Home PageDown PageUp Home
-expect screen(.editor) "│  nestedObject"
-type Right Down Enter
-expect screen(.status) "Ln 4, Col 5"
+expect screen(.editor, onRow="entry01", bg="#123456") contains " "
+screen(.editor).scroll(" entry01", "down", 8)
+expect screen(.editor, onRow="lastEntry").count("lastEntry") == 2
+expect screen(.editor, onRow="lastEntry", bg="#123456") contains " "
+app.press("End")
+expect screen(.editor, onRow="lastEntry", bg="#234567") contains "lastEntry"
+app.press("Up")
+expect screen(.editor, onRow="entry18", bg="#234567") contains "entry18"
+app.press("Home", "PageDown", "PageUp", "Home")
+expect screen(.editor) contains "│  nestedObject"
+app.press("Right", "Down", "Enter")
+expect screen(.status) contains "Ln 4, Col 5"
 # Mouse activation on a symbol jumps immediately (no Enter).
-type Ctrl+Home
-click .editor, on-row="breadcrumbs.json", text="…"
-click .editor, text=" entry03"
-expect screen(.status) "Ln 8, Col 3"
-expect screen(.editor,on-row="breadcrumbs.json") "entry03"
+app.press("Ctrl+Home")
+screen(.editor, onRow="breadcrumbs.json").click("…")
+screen(.editor).click(" entry03")
+expect screen(.status) contains "Ln 8, Col 3"
+expect screen(.editor, onRow="breadcrumbs.json") contains "entry03"
 # Open a selected symbol from the bar and dismiss without activation.
-click .editor, on-row="breadcrumbs.json", text="entry03"
-expect screen(.editor) "╭────────────────────────────╮"
-type Escape
-expect-not screen(.editor) "╭────────────────────────────╮"
-expect screen(.status) "Ln 8, Col 3"
-expect screen(.editor) has-cursor
+screen(.editor, onRow="breadcrumbs.json").click("entry03")
+expect screen(.editor) contains "╭────────────────────────────╮"
+app.press("Escape")
+expect screen(.editor) not contains "╭────────────────────────────╮"
+expect screen(.status) contains "Ln 8, Col 3"
+expect screen(.editor).cursor.visible
 # Focus the breadcrumb bar using the registered command; navigate left to
 # the file segment with the keyboard, open it, then dismiss by outside click.
-type Ctrl+P ">Focus Breadcrumbs"
-expect screen(.picker) "Focus Breadcrumbs"
-click .picker, text="Focus Breadcrumbs"
-type Left Down
-expect screen(.editor) "╭────────────────────────────╮"
-expect screen(.editor) " sibling.txt" --count 2
-click .editor, text="lastEntry"
-expect-not screen(.editor) "╭────────────────────────────╮"
+app.type(key("Ctrl+P"), ">Focus Breadcrumbs")
+expect screen(.picker) contains "Focus Breadcrumbs"
+screen(.picker).click("Focus Breadcrumbs")
+app.press("Left", "Down")
+expect screen(.editor) contains "╭────────────────────────────╮"
+expect screen(.editor).count(" sibling.txt") == 2
+screen(.editor).click("lastEntry")
+expect screen(.editor) not contains "╭────────────────────────────╮"
 
 # Horizontal overflow is a viewport, not a synthetic leading ellipsis.
 # The long Markdown heading must truncate before the editor-type button.
 # Use the initialized workbench so startup contributions cannot reset the
 # breadcrumb viewport between scrolling and clicking the revealed folder.
-resize 95 25
-type Ctrl+P "overflow.md"
-expect screen(.picker) "overflow.md"
-type Enter
-expect screen(.editor,on-row="Text Editor") "Overflow heading" --timeout 45
-expect screen(.editor,on-row="Text Editor") "…" --right-of "Overflow heading"
-expect-not screen(.editor,on-row="Text Editor") "first-overflow-folder"
+app.resize(95, 25)
+app.type(key("Ctrl+P"), "overflow.md")
+expect screen(.picker) contains "overflow.md"
+app.press("Enter")
+expect(timeout=45s) screen(.editor, onRow="Text Editor") contains "Overflow heading"
+expect screen(.editor, onRow="Text Editor").col("…") > screen(.editor, onRow="Text Editor").col("Overflow heading")
+expect screen(.editor, onRow="Text Editor") not contains "first-overflow-folder"
 # Open and dismiss the symbol picker before scrolling. Moving the text
 # cursor here would schedule another reveal of the last breadcrumb.
-click .editor,on-row="Text Editor",text="Overflow heading"
-expect screen(.editor,on-row="Overflow heading") "Overflow heading" --bg "#234567"
-type Escape
-expect screen(.editor) has-cursor
+screen(.editor, onRow="Text Editor").click("Overflow heading")
+expect screen(.editor, onRow="Overflow heading", bg="#234567") contains "Overflow heading"
+app.press("Escape")
+expect screen(.editor).cursor.visible
 # Vertical wheel is converted to horizontal scrolling, like VS Code.
-scroll .editor,on-row="Text Editor",text="Overflow heading" up 40
-expect screen(.editor,on-row="Text Editor") "first-overflow-folder"
-expect-not screen(.editor,on-row="Text Editor") "…"
+screen(.editor, onRow="Text Editor").scroll("Overflow heading", "up", 40)
+expect screen(.editor, onRow="Text Editor") contains "first-overflow-folder"
+expect screen(.editor, onRow="Text Editor") not contains "…"
 # Hit testing must follow the scrolled item, not its former viewport position.
-click .editor,on-row="Text Editor",text="first-overflow-folder"
-expect screen(.editor,on-row="first-overflow-folder") "first-overflow-folder" --bg "#234567"
-type Escape
+screen(.editor, onRow="Text Editor").click("first-overflow-folder")
+expect screen(.editor, onRow="first-overflow-folder", bg="#234567") contains "first-overflow-folder"
+app.press("Escape")
 # Horizontal wheel restores the tail without replacing any actual item.
-scroll .editor,on-row="Text Editor",text="first-overflow-folder" right 40
-expect screen(.editor,on-row="Text Editor") "Overflow heading"
-expect screen(.editor,on-row="Text Editor") "…" --right-of "Overflow heading"
+screen(.editor, onRow="Text Editor").scroll("first-overflow-folder", "right", 40)
+expect screen(.editor, onRow="Text Editor") contains "Overflow heading"
+expect screen(.editor, onRow="Text Editor").col("…") > screen(.editor, onRow="Text Editor").col("Overflow heading")
 # A real breadcrumb remains clickable after focus reveals it to the left.
-type Ctrl+P ">Focus Breadcrumbs"
-expect screen(.picker) "Focus Breadcrumbs"
-click .picker, text="Focus Breadcrumbs"
-type Left Left Left Left
-expect screen(.editor,on-row="Text Editor") "first-overflow-folder" --fg "#f1f2f3"
-type Right Right Right Right
+app.type(key("Ctrl+P"), ">Focus Breadcrumbs")
+expect screen(.picker) contains "Focus Breadcrumbs"
+screen(.picker).click("Focus Breadcrumbs")
+app.press("Left", "Left", "Left", "Left")
+expect screen(.editor, onRow="Text Editor", fg="#f1f2f3") contains "first-overflow-folder"
+app.press("Right", "Right", "Right", "Right")
 # VS Code's minimal focus reveal only needs the start of the item to be
 # visible; depending on the viewport, the label may still be clipped.
-expect screen(.editor,on-row="Text Editor") ""
-type Down
-expect screen(.editor,on-row="Overflow heading") "Overflow heading" --bg "#234567"
-type Escape
-expect-not screen(.editor) "╭────────────────────────────╮"
-expect screen(.editor) has-cursor
+expect screen(.editor, onRow="Text Editor") contains ""
+app.press("Down")
+expect screen(.editor, onRow="Overflow heading", bg="#234567") contains "Overflow heading"
+app.press("Escape")
+expect screen(.editor) not contains "╭────────────────────────────╮"
+expect screen(.editor).cursor.visible
 # Widening the viewport makes the full heading fit without a stale ellipsis.
-resize 240 25
-type Ctrl+Home Right Right Right
-expect screen(.editor,on-row="Text Editor") "without obscuring the editor type"
-expect-not screen(.editor,on-row="Text Editor") "…"
-type Alt+Q
-expect app() stopped
+app.resize(240, 25)
+app.press("Ctrl+Home", "Right", "Right", "Right")
+expect screen(.editor, onRow="Text Editor") contains "without obscuring the editor type"
+expect screen(.editor, onRow="Text Editor") not contains "…"
+app.press("Alt+Q")
+expect app.stopped
 
 # Open just a filename from the fixture's working directory. The path must
 # include the enclosing folders, followed by the file and its Markdown symbol.
-file standalone.md "# Standalone heading\n"
-file neighbor.txt "Standalone neighbor\n"
-launch standalone.md --no-workspace --cols 240 --rows 25
-expect-all
-    expect screen(.editor,on-row="standalone.md") "workspace" --right-of "minecode-e2e-"
-    expect screen(.editor,on-row="workspace") "standalone.md" --right-of "workspace"
-    expect screen(.editor,on-row="workspace") "Standalone heading" --right-of "standalone.md"
-end
+file("standalone.md").write("# Standalone heading\n")
+file("neighbor.txt").write("Standalone neighbor\n")
+app.launch("standalone.md", noWorkspace=true, cols=240, rows=25)
+expect {
+    screen(.editor, onRow="standalone.md").col("workspace") > screen(.editor, onRow="standalone.md").col("minecode-e2e-")
+    screen(.editor, onRow="workspace").col("standalone.md") > screen(.editor, onRow="workspace").col("workspace")
+    screen(.editor, onRow="workspace").col("Standalone heading") > screen(.editor, onRow="workspace").col("standalone.md")
+}
 # Each segment must point to the corresponding directory entry.
-click .editor,on-row="standalone.md",text="workspace"
-expect screen(.editor) "workspace" --bg "#234567"
-type Escape
-click .editor,on-row="workspace",text="standalone.md"
-expect screen(.editor) "standalone.md" --bg "#234567"
-click .editor,text="neighbor.txt"
-expect screen(.editor) "Standalone neighbor"
-expect screen(.editor,on-row="workspace") "neighbor.txt" --right-of "workspace"
-type Alt+Q
-expect app() stopped
+screen(.editor, onRow="standalone.md").click("workspace")
+expect screen(.editor, bg="#234567") contains "workspace"
+app.press("Escape")
+screen(.editor, onRow="workspace").click("standalone.md")
+expect screen(.editor, bg="#234567") contains "standalone.md"
+screen(.editor).click("neighbor.txt")
+expect screen(.editor) contains "Standalone neighbor"
+expect screen(.editor, onRow="workspace").col("neighbor.txt") > screen(.editor, onRow="workspace").col("workspace")
+app.press("Alt+Q")
+expect app.stopped
 
 # A plain file has no later outline update to reveal the end of a long path.
-launch neighbor.txt --no-workspace --cols 65 --rows 25
-expect screen(.editor,on-row="workspace") "neighbor.txt" --right-of "workspace"
-type Alt+Q
-expect app() stopped
+app.launch("neighbor.txt", noWorkspace=true, cols=65, rows=25)
+expect screen(.editor, onRow="workspace").col("neighbor.txt") > screen(.editor, onRow="workspace").col("workspace")
+app.press("Alt+Q")
+expect app.stopped

@@ -1,38 +1,38 @@
 # Go extension discovers and runs a passing and a failing test
-install-extension golang.Go@0.58.0 --timeout 300
-settings {"go.useLanguageServer":true,"go.toolsManagement.autoUpdate":false,"go.toolsManagement.checkForUpdates":"off","go.testExplorer.enable":true,"go.testExplorer.alwaysRunBenchmarks":true,"go.enableCodeLens":{"runtest":true}}
-file probe_test.go <<CONTENT
+app.installExtension("golang.Go@0.58.0", timeout=300s)
+app.setSettings({"go.useLanguageServer":true,"go.toolsManagement.autoUpdate":false,"go.toolsManagement.checkForUpdates":"off","go.testExplorer.enable":true,"go.testExplorer.alwaysRunBenchmarks":true,"go.enableCodeLens":{"runtest":true}})
+file("probe_test.go").write(```
 package probe
 import "testing"
 func TestPassing(t *testing.T) { if Double(21) != 42 { t.Fatal("incorrect answer") } }
 func TestFailing(t *testing.T) { t.Fatal("intentional gallery failure") }
 func BenchmarkDouble(b *testing.B) { for i := 0; i < b.N; i++ { _ = Double(i) } }
-CONTENT
-file go.mod <<CONTENT
+```)
+file("go.mod").write(```
 module example.com/galleryprobe
 
 go 1.24.2
-CONTENT
-file probe.go <<CONTENT
+```)
+file("probe.go").write(```
 package probe
 func Double(n int) int { return n * 2 }
-CONTENT
+```)
 # This standard-library project needs no network modules. Use the isolated Go profile.
-sh "go env -w GOPROXY=off"
-launch probe_test.go --cols 180 --rows 48
-expect extension-host() ready
+sh("go env -w GOPROXY=off")
+app.launch("probe_test.go", cols=180, rows=48)
+expect app.extensionHost.ready
 # The Testing activity appears when the extension registers its controller.
-click ltrb=[2,,2,], text="T" --timeout 90
-expect screen(.sidebar) "TESTING"
+screen(col=2).click("T", timeout=90s)
+expect screen(.sidebar) contains "TESTING"
 # Open the controller, wait for discovery, then expand the package.
-click .sidebar,text="○ Go" --timeout 90
-type Right
-expect screen(.sidebar,ltrb=[,3,,]) "○" --timeout 90
-type Right Right
-expect screen(.sidebar) "probe_test.go" --timeout 90
+screen(.sidebar).click("○ Go", timeout=90s)
+app.press("Right")
+expect(timeout=90s) screen(.sidebar, top=3) contains "○"
+app.press("Right", "Right")
+expect(timeout=90s) screen(.sidebar) contains "probe_test.go"
 # Run all, then open the latest output and check both individual results.
-click .sidebar,on-row="TESTING",text="▶"
-expect screen(.sidebar) "×" --timeout 180
-click .sidebar,on-row="TESTING",text="O"
-expect screen(ltrb=[,4,,],on-row="TestFailing") "×" --timeout 180
-expect screen(ltrb=[,4,,],on-row="TestPassing") "✓" --timeout 180
+screen(.sidebar, onRow="TESTING").click("▶")
+expect(timeout=180s) screen(.sidebar) contains "×"
+screen(.sidebar, onRow="TESTING").click("O")
+expect(timeout=180s) screen(onRow="TestFailing", top=4) contains "×"
+expect(timeout=180s) screen(onRow="TestPassing", top=4) contains "✓"

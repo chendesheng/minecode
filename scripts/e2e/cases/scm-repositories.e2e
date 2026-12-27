@@ -1,8 +1,8 @@
 # Both repositories must keep their own Changes group through Settings.
-file alpha-repo/first.txt "before\n"
-file alpha-repo/second.txt "before\n"
-file beta-repo/third.txt "before\n"
-sh <<SETUP
+file("alpha-repo/first.txt").write("before\n")
+file("alpha-repo/second.txt").write("before\n")
+file("beta-repo/third.txt").write("before\n")
+sh(```sh
     set -e
     git -C alpha-repo init -q
     git -C alpha-repo add first.txt second.txt
@@ -10,57 +10,57 @@ sh <<SETUP
     git -C beta-repo init -q
     git -C beta-repo add third.txt
     git -C beta-repo -c user.name=Fixture -c user.email=test@example.invalid -c commit.gpgsign=false commit -qm seed
-SETUP
-file alpha-repo/first.txt "modified\n"
-file alpha-repo/second.txt "modified\n"
-file beta-repo/third.txt "modified\n"
-settings {"git.autoRepositoryDetection":true,"scm.repositories.selectionMode":"multiple"}
-launch alpha-repo/first.txt --cols 180 --rows 50
-expect screen(.editor) "modified"
-type Ctrl+P ">Show Source Control"
-click .picker, text="Show Source Control"
-expect-all
-    expect screen(.sidepanel.scm) "alpha-repo" --count 1
-    expect screen(.sidepanel.scm) "beta-repo" --count 1
-    expect screen(.sidepanel.scm) "first.txt" --count 1
-    expect screen(.sidepanel.scm) "second.txt" --count 1
-    expect screen(.sidepanel.scm) "third.txt" --count 1
-end
-click text="⚙"
-expect screen(.context-menu) "Settings"
-click .context-menu, text="Settings"
-expect screen() "Search settings"
-type Escape
-expect-all
-    expect-not screen() "Search settings"
-    expect screen(.sidepanel.scm, on-row="Changes") "2" --count 1
-    expect screen(.sidepanel.scm, on-row="Changes") "1" --count 1
-    expect screen(.sidepanel.scm) "first.txt" --count 1
-    expect screen(.sidepanel.scm) "second.txt" --count 1
-    expect screen(.sidepanel.scm) "third.txt" --count 1
-end
-file alpha-repo/first.txt "before\n"
-expect-all
-    expect-not screen(.sidepanel.scm) "first.txt"
-    expect screen(.sidepanel.scm, on-row="Changes") "1" --count 2
-    expect screen(.sidepanel.scm) "second.txt" --count 1
-    expect screen(.sidepanel.scm) "third.txt" --count 1
-end
+    ```)
+file("alpha-repo/first.txt").write("modified\n")
+file("alpha-repo/second.txt").write("modified\n")
+file("beta-repo/third.txt").write("modified\n")
+app.setSettings({"git.autoRepositoryDetection":true,"scm.repositories.selectionMode":"multiple"})
+app.launch("alpha-repo/first.txt", cols=180, rows=50)
+expect screen(.editor) contains "modified"
+app.type(key("Ctrl+P"), ">Show Source Control")
+screen(.picker).click("Show Source Control")
+expect {
+    screen(.sidepanel.scm).count("alpha-repo") == 1
+    screen(.sidepanel.scm).count("beta-repo") == 1
+    screen(.sidepanel.scm).count("first.txt") == 1
+    screen(.sidepanel.scm).count("second.txt") == 1
+    screen(.sidepanel.scm).count("third.txt") == 1
+}
+screen().click("⚙")
+expect screen(.context-menu) contains "Settings"
+screen(.context-menu).click("Settings")
+expect screen() contains "Search settings"
+app.press("Escape")
+expect {
+    screen() not contains "Search settings"
+    screen(.sidepanel.scm, onRow="Changes").count("2") == 1
+    screen(.sidepanel.scm, onRow="Changes").count("1") == 1
+    screen(.sidepanel.scm).count("first.txt") == 1
+    screen(.sidepanel.scm).count("second.txt") == 1
+    screen(.sidepanel.scm).count("third.txt") == 1
+}
+file("alpha-repo/first.txt").write("before\n")
+expect {
+    screen(.sidepanel.scm).visible and screen(.sidepanel.scm) not contains "first.txt"
+    screen(.sidepanel.scm, onRow="Changes").count("1") == 2
+    screen(.sidepanel.scm).count("second.txt") == 1
+    screen(.sidepanel.scm).count("third.txt") == 1
+}
 # A clean beta repository must keep its empty group without hiding alpha.
-file alpha-repo/first.txt "AlphaOnly\n"
-file alpha-repo/second.txt "before\n"
-file beta-repo/third.txt "before\n"
-expect-all
-    expect screen(.sidepanel.scm) "alpha-repo" --count 1
-    expect screen(.sidepanel.scm) "beta-repo" --count 1
-    expect screen(.sidepanel.scm.changes, on-row="Changes") "1" --count 1
-    expect screen(.sidepanel.scm.changes, on-row="Changes") "0" --count 1
-    expect screen(.sidepanel.scm.changes) "first.txt" --count 1
-    expect-not screen(.sidepanel.scm) "second.txt"
-    expect-not screen(.sidepanel.scm) "third.txt"
-end
-click .sidepanel.scm.changes, text="first.txt"
-expect-all
-    expect screen(.editor) "before"
-    expect screen(.editor) "AlphaOnly"
-end
+file("alpha-repo/first.txt").write("AlphaOnly\n")
+file("alpha-repo/second.txt").write("before\n")
+file("beta-repo/third.txt").write("before\n")
+expect {
+    screen(.sidepanel.scm).count("alpha-repo") == 1
+    screen(.sidepanel.scm).count("beta-repo") == 1
+    screen(.sidepanel.scm.changes, onRow="Changes").count("1") == 1
+    screen(.sidepanel.scm.changes, onRow="Changes").count("0") == 1
+    screen(.sidepanel.scm.changes).count("first.txt") == 1
+    screen(.sidepanel.scm).visible and screen(.sidepanel.scm) not contains "second.txt"
+    screen(.sidepanel.scm).visible and screen(.sidepanel.scm) not contains "third.txt"
+}
+screen(.sidepanel.scm.changes).click("first.txt")
+expect {
+    screen(.editor) contains "before"
+    screen(.editor) contains "AlphaOnly"
+}

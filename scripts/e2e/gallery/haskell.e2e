@@ -1,21 +1,21 @@
 # Haskell extension publishes a real GHC type diagnostic
-install-extension haskell.haskell@2.8.3 --timeout 300
-settings {"haskell.manageHLS":"PATH","haskell.serverExecutablePath":"haskell-language-server-wrapper"}
-file Main.hs <<CONTENT
+app.installExtension("haskell.haskell@2.8.3", timeout=300s)
+app.setSettings({"haskell.manageHLS":"PATH","haskell.serverExecutablePath":"haskell-language-server-wrapper"})
+file("Main.hs").write(```
 module Main where
 answer :: Int
 answer = "bad"
 main :: IO ()
 main = print answer
-CONTENT
-file hie.yaml <<YAML
+```)
+file("hie.yaml").write(```yaml
 cradle:
   direct:
     arguments: [Main.hs]
-YAML
-launch Main.hs --cols 180 --rows 48
-expect extension-host() ready
-type Ctrl+P ">Toggle Problems"
-expect screen(.picker) "Toggle Problems" --timeout 90
-type Enter
-expect screen() "Couldn't match" --timeout 240
+```)
+app.launch("Main.hs", cols=180, rows=48)
+expect app.extensionHost.ready
+app.type(key("Ctrl+P"), ">Toggle Problems")
+expect(timeout=90s) screen(.picker) contains "Toggle Problems"
+app.press("Enter")
+expect(timeout=240s) screen() contains "Couldn't match"

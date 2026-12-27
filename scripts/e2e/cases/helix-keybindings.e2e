@@ -1,133 +1,133 @@
 # Set up personal overrides through the installed editor and load the saved profile.
-settings {"workbench.colorCustomizations":{"editor.selectionBackground":"#345678"},"editor.wordWrap":"off","workbench.editor.useModal":"off","editor.autoClosingBrackets":"never","editor.autoClosingQuotes":"never","editor.quickSuggestions":false}
-file nested/child.txt "ChildLine\n"
-file selections.txt "abcdef\nghijkl\n"
-file motions.txt "oneTwo__threeFour\n\nnext paragraph\nLEFT_EDGEaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaCENTERbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbRIGHT_EDGE\n"
-launch selections.txt
-expect screen(.editor) "abcdef"
-type Ctrl+P ">Open Keyboard Shortcuts (JSON)"
-expect screen(.picker) "Preferences: Open Keyboard Shortcuts (JSON)"
-type Enter
-expect screen(:2) "keybindings.json"
-type Ctrl+A "["
-type "{\"key\":\"f\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.file_picker_in_current_buffer_directory\"},"
-type "{\"key\":\"n\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.file_explorer_in_current_directory\"},"
-type "{\"key\":\"e\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.move_next_sub_word_start\"},"
-type "{\"key\":\"p\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.goto_next_paragraph\"},"
-type "{\"key\":\"m\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.align_view_middle\"},"
-type "{\"key\":\"b\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.goto_column\"},"
-type "{\"key\":\"t\",\"when\":\"editorTextFocus && helix.mode == insert\",\"command\":\"helix.delete_char_backward\"},"
-type "{\"key\":\"o\",\"when\":\"editorTextFocus && helix.mode == select\",\"command\":\"helix.flip_selections\"},"
-type "{\"key\":\"escape\",\"when\":\"editorTextFocus && helix.mode == select\",\"command\":\"runCommands\",\"args\":{\"commands\":[\"helix.collapse_selection\",\"helix.keep_primary_selection\",\"helix.normal_mode\"]}},"
-type "{\"key\":\"q\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"runCommands\",\"args\":{\"commands\":[\"helix.move_char_right\",\"helix.switch_to_uppercase\"]}},"
-type "{\"key\":\"z\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.undo\"},"
-type "{\"key\":\"z\",\"when\":\"editorTextFocus && helix.mode == insert\",\"command\":\"helix.move_char_left\"}"
-type "]"
-type Ctrl+S
-expect screen(:2) "keybindings.json ×"
+app.setSettings({"workbench.colorCustomizations":{"editor.selectionBackground":"#345678"},"editor.wordWrap":"off","workbench.editor.useModal":"off","editor.autoClosingBrackets":"never","editor.autoClosingQuotes":"never","editor.quickSuggestions":false})
+file("nested/child.txt").write("ChildLine\n")
+file("selections.txt").write("abcdef\nghijkl\n")
+file("motions.txt").write("oneTwo__threeFour\n\nnext paragraph\nLEFT_EDGEaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaCENTERbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbRIGHT_EDGE\n")
+app.launch("selections.txt")
+expect screen(.editor) contains "abcdef"
+app.type(key("Ctrl+P"), ">Open Keyboard Shortcuts (JSON)")
+expect screen(.picker) contains "Preferences: Open Keyboard Shortcuts (JSON)"
+app.press("Enter")
+expect screen(:2) contains "keybindings.json"
+app.type(key("Ctrl+A"), "[")
+app.type("{\"key\":\"f\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.file_picker_in_current_buffer_directory\"},")
+app.type("{\"key\":\"n\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.file_explorer_in_current_directory\"},")
+app.type("{\"key\":\"e\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.move_next_sub_word_start\"},")
+app.type("{\"key\":\"p\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.goto_next_paragraph\"},")
+app.type("{\"key\":\"m\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.align_view_middle\"},")
+app.type("{\"key\":\"b\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.goto_column\"},")
+app.type("{\"key\":\"t\",\"when\":\"editorTextFocus && helix.mode == insert\",\"command\":\"helix.delete_char_backward\"},")
+app.type("{\"key\":\"o\",\"when\":\"editorTextFocus && helix.mode == select\",\"command\":\"helix.flip_selections\"},")
+app.type("{\"key\":\"escape\",\"when\":\"editorTextFocus && helix.mode == select\",\"command\":\"runCommands\",\"args\":{\"commands\":[\"helix.collapse_selection\",\"helix.keep_primary_selection\",\"helix.normal_mode\"]}},")
+app.type("{\"key\":\"q\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"runCommands\",\"args\":{\"commands\":[\"helix.move_char_right\",\"helix.switch_to_uppercase\"]}},")
+app.type("{\"key\":\"z\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.undo\"},")
+app.type("{\"key\":\"z\",\"when\":\"editorTextFocus && helix.mode == insert\",\"command\":\"helix.move_char_left\"}")
+app.type("]")
+app.press("Ctrl+S")
+expect screen(:2) contains "keybindings.json ×"
 # Profile file notifications are asynchronous. Start with the saved
 # keybindings loaded before testing the first mode-specific shortcut.
-type Alt+Q
-expect app() stopped
-launch selections.txt
-expect screen(.editor) "abcdef"
-type Ctrl+P ">Helix: Enable"
-expect screen(.picker) "Helix: Enable"
-type Enter
-expect screen(.status) " NOR "
+app.press("Alt+Q")
+expect app.stopped
+app.launch("selections.txt")
+expect screen(.editor) contains "abcdef"
+app.type(key("Ctrl+P"), ">Helix: Enable")
+expect screen(.picker) contains "Helix: Enable"
+app.press("Enter")
+expect screen(.status) contains " NOR "
 # Directory variants without default shortcuts are available by ID.
-type "f"
-expect screen(.picker) "child.txt"
-type Escape
-expect-not screen(.picker) "child.txt"
-type "n"
-expect screen(.picker) "nested/"
-expect-not screen(.picker) "child.txt"
-type "nested" Enter
-expect screen(.picker) "child.txt"
-type Escape
-expect-not screen(.picker) "child.txt"
-type "vllC"
-expect screen(.status) "2/2 sels  Ln 2, Col 3"
-expect screen(.editor, on-row="ghijkl") "i" --bg "#fe8019"
-type "o"
-expect screen(.status) " SEL "
-expect screen(.status) "2/2 sels  Ln 2, Col 1"
-expect screen(.editor, on-row="ghijkl") "g" --bg "#fe8019"
-expect screen(.editor, on-row="abcdef") "a" --bg "#d65d0e"
-type Escape
-expect screen(.status) " NOR "
-expect screen(.status) "1 sel  Ln 2, Col 1"
-expect screen(.editor, text="ghijkl") has-cursor .blinking-block
+app.type("f")
+expect screen(.picker) contains "child.txt"
+app.press("Escape")
+expect screen(.picker) not contains "child.txt"
+app.type("n")
+expect screen(.picker) contains "nested/"
+expect screen(.picker) not contains "child.txt"
+app.type("nested", key("Enter"))
+expect screen(.picker) contains "child.txt"
+app.press("Escape")
+expect screen(.picker) not contains "child.txt"
+app.type("vllC")
+expect screen(.status) contains "2/2 sels  Ln 2, Col 3"
+expect screen(.editor, onRow="ghijkl", bg="#fe8019") contains "i"
+app.type("o")
+expect screen(.status) contains " SEL "
+expect screen(.status) contains "2/2 sels  Ln 2, Col 1"
+expect screen(.editor, onRow="ghijkl", bg="#fe8019") contains "g"
+expect screen(.editor, onRow="abcdef", bg="#d65d0e") contains "a"
+app.press("Escape")
+expect screen(.status) contains " NOR "
+expect screen(.status) contains "1 sel  Ln 2, Col 1"
+expect screen(.editor, text="ghijkl").cursor.style == "blinking-block"
 # Plain text has no language providers. The status must explain why the
 # command left the live selection and block cursor alone.
-type Alt+O
-expect-all
-    expect screen(.status) "Helix: selection ranges unavailable"
-    expect screen(.editor, text="ghijkl") has-cursor .blinking-block
-end
+app.press("Alt+O")
+expect {
+    screen(.status) contains "Helix: selection ranges unavailable"
+    screen(.editor, text="ghijkl").cursor.style == "blinking-block"
+}
 # A deletion should remove only the primary cursor grapheme.
-type "d"
-expect screen(.editor) "hijkl"
-expect-not screen(.editor) "ghijkl"
-expect screen(.editor) "abcdef"
+app.type("d")
+expect screen(.editor) contains "hijkl"
+expect screen(.editor) not contains "ghijkl"
+expect screen(.editor) contains "abcdef"
 # Exercise a named motion and edit in a batch, then undo just the edit.
-type "q"
-expect screen(.editor) "hIjkl"
-type "z"
-expect screen(.editor) "hijkl"
-expect-not screen(.editor) "hIjkl"
+app.type("q")
+expect screen(.editor) contains "hIjkl"
+app.type("z")
+expect screen(.editor) contains "hijkl"
+expect screen(.editor) not contains "hIjkl"
 # Counts survive dispatch through the window keybinding resolver.
-type "3"
-type "b"
-expect screen(.status) "1 sel  Ln 2, Col 3"
-expect screen(.editor, text="j") has-cursor .blinking-block
-type "o"
-expect screen(.status) " INS "
-type "oo"
-expect screen(.editor) "oo"
+app.type("3")
+app.type("b")
+expect screen(.status) contains "1 sel  Ln 2, Col 3"
+expect screen(.editor, text="j").cursor.style == "blinking-block"
+app.type("o")
+expect screen(.status) contains " INS "
+app.type("oo")
+expect screen(.editor) contains "oo"
 # The same key in Insert mode should move without leaving the edit.
-type "z"
-expect screen(.status) " INS "
-type "X"
-expect screen(.editor) "oXo"
-type "t"
-expect screen(.status) " INS "
-expect screen(.editor) "oo"
-expect-not screen(.editor) "oXo"
-type Escape
-expect screen(.status) " NOR "
-type ":w" Enter
-expect screen(:2) "selections.txt ×"
+app.type("z")
+expect screen(.status) contains " INS "
+app.type("X")
+expect screen(.editor) contains "oXo"
+app.type("t")
+expect screen(.status) contains " INS "
+expect screen(.editor) contains "oo"
+expect screen(.editor) not contains "oXo"
+app.press("Escape")
+expect screen(.status) contains " NOR "
+app.type(":w", key("Enter"))
+expect screen(:2) contains "selections.txt ×"
 # Named subword and paragraph motions drive the rendered block selection.
-type Ctrl+P "motions.txt"
-expect screen(.picker) "motions.txt"
-type Enter
-expect screen(.editor) "oneTwo__threeFour"
-type "e"
-expect screen(.status) "Ln 1, Col 3"
-expect screen(.editor, on-row="oneTwo") "on" --bg "#345678"
-expect screen(.editor, text="eTwo") has-cursor .blinking-block
-type "d"
-expect screen(.editor) "Two__threeFour"
-type "p"
-type "d"
-expect-not screen(.editor) "Two__threeFour"
-expect screen(.editor) "next paragraph"
+app.type(key("Ctrl+P"), "motions.txt")
+expect screen(.picker) contains "motions.txt"
+app.press("Enter")
+expect screen(.editor) contains "oneTwo__threeFour"
+app.type("e")
+expect screen(.status) contains "Ln 1, Col 3"
+expect screen(.editor, onRow="oneTwo", bg="#345678") contains "on"
+expect screen(.editor, text="eTwo").cursor.style == "blinking-block"
+app.type("d")
+expect screen(.editor) contains "Two__threeFour"
+app.type("p")
+app.type("d")
+expect screen(.editor) not contains "Two__threeFour"
+expect screen(.editor) contains "next paragraph"
 
 # The far ends of the long line should both be clipped when centered.
-type "j"
-expect screen(.editor) "LEFT_EDGE"
-type "92"
-type "b"
-type "m"
-expect-all
-    expect screen(.editor) "CENTER"
-    expect screen(.editor, text="CENTER") has-cursor .blinking-block
-    expect-not screen(.editor) "LEFT_EDGE"
-    expect-not screen(.editor) "RIGHT_EDGE"
-end
-type ":w" Enter
-expect screen(:2) "motions.txt ×"
-type Alt+Q
-expect app() stopped
+app.type("j")
+expect screen(.editor) contains "LEFT_EDGE"
+app.type("92")
+app.type("b")
+app.type("m")
+expect {
+    screen(.editor) contains "CENTER"
+    screen(.editor, text="CENTER").cursor.style == "blinking-block"
+    screen(.editor) not contains "LEFT_EDGE"
+    screen(.editor) not contains "RIGHT_EDGE"
+}
+app.type(":w", key("Enter"))
+expect screen(:2) contains "motions.txt ×"
+app.press("Alt+Q")
+expect app.stopped

@@ -1,46 +1,46 @@
 # platforms: linux, macos
-file edit.txt "OriginalText\n"
-launch edit.txt
-expect screen() "OriginalText"
-type Home
-type "New"
-type Ctrl+S
-expect-all
-    expect file("edit.txt") equals "NewOriginalText\n"
-    expect screen(:2) "edit.txt ×"
-end
+file("edit.txt").write("OriginalText\n")
+app.launch("edit.txt")
+expect screen() contains "OriginalText"
+app.press("Home")
+app.type("New")
+app.press("Ctrl+S")
+expect {
+    file("edit.txt").text == "NewOriginalText\n"
+    screen(:2) contains "edit.txt ×"
+}
 # Ctrl-Z suspends on POSIX; run Undo from the command palette.
-type Ctrl+P ">Undo"
-expect screen(.picker) "Undo"
-type Enter
-type Ctrl+S
-expect-all
-    expect file("edit.txt") equals "OriginalText\n"
-    expect screen(:2) "edit.txt ×"
-end
-type Ctrl+P ">Redo"
-expect screen(.picker) "Redo"
-type Enter
-type Ctrl+S
-expect-all
-    expect file("edit.txt") equals "NewOriginalText\n"
-    expect screen(:2) "edit.txt ×"
-end
-type Alt+Q
-expect app() stopped
-launch edit.txt
-expect screen() "NewOriginalText"
-type Alt+Q
-expect app() stopped
+app.type(key("Ctrl+P"), ">Undo")
+expect screen(.picker) contains "Undo"
+app.press("Enter")
+app.press("Ctrl+S")
+expect {
+    file("edit.txt").text == "OriginalText\n"
+    screen(:2) contains "edit.txt ×"
+}
+app.type(key("Ctrl+P"), ">Redo")
+expect screen(.picker) contains "Redo"
+app.press("Enter")
+app.press("Ctrl+S")
+expect {
+    file("edit.txt").text == "NewOriginalText\n"
+    screen(:2) contains "edit.txt ×"
+}
+app.press("Alt+Q")
+expect app.stopped
+app.launch("edit.txt")
+expect screen() contains "NewOriginalText"
+app.press("Alt+Q")
+expect app.stopped
 
 # Confirm removal of both Unicode line and paragraph separators.
-file unusual.txt "alpha\u2028beta\u2029gamma\n"
-launch unusual.txt --cols 130 --rows 35
-expect screen() "Detected unusual line terminators"
-type Enter
-expect-not screen() "Detected unusual line terminators"
-expect screen() "alphabetagamma"
-type Ctrl+S
-expect file("unusual.txt") equals "alphabetagamma\n"
-type Alt+Q
-expect app() stopped
+file("unusual.txt").write("alpha beta gamma\n")
+app.launch("unusual.txt", cols=130, rows=35)
+expect screen() contains "Detected unusual line terminators"
+app.press("Enter")
+expect screen() not contains "Detected unusual line terminators"
+expect screen() contains "alphabetagamma"
+app.press("Ctrl+S")
+expect file("unusual.txt").text == "alphabetagamma\n"
+app.press("Alt+Q")
+expect app.stopped

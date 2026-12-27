@@ -1,32 +1,32 @@
-file first.txt "InitialContent\n"
-settings {"git.defaultBranchName":"start-here","git.untrackedChanges":"mixed"}
-launch first.txt --cols 164 --rows 48
-expect screen(.editor) "InitialContent"
-type Ctrl+P ">Git: Initialize Repository"
-click .picker, text="Git: Initialize Repository"
-expect screen(.picker) "workspace"
-type Escape
-expect-all
-    expect-not screen() "Pick workspace folder"
-    expect-not screen(.status) "start-here"
-end
-type Ctrl+P ">Git: Initialize Repository"
-click .picker, text="Git: Initialize Repository"
-click .picker, text="workspace"
-expect screen(.status) "start-here"
-type Ctrl+P ">Show Source Control"
-click .picker, text="Show Source Control"
-expect screen(.sidepanel.scm.changes) "first.txt" --count 1
-type Ctrl+P ">Git: Stage All Changes"
-click .picker, text="Git: Stage All Changes"
-expect-all
-    expect screen(.sidepanel.scm.staged) "first.txt" --count 1
-    expect-not screen(.sidepanel.scm.changes) "first.txt"
-end
-type Ctrl+P ">Git: Unstage All Changes"
-click .picker, text="Git: Unstage All Changes"
-expect-all
-    expect screen(.sidepanel.scm.changes) "first.txt" --count 1
-    expect-not screen(.sidepanel.scm) "Staged Changes"
-    expect screen(.editor) "InitialContent"
-end
+file("first.txt").write("InitialContent\n")
+app.setSettings({"git.defaultBranchName":"start-here","git.untrackedChanges":"mixed"})
+app.launch("first.txt", cols=164, rows=48)
+expect screen(.editor) contains "InitialContent"
+app.type(key("Ctrl+P"), ">Git: Initialize Repository")
+screen(.picker).click("Git: Initialize Repository")
+expect screen(.picker) contains "workspace"
+app.press("Escape")
+expect {
+    screen() not contains "Pick workspace folder"
+    screen(.status) not contains "start-here"
+}
+app.type(key("Ctrl+P"), ">Git: Initialize Repository")
+screen(.picker).click("Git: Initialize Repository")
+screen(.picker).click("workspace")
+expect screen(.status) contains "start-here"
+app.type(key("Ctrl+P"), ">Show Source Control")
+screen(.picker).click("Show Source Control")
+expect screen(.sidepanel.scm.changes).count("first.txt") == 1
+app.type(key("Ctrl+P"), ">Git: Stage All Changes")
+screen(.picker).click("Git: Stage All Changes")
+expect {
+    screen(.sidepanel.scm.staged).count("first.txt") == 1
+    screen(.sidepanel.scm.changes).visible and screen(.sidepanel.scm.changes) not contains "first.txt"
+}
+app.type(key("Ctrl+P"), ">Git: Unstage All Changes")
+screen(.picker).click("Git: Unstage All Changes")
+expect {
+    screen(.sidepanel.scm.changes).count("first.txt") == 1
+    screen(.sidepanel.scm).visible and screen(.sidepanel.scm) not contains "Staged Changes"
+    screen(.editor) contains "InitialContent"
+}

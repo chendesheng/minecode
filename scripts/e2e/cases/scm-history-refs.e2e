@@ -1,6 +1,6 @@
 # Separate tips make an accidentally unfiltered graph observable.
-file graph.txt "Graph fixture\n"
-sh <<SETUP
+file("graph.txt").write("Graph fixture\n")
+sh(```sh
     set -e
     git init -q
     git symbolic-ref HEAD refs/heads/main
@@ -24,69 +24,69 @@ sh <<SETUP
     git branch -D remote
     git commit --allow-empty -qm M-tip
     git update-ref refs/tags/snapshot HEAD
-SETUP
-settings {"git.branchSortOrder":"alphabetically","git.commitShortHashLength":9,"workbench.iconMode":"plain","workbench.hover.delay":50}
-launch graph.txt --cols 160 --rows 45
-expect screen(.editor) "Graph fixture"
-type Ctrl+P ">Show Source Control"
-click .picker, text="Show Source Control"
-expect screen(.sidepanel.scm.graph) "M-tip"
+    ```)
+app.setSettings({"git.branchSortOrder":"alphabetically","git.commitShortHashLength":9,"workbench.iconMode":"plain","workbench.hover.delay":50})
+app.launch("graph.txt", cols=160, rows=45)
+expect screen(.editor) contains "Graph fixture"
+app.type(key("Ctrl+P"), ">Show Source Control")
+screen(.picker).click("Show Source Control")
+expect screen(.sidepanel.scm.graph) contains "M-tip"
 # In a narrow sidebar the graph filter shows only its branch icon.
-click .sidepanel.scm.graph, on-row="Gr", text="B"
-expect screen(:2) "Select one/more history item references to view, type to filter"
-expect screen(:2) "1 Selected"
-expect screen(:2) "OK"
-expect screen(.picker:1) "All history item references"
-expect screen(.picker:2) "☑ Auto Current history item reference(s)"
-expect screen(.picker:3) "feature"
-expect screen(.picker:3) "branches"
-expect screen(.picker:5) "origin/demo"
-expect screen(.picker:5) "Remote branch at"
-expect screen(.picker:5) "remote branches"
-expect screen(.picker:6) "snapshot"
-expect screen(.picker:6) "Tag at"
-expect screen(.picker:6) "tags"
-hover .picker, text="Remote branch at"
-expect screen(.picker:6) "Remote branch at"
-type Down Down Down Space
-expect screen(.picker:3) "☑ B feature"
-expect screen(.picker:2) "☐ Auto"
-expect screen(:2) "1 Selected"
-type "orig*demo"
-expect screen(.picker:1) "origin/demo"
-expect-not screen(.picker) "feature"
-click .picker, text="origin/demo"
-expect screen(:2) "2 Selected"
-click :2, text="OK"
-expect screen(.sidepanel.scm.graph) "F-tip"
-expect screen(.sidepanel.scm.graph) "R-tip"
-expect-not screen(.sidepanel.scm.graph) "M-tip"
-click .sidepanel.scm.graph, on-row="Gr", text="B"
-expect screen(:2) "2 Selected"
-expect screen(.picker:3) "feature"
-expect screen(.picker:4) "origin/demo"
-click .picker, text="All history item references"
-expect screen(:2) "1 Selected"
-type Escape
-expect-not screen(:2) "Selected"
-click .sidepanel.scm.graph, on-row="Gr", text="B"
-expect screen(:2) "2 Selected"
-click .picker, text="Current history item reference(s)"
-expect screen(:2) "1 Selected"
-type Enter
-expect-not screen(:2) "Selected"
-expect screen(.sidepanel.scm.graph) "M-tip"
-expect-not screen(.sidepanel.scm.graph) "F-tip"
+screen(.sidepanel.scm.graph, onRow="Gr").click("B")
+expect screen(:2) contains "Select one/more history item references to view, type to filter"
+expect screen(:2) contains "1 Selected"
+expect screen(:2) contains "OK"
+expect screen(.picker:1) contains "All history item references"
+expect screen(.picker:2) contains "☑ Auto Current history item reference(s)"
+expect screen(.picker:3) contains "feature"
+expect screen(.picker:3) contains "branches"
+expect screen(.picker:5) contains "origin/demo"
+expect screen(.picker:5) contains "Remote branch at"
+expect screen(.picker:5) contains "remote branches"
+expect screen(.picker:6) contains "snapshot"
+expect screen(.picker:6) contains "Tag at"
+expect screen(.picker:6) contains "tags"
+screen(.picker).hover("Remote branch at")
+expect screen(.picker:6) contains "Remote branch at"
+app.press("Down", "Down", "Down", "Space")
+expect screen(.picker:3) contains "☑ B feature"
+expect screen(.picker:2) contains "☐ Auto"
+expect screen(:2) contains "1 Selected"
+app.type("orig*demo")
+expect screen(.picker:1) contains "origin/demo"
+expect screen(.picker) not contains "feature"
+screen(.picker).click("origin/demo")
+expect screen(:2) contains "2 Selected"
+screen(:2).click("OK")
+expect screen(.sidepanel.scm.graph) contains "F-tip"
+expect screen(.sidepanel.scm.graph) contains "R-tip"
+expect screen(.sidepanel.scm.graph).visible and screen(.sidepanel.scm.graph) not contains "M-tip"
+screen(.sidepanel.scm.graph, onRow="Gr").click("B")
+expect screen(:2) contains "2 Selected"
+expect screen(.picker:3) contains "feature"
+expect screen(.picker:4) contains "origin/demo"
+screen(.picker).click("All history item references")
+expect screen(:2) contains "1 Selected"
+app.press("Escape")
+expect screen(:2) not contains "Selected"
+screen(.sidepanel.scm.graph, onRow="Gr").click("B")
+expect screen(:2) contains "2 Selected"
+screen(.picker).click("Current history item reference(s)")
+expect screen(:2) contains "1 Selected"
+app.press("Enter")
+expect screen(:2) not contains "Selected"
+expect screen(.sidepanel.scm.graph) contains "M-tip"
+expect screen(.sidepanel.scm.graph).visible and screen(.sidepanel.scm.graph) not contains "F-tip"
 
 # A scrolled Graph must survive selecting a row, pointer motion, and the
 # automatic Git status read caused by a working-tree file change.
-scroll .sidepanel.scm.graph, text="M-tip" down 12
-expect-not screen(.sidepanel.scm.graph) "M-tip"
-expect screen(.sidepanel.scm.graph) "Base "
-click .sidepanel.scm.graph, text="Base "
-hover .sidepanel.scm.graph, text="Base "
-file scroll.txt "Scroll marker\n"
-expect screen(.sidepanel.scm.changes) "scroll.txt"
-sh "sleep 2"
-expect-not screen(.sidepanel.scm.graph) "M-tip"
-expect screen(.sidepanel.scm.graph) "Base "
+screen(.sidepanel.scm.graph).scroll("M-tip", "down", 12)
+expect screen(.sidepanel.scm.graph).visible and screen(.sidepanel.scm.graph) not contains "M-tip"
+expect screen(.sidepanel.scm.graph) contains "Base "
+screen(.sidepanel.scm.graph).click("Base ")
+screen(.sidepanel.scm.graph).hover("Base ")
+file("scroll.txt").write("Scroll marker\n")
+expect screen(.sidepanel.scm.changes) contains "scroll.txt"
+sh("sleep 2")
+expect screen(.sidepanel.scm.graph).visible and screen(.sidepanel.scm.graph) not contains "M-tip"
+expect screen(.sidepanel.scm.graph) contains "Base "

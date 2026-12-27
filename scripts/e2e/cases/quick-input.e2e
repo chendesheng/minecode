@@ -1,35 +1,35 @@
-file first.txt "FirstUniqueContents\n"
-file second.txt "SecondUniqueContents\n"
-launch first.txt
-expect screen() "FirstUniqueContents"
+file("first.txt").write("FirstUniqueContents\n")
+file("second.txt").write("SecondUniqueContents\n")
+app.launch("first.txt")
+expect screen() contains "FirstUniqueContents"
 
 # The Quick Open input shows its caret after dismissing a breadcrumb picker.
-type Ctrl+P ">Focus and Select Breadcrumbs"
-expect screen(.picker) "Focus and Select Breadcrumbs"
-type Enter
-expect screen(.editor) "second.txt"
-type Escape
-expect-not screen(.editor) "second.txt"
-type Ctrl+P
-expect screen(text="Search files") has-cursor .blinking-bar
-type "second.txt" Home
-expect screen(:2,text="second.txt") has-cursor .blinking-bar
-expect screen(.picker) second.txt
-type Enter
-expect screen() "SecondUniqueContents"
+app.type(key("Ctrl+P"), ">Focus and Select Breadcrumbs")
+expect screen(.picker) contains "Focus and Select Breadcrumbs"
+app.press("Enter")
+expect screen(.editor) contains "second.txt"
+app.press("Escape")
+expect screen(.editor) not contains "second.txt"
+app.press("Ctrl+P")
+expect screen(text="Search files").cursor.style == "blinking-bar"
+app.type("second.txt", key("Home"))
+expect screen(:2, text="second.txt").cursor.style == "blinking-bar"
+expect screen(.picker) contains "second.txt"
+app.press("Enter")
+expect screen() contains "SecondUniqueContents"
 
-type Ctrl+P "not-a-real-file"
-expect screen() "not-a-real-file"
-type Escape
-expect-not screen() "not-a-real-file"
-type Home
-type "Focus"
-type Ctrl+S
-expect file("second.txt") equals "FocusSecondUniqueContents\n"
-type Ctrl+P ">Toggle Primary Side Bar Visibility"
-expect screen(.picker) "Toggle Primary Side Bar Visibility"
-type Enter
-expect-not screen() "EXPLORER"
+app.type(key("Ctrl+P"), "not-a-real-file")
+expect screen() contains "not-a-real-file"
+app.press("Escape")
+expect screen() not contains "not-a-real-file"
+app.press("Home")
+app.type("Focus")
+app.press("Ctrl+S")
+expect file("second.txt").text == "FocusSecondUniqueContents\n"
+app.type(key("Ctrl+P"), ">Toggle Primary Side Bar Visibility")
+expect screen(.picker) contains "Toggle Primary Side Bar Visibility"
+app.press("Enter")
+expect screen() not contains "EXPLORER"
 
 # Double/triple click in the Quick Open query: word selection replaces the
 # clicked word; paragraph selection replaces the whole single-line value.
@@ -39,21 +39,21 @@ expect-not screen() "EXPLORER"
 # Restrict the row-2 matches to the picker's columns: the editor tab strip
 # behind it also contains the file names, outside the centered overlay. The
 # picker restores the previous query, so select it before typing the next.
-type Ctrl+P Ctrl+A "second.txt"
-expect screen(.picker) "second.txt"
-expect screen(:2, ltrb=[30,,,]) "second.txt"
-click :2, text="second", ltrb=[30,,,] --count 2
-type "first"
-expect screen(:2, ltrb=[30,,,]) "first.txt"
-type Escape
-expect-not screen(.picker) "first.txt"
-type Ctrl+P Ctrl+A "second.txt"
-expect screen(.picker) "second.txt"
-expect screen(:2, ltrb=[30,,,]) "second.txt"
-click :2, text="second", ltrb=[30,,,] --count 3
-type "first"
-expect-all
-    expect screen(:2, ltrb=[30,,,]) "first"
-    expect-not screen(:2, ltrb=[30,,,]) "first.txt"
-end
-type Escape
+app.type(key("Ctrl+P"), key("Ctrl+A"), "second.txt")
+expect screen(.picker) contains "second.txt"
+expect screen(:2, left=30) contains "second.txt"
+screen(:2, left=30).click("second", count=2)
+app.type("first")
+expect screen(:2, left=30) contains "first.txt"
+app.press("Escape")
+expect screen(.picker) not contains "first.txt"
+app.type(key("Ctrl+P"), key("Ctrl+A"), "second.txt")
+expect screen(.picker) contains "second.txt"
+expect screen(:2, left=30) contains "second.txt"
+screen(:2, left=30).click("second", count=3)
+app.type("first")
+expect {
+    screen(:2, left=30) contains "first"
+    screen(:2, left=30) not contains "first.txt"
+}
+app.press("Escape")

@@ -1,56 +1,56 @@
-settings {"workbench.colorCustomizations":{"list.activeSelectionBackground":"#234567"}}
-settings {"editor.wordWrap":"off"}
-file first.txt "StartingFileText\n"
-file wide.txt "Short: edgecase\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nWide: edgecase 0123456789012345678901234567890123456789012345678901234567890123456789\nFollowing line\n"
-file target.txt <<EOF_FILE
+app.setSettings({"workbench.colorCustomizations":{"list.activeSelectionBackground":"#234567"}})
+app.setSettings({"editor.wordWrap":"off"})
+file("first.txt").write("StartingFileText\n")
+file("wide.txt").write("Short: edgecase\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nWide: edgecase 0123456789012345678901234567890123456789012345678901234567890123456789\nFollowing line\n")
+file("target.txt").write(```eof_file
 Before
 First: jkey1
 Second: jkey2
 After
-EOF_FILE
-launch first.txt
-expect screen() "StartingFileText"
-type Alt+F
-expect screen(.sidebar) "SEARCH"
-type "jkey1" Enter
-expect screen(.sidebar) "target.txt"
-expect screen(.sidebar) "1 result in 1 file"
-type Backspace Enter
-expect screen(.sidebar) "2 results in 1 file"
+```)
+app.launch("first.txt")
+expect screen() contains "StartingFileText"
+app.press("Alt+F")
+expect screen(.sidebar) contains "SEARCH"
+app.type("jkey1", key("Enter"))
+expect screen(.sidebar) contains "target.txt"
+expect screen(.sidebar) contains "1 result in 1 file"
+app.press("Backspace", "Enter")
+expect screen(.sidebar) contains "2 results in 1 file"
 
 # Move focus from the query to the results, then use the shared list bindings.
-type Down
-expect screen(.sidebar) "First:" --bg "#234567"
-type "j"
-expect screen(.sidebar) "Second:" --bg "#234567"
-type "k"
-expect screen(.sidebar) "First:" --bg "#234567"
-type "gg"
-expect screen(.sidebar) "target.txt" --bg "#234567"
-type "G"
-expect screen(.sidebar) "Second:" --bg "#234567"
-type "h"
-expect screen(.sidebar) "target.txt" --bg "#234567"
-type "h"
-expect-not screen(.sidebar) "First:"
-type "o"
-expect screen(.sidebar) "First:"
-type "j" "l"
-expect screen(.editor) "Before"
-expect screen(.status) "Ln 2, Col 12 (4 selected)"
-click .sidebar, text="Second:"
-expect screen(.editor) "After"
-expect screen(.status) "Ln 3, Col 13 (4 selected)"
+app.press("Down")
+expect screen(.sidebar, bg="#234567") contains "First:"
+app.type("j")
+expect screen(.sidebar, bg="#234567") contains "Second:"
+app.type("k")
+expect screen(.sidebar, bg="#234567") contains "First:"
+app.type("gg")
+expect screen(.sidebar, bg="#234567") contains "target.txt"
+app.type("G")
+expect screen(.sidebar, bg="#234567") contains "Second:"
+app.type("h")
+expect screen(.sidebar, bg="#234567") contains "target.txt"
+app.type("h")
+expect screen(.sidebar) not contains "First:"
+app.type("o")
+expect screen(.sidebar) contains "First:"
+app.type("j", "l")
+expect screen(.editor) contains "Before"
+expect screen(.status) contains "Ln 2, Col 12 (4 selected)"
+screen(.sidebar).click("Second:")
+expect screen(.editor) contains "After"
+expect screen(.status) contains "Ln 3, Col 13 (4 selected)"
 
 # A wide match below the viewport must stay visible above the scrollbar.
-resize 100 24
-type Alt+F Ctrl+A "edgecase" Enter
-click .sidebar, text="Wide: edgecase"
-expect-all
-    expect screen(.editor) "Wide: edgecase"
-    expect screen(.editor) "Following line"
-    expect screen(.editor) "▄▄▄▄"
-    expect screen(.status) "Col 15 (8 selected)"
-end
-click .sidebar, text="Short: edgecase"
-expect screen(.editor) "Short: edgecase"
+app.resize(100, 24)
+app.type(key("Alt+F"), key("Ctrl+A"), "edgecase", key("Enter"))
+screen(.sidebar).click("Wide: edgecase")
+expect {
+    screen(.editor) contains "Wide: edgecase"
+    screen(.editor) contains "Following line"
+    screen(.editor) contains "▄▄▄▄"
+    screen(.status) contains "Col 15 (8 selected)"
+}
+screen(.sidebar).click("Short: edgecase")
+expect screen(.editor) contains "Short: edgecase"

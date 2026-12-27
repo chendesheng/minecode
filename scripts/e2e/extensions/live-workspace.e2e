@@ -1,11 +1,11 @@
-package-fixture live-workspace
-file build.zig ""
-launch
-expect extension-host() ready
-expect-not file("activated.txt") exists
-type Ctrl+P ">Install from VSIX"
-expect screen(.picker) "Install from VSIX"
-type Enter
-expect screen() "Path to extension VSIX package"
-type "fixtures/live-workspace.vsix" Enter
-expect file("activated.txt") equals "minecode.live-workspace"
+app.packageFixture("live-workspace")
+file("build.zig").write("")
+app.launch()
+expect app.extensionHost.ready
+expect not file("activated.txt").exists
+app.type(key("Ctrl+P"), ">Install from VSIX")
+expect screen(.picker) contains "Install from VSIX"
+app.press("Enter")
+expect screen() contains "Path to extension VSIX package"
+app.type("fixtures/live-workspace.vsix", key("Enter"))
+expect file("activated.txt").text == "minecode.live-workspace"

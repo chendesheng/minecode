@@ -1,12 +1,12 @@
-install-extension fixtures/task-provider.vsix
-install-extension fixtures/command-client.vsix
-file sample.txt "Fixture sample\n"
-file request.json <<JSON
+app.installExtension("fixtures/task-provider.vsix")
+app.installExtension("fixtures/command-client.vsix")
+file("sample.txt").write("Fixture sample\n")
+file("request.json").write(```json
 {"extension":"minecode.task-provider-fixture","command":"fixture.task.custom"}
-JSON
-launch sample.txt
-expect extension-host() ready
-type Ctrl+P ">Run Fixture Command"
-expect screen(.picker) "Run Fixture Command"
-type Enter
-expect file("result.json") equals "true"
+```)
+app.launch("sample.txt")
+expect app.extensionHost.ready
+app.type(key("Ctrl+P"), ">Run Fixture Command")
+expect screen(.picker) contains "Run Fixture Command"
+app.press("Enter")
+expect file("result.json").text == "true"

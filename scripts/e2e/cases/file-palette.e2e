@@ -1,28 +1,28 @@
-settings {"files.hotExit":"off"}
+app.setSettings({"files.hotExit":"off"})
 
-file one.txt "saved text\n"
-file other.txt "other text\n"
-launch one.txt
-expect screen(.editor) "saved text"
-type Home "edited "
-type Ctrl+P ">File: Compare Active File with Saved"
-expect screen(.picker) "Compare Active File with Saved"
-type Enter
-expect screen() "edited saved text"
-expect screen() "(in file)"
-type Ctrl+P ">File: New Untitled Text File"
-click .picker, text="File: New Untitled Text File"
-expect screen(:2) "Untitled-1 ×"
-type "scratch content"
-expect screen(.editor) "scratch content"
-type Ctrl+P ">File: Open File"
-expect screen(.picker) "Open File"
-type Enter
-expect screen(.picker) "Enter a path or choose an entry"
+file("one.txt").write("saved text\n")
+file("other.txt").write("other text\n")
+app.launch("one.txt")
+expect screen(.editor) contains "saved text"
+app.type(key("Home"), "edited ")
+app.type(key("Ctrl+P"), ">File: Compare Active File with Saved")
+expect screen(.picker) contains "Compare Active File with Saved"
+app.press("Enter")
+expect screen() contains "edited saved text"
+expect screen() contains "(in file)"
+app.type(key("Ctrl+P"), ">File: New Untitled Text File")
+screen(.picker).click("File: New Untitled Text File")
+expect screen(:2) contains "Untitled-1 ×"
+app.type("scratch content")
+expect screen(.editor) contains "scratch content"
+app.type(key("Ctrl+P"), ">File: Open File")
+expect screen(.picker) contains "Open File"
+app.press("Enter")
+expect screen(.picker) contains "Enter a path or choose an entry"
 # Accept the typed path even when the directory listing is still updating.
-type "./other.txt" Enter
-expect screen(.editor) "other text"
-type Alt+Q
-expect screen() "Don't Save"
-type Down Enter
-expect app() stopped
+app.type("./other.txt", key("Enter"))
+expect screen(.editor) contains "other text"
+app.press("Alt+Q")
+expect screen() contains "Don't Save"
+app.press("Down", "Enter")
+expect app.stopped

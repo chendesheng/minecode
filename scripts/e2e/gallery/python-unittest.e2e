@@ -1,8 +1,8 @@
 # Python discovers and executes real unittest tests
-install-extension ms-python.vscode-python-envs@1.44.0 --timeout 300 --proposed-api
-install-extension ms-python.python@2026.10.0 --timeout 300 --proposed-api
-settings {"python.defaultInterpreterPath":"python","python.testing.unittestEnabled":true,"python.testing.pytestEnabled":false,"python.useEnvironmentsExtension":true}
-file test_probe.py <<PY
+app.installExtension("ms-python.vscode-python-envs@1.44.0", timeout=300s, proposedApi=true)
+app.installExtension("ms-python.python@2026.10.0", timeout=300s, proposedApi=true)
+app.setSettings({"python.defaultInterpreterPath":"python","python.testing.unittestEnabled":true,"python.testing.pytestEnabled":false,"python.useEnvironmentsExtension":true})
+file("test_probe.py").write(```py
 import unittest
 
 class Probe(unittest.TestCase):
@@ -10,19 +10,19 @@ class Probe(unittest.TestCase):
         self.assertEqual(1, 1)
     def test_fail(self):
         self.assertEqual(1, 2)
-PY
-launch test_probe.py --cols 180 --rows 48
-expect extension-host() ready
+```)
+app.launch("test_probe.py", cols=180, rows=48)
+expect app.extensionHost.ready
 # The Testing activity appears when the extension registers its controller.
-click ltrb=[2,,2,], text="T" --timeout 90
-expect screen(.sidebar) "TESTING"
-click .sidebar,on-row="TESTING",text="↻"
-click .sidebar,text="Python Tests" --timeout 120
-type Right
-expect screen(.sidebar) "test_fail" --timeout 120
+screen(col=2).click("T", timeout=90s)
+expect screen(.sidebar) contains "TESTING"
+screen(.sidebar, onRow="TESTING").click("↻")
+screen(.sidebar).click("Python Tests", timeout=120s)
+app.press("Right")
+expect(timeout=120s) screen(.sidebar) contains "test_fail"
 # Run all, then open the latest output and check both individual results.
-click .sidebar,on-row="TESTING",text="▶"
-expect screen(.sidebar) "×" --timeout 180
-click .sidebar,on-row="TESTING",text="O"
-expect screen(ltrb=[,4,,],on-row="test_fail") "×" --timeout 180
-expect screen(ltrb=[,4,,],on-row="test_pass") "✓" --timeout 180
+screen(.sidebar, onRow="TESTING").click("▶")
+expect(timeout=180s) screen(.sidebar) contains "×"
+screen(.sidebar, onRow="TESTING").click("O")
+expect(timeout=180s) screen(onRow="test_fail", top=4) contains "×"
+expect(timeout=180s) screen(onRow="test_pass", top=4) contains "✓"

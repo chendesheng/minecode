@@ -1,24 +1,24 @@
-install-extension fixtures/terminal-api.vsix --proposed-api
-install-extension fixtures/command-client.vsix
-file sample.txt "Fixture sample\n"
-file request.json <<JSON
+app.installExtension("fixtures/terminal-api.vsix", proposedApi=true)
+app.installExtension("fixtures/command-client.vsix")
+file("sample.txt").write("Fixture sample\n")
+file("request.json").write(```json
 {"extension":"minecode.terminal-api-fixture","command":"fixture.terminal.storeCollection"}
-JSON
-launch sample.txt
-expect extension-host() ready
-type Ctrl+P ">Run Fixture Command"
-expect screen(.picker) "Run Fixture Command"
-type Enter
-expect file("result.json") equals "true"
-type Ctrl+P ">Restart Extension Host"
-expect screen(.picker) "Restart Extension Host"
-type Enter
-expect file("logs/main.log") contains "extension host restarted"
-file result.json ""
-file request.json <<JSON
+```)
+app.launch("sample.txt")
+expect app.extensionHost.ready
+app.type(key("Ctrl+P"), ">Run Fixture Command")
+expect screen(.picker) contains "Run Fixture Command"
+app.press("Enter")
+expect file("result.json").text == "true"
+app.type(key("Ctrl+P"), ">Restart Extension Host")
+expect screen(.picker) contains "Restart Extension Host"
+app.press("Enter")
+expect file("logs/main.log").text contains "extension host restarted"
+file("result.json").write("")
+file("request.json").write(```json
 {"extension":"minecode.terminal-api-fixture","command":"fixture.terminal.readCollection"}
-JSON
-type Ctrl+P ">Run Fixture Command"
-expect screen(.picker) "Run Fixture Command"
-type Enter
-expect file("result.json") equals "true"
+```)
+app.type(key("Ctrl+P"), ">Run Fixture Command")
+expect screen(.picker) contains "Run Fixture Command"
+app.press("Enter")
+expect file("result.json").text == "true"

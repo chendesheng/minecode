@@ -1,5 +1,5 @@
-file note.txt "SeedText\n"
-sh <<SETUP
+file("note.txt").write("SeedText\n")
+sh(```sh
     set -e
     git init -q
     git symbolic-ref HEAD refs/heads/main
@@ -9,45 +9,45 @@ sh <<SETUP
     git config commit.gpgsign false
     git add -- note.txt
     git commit -qm Seed
-SETUP
-file note.txt "EditedText\n"
-settings {"scm.alwaysShowActions":true}
-launch note.txt --cols 164 --rows 48
-expect screen(.editor) "EditedText"
-type Ctrl+P ">Show Source Control"
-click .picker, text="Show Source Control"
-expect screen(.sidepanel.scm.changes) "note.txt"
+    ```)
+file("note.txt").write("EditedText\n")
+app.setSettings({"scm.alwaysShowActions":true})
+app.launch("note.txt", cols=164, rows=48)
+expect screen(.editor) contains "EditedText"
+app.type(key("Ctrl+P"), ">Show Source Control")
+screen(.picker).click("Show Source Control")
+expect screen(.sidepanel.scm.changes) contains "note.txt"
 # Cancel smart commit, then explicitly stage only the intended file.
-click .sidepanel.scm.input, text="Message"
-type "OnlyNote"
-click .sidepanel.scm, text="Commit"
-expect screen() "There are no staged changes"
-type Escape
-expect-all
-    expect-not screen() "There are no staged changes"
-    expect screen(.sidepanel.scm.input) "OnlyNote"
-    expect screen(.sidepanel.scm.changes) "note.txt"
-    expect-not screen(.sidepanel.scm.graph) "OnlyNote"
-end
-click .sidepanel.scm.changes, on-row="note.txt", text="+"
-expect screen(.sidepanel.scm.staged) "note.txt"
-file other.txt "Leave uncommitted\n"
-expect screen(.sidepanel.scm.changes) "other.txt"
-expect screen(.sidepanel.scm.input) "OnlyNote"
-click .sidepanel.scm, text="Commit"
-expect-all
-    expect screen(.sidepanel.scm.graph) "OnlyNote"
-    expect screen(.sidepanel.scm.graph) "Seed"
-    expect-not screen(.sidepanel.scm) "Staged Changes"
-    expect-not screen(.sidepanel.scm.input) "OnlyNote"
-    expect screen(.sidepanel.scm.changes) "other.txt"
-end
-click .sidepanel.scm.graph, text="OnlyNote"
-type Right
-expect-all
-    expect screen(.sidepanel.scm.graph) "note.txt"
-    expect-not screen(.sidepanel.scm.graph) "other.txt"
-end
-click .sidepanel.scm.graph, text="note.txt"
-expect screen(.editor) "SeedText"
-expect screen(.editor) "EditedText"
+screen(.sidepanel.scm.input).click("Message")
+app.type("OnlyNote")
+screen(.sidepanel.scm).click("Commit")
+expect screen() contains "There are no staged changes"
+app.press("Escape")
+expect {
+    screen() not contains "There are no staged changes"
+    screen(.sidepanel.scm.input) contains "OnlyNote"
+    screen(.sidepanel.scm.changes) contains "note.txt"
+    screen(.sidepanel.scm.graph).visible and screen(.sidepanel.scm.graph) not contains "OnlyNote"
+}
+screen(.sidepanel.scm.changes, onRow="note.txt").click("+")
+expect screen(.sidepanel.scm.staged) contains "note.txt"
+file("other.txt").write("Leave uncommitted\n")
+expect screen(.sidepanel.scm.changes) contains "other.txt"
+expect screen(.sidepanel.scm.input) contains "OnlyNote"
+screen(.sidepanel.scm).click("Commit")
+expect {
+    screen(.sidepanel.scm.graph) contains "OnlyNote"
+    screen(.sidepanel.scm.graph) contains "Seed"
+    screen(.sidepanel.scm).visible and screen(.sidepanel.scm) not contains "Staged Changes"
+    screen(.sidepanel.scm.input).visible and screen(.sidepanel.scm.input) not contains "OnlyNote"
+    screen(.sidepanel.scm.changes) contains "other.txt"
+}
+screen(.sidepanel.scm.graph).click("OnlyNote")
+app.press("Right")
+expect {
+    screen(.sidepanel.scm.graph) contains "note.txt"
+    screen(.sidepanel.scm.graph).visible and screen(.sidepanel.scm.graph) not contains "other.txt"
+}
+screen(.sidepanel.scm.graph).click("note.txt")
+expect screen(.editor) contains "SeedText"
+expect screen(.editor) contains "EditedText"

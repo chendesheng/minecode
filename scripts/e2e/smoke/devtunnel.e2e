@@ -1,6 +1,6 @@
 # platforms: linux, macos
-file sample.txt "ExternalCliFixture\n"
-sh <<SETUP
+file("sample.txt").write("ExternalCliFixture\n")
+sh(```sh
     set -e
     cat > "../bin/devtunnel" <<'CLI'
     #!/bin/sh
@@ -11,16 +11,16 @@ sh <<SETUP
     while :; do sleep 1; done
     CLI
     chmod 700 "../bin/devtunnel"
-SETUP
-launch sample.txt
-expect screen() "ExternalCliFixture"
-type Ctrl+P ">Forward a Port"
-expect screen(.picker) "Forward a Port"
-type Enter
-expect screen() "Port number or address"
-type "43127" Enter
-expect screen() "cli-fixture-ready"
-expect file("args") equals "host\n-p\n43127\n"
-sh "test \"$(cat cwd)\" = \"$PWD\""
-type Ctrl+C
-expect file("stopped") equals "stopped\n" --timeout 10
+    ```)
+app.launch("sample.txt")
+expect screen() contains "ExternalCliFixture"
+app.type(key("Ctrl+P"), ">Forward a Port")
+expect screen(.picker) contains "Forward a Port"
+app.press("Enter")
+expect screen() contains "Port number or address"
+app.type("43127", key("Enter"))
+expect screen() contains "cli-fixture-ready"
+expect file("args").text == "host\n-p\n43127\n"
+sh("test \"$(cat cwd)\" = \"$PWD\"")
+app.press("Ctrl+C")
+expect(timeout=10s) file("stopped").text == "stopped\n"

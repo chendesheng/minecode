@@ -1,54 +1,54 @@
 # Go extension toggles coverage and builds a package
-install-extension golang.Go@0.58.0 --timeout 300
-settings {"go.useLanguageServer":true,"go.toolsManagement.autoUpdate":false,"go.toolsManagement.checkForUpdates":"off","go.buildOnSave":"off","go.lintOnSave":"off"}
-install-extension fixtures/command-client.vsix
-file probe.go <<CONTENT
+app.installExtension("golang.Go@0.58.0", timeout=300s)
+app.setSettings({"go.useLanguageServer":true,"go.toolsManagement.autoUpdate":false,"go.toolsManagement.checkForUpdates":"off","go.buildOnSave":"off","go.lintOnSave":"off"})
+app.installExtension("fixtures/command-client.vsix")
+file("probe.go").write(```
 package probe
 func Double(n int) int {
  if n < 0 { return -n }
  return n * 2
 }
-CONTENT
-file go.mod <<CONTENT
+```)
+file("go.mod").write(```
 module example.com/galleryprobe
 
 go 1.24.2
-CONTENT
-file probe_test.go <<CONTENT
+```)
+file("probe_test.go").write(```
 package probe
 import "testing"
 func TestDouble(t *testing.T) { if Double(21) != 42 { t.Fatal("incorrect") } }
-CONTENT
-file sub/math.go <<CONTENT
+```)
+file("sub/math.go").write(```
 package sub
 func Twice(n int) int { return n * 2 }
-CONTENT
+```)
 # This standard-library project needs no network modules. Use the isolated Go profile.
-sh "go env -w GOPROXY=off"
-launch probe.go --cols 180 --rows 48
-expect extension-host() ready
-file request.json <<JSON
+sh("go env -w GOPROXY=off")
+app.launch("probe.go", cols=180, rows=48)
+expect app.extensionHost.ready
+file("request.json").write(```json
 {"command":"go.test.coverage"}
-JSON
-type Ctrl+P ">Run Fixture Command"
-expect screen(.picker) "Run Fixture Command" --timeout 90
-type Enter
+```)
+app.type(key("Ctrl+P"), ">Run Fixture Command")
+expect(timeout=90s) screen(.picker) contains "Run Fixture Command"
+app.press("Enter")
 # The terminal blends the Go extension's coverage decorations over the
 # editor background. Check the resulting cells for both branches.
-expect screen(.editor) "return n * 2" --bg "#294a4a" --timeout 120
-expect screen(.editor) "return -n" --bg "#2e1e1f"
-file request.json <<JSON
+expect(timeout=120s) screen(.editor, bg="#294a4a") contains "return n * 2"
+expect screen(.editor, bg="#2e1e1f") contains "return -n"
+file("request.json").write(```json
 {"command":"go.test.coverage"}
-JSON
-type Ctrl+P ">Run Fixture Command"
-expect screen(.picker) "Run Fixture Command" --timeout 90
-type Enter
-expect-not screen(.editor) "return n * 2" --bg "#294a4a"
-file result.json ""
-file request.json <<JSON
+```)
+app.type(key("Ctrl+P"), ">Run Fixture Command")
+expect(timeout=90s) screen(.picker) contains "Run Fixture Command"
+app.press("Enter")
+expect screen(.editor, bg="#294a4a") not contains "return n * 2"
+file("result.json").write("")
+file("request.json").write(```json
 {"command":"go.build.package"}
-JSON
-type Ctrl+P ">Run Fixture Command"
-expect screen(.picker) "Run Fixture Command" --timeout 90
-type Enter
-expect file("result.json") equals "null" --timeout 120
+```)
+app.type(key("Ctrl+P"), ">Run Fixture Command")
+expect(timeout=90s) screen(.picker) contains "Run Fixture Command"
+app.press("Enter")
+expect(timeout=120s) file("result.json").text == "null"

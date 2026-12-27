@@ -1,5 +1,5 @@
 # Built-in TextMate grammar heredoc showcase: one block per built-in language.
-file session.bat <<BAT
+file("session.bat").write(```bat
 @echo off
 :: note
 set "NAME=World"
@@ -9,8 +9,8 @@ if %COUNT% GTR 0 (
 ) else (
   echo missing
 )
-BAT
-file refs.bib <<BIBTEX
+```)
+file("refs.bib").write(```bibtex
 % note
 @article{lovelace2026,
   author = {Ada Lovelace and Alan Turing},
@@ -18,8 +18,8 @@ file refs.bib <<BIBTEX
   year = 2026,
   note = {see \textbf{this}}
 }
-BIBTEX
-file main.c <<C
+```)
+file("main.c").write(```c
 #include <stdio.h>
 #define MAX 42
 /* block comment */
@@ -28,8 +28,8 @@ int add(int a, int b) {
     return a + b + (int)strlen(s);
 }
 int main(void) { printf("%d\n", add(MAX, 1)); return 0; } // note
-C
-file agent.prompt.md <<CHATAGENT
+```)
+file("agent.prompt.md").write(```chatagent
 ---
 agent: build
 ---
@@ -38,8 +38,8 @@ agent: build
 - [ ] run tests
 - [x] inspect `diff`
 <!-- note -->
-CHATAGENT
-file core.clj <<CLOJURE
+```)
+file("core.clj").write(```clojure
 (ns demo
   (:require [clojure.string :as str]))
 ; note
@@ -47,8 +47,8 @@ file core.clj <<CLOJURE
   [name & args]
   (let [n 42, s "hi \"world\""]
     (str n " " name :key true nil 3.14 #"\d+")))
-CLOJURE
-file app.coffee <<COFFEESCRIPT
+```)
+file("app.coffee").write(```coffeescript
 # note
 class Greeter extends Base
   constructor: (@name = "World") ->
@@ -56,8 +56,8 @@ class Greeter extends Base
     "#{title}, #{@name}!"
   square: (x) -> x * x
   @static: -> [1, 2.5, true, null]
-COFFEESCRIPT
-file main.cpp <<CPP
+```)
+file("main.cpp").write(```cpp
 #include <string>
 #include <vector>
 // note
@@ -67,8 +67,8 @@ struct Box {
     int f(int x) const noexcept { return x > 0 ? x + 42 : 0; }
 };
 int main() { std::vector<Box<int>> b; return b.size(); } // note
-CPP
-file embedded.cpp <<CPP_EMBEDDED_LATEX
+```)
+file("embedded.cpp").write(```cpp_embedded_latex
 #include <string>
 #define LIMIT 42
 // note
@@ -77,8 +77,8 @@ int main() {
     std::string s = "hi\n";
     return LIMIT > 0 ? 1 : 0;
 }
-CPP_EMBEDDED_LATEX
-file Program.cs <<CSHARP
+```)
+file("Program.cs").write(```csharp
 // note
 using System;
 [Serializable]
@@ -89,8 +89,8 @@ public class Box<T> where T : class {
         return await Task.FromResult(s ?? "none");
     }
 }
-CSHARP
-file style.css <<CSS
+```)
+file("style.css").write(```css
 /* note */
 @import url("base.css");
 :root { --accent: #ff8800; }
@@ -101,8 +101,8 @@ body > .box:hover::before {
   background: rgba(0, 0, 0, 0.5);
 }
 @media (max-width: 600px) { .box { display: none; } }
-CSS
-file kernel.cu <<CUDACPP
+```)
+file("kernel.cu").write(```cudacpp
 #include <cstdio>
 // note
 __global__ void add(float *a, const float *b, int n) {
@@ -111,8 +111,8 @@ __global__ void add(float *a, const float *b, int n) {
 }
 __device__ float half(int x) { return x * 0.5f; }
 int main() { float *p = nullptr; add<<<1, 32>>>(p, p, 42); return 0; }
-CUDACPP
-file main.dart <<DART
+```)
+file("main.dart").write(```dart
 // note
 import 'dart:math';
 class Box<T> {
@@ -122,8 +122,8 @@ class Box<T> {
   int f(int x) => x > 0 ? x + 42 : 0;
 }
 void main() { print(Box<int>('Ada').f(1)); }
-DART
-file change.diff <<DIFF
+```)
+file("change.diff").write(```diff
 diff --git a/x.txt b/x.txt
 index 1a2b3c4..5d6e7f8 100644
 --- a/x.txt
@@ -134,8 +134,8 @@ index 1a2b3c4..5d6e7f8 100644
 +new line
 +second added
 # note
-DIFF
-file compose.yaml <<DOCKERCOMPOSE
+```)
+file("compose.yaml").write(```dockercompose
 # note
 version: "3.9"
 services:
@@ -145,8 +145,8 @@ services:
     environment:
       - DEBUG=true
     command: ["nginx", "-g", "daemon off;"]
-DOCKERCOMPOSE
-file Dockerfile <<DOCKERFILE
+```)
+file("Dockerfile").write(```dockerfile
 # note
 FROM node:20 AS build
 WORKDIR /app
@@ -155,16 +155,16 @@ RUN --mount=type=cache,target=/root/.npm npm ci && echo "hi"
 ENV NODE_ENV=production PORT=8080
 EXPOSE 8080
 CMD ["node", "server.js"]
-DOCKERFILE
-file .env <<DOTENV
+```)
+file(".env").write(```dotenv
 # note
 export API_URL="https://example.com/path"
 DEBUG=true
 PORT=8080
 RETRIES=3.5
 GREETING='hello world'
-DOTENV
-file Program.fs <<FSHARP
+```)
+file("Program.fs").write(```fsharp
 // note
 module Demo
 open System
@@ -173,23 +173,23 @@ let rec fib (n: int) : int =
     else fib (n - 1) + fib (n - 2)
 let msg = sprintf "fib=%d" (fib 10)
 type Box = { Name: string; Count: int }
-FSHARP
-file COMMIT_EDITMSG <<GITCOMMIT
+```)
+file("COMMIT_EDITMSG").write(```gitcommit
 # comment
 feat(parser): add support for #42
 This body explains the change with "quotes" and 42.
 # Please enter the commit message
 # modified: src/main.c
-GITCOMMIT
-file git-rebase-todo <<GITREBASE
+```)
+file("git-rebase-todo").write(```gitrebase
 # note
 pick 1a2b3c4 Add parser
 reword 5d6e7f8 Fix docs
 exec npm test && echo "done"
 squash 9a8b7c6 More tests
 # comment
-GITREBASE
-file main.go <<GO
+```)
+file("main.go").write(```go
 // note
 package main
 import (
@@ -201,8 +201,8 @@ func main() {
     s := "hi\n"
     fmt.Printf("%s %d\n", strings.ToUpper(s), add(40, 2))
 }
-GO
-file Script.groovy <<GROOVY
+```)
+file("Script.groovy").write(```groovy
 // note
 package demo
 import groovy.transform.CompileStatic
@@ -212,8 +212,8 @@ class Box {
     int add(int x) { return x > 0 ? x + 42 : 0 }
     def greet() { "hi ${name}" }
 }
-GROOVY
-file view.hbs <<HANDLEBARS
+```)
+file("view.hbs").write(```handlebars
 {{! note }}
 {{#if user}}
 <div class="box" data-id="{{user.id}}">
@@ -222,8 +222,8 @@ file view.hbs <<HANDLEBARS
 {{else}}
   {{> partial}}
 {{/if}}
-HANDLEBARS
-file shader.hlsl <<HLSL
+```)
+file("shader.hlsl").write(```hlsl
 // note
 cbuffer Params : register(b0) { float4 color; };
 struct VSOut { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
@@ -231,8 +231,8 @@ float4 main(VSOut input) : SV_Target {
     float n = 1.0 + 0.5;
     return input.pos * color + n;
 }
-HLSL
-file index.html <<HTML
+```)
+file("index.html").write(```html
 <!DOCTYPE html>
 <html lang="en">
 <head><title>Demo</title></head>
@@ -241,23 +241,23 @@ file index.html <<HTML
   <script>const n = 42; console.log("hi", n);</script>
 </body>
 </html>
-HTML
-file .gitignore <<IGNORE
+```)
+file(".gitignore").write(```ignore
 # note
 *.log
 !important.log
 build/
 .env
 **/*.tmp
-IGNORE
-file config.ini <<INI
+```)
+file("config.ini").write(```ini
 ; note
 [server]
 host = "localhost"
 port = 8080
 debug = true
-INI
-file guide.instructions.md <<INSTRUCTIONS
+```)
+file("guide.instructions.md").write(```instructions
 ---
 applyTo: "**/*.ts"
 ---
@@ -266,8 +266,8 @@ applyTo: "**/*.ts"
 | --- | --- |
 | `semi` | **always** |
 > Never use *any* type. <!-- note -->
-INSTRUCTIONS
-file view.pug <<JADE
+```)
+file("view.pug").write(```jade
 doctype html
 html(lang="en")
   head
@@ -275,8 +275,8 @@ html(lang="en")
   body
     #main.box(class="x", data-id=42) Hello #{name}
     //- note
-JADE
-file Box.java <<JAVA
+```)
+file("Box.java").write(```java
 // note
 package demo;
 import java.util.List;
@@ -286,8 +286,8 @@ public class Box<T> {
     public String get() { return "hi" + n; }
     public static void main(String[] args) { System.out.println(new Box<>().get()); }
 }
-JAVA
-file app.js <<JAVASCRIPT
+```)
+file("app.js").write(```javascript
 // note
 import x from "./m.js";
 class Box extends Base {
@@ -296,8 +296,8 @@ class Box extends Base {
 }
 const fn = (a = 42) => a > 0 ? a + 1 : null;
 console.log(fn(1), x);
-JAVASCRIPT
-file App.jsx <<JSX
+```)
+file("App.jsx").write(```jsx
 // note
 import React from "react";
 export const App = ({ n = 42 }) => (
@@ -305,8 +305,8 @@ export const App = ({ n = 42 }) => (
     {n > 0 ? <span>{n}</span> : null}
   </div>
 );
-JSX
-file data.json <<JSON
+```)
+file("data.json").write(```json
 {
   "name": "demo",
   "count": 42,
@@ -315,8 +315,8 @@ file data.json <<JSON
   "nil": null,
   "items": [1, "x\n", {"nested": false}]
 }
-JSON
-file config.jsonc <<JSONC
+```)
+file("config.jsonc").write(```jsonc
 // note
 {
   /* block */
@@ -325,13 +325,13 @@ file config.jsonc <<JSONC
   "ok": true,
   "items": [1, 2.5] // line
 }
-JSONC
-file data.jsonl <<JSONL
+```)
+file("data.jsonl").write(```jsonl
 {"id": 1, "name": "a", "ok": true}
 {"id": 2, "name": "b", "score": 2.5}
 {"id": 3, "name": "c\nd", "ok": false}
-JSONL
-file main.jl <<JULIA
+```)
+file("main.jl").write(```julia
 # note
 module Demo
 export f
@@ -343,8 +343,8 @@ function f(n::Int)::Int
     return f(n - 1) + 42
 end
 end
-JULIA
-file paper.tex <<LATEX
+```)
+file("paper.tex").write(```latex
 % note
 \documentclass{article}
 \usepackage{amsmath}
@@ -355,8 +355,8 @@ file paper.tex <<LATEX
   \item First % comment
 \end{itemize}
 \end{document}
-LATEX
-file style.less <<LESS
+```)
+file("style.less").write(```less
 // note
 @base: #ff8800;
 .mixin(@x: 1px) { margin: @x; }
@@ -366,14 +366,14 @@ file style.less <<LESS
   &:hover { width: 100% / 2; }
   background: url("img.png") no-repeat !important;
 }
-LESS
-file app.log <<LOG
+```)
+file("app.log").write(```log
 2026-01-02 03:04:05.123 [INFO] Request 42 completed
 2026-01-02 03:04:06.000 [WARN] Retry "GET /api" failed
 2026-01-02 03:04:07.500 [ERROR] Exception: boom
 TRACE debug line with 3.14
-LOG
-file main.lua <<LUA
+```)
+file("main.lua").write(```lua
 -- note
 local function greet(name, ...)
     local t = {name, 42, true, 2.5}
@@ -383,8 +383,8 @@ local function greet(name, ...)
     return nil
 end
 print(greet("Ada"))
-LUA
-file Makefile <<MAKEFILE
+```)
+file("Makefile").write(```makefile
 # note
 CC ?= clang
 CFLAGS := -O2 -Wall
@@ -394,27 +394,27 @@ all: main.o util.o
     $(CC) $(CFLAGS) -c $< -o $@
 clean:
     rm -f main.o util.o
-MAKEFILE
-file README.md <<MARKDOWN
+```)
+file("README.md").write(```markdown
 # Heading **bold** *italic*
 ## Subheading
 `inline code` and [link](https://x)
 > quote with <!-- note -->
 - item one
 - item two
-MARKDOWN
-file math.md <<MARKDOWNMATH
+```)
+file("math.md").write(```markdownmath
 % note
 E = mc^2 + \frac{1}{2}
 \int_0^1 x^2 \, dx = \frac{1}{3}
 \sum_{i=1}^{n} i = \frac{n(n+1)}{2}
-MARKDOWNMATH
-file math.md <<MARKDOWN_LATEX_COMBINED
+```)
+file("math.md").write(```markdown_latex_combined
 # Heading **bold**
 $x^2 + \frac{1}{2}$ and \textbf{Hi}
 - `code` [link](https://x)
-MARKDOWN_LATEX_COMBINED
-file Box.m <<OBJECTIVEC
+```)
+file("Box.m").write(```objectivec
 // note
 #import <Foundation/Foundation.h>
 @interface Box : NSObject
@@ -424,8 +424,8 @@ file Box.m <<OBJECTIVEC
 @implementation Box
 - (NSString *)greet { return [NSString stringWithFormat:@"hi %d", self.n]; }
 @end
-OBJECTIVEC
-file Box.mm <<OBJECTIVECPP
+```)
+file("Box.mm").write(```objectivecpp
 // note
 #import <Foundation/Foundation.h>
 namespace box {
@@ -434,8 +434,8 @@ public:
     auto greet() const -> std::string { return "hi"; }
 };
 }
-OBJECTIVECPP
-file app.pl <<PERL
+```)
+file("app.pl").write(```perl
 #!/usr/bin/perl
 use strict;
 use warnings;
@@ -445,8 +445,8 @@ my @nums = (1, 2.5, 42);
 if ($name =~ /^[A-Z]\w+$/) {
     print "hi $name: $nums[0]\n";
 }
-PERL
-file index.php <<PHP
+```)
+file("index.php").write(```php
 declare(strict_types=1);
 // note
 function greet(string $n = "Ada"): string {
@@ -454,8 +454,8 @@ function greet(string $n = "Ada"): string {
     return "hi " . $n . " #{$items[0]}";
 }
 echo greet(42);
-PHP
-file script.ps1 <<POWERSHELL
+```)
+file("script.ps1").write(```powershell
 # note
 param([string]$Name = "Ada")
 function Get-Hi {
@@ -465,23 +465,23 @@ function Get-Hi {
     return $list.Count
 }
 Get-Hi
-POWERSHELL
-file task.prompt.md <<PROMPT
+```)
+file("task.prompt.md").write(```prompt
 # Release Prompt
 Run `npm test` then summarize the output.
 1. Check **errors**
 2. Report *warnings*
 See [docs][ref].
 [ref]: https://example.com/docs "Docs"
-PROMPT
-file app.properties <<PROPERTIES
+```)
+file("app.properties").write(```properties
 # note
 server.host = localhost
 server.port = 8080
 debug = true
 path = C:\\Users\\demo
-PROPERTIES
-file main.py <<PYTHON
+```)
+file("main.py").write(```python
 # note
 from dataclasses import dataclass
 @dataclass
@@ -490,8 +490,8 @@ class Box:
     count: int = 42
 def greet(box: Box) -> str:
     return f"hi {box.name!r} {box.count + 1}"
-PYTHON
-file main.r <<R
+```)
+file("main.r").write(```r
 # note
 square <- function(x) {
   if (x > 0) x * x else NULL
@@ -499,8 +499,8 @@ square <- function(x) {
 nums <- c(1L, 2.5, 42)
 msg <- "hi"
 paste(msg, square(nums[1]), sep = ", ") # comment
-R
-file main.raku <<RAKU
+```)
+file("main.raku").write(```raku
 # note
 my $name = "Ada";
 my @nums = 1, 2.5, 42;
@@ -508,8 +508,8 @@ sub greet($n) { return "hi $n" }
 if $name ~~ /^A/ {
     say greet($name), @nums[0]; # comment
 }
-RAKU
-file Index.cshtml <<RAZOR
+```)
+file("Index.cshtml").write(```razor
 @model Demo.Box
 @{
     var count = 42;
@@ -518,8 +518,8 @@ file Index.cshtml <<RAZOR
     @(Model.Count + 1) @* note *@
     @if (count > 0) { <span>@count</span> }
 </div>
-RAZOR
-file doc.rst <<RESTRUCTUREDTEXT
+```)
+file("doc.rst").write(```restructuredtext
 Title
 =====
 .. note::
@@ -527,8 +527,8 @@ Title
 - item one
 - item two
 :field: value
-RESTRUCTUREDTEXT
-file app.rb <<RUBY
+```)
+file("app.rb").write(```ruby
 # note
 class Box < Base
   attr_reader :name
@@ -539,8 +539,8 @@ class Box < Base
     "hi #{@name} #{42}" # comment
   end
 end
-RUBY
-file main.rs <<RUST
+```)
+file("main.rs").write(```rust
 use std::fmt;
 // note
 #[derive(Debug)]
@@ -549,8 +549,8 @@ impl<T: fmt::Display> Box<T> {
     fn show(&self) -> String { format!("hi {}", self.v) }
 }
 fn main() { let s = "hi\n"; let n: i32 = 42; println!("{} {}", s, n); }
-RUST
-file style.scss <<SCSS
+```)
+file("style.scss").write(```scss
 // note
 @use "sass:color";
 @mixin box($w: 1px) { width: $w; }
@@ -560,15 +560,15 @@ $color: #ff8800;
   color: color.adjust($color, $lightness: 10%) !important;
   &:focus { outline: none; }
 }
-SCSS
-file results.code-search <<SEARCHRESULT
+```)
+file("results.code-search").write(```searchresult
 # Query: hello\nworld
 # Flags: CaseSensitive
 src/main.py:
   1: print("hello")
   2: print("world") # note
-SEARCHRESULT
-file Shader.shader <<SHADERLAB
+```)
+file("Shader.shader").write(```shaderlab
 Shader "Custom/Box" {
   Properties {
     _Color ("Color", Color) = (1,1,1,1)
@@ -581,8 +581,8 @@ Shader "Custom/Box" {
     }
   }
 }
-SHADERLAB
-file script.sh <<SHELLSCRIPT
+```)
+file("script.sh").write(```shellscript
 #!/bin/sh
 # note
 f() {
@@ -592,8 +592,8 @@ f() {
 for file in *.txt; do
   f "$file" | tr a-z A-Z
 done
-SHELLSCRIPT
-file SKILL.md <<SKILL
+```)
+file("SKILL.md").write(```skill
 ---
 name: demo-skill
 description: "Use for **reviews**"
@@ -601,16 +601,16 @@ description: "Use for **reviews**"
 # Review Skill
 ~~Old~~ New *format*, \*escaped\* text.
 ![diagram](./diagram.png)
-SKILL
-file log.code-snippets <<SNIPPETS
+```)
+file("log.code-snippets").write(```snippets
 {
   "prefix": "log",
   "body": ["console.log(\"$1\");", "$0"],
   "scope": "javascript",
   "description": "Log \"${1:text}\"" // note
 }
-SNIPPETS
-file query.sql <<SQL
+```)
+file("query.sql").write(```sql
 -- note
 SELECT u.id, COUNT(*) AS "total"
 FROM users u
@@ -618,8 +618,8 @@ JOIN orders o ON o.user_id = u.id
 WHERE u.name LIKE 'A%' AND u.active = TRUE
 GROUP BY u.id
 ORDER BY u.id DESC;
-SQL
-file Box.swift <<SWIFT
+```)
+file("Box.swift").write(```swift
 // note
 import Foundation
 struct Box<T: Equatable> {
@@ -629,8 +629,8 @@ struct Box<T: Equatable> {
     }
 }
 let box = Box(name: "Ada")
-SWIFT
-file macro.sty <<TEX
+```)
+file("macro.sty").write(```tex
 % note
 \documentclass{article}
 \usepackage{amsmath}
@@ -638,8 +638,8 @@ file macro.sty <<TEX
 \section*{Hello}
 \textbf{Bold} $x^2 + \frac{1}{2}$
 \end{document}
-TEX
-file config.toml <<TOML
+```)
+file("config.toml").write(```toml
 # note
 title = "Demo"
 enabled = true
@@ -649,8 +649,8 @@ servers = [
 ]
 [limits]
 max = 3.5
-TOML
-file app.ts <<TYPESCRIPT
+```)
+file("app.ts").write(```typescript
 // note
 interface Box<T> { value: T }
 type Id = string | number;
@@ -659,8 +659,8 @@ const box: Box<number> = { value: 42 };
 function format(id: Id, mode = Mode.On): string {
   return mode === Mode.On ? `${id}` : "off";
 }
-TYPESCRIPT
-file App.tsx <<TSX
+```)
+file("App.tsx").write(```tsx
 // note
 import React from "react";
 type Props = { name?: string; count: number };
@@ -669,8 +669,8 @@ export const App: React.FC<Props> = ({ name = "Ada", count = 42 }) => (
     {count > 0 ? <span>{count}</span> : null}
   </div>
 );
-TSX
-file Module1.vb <<VB
+```)
+file("Module1.vb").write(```vb
 ' note
 Imports System
 Public Module Demo
@@ -681,8 +681,8 @@ Public Module Demo
         End Function
     End Class
 End Module
-VB
-file data.xml <<XML
+```)
+file("data.xml").write(```xml
 <?xml version="1.0"?>
 <!-- note -->
 <root id="1">
@@ -690,8 +690,8 @@ file data.xml <<XML
   <![CDATA[x < y]]>
   <empty/>
 </root>
-XML
-file style.xsl <<XSL
+```)
+file("style.xsl").write(```xsl
 <?xml version="1.0"?>
 <xsl:stylesheet version="1.0">
   <!-- note -->
@@ -699,8 +699,8 @@ file style.xsl <<XSL
     <xsl:value-of select="42"/>
   </xsl:template>
 </xsl:stylesheet>
-XSL
-file config.yaml <<YAML
+```)
+file("config.yaml").write(```yaml
 # note
 defaults: &base
   name: "demo"
@@ -709,8 +709,8 @@ defaults: &base
   list:
     - one
     - two
-YAML
-file main.zig <<ZIG
+```)
+file("main.zig").write(```zig
 const std = @import("std");
 // note
 const Point = struct {
@@ -721,4 +721,4 @@ pub fn main() !void {
     const n: u32 = 42;
     std.debug.print("hi {d}\n", .{n});
 }
-ZIG
+```)

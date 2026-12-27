@@ -1,6 +1,6 @@
 # platforms: linux, macos
-file note.txt "SeedText\n"
-sh <<SETUP
+file("note.txt").write("SeedText\n")
+sh(```sh
     set -e
     git init -q
     git symbolic-ref HEAD refs/heads/main
@@ -10,36 +10,36 @@ sh <<SETUP
     git config commit.gpgsign false
     git add -- note.txt
     git commit -qm Seed
-SETUP
-file note.txt "EditedText\n"
-settings {"scm.alwaysShowActions":true}
-launch note.txt --cols 164 --rows 48
-expect screen(.editor) "EditedText"
-type Ctrl+P ">Show Source Control"
-click .picker, text="Show Source Control"
-expect screen(.sidepanel.scm.changes) "note.txt"
-click .sidepanel.scm.changes, on-row="note.txt", text="+"
-expect screen(.sidepanel.scm.staged) "note.txt"
-click .sidepanel.scm, text="Commit"
-expect screen() "COMMIT_EDITMSG"
-expect screen(.editor) "Please enter the commit message"
-type Ctrl+W
-expect-all
-    expect screen() "Commit failed"
-    expect screen(.sidepanel.scm.staged) "note.txt"
-end
-click .sidepanel.scm, text="Commit"
-expect screen(.editor) "Please enter the commit message"
-type Home "ViaEdit"
-expect-all
-    expect screen(.editor) "ViaEdit"
-    expect screen(:2) "COMMIT_EDITMSG ●"
-end
-type Ctrl+S
-expect screen(:2) "COMMIT_EDITMSG ×"
-type Ctrl+W
-expect-all
-    expect screen(.sidepanel.scm.graph) "ViaEdit" --count 1
-    expect-not screen(.sidepanel.scm) "Staged Changes"
-    expect-not screen() "COMMIT_EDITMSG"
-end
+    ```)
+file("note.txt").write("EditedText\n")
+app.setSettings({"scm.alwaysShowActions":true})
+app.launch("note.txt", cols=164, rows=48)
+expect screen(.editor) contains "EditedText"
+app.type(key("Ctrl+P"), ">Show Source Control")
+screen(.picker).click("Show Source Control")
+expect screen(.sidepanel.scm.changes) contains "note.txt"
+screen(.sidepanel.scm.changes, onRow="note.txt").click("+")
+expect screen(.sidepanel.scm.staged) contains "note.txt"
+screen(.sidepanel.scm).click("Commit")
+expect screen() contains "COMMIT_EDITMSG"
+expect screen(.editor) contains "Please enter the commit message"
+app.press("Ctrl+W")
+expect {
+    screen() contains "Commit failed"
+    screen(.sidepanel.scm.staged) contains "note.txt"
+}
+screen(.sidepanel.scm).click("Commit")
+expect screen(.editor) contains "Please enter the commit message"
+app.type(key("Home"), "ViaEdit")
+expect {
+    screen(.editor) contains "ViaEdit"
+    screen(:2) contains "COMMIT_EDITMSG ●"
+}
+app.press("Ctrl+S")
+expect screen(:2) contains "COMMIT_EDITMSG ×"
+app.press("Ctrl+W")
+expect {
+    screen(.sidepanel.scm.graph).count("ViaEdit") == 1
+    screen(.sidepanel.scm).visible and screen(.sidepanel.scm) not contains "Staged Changes"
+    screen() not contains "COMMIT_EDITMSG"
+}

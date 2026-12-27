@@ -1,10 +1,10 @@
-file persist-first.txt "FirstPersistText\n"
-file persist-second.txt "SecondPersistText\n"
-launch persist-first.txt persist-second.txt --session
-expect screen() "SecondPersistText"
-type Alt+Q
-expect app() stopped
+file("persist-first.txt").write("FirstPersistText\n")
+file("persist-second.txt").write("SecondPersistText\n")
+app.launch("persist-first.txt", "persist-second.txt", session=true)
+expect screen() contains "SecondPersistText"
+app.press("Alt+Q")
+expect app.stopped
 
-launch --session
-expect screen() "persist-first.txt"
-expect screen() "SecondPersistText"
+app.launch(session=true)
+expect screen() contains "persist-first.txt"
+expect screen() contains "SecondPersistText"

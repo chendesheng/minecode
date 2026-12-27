@@ -1,5 +1,5 @@
-file note.txt "SeedText\n"
-sh <<SETUP
+file("note.txt").write("SeedText\n")
+sh(```sh
     set -e
     git init -q
     git symbolic-ref HEAD refs/heads/main
@@ -9,40 +9,40 @@ sh <<SETUP
     git config commit.gpgsign false
     git add -- note.txt
     git commit -qm Seed
-SETUP
-file note.txt "EditedText\n"
-settings {"scm.alwaysShowActions":true}
-launch note.txt --cols 164 --rows 48
-expect screen(.editor) "EditedText"
-type Ctrl+P ">Show Source Control"
-click .picker, text="Show Source Control"
-expect screen(.sidepanel.scm.changes) "note.txt"
-click .sidepanel.scm.changes, text="note.txt"
-expect-all
-    expect screen(.editor) "SeedText"
-    expect screen(.editor) "EditedText"
-end
-click .sidepanel.scm.changes, on-row="note.txt", text="+"
-expect screen(.sidepanel.scm.staged) "note.txt"
-file note.txt "ThirdVersion\n"
-expect screen(.sidepanel.scm) "note.txt" --count 2
-click .sidepanel.scm.changes, text="note.txt"
-expect-all
-    expect screen(.editor) "EditedText"
-    expect screen(.editor) "ThirdVersion"
-    expect-not screen(.editor) "SeedText"
-end
-click .sidepanel.scm.staged, text="note.txt"
-expect-all
-    expect screen(.editor) "SeedText"
-    expect screen(.editor) "EditedText"
-    expect-not screen(.editor) "ThirdVersion"
-end
-file extra.txt "another new file\n"
-expect screen(.sidepanel.scm.changes) "extra.txt"
-click .sidepanel.scm.changes, text="note.txt"
-expect-all
-    expect screen(.editor) "EditedText"
-    expect screen(.editor) "ThirdVersion"
-    expect-not screen(.editor) "SeedText"
-end
+    ```)
+file("note.txt").write("EditedText\n")
+app.setSettings({"scm.alwaysShowActions":true})
+app.launch("note.txt", cols=164, rows=48)
+expect screen(.editor) contains "EditedText"
+app.type(key("Ctrl+P"), ">Show Source Control")
+screen(.picker).click("Show Source Control")
+expect screen(.sidepanel.scm.changes) contains "note.txt"
+screen(.sidepanel.scm.changes).click("note.txt")
+expect {
+    screen(.editor) contains "SeedText"
+    screen(.editor) contains "EditedText"
+}
+screen(.sidepanel.scm.changes, onRow="note.txt").click("+")
+expect screen(.sidepanel.scm.staged) contains "note.txt"
+file("note.txt").write("ThirdVersion\n")
+expect screen(.sidepanel.scm).count("note.txt") == 2
+screen(.sidepanel.scm.changes).click("note.txt")
+expect {
+    screen(.editor) contains "EditedText"
+    screen(.editor) contains "ThirdVersion"
+    screen(.editor) not contains "SeedText"
+}
+screen(.sidepanel.scm.staged).click("note.txt")
+expect {
+    screen(.editor) contains "SeedText"
+    screen(.editor) contains "EditedText"
+    screen(.editor) not contains "ThirdVersion"
+}
+file("extra.txt").write("another new file\n")
+expect screen(.sidepanel.scm.changes) contains "extra.txt"
+screen(.sidepanel.scm.changes).click("note.txt")
+expect {
+    screen(.editor) contains "EditedText"
+    screen(.editor) contains "ThirdVersion"
+    screen(.editor) not contains "SeedText"
+}

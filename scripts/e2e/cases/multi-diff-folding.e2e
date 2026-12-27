@@ -1,6 +1,6 @@
-settings {"diffEditor.renderSideBySide":true,"scm.alwaysShowActions":true,"multiDiffEditor.experimental.variant":"noCards","multiDiffEditor.experimental.fileList":false}
-file start.txt "Start here\n"
-sh <<SETUP
+app.setSettings({"diffEditor.renderSideBySide":true,"scm.alwaysShowActions":true,"multiDiffEditor.experimental.variant":"noCards","multiDiffEditor.experimental.fileList":false})
+file("start.txt").write("Start here\n")
+sh(```sh
     set -e
     git init -q
     git config core.autocrlf false
@@ -20,40 +20,40 @@ sh <<SETUP
             for (i=1; i<=20; i++) print (i==line ? "EDIT" : "doc") f "-row" i
         }' > "review$j.txt"
     done
-SETUP
-launch start.txt --cols 144 --rows 32
-expect screen(.editor) "Start here"
-type Ctrl+P ">Show Source Control"
-click .picker, text="Show Source Control"
-expect screen(.sidebar) "review08"
-click .sidebar, on-row="Changes", text="▤"
-expect screen(.editor) "EDIT02-row20"
+    ```)
+app.launch("start.txt", cols=144, rows=32)
+expect screen(.editor) contains "Start here"
+app.type(key("Ctrl+P"), ">Show Source Control")
+screen(.picker).click("Show Source Control")
+expect screen(.sidebar) contains "review08"
+screen(.sidebar, onRow="Changes").click("▤")
+expect screen(.editor) contains "EDIT02-row20"
 # The count takes a double click. The Show all button takes a single click.
-click .editor, text="16 hidden lines"
-expect screen(.editor) "16 hidden lines"
-click .editor, on-row="16 hidden lines", text="Show all"
-expect-not screen(.editor) "16 hidden lines"
+screen(.editor).click("16 hidden lines")
+expect screen(.editor) contains "16 hidden lines"
+screen(.editor, onRow="16 hidden lines").click("Show all")
+expect screen(.editor) not contains "16 hidden lines"
 # Each wheel report scrolls three lines; leave enough headroom to reach the
 # top after load-dependent virtualization adjustments move the start position.
-scroll .editor, text="review" up 60
-expect screen(.editor) "doc02-row11"
-scroll .editor, text="review" up 60
-expect screen(.editor) "doc02-row1"
-click .editor, on-row="doc02-row1", text="▾"
-expect screen(.editor) "16 hidden lines"
-expect-not screen(.editor) "doc02-row11"
-expect screen(.editor) "EDIT02-row20"
+screen(.editor).scroll("review", "up", 60)
+expect screen(.editor) contains "doc02-row11"
+screen(.editor).scroll("review", "up", 60)
+expect screen(.editor) contains "doc02-row1"
+screen(.editor, onRow="doc02-row1").click("▾")
+expect screen(.editor) contains "16 hidden lines"
+expect screen(.editor) not contains "doc02-row11"
+expect screen(.editor) contains "EDIT02-row20"
 # Move focus off review02 so the virtualized list can recycle its editors.
-click .editor, text="EDIT01-row1"
-expect screen(.editor) "EDIT02-row20"
-expect-not screen(.editor) "doc02-row11"
-scroll .editor, text="EDIT01-row1" down 60
-expect screen(.editor) "EDIT08-row1"
-expect-not screen(.editor) "EDIT02-row20"
-scroll .editor, text="review08.txt" up 60
-expect-all
-    expect screen(.editor) "review02.txt"
-    expect screen(.editor) "EDIT02-row20"
-    expect screen(.editor) "16 hidden lines"
-    expect-not screen(.editor) "doc02-row11"
-end
+screen(.editor).click("EDIT01-row1")
+expect screen(.editor) contains "EDIT02-row20"
+expect screen(.editor) not contains "doc02-row11"
+screen(.editor).scroll("EDIT01-row1", "down", 60)
+expect screen(.editor) contains "EDIT08-row1"
+expect screen(.editor) not contains "EDIT02-row20"
+screen(.editor).scroll("review08.txt", "up", 60)
+expect {
+    screen(.editor) contains "review02.txt"
+    screen(.editor) contains "EDIT02-row20"
+    screen(.editor) contains "16 hidden lines"
+    screen(.editor) not contains "doc02-row11"
+}

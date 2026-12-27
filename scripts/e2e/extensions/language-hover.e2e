@@ -1,11 +1,11 @@
-install-extension fixtures/language-features.vsix --proposed-api
-file example.json "{}\n"
-launch example.json
-expect extension-host() ready
-expect screen(.editor) ":{}"
-type Ctrl+P ">Show or Focus Hover"
-expect screen(.picker) "Show or focus the editor hover"
-type Enter
-expect screen() "fixture hover"
-type Escape
-expect-not screen() "fixture hover"
+app.installExtension("fixtures/language-features.vsix", proposedApi=true)
+file("example.json").write("{}\n")
+app.launch("example.json")
+expect app.extensionHost.ready
+expect screen(.editor) contains ":{}"
+app.type(key("Ctrl+P"), ">Show or Focus Hover")
+expect screen(.picker) contains "Show or focus the editor hover"
+app.press("Enter")
+expect screen() contains "fixture hover"
+app.press("Escape")
+expect screen() not contains "fixture hover"

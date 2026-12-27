@@ -1,6 +1,6 @@
 # platforms: linux, macos
-file sample.txt "ExternalCliFixture\n"
-sh <<SETUP
+file("sample.txt").write("ExternalCliFixture\n")
+sh(```sh
     set -e
     cat > "../bin/gh" <<'CLI'
     #!/bin/sh
@@ -11,14 +11,14 @@ sh <<SETUP
     while :; do sleep 1; done
     CLI
     chmod 700 "../bin/gh"
-SETUP
-launch sample.txt
-expect screen() "ExternalCliFixture"
-type Ctrl+P ">Publish to GitHub"
-expect screen(.picker) "Publish to GitHub"
-type Enter
-expect screen() "cli-fixture-ready"
-expect file("args") equals "repo\ncreate\n"
-sh "test \"$(cat cwd)\" = \"$PWD\""
-type Ctrl+C
-expect file("stopped") equals "stopped\n" --timeout 10
+    ```)
+app.launch("sample.txt")
+expect screen() contains "ExternalCliFixture"
+app.type(key("Ctrl+P"), ">Publish to GitHub")
+expect screen(.picker) contains "Publish to GitHub"
+app.press("Enter")
+expect screen() contains "cli-fixture-ready"
+expect file("args").text == "repo\ncreate\n"
+sh("test \"$(cat cwd)\" = \"$PWD\"")
+app.press("Ctrl+C")
+expect(timeout=10s) file("stopped").text == "stopped\n"

@@ -1,15 +1,15 @@
-file broken.cjs "function f() {\n    return 1;\n}\n"
-launch broken.cjs
-expect extension-host() ready
-expect screen(.status) "JavaScript"
-type Ctrl+Home Down Down End Backspace
-expect screen(:2) "broken.cjs ●"
-type Ctrl+P ">Toggle Problems"
-expect screen(.picker) "Toggle Problems"
-type Enter
-expect screen() "'}' expected" --timeout 60
-type Ctrl+P ">Toggle Problems"
-expect screen(.picker) "Toggle Problems"
-type Enter
-type "}"
-expect screen(.status) "✖ 0"
+file("broken.cjs").write("function f() {\n    return 1;\n}\n")
+app.launch("broken.cjs")
+expect app.extensionHost.ready
+expect screen(.status) contains "JavaScript"
+app.press("Ctrl+Home", "Down", "Down", "End", "Backspace")
+expect screen(:2) contains "broken.cjs ●"
+app.type(key("Ctrl+P"), ">Toggle Problems")
+expect screen(.picker) contains "Toggle Problems"
+app.press("Enter")
+expect(timeout=60s) screen() contains "'}' expected"
+app.type(key("Ctrl+P"), ">Toggle Problems")
+expect screen(.picker) contains "Toggle Problems"
+app.press("Enter")
+app.type("}")
+expect screen(.status) contains "✖ 0"

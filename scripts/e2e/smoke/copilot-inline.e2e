@@ -1,51 +1,51 @@
 # The deterministic LSP fixture records public protocol notifications.
-file example.py ""
-launch example.py --no-workspace --cols 180
-expect file("logs/copilot-events") contains "initialize"
-type "val"
-expect file("logs/copilot-events") contains "shown val = 42"
-type "ue"
-expect file("logs/copilot-events") contains "focused" "changed value" "shown value = 42"
-type Tab
-expect file("logs/copilot-events") contains "github.copilot.didAcceptCompletionItem fixture"
-type Ctrl+S
-expect file("example.py") equals "value = 42"
-type Ctrl+P ">Undo"
-expect screen(.picker) "Undo"
-type Enter Ctrl+S
-expect file("example.py") equals "value"
-type Left Right
-expect file("logs/copilot-events") contains "shownEdit const value = 1"
-expect screen(.status) "edit suggestion"
-type Tab Ctrl+S
-expect file("example.py") equals "const value = 1"
-expect file("logs/copilot-events") contains "github.copilot.didAcceptNextEditSuggestionItem fixture-nes"
-type Ctrl+P ">Undo"
-expect screen(.picker) "Undo"
-type Enter Ctrl+S
-expect file("example.py") equals "value"
-type Left Right
-expect file("logs/copilot-events") matches "(?s)fixture-nes.*shownEdit const value = 1"
-type Escape
-expect file("logs/copilot-events") contains "github.copilot.didIgnoreNextEditSuggestionItem"
-type Left Right
-expect file("logs/copilot-events") matches "(?s)didIgnoreNextEditSuggestionItem.*shownEdit const "
-type Tab
-expect screen(.status) "Col 1"
-expect file("example.py") equals "value"
-type Tab Ctrl+S
-expect file("example.py") equals "const value"
-type Ctrl+P ">Undo"
-expect screen(.picker) "Undo"
-type Enter Ctrl+S
-expect file("example.py") equals "value"
-type Home "+"
-expect file("logs/copilot-events") contains "shown + 2 + value"
-type Tab Ctrl+S
-expect file("example.py") equals "+ 2 + value"
-type Ctrl+P ">Undo"
-expect screen(.picker) "Undo"
-type Enter Ctrl+S
-expect file("example.py") equals "+value"
-type Alt+Q
-expect app() stopped
+file("example.py").write("")
+app.launch("example.py", noWorkspace=true, cols=180)
+expect file("logs/copilot-events").text contains "initialize"
+app.type("val")
+expect file("logs/copilot-events").text contains "shown val = 42"
+app.type("ue")
+expect file("logs/copilot-events").text contains "focused" and file("logs/copilot-events").text contains "changed value" and file("logs/copilot-events").text contains "shown value = 42"
+app.press("Tab")
+expect file("logs/copilot-events").text contains "github.copilot.didAcceptCompletionItem fixture"
+app.press("Ctrl+S")
+expect file("example.py").text == "value = 42"
+app.type(key("Ctrl+P"), ">Undo")
+expect screen(.picker) contains "Undo"
+app.press("Enter", "Ctrl+S")
+expect file("example.py").text == "value"
+app.press("Left", "Right")
+expect file("logs/copilot-events").text contains "shownEdit const value = 1"
+expect screen(.status) contains "edit suggestion"
+app.press("Tab", "Ctrl+S")
+expect file("example.py").text == "const value = 1"
+expect file("logs/copilot-events").text contains "github.copilot.didAcceptNextEditSuggestionItem fixture-nes"
+app.type(key("Ctrl+P"), ">Undo")
+expect screen(.picker) contains "Undo"
+app.press("Enter", "Ctrl+S")
+expect file("example.py").text == "value"
+app.press("Left", "Right")
+expect file("logs/copilot-events").text matches "(?s)fixture-nes.*shownEdit const value = 1"
+app.press("Escape")
+expect file("logs/copilot-events").text contains "github.copilot.didIgnoreNextEditSuggestionItem"
+app.press("Left", "Right")
+expect file("logs/copilot-events").text matches "(?s)didIgnoreNextEditSuggestionItem.*shownEdit const "
+app.press("Tab")
+expect screen(.status) contains "Col 1"
+expect file("example.py").text == "value"
+app.press("Tab", "Ctrl+S")
+expect file("example.py").text == "const value"
+app.type(key("Ctrl+P"), ">Undo")
+expect screen(.picker) contains "Undo"
+app.press("Enter", "Ctrl+S")
+expect file("example.py").text == "value"
+app.type(key("Home"), "+")
+expect file("logs/copilot-events").text contains "shown + 2 + value"
+app.press("Tab", "Ctrl+S")
+expect file("example.py").text == "+ 2 + value"
+app.type(key("Ctrl+P"), ">Undo")
+expect screen(.picker) contains "Undo"
+app.press("Enter", "Ctrl+S")
+expect file("example.py").text == "+value"
+app.press("Alt+Q")
+expect app.stopped

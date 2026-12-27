@@ -1,102 +1,102 @@
 # platforms: linux, macos
 # Two distant changes in the same file distinguish hunk actions from file actions.
-file whole.txt "whole before\n"
-file hunks.txt "keep before\nline two\nline three\nline four\nline five\nline six\nline seven\nline eight\nleave before\n"
-sh <<SETUP
+file("whole.txt").write("whole before\n")
+file("hunks.txt").write("keep before\nline two\nline three\nline four\nline five\nline six\nline seven\nline eight\nleave before\n")
+sh(```sh
     set -e
     git init -q
     git config user.name "E2E Fixture"
     git config user.email e2e@example.invalid
     git add -- whole.txt hunks.txt
     git commit -q -m "Seed changes"
-SETUP
-file whole.txt "whole after\n"
-file hunks.txt "keep after\nline two\nline three\nline four\nline five\nline six\nline seven\nline eight\nleave after\n"
-settings {"scm.alwaysShowActions":true}
-launch whole.txt --cols 180 --rows 45
-expect screen(.editor) "whole after"
-type Ctrl+P ">Show Source Control"
-click .picker, text="Show Source Control"
-click .sidepanel.scm, on-row="whole.txt", text="+"
-expect-all
-    expect screen(.sidepanel.scm.staged) "whole.txt"
-    expect screen(.sidepanel.scm.changes) "hunks.txt"
-    expect-not screen(.sidepanel.scm.changes) "whole.txt"
-end
-click .sidepanel.scm, on-row="whole.txt", text="−"
-expect-all
-    expect screen(.sidepanel.scm.changes) "whole.txt"
-    expect-not screen(.sidepanel.scm) "Staged Changes"
-end
-click .sidepanel.scm, on-row="whole.txt", text="+"
-expect screen(.sidepanel.scm.staged) "whole.txt"
-expect screen(.sidepanel.scm, on-row="whole.txt") "−"
-click .sidepanel.scm, text="hunks.txt"
-expect-all
-    expect screen(.editor) "keep before"
-    expect screen(.editor) "keep after"
-    expect screen(.editor) "leave before"
-    expect screen(.editor) "leave after"
-end
-click .editor, text="keep after"
-click .editor, on-row="keep after", text="+"
-expect-all
-    expect screen(.sidepanel.scm.staged) "hunks.txt"
-    expect screen(.sidepanel.scm.changes) "hunks.txt"
-    expect screen(.sidepanel.scm) "hunks.txt" --count 2
-    expect-not screen(.editor) "keep before"
-    expect screen(.editor) "leave before"
-end
+    ```)
+file("whole.txt").write("whole after\n")
+file("hunks.txt").write("keep after\nline two\nline three\nline four\nline five\nline six\nline seven\nline eight\nleave after\n")
+app.setSettings({"scm.alwaysShowActions":true})
+app.launch("whole.txt", cols=180, rows=45)
+expect screen(.editor) contains "whole after"
+app.type(key("Ctrl+P"), ">Show Source Control")
+screen(.picker).click("Show Source Control")
+screen(.sidepanel.scm, onRow="whole.txt").click("+")
+expect {
+    screen(.sidepanel.scm.staged) contains "whole.txt"
+    screen(.sidepanel.scm.changes) contains "hunks.txt"
+    screen(.sidepanel.scm.changes).visible and screen(.sidepanel.scm.changes) not contains "whole.txt"
+}
+screen(.sidepanel.scm, onRow="whole.txt").click("−")
+expect {
+    screen(.sidepanel.scm.changes) contains "whole.txt"
+    screen(.sidepanel.scm).visible and screen(.sidepanel.scm) not contains "Staged Changes"
+}
+screen(.sidepanel.scm, onRow="whole.txt").click("+")
+expect screen(.sidepanel.scm.staged) contains "whole.txt"
+expect screen(.sidepanel.scm, onRow="whole.txt") contains "−"
+screen(.sidepanel.scm).click("hunks.txt")
+expect {
+    screen(.editor) contains "keep before"
+    screen(.editor) contains "keep after"
+    screen(.editor) contains "leave before"
+    screen(.editor) contains "leave after"
+}
+screen(.editor).click("keep after")
+screen(.editor, onRow="keep after").click("+")
+expect {
+    screen(.sidepanel.scm.staged) contains "hunks.txt"
+    screen(.sidepanel.scm.changes) contains "hunks.txt"
+    screen(.sidepanel.scm).count("hunks.txt") == 2
+    screen(.editor) not contains "keep before"
+    screen(.editor) contains "leave before"
+}
 
-click .sidepanel.scm.staged, text="hunks.txt"
-expect-all
-    expect screen(.editor) "keep before"
-    expect screen(.editor) "keep after"
-    expect-not screen(.editor) "leave after"
-end
-click .sidepanel.scm.changes, text="hunks.txt"
-click .editor, text="leave after"
-click .editor, on-row="leave after", text="+"
-expect-all
-    expect screen(.sidepanel.scm.staged) "hunks.txt"
-    expect-not screen(.sidepanel.scm.changes) "hunks.txt"
-end
-click .sidepanel.scm.staged, text="hunks.txt"
-expect-all
-    expect screen(.editor) "keep before"
-    expect screen(.editor) "leave after"
-end
-click .editor, text="leave after" --right
-expect screen(.context-menu) "Unstage Selected Ranges"
-click .context-menu, text="Unstage Selected Ranges"
-expect-all
-    expect screen(.sidepanel.scm.staged) "hunks.txt"
-    expect screen(.sidepanel.scm.changes) "hunks.txt"
-    expect screen(.editor) "keep before"
-    expect-not screen(.editor) "leave after"
-end
-click .sidepanel.scm.input, text="Message"
-type "Ship"
-expect screen(.sidepanel.scm.input) "Ship"
-click .sidepanel.scm, text="Commit"
-expect screen(.sidepanel.scm.graph) "◉ Ship"
-expect-all
-    expect screen(.sidepanel.scm.changes) "hunks.txt"
-    expect-not screen(.sidepanel.scm) "Staged Changes"
-    expect-not screen(.sidepanel.scm.input) "Ship"
-end
-click .sidepanel.scm.graph, text="Ship"
-type Right
-expect screen(.sidepanel.scm.graph) "whole.txt"
-click .sidepanel.scm.graph, text="whole.txt"
-expect-all
-    expect screen(.editor) "whole before"
-    expect screen(.editor) "whole after"
-end
+screen(.sidepanel.scm.staged).click("hunks.txt")
+expect {
+    screen(.editor) contains "keep before"
+    screen(.editor) contains "keep after"
+    screen(.editor) not contains "leave after"
+}
+screen(.sidepanel.scm.changes).click("hunks.txt")
+screen(.editor).click("leave after")
+screen(.editor, onRow="leave after").click("+")
+expect {
+    screen(.sidepanel.scm.staged) contains "hunks.txt"
+    screen(.sidepanel.scm.changes).visible and screen(.sidepanel.scm.changes) not contains "hunks.txt"
+}
+screen(.sidepanel.scm.staged).click("hunks.txt")
+expect {
+    screen(.editor) contains "keep before"
+    screen(.editor) contains "leave after"
+}
+screen(.editor).click("leave after", button="right")
+expect screen(.context-menu) contains "Unstage Selected Ranges"
+screen(.context-menu).click("Unstage Selected Ranges")
+expect {
+    screen(.sidepanel.scm.staged) contains "hunks.txt"
+    screen(.sidepanel.scm.changes) contains "hunks.txt"
+    screen(.editor) contains "keep before"
+    screen(.editor) not contains "leave after"
+}
+screen(.sidepanel.scm.input).click("Message")
+app.type("Ship")
+expect screen(.sidepanel.scm.input) contains "Ship"
+screen(.sidepanel.scm).click("Commit")
+expect screen(.sidepanel.scm.graph) contains "◉ Ship"
+expect {
+    screen(.sidepanel.scm.changes) contains "hunks.txt"
+    screen(.sidepanel.scm).visible and screen(.sidepanel.scm) not contains "Staged Changes"
+    screen(.sidepanel.scm.input).visible and screen(.sidepanel.scm.input) not contains "Ship"
+}
+screen(.sidepanel.scm.graph).click("Ship")
+app.press("Right")
+expect screen(.sidepanel.scm.graph) contains "whole.txt"
+screen(.sidepanel.scm.graph).click("whole.txt")
+expect {
+    screen(.editor) contains "whole before"
+    screen(.editor) contains "whole after"
+}
 # The outstanding working-tree row also names hunks.txt.
-click .sidepanel.scm.graph, text="hunks.txt"
-expect-all
-    expect screen(.editor) "keep before"
-    expect screen(.editor) "keep after"
-    expect-not screen(.editor) "leave after"
-end
+screen(.sidepanel.scm.graph).click("hunks.txt")
+expect {
+    screen(.editor) contains "keep before"
+    screen(.editor) contains "keep after"
+    screen(.editor) not contains "leave after"
+}

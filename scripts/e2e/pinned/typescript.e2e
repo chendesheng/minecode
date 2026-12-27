@@ -1,20 +1,20 @@
-file diagnostic.ts "const value: number = \"bad\";\n"
-file tsconfig.json <<JSON
+file("diagnostic.ts").write("const value: number = \"bad\";\n")
+file("tsconfig.json").write(```json
 {"compilerOptions": {"strict": true}, "files": ["diagnostic.ts"]}
-JSON
-launch diagnostic.ts
-expect screen(.status) "TypeScript"
-type Ctrl+P ">Toggle Problems"
-expect screen(.picker) "Toggle Problems"
-type Enter
-expect screen() "is not assignable" --timeout 45
+```)
+app.launch("diagnostic.ts")
+expect screen(.status) contains "TypeScript"
+app.type(key("Ctrl+P"), ">Toggle Problems")
+expect screen(.picker) contains "Toggle Problems"
+app.press("Enter")
+expect(timeout=45s) screen() contains "is not assignable"
 
-click text="const value: number"
-type Ctrl+A
-type "const value: number = 42;"
-type Enter Ctrl+S
-expect file("diagnostic.ts") equals "const value: number = 42;\n"
-expect-all --timeout 45
-    expect-not screen() "is not assignable"
-    expect screen(.status) "✖ 0"
-end
+screen().click("const value: number")
+app.press("Ctrl+A")
+app.type("const value: number = 42;")
+app.press("Enter", "Ctrl+S")
+expect file("diagnostic.ts").text == "const value: number = 42;\n"
+expect(timeout=45s) {
+    screen() not contains "is not assignable"
+    screen(.status) contains "✖ 0"
+}

@@ -1,4 +1,4 @@
-sh <<SETUP
+sh(```sh
     set -e
     git init -q
     git symbolic-ref HEAD refs/heads/main
@@ -13,47 +13,47 @@ sh <<SETUP
     git add tracked.txt
     git commit -q -m initial
     git push -q -u origin main
-SETUP
-sh <<PEER
+    ```)
+sh(```sh
     set -e
     git clone -q .git/e2e-origin.git .git/peer
     git remote add other .git/e2e-origin.git
     printf 'PeerText\n' > .git/peer/tracked.txt
     git -C .git/peer -c user.name=Peer -c user.email=peer@example.invalid -c commit.gpgsign=false commit -qam Incoming
     git -C .git/peer push -q origin main
-PEER
-launch tracked.txt --cols 164 --rows 48
-expect screen(.editor) "one"
-type Ctrl+P ">Show Source Control" Enter
-expect screen(.sidepanel.scm.graph) "initial"
-type Ctrl+P ">Git: Fetch" Enter
-expect-all
-    expect screen() "Select a remote to fetch"
-    expect screen() "Fetch From All Remotes"
-    expect screen() "origin"
-    expect screen() "other"
-end
-type Escape
-expect-all
-    expect-not screen() "Select a remote to fetch"
-    expect-not screen(.status) "1↓"
-end
-type Ctrl+P ">Git: Fetch" Enter
-expect screen() "Select a remote to fetch"
-type Enter
-expect screen(.status) "1↓"
-expect screen(.editor) "one"
-type Ctrl+P ">Git: Pull (Rebase)" Enter
-expect-all
-    expect screen(.editor) "PeerText"
-    expect screen(.sidepanel.scm.graph) "Incoming"
-    expect-not screen(.status) "1↓"
-end
-sh <<LOCAL
+    ```)
+app.launch("tracked.txt", cols=164, rows=48)
+expect screen(.editor) contains "one"
+app.type(key("Ctrl+P"), ">Show Source Control", key("Enter"))
+expect screen(.sidepanel.scm.graph) contains "initial"
+app.type(key("Ctrl+P"), ">Git: Fetch", key("Enter"))
+expect {
+    screen() contains "Select a remote to fetch"
+    screen() contains "Fetch From All Remotes"
+    screen() contains "origin"
+    screen() contains "other"
+}
+app.press("Escape")
+expect {
+    screen() not contains "Select a remote to fetch"
+    screen(.status) not contains "1↓"
+}
+app.type(key("Ctrl+P"), ">Git: Fetch", key("Enter"))
+expect screen() contains "Select a remote to fetch"
+app.press("Enter")
+expect screen(.status) contains "1↓"
+expect screen(.editor) contains "one"
+app.type(key("Ctrl+P"), ">Git: Pull (Rebase)", key("Enter"))
+expect {
+    screen(.editor) contains "PeerText"
+    screen(.sidepanel.scm.graph) contains "Incoming"
+    screen(.status) not contains "1↓"
+}
+sh(```sh
     set -e
     git commit --allow-empty -qm LocalTip
-LOCAL
-expect screen(.status) "1↑"
-type Ctrl+P ">Git: Push (Follow Tags)" Enter
-expect-not screen(.status) "1↑"
-expect-not screen(.status) "Push failed"
+    ```)
+expect screen(.status) contains "1↑"
+app.type(key("Ctrl+P"), ">Git: Push (Follow Tags)", key("Enter"))
+expect screen(.status) not contains "1↑"
+expect screen(.status) not contains "Push failed"

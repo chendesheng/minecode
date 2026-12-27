@@ -1,22 +1,22 @@
-install-extension fixtures/quick-input.vsix
-install-extension fixtures/command-client.vsix
-file sample.txt "Choose a value\n"
-file request.json <<JSON
+app.installExtension("fixtures/quick-input.vsix")
+app.installExtension("fixtures/command-client.vsix")
+file("sample.txt").write("Choose a value\n")
+file("request.json").write(```json
 {"extension":"minecode.quick-input-fixture","command":"fixture.inputBox"}
-JSON
-launch sample.txt
-expect extension-host() ready
-type Ctrl+P ">Run Fixture Command"
-expect screen(.picker) "Run Fixture Command"
-type Enter
-expect screen() "invalid"
-type Ctrl+A "valid"
-type Enter
-expect file("result.json") equals "\"valid\""
-file request.json <<JSON
+```)
+app.launch("sample.txt")
+expect app.extensionHost.ready
+app.type(key("Ctrl+P"), ">Run Fixture Command")
+expect screen(.picker) contains "Run Fixture Command"
+app.press("Enter")
+expect screen() contains "invalid"
+app.type(key("Ctrl+A"), "valid")
+app.press("Enter")
+expect file("result.json").text == "\"valid\""
+file("request.json").write(```json
 {"extension":"minecode.quick-input-fixture","command":"fixture.cancelPick"}
-JSON
-type Ctrl+P ">Run Fixture Command"
-expect screen(.picker) "Run Fixture Command"
-type Enter
-expect file("result.json") equals "true"
+```)
+app.type(key("Ctrl+P"), ">Run Fixture Command")
+expect screen(.picker) contains "Run Fixture Command"
+app.press("Enter")
+expect file("result.json").text == "true"

@@ -213,10 +213,10 @@ pub const Fixture = struct {
         const builder = try cwd().realPathFileAlloc(f.io, "host/package-fixture.mjs", f.a);
         _ = try f.command(f.a, &.{ "bun", builder, name, target }, timeout);
     }
-    pub fn install(f: *Fixture, step: dsl.Step, remaining: f64) !void {
+    pub fn install(f: *Fixture, raw_spec: Str, proposed: bool, timeout_s: ?f64, remaining: f64) !void {
         const a = f.a;
-        const timeout = @min(step.timeout orelse 120, remaining);
-        var spec = step.args[0];
+        const timeout = @min(timeout_s orelse 120, remaining);
+        var spec = raw_spec;
         var parts = mem.splitScalar(u8, spec, '@');
         var id = parts.first();
         var version = parts.next();
@@ -245,7 +245,7 @@ pub const Fixture = struct {
             const sep = mem.findScalarLast(u8, entry, '@') orelse continue;
             if (!std.ascii.eqlIgnoreCase(entry[0..sep], id)) continue;
             if (version) |v| if (!dsl.eq(v, "prerelease") and !dsl.eq(v, entry[sep + 1 ..])) continue;
-            if (step.proposed) try f.proposals.append(a, try fmt(a, "--enable-proposed-api={s}", .{id}));
+            if (proposed) try f.proposals.append(a, try fmt(a, "--enable-proposed-api={s}", .{id}));
             return;
         }
         std.debug.print("{s} missing from user inventory: {s}\n", .{ spec, output });

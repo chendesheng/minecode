@@ -1,14 +1,14 @@
 # Vue extension diagnoses malformed single-file components
-install-extension vscode.typescript-language-features@1.95.3
-install-extension Vue.volar@3.3.14 --timeout 300
-file App.vue <<CONTENT
+app.installExtension("vscode.typescript-language-features@1.95.3")
+app.installExtension("Vue.volar@3.3.14", timeout=300s)
+file("App.vue").write(```
 <template><div><span></div></template>
 <script setup lang="ts">const answer = 42;</script>
-CONTENT
-file tsconfig.json "{\"compilerOptions\":{\"strict\":true,\"jsx\":\"preserve\"},\"include\":[\"**/*.vue\"]}"
-launch App.vue --cols 180 --rows 48
-expect extension-host() ready
-type Ctrl+P ">Toggle Problems"
-expect screen(.picker) "Toggle Problems" --timeout 90
-type Enter
-expect screen() "Element is missing end tag" --timeout 240
+```)
+file("tsconfig.json").write("{\"compilerOptions\":{\"strict\":true,\"jsx\":\"preserve\"},\"include\":[\"**/*.vue\"]}")
+app.launch("App.vue", cols=180, rows=48)
+expect app.extensionHost.ready
+app.type(key("Ctrl+P"), ">Toggle Problems")
+expect(timeout=90s) screen(.picker) contains "Toggle Problems"
+app.press("Enter")
+expect(timeout=240s) screen() contains "Element is missing end tag"

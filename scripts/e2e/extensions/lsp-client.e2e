@@ -1,247 +1,247 @@
-settings {"workbench.editor.useModal":"off","editor.autoClosingBrackets":"never","editor.autoClosingQuotes":"never","workbench.colorCustomizations":{"tree.indentGuidesStroke":"#12ab34"}}
-install-extension fixtures/lsp-language-features.vsix
-file source.txt "alpha(1)é\n  beta\n}\n"
-file target.txt "first line\nsecond line\n  target symbol\n"
-launch source.txt
-expect extension-host() ready
-type Ctrl+P ">Toggle Problems"
-expect screen(.picker) "Toggle Problems"
-type Enter
-expect screen() "Mock diagnostic"
-type Ctrl+P ">Toggle Problems"
-expect screen(.picker) "Toggle Problems"
-type Enter
-type Ctrl+P ">Mock LSP Workspace Edit"
-expect screen(.picker) "Mock LSP Workspace Edit"
-type Enter
-expect screen(.editor) "// nested edit"
-type Ctrl+S
-expect file("source.txt") equals "// mock save\n// nested edit\nalpha(1)é\n  beta\n}\n"
+app.setSettings({"workbench.editor.useModal":"off","editor.autoClosingBrackets":"never","editor.autoClosingQuotes":"never","workbench.colorCustomizations":{"tree.indentGuidesStroke":"#12ab34"}})
+app.installExtension("fixtures/lsp-language-features.vsix")
+file("source.txt").write("alpha(1)é\n  beta\n}\n")
+file("target.txt").write("first line\nsecond line\n  target symbol\n")
+app.launch("source.txt")
+expect app.extensionHost.ready
+app.type(key("Ctrl+P"), ">Toggle Problems")
+expect screen(.picker) contains "Toggle Problems"
+app.press("Enter")
+expect screen() contains "Mock diagnostic"
+app.type(key("Ctrl+P"), ">Toggle Problems")
+expect screen(.picker) contains "Toggle Problems"
+app.press("Enter")
+app.type(key("Ctrl+P"), ">Mock LSP Workspace Edit")
+expect screen(.picker) contains "Mock LSP Workspace Edit"
+app.press("Enter")
+expect screen(.editor) contains "// nested edit"
+app.press("Ctrl+S")
+expect file("source.txt").text == "// mock save\n// nested edit\nalpha(1)é\n  beta\n}\n"
 
 # Go to Definition jumps to another file at the target range.
-type Ctrl+Home
-type F12
-expect-all
-    expect screen(.editor) "target symbol"
-    expect screen(.status) "Ln 3, Col 3"
-end
+app.press("Ctrl+Home")
+app.press("F12")
+expect {
+    screen(.editor) contains "target symbol"
+    screen(.status) contains "Ln 3, Col 3"
+}
 
 # Go Back returns to source.txt in one step instead of stopping at the target
 # file's top; Go Forward returns to the definition position.
-type Ctrl+P ">Go Back"
-expect screen(.picker) "Go Back"
-type Enter
-expect-all
-    expect screen(.editor) "alpha(1)é"
-    expect screen(.status) "Ln 1, Col 1"
-end
-type Ctrl+P ">Go Forward"
-expect screen(.picker) "Go Forward"
-type Enter
-expect-all
-    expect screen(.editor) "target symbol"
-    expect screen(.status) "Ln 3, Col 3"
-end
+app.type(key("Ctrl+P"), ">Go Back")
+expect screen(.picker) contains "Go Back"
+app.press("Enter")
+expect {
+    screen(.editor) contains "alpha(1)é"
+    screen(.status) contains "Ln 1, Col 1"
+}
+app.type(key("Ctrl+P"), ">Go Forward")
+expect screen(.picker) contains "Go Forward"
+app.press("Enter")
+expect {
+    screen(.editor) contains "target symbol"
+    screen(.status) contains "Ln 3, Col 3"
+}
 
 # Bind Helix language commands before enabling the extension.
-type Ctrl+P ">Open Keyboard Shortcuts (JSON)"
-expect screen(.picker) "Preferences: Open Keyboard Shortcuts (JSON)"
-type Enter
-expect screen(:2) "keybindings.json"
-type Ctrl+A "["
-type "{\"key\":\"y\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.goto_next_function\"},"
-type "{\"key\":\"f\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.goto_first_diag\"},"
-type "{\"key\":\"l\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.goto_last_diag\"},"
-type "{\"key\":\"b\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.workspace_diagnostics_picker\"},"
-type "{\"key\":\"z\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.hover\"},"
-type "{\"key\":\"s\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.symbol_picker\"},"
-type "{\"key\":\"w\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.workspace_symbol_picker\"},"
-type "{\"key\":\"a\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.code_action\"},"
-type "{\"key\":\"r\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.rename_symbol\"},"
-type "{\"key\":\"j\",\"when\":\"editorTextFocus && helix.mode == insert\",\"command\":\"helix.completion\"},"
-type "{\"key\":\"k\",\"when\":\"editorTextFocus && helix.mode == insert\",\"command\":\"helix.signature_help\"}"
-type "]"
-type Ctrl+S
-expect screen(:2) "keybindings.json ×"
+app.type(key("Ctrl+P"), ">Open Keyboard Shortcuts (JSON)")
+expect screen(.picker) contains "Preferences: Open Keyboard Shortcuts (JSON)"
+app.press("Enter")
+expect screen(:2) contains "keybindings.json"
+app.type(key("Ctrl+A"), "[")
+app.type("{\"key\":\"y\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.goto_next_function\"},")
+app.type("{\"key\":\"f\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.goto_first_diag\"},")
+app.type("{\"key\":\"l\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.goto_last_diag\"},")
+app.type("{\"key\":\"b\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.workspace_diagnostics_picker\"},")
+app.type("{\"key\":\"z\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.hover\"},")
+app.type("{\"key\":\"s\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.symbol_picker\"},")
+app.type("{\"key\":\"w\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.workspace_symbol_picker\"},")
+app.type("{\"key\":\"a\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.code_action\"},")
+app.type("{\"key\":\"r\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.rename_symbol\"},")
+app.type("{\"key\":\"j\",\"when\":\"editorTextFocus && helix.mode == insert\",\"command\":\"helix.completion\"},")
+app.type("{\"key\":\"k\",\"when\":\"editorTextFocus && helix.mode == insert\",\"command\":\"helix.signature_help\"}")
+app.type("]")
+app.press("Ctrl+S")
+expect screen(:2) contains "keybindings.json ×"
 
 # Helix `<Space>k` presents the asynchronously delivered LSP hover without
 # any pointer movement or subsequent input.
-type Alt+Q
-expect app() stopped
-settings {"helix.enabled":true,"workbench.colorCustomizations":{"editor.selectionBackground":"#345678","tree.indentGuidesStroke":"#12ab34"}}
-launch source.txt
-expect screen(.status) " NOR "
-expect screen(.status) "⚠ 1" --timeout 30
+app.press("Alt+Q")
+expect app.stopped
+app.setSettings({"helix.enabled":true,"workbench.colorCustomizations":{"editor.selectionBackground":"#345678","tree.indentGuidesStroke":"#12ab34"}})
+app.launch("source.txt")
+expect screen(.status) contains " NOR "
+expect(timeout=30s) screen(.status) contains "⚠ 1"
 # Helix consumes the real extension host's outline, selection ranges and
 # semantic tokens. Wait for each reply before issuing another command.
-type "gg"
-type Space "h"
-expect screen(.status) "1/2 sels"
-type ","
-expect screen(.status) "1 sel"
-type "gg"
-type Space "d"
-expect screen(.picker) "Mock diagnostic"
-type Enter
-expect screen(.status) "Ln 1, Col 5"
-type "gg"
-type "y"
-expect-all
-    expect screen(.status) "Ln 4, Col 6"
-    expect screen(.editor, on-row="beta") "bet" --bg "#345678"
-end
-type "gg"
-type Alt+O
-expect screen(.status) "Ln 1, Col 5"
-type Alt+I
-expect screen(.status) "Ln 1, Col 1"
-type Alt+E
-expect screen(.status) "Ln 1, Col 6"
-type "]a"
-expect screen(.status) "Ln 3, Col 7"
-type "[c"
-expect screen(.status) "Ln 2, Col 1"
+app.type("gg")
+app.type(key("Space"), "h")
+expect screen(.status) contains "1/2 sels"
+app.type(",")
+expect screen(.status) contains "1 sel"
+app.type("gg")
+app.type(key("Space"), "d")
+expect screen(.picker) contains "Mock diagnostic"
+app.press("Enter")
+expect screen(.status) contains "Ln 1, Col 5"
+app.type("gg")
+app.type("y")
+expect {
+    screen(.status) contains "Ln 4, Col 6"
+    screen(.editor, onRow="beta", bg="#345678") contains "bet"
+}
+app.type("gg")
+app.press("Alt+O")
+expect screen(.status) contains "Ln 1, Col 5"
+app.press("Alt+I")
+expect screen(.status) contains "Ln 1, Col 1"
+app.press("Alt+E")
+expect screen(.status) contains "Ln 1, Col 6"
+app.type("]a")
+expect screen(.status) contains "Ln 3, Col 7"
+app.type("[c")
+expect screen(.status) contains "Ln 2, Col 1"
 # The mock outline has no classes. The asynchronous reply must report
 # that fact without moving the cursor or clearing the comment selection.
-type "]t"
-expect-all
-    expect screen(.status) "Helix: no matching language range"
-    expect screen(.status) "Ln 2, Col 1"
-    expect screen(.editor, on-row="nested") "nested" --bg "#345678"
-    expect screen(.editor, on-row="nested") "edit" --bg "#345678"
-end
-type "gg"
-expect-not screen(.status) "Helix: no matching language range"
-type "z"
-expect screen(.editor) "Mock hover: // mock save"
-type Escape
-expect-not screen(.editor) "Mock hover: // mock save"
-type "gg" Space "k"
-expect screen(.editor) "Mock hover: // mock save"
-type Escape
-expect-not screen(.editor) "Mock hover: // mock save"
+app.type("]t")
+expect {
+    screen(.status) contains "Helix: no matching language range"
+    screen(.status) contains "Ln 2, Col 1"
+    screen(.editor, onRow="nested", bg="#345678") contains "nested"
+    screen(.editor, onRow="nested", bg="#345678") contains "edit"
+}
+app.type("gg")
+expect screen(.status) not contains "Helix: no matching language range"
+app.type("z")
+expect screen(.editor) contains "Mock hover: // mock save"
+app.press("Escape")
+expect screen(.editor) not contains "Mock hover: // mock save"
+app.type("gg", key("Space"), "k")
+expect screen(.editor) contains "Mock hover: // mock save"
+app.press("Escape")
+expect screen(.editor) not contains "Mock hover: // mock save"
 
 # Moving the cursor before the delayed response arrives cancels the pending
 # hover; the late result must not appear.
-type "gg" Space "k" "j"
-sh "sleep 1"
-expect-all
-    expect screen(.status) "Ln 2"
-    expect-not screen(.editor) "Mock hover:"
-end
+app.type("gg", key("Space"), "k", "j")
+sh("sleep 1")
+expect {
+    screen(.status) contains "Ln 2"
+    screen(.editor) not contains "Mock hover:"
+}
 
 # Repeating the hover action before the delayed result arrives keeps the
 # pending request and still presents the result.
-type "gg" Space "k" Space "k"
-sh "sleep 1"
-expect screen(.editor) "Mock hover: // mock save"
-type Escape
-expect-not screen(.editor) "Mock hover: // mock save"
+app.type("gg", key("Space"), "k", key("Space"), "k")
+sh("sleep 1")
+expect screen(.editor) contains "Mock hover: // mock save"
+app.press("Escape")
+expect screen(.editor) not contains "Mock hover: // mock save"
 
 # Requesting hover on another target before the first response arrives replaces
 # the pending hover with the newer target's result.
-type "gg" Space "k" "j" Space "k"
-sh "sleep 1"
-expect-all
-    expect screen(.editor) "Mock hover: // nested edit"
-    expect-not screen(.editor) "Mock hover: // mock save"
-end
-type Escape
-expect-not screen(.editor) "Mock hover: // nested edit"
+app.type("gg", key("Space"), "k", "j", key("Space"), "k")
+sh("sleep 1")
+expect {
+    screen(.editor) contains "Mock hover: // nested edit"
+    screen(.editor) not contains "Mock hover: // mock save"
+}
+app.press("Escape")
+expect screen(.editor) not contains "Mock hover: // nested edit"
 
 # Both pickers receive their symbols from the same server.
-type "s"
-expect screen(.picker) "alpha"
-expect screen(.picker) "beta"
-type Escape
-expect-not screen(.picker) "beta"
-type "w"
-type "MockWorkspace"
-expect screen(.picker) "MockWorkspaceSymbol"
-type Escape
-expect-not screen(.picker) "MockWorkspaceSymbol"
+app.type("s")
+expect screen(.picker) contains "alpha"
+expect screen(.picker) contains "beta"
+app.press("Escape")
+expect screen(.picker) not contains "beta"
+app.type("w")
+app.type("MockWorkspace")
+expect screen(.picker) contains "MockWorkspaceSymbol"
+app.press("Escape")
+expect screen(.picker) not contains "MockWorkspaceSymbol"
 
 # Request suggestions and parameter hints without leaving Insert mode.
-type "gg"
-type "i"
-expect screen(.status) " INS "
-type "j"
-expect screen() "mockCompletion"
-expect screen(.status) " INS "
-type Escape
-expect-not screen() "mockCompletion"
-expect screen(.status) " NOR "
-type "i"
-type "k"
-expect screen() "alpha(value: number)"
-expect screen(.status) " INS "
-type Escape
-expect screen(.status) " NOR "
+app.type("gg")
+app.type("i")
+expect screen(.status) contains " INS "
+app.type("j")
+expect screen() contains "mockCompletion"
+expect screen(.status) contains " INS "
+app.press("Escape")
+expect screen() not contains "mockCompletion"
+expect screen(.status) contains " NOR "
+app.type("i")
+app.type("k")
+expect screen() contains "alpha(value: number)"
+expect screen(.status) contains " INS "
+app.press("Escape")
+expect screen(.status) contains " NOR "
 # A mouse navigation cancels the hint even when the server always returns one.
-click .editor, text="}"
-expect-not screen() "alpha(value: number)"
+screen(.editor).click("}")
+expect screen() not contains "alpha(value: number)"
 
 # The Outline view renders the nested LSP document symbols from the fixture.
-type Ctrl+P ">Focus Outline"
-expect screen(.picker) "Focus Outline"
-type Enter
-expect screen(.sidebar) "alpha" --timeout 30
-expect-all
-    expect screen(.sidebar) "beta"
-    expect screen(.sidebar) "beta" --right-of "alpha"
-end
+app.type(key("Ctrl+P"), ">Focus Outline")
+expect screen(.picker) contains "Focus Outline"
+app.press("Enter")
+expect(timeout=30s) screen(.sidebar) contains "alpha"
+expect {
+    screen(.sidebar) contains "beta"
+    screen(.sidebar).col("beta") > screen(.sidebar).col("alpha")
+}
 
 # Hovering the outline while the editor owns focus still paints indent guides.
-click .editor, text="alpha(1)"
-expect-not screen(.sidebar, on-row="beta") "│" --fg "#12ab34"
-hover .sidebar, on-row="beta", text="beta"
-expect screen(.sidebar, on-row="beta") "│" --fg "#12ab34"
+screen(.editor).click("alpha(1)")
+expect screen(.sidebar, onRow="beta", fg="#12ab34") not contains "│"
+screen(.sidebar, onRow="beta").hover("beta")
+expect screen(.sidebar, onRow="beta", fg="#12ab34") contains "│"
 
 # Clicking the twistie collapses and expands the symbol tree.
-click .sidebar, on-row="alpha", text="▾"
-expect-not screen(.sidebar) "beta"
-expect screen(.sidebar, on-row="alpha") "▸"
-click .sidebar, on-row="alpha", text="▸"
-expect screen(.sidebar, on-row="alpha") "▾"
-expect screen(.sidebar) "beta"
+screen(.sidebar, onRow="alpha").click("▾")
+expect screen(.sidebar) not contains "beta"
+expect screen(.sidebar, onRow="alpha") contains "▸"
+screen(.sidebar, onRow="alpha").click("▸")
+expect screen(.sidebar, onRow="alpha") contains "▾"
+expect screen(.sidebar) contains "beta"
 
 # A single click reveals the symbol but keeps sidebar focus, so keyboard
 # folding and expansion continue to act on the outline tree.
-click .sidebar, on-row="beta", text="beta"
-expect screen(.status) "Ln 4, Col 3"
-type Left Left
-expect-not screen(.sidebar) "beta"
-expect screen(.sidebar, on-row="alpha") "▸"
-type Right
-expect screen(.sidebar, on-row="alpha") "▾"
-expect screen(.sidebar) "beta"
+screen(.sidebar, onRow="beta").click("beta")
+expect screen(.status) contains "Ln 4, Col 3"
+app.press("Left", "Left")
+expect screen(.sidebar) not contains "beta"
+expect screen(.sidebar, onRow="alpha") contains "▸"
+app.press("Right")
+expect screen(.sidebar, onRow="alpha") contains "▾"
+expect screen(.sidebar) contains "beta"
 
 # Both diagnostic boundaries select the fixture's one five-character marker.
-click .editor, text="alpha(1)"
-type "f"
-expect screen(.status) "Ln 1, Col 5"
-type "j"
-type "l"
-expect screen(.status) "Ln 1, Col 5"
-type "b"
-expect screen() "Mock diagnostic"
-type Ctrl+P ">Toggle Problems"
-expect screen(.picker) "Toggle Problems"
-type Enter
-expect-not screen() "Mock diagnostic"
+screen(.editor).click("alpha(1)")
+app.type("f")
+expect screen(.status) contains "Ln 1, Col 5"
+app.type("j")
+app.type("l")
+expect screen(.status) contains "Ln 1, Col 5"
+app.type("b")
+expect screen() contains "Mock diagnostic"
+app.type(key("Ctrl+P"), ">Toggle Problems")
+expect screen(.picker) contains "Toggle Problems"
+app.press("Enter")
+expect screen() not contains "Mock diagnostic"
 
 # The mock quick fix and rename both replace the first five characters.
-click .editor, text="alpha(1)"
-type "gg"
-type "a"
-expect screen(.editor) "fixed"
-type "gg"
-type "r"
-expect screen(.editor) "Enter: Rename"
-type Ctrl+A "omega" Enter
-expect screen(.editor) "omega"
-expect-not screen(.editor) "fixed"
+screen(.editor).click("alpha(1)")
+app.type("gg")
+app.type("a")
+expect screen(.editor) contains "fixed"
+app.type("gg")
+app.type("r")
+expect screen(.editor) contains "Enter: Rename"
+app.type(key("Ctrl+A"), "omega", key("Enter"))
+expect screen(.editor) contains "omega"
+expect screen(.editor) not contains "fixed"
 # The inline parameter label splits the first line on screen. Check the
 # underlying text after the mock server's will-save edit.
-type ":w" Enter
-expect file("source.txt") equals "// mock save\nomegack save\n// nested edit\nalpha(1)é\n  beta\n}\n"
+app.type(":w", key("Enter"))
+expect file("source.txt").text == "// mock save\nomegack save\n// nested edit\nalpha(1)é\n  beta\n}\n"

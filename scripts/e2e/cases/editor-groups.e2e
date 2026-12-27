@@ -1,36 +1,36 @@
-file groups.txt "SplitUniqueContents\n"
-file other.txt "OtherGroupContents\n"
-launch groups.txt
-expect screen() "SplitUniqueContents"
-expect extension-host() ready
-type Ctrl+P ">Split Editor Right"
-expect screen(.picker) "Split Editor Right"
-type Enter
-expect screen(:4) "SplitUniqueContents" --count 2
+file("groups.txt").write("SplitUniqueContents\n")
+file("other.txt").write("OtherGroupContents\n")
+app.launch("groups.txt")
+expect screen() contains "SplitUniqueContents"
+expect app.extensionHost.ready
+app.type(key("Ctrl+P"), ">Split Editor Right")
+expect screen(.picker) contains "Split Editor Right"
+app.press("Enter")
+expect screen(:4).count("SplitUniqueContents") == 2
 
-type Ctrl+P "other.txt"
-expect screen(.picker) other.txt
-type Enter
-expect-all
-    expect screen(:4) "SplitUniqueContents"
-    expect screen(:4) "OtherGroupContents"
-end
+app.type(key("Ctrl+P"), "other.txt")
+expect screen(.picker) contains "other.txt"
+app.press("Enter")
+expect {
+    screen(:4) contains "SplitUniqueContents"
+    screen(:4) contains "OtherGroupContents"
+}
 
-type Ctrl+P ">Focus Next Editor Group"
-expect screen(.picker) "Focus Next Editor Group"
-type Enter
-type Home
-type "Focused"
-type Ctrl+S
-expect-all
-    expect file("groups.txt") equals "FocusedSplitUniqueContents\n"
-    expect file("other.txt") equals "OtherGroupContents\n"
-end
+app.type(key("Ctrl+P"), ">Focus Next Editor Group")
+expect screen(.picker) contains "Focus Next Editor Group"
+app.press("Enter")
+app.press("Home")
+app.type("Focused")
+app.press("Ctrl+S")
+expect {
+    file("groups.txt").text == "FocusedSplitUniqueContents\n"
+    file("other.txt").text == "OtherGroupContents\n"
+}
 
-type Ctrl+P ">Close Editor Group"
-click .picker, text="View: Close Editor Group"
-expect-all
-    expect screen(:2) "groups.txt" --count 1
-    expect screen(:4) "OtherGroupContents"
-    expect-not screen(:4) "FocusedSplitUniqueContents"
-end
+app.type(key("Ctrl+P"), ">Close Editor Group")
+screen(.picker).click("View: Close Editor Group")
+expect {
+    screen(:2).count("groups.txt") == 1
+    screen(:4) contains "OtherGroupContents"
+    screen(:4) not contains "FocusedSplitUniqueContents"
+}

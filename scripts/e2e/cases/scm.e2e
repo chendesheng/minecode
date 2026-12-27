@@ -1,5 +1,5 @@
-file tracked.txt "OriginalTrackedText\n"
-sh <<SETUP
+file("tracked.txt").write("OriginalTrackedText\n")
+sh(```sh
     set -e
     git init -q
     git config user.name "E2E Fixture"
@@ -8,64 +8,64 @@ sh <<SETUP
     git config core.autocrlf false
     git add tracked.txt
     git commit -q -m fixture
-SETUP
-file tracked.txt "ModifiedTrackedText\n"
+    ```)
+file("tracked.txt").write("ModifiedTrackedText\n")
 
-settings {"git.untrackedChanges":"separate"}
-launch tracked.txt
-expect screen(.editor) "ModifiedTrackedText"
-type Ctrl+P ">Show Source Control"
-expect screen(.picker) "Show Source Control"
-type Enter
-expect screen() "Source Control"
-expect screen() "Changes"
-click .sidepanel.scm.changes, text="tracked.txt"
-expect screen(.editor) "OriginalTrackedText"
-expect screen(.editor) "ModifiedTrackedText"
-type Ctrl+P ">Git: Stage All Changes"
-expect screen(.picker) "Git: Stage All Changes"
-type Enter
-expect-all
-    expect screen(.sidepanel.scm.staged) "tracked.txt" --count 1
-    expect-not screen(.sidepanel.scm.changes) "tracked.txt"
-    expect screen(.sidepanel.scm) "Staged Changes"
-    expect screen(.sidepanel.scm) "tracked.txt" --count 1
-end
+app.setSettings({"git.untrackedChanges":"separate"})
+app.launch("tracked.txt")
+expect screen(.editor) contains "ModifiedTrackedText"
+app.type(key("Ctrl+P"), ">Show Source Control")
+expect screen(.picker) contains "Show Source Control"
+app.press("Enter")
+expect screen() contains "Source Control"
+expect screen() contains "Changes"
+screen(.sidepanel.scm.changes).click("tracked.txt")
+expect screen(.editor) contains "OriginalTrackedText"
+expect screen(.editor) contains "ModifiedTrackedText"
+app.type(key("Ctrl+P"), ">Git: Stage All Changes")
+expect screen(.picker) contains "Git: Stage All Changes"
+app.press("Enter")
+expect {
+    screen(.sidepanel.scm.staged).count("tracked.txt") == 1
+    screen(.sidepanel.scm.changes).visible and screen(.sidepanel.scm.changes) not contains "tracked.txt"
+    screen(.sidepanel.scm) contains "Staged Changes"
+    screen(.sidepanel.scm).count("tracked.txt") == 1
+}
 
-type Ctrl+P ">Git: Unstage All Changes"
-click .picker, text="Git: Unstage All Changes"
-expect-all
-    expect screen(.sidepanel.scm.changes) "tracked.txt" --count 1
-    expect-not screen(.sidepanel.scm) "Staged Changes"
-end
-type Ctrl+P ">Git: Stage All Changes"
-click .picker, text="Git: Stage All Changes"
-expect screen(.sidepanel.scm.staged) "tracked.txt"
-click text="⚙"
-expect screen(.context-menu) "Keyboard Shortcuts (JSON)"
-click .context-menu, text="Settings"
-expect screen() "Search settings"
-type Escape
-expect-all
-    expect-not screen() "Search settings"
-    expect screen(.sidepanel.scm) "Staged Changes"
-    expect screen(.sidepanel.scm) "tracked.txt" --count 1
-end
-sh "git commit -q -m external"
-expect screen(.sidepanel.scm.graph) "external"
-expect-not screen(.sidepanel.scm) "Staged Changes"
-expect-not screen(.sidepanel.scm) "tracked.txt"
-file tracked.txt "AnotherExternalEdit\n"
-expect screen(.sidepanel.scm) "tracked.txt" --count 1
-file new.txt "Untracked by Git\n"
-expect-all
-    expect screen(.sidepanel.scm) "Untracked Changes" --count 1
-    expect screen(.sidepanel.scm.untracked) "new.txt" --count 1
-    expect screen(.sidepanel.scm) "tracked.txt" --count 1
-end
-click .sidepanel.scm.changes, text="tracked.txt"
-expect-all
-    expect screen(.editor) "ModifiedTrackedText"
-    expect screen(.editor) "AnotherExternalEdit"
-    expect-not screen(.editor) "OriginalTrackedText"
-end
+app.type(key("Ctrl+P"), ">Git: Unstage All Changes")
+screen(.picker).click("Git: Unstage All Changes")
+expect {
+    screen(.sidepanel.scm.changes).count("tracked.txt") == 1
+    screen(.sidepanel.scm).visible and screen(.sidepanel.scm) not contains "Staged Changes"
+}
+app.type(key("Ctrl+P"), ">Git: Stage All Changes")
+screen(.picker).click("Git: Stage All Changes")
+expect screen(.sidepanel.scm.staged) contains "tracked.txt"
+screen().click("⚙")
+expect screen(.context-menu) contains "Keyboard Shortcuts (JSON)"
+screen(.context-menu).click("Settings")
+expect screen() contains "Search settings"
+app.press("Escape")
+expect {
+    screen() not contains "Search settings"
+    screen(.sidepanel.scm) contains "Staged Changes"
+    screen(.sidepanel.scm).count("tracked.txt") == 1
+}
+sh("git commit -q -m external")
+expect screen(.sidepanel.scm.graph) contains "external"
+expect screen(.sidepanel.scm).visible and screen(.sidepanel.scm) not contains "Staged Changes"
+expect screen(.sidepanel.scm).visible and screen(.sidepanel.scm) not contains "tracked.txt"
+file("tracked.txt").write("AnotherExternalEdit\n")
+expect screen(.sidepanel.scm).count("tracked.txt") == 1
+file("new.txt").write("Untracked by Git\n")
+expect {
+    screen(.sidepanel.scm).count("Untracked Changes") == 1
+    screen(.sidepanel.scm.untracked).count("new.txt") == 1
+    screen(.sidepanel.scm).count("tracked.txt") == 1
+}
+screen(.sidepanel.scm.changes).click("tracked.txt")
+expect {
+    screen(.editor) contains "ModifiedTrackedText"
+    screen(.editor) contains "AnotherExternalEdit"
+    screen(.editor) not contains "OriginalTrackedText"
+}

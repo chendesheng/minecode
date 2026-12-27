@@ -1,6 +1,6 @@
 # platforms: linux, macos
-settings {"markdown.validate.enabled": true, "markdown.preview.doubleClickToSwitchToEditor": false, "workbench.colorCustomizations": {"editor.selectionBackground": "#345678", "editor.copyHighlightBackground": "#ebbc62"}}
-file README.md <<MD
+app.setSettings({"markdown.validate.enabled": true, "markdown.preview.doubleClickToSwitchToEditor": false, "workbench.colorCustomizations": {"editor.selectionBackground": "#345678", "editor.copyHighlightBackground": "#ebbc62"}})
+file("README.md").write(```md
 # Target Guide
 
 Target body line.
@@ -25,15 +25,15 @@ Arrived at destination.
 ## License
 
 Bundled third-party licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-MD
+```)
 
-file THIRD_PARTY_NOTICES.md <<MD
+file("THIRD_PARTY_NOTICES.md").write(```md
 # Third-party notices
 
 ## Visual Studio Code
-MD
+```)
 
-file guide.md <<MD
+file("guide.md").write(```md
 # Guide Title
 
 [BrokenRef][missing]
@@ -199,219 +199,219 @@ Body text 39.
 ## Section 40
 
 Body text 40.
-MD
+```)
 
-launch guide.md
-expect screen(.status) "Markdown"
+app.launch("guide.md")
+expect screen(.status) contains "Markdown"
 
 # Diagnostics from the native Markdown language server.
-type Ctrl+P ">Toggle Problems"
-expect screen(.picker) "Toggle Problems"
-type Enter
-expect screen() "No link definition found: 'missing'"
-type Ctrl+P ">Toggle Problems"
-expect screen(.picker) "Toggle Problems"
-type Enter
-expect-not screen() "No link definition found: 'missing'"
+app.type(key("Ctrl+P"), ">Toggle Problems")
+expect screen(.picker) contains "Toggle Problems"
+app.press("Enter")
+expect screen() contains "No link definition found: 'missing'"
+app.type(key("Ctrl+P"), ">Toggle Problems")
+expect screen(.picker) contains "Toggle Problems"
+app.press("Enter")
+expect screen() not contains "No link definition found: 'missing'"
 
 # Document symbols and workspace symbols via Quick Access.
-type Ctrl+P ">Go to Symbol in Editor"
-expect screen(.picker) "Go: Go to Symbol in"
-type Enter
-expect screen(.picker) "Section 01"
-type "Section 35"
-expect screen(.picker) "Section 35"
-type Escape
-expect-not screen(.picker) "Section 35"
+app.type(key("Ctrl+P"), ">Go to Symbol in Editor")
+expect screen(.picker) contains "Go: Go to Symbol in"
+app.press("Enter")
+expect screen(.picker) contains "Section 01"
+app.type("Section 35")
+expect screen(.picker) contains "Section 35"
+app.press("Escape")
+expect screen(.picker) not contains "Section 35"
 
-type Ctrl+P "#Destination Heading"
-expect screen(.picker) "## Destination"
-type Escape
-expect-not screen(.picker) "## Destination"
+app.type(key("Ctrl+P"), "#Destination Heading")
+expect screen(.picker) contains "## Destination"
+app.press("Escape")
+expect screen(.picker) not contains "## Destination"
 
 # Cross-file Go to Definition on a Markdown link.
-click .editor.content, text="README.md#destination-heading"
-type F12
-expect-all
-    expect screen(:2) "README.md"
+screen(.editor.content).click("README.md#destination-heading")
+app.press("F12")
+expect {
+    screen(:2) contains "README.md"
     # A direct definition jump collapses the selection at the heading start.
-    expect screen(.editor.content, text="## Destination Heading") has-cursor
-    expect screen(.editor.content) "Arrived at destination."
-end
-click :2, text="guide.md"
-expect screen(.editor.content) "# Guide Title"
+    screen(.editor.content, text="## Destination Heading").cursor.visible
+    screen(.editor.content) contains "Arrived at destination."
+}
+screen(:2).click("guide.md")
+expect screen(.editor.content) contains "# Guide Title"
 
 # Top-right breadcrumbs editor-type dropdown switching.
-click :3, text="Text Editor"
-expect-all
-    expect screen(.context-menu) "Markdown Preview"
-    expect screen(.context-menu) "Set Default for '*.md'"
-end
-click .context-menu, text="Markdown Preview"
-expect-all
-    expect screen(:3) "Markdown Preview"
-    expect screen(.markdown.preview) "Section 01"
-    expect-not screen(.markdown.preview) "## Section 01"
-end
-click :3, text="Markdown Preview"
-click .context-menu, text="Text Editor"
-expect-all
-    expect screen(:3) "Text Editor"
-    expect screen(.editor.content) "## Section 01"
-end
+screen(:3).click("Text Editor")
+expect {
+    screen(.context-menu) contains "Markdown Preview"
+    screen(.context-menu) contains "Set Default for '*.md'"
+}
+screen(.context-menu).click("Markdown Preview")
+expect {
+    screen(:3) contains "Markdown Preview"
+    screen(.markdown.preview) contains "Section 01"
+    screen(.markdown.preview) not contains "## Section 01"
+}
+screen(:3).click("Markdown Preview")
+screen(.context-menu).click("Text Editor")
+expect {
+    screen(:3) contains "Text Editor"
+    screen(.editor.content) contains "## Section 01"
+}
 
 # Side-by-side preview and bidirectional scroll syncing.
-type Ctrl+P ">Markdown: Open Preview to the Side"
-expect screen(.picker) "Markdown: Open Preview to the Side"
-click .picker, text="Markdown: Open Preview to the Side"
-expect-all
-    expect screen(:2) "Preview guide.md"
-    expect screen(.markdown.preview) "Section 01"
-    expect-not screen(.markdown.preview) "## Section 01"
-end
+app.type(key("Ctrl+P"), ">Markdown: Open Preview to the Side")
+expect screen(.picker) contains "Markdown: Open Preview to the Side"
+screen(.picker).click("Markdown: Open Preview to the Side")
+expect {
+    screen(:2) contains "Preview guide.md"
+    screen(.markdown.preview) contains "Section 01"
+    screen(.markdown.preview) not contains "## Section 01"
+}
 
 # Browser-style double/triple click selects a word/paragraph in the preview.
-click .markdown.preview, text="Section 01" --count 2
-expect-all
-    expect screen(.markdown.preview, on-row="Section 01") "Section" --bg "#345678"
-    expect-not screen(.markdown.preview, on-row="Section 01") "01" --bg "#345678"
-end
-click .markdown.preview, text="Section 01" --count 3
-expect-all
-    expect screen(.markdown.preview, on-row="Section 01") "Section" --bg "#345678"
-    expect screen(.markdown.preview, on-row="Section 01") "01" --bg "#345678"
-end
+screen(.markdown.preview).click("Section 01", count=2)
+expect {
+    screen(.markdown.preview, onRow="Section 01", bg="#345678") contains "Section"
+    screen(.markdown.preview, onRow="Section 01", bg="#345678") not contains "01"
+}
+screen(.markdown.preview).click("Section 01", count=3)
+expect {
+    screen(.markdown.preview, onRow="Section 01", bg="#345678") contains "Section"
+    screen(.markdown.preview, onRow="Section 01", bg="#345678") contains "01"
+}
 
 # Editor wheel scroll syncs the adjacent Markdown preview down.
-scroll .editor.content, text="## Section 01" down 25
-expect-all
-    expect-not screen(.editor.content) "## Section 01"
-    expect-not screen(.markdown.preview) "Section 01"
-    expect screen(.editor.content) "## Section 20"
-    expect screen(.markdown.preview) "Section 20"
-end
+screen(.editor.content).scroll("## Section 01", "down", 25)
+expect {
+    screen(.editor.content) not contains "## Section 01"
+    screen(.markdown.preview) not contains "Section 01"
+    screen(.editor.content) contains "## Section 20"
+    screen(.markdown.preview) contains "Section 20"
+}
 
 # Complete a quick picker round-trip so preview's 50ms editor-sync cooldown expires.
-type Ctrl+P "#Target Guide"
-expect screen(.picker) "# Target"
-type Escape
-expect-not screen(.picker) "# Target"
+app.type(key("Ctrl+P"), "#Target Guide")
+expect screen(.picker) contains "# Target"
+app.press("Escape")
+expect screen(.picker) not contains "# Target"
 
 # Preview wheel scroll syncs the source editor back up to the top.
-scroll .markdown.preview, text="Section 20" up 30
-expect-all
-    expect screen(.markdown.preview) "Section 01"
-    expect screen(.editor.content) "## Section 01"
-end
+screen(.markdown.preview).scroll("Section 20", "up", 30)
+expect {
+    screen(.markdown.preview) contains "Section 01"
+    screen(.editor.content) contains "## Section 01"
+}
 
 # A plain click follows the rendered link in the same preview panel.
-click .markdown.preview, text="Jump to Target"
-expect-all
-    expect screen(:2) "Preview README.md"
-    expect screen(.markdown.preview) "Arrived at destination."
-    expect screen(.markdown.preview) "☑ Release notes"
-    expect screen(.markdown.preview) "☐ Document the [x] marker"
-    expect screen(.markdown.preview) "9. Install"
-    expect screen(.markdown.preview) "◦ Verify"
-    expect screen(.markdown.preview) "10. Launch"
-    expect screen(.markdown.preview) "┌"
-    expect screen(.markdown.preview, on-row="River") "Ready"
-    expect screen(.editor.content) "# Guide Title"
-end
+screen(.markdown.preview).click("Jump to Target")
+expect {
+    screen(:2) contains "Preview README.md"
+    screen(.markdown.preview) contains "Arrived at destination."
+    screen(.markdown.preview) contains "☑ Release notes"
+    screen(.markdown.preview) contains "☐ Document the [x] marker"
+    screen(.markdown.preview) contains "9. Install"
+    screen(.markdown.preview) contains "◦ Verify"
+    screen(.markdown.preview) contains "10. Launch"
+    screen(.markdown.preview) contains "┌"
+    screen(.markdown.preview, onRow="River") contains "Ready"
+    screen(.editor.content) contains "# Guide Title"
+}
 
 # Right-clicking selected preview text exposes the clipboard context menu.
-click .markdown.preview, text="Arrived" --count 2
-expect screen(.markdown.preview, on-row="Arrived at destination.") "Arrived" --bg "#345678"
-click .markdown.preview, on-row="Arrived at destination.", text="Arrived" --right
-expect-all
-    expect screen(.context-menu) "Cut"
-    expect screen(.context-menu) "Copy"
-    expect screen(.context-menu) "Paste"
-end
-click .context-menu, text="Copy"
-expect clipboard() equals "Arrived"
-expect screen(.markdown.preview, on-row="Arrived at destination.") "Arrived" --bg "#ebbc62"
-expect screen(.markdown.preview, on-row="Arrived at destination.") "Arrived" --bg "#345678"
+screen(.markdown.preview).click("Arrived", count=2)
+expect screen(.markdown.preview, onRow="Arrived at destination.", bg="#345678") contains "Arrived"
+screen(.markdown.preview, onRow="Arrived at destination.").click("Arrived", button="right")
+expect {
+    screen(.context-menu) contains "Cut"
+    screen(.context-menu) contains "Copy"
+    screen(.context-menu) contains "Paste"
+}
+screen(.context-menu).click("Copy")
+expect clipboard.text == "Arrived"
+expect screen(.markdown.preview, onRow="Arrived at destination.", bg="#ebbc62") contains "Arrived"
+expect screen(.markdown.preview, onRow="Arrived at destination.", bg="#345678") contains "Arrived"
 
 # Right-clicking a rendered link offers Open Link and Copy Link.
-click .markdown.preview, text="Release notes" --right
-expect-all
-    expect screen(.context-menu) "Open Link"
-    expect screen(.context-menu) "Copy Link"
-    expect screen(.context-menu) "Cut"
-    expect screen(.context-menu) "Copy"
-    expect screen(.context-menu) "Paste"
-end
-click .context-menu, text="Copy Link"
-expect clipboard() equals "https://example.org/releases?from=README&view=full#latest"
-click .markdown.preview, text="Release notes" --right
-expect screen(.context-menu) "Open Link"
-click .context-menu, text="Open Link"
-expect file("logs/external-opens.log") contains "<https://example.org/releases?from=README&view=full#latest>"
+screen(.markdown.preview).click("Release notes", button="right")
+expect {
+    screen(.context-menu) contains "Open Link"
+    screen(.context-menu) contains "Copy Link"
+    screen(.context-menu) contains "Cut"
+    screen(.context-menu) contains "Copy"
+    screen(.context-menu) contains "Paste"
+}
+screen(.context-menu).click("Copy Link")
+expect clipboard.text == "https://example.org/releases?from=README&view=full#latest"
+screen(.markdown.preview).click("Release notes", button="right")
+expect screen(.context-menu) contains "Open Link"
+screen(.context-menu).click("Open Link")
+expect file("logs/external-opens.log").text contains "<https://example.org/releases?from=README&view=full#latest>"
 
 # The label opens the disclosure, then the marker closes it.
-expect screen(.markdown.preview, on-row="Extra notes") "▸"
-expect-not screen(.markdown.preview) "Expanded body"
-click .markdown.preview, text="Extra notes"
-expect screen(.markdown.preview) "Expanded body"
-click .markdown.preview, text="▾"
-expect-not screen(.markdown.preview) "Expanded body"
-expect screen(.markdown.preview, on-row="River") "Ready"
+expect screen(.markdown.preview, onRow="Extra notes") contains "▸"
+expect screen(.markdown.preview) not contains "Expanded body"
+screen(.markdown.preview).click("Extra notes")
+expect screen(.markdown.preview) contains "Expanded body"
+screen(.markdown.preview).click("▾")
+expect screen(.markdown.preview) not contains "Expanded body"
+expect screen(.markdown.preview, onRow="River") contains "Ready"
 
 # The task control stays read-only and its label remains a link.
-click .markdown.preview, text="☑"
-expect screen(.markdown.preview) "☑ Release notes"
+screen(.markdown.preview).click("☑")
+expect screen(.markdown.preview) contains "☑ Release notes"
 
 # An external click sends the whole URL to the desktop opener.
-click .markdown.preview, text="Release notes"
-expect-all
-    expect file("logs/external-opens.log") contains "<https://example.org/releases?from=README&view=full#latest>"
-    expect screen(:2) "Preview README.md"
-    expect screen(.markdown.preview) "Arrived at destination."
-end
+screen(.markdown.preview).click("Release notes")
+expect {
+    file("logs/external-opens.log").text contains "<https://example.org/releases?from=README&view=full#latest>"
+    screen(:2) contains "Preview README.md"
+    screen(.markdown.preview) contains "Arrived at destination."
+}
 
 # Follow the README license link to a document that has never been opened.
-click .markdown.preview, text="THIRD_PARTY_NOTICES.md"
-expect-all
-    expect screen(:2) "Preview THIRD_PARTY_NOTICES.md"
-    expect screen(.markdown.preview) "Third-party notices"
-    expect screen(.markdown.preview) "Visual Studio Code"
-    expect screen(.editor.content) "# Guide Title"
-end
+screen(.markdown.preview).click("THIRD_PARTY_NOTICES.md")
+expect {
+    screen(:2) contains "Preview THIRD_PARTY_NOTICES.md"
+    screen(.markdown.preview) contains "Third-party notices"
+    screen(.markdown.preview) contains "Visual Studio Code"
+    screen(.editor.content) contains "# Guide Title"
+}
 
 # Ctrl-F searches rendered preview text; Escape hides the find bar.
-type Ctrl+F "Visual"
-expect-all
-    expect screen(.markdown.preview) "↑↓×"
-end
-type Escape
-expect-not screen(.markdown.preview) "↑↓×"
+app.type(key("Ctrl+F"), "Visual")
+expect {
+    screen(.markdown.preview) contains "↑↓×"
+}
+app.press("Escape")
+expect screen(.markdown.preview) not contains "↑↓×"
 
-type Alt+Q
-expect app() stopped
+app.press("Alt+Q")
+expect app.stopped
 
 # Each cursor selects a link in the source editor. Opening the first target
 # changes focus while the second link still belongs to the original document.
-settings {"markdown.links.openLocation":"beside","workbench.editor.enablePreview":false}
-file source.md "[one](first.md)\n[two](other.md)\n"
-file first.md "# Orange page\n"
-file other.md "# Purple page\n"
-launch source.md --cols 180 --rows 30
-expect screen(.editor) "[one](first.md)"
-expect screen(.status) "Markdown"
-type Ctrl+Home Right Right Right Right Right Right Right Right Ctrl+Alt+Down
-type Ctrl+P ">Open Link"
-expect screen(.picker) "Open Link"
-type Enter
-expect-all --timeout 10
-    expect screen() "Orange page"
-    expect screen() "Purple page"
-end
+app.setSettings({"markdown.links.openLocation":"beside","workbench.editor.enablePreview":false})
+file("source.md").write("[one](first.md)\n[two](other.md)\n")
+file("first.md").write("# Orange page\n")
+file("other.md").write("# Purple page\n")
+app.launch("source.md", cols=180, rows=30)
+expect screen(.editor) contains "[one](first.md)"
+expect screen(.status) contains "Markdown"
+app.press("Ctrl+Home", "Right", "Right", "Right", "Right", "Right", "Right", "Right", "Right", "Ctrl+Alt+Down")
+app.type(key("Ctrl+P"), ">Open Link")
+expect screen(.picker) contains "Open Link"
+app.press("Enter")
+expect(timeout=10s) {
+    screen() contains "Orange page"
+    screen() contains "Purple page"
+}
 
 # Vim-style preview keys scroll the rendered document and / opens find.
-type Alt+Q
-expect app() stopped
-file preview-keys.md <<MD
+app.press("Alt+Q")
+expect app.stopped
+file("preview-keys.md").write(```md
 # Preview Keys
 
 Line 01
@@ -433,29 +433,29 @@ Line 08
 Line 09
 
 Unique Needle
-MD
-launch preview-keys.md --cols 80 --rows 20
-expect screen(.editor.content) "# Preview Keys"
-expect screen(.status) "Markdown"
-type Ctrl+P ">Markdown: Toggle Preview"
-expect screen(.picker) "Markdown: Toggle Preview"
-type Enter
-expect screen(.markdown.preview) "Preview Keys"
-click .markdown.preview, text="Preview Keys"
-type "j"
-expect-not screen(.markdown.preview) "Preview Keys"
-type "k"
-expect screen(.markdown.preview) "Preview Keys"
-type Ctrl+D
-expect screen(.markdown.preview) "Unique Needle"
-type Ctrl+U
-expect screen(.markdown.preview) "Preview Keys"
-expect-not screen(.markdown.preview) "Unique Needle"
-type "/"
-expect screen(.markdown.preview) "↑↓×"
-type "Needle"
-expect screen(.markdown.preview) "Unique Needle"
-type Escape
-expect-not screen(.markdown.preview) "↑↓×"
-type Alt+Q
-expect app() stopped
+```)
+app.launch("preview-keys.md", cols=80, rows=20)
+expect screen(.editor.content) contains "# Preview Keys"
+expect screen(.status) contains "Markdown"
+app.type(key("Ctrl+P"), ">Markdown: Toggle Preview")
+expect screen(.picker) contains "Markdown: Toggle Preview"
+app.press("Enter")
+expect screen(.markdown.preview) contains "Preview Keys"
+screen(.markdown.preview).click("Preview Keys")
+app.type("j")
+expect screen(.markdown.preview) not contains "Preview Keys"
+app.type("k")
+expect screen(.markdown.preview) contains "Preview Keys"
+app.press("Ctrl+D")
+expect screen(.markdown.preview) contains "Unique Needle"
+app.press("Ctrl+U")
+expect screen(.markdown.preview) contains "Preview Keys"
+expect screen(.markdown.preview) not contains "Unique Needle"
+app.type("/")
+expect screen(.markdown.preview) contains "↑↓×"
+app.type("Needle")
+expect screen(.markdown.preview) contains "Unique Needle"
+app.press("Escape")
+expect screen(.markdown.preview) not contains "↑↓×"
+app.press("Alt+Q")
+expect app.stopped

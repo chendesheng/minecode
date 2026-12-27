@@ -1,42 +1,42 @@
 # The right sidebar and the status bar host the Manage button.
-file sample.txt "first line\n"
-settings {"workbench.activityBar.location":"top","workbench.sideBar.location":"right"}
-launch --cols 120 --rows 30
-expect screen() "sample.txt"
-type Ctrl+P "sample.txt"
-expect screen(.picker) "sample.txt"
-type Enter
-expect screen() "first line"
-click text="⚙"
-expect screen(.context-menu) "Settings"
-click .context-menu, text="Settings"
-expect screen() "Search settings"
-type Escape
-expect-not screen() "Search settings"
+file("sample.txt").write("first line\n")
+app.setSettings({"workbench.activityBar.location":"top","workbench.sideBar.location":"right"})
+app.launch(cols=120, rows=30)
+expect screen() contains "sample.txt"
+app.type(key("Ctrl+P"), "sample.txt")
+expect screen(.picker) contains "sample.txt"
+app.press("Enter")
+expect screen() contains "first line"
+screen().click("⚙")
+expect screen(.context-menu) contains "Settings"
+screen(.context-menu).click("Settings")
+expect screen() contains "Search settings"
+app.press("Escape")
+expect screen() not contains "Search settings"
 
 # Dismissing the picker restores entry focus. Enter reopens it.
-click .status, text="Spaces"
-expect screen(.picker) "Indent Using Spaces"
-type Escape
-expect-not screen() "Indent Using Spaces"
-type Enter
-expect screen(.picker) "Indent Using Spaces"
-type Escape
-expect-not screen() "Indent Using Spaces"
+screen(.status).click("Spaces")
+expect screen(.picker) contains "Indent Using Spaces"
+app.press("Escape")
+expect screen() not contains "Indent Using Spaces"
+app.press("Enter")
+expect screen(.picker) contains "Indent Using Spaces"
+app.press("Escape")
+expect screen() not contains "Indent Using Spaces"
 # Leave the entry, then the bar, before typing into the editor.
-type Escape
-expect-not screen() has-cursor
-type Escape
-expect screen() has-cursor
+app.press("Escape")
+expect not cursor.visible
+app.press("Escape")
+expect cursor.visible
 # The first two-letter hint is visible before the wheel dismisses it.
-type F4
-expect screen() "aa"
-scroll text="aa" down 1
-expect-not screen() "aa"
-expect screen(text="first line") has-cursor
-type "edited "
-expect screen() "edited first line"
-type Ctrl+S
-expect file("sample.txt") equals "edited first line\n"
-type Alt+Q
-expect app() stopped
+app.press("F4")
+expect screen() contains "aa"
+screen().scroll("aa", "down", 1)
+expect screen() not contains "aa"
+expect screen(text="first line").cursor.visible
+app.type("edited ")
+expect screen() contains "edited first line"
+app.press("Ctrl+S")
+expect file("sample.txt").text == "edited first line\n"
+app.press("Alt+Q")
+expect app.stopped

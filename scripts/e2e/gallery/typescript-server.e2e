@@ -1,240 +1,240 @@
-file tsconfig.json "{\"compilerOptions\":{\"strict\":true}}"
-file catalog.ts <<TS
+file("tsconfig.json").write("{\"compilerOptions\":{\"strict\":true}}")
+file("catalog.ts").write(```ts
 export const catalog = { availableUnits: 42 };
 export const unused = 0;
-TS
-file app.ts <<TS
+```)
+file("app.ts").write(```ts
 import { unused } from "./catalog";
 export const stock = catalog;
-TS
-file report.ts <<TS
+```)
+file("report.ts").write(```ts
 import { stock } from "./app";
 export const reportTotal: number = stock;
-TS
-file summary.ts <<TS
+```)
+file("summary.ts").write(```ts
 import { stock } from "./app";
 export const summaryTotal = stock;
 export function describe(stock: string) { return stock; }
-TS
-file test.js "function test() {\n    console\n}\n"
-file format.ts <<TS
+```)
+file("test.js").write("function test() {\n    console\n}\n")
+file("format.ts").write(```ts
 export const totals=[1,2];
 export const double=(value:number)=>value*2;
-TS
+```)
 # The grammar recognizes TypeScript before the semantic extension is installed.
-launch app.ts --no-workspace
-expect screen(.status) "TypeScript"
-type Alt+Q
-expect app() stopped
+app.launch("app.ts", noWorkspace=true)
+expect screen(.status) contains "TypeScript"
+app.press("Alt+Q")
+expect app.stopped
 
 # Opening the folder starts the host. Only opening a TS document starts tsserver.
-install-extension vscode.typescript-language-features@1.95.3
-launch
-expect extension-host() ready
-expect process("extensionHost.mjs") running
-expect-not process("tsserver.js") running --timeout 2
-type Ctrl+P "app.ts"
-expect screen(.picker) app.ts
-type Enter
-expect process("vscode.typescript-language-features-1.95.3/deps/typescript/lib/tsserver.js") running --timeout 45
+app.installExtension("vscode.typescript-language-features@1.95.3")
+app.launch()
+expect app.extensionHost.ready
+expect process("extensionHost.mjs").running
+expect(for=2s) not process("tsserver.js").running
+app.type(key("Ctrl+P"), "app.ts")
+expect screen(.picker) contains "app.ts"
+app.press("Enter")
+expect(timeout=45s) process("vscode.typescript-language-features-1.95.3/deps/typescript/lib/tsserver.js").running
 
 # Resolve the missing name, then remove the unused import.
-expect screen(.status) "✖ 1" --timeout 45
-type Ctrl+P ">Toggle Problems"
-expect screen(.picker) "Toggle Problems"
-type Enter
-expect screen() "Cannot find name 'catalog'" --timeout 45
-type Ctrl+P ">Toggle Problems"
-expect screen(.picker) "Toggle Problems"
-type Enter
-click on-row="export const stock", text="catalog;"
-type Ctrl+P ">Quick Fix..."
-expect screen(.picker) "Quick Fix..."
-type Enter
-click text="Update import from \"./catalog\""
-expect screen() "import { catalog, unused }"
-type Ctrl+S
-expect file("app.ts") equals "import { catalog, unused } from \"./catalog\";\nexport const stock = catalog;\n"
-type Ctrl+P ">Organize Imports"
-expect screen(.picker) "Organize imports in the current file"
-type Enter
-expect screen() "import { catalog }"
-type Ctrl+S
-expect file("app.ts") equals "import { catalog } from \"./catalog\";\nexport const stock = catalog;\n"
+expect(timeout=45s) screen(.status) contains "✖ 1"
+app.type(key("Ctrl+P"), ">Toggle Problems")
+expect screen(.picker) contains "Toggle Problems"
+app.press("Enter")
+expect(timeout=45s) screen() contains "Cannot find name 'catalog'"
+app.type(key("Ctrl+P"), ">Toggle Problems")
+expect screen(.picker) contains "Toggle Problems"
+app.press("Enter")
+screen(onRow="export const stock").click("catalog;")
+app.type(key("Ctrl+P"), ">Quick Fix...")
+expect screen(.picker) contains "Quick Fix..."
+app.press("Enter")
+screen().click("Update import from \"./catalog\"")
+expect screen() contains "import { catalog, unused }"
+app.press("Ctrl+S")
+expect file("app.ts").text == "import { catalog, unused } from \"./catalog\";\nexport const stock = catalog;\n"
+app.type(key("Ctrl+P"), ">Organize Imports")
+expect screen(.picker) contains "Organize imports in the current file"
+app.press("Enter")
+expect screen() contains "import { catalog }"
+app.press("Ctrl+S")
+expect file("app.ts").text == "import { catalog } from \"./catalog\";\nexport const stock = catalog;\n"
 
 # Complete a property declared in the other file and navigate to its definition.
-click on-row="export const stock", text="catalog;"
-type End Left
-type "."
-expect screen() "catalog.;"
-expect screen() "availableUnits" --timeout 15
-type Enter
-expect screen() "catalog.availableUnits;"
-type Ctrl+S
-expect file("app.ts") equals "import { catalog } from \"./catalog\";\nexport const stock = catalog.availableUnits;\n"
-click on-row="export const stock", text="availableUnits;"
-type F12
-expect-all
-    expect screen(:3) "catalog.ts>"
-    expect screen() "export const catalog = { availableUnits: 42 };"
-    expect screen(.status) "Ln 1, Col 40 (14 selected)"
-end
+screen(onRow="export const stock").click("catalog;")
+app.press("End", "Left")
+app.type(".")
+expect screen() contains "catalog.;"
+expect(timeout=15s) screen() contains "availableUnits"
+app.press("Enter")
+expect screen() contains "catalog.availableUnits;"
+app.press("Ctrl+S")
+expect file("app.ts").text == "import { catalog } from \"./catalog\";\nexport const stock = catalog.availableUnits;\n"
+screen(onRow="export const stock").click("availableUnits;")
+app.press("F12")
+expect {
+    screen(:3) contains "catalog.ts>"
+    screen() contains "export const catalog = { availableUnits: 42 };"
+    screen(.status) contains "Ln 1, Col 40 (14 selected)"
+}
 # Rename the property in both documents through the editor widget.
-click text="availableUnits:"
-type Ctrl+P ">Rename Symbol"
-expect screen(.picker) "Rename Symbol"
-type Enter
-expect screen() "Enter: Rename"
-type "stockCount"
-type Enter
-expect screen() "export const catalog = { stockCount: 42 };"
-type Ctrl+S
-click :2, text="app.ts"
-expect screen() "export const stock = catalog.stockCount;"
-type Ctrl+S
-expect-all
-    expect file("catalog.ts") equals "export const catalog = { stockCount: 42 };\nexport const unused = 0;\n"
-    expect file("app.ts") equals "import { catalog } from \"./catalog\";\nexport const stock = catalog.stockCount;\n"
-end
+screen().click("availableUnits:")
+app.type(key("Ctrl+P"), ">Rename Symbol")
+expect screen(.picker) contains "Rename Symbol"
+app.press("Enter")
+expect screen() contains "Enter: Rename"
+app.type("stockCount")
+app.press("Enter")
+expect screen() contains "export const catalog = { stockCount: 42 };"
+app.press("Ctrl+S")
+screen(:2).click("app.ts")
+expect screen() contains "export const stock = catalog.stockCount;"
+app.press("Ctrl+S")
+expect {
+    file("catalog.ts").text == "export const catalog = { stockCount: 42 };\nexport const unused = 0;\n"
+    file("app.ts").text == "import { catalog } from \"./catalog\";\nexport const stock = catalog.stockCount;\n"
+}
 
 # Convert the named export to a default export and verify its consumer.
-click :2, text="catalog.ts"
-click text="export const catalog"
-type Home Shift+End
-type Ctrl+P ">Refactor..."
-expect screen(.picker) "Refactor..."
-type Enter
-click text="Convert named export to default export"
-expect screen(on-row="default") "stockCount:"
-type Ctrl+S
-click :2, text="app.ts"
-expect screen() "import catalog from"
-type Ctrl+S
-expect-all --timeout 45
-    expect file("catalog.ts") equals "export default { stockCount: 42 };\nexport const unused = 0;\n"
-    expect file("app.ts") equals "import catalog from \"./catalog\";\nexport const stock = catalog.stockCount;\n"
-    expect screen(.status) "✖ 0"
-end
+screen(:2).click("catalog.ts")
+screen().click("export const catalog")
+app.press("Home", "Shift+End")
+app.type(key("Ctrl+P"), ">Refactor...")
+expect screen(.picker) contains "Refactor..."
+app.press("Enter")
+screen().click("Convert named export to default export")
+expect screen(onRow="default") contains "stockCount:"
+app.press("Ctrl+S")
+screen(:2).click("app.ts")
+expect screen() contains "import catalog from"
+app.press("Ctrl+S")
+expect(timeout=45s) {
+    file("catalog.ts").text == "export default { stockCount: 42 };\nexport const unused = 0;\n"
+    file("app.ts").text == "import catalog from \"./catalog\";\nexport const stock = catalog.stockCount;\n"
+    screen(.status) contains "✖ 0"
+}
 
 # Find both imports and both uses. The parameter on summary.ts line 3 is unrelated.
-click on-row="export const stock", text="stock ="
-type Shift+F12
-expect-all
-    expect screen(.picker) "app.ts:2:14"
-    expect screen(.picker) "report.ts:1:10"
-    expect screen(.picker) "report.ts:2:36"
-    expect screen(.picker) "summary.ts:1:10"
-    expect screen(.picker) "summary.ts:2:29"
-    expect-not screen(.picker) "summary.ts:3:"
-end
-click .picker, text="report.ts:2:36"
-expect-all
-    expect screen(:3) "report.ts>"
-    expect screen() "export const reportTotal: number = stock;"
-    expect screen(.status) "Ln 2, Col 41 (5 selected)"
-end
+screen(onRow="export const stock").click("stock =")
+app.press("Shift+F12")
+expect {
+    screen(.picker) contains "app.ts:2:14"
+    screen(.picker) contains "report.ts:1:10"
+    screen(.picker) contains "report.ts:2:36"
+    screen(.picker) contains "summary.ts:1:10"
+    screen(.picker) contains "summary.ts:2:29"
+    screen(.picker) not contains "summary.ts:3:"
+}
+screen(.picker).click("report.ts:2:36")
+expect {
+    screen(:3) contains "report.ts>"
+    screen() contains "export const reportTotal: number = stock;"
+    screen(.status) contains "Ln 2, Col 41 (5 selected)"
+}
 
 # Hover resolves the imported symbol's inferred type. F12 follows the import to app.ts.
-click on-row="reportTotal", text="stock;"
-type Ctrl+P ">Show or Focus Hover"
-expect screen(.picker) "Show or focus the editor hover"
-type Enter
-expect screen() "(alias) const stock: number"
-type Escape
-click on-row="reportTotal", text="stock;"
-type F12
-expect-all
-    expect screen(:3) "app.ts>"
-    expect screen() "export const stock = catalog.stockCount;"
-    expect screen(.status) "Ln 2, Col 19 (5 selected)"
-end
+screen(onRow="reportTotal").click("stock;")
+app.type(key("Ctrl+P"), ">Show or Focus Hover")
+expect screen(.picker) contains "Show or focus the editor hover"
+app.press("Enter")
+expect screen() contains "(alias) const stock: number"
+app.press("Escape")
+screen(onRow="reportTotal").click("stock;")
+app.press("F12")
+expect {
+    screen(:3) contains "app.ts>"
+    screen() contains "export const stock = catalog.stockCount;"
+    screen(.status) contains "Ln 2, Col 19 (5 selected)"
+}
 
 # Introduce an incompatible type in catalog.ts. The error belongs to its consumer.
-click :2, text="catalog.ts"
-click on-row="stockCount", text="42"
-type Shift+Right Shift+Right
-type "true"
-type Ctrl+S
-expect file("catalog.ts") equals "export default { stockCount: true };\nexport const unused = 0;\n"
-click :2, text="report.ts"
-type Ctrl+P ">Toggle Problems"
-expect screen(.picker) "Toggle Problems"
-type Enter
-expect-all --timeout 45
-    expect screen() "report.ts (1)"
-    expect screen(on-row="(ts)") "2:14  Type 'boolean' is not assignable to type 'number'."
-    expect screen(.status) "✖ 1"
-end
-type Ctrl+P ">Toggle Problems"
-expect screen(.picker) "Toggle Problems"
-type Enter
-click :2, text="catalog.ts"
-click on-row="stockCount", text="true"
-type Ctrl+P ">Undo"
-expect screen(.picker) "Undo"
-type Enter Ctrl+S
-expect file("catalog.ts") equals "export default { stockCount: 42 };\nexport const unused = 0;\n"
-click :2, text="report.ts"
-type Ctrl+P ">Toggle Problems"
-expect screen(.picker) "Toggle Problems"
-type Enter
-expect-all --timeout 45
-    expect screen() "No problems detected"
-    expect screen(.status) "✖ 0"
-    expect file("report.ts") equals "import { stock } from \"./app\";\nexport const reportTotal: number = stock;\n"
-end
-type Ctrl+P ">Toggle Problems"
-expect screen(.picker) "Toggle Problems"
-type Enter
+screen(:2).click("catalog.ts")
+screen(onRow="stockCount").click("42")
+app.press("Shift+Right", "Shift+Right")
+app.type("true")
+app.press("Ctrl+S")
+expect file("catalog.ts").text == "export default { stockCount: true };\nexport const unused = 0;\n"
+screen(:2).click("report.ts")
+app.type(key("Ctrl+P"), ">Toggle Problems")
+expect screen(.picker) contains "Toggle Problems"
+app.press("Enter")
+expect(timeout=45s) {
+    screen() contains "report.ts (1)"
+    screen(onRow="(ts)") contains "2:14  Type 'boolean' is not assignable to type 'number'."
+    screen(.status) contains "✖ 1"
+}
+app.type(key("Ctrl+P"), ">Toggle Problems")
+expect screen(.picker) contains "Toggle Problems"
+app.press("Enter")
+screen(:2).click("catalog.ts")
+screen(onRow="stockCount").click("true")
+app.type(key("Ctrl+P"), ">Undo")
+expect screen(.picker) contains "Undo"
+app.press("Enter", "Ctrl+S")
+expect file("catalog.ts").text == "export default { stockCount: 42 };\nexport const unused = 0;\n"
+screen(:2).click("report.ts")
+app.type(key("Ctrl+P"), ">Toggle Problems")
+expect screen(.picker) contains "Toggle Problems"
+app.press("Enter")
+expect(timeout=45s) {
+    screen() contains "No problems detected"
+    screen(.status) contains "✖ 0"
+    file("report.ts").text == "import { stock } from \"./app\";\nexport const reportTotal: number = stock;\n"
+}
+app.type(key("Ctrl+P"), ">Toggle Problems")
+expect screen(.picker) contains "Toggle Problems"
+app.press("Enter")
 
 # Format one selected line, then format the entire document.
-type Ctrl+P "format.ts"
-expect screen(.picker) format.ts
-type Enter
-click text="export const double="
-type Home Shift+End
-type Ctrl+P ">Format Selection"
-expect screen(.picker:1) "Format Selection"
-type Enter
-expect screen(:2) "format.ts ●"
-type Ctrl+S
-expect file("format.ts") equals "export const totals=[1,2];\nexport const double = (value: number) => value * 2;\n"
-type Ctrl+P ">Format Document"
-expect screen(.picker:1) "Format Document"
-type Enter
-expect screen() "export const totals = [1, 2];"
-type Ctrl+S
-expect file("format.ts") equals "export const totals = [1, 2];\nexport const double = (value: number) => value * 2;\n"
+app.type(key("Ctrl+P"), "format.ts")
+expect screen(.picker) contains "format.ts"
+app.press("Enter")
+screen().click("export const double=")
+app.press("Home", "Shift+End")
+app.type(key("Ctrl+P"), ">Format Selection")
+expect screen(.picker:1) contains "Format Selection"
+app.press("Enter")
+expect screen(:2) contains "format.ts ●"
+app.press("Ctrl+S")
+expect file("format.ts").text == "export const totals=[1,2];\nexport const double = (value: number) => value * 2;\n"
+app.type(key("Ctrl+P"), ">Format Document")
+expect screen(.picker:1) contains "Format Document"
+app.press("Enter")
+expect screen() contains "export const totals = [1, 2];"
+app.press("Ctrl+S")
+expect file("format.ts").text == "export const totals = [1, 2];\nexport const double = (value: number) => value * 2;\n"
 
 # Trigger a member list with no word after the dot. The focused method
 # resolves through the live extension cache as the list is filtered.
-type Ctrl+P "test.js"
-expect screen(.picker) test.js
-type Enter
-expect screen(.editor) "function test()"
-type Down End "."
-expect screen(.editor) "assert" --timeout 15
-type "log"
-expect screen(.editor) "timeLog"
-expect screen(.editor) "(method) Console.log" --timeout 15
-expect-not screen(.editor) "Log to the con"
-expect-not screen(.editor) "Read more"
-type Down
-expect screen(.editor) "(method) Console.timeLog" --timeout 15
-type Up
-expect screen(.editor) "(method) Console.log"
-hover text="(method) Console.log"
-click text="›"
-expect screen(.editor) "void"
-click on-row="(method)", text="×"
-expect-not screen(.editor) "void"
-type Tab Ctrl+S
-expect file("test.js") equals "function test() {\n    console.log\n}\n"
+app.type(key("Ctrl+P"), "test.js")
+expect screen(.picker) contains "test.js"
+app.press("Enter")
+expect screen(.editor) contains "function test()"
+app.type(key("Down"), key("End"), ".")
+expect(timeout=15s) screen(.editor) contains "assert"
+app.type("log")
+expect screen(.editor) contains "timeLog"
+expect(timeout=15s) screen(.editor) contains "(method) Console.log"
+expect screen(.editor) not contains "Log to the con"
+expect screen(.editor) not contains "Read more"
+app.press("Down")
+expect(timeout=15s) screen(.editor) contains "(method) Console.timeLog"
+app.press("Up")
+expect screen(.editor) contains "(method) Console.log"
+screen().hover("(method) Console.log")
+screen().click("›")
+expect screen(.editor) contains "void"
+screen(onRow="(method)").click("×")
+expect screen(.editor) not contains "void"
+app.press("Tab", "Ctrl+S")
+expect file("test.js").text == "function test() {\n    console.log\n}\n"
 
-expect process("extensionHost.mjs") running
-expect process("vscode.typescript-language-features-1.95.3/deps/typescript/lib/tsserver.js") running
-type Alt+Q
-expect app() stopped
-expect-not process("tsserver.js") running
-expect-not process("extensionHost.mjs") running
-expect children() stopped
+expect process("extensionHost.mjs").running
+expect process("vscode.typescript-language-features-1.95.3/deps/typescript/lib/tsserver.js").running
+app.press("Alt+Q")
+expect app.stopped
+expect not process("tsserver.js").running
+expect not process("extensionHost.mjs").running
+expect app.children.stopped

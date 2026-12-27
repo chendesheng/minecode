@@ -1,8 +1,8 @@
-file style.css "a { background"
-launch style.css
+file("style.css").write("a { background")
+app.launch("style.css")
 # Wait for the server to diagnose the incomplete declaration before requesting completions.
-expect screen(.status) "✖ 1" --timeout 30
-type End Ctrl+Space
-expect screen() "background-colo"
-type Down Down Down Enter
-expect screen(.editor) "background-color"
+expect(timeout=30s) screen(.status) contains "✖ 1"
+app.press("End", "Ctrl+Space")
+expect screen() contains "background-colo"
+app.press("Down", "Down", "Down", "Enter")
+expect screen(.editor) contains "background-color"

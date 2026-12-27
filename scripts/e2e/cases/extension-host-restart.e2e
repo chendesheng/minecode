@@ -1,26 +1,26 @@
 # platforms: linux, macos
-file restart-editor.txt "RestartEditorOriginal\n"
-launch restart-editor.txt
-expect screen(.editor) "RestartEditorOriginal"
-expect extension-host() ready
-type Home "Dirty "
-expect screen(.editor) "Dirty RestartEditorOriginal"
-type Ctrl+P ">New Terminal"
-expect screen(.picker) "New Terminal"
-type Enter
-expect screen() "$"
-type "export MINECODE_RESTART_SENTINEL=NativeShellSurvived; printf ready > restart-terminal-ready.txt" Enter
-expect file("restart-terminal-ready.txt") equals "ready"
-type Ctrl+P ">Restart Extension Host"
-expect screen(.picker) "Restart Extension Host"
-type Enter
-expect file("logs/main.log") contains "extension host restarted"
+file("restart-editor.txt").write("RestartEditorOriginal\n")
+app.launch("restart-editor.txt")
+expect screen(.editor) contains "RestartEditorOriginal"
+expect app.extensionHost.ready
+app.type(key("Home"), "Dirty ")
+expect screen(.editor) contains "Dirty RestartEditorOriginal"
+app.type(key("Ctrl+P"), ">New Terminal")
+expect screen(.picker) contains "New Terminal"
+app.press("Enter")
+expect screen() contains "$"
+app.type("export MINECODE_RESTART_SENTINEL=NativeShellSurvived; printf ready > restart-terminal-ready.txt", key("Enter"))
+expect file("restart-terminal-ready.txt").text == "ready"
+app.type(key("Ctrl+P"), ">Restart Extension Host")
+expect screen(.picker) contains "Restart Extension Host"
+app.press("Enter")
+expect file("logs/main.log").text contains "extension host restarted"
 # The variable only exists in the original shell. A replacement shell would
 # write an empty file, even if the panel and prompt were visually identical.
-type "printf '%s' \"$MINECODE_RESTART_SENTINEL\" > terminal-survived.txt" Enter
-expect file("terminal-survived.txt") equals "NativeShellSurvived"
-click :2, text="restart-editor.txt"
-expect screen(.editor) "Dirty RestartEditorOriginal"
-expect file("restart-editor.txt") equals "RestartEditorOriginal\n"
-type Alt+Q
-expect app() stopped
+app.type("printf '%s' \"$MINECODE_RESTART_SENTINEL\" > terminal-survived.txt", key("Enter"))
+expect file("terminal-survived.txt").text == "NativeShellSurvived"
+screen(:2).click("restart-editor.txt")
+expect screen(.editor) contains "Dirty RestartEditorOriginal"
+expect file("restart-editor.txt").text == "RestartEditorOriginal\n"
+app.press("Alt+Q")
+expect app.stopped

@@ -1,5 +1,5 @@
-file note.txt "SeedText\n"
-sh <<SETUP
+file("note.txt").write("SeedText\n")
+sh(```sh
     set -e
     git init -q
     git symbolic-ref HEAD refs/heads/main
@@ -9,39 +9,39 @@ sh <<SETUP
     git config commit.gpgsign false
     git add -- note.txt
     git commit -qm Seed
-SETUP
-file note.txt "EditedText\n"
-settings {"scm.alwaysShowActions":true}
-launch note.txt --cols 164 --rows 48
-expect screen(.editor) "EditedText"
-type Ctrl+P ">Show Source Control"
-click .picker, text="Show Source Control"
-expect screen(.sidepanel.scm.changes) "note.txt"
-expect screen(.status) "main"
-type Ctrl+P ">Git: Create Branch..."
-click .picker, text="Git: Create Branch..."
-expect screen() "Branch name"
-type "feature-e2e" Enter
-expect-all
-    expect screen(.status) "feature-e2e"
-    expect screen(.editor) "EditedText"
-    expect screen(.sidepanel.scm.changes) "note.txt"
-end
-type Ctrl+P ">Git: Checkout to..."
-click .picker, text="Git: Checkout to..."
-expect screen() "Select a branch or tag to checkout"
-expect screen(.picker) "main"
-type Escape
-expect-all
-    expect-not screen() "Select a branch or tag to checkout"
-    expect screen(.status) "feature-e2e"
-end
-type Ctrl+P ">Git: Checkout to..."
-click .picker, text="Git: Checkout to..."
-click .picker, text="main"
-expect-all
-    expect screen(.status) "main"
-    expect-not screen(.status) "feature-e2e"
-    expect screen(.editor) "EditedText"
-    expect screen(.sidepanel.scm.changes) "note.txt"
-end
+    ```)
+file("note.txt").write("EditedText\n")
+app.setSettings({"scm.alwaysShowActions":true})
+app.launch("note.txt", cols=164, rows=48)
+expect screen(.editor) contains "EditedText"
+app.type(key("Ctrl+P"), ">Show Source Control")
+screen(.picker).click("Show Source Control")
+expect screen(.sidepanel.scm.changes) contains "note.txt"
+expect screen(.status) contains "main"
+app.type(key("Ctrl+P"), ">Git: Create Branch...")
+screen(.picker).click("Git: Create Branch...")
+expect screen() contains "Branch name"
+app.type("feature-e2e", key("Enter"))
+expect {
+    screen(.status) contains "feature-e2e"
+    screen(.editor) contains "EditedText"
+    screen(.sidepanel.scm.changes) contains "note.txt"
+}
+app.type(key("Ctrl+P"), ">Git: Checkout to...")
+screen(.picker).click("Git: Checkout to...")
+expect screen() contains "Select a branch or tag to checkout"
+expect screen(.picker) contains "main"
+app.press("Escape")
+expect {
+    screen() not contains "Select a branch or tag to checkout"
+    screen(.status) contains "feature-e2e"
+}
+app.type(key("Ctrl+P"), ">Git: Checkout to...")
+screen(.picker).click("Git: Checkout to...")
+screen(.picker).click("main")
+expect {
+    screen(.status) contains "main"
+    screen(.status) not contains "feature-e2e"
+    screen(.editor) contains "EditedText"
+    screen(.sidepanel.scm.changes) contains "note.txt"
+}

@@ -1,21 +1,21 @@
 # Wait for the schema warning on the invalid value before triggering completion.
-settings {"helix.enabled":true,"json.schemas":[{"fileMatch":["**/choices.json"],"schema":{"type":"object","properties":{"mode":{"enum":["alpha","bravo","charlie"]}}}}],"workbench.colorCustomizations":{"editorSuggestWidget.selectedBackground":"#234567"}}
-file choices.json "{\n  \"mode\": 0\n}\n"
-launch choices.json
-expect screen(.status) " NOR "
-expect screen(.status) "⚠ 1" --timeout 30
-type "jA" Backspace "\""
-expect screen(.editor) "alpha" --bg "#234567"
-type Down
-expect screen(.editor) "bravo" --bg "#234567"
-type Down
-expect screen(.editor) "charlie" --bg "#234567"
-type Up
-expect screen(.editor) "bravo" --bg "#234567"
-type Enter
-expect screen(.editor) "\"mode\": \"bravo\""
-expect-not screen(.editor) "alpha"
-type Escape
-expect screen(.status) " NOR "
-type ":w" Enter
-expect file("choices.json") equals "{\n  \"mode\": \"bravo\"\n}\n"
+app.setSettings({"helix.enabled":true,"json.schemas":[{"fileMatch":["**/choices.json"],"schema":{"type":"object","properties":{"mode":{"enum":["alpha","bravo","charlie"]}}}}],"workbench.colorCustomizations":{"editorSuggestWidget.selectedBackground":"#234567"}})
+file("choices.json").write("{\n  \"mode\": 0\n}\n")
+app.launch("choices.json")
+expect screen(.status) contains " NOR "
+expect(timeout=30s) screen(.status) contains "⚠ 1"
+app.type("jA", key("Backspace"), "\"")
+expect screen(.editor, bg="#234567") contains "alpha"
+app.press("Down")
+expect screen(.editor, bg="#234567") contains "bravo"
+app.press("Down")
+expect screen(.editor, bg="#234567") contains "charlie"
+app.press("Up")
+expect screen(.editor, bg="#234567") contains "bravo"
+app.press("Enter")
+expect screen(.editor) contains "\"mode\": \"bravo\""
+expect screen(.editor) not contains "alpha"
+app.press("Escape")
+expect screen(.status) contains " NOR "
+app.type(":w", key("Enter"))
+expect file("choices.json").text == "{\n  \"mode\": \"bravo\"\n}\n"

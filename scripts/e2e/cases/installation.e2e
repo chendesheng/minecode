@@ -1,7 +1,7 @@
-file installed.py "# InstalledCatalogMarker\n"
-launch installed.py
-expect screen() "InstalledCatalogMarker"
-expect screen() "Python"
-expect extension-host() ready
-type Alt+Q
-expect app() stopped
+file("installed.py").write("# InstalledCatalogMarker\n")
+app.launch("installed.py")
+expect screen() contains "InstalledCatalogMarker"
+expect screen() contains "Python"
+expect app.extensionHost.ready
+app.press("Alt+Q")
+expect app.stopped

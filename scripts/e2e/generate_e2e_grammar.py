@@ -156,16 +156,14 @@ def heredoc_rule(language_id: str, scope: str, tags: list[str]) -> dict:
     scope = EMBED_SCOPES.get(language_id, scope)
     content = CONTENT_NAMES.get(language_id, language_id)
     return {
-        "begin": rf"^\s*(file)\s+(\"(?:\\.|[^\"\\])*\"|[^\s\"]+)\s+(<<)((?i:(?:{alternatives})))\s*$",
+        "begin": rf"(```+)((?i:(?:{alternatives})))\s*$",
         "beginCaptures": {
-            "1": {"name": "keyword.control.minecode-e2e"},
-            "2": {"name": "string.unquoted.filename.minecode-e2e"},
-            "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
-            "4": {"name": "entity.name.tag.heredoc.minecode-e2e"},
+            "1": {"name": "punctuation.definition.string.begin.minecode-e2e"},
+            "2": {"name": "entity.name.tag.fence.minecode-e2e"},
         },
         "contentName": f"meta.embedded.block.{content}",
-        "end": r"^(\4)$",
-        "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+        "end": r"^\s*(\1)(?=[ \t),\]}#]|$)",
+        "endCaptures": {"1": {"name": "punctuation.definition.string.end.minecode-e2e"}},
         "patterns": [{"include": scope}],
     }
 
@@ -173,7 +171,7 @@ def heredoc_rule(language_id: str, scope: str, tags: list[str]) -> dict:
 def is_embedded_heredoc(pattern: dict) -> bool:
     return (
         isinstance(pattern, dict)
-        and str(pattern.get("begin", "")).startswith(r"^\s*(file)")
+        and str(pattern.get("begin", "")).startswith(r"(```+)")
         and str(pattern.get("contentName", "")).startswith("meta.embedded.block.")
     )
 

@@ -1,6 +1,6 @@
 # platforms: linux, macos
-file note.txt "SeedText\n"
-sh <<SETUP
+file("note.txt").write("SeedText\n")
+sh(```sh
     set -e
     git init -q
     git symbolic-ref HEAD refs/heads/main
@@ -10,35 +10,35 @@ sh <<SETUP
     git config commit.gpgsign false
     git add -- note.txt
     git commit -qm Seed
-SETUP
-file note.txt "EditedText\n"
-settings {"scm.alwaysShowActions":true}
-launch note.txt --cols 164 --rows 48
-expect screen(.editor) "EditedText"
-type Ctrl+P ">Show Source Control"
-click .picker, text="Show Source Control"
-expect screen(.sidepanel.scm.changes) "note.txt"
-click .sidepanel.scm.changes, on-row="note.txt", text="+"
-expect screen(.sidepanel.scm.staged) "note.txt"
-sh <<HOOK
+    ```)
+file("note.txt").write("EditedText\n")
+app.setSettings({"scm.alwaysShowActions":true})
+app.launch("note.txt", cols=164, rows=48)
+expect screen(.editor) contains "EditedText"
+app.type(key("Ctrl+P"), ">Show Source Control")
+screen(.picker).click("Show Source Control")
+expect screen(.sidepanel.scm.changes) contains "note.txt"
+screen(.sidepanel.scm.changes, onRow="note.txt").click("+")
+expect screen(.sidepanel.scm.staged) contains "note.txt"
+sh(```sh
     set -e
     git config core.hooksPath .git/hooks
     printf '#!/bin/sh\nexit 1\n' > .git/hooks/pre-commit
     chmod +x .git/hooks/pre-commit
-HOOK
-click .sidepanel.scm.input, text="Message"
-type "RetryThis"
-click .sidepanel.scm, text="Commit"
-expect-all
-    expect screen() "Commit failed"
-    expect screen(.sidepanel.scm.staged) "note.txt"
-    expect screen(.sidepanel.scm.input) "RetryThis"
-    expect-not screen(.sidepanel.scm.graph) "RetryThis"
-end
-sh "chmod -x .git/hooks/pre-commit"
-click .sidepanel.scm, text="Commit"
-expect-all
-    expect screen(.sidepanel.scm.graph) "RetryThis" --count 1
-    expect-not screen(.sidepanel.scm) "Staged Changes"
-    expect-not screen(.sidepanel.scm.input) "RetryThis"
-end
+    ```)
+screen(.sidepanel.scm.input).click("Message")
+app.type("RetryThis")
+screen(.sidepanel.scm).click("Commit")
+expect {
+    screen() contains "Commit failed"
+    screen(.sidepanel.scm.staged) contains "note.txt"
+    screen(.sidepanel.scm.input) contains "RetryThis"
+    screen(.sidepanel.scm.graph).visible and screen(.sidepanel.scm.graph) not contains "RetryThis"
+}
+sh("chmod -x .git/hooks/pre-commit")
+screen(.sidepanel.scm).click("Commit")
+expect {
+    screen(.sidepanel.scm.graph).count("RetryThis") == 1
+    screen(.sidepanel.scm).visible and screen(.sidepanel.scm) not contains "Staged Changes"
+    screen(.sidepanel.scm.input).visible and screen(.sidepanel.scm.input) not contains "RetryThis"
+}

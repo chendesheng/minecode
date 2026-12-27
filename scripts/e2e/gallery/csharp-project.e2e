@@ -1,22 +1,22 @@
 # C# extension generates source, switches contexts and restarts Roslyn
-install-extension muhammad-sammy.csharp@2.160.9-g01198ecc1f --timeout 300
-settings {"dotnet.defaultSolution":"Probe.sln","dotnet.server.useOmnisharp":false,"dotnet.server.suppressMiscellaneousFilesToasts":true}
-install-extension fixtures/command-client.vsix
-file App/Program.cs <<CONTENT
+app.installExtension("muhammad-sammy.csharp@2.160.9-g01198ecc1f", timeout=300s)
+app.setSettings({"dotnet.defaultSolution":"Probe.sln","dotnet.server.useOmnisharp":false,"dotnet.server.suppressMiscellaneousFilesToasts":true})
+app.installExtension("fixtures/command-client.vsix")
+file("App/Program.cs").write(```
 using System.Text.Json;
 using GalleryGenerated;
 Console.WriteLine(JsonSerializer.Serialize(42, ProbeJsonContext.Default.Int32));
 Console.WriteLine(SharedMarker.Context);
-CONTENT
-file App/Probe.csproj "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings></PropertyGroup><ItemGroup><Compile Include=\"../Shared.cs\" Link=\"Shared.cs\"/><ProjectReference Include=\"../Library/Library.csproj\"/></ItemGroup></Project>\n"
-file App/GeneratedContext.cs <<CONTENT
+```)
+file("App/Probe.csproj").write("<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings></PropertyGroup><ItemGroup><Compile Include=\"../Shared.cs\" Link=\"Shared.cs\"/><ProjectReference Include=\"../Library/Library.csproj\"/></ItemGroup></Project>\n")
+file("App/GeneratedContext.cs").write(```
 using System.Text.Json.Serialization;
 namespace GalleryGenerated;
 [JsonSerializable(typeof(int))]
 internal partial class ProbeJsonContext : JsonSerializerContext { }
-CONTENT
-file Library/Library.csproj "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><DefineConstants>LIBRARY_CONTEXT</DefineConstants></PropertyGroup><ItemGroup><Compile Include=\"../Shared.cs\" Link=\"Shared.cs\"/></ItemGroup></Project>\n"
-file Shared.cs <<CONTENT
+```)
+file("Library/Library.csproj").write("<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><DefineConstants>LIBRARY_CONTEXT</DefineConstants></PropertyGroup><ItemGroup><Compile Include=\"../Shared.cs\" Link=\"Shared.cs\"/></ItemGroup></Project>\n")
+file("Shared.cs").write(```
 internal static class SharedMarker
 {
 #if LIBRARY_CONTEXT
@@ -27,53 +27,53 @@ internal static class SharedMarker
 
     public static string Read() => Context;
 }
-CONTENT
-file global.json "{\"sdk\":{\"version\":\"10.0.100\",\"rollForward\":\"latestFeature\"}}"
-file Probe.sln <<CONTENT
+```)
+file("global.json").write("{\"sdk\":{\"version\":\"10.0.100\",\"rollForward\":\"latestFeature\"}}")
+file("Probe.sln").write(```
 Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 Global
 EndGlobal
-CONTENT
-sh "dotnet sln Probe.sln add App/Probe.csproj Library/Library.csproj && dotnet restore Probe.sln --ignore-failed-sources"
-launch App/Program.cs --cols 180 --rows 48
-expect extension-host() ready
+```)
+sh("dotnet sln Probe.sln add App/Probe.csproj Library/Library.csproj && dotnet restore Probe.sln --ignore-failed-sources")
+app.launch("App/Program.cs", cols=180, rows=48)
+expect app.extensionHost.ready
 # Restart only after the original server has opened both projects.
-expect file("logs/muhammad-sammy.csharp/C#.log") contains "[solution/open] [LanguageServerProjectSystem] Completed (re)load of 2 project(s)" --timeout 180
-file request.json <<JSON
+expect(timeout=180s) file("logs/muhammad-sammy.csharp/C#.log").text contains "[solution/open] [LanguageServerProjectSystem] Completed (re)load of 2 project(s)"
+file("request.json").write(```json
 {"command":"dotnet.restartServer"}
-JSON
-type Ctrl+P ">Run Fixture Command"
-expect screen(.picker) "Run Fixture Command" --timeout 90
-type Enter
-expect file("result.json") equals "null" --timeout 180
+```)
+app.type(key("Ctrl+P"), ">Run Fixture Command")
+expect(timeout=90s) screen(.picker) contains "Run Fixture Command"
+app.press("Enter")
+expect(timeout=180s) file("result.json").text == "null"
 # The restart command returns before the new server has loaded the solution.
-expect file("logs/muhammad-sammy.csharp/C#.log") matches "(?s)(Completed \\(re\\)load of 2 project\\(s\\)).*\\1" --timeout 180
-file request.json <<JSON
+expect(timeout=180s) file("logs/muhammad-sammy.csharp/C#.log").text matches "(?s)(Completed \\(re\\)load of 2 project\\(s\\)).*\\1"
+file("request.json").write(```json
 {"command":"dotnet.generateAssets"}
-JSON
-type Ctrl+P ">Run Fixture Command"
-expect screen(.picker) "Run Fixture Command" --timeout 90
-type Enter
-expect file(".vscode/tasks.json") exists --timeout 90
-sh "mkdir -p .minecode && cp .vscode/tasks.json .minecode/tasks.json"
+```)
+app.type(key("Ctrl+P"), ">Run Fixture Command")
+expect(timeout=90s) screen(.picker) contains "Run Fixture Command"
+app.press("Enter")
+expect(timeout=90s) file(".vscode/tasks.json").exists
+sh("mkdir -p .minecode && cp .vscode/tasks.json .minecode/tasks.json")
 # The generated task is named build but has no build group and suppresses
 # the MSBuild summary. Verify the executable produced by the selected task.
-expect-not file("App/bin/Debug/net10.0/Probe.dll") exists
-type Ctrl+P ">workbench.action.tasks.runTask"
-expect screen(.picker) "Tasks: Run Task" --timeout 90
-type Enter
-expect screen() "Select a task type"
-click .picker, text="Workspace tasks"
-expect screen(.picker) "build" --timeout 90
-click .picker, text="build"
-expect file("App/bin/Debug/net10.0/Probe.dll") exists --timeout 120
-sh "dotnet App/bin/Debug/net10.0/Probe.dll | grep -q Probe"
+expect not file("App/bin/Debug/net10.0/Probe.dll").exists
+app.type(key("Ctrl+P"), ">workbench.action.tasks.runTask")
+expect(timeout=90s) screen(.picker) contains "Tasks: Run Task"
+app.press("Enter")
+expect screen() contains "Select a task type"
+screen(.picker).click("Workspace tasks")
+expect(timeout=90s) screen(.picker) contains "build"
+screen(.picker).click("build")
+expect(timeout=120s) file("App/bin/Debug/net10.0/Probe.dll").exists
+sh("dotnet App/bin/Debug/net10.0/Probe.dll | grep -q Probe")
 # Rerun in the same terminal. The new process must resolve dotnet again.
-expect screen() "Terminal will be reused by tasks" --timeout 45
-sh "dotnet clean Probe.sln --nologo"
-expect-not file("App/bin/Debug/net10.0/Probe.dll") exists
-type Ctrl+P ">workbench.action.tasks.reRunTask"
-click .picker, text="Tasks: Rerun Last Task"
-expect file("App/bin/Debug/net10.0/Probe.dll") exists --timeout 120
-sh "dotnet App/bin/Debug/net10.0/Probe.dll | grep -q Probe"
+expect(timeout=45s) screen() contains "Terminal will be reused by tasks"
+sh("dotnet clean Probe.sln --nologo")
+expect not file("App/bin/Debug/net10.0/Probe.dll").exists
+app.type(key("Ctrl+P"), ">workbench.action.tasks.reRunTask")
+screen(.picker).click("Tasks: Rerun Last Task")
+expect(timeout=120s) file("App/bin/Debug/net10.0/Probe.dll").exists
+sh("dotnet App/bin/Debug/net10.0/Probe.dll | grep -q Probe")

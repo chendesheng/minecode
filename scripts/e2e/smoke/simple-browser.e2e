@@ -1,13 +1,13 @@
-file example.txt ""
-launch example.txt --rows 45
-expect screen() "example.txt"
-type Ctrl+P ">Simple Browser"
-expect screen(.picker) "Simple Browser"
-type Enter
-expect screen() "Enter an HTTP"
-type "$SITE" Enter
-expect screen() "BrowserFirstPage"
-type Enter
-expect screen() "BrowserSecondPage"
-type Left
-expect screen() "BrowserFirstPage"
+file("example.txt").write("")
+app.launch("example.txt", rows=45)
+expect screen() contains "example.txt"
+app.type(key("Ctrl+P"), ">Simple Browser")
+expect screen(.picker) contains "Simple Browser"
+app.press("Enter")
+expect screen() contains "Enter an HTTP"
+app.type(env("SITE"), key("Enter"))
+expect screen() contains "BrowserFirstPage"
+app.press("Enter")
+expect screen() contains "BrowserSecondPage"
+app.press("Left")
+expect screen() contains "BrowserFirstPage"

@@ -1,14 +1,14 @@
 # Crash before any session shutdown save, after the background backup is durable.
-file crash-test.txt "CrashOriginal\n"
-launch crash-test.txt
-expect screen() "CrashOriginal"
-type Home "CrashRecoveryUnique "
-expect screen() "CrashRecoveryUnique CrashOriginal"
-expect file("logs/main.log") contains "working copy backup completed"
-crash
-launch
-expect screen() "CrashRecoveryUnique CrashOriginal"
-expect screen(:2) "crash-test.txt"
-expect file("crash-test.txt") equals "CrashOriginal\n"
-type Alt+Q
-expect app() stopped
+file("crash-test.txt").write("CrashOriginal\n")
+app.launch("crash-test.txt")
+expect screen() contains "CrashOriginal"
+app.type(key("Home"), "CrashRecoveryUnique ")
+expect screen() contains "CrashRecoveryUnique CrashOriginal"
+expect file("logs/main.log").text contains "working copy backup completed"
+app.crash()
+app.launch()
+expect screen() contains "CrashRecoveryUnique CrashOriginal"
+expect screen(:2) contains "crash-test.txt"
+expect file("crash-test.txt").text == "CrashOriginal\n"
+app.press("Alt+Q")
+expect app.stopped

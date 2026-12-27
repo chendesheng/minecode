@@ -1,88 +1,88 @@
-settings {"helix.enabled": true,"workbench.colorCustomizations":{"editor.selectionBackground":"#345678","editor.inactiveSelectionBackground":"#345678","editor.selectionHighlightBackground":"#2468ac"}}
-file modal.txt "ModalText ANDROID!\nsecond android\nthird androiX\n"
-launch modal.txt
-expect screen() "ModalText"
-expect screen(.status) " NOR "
-expect-not screen(.status) "-- NOR --"
-expect screen(.status) "1 sel  Ln 1, Col 1"
+app.setSettings({"helix.enabled": true,"workbench.colorCustomizations":{"editor.selectionBackground":"#345678","editor.inactiveSelectionBackground":"#345678","editor.selectionHighlightBackground":"#2468ac"}})
+file("modal.txt").write("ModalText ANDROID!\nsecond android\nthird androiX\n")
+app.launch("modal.txt")
+expect screen() contains "ModalText"
+expect screen(.status) contains " NOR "
+expect screen(.status) not contains "-- NOR --"
+expect screen(.status) contains "1 sel  Ln 1, Col 1"
 # The prompt owns the hardware caret. The editor must still paint the
 # block on D and match the whole selection on other lines.
-type "/androi"
-expect screen(.editor, on-row="third") "androi" --bg "#2468ac"
-type "d"
-expect screen(.status) "search:android"
-expect screen(.status) has-cursor .blinking-bar
-expect screen(.editor, on-row="ModalText") "ANDROI" --bg "#345678"
-expect screen(.editor, on-row="ModalText") "D" --bg "#bdae93"
-expect screen(.editor, on-row="second") "android" --bg "#2468ac"
-expect-not screen(.editor, on-row="third") "androi" --bg "#2468ac"
-type Escape
-expect screen(.editor, text="ModalText") has-cursor .blinking-block
-expect-not screen(.editor, on-row="second") "androi" --bg "#2468ac"
-type "/android" Enter
-expect screen(.editor, text="D!") has-cursor .blinking-block
-expect screen(.editor, on-row="second") "android" --bg "#2468ac"
-type "n"
-expect screen(.editor, on-row="ModalText") "ANDROID" --bg "#2468ac"
-expect-not screen(.editor, on-row="third") "androi" --bg "#2468ac"
-type "gg"
-expect screen(.status) "1 sel  Ln 1, Col 1"
-type "CC"
-expect screen(.status) "3/3 sels  Ln 3, Col 1"
-expect-not screen(.status) "selections"
-type "("
-expect screen(.status) "2/3 sels  Ln 2, Col 1"
-type ",gg"
-expect screen(.status) "1 sel  Ln 1, Col 1"
-type "2g"
-expect screen(.status) " NOR "
-expect screen(.status) "2g"
-type Escape
-expect-not screen(.status) "2g"
-type "v"
-expect screen(.status) " SEL "
-expect-not screen(.status) "-- SEL --"
+app.type("/androi")
+expect screen(.editor, onRow="third", bg="#2468ac") contains "androi"
+app.type("d")
+expect screen(.status) contains "search:android"
+expect screen(.status).cursor.style == "blinking-bar"
+expect screen(.editor, onRow="ModalText", bg="#345678") contains "ANDROI"
+expect screen(.editor, onRow="ModalText", bg="#bdae93") contains "D"
+expect screen(.editor, onRow="second", bg="#2468ac") contains "android"
+expect screen(.editor, onRow="third", bg="#2468ac") not contains "androi"
+app.press("Escape")
+expect screen(.editor, text="ModalText").cursor.style == "blinking-block"
+expect screen(.editor, onRow="second", bg="#2468ac") not contains "androi"
+app.type("/android", key("Enter"))
+expect screen(.editor, text="D!").cursor.style == "blinking-block"
+expect screen(.editor, onRow="second", bg="#2468ac") contains "android"
+app.type("n")
+expect screen(.editor, onRow="ModalText", bg="#2468ac") contains "ANDROID"
+expect screen(.editor, onRow="third", bg="#2468ac") not contains "androi"
+app.type("gg")
+expect screen(.status) contains "1 sel  Ln 1, Col 1"
+app.type("CC")
+expect screen(.status) contains "3/3 sels  Ln 3, Col 1"
+expect screen(.status) not contains "selections"
+app.type("(")
+expect screen(.status) contains "2/3 sels  Ln 2, Col 1"
+app.type(",gg")
+expect screen(.status) contains "1 sel  Ln 1, Col 1"
+app.type("2g")
+expect screen(.status) contains " NOR "
+expect screen(.status) contains "2g"
+app.press("Escape")
+expect screen(.status) not contains "2g"
+app.type("v")
+expect screen(.status) contains " SEL "
+expect screen(.status) not contains "-- SEL --"
 # Select-mode cursor colors paint the block cursor as a cell and hide the
 # hardware caret.
-expect screen(.editor, on-row="ModalText") "M" --fg "#3c3836" --bg "#fe8019"
-type ":quit"
-expect screen(.status) "SEL :quit"
-expect screen(.editor, on-row="ModalText") "M" --fg "#3c3836" --bg "#fe8019"
-click .status, text="uit"
-expect screen(.status, text="uit") has-cursor .blinking-bar
-type Escape
-expect-not screen(.status) ":quit"
-expect screen(.editor, on-row="ModalText") "M" --fg "#3c3836" --bg "#fe8019"
-expect screen(.status) " SEL "
-type Escape
-expect screen(.status) " NOR "
-type "iModalEdit"
-expect screen(.status) " INS "
-expect-not screen(.status) "-- INS --"
-expect screen() "ModalEditModalText"
-expect screen(:2) "modal.txt ●"
-type Escape
-expect screen(.status) " NOR "
+expect screen(.editor, onRow="ModalText", fg="#3c3836", bg="#fe8019") contains "M"
+app.type(":quit")
+expect screen(.status) contains "SEL :quit"
+expect screen(.editor, onRow="ModalText", fg="#3c3836", bg="#fe8019") contains "M"
+screen(.status).click("uit")
+expect screen(.status, text="uit").cursor.style == "blinking-bar"
+app.press("Escape")
+expect screen(.status) not contains ":quit"
+expect screen(.editor, onRow="ModalText", fg="#3c3836", bg="#fe8019") contains "M"
+expect screen(.status) contains " SEL "
+app.press("Escape")
+expect screen(.status) contains " NOR "
+app.type("iModalEdit")
+expect screen(.status) contains " INS "
+expect screen(.status) not contains "-- INS --"
+expect screen() contains "ModalEditModalText"
+expect screen(:2) contains "modal.txt ●"
+app.press("Escape")
+expect screen(.status) contains " NOR "
 # The prompt has a real caret. Editing or canceling it leaves the file alone.
-type ":e 猫x" Left
-expect screen(.status) "NOR :e 猫x"
-expect screen(.status, text="x") has-cursor .blinking-bar
-type Backspace
-expect screen(.status) ":e x"
-type Escape
-expect screen(.editor) has-cursor
-expect-not screen(.status) ":e x"
-type ":wx" Left
-expect screen(.status, text="x") has-cursor .blinking-bar
-type Delete
-expect screen(.status) "NOR :w"
-type Enter
-expect screen(.editor) has-cursor
-expect-all
-    expect file("modal.txt") equals "ModalEditModalText ANDROID!\nsecond android\nthird androiX\n"
-    expect screen(:2) "modal.txt ×"
-end
+app.type(":e 猫x", key("Left"))
+expect screen(.status) contains "NOR :e 猫x"
+expect screen(.status, text="x").cursor.style == "blinking-bar"
+app.press("Backspace")
+expect screen(.status) contains ":e x"
+app.press("Escape")
+expect screen(.editor).cursor.visible
+expect screen(.status) not contains ":e x"
+app.type(":wx", key("Left"))
+expect screen(.status, text="x").cursor.style == "blinking-bar"
+app.press("Delete")
+expect screen(.status) contains "NOR :w"
+app.press("Enter")
+expect screen(.editor).cursor.visible
+expect {
+    file("modal.txt").text == "ModalEditModalText ANDROID!\nsecond android\nthird androiX\n"
+    screen(:2) contains "modal.txt ×"
+}
 # Closing the last file with :q quits the editor.
-type ":q"
-type Enter
-expect app() stopped
+app.type(":q")
+app.press("Enter")
+expect app.stopped

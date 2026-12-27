@@ -1,7 +1,7 @@
 # Install a mock extension from a bare Git remote, verify it activates and
 # updates the extension list/status bar, disable it, uninstall it, and inspect
 # the Extensions output channel.
-sh <<SETUP
+sh(```sh
     set -e
     rm -rf ../mock-git-extension ../remotes/mock-git-extension.git
     mkdir -p ../mock-git-extension ../remotes
@@ -84,47 +84,47 @@ JS
         REMOTE_URL="file://$REMOTE_PATH"
     fi
     git config --global "url.$REMOTE_URL.insteadOf" "https://example.test/mock-git-extension.git"
-SETUP
+```)
 
-file project.txt "Mock workspace\n"
-launch project.txt --cols 160 --rows 48
-expect extension-host() ready
-type Ctrl+P ">Install from VSIX"
-expect screen(.picker) "Install from VSIX"
-type Enter
-expect screen() "Path to extension VSIX package or Git URL"
-type "https://example.test/mock-git-extension.git" Enter
-expect screen(.status) "Mock Git Active" --timeout 120
+file("project.txt").write("Mock workspace\n")
+app.launch("project.txt", cols=160, rows=48)
+expect app.extensionHost.ready
+app.type(key("Ctrl+P"), ">Install from VSIX")
+expect screen(.picker) contains "Install from VSIX"
+app.press("Enter")
+expect screen() contains "Path to extension VSIX package or Git URL"
+app.type("https://example.test/mock-git-extension.git", key("Enter"))
+expect(timeout=120s) screen(.status) contains "Mock Git Active"
 
-sh <<CHECK
+sh(```sh
     set -e
     ls ../extensions/e2e.mock-git-extension-1.0.0-git-* >/dev/null
     grep -q 'e2e.mock-git-extension' ../extensions/extensions.json
-CHECK
+    ```)
 
 # The extension list shows the newly installed user extension in its active state.
-type Ctrl+P ">Show Extensions"
-expect screen(.picker) "Show Extensions"
-type Enter
-expect screen(.sidebar) "Mock Git"
-expect-not screen(.sidebar) "Mock Git (disabled)"
+app.type(key("Ctrl+P"), ">Show Extensions")
+expect screen(.picker) contains "Show Extensions"
+app.press("Enter")
+expect screen(.sidebar) contains "Mock Git"
+expect screen(.sidebar) not contains "Mock Git (disabled)"
 
 # The extension editor exposes Disable; the list marks the extension disabled.
-click .sidebar, text="Mock Git"
-expect screen(.editor) "Mock Git"
-expect screen(.editor) "Disable"
-click .editor, text="Disable"
-expect screen(.sidebar) "Mock Git (disabled)"
-expect screen(.editor) "Restart Extensions"
-click .editor, text="Restart Extensions"
-expect-not screen(.status) "Mock Git Active" --timeout 60
-expect-not screen(.editor) "Restart Extensions"
+screen(.sidebar).click("Mock Git")
+expect screen(.editor) contains "Mock Git"
+expect screen(.editor) contains "Disable"
+screen(.editor).click("Disable")
+expect screen(.sidebar) contains "Mock Git (disabled)"
+expect screen(.editor) contains "Restart Extensions"
+screen(.editor).click("Restart Extensions")
+expect(timeout=60s) screen(.status) not contains "Mock Git Active"
+expect screen(.editor) not contains "Restart Extensions"
 
 # Uninstall removes the extension from the list, profile and extensions directory.
-expect screen(.editor) "Uninstall"
-click .editor, text="Uninstall"
-expect-not screen(.sidebar) "Mock Git" --timeout 60
-sh <<CHECK
+expect screen(.editor) contains "Uninstall"
+screen(.editor).click("Uninstall")
+expect(timeout=60s) screen(.sidebar) not contains "Mock Git"
+sh(```sh
     set -e
     if ls ../extensions/e2e.mock-git-extension-* >/dev/null 2>&1; then
         exit 1
@@ -132,31 +132,31 @@ sh <<CHECK
     if grep -q 'e2e.mock-git-extension' ../extensions/extensions.json; then
         exit 1
     fi
-CHECK
+    ```)
 
 # The Extensions output channel retains the clone and packaging stdout/stderr.
-type Ctrl+P ">Show Output Channels"
-expect screen(.picker) "Show Output Channels"
-type Enter
-expect screen() "Select Output Channel"
-type "Extensions" Enter
+app.type(key("Ctrl+P"), ">Show Output Channels")
+expect screen(.picker) contains "Show Output Channels"
+app.press("Enter")
+expect screen() contains "Select Output Channel"
+app.type("Extensions", key("Enter"))
 # The panel title contains the filter input and channel selector.
-expect screen(.panel,on-row="OUTPUT") "Extensions"
-type Ctrl+F "Cloning into" Enter
-expect screen(.panel,on-row="OUTPUT") "Cloning into"
-expect screen(.panel) "Cloning into 'repo'"
-expect-not screen(.panel) "E2E_GIT_STDOUT"
+expect screen(.panel, onRow="OUTPUT") contains "Extensions"
+app.type(key("Ctrl+F"), "Cloning into", key("Enter"))
+expect screen(.panel, onRow="OUTPUT") contains "Cloning into"
+expect screen(.panel) contains "Cloning into 'repo'"
+expect screen(.panel) not contains "E2E_GIT_STDOUT"
 
-type Ctrl+F Escape
-expect-not screen(.panel,on-row="OUTPUT") "Cloning into"
-type Ctrl+F "Installing extension from" Enter
-expect screen(.panel) "Installing extension from https://example.test/mock-git-extension.git"
-expect-not screen(.panel) "Cloning into 'repo'"
+app.press("Ctrl+F", "Escape")
+expect screen(.panel, onRow="OUTPUT") not contains "Cloning into"
+app.type(key("Ctrl+F"), "Installing extension from", key("Enter"))
+expect screen(.panel) contains "Installing extension from https://example.test/mock-git-extension.git"
+expect screen(.panel) not contains "Cloning into 'repo'"
 
-type Ctrl+F Escape
-expect screen(.panel,on-row="OUTPUT") "Filter (e.g."
-type Ctrl+F "E2E_GIT" Enter
-expect screen(.panel,on-row="OUTPUT") "E2E_GIT"
-expect screen(.panel) "E2E_GIT_STDOUT"
-expect screen(.panel) "E2E_GIT_STDERR"
-expect-not screen(.panel) "Installing extension from"
+app.press("Ctrl+F", "Escape")
+expect screen(.panel, onRow="OUTPUT") contains "Filter (e.g."
+app.type(key("Ctrl+F"), "E2E_GIT", key("Enter"))
+expect screen(.panel, onRow="OUTPUT") contains "E2E_GIT"
+expect screen(.panel) contains "E2E_GIT_STDOUT"
+expect screen(.panel) contains "E2E_GIT_STDERR"
+expect screen(.panel) not contains "Installing extension from"

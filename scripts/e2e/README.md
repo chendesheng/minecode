@@ -8,15 +8,15 @@ belong in the owning Zig tests or `zig build test-extension-host`.
 
 ```text
 # edit-example.e2e
-file hello.txt "Hello\n"
-launch hello.txt
-expect screen() "Hello"
-type Home "New " Ctrl+S
-expect file("hello.txt") equals "New Hello\n"
-type Alt+Q
-expect app() stopped
-launch hello.txt
-expect screen() "New Hello"
+file("hello.txt").write("Hello\n")
+app.launch("hello.txt")
+expect screen() contains "Hello"
+app.type(key("Home"), "New ", key("Ctrl+S"))
+expect file("hello.txt").text == "New Hello\n"
+app.press("Alt+Q")
+expect app.stopped
+app.launch("hello.txt")
+expect screen() contains "New Hello"
 ```
 
 ## Run
@@ -94,11 +94,11 @@ both attempts. Each attempt is stored under
 to `<artifacts-dir>/<case>/failure.txt` when the case exhausts its retries.
 
 **Extension workflows** use the installed CLI. For example,
-`install-extension fixtures/tree-view.vsix` packages the checked-in extension
+`app.installExtension("fixtures/tree-view.vsix")` packages the checked-in extension
 using [package-fixture.mjs](../../host/package-fixture.mjs), calls
 `minecode --install-extension` and verifies the ID and version with
 `--list-extensions --show-versions` in the same isolated profile. For live
-installs use `package-fixture tree-view` before launch and the editor's
+installs use `app.packageFixture("tree-view")` before launch and the editor's
 Install from VSIX action. The command-client fixture runs public VS Code
 commands from the palette and writes the result to the workspace. Keep RPC
 ordering, registry contents, disposal and other internal assertions in
@@ -136,7 +136,7 @@ for setup scripts.
 The runner validates all selected scripts before launching Minecode. Each
 script gets a fresh workspace, HOME, profile and extensions directory.
 The fixture records desktop URL opens in `external-opens.log`. A case can
-assert the complete argument with `expect file("logs/external-opens.log") contains "<https://example.org/>"`.
+assert the complete argument with `expect file("logs/external-opens.log").text contains "<https://example.org/>"`.
 The sidebar-install case downloads the compatible TypeScript extension through
 the Extensions view and checks server startup and cross-file type hover after
 opening a TypeScript file from Explorer, without reloading the window.
@@ -168,212 +168,164 @@ EOL formatting (`editor-guide-settings`), the SCM hunk workflow
 
 Open the repository folder in Minecode to highlight `.e2e` files with the
 [workspace grammar](../../.minecode/extensions/minecode-e2e/syntaxes/minecode-e2e.tmLanguage.json).
-A `file` heredoc tag naming any built-in language (`JSON`, `MD`, `ZIG`, `CS`,
-`TS`, `PY`, `RUBY`, `RUST`, `SWIFT`, `TOML`, `YAML`, `SH`, etc.,
-case-insensitively) highlights the body with that language's grammar until the
-delimiter line; other tags keep the plain heredoc scope. The grammar is
-generated from the pinned built-in extension language contributions and their
-aliases/file extensions:
+A fenced raw string tag naming any built-in language (`` ```json ``, `` ```md ``,
+`` ```zig ``, `` ```cs ``, `` ```ts ``, `` ```py ``, `` ```ruby ``, `` ```rust ``,
+`` ```swift ``, `` ```toml ``, `` ```yaml ``, `` ```sh ``, etc., case-insensitively)
+highlights the body with that language's grammar until the closing fence; other
+tags keep the plain raw-string scope. The grammar is generated from the pinned
+built-in extension language contributions and their aliases/file extensions:
 
 ```sh
 python3 scripts/e2e/generate_e2e_grammar.py
 python3 scripts/e2e/generate_e2e_grammar.py --check
 ```
 
-- Blank lines and lines starting with `#` are ignored.
-- A subject call identifies what an assertion observes. Put its argument inside parentheses and its comparison after the closing parenthesis. Other arguments are whitespace-separated. Use double-quoted JSON strings for
-  spaces, escapes (such as `\n`, `\t`, `\"`, and `\\`), or values starting
-  with `--`. Strings are literal, not shell expressions.
+See [docs/e2e-dsl-redesign-plan.md](../../docs/e2e-dsl-redesign-plan.md) for the full
+formal BNF grammar and type specification. Key rules:
+
+- Blank lines and `#` comments are ignored.
+- Every script is a straight-line sequence of **actions** (`obj.method(...)` / `sh(...)`),
+  **assertions** (`expect [options] <expr>` or `expect [options] { <expr>... }`), and
+  **resource scopes** (`fswatch(dir, log) { ... }`). There are no variables, loops, or branches.
+- Strings are double-quoted JSON strings (`"Hello\n"`) or Markdown-style fenced raw
+  strings (`` ```lang\n...\n``` ``). Use 4+ backticks if the content itself contains `` ``` ``.
+  The leading whitespace before the closing `` ``` `` is stripped from every non-blank
+  line in the block (put the closing fence at column 0 for exact literal indentation).
+- Newlines inside `(...)` and `[...]` are ignored so multi-line calls and settings maps
+  wrap naturally.
+- Durations use explicit units: `500ms`, `2s`, `45s`, `2.5s`.
 - Fixture paths are relative to the disposable workspace; paths beginning with
   `logs/` resolve under the fixture profile's logs directory. Absolute paths and
-  paths escaping the fixture are rejected.
-- `file` also accepts a heredoc. Content is copied literally, including
-  newlines and comments, up to a line containing only the delimiter:
+  paths escaping the fixture are rejected for writes.
 
-```text
-file example.py <<PY
+````text
+file("example.py").write(```py
 def hello():
     print("Hello")
-PY
-settings {"editor.tabSize": 4}
-launch example.py
-expect screen() "Python"
-```
+```)
+app.setSettings({"editor.tabSize": 4})
+app.launch("example.py")
+expect screen() contains "Python"
+````
 
 ### Source Control locators
 
 Use `.sidepanel.scm` for the visible Source Control sidebar. Append
 `.changes`, `.staged`, `.merge`, `.untracked`, `.input` or `.graph`
 to target the corresponding expanded section. Matching groups in multiple
-repositories contribute to the same count. A negative check needs a visible
-section. Check for a vanished group using its parent. These locators resolve
-the built-in `data-testid` attributes of the SCM DOM nodes; separate
-repositories produce separate sections.
+repositories contribute to the same count. Check `.visible` explicitly when a
+negative check requires the section to remain visible, or check the parent for
+a vanished group. These locators resolve the built-in `data-testid` attributes
+of the SCM DOM nodes; separate repositories produce separate sections.
 
 ```text
-click .sidepanel.scm.changes, on-row="notes.txt", text="+"
-expect-all
-    expect screen(.sidepanel.scm.staged) "notes.txt" --count 1
-    expect-not screen(.sidepanel.scm.changes) "notes.txt"
-end
+screen(.sidepanel.scm.changes, onRow="notes.txt").click("+")
+expect {
+    screen(.sidepanel.scm.staged).count("notes.txt") == 1
+    screen(.sidepanel.scm.changes).visible
+    screen(.sidepanel.scm.changes) not contains "notes.txt"
+}
 ```
 
 ### Actions
 
-| Command | Description |
+| Call | Description |
 |---|---|
-| `file path "content"` | Create or overwrite a fixture file. During a session this writes to disk from outside the editor. |
-| `settings {JSON object}` | Merge settings into the test profile while closed. |
-| `launch [files...] [--cols N] [--rows N] [--session] [--no-workspace] [--shell]` | Launch the installed app; defaults to 140 columns and 40 rows. Use `--session` on both launches to test session restoration. Use `--no-workspace` to omit the workspace directory argument and pass only the listed relative paths from the fixture's working directory. `--shell` (POSIX only) starts an interactive fixture shell first and runs Minecode as its foreground job, so a case can send Ctrl+Z and type `fg` to test real suspend/resume job control. |
-| `launch --git-pager diff` or `launch --git-pager show` | Run Git in the fixture terminal with the installed Minecode as `GIT_PAGER` for this launch. Git reads the workspace repository and pipes output to `minecode --pager` with the isolated test profile. Accepts `--cols` and `--rows`. See [git-pager.e2e](cases/git-pager.e2e). |
-| `install-extension spec [--proposed-api] [--timeout seconds]` | Install a workspace VSIX or Open VSX `publisher.name[@version]` while closed. Default timeout is 120 seconds. The optional flag enables proposed APIs only for that extension on subsequent launches. |
-| `package-fixture name` | Create `fixtures/name.vsix` in the workspace from `host/test-fixtures/name` while closed. |
-| `fswatch "fixture/path" "changes.log"` / `end` | Monitor an existing directory recursively using native filesystem events. Paths are relative to the fixture root (e.g. `profile/User/workspaceStorage` or `workspace`); the log lives in profile logs and is also retained in artifacts. Records file creation and deletion, including removal/creation of names during rename. Wait for expected events before ending the region. An inner `expect-all` has its own `end`. |
-| `crash` | Kill the fixture Minecode process without running shutdown handlers to test recovery. |
-| `expect app() stopped [--timeout seconds]` | Wait for a successful process exit before fixture setup, child-process checks, or another launch. Defaults to 15 seconds. |
-| `expect app() suspended [--timeout seconds]` | Wait until the operating system reports the Minecode job as suspended (for example after Ctrl+Z). Defaults to 10 seconds. |
-| `expect app() running [--timeout seconds]` | Wait until a suspended Minecode job resumes (for example after `fg`). Defaults to 10 seconds. |
-| `type inputs...` | Send quoted UTF-8 text and unquoted named keys in order. For example, `type "Enter" Enter` types the word and then presses the Enter key. |
-| `click [locator,] text="text" [--right] [--count N] [--timeout N]` | Wait for the first matching location and click its terminal cell. Use `--right` to open a context menu. `--count N` sends N press/release pairs at that cell as one multi-click gesture (2 = word, 3 = paragraph). |
-| `hover [locator,] text="text" [--timeout N]` | Move the mouse to the first matching cell without pressing a button. |
-| `drag [locator,] text="text" [--timeout N]` | Select a substring on one row with a left-button drag from its first cell to the cell immediately after it. |
-| `scroll [locator,] text="text" <up\|down\|left\|right> [N] [--timeout N]` | Wait for the first matching location and send mouse wheel scroll events at its terminal cell. |
-| `resize columns rows` | Resize the PTY and wait for a repaint. |
-| `sh "script"` | Run a POSIX shell script in the fixture workspace with the isolated fixture environment and Git identity (30s timeout). Use the heredoc form for multi-line setup. `sh` also runs while the app is open, so a script can create a remote, install an executable hook, or commit from outside the editor. |
+| `file("path").write("content")` | Create or overwrite a fixture file (supports fenced raw strings). During a session this writes to disk from outside the editor. |
+| `app.setSettings({ ... })` | Merge a JSON settings map into the test profile while closed. |
+| `app.launch("files"..., cols=140, rows=40, session=false, noWorkspace=false, shell=false, gitPager=null)` | Launch the installed app. Use `session=true` on both launches to test session restoration. Use `noWorkspace=true` to omit the workspace directory argument. `shell=true` (POSIX only) runs Minecode as the foreground job of an interactive shell so `Ctrl+Z` / `fg` can test real suspend/resume job control. `gitPager="diff"` or `"show"` pipes Git output to `minecode --pager`. |
+| `app.installExtension("spec", proposedApi=false, timeout=120s)` | Install a workspace VSIX or Open VSX `publisher.name[@version]` while closed. |
+| `app.packageFixture("name")` | Create `fixtures/name.vsix` in the workspace from `host/test-fixtures/name` while closed. |
+| `fswatch("fixture/path", "changes.log") { ... }` | Monitor an existing directory recursively using native filesystem events. Paths are relative to the fixture root (e.g. `profile/User/workspaceStorage` or `workspace`); the log lives in profile logs and is retained in artifacts. |
+| `app.crash()` | Kill the fixture Minecode process without running shutdown handlers to test recovery. |
+| `app.press("Key", ...)` | Send one or more named key chords in order (e.g. `app.press("Ctrl+A", "Delete")`). |
+| `app.type("text", key("Key"), ...)` | Send literal UTF-8 strings and `key("...")` chords in order (e.g. `app.type(key("Home"), "New ", key("Ctrl+S"))`). |
+| `screen(...).click("text", button="left", count=1, timeout=20s)` | Wait for the first matching location and click its terminal cell. Use `button="right"` for context menus and `count=2`/`3` for double/triple clicks. |
+| `screen(...).hover("text", timeout=20s)` | Move the mouse to the first matching cell without pressing a button. |
+| `screen(...).drag("text", timeout=20s)` | Select a substring on one row with a left-button drag from its first cell to the cell immediately after it. |
+| `screen(...).scroll("text", "up"\|"down"\|"left"\|"right", count=1, timeout=20s)` | Wait for the first matching location and send mouse wheel scroll events at its terminal cell. |
+| `app.resize(cols, rows)` | Resize the PTY and wait for a repaint. |
+| `sh("script", timeout=30s)` | Run a POSIX shell script in the fixture workspace with the isolated fixture environment and Git identity. Runs while open or closed. |
 
-```text
-sh <<SETUP
+````text
+sh(```sh
     git init -q
     git init -q --bare .git/origin.git
     git remote add origin .git/origin.git
-SETUP
-sh "git commit -q -m external"
-```
+    ```)
+sh("git commit -q -m external")
+````
 
-Indent a `sh` heredoc body like other block children: its common indentation
-is removed before the script runs, and the terminator closes the block.
-A nested heredoc inside the script (for example writing a hook with
-`cat <<'HOOK'`) must keep its body and delimiter at column 0, as shell
-requires, so that block is left as written; leading spaces before commands
-are harmless. `file` heredoc content stays literal.
+`file(...).write(...)` and `sh(...)` may also run while the app is open; they
+change the workspace from outside the editor. Setup commands (`app.setSettings`,
+`app.installExtension`, `app.packageFixture`) require a closed session.
 
-`file` and `sh` may also run while the app is open; they change the workspace
-from outside the editor, like edits made in another terminal. The other setup
-commands require a closed session.
-
-Supported named keys: Enter, Escape (Esc), Tab, Shift+Tab, Space, Backspace,
-Delete, Insert, Home, End, Up, Down, Left, Right, PageUp, PageDown, F1–F12,
-Ctrl+A–Ctrl+Z, Ctrl+Space, Alt+letter/digit, and Ctrl/Alt/Shift modifiers on
-navigation and function keys. Names are case-insensitive.
+Supported named keys (in `app.press(...)` and `key(...)`): `Enter`, `Escape` (`Esc`),
+`Tab`, `Shift+Tab`, `Space`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `Up`,
+`Down`, `Left`, `Right`, `PageUp`, `PageDown`, `F1`–`F12`, `Ctrl+A`–`Ctrl+Z`,
+`Ctrl+Space`, `Alt+letter/digit`, and `Ctrl`/`Alt`/`Shift` modifiers on navigation
+and function keys. Names are case-insensitive.
 
 To open a file through Quick Access, type its name and wait for the picker
 result before pressing Enter. Prefix the query with `>` to run an editor command.
 
 ```text
-type Ctrl+P ">Format Selection"
-expect screen(.picker) "Format Selection"
-type Enter
+app.type(key("Ctrl+P"), ">Format Selection")
+expect screen(.picker) contains "Format Selection"
+app.press("Enter")
 ```
 
 ### Assertions
 
-`expect-not` accepts the same subject and comparison as `expect` and succeeds
-when that comparison is false. For example, `expect-not file("app.ts") equals
-"draft"` succeeds if the file is missing or has different contents.
+All assertions use `expect`:
 
-Process assertions match a child process name, an exact argument, or a path
-suffix in an argument. They follow only descendants of this editor instance,
-including servers in their own process group.
+- `expect <expr>` retries against completed terminal frames (or filesystem/process state)
+  up to the default timeout (`20s`; `45s` for `app.extensionHost.ready`; `15s` for
+  `app.stopped`/`suspended`/`running` and `app.children.stopped`).
+- `expect(timeout=45s) <expr>` overrides the retry deadline (`timeout=0s` checks immediately).
+- `expect(for=2s) <expr>` asserts that `<expr>` stays true continuously for the whole
+  interval (for example `expect(for=2s) not process("tsserver.js").running`).
+- `expect { <expr>... }` / `expect(timeout=45s) { <expr>... }` requires every expression in
+  the block to hold on the **same completed frame**.
 
-- `expect process("tsserver.js") running [--timeout seconds]` waits for a running match.
-- `expect-not process("tsserver.js") running [--timeout seconds]` observes absence for the
-  whole interval while the editor runs (default one second). After `expect app() stopped`, it
-  waits for previously observed matching processes to exit (default 15 seconds).
-- `expect children() stopped [--timeout seconds]` follows `expect app() stopped` and checks that every
-  observed descendant has stopped. Put these process assertions on separate lines outside `expect-all`.
+Supported operators: `==`, `!=`, `<`, `<=`, `>`, `>=`, `contains`, `not contains`,
+`matches`, `not matches`, `not`, `and`, `or`.
 
-
-Assertions wait against the current completed terminal frame (or the
-associated filesystem/log state) rather than old terminal output. The
-default timeout is 20 seconds; `expect extension-host() ready` defaults to 45 seconds. Override
-with `--timeout seconds`. File assertions are immediate if
-there is no active application session. Extension installation defaults to
-120 seconds (`--timeout` overrides it); fixture packaging defaults to 60
-seconds, and interactive shell startup defaults to 10 seconds. Successful
-implicit shutdown at the end of a script waits up to 10 seconds.
-
-| Command | Description |
+| Assertion | Description |
 |---|---|
-| `expect screen(locator) "text" [screen options]` | Wait for a case-sensitive substring on screen. |
-| `expect-not screen(locator) "text"` | Wait for zero occurrences in the selected region. |
-| `expect screen(.editor, text="needle") has-cursor .steady-underline` | Wait for the visible terminal cursor. With `text=`, it must be on the first cell of a match. Omit the style to accept any shape. |
-| `expect file("path") exists` | Wait for a regular workspace file. Paths beginning with `logs/` resolve under profile logs. |
-| `expect file("path") equals "content"` | Wait for exact UTF-8 file contents. |
-| `expect file("path") contains "text" ["more"...]` | Wait for all substrings in the file. |
-| `expect file("path") matches "pattern" ["more"...]` | Wait for all regular expressions to match the file (PCRE2 syntax, JSON-escaped strings). |
-| `expect clipboard() equals "text"` | Wait for the text the application last wrote to the terminal clipboard (OSC 52). |
-| `expect clipboard() contains "text" ["more"...]` | Wait for all substrings in the clipboard text. |
-| `expect clipboard() matches "pattern" ["more"...]` | Wait for all regular expressions to match the clipboard text. |
-| `expect extension-host() ready` | Wait for installed extension-host readiness. |
-| `expect screen() "child" --right-of "parent"` | Wait for the first child occurrence to be indented farther right than the first parent occurrence. |
-| `highlights(locator) equals file("path")` | Compare rendered line text, foreground colors and font styles against a snapshot JSON file resolved relative to the test script. |
-| `expect screen(:2) contains "text"` | Compare the visible text of a screen row or region with a literal string or `file(...)`. |
-| `snapshot(:2) equals file("path")` | Compare rendered text, truecolor foreground/background and text styles of the selected screen rows against an ANSI snapshot file. |
-
-Comparison operands are symmetric: either side of `equals`, `contains` or
-`matches` can be a quoted string, `file("path")`, `clipboard()`,
-`screen(locator)`, `snapshot(locator)` or `highlights(locator)`, and both sides use
-the same parser and evaluator. A `screen(locator)` operand is the visible text
-of the selected rows (trailing spaces trimmed, rows joined with `\n`), while
-the `expect screen(locator) "text" [options]` shorthand remains available for
-substring, style and cursor assertions. For example, both of these are
-accepted:
-
-```e2e
-highlights(.editor.content) equals file("../syntax/heredoc-languages.snapshot.json")
-expect file("../syntax/heredoc-languages.snapshot.json") equals highlights(.editor.content)
-expect screen(.status) contains "Minecode"
-expect file("../expected.txt") contains screen(.status)
-```
-
-`snapshot(locator)` encodes the selected rows as canonical ANSI SGR codes plus
-text: truecolor foreground/background, bold, italic, underline and
-strikethrough, with trailing spaces trimmed and rows separated by `\n`. This
-captures the full rendered row, including layout and styling:
-
-```e2e
-expect snapshot(:2) equals file("../snapshots/resize-row.ansi")
-```
-
-On timeout the runner writes the observed snapshot to `observed.snapshot` in
-the failure artifacts. File contents are compared with CRLF normalized to LF.
+| `expect screen(...) contains "text"` | Wait for a case-sensitive substring in the selected region/styled spans. |
+| `expect screen(...) not contains "text"` | Wait for zero occurrences in the selected region. |
+| `expect screen(...).count("text") == N` | Compare the exact number of matching occurrences. |
+| `expect screen().col("child") > screen().col("parent")` | Compare 1-based terminal columns of first matches (replaces `--right-of`). |
+| `expect screen(.editor, text="needle").cursor.style == "steady-underline"` | Check cursor presence and DECSCUSR style (`steady-bar`, `blinking-block`, etc.). Use `.shape == "block"` for any blink mode, `.visible` for any shape, or `expect not cursor.visible` for hidden cursor. |
+| `expect file("path").exists` | Wait for a regular workspace file (`logs/...` resolves under profile logs). |
+| `expect file("path").text == "content"` | Wait for exact UTF-8 file contents (CRLF normalized to LF). |
+| `expect file("path").text contains "text"` | Wait for substring in the file (combine with `and` for multiple substrings). |
+| `expect file("path").text matches "pattern"` | Wait for PCRE2 regex match on the file contents. |
+| `expect clipboard.text == "text"` | Wait for the text last written to the terminal clipboard (OSC 52). Supports `==`, `!=`, `contains`, `matches`. |
+| `expect app.stopped` / `suspended` / `running` | Wait for process exit or POSIX job-control state transition. |
+| `expect app.extensionHost.ready` | Wait for installed extension-host readiness (`45s` default). |
+| `expect process("tsserver.js").running` | Wait for a matching descendant process. Use `expect(for=2s) not process(...).running` while active or `expect not process(...).running` after `expect app.stopped`. |
+| `expect app.children.stopped` | After `expect app.stopped`, wait for all observed descendants to exit. |
+| `expect screen(:2).snapshot == file("path").text` | Compare canonical ANSI SGR rendered rows against a snapshot file. |
+| `expect screen(.editor.content).highlights == file("path").text` | Compare rendered line text, foreground colors, and font styles against a highlight snapshot JSON file. |
 
 `file("path")` resolves to the fixture workspace when the path stays inside it
 (including `logs/`), and otherwise relative to the `.e2e` script's directory.
-The same resolution applies to `file(...)` on either side of the operator.
-
-For example, `expect screen(.editor, text="needle") has-cursor .steady-bar` checks
-the insertion point and its shape in the same frame. Use
-`expect screen(ltrb=[40,4,40,4]) has-cursor` for an exact 1-based screen column and row.
-Use `.block`, `.underline`, or `.bar` for a shape, or include the blink mode
-as in `.blinking-block` or `.steady-bar`. The unspecified terminal style is `.default`.
-Use `expect-not screen() has-cursor` to wait for the primary cursor to be hidden.
+On timeout, the runner writes `observed.txt` / `observed.snapshot` in the
+failure artifacts.
 
 ### Syntax highlighting snapshot
 
 [syntax/heredoc-languages.e2e](syntax/heredoc-languages.e2e) embeds one compact
 multi-line example for every built-in language; it is opened as a file and its
-`file` blocks are never executed. [syntax-highlighting.e2e](cases/syntax-highlighting.e2e)
+blocks are never executed. [syntax-highlighting.e2e](cases/syntax-highlighting.e2e)
 opens that file and checks every rendered line, foreground color and font style
 against [syntax/heredoc-languages.snapshot.json](syntax/heredoc-languages.snapshot.json):
 
-```e2e
-highlights(.editor.content) equals file("../syntax/heredoc-languages.snapshot.json")
+```text
+expect screen(.editor.content).highlights == file("../syntax/heredoc-languages.snapshot.json").text
 ```
-
-Snapshot paths use the same `file(...)` operand resolution, so
-`../syntax/heredoc-languages.snapshot.json` resolves relative to the script's
-directory.
 
 The snapshot is recorded once from a real VS Code window using the pinned Dark+
 theme and pinned TextMate grammars (plus the vendored Zig, TOML and YAML
@@ -388,16 +340,15 @@ grammars or the theme, and commit the updated snapshot.
 
 ### Screen locators
 
-`expect` and `expect-not` name their subject explicitly. Use `screen()` for
-the whole screen, `screen(:2)` for a row, or `screen(.status)` for the status bar.
-A click takes the optional locator followed by `, text="target"`, as in `click :2, text="app.ts"` or `click .status, text="TypeScript"`.
-Use `click text="target"` to search the whole screen. Quote literal targets such as `".picker"` or `":2"`.
+Pass an optional CSS-style selector literal and named filters to `screen(...)`.
+The same `screen(...)` locator works for both assertions and pointer actions
+(`.click`, `.hover`, `.drag`, `.scroll`).
 
-| Locator | Where it searches |
+| Selector | Where it searches |
 |---|---|
-| `.screen` | The whole terminal screen (no test-id lookup). |
+| `screen()` or `screen(.screen)` | The whole terminal screen (no test-id lookup). |
 | `:2` | The second screen row. |
-| `.picker` | The visible Quick Access result rows, excluding the query field (the rows' shared `data-testid="picker"`). |
+| `.picker` | The visible Quick Access result rows, excluding the query field (`data-testid="picker"`). |
 | `.picker:2` | The second visible result row. Row numbers start at 1 within the region. |
 | `.sidebar` | The sidebar part DOM node. |
 | `.editor` | The mounted visible editor group DOM nodes, including tabs and breadcrumbs. |
@@ -409,61 +360,26 @@ Use `click text="target"` to search the whole screen. Quote literal targets such
 
 Locators after the dot are the built-in `data-testid` values set by the
 application (`status`, `sidebar`, `panel`, `editor`, `editor.content`,
-`markdown.preview`, `picker`, and the `sidepanel.scm*` ids; the mounted context
-menu frame is `context-menu`). The
-e2e launcher sets `MINECODE_E2E_TESTIDS=1`, which
-enables `Node.setTestId` and a test-only OSC 777 metadata record containing the
-visible cell rectangles of every `data-testid` node; normal launches create no
-test-id attributes or metadata. Rectangles are clipped to the viewport and
-clipping ancestors. Nodes sharing a test id contribute separate sections,
-except that touching/overlapping rectangles (for example, adjacent picker
-rows) are merged. All sections are searched and counted; a hidden or
-maximized panel has no visible rectangle and yields no `.panel` rows.
+`markdown.preview`, `picker`, `context-menu`, and `sidepanel.scm*`). The e2e
+launcher sets `MINECODE_E2E_TESTIDS=1`, which enables `Node.setTestId` and a
+test-only OSC 777 metadata record containing the visible cell rectangles of
+every `data-testid` node; normal launches create no test-id attributes or
+metadata. Touching/overlapping rectangles sharing a test id are merged.
 
-A click waits for a match, then clicks its first terminal cell. For example,
-`click .picker, text="View: Close Editor Group"` selects that result even when it
-appears below another command. `--count 2` and `--count 3` issue a double or
-triple click in one gesture, which select a word or paragraph in selectable
-text.
+Named filter parameters accepted by `screen(...)`:
 
-Row and column filters can follow a region and precede `, text=...`, as in
-`click .picker, on-row="app.ts", text="Open"`, or stand alone. Use the same
-locator inside `screen(...)` for assertions.
-
-- `on-row="text"` selects rows containing the substring. `exclude-row="text"` skips them.
-- `ltrb=[l,t,r,b]` restricts the search to a 1-based inclusive rectangle (left, top, right, bottom); leave any slot empty for an unbounded edge (for example, `ltrb=[71,4,,]` or `ltrb=[,4,68,]`).
-
-Comparison and wait options follow the target text:
-
-- `--count N` compares the number of occurrences to N. With `expect-not`, any other count matches.
-- `--bg "#RRGGBB"` counts only occurrences whose entire visible span has that
-  background in the completed frame. Set an opaque fixture theme color to assert
-  a specific highlight, e.g. `expect screen(.editor, on-row="alpha:") "needle" --bg "#345678"`.
-- `--fg "#RRGGBB"` matches the visible foreground using the same rules; it
-  can be combined with `--bg`.
-- `--timeout N`: override the wait deadline.
-
-For example:
+- `onRow="text"` / `excludeRow="text"`: include or skip rows containing the substring.
+- `col=N`, `row=N`, `left=N`, `top=N`, `right=N`, `bottom=N`: 1-based inclusive bounds within the region.
+- `fg="#RRGGBB"` / `bg="#RRGGBB"`: select only contiguous cell spans matching that truecolor foreground/background.
+- `text="target"`: narrow to matches of `"target"` (used with `.cursor` or mouse actions).
 
 ```text
-click on-row="nested", text="▸"
-expect screen() "leaf.txt"
-expect screen() "leaf.txt" --right-of "nested"
-expect screen(:4) "hello" --count 2
+screen(onRow="nested").click("▸")
+expect screen() contains "leaf.txt"
+expect screen().col("leaf.txt") > screen().col("nested")
+expect screen(:4).count("hello") == 2
+expect screen(.editor, onRow="alpha:", bg="#345678") contains "needle"
 ```
-
-Use `expect-all [--timeout N]` and `end` to require multiple assertions to
-hold in the same completed frame or poll:
-
-```text
-expect-all --timeout 45
-    expect-not screen() "is not assignable"
-    expect screen(.status) "✖ 0"
-end
-```
-
-The block accepts only assertions, not nested blocks, individual timeouts
-or actions. All commands and options are checked before launching Minecode.
 
 See the existing [cases](cases/) for editor, Explorer, Git, terminal
 completion, language-service, task and modal-editor examples.

@@ -1,54 +1,54 @@
 # Run minecode startup-test.md without opening its enclosing directory.
-file startup-test.md "# SingleFileStartupMarker\n"
-file sibling.txt "UnopenedSibling\n"
-launch startup-test.md --no-workspace
-expect-all
-    expect screen() "startup-test.md"
-    expect screen() "SingleFileStartupMarker"
-    expect-not screen() "EXPLORER"
-    expect-not screen() "sibling.txt"
-end
+file("startup-test.md").write("# SingleFileStartupMarker\n")
+file("sibling.txt").write("UnopenedSibling\n")
+app.launch("startup-test.md", noWorkspace=true)
+expect {
+    screen() contains "startup-test.md"
+    screen() contains "SingleFileStartupMarker"
+    screen() not contains "EXPLORER"
+    screen() not contains "sibling.txt"
+}
 
 # An empty workspace still allows the user to open and close Explorer.
-type Ctrl+P ">Toggle Primary Side Bar Visibility"
-expect screen(.picker) "Toggle Primary Side Bar Visibility"
-type Enter
-expect-all
-    expect screen() "EXPLORER"
-    expect screen() "SingleFileStartupMarker"
-    expect-not screen() "sibling.txt"
-end
-type Ctrl+P ">Toggle Primary Side Bar Visibility"
-expect screen(.picker) "Toggle Primary Side Bar Visibility"
-type Enter
-expect-not screen() "EXPLORER"
+app.type(key("Ctrl+P"), ">Toggle Primary Side Bar Visibility")
+expect screen(.picker) contains "Toggle Primary Side Bar Visibility"
+app.press("Enter")
+expect {
+    screen() contains "EXPLORER"
+    screen() contains "SingleFileStartupMarker"
+    screen() not contains "sibling.txt"
+}
+app.type(key("Ctrl+P"), ">Toggle Primary Side Bar Visibility")
+expect screen(.picker) contains "Toggle Primary Side Bar Visibility"
+app.press("Enter")
+expect screen() not contains "EXPLORER"
 
 # Explicitly restored empty-workspace sessions retain the user's selection.
-type Alt+Q
-expect app() stopped
-launch startup-test.md --no-workspace --session
-expect-all
-    expect screen() "SingleFileStartupMarker"
-    expect-not screen() "EXPLORER"
-end
-type Ctrl+P ">Toggle Primary Side Bar Visibility"
-expect screen(.picker) "Toggle Primary Side Bar Visibility"
-type Enter
-expect screen() "EXPLORER"
-type Alt+Q
-expect app() stopped
+app.press("Alt+Q")
+expect app.stopped
+app.launch("startup-test.md", noWorkspace=true, session=true)
+expect {
+    screen() contains "SingleFileStartupMarker"
+    screen() not contains "EXPLORER"
+}
+app.type(key("Ctrl+P"), ">Toggle Primary Side Bar Visibility")
+expect screen(.picker) contains "Toggle Primary Side Bar Visibility"
+app.press("Enter")
+expect screen() contains "EXPLORER"
+app.press("Alt+Q")
+expect app.stopped
 # Restored file breadcrumbs still include the fixture's working directory.
-launch --no-workspace --session
-expect-all
-    expect screen() "SingleFileStartupMarker"
-    expect screen(.editor,on-row="workspace") "startup-test.md" --right-of "workspace"
-    expect screen() "EXPLORER"
-    expect-not screen() "sibling.txt"
-end
+app.launch(noWorkspace=true, session=true)
+expect {
+    screen() contains "SingleFileStartupMarker"
+    screen(.editor, onRow="workspace").col("startup-test.md") > screen(.editor, onRow="workspace").col("workspace")
+    screen() contains "EXPLORER"
+    screen() not contains "sibling.txt"
+}
 
 # The restored file has its own watch in a directory outside Git.
-file startup-test.md "# ChangedAfterRestore\n"
-expect-all
-    expect screen(.editor) "ChangedAfterRestore"
-    expect-not screen(.editor) "SingleFileStartupMarker"
-end
+file("startup-test.md").write("# ChangedAfterRestore\n")
+expect {
+    screen(.editor) contains "ChangedAfterRestore"
+    screen(.editor) not contains "SingleFileStartupMarker"
+}

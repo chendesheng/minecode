@@ -1,64 +1,64 @@
 # Start with an empty extension inventory in a TypeScript Git workspace.
-file tsconfig.json "{\"compilerOptions\":{\"strict\":true}}"
-file catalog.ts "export const catalog = { availableUnits: 42 };\n"
-file app.ts <<TS
+file("tsconfig.json").write("{\"compilerOptions\":{\"strict\":true}}")
+file("catalog.ts").write("export const catalog = { availableUnits: 42 };\n")
+file("app.ts").write(```ts
 import { catalog } from "./catalog";
 export const available = catalog.availableUnits;
 const invalid: string = available;
-TS
-sh <<SETUP
+```)
+sh(```sh
     set -e
     git init -q
     git config user.name "E2E Fixture"
     git config user.email e2e@example.invalid
-SETUP
-settings {"extensions.autoUpdate": "off"}
-launch
-expect extension-host() ready
-expect screen() "EXPLORER"
-expect screen() "app.ts"
-expect-not process("tsserver.js") running --timeout 2
+    ```)
+app.setSettings({"extensions.autoUpdate": "off"})
+app.launch()
+expect app.extensionHost.ready
+expect screen() contains "EXPLORER"
+expect screen() contains "app.ts"
+expect(for=2s) not process("tsserver.js").running
 
 # Install through the actual Extensions sidebar, not the CLI or a restart.
-type Ctrl+P ">Show Extensions"
-expect screen(.picker) "Show Extensions"
-type Enter
-click text="Search Extensions"
-type "@"
-type "id:"
-expect screen(.picker) "@id:"
-type Enter
-click text="@id:"
-type End "vscode.typescript-language-features"
-click on-row="vscode", text="Install" --timeout 60
-expect screen(on-row="vscode") "⚙" --timeout 180
-expect-not process("tsserver.js") running --timeout 2
+app.type(key("Ctrl+P"), ">Show Extensions")
+expect screen(.picker) contains "Show Extensions"
+app.press("Enter")
+screen().click("Search Extensions")
+app.type("@")
+app.type("id:")
+expect screen(.picker) contains "@id:"
+app.press("Enter")
+screen().click("@id:")
+app.type(key("End"), "vscode.typescript-language-features")
+screen(onRow="vscode").click("Install", timeout=60s)
+expect(timeout=180s) screen(onRow="vscode") contains "⚙"
+expect(for=2s) not process("tsserver.js").running
 
 # Return to Explorer and open the document in the same window.
-type Ctrl+P ">Show Explorer"
-expect screen(.picker) "Show Explorer"
-type Enter
-expect screen() "EXPLORER"
-click text="app.ts"
-type Enter
-expect screen(.status) "TypeScript"
-expect screen() "export const available = catalog.availableUnits;"
-expect process("deps/typescript/lib/tsserver.js") running --timeout 60
+app.type(key("Ctrl+P"), ">Show Explorer")
+expect screen(.picker) contains "Show Explorer"
+app.press("Enter")
+expect screen() contains "EXPLORER"
+screen().click("app.ts")
+app.press("Enter")
+expect screen(.status) contains "TypeScript"
+expect screen() contains "export const available = catalog.availableUnits;"
+expect(timeout=60s) process("deps/typescript/lib/tsserver.js").running
 
 # Wait for a semantic response for this document. Starting the server
 # process precedes provider registration and project initialization.
-expect screen(.status) "✖ 1" --timeout 60
+expect(timeout=60s) screen(.status) contains "✖ 1"
 
 # The imported symbol's inferred property type must come from the server.
-click on-row="export const available", text="availableUnits;"
-type Ctrl+P ">Show or Focus Hover"
-expect screen(.picker) "Show or focus the editor hover"
-type Enter
-expect screen() "(property) availableUnits: number" --timeout 60
+screen(onRow="export const available").click("availableUnits;")
+app.type(key("Ctrl+P"), ">Show or Focus Hover")
+expect screen(.picker) contains "Show or focus the editor hover"
+app.press("Enter")
+expect(timeout=60s) screen() contains "(property) availableUnits: number"
 
-type Escape
-expect-not screen() "(property) availableUnits: number"
-type Alt+Q
-expect app() stopped
-expect-not process("tsserver.js") running
-expect children() stopped
+app.press("Escape")
+expect screen() not contains "(property) availableUnits: number"
+app.press("Alt+Q")
+expect app.stopped
+expect not process("tsserver.js").running
+expect app.children.stopped

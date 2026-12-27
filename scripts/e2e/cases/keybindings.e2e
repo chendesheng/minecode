@@ -1,16 +1,16 @@
-file first.txt "alpha\n"
-launch first.txt
-expect screen() "alpha"
+file("first.txt").write("alpha\n")
+app.launch("first.txt")
+expect screen() contains "alpha"
 
 # The read-only defaults view is generated from the registered defaults, not
 # from an empty user keybindings.json. The first entry is a workbench default;
 # the unit tests assert the editor clip entries in the generated text.
-type Ctrl+P ">Open Default Keyboard Shortcuts (JSON)"
-expect screen(.picker) "Open Default Keyboard Shortcuts (JSON)"
-type Enter
-expect screen(.editor) "keybindings.json"
-expect screen(.editor) "\"key\": \"escape escape\""
-expect screen(.editor) "\"command\": \"workbench.action.exitZenMode\""
+app.type(key("Ctrl+P"), ">Open Default Keyboard Shortcuts (JSON)")
+expect screen(.picker) contains "Open Default Keyboard Shortcuts (JSON)"
+app.press("Enter")
+expect screen(.editor) contains "keybindings.json"
+expect screen(.editor) contains "\"key\": \"escape escape\""
+expect screen(.editor) contains "\"command\": \"workbench.action.exitZenMode\""
 
-type Alt+Q
-expect app() stopped
+app.press("Alt+Q")
+expect app.stopped

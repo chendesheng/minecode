@@ -1,21 +1,21 @@
-file base.txt "a\nb\nc\n"
-file left.txt "a\nLeftChange\nc\n"
-file right.txt "a\nRightChange\nc\n"
-file result.txt "a\n<<<<<<< HEAD\nLeftChange\n=======\nRightChange\n>>>>>>> branch\nc\n"
-launch --no-workspace "--merge" left.txt right.txt base.txt result.txt
-expect screen(.status) "Merge: conflict 1/1, 1 unhandled"
+file("base.txt").write("a\nb\nc\n")
+file("left.txt").write("a\nLeftChange\nc\n")
+file("right.txt").write("a\nRightChange\nc\n")
+file("result.txt").write("a\n<<<<<<< HEAD\nLeftChange\n=======\nRightChange\n>>>>>>> branch\nc\n")
+app.launch("--merge", "left.txt", "right.txt", "base.txt", "result.txt", noWorkspace=true)
+expect screen(.status) contains "Merge: conflict 1/1, 1 unhandled"
 
 # In a merge result these keys override the ordinary tab number bindings.
-type Alt+1
-expect screen(.editor) "LeftChange"
-type Ctrl+S
-expect file("result.txt") equals "a\nLeftChange\nc\n"
-type Alt+2
-expect screen(.editor) "RightChange"
-type Ctrl+S
-expect file("result.txt") equals "a\nRightChange\nc\n"
-type Alt+Q
-expect app() stopped
-expect file("base.txt") equals "a\nb\nc\n"
-expect file("left.txt") equals "a\nLeftChange\nc\n"
-expect file("right.txt") equals "a\nRightChange\nc\n"
+app.press("Alt+1")
+expect screen(.editor) contains "LeftChange"
+app.press("Ctrl+S")
+expect file("result.txt").text == "a\nLeftChange\nc\n"
+app.press("Alt+2")
+expect screen(.editor) contains "RightChange"
+app.press("Ctrl+S")
+expect file("result.txt").text == "a\nRightChange\nc\n"
+app.press("Alt+Q")
+expect app.stopped
+expect file("base.txt").text == "a\nb\nc\n"
+expect file("left.txt").text == "a\nLeftChange\nc\n"
+expect file("right.txt").text == "a\nRightChange\nc\n"

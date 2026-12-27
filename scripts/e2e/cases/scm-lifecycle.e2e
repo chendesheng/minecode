@@ -1,5 +1,5 @@
-file note.txt "SeedText\n"
-sh <<SETUP
+file("note.txt").write("SeedText\n")
+sh(```sh
     set -e
     git init -q
     git symbolic-ref HEAD refs/heads/main
@@ -9,43 +9,43 @@ sh <<SETUP
     git config commit.gpgsign false
     git add -- note.txt
     git commit -qm Seed
-SETUP
-file note.txt "EditedText\n"
-settings {"scm.alwaysShowActions":true}
-launch note.txt --cols 164 --rows 48
-expect screen(.editor) "EditedText"
-type Ctrl+P ">Show Source Control"
-click .picker, text="Show Source Control"
-expect screen(.sidepanel.scm.changes) "note.txt"
-sh "git add -- note.txt"
-expect-all
-    expect screen(.sidepanel.scm.staged) "note.txt" --count 1
-    expect-not screen(.sidepanel.scm.changes) "note.txt"
-end
-file note.txt "External1\n"
-file note.txt "External2\n"
-file note.txt "External3\n"
-expect-all
-    expect screen(.editor) "External3"
-    expect screen(.sidepanel.scm.staged) "note.txt"
-    expect screen(.sidepanel.scm.changes) "note.txt"
-end
-type Alt+Q
-expect app() stopped
-expect children() stopped
-launch note.txt --cols 164 --rows 48
-expect screen(.editor) "External3"
-type Ctrl+P ">Show Source Control"
-click .picker, text="Show Source Control"
-expect-all
-    expect screen(.sidepanel.scm.staged) "note.txt"
-    expect screen(.sidepanel.scm.changes) "note.txt"
-end
-sh "git restore --staged -- note.txt"
-expect-all
-    expect screen(.sidepanel.scm.changes) "note.txt"
-    expect-not screen(.sidepanel.scm) "Staged Changes"
-end
-type Alt+Q
-expect app() stopped
-expect children() stopped
+    ```)
+file("note.txt").write("EditedText\n")
+app.setSettings({"scm.alwaysShowActions":true})
+app.launch("note.txt", cols=164, rows=48)
+expect screen(.editor) contains "EditedText"
+app.type(key("Ctrl+P"), ">Show Source Control")
+screen(.picker).click("Show Source Control")
+expect screen(.sidepanel.scm.changes) contains "note.txt"
+sh("git add -- note.txt")
+expect {
+    screen(.sidepanel.scm.staged).count("note.txt") == 1
+    screen(.sidepanel.scm.changes).visible and screen(.sidepanel.scm.changes) not contains "note.txt"
+}
+file("note.txt").write("External1\n")
+file("note.txt").write("External2\n")
+file("note.txt").write("External3\n")
+expect {
+    screen(.editor) contains "External3"
+    screen(.sidepanel.scm.staged) contains "note.txt"
+    screen(.sidepanel.scm.changes) contains "note.txt"
+}
+app.press("Alt+Q")
+expect app.stopped
+expect app.children.stopped
+app.launch("note.txt", cols=164, rows=48)
+expect screen(.editor) contains "External3"
+app.type(key("Ctrl+P"), ">Show Source Control")
+screen(.picker).click("Show Source Control")
+expect {
+    screen(.sidepanel.scm.staged) contains "note.txt"
+    screen(.sidepanel.scm.changes) contains "note.txt"
+}
+sh("git restore --staged -- note.txt")
+expect {
+    screen(.sidepanel.scm.changes) contains "note.txt"
+    screen(.sidepanel.scm).visible and screen(.sidepanel.scm) not contains "Staged Changes"
+}
+app.press("Alt+Q")
+expect app.stopped
+expect app.children.stopped

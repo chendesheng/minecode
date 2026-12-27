@@ -1,70 +1,70 @@
 # Pass literal CLI switches without adding a workspace folder.
-file "editor request.txt" "ExternalEditorMarker\n"
-launch --no-workspace "--editor" "--zen" "--" "editor request.txt"
-expect-all
-    expect screen(text="ExternalEditorMarker") has-cursor
-    expect-not screen() "Ln 1, Col"
-end
-type "Saved "
-expect screen() "Saved ExternalEditorMarker"
-type Ctrl+W
-expect screen() "Don't Save"
-type Escape
-expect-not screen() "Don't Save"
-type Ctrl+W
-expect screen() "Don't Save"
-type Enter
-expect app() stopped
-expect file("editor request.txt") equals "Saved ExternalEditorMarker\n"
+file("editor request.txt").write("ExternalEditorMarker\n")
+app.launch("--editor", "--zen", "--", "editor request.txt", noWorkspace=true)
+expect {
+    screen(text="ExternalEditorMarker").cursor.visible
+    screen() not contains "Ln 1, Col"
+}
+app.type("Saved ")
+expect screen() contains "Saved ExternalEditorMarker"
+app.press("Ctrl+W")
+expect screen() contains "Don't Save"
+app.press("Escape")
+expect screen() not contains "Don't Save"
+app.press("Ctrl+W")
+expect screen() contains "Don't Save"
+app.press("Enter")
+expect app.stopped
+expect file("editor request.txt").text == "Saved ExternalEditorMarker\n"
 
 # External Zen Mode did not persist in the normal file window.
-launch --no-workspace "editor request.txt"
-expect screen(.status) "Ln 1, Col 1"
-type Alt+Q
-expect app() stopped
+app.launch("editor request.txt", noWorkspace=true)
+expect screen(.status) contains "Ln 1, Col 1"
+app.press("Alt+Q")
+expect app.stopped
 
 # Restoring an already active Zen layout must not toggle it off.
-launch --no-workspace "--zen" "editor request.txt"
-expect screen() "Saved ExternalEditorMarker"
-expect-not screen() "Ln 1, Col"
-type Alt+Q
-expect app() stopped
-launch --no-workspace "--zen" "editor request.txt"
-expect screen() "Saved ExternalEditorMarker"
-expect-not screen() "Ln 1, Col"
-type Ctrl+K "z"
-expect screen(.status) "Ln 1, Col 1"
-type Alt+Q
-expect app() stopped
+app.launch("--zen", "editor request.txt", noWorkspace=true)
+expect screen() contains "Saved ExternalEditorMarker"
+expect screen() not contains "Ln 1, Col"
+app.press("Alt+Q")
+expect app.stopped
+app.launch("--zen", "editor request.txt", noWorkspace=true)
+expect screen() contains "Saved ExternalEditorMarker"
+expect screen() not contains "Ln 1, Col"
+app.type(key("Ctrl+K"), "z")
+expect screen(.status) contains "Ln 1, Col 1"
+app.press("Alt+Q")
+expect app.stopped
 
 # A normal Hot Exit backup is neither read nor replaced by an invocation
 # for the same file. Quit while the external editor's save is in flight.
-file backup.txt "DiskMarker\n"
-launch --no-workspace backup.txt
-expect screen(text="DiskMarker") has-cursor
-type "Unsaved "
-expect screen() "Unsaved DiskMarker"
-type Alt+Q
-expect app() stopped
-expect file("backup.txt") equals "DiskMarker\n"
-launch --no-workspace "--editor" backup.txt
-expect screen(text="DiskMarker") has-cursor
-expect-not screen() "Unsaved DiskMarker"
-type Ctrl+W
-expect app() stopped
-launch --no-workspace backup.txt
-expect screen() "Unsaved DiskMarker"
-type Ctrl+W
-expect screen() "Don't Save"
-type Down Enter
-expect-not screen() "Don't Save"
-type Alt+Q
-expect app() stopped
+file("backup.txt").write("DiskMarker\n")
+app.launch("backup.txt", noWorkspace=true)
+expect screen(text="DiskMarker").cursor.visible
+app.type("Unsaved ")
+expect screen() contains "Unsaved DiskMarker"
+app.press("Alt+Q")
+expect app.stopped
+expect file("backup.txt").text == "DiskMarker\n"
+app.launch("--editor", "backup.txt", noWorkspace=true)
+expect screen(text="DiskMarker").cursor.visible
+expect screen() not contains "Unsaved DiskMarker"
+app.press("Ctrl+W")
+expect app.stopped
+app.launch("backup.txt", noWorkspace=true)
+expect screen() contains "Unsaved DiskMarker"
+app.press("Ctrl+W")
+expect screen() contains "Don't Save"
+app.press("Down", "Enter")
+expect screen() not contains "Don't Save"
+app.press("Alt+Q")
+expect app.stopped
 
-launch --no-workspace "--editor" backup.txt
-expect screen(text="DiskMarker") has-cursor
-type "Write "
-expect screen() "Write DiskMarker"
-type Ctrl+S Alt+Q
-expect app() stopped
-expect file("backup.txt") equals "Write DiskMarker\n"
+app.launch("--editor", "backup.txt", noWorkspace=true)
+expect screen(text="DiskMarker").cursor.visible
+app.type("Write ")
+expect screen() contains "Write DiskMarker"
+app.press("Ctrl+S", "Alt+Q")
+expect app.stopped
+expect file("backup.txt").text == "Write DiskMarker\n"

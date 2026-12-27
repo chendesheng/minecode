@@ -460,6 +460,47 @@ pub const Screen = struct {
         }
         return if (any) out.items else null;
     }
+    pub fn styledText(s: Screen, a: Allocator, l: *const dsl.Locator) !?Str {
+        if (l.fg == null and l.bg == null) return s.selectedText(a, l);
+        var out: std.ArrayList(u8) = .empty;
+        var any_row = false;
+        var any_run = false;
+        var parts = s.regions(l);
+        while (parts.next()) |r| {
+            for (r.y..r.bottom) |y| {
+                const range = s.span(r, l.*, y) orelse continue;
+                any_row = true;
+                var in_run = false;
+                var cell_i = range.start;
+                while (cell_i < range.end) : (cell_i += 1) {
+                    const cell = s.cells[cell_i];
+                    if (cell.spacer) continue;
+                    const fg_ok = if (l.fg) |c| (cell.fg & 0xffffff == c) else true;
+                    const bg_ok = if (l.bg) |c| (cell.bg & 0xffffff == c) else true;
+                    if (fg_ok and bg_ok) {
+                        if (!in_run) {
+                            if (any_run) try out.append(a, '\n');
+                            any_run = true;
+                            in_run = true;
+                        }
+                        try out.appendSlice(a, s.text[s.offsets[cell_i]..s.offsets[cell_i + 1]]);
+                    } else {
+                        in_run = false;
+                    }
+                }
+            }
+        }
+        return if (any_row) out.items else null;
+    }
+    pub fn isVisible(s: Screen, l: *const dsl.Locator) bool {
+        var parts = s.regions(l);
+        while (parts.next()) |r| {
+            for (r.y..r.bottom) |y| {
+                if (s.span(r, l.*, y) != null) return true;
+            }
+        }
+        return false;
+    }
     pub fn snapshotAnsi(s: Screen, a: Allocator, l: *const dsl.Locator) !Str {
         var out: std.ArrayList(u8) = .empty;
         var parts = s.regions(l);
@@ -540,21 +581,21 @@ pub const Screen = struct {
         while (x < range.end and (s.offsets[x] < offset or s.cells[x].spacer)) x += 1;
         return x;
     }
-    fn styled(s: Screen, start: usize, end: usize, step: dsl.Step) bool {
+    fn styled(s: Screen, start: usize, end: usize, loc: dsl.Locator) bool {
         for (s.cells[start..end]) |c| {
             if (c.spacer) continue;
-            if (step.fg) |color| if (c.fg & 0xffffff != color) return false;
-            if (step.bg) |color| if (c.bg & 0xffffff != color) return false;
+            if (loc.fg) |color| if (c.fg & 0xffffff != color) return false;
+            if (loc.bg) |color| if (c.bg & 0xffffff != color) return false;
         }
         return true;
     }
-    const Results = struct { first: ?Hit = null, count: usize = 0, rows: usize = 0, cursor: bool = false };
-    pub fn search(s: Screen, step: dsl.Step, needle: Str) Results {
+    pub const Results = struct { first: ?Hit = null, count: usize = 0, rows: usize = 0, cursor: bool = false };
+    pub fn search(s: Screen, loc: dsl.Locator, needle: Str) Results {
         var result: Results = .{};
-        var parts = s.regions(&step.loc);
+        var parts = s.regions(&loc);
         while (parts.next()) |r| {
             for (r.y..r.bottom) |y| {
-                const range = s.span(r, step.loc, y) orelse continue;
+                const range = s.span(r, loc, y) orelse continue;
                 result.rows += 1;
                 if (needle.len == 0) {
                     const pos = y * s.cols + s.cx;
@@ -566,7 +607,7 @@ pub const Screen = struct {
                     offset = found + needle.len;
                     const x = s.column(range, found);
                     const end = s.column(range, offset);
-                    if (x >= end or !s.styled(x, end, step)) continue;
+                    if (x >= end or !s.styled(x, end, loc)) continue;
                     const hit = Hit{ .x = x % s.cols, .y = y, .width = end - x };
                     if (result.first == null) result.first = hit;
                     if (s.cx == hit.x and s.cy == y) result.cursor = true;
@@ -647,26 +688,37 @@ pub const Screen = struct {
         return next_line == snapshot.lines.len;
     }
 
-    pub fn matches(s: Screen, step: dsl.Step) bool {
-        if (step.cmd == .cursor) {
-            if (!s.visible) return false;
-            if (step.args.len != 0) {
-                const style = step.args[0][1..];
-                if (!dsl.eq(style, s.style) and !(mem.findScalar(u8, style, '-') == null and mem.endsWith(u8, s.style, style))) return false;
-            }
-            return s.search(step, step.loc.text orelse "").cursor;
+    pub const CursorInfo = struct {
+        visible: bool = false,
+        style: ?Str = null,
+        shape: ?Str = null,
+        blinking: ?bool = null,
+        col: ?i64 = null,
+        row: ?i64 = null,
+    };
+
+    pub fn cursorInfo(s: Screen, maybe_loc: ?dsl.Locator) CursorInfo {
+        if (!s.visible) return .{};
+        if (maybe_loc) |loc| {
+            if (!s.search(loc, loc.text orelse "").cursor) return .{};
         }
-        const found = s.search(step, step.args[0]);
-        if (found.rows == 0) return false;
-        if (step.right_of) |anchor| {
-            var plain = step;
-            plain.fg = null;
-            plain.bg = null;
-            const origin = s.search(plain, anchor).first orelse return false;
-            if ((found.first orelse return false).x <= origin.x) return false;
-        }
-        return if (step.count) |n| found.count == n else found.count != 0;
+        const shape: Str = if (mem.findScalar(u8, s.style, '-')) |dash| s.style[dash + 1 ..] else s.style;
+        const blinking: ?bool = if (dsl.starts(s.style, "blinking-"))
+            true
+        else if (dsl.starts(s.style, "steady-"))
+            false
+        else
+            null;
+        return .{
+            .visible = true,
+            .style = s.style,
+            .shape = shape,
+            .blinking = blinking,
+            .col = @intCast(s.cx + 1),
+            .row = @intCast(s.cy + 1),
+        };
     }
+
     pub fn dump(s: Screen, a: Allocator) !Str {
         var out: std.ArrayList(u8) = .empty;
         for (0..s.rows) |y| {
@@ -677,25 +729,32 @@ pub const Screen = struct {
     }
 };
 
-pub fn mouse(a: Allocator, step: dsl.Step, hit: Hit) !Str {
+pub const MouseKind = enum { click, hover, drag, scroll };
+pub const MouseAction = struct {
+    kind: MouseKind,
+    right_button: bool = false,
+    count: usize = 1,
+    direction: Str = "",
+};
+
+pub fn mouse(a: Allocator, action: MouseAction, hit: Hit) !Str {
     const x = hit.x + 1;
     const y = hit.y + 1;
     const fmt = std.fmt.allocPrint;
-    const one = switch (step.cmd) {
+    const one = switch (action.kind) {
         .click => blk: {
-            const code: u8 = if (step.right) 2 else 0;
+            const code: u8 = if (action.right_button) 2 else 0;
             break :blk try fmt(a, "\x1b[<{d};{d};{d}M\x1b[<{d};{d};{d}m", .{ code, x, y, code, x, y });
         },
         .drag => try fmt(a, "\x1b[<0;{d};{d}M\x1b[<32;{d};{d}M\x1b[<0;{d};{d}m", .{ x, y, x + hit.width, y, x + hit.width, y }),
         .hover => try fmt(a, "\x1b[<35;{d};{d}M", .{ x, y }),
         .scroll => blk: {
             const dirs = std.StaticStringMap(u8).initComptime(.{ .{ "up", 64 }, .{ "down", 65 }, .{ "left", 66 }, .{ "right", 67 } });
-            break :blk try fmt(a, "\x1b[<{d};{d};{d}M", .{ dirs.get(step.args[0]).?, x, y });
+            break :blk try fmt(a, "\x1b[<{d};{d};{d}M", .{ dirs.get(action.direction).?, x, y });
         },
-        else => return error.InvalidMouseCommand,
     };
     var result: std.ArrayList(u8) = .empty;
-    for (0..step.count orelse 1) |_| try result.appendSlice(a, one);
+    for (0..action.count) |_| try result.appendSlice(a, one);
     return result.items;
 }
 
@@ -713,13 +772,15 @@ test "split frames, Unicode cells, colors and cursor state are terminal observat
     t.feed("q\x1b[?2026l");
     const s = try t.frame(a);
     try std.testing.expect(!s.held and s.visible and dsl.eq(s.style, "steady-underline"));
-    var step = dsl.Step{ .cmd = .screen, .source = "", .line = 1, .fg = 0x010203 };
-    try std.testing.expectEqual(2, s.search(step, "Hello").first.?.x);
-    step.loc.left = 2;
-    try std.testing.expect(s.search(step, "中").first == null);
+    const cinfo = s.cursorInfo(null);
+    try std.testing.expect(cinfo.visible and dsl.eq(cinfo.style.?, "steady-underline") and dsl.eq(cinfo.shape.?, "underline") and cinfo.blinking.? == false);
+    var loc = dsl.Locator{ .fg = 0x010203 };
+    try std.testing.expectEqual(2, s.search(loc, "Hello").first.?.x);
+    loc.left = 2;
+    try std.testing.expect(s.search(loc, "中").first == null);
     t.feed("\x1b[?25l\x1b[2J");
     const cleared = try t.frame(a);
-    try std.testing.expect(!cleared.visible and cleared.search(step, "Hello").first == null);
+    try std.testing.expect(!cleared.visible and cleared.search(loc, "Hello").first == null);
 }
 
 test "one PTY read can finish the copy flash and restore the selection" {
@@ -735,12 +796,12 @@ test "one PTY read can finish the copy flash and restore the selection" {
     const start = t.feedFrame(output[0..split], 0);
     try std.testing.expect((try t.frame(a)).held);
     const next = t.feedFrame(output, start);
-    var step = dsl.Step{ .cmd = .screen, .source = "", .line = 1, .bg = 0xebbc62 };
-    try std.testing.expect((try t.frame(a)).search(step, "bravo").first != null);
+    var loc = dsl.Locator{ .bg = 0xebbc62 };
+    try std.testing.expect((try t.frame(a)).search(loc, "bravo").first != null);
     try std.testing.expectEqual(output.len, t.feedFrame(output, next));
-    step.bg = 0x345678;
+    loc.bg = 0x345678;
     const restored = try t.frame(a);
-    try std.testing.expect(restored.visible and restored.search(step, "bravo").first != null);
+    try std.testing.expect(restored.visible and restored.search(loc, "bravo").first != null);
 }
 
 test "mouse actions address terminal columns within the selected frame" {
@@ -753,24 +814,15 @@ test "mouse actions address terminal columns within the selected frame" {
     t.feed("  ╭────╮╭──────╮\r\n  │中  ││a中 b │\r\n  ╰────╯╰──────╯");
     t.feed("\x1b]777;minecode-testids;[[\"editor\",9,1,15,2],[\"sidebar\",3,1,7,2]]\x07");
     const s = try t.frame(a);
-    var at: dsl.Location = .{};
-    const steps = try dsl.parse(a,
-        \\launch
-        \\click .editor, on-row="b", text="中" --right
-        \\drag .editor, text="中"
-        \\hover .editor, text="中"
-        \\scroll .editor, text="中" down 2
-        \\expect screen(.sidebar, exclude-row="b") "中" --count 1
-    , &at);
-    try std.testing.expect(s.matches(steps[5]));
-    const found = s.search(steps[1], "中");
-    try std.testing.expectEqual(1, found.count);
+    try std.testing.expectEqual(@as(usize, 1), s.search(.{ .test_id = "sidebar", .exclude_row = "b" }, "中").count);
+    const found = s.search(.{ .test_id = "editor", .on_row = "b" }, "中");
+    try std.testing.expectEqual(@as(usize, 1), found.count);
     const hit = found.first.?;
-    try std.testing.expectEqual(2, hit.width);
-    try std.testing.expectEqualStrings("\x1b[<2;11;2M\x1b[<2;11;2m", try mouse(a, steps[1], hit));
-    try std.testing.expectEqualStrings("\x1b[<0;11;2M\x1b[<32;13;2M\x1b[<0;13;2m", try mouse(a, steps[2], hit));
-    try std.testing.expectEqualStrings("\x1b[<35;11;2M", try mouse(a, steps[3], hit));
-    try std.testing.expectEqualStrings("\x1b[<65;11;2M\x1b[<65;11;2M", try mouse(a, steps[4], hit));
+    try std.testing.expectEqual(@as(usize, 2), hit.width);
+    try std.testing.expectEqualStrings("\x1b[<2;11;2M\x1b[<2;11;2m", try mouse(a, .{ .kind = .click, .right_button = true }, hit));
+    try std.testing.expectEqualStrings("\x1b[<0;11;2M\x1b[<32;13;2M\x1b[<0;13;2m", try mouse(a, .{ .kind = .drag }, hit));
+    try std.testing.expectEqualStrings("\x1b[<35;11;2M", try mouse(a, .{ .kind = .hover }, hit));
+    try std.testing.expectEqualStrings("\x1b[<65;11;2M\x1b[<65;11;2M", try mouse(a, .{ .kind = .scroll, .direction = "down", .count = 2 }, hit));
 }
 
 test "SCM metadata sections isolate groups, graph and input" {
@@ -804,19 +856,14 @@ test "SCM metadata sections isolate groups, graph and input" {
         "[\"sidepanel.scm.graph\",3,12,25,14]" ++
         "]\x07");
     const s = try t.frame(a);
-    var at: dsl.Location = .{};
-    const steps = try dsl.parse(a,
-        \\launch
-        \\expect screen(.sidepanel.scm) "same.txt" --count 3
-        \\expect screen(.sidepanel.scm.staged) "same.txt" --count 1
-        \\expect screen(.sidepanel.scm.changes) "same.txt" --count 1
-        \\expect screen(.sidepanel.scm.input) "Message"
-        \\expect screen(.sidepanel.scm.untracked) "new.txt"
-        \\expect screen(.sidepanel.scm.graph) "same.txt" --count 1
-    , &at);
-    for (steps[1..]) |step| try std.testing.expect(s.matches(step));
+    try std.testing.expectEqual(@as(usize, 3), s.search(.{ .test_id = "sidepanel.scm" }, "same.txt").count);
+    try std.testing.expectEqual(@as(usize, 1), s.search(.{ .test_id = "sidepanel.scm.staged" }, "same.txt").count);
+    try std.testing.expectEqual(@as(usize, 1), s.search(.{ .test_id = "sidepanel.scm.changes" }, "same.txt").count);
+    try std.testing.expectEqual(@as(usize, 1), s.search(.{ .test_id = "sidepanel.scm.input" }, "Message").count);
+    try std.testing.expectEqual(@as(usize, 1), s.search(.{ .test_id = "sidepanel.scm.untracked" }, "new.txt").count);
+    try std.testing.expectEqual(@as(usize, 1), s.search(.{ .test_id = "sidepanel.scm.graph" }, "same.txt").count);
     try std.testing.expect(!s.hasTestId("sidepanel.scm.merge"));
-    try std.testing.expect(s.search(steps[4], "Commit").first == null);
+    try std.testing.expect(s.search(.{ .test_id = "sidepanel.scm.input" }, "Commit").first == null);
     t.feed("\x1b]777;minecode-testids;[[\"sidebar\",3,1,25,14]]\x07");
     t.feed("\x1b[2;5HExplorer      ");
     try std.testing.expect(!(try t.frame(a)).hasTestId("sidepanel.scm"));
@@ -854,17 +901,12 @@ test "panel and editor test ids search their metadata sections" {
         "[\"panel\",11,4,23,6]" ++
         "]\x07");
     const s = try t.frame(a);
-    var at: dsl.Location = .{};
-    const steps = try dsl.parse(a,
-        \\launch
-        \\expect screen(.panel) "Output"
-        \\expect screen(.panel) "Tasks"
-        \\expect-not screen(.panel) "editor"
-        \\expect screen(.editor) "editor"
-        \\expect-not screen(.editor) "Output"
-        \\expect screen(.sidebar) "side"
-    , &at);
-    for (steps[1..]) |step| try std.testing.expect(s.matches(step) != step.negated);
+    try std.testing.expect(s.search(.{ .test_id = "panel" }, "Output").count > 0);
+    try std.testing.expect(s.search(.{ .test_id = "panel" }, "Tasks").count > 0);
+    try std.testing.expectEqual(@as(usize, 0), s.search(.{ .test_id = "panel" }, "editor").count);
+    try std.testing.expect(s.search(.{ .test_id = "editor" }, "editor").count > 0);
+    try std.testing.expectEqual(@as(usize, 0), s.search(.{ .test_id = "editor" }, "Output").count);
+    try std.testing.expect(s.search(.{ .test_id = "sidebar" }, "side").count > 0);
 
     t.feed("\x1b]777;minecode-testids;[[\"sidebar\",3,1,9,7],[\"editor\",11,1,23,7]]\x07");
     t.feed("\x1b[2J\x1b[H" ++
@@ -894,17 +936,12 @@ test "locator metadata handles chunk splits, duplicate merging, clearing and err
     const s = try t.frame(a);
     try std.testing.expect(s.hasTestId("rows"));
     try std.testing.expect(s.hasTestId("other"));
-    var at: dsl.Location = .{};
-    const steps = try dsl.parse(a,
-        \\launch
-        \\expect screen(.rows) "abcd" --count 1
-        \\expect screen(.rows) "efgh" --count 1
-        \\expect-not screen(.rows) "ijkl"
-        \\expect screen(.rows:2) "efgh" --count 1
-        \\expect-not screen(.rows:1) "ijkl"
-        \\expect screen(.other) "ijkl"
-    , &at);
-    for (steps[1..]) |step| try std.testing.expect(s.matches(step) != step.negated);
+    try std.testing.expectEqual(@as(usize, 1), s.search(.{ .test_id = "rows" }, "abcd").count);
+    try std.testing.expectEqual(@as(usize, 1), s.search(.{ .test_id = "rows" }, "efgh").count);
+    try std.testing.expectEqual(@as(usize, 0), s.search(.{ .test_id = "rows" }, "ijkl").count);
+    try std.testing.expectEqual(@as(usize, 1), s.search(.{ .test_id = "rows", .row_number = 2 }, "efgh").count);
+    try std.testing.expectEqual(@as(usize, 0), s.search(.{ .test_id = "rows", .row_number = 1 }, "ijkl").count);
+    try std.testing.expectEqual(@as(usize, 1), s.search(.{ .test_id = "other" }, "ijkl").count);
     const table = s.locators.?;
     const rects = table.lookup("rows").?;
     try std.testing.expectEqual(@as(usize, 2), rects.len);

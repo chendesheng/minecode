@@ -1,149 +1,149 @@
-settings {"explorer.compactFolders": false}
-file nested/deeper/leaf.txt "ExplorerTargetText\n"
-file root.txt "RootText\n"
-file photo.png "NotImage\n"
-launch root.txt
-expect screen() "RootText"
-expect screen() "nested"
-click on-row="nested", text="▸"
-expect screen() "deeper"
-expect screen() "deeper" --right-of "nested"
-click on-row="deeper", text="▸"
-expect screen() "leaf.txt"
-expect screen() "leaf.txt" --right-of "deeper"
-click text="leaf.txt"
-type Enter
-expect screen() "ExplorerTargetText"
+app.setSettings({"explorer.compactFolders": false})
+file("nested/deeper/leaf.txt").write("ExplorerTargetText\n")
+file("root.txt").write("RootText\n")
+file("photo.png").write("NotImage\n")
+app.launch("root.txt")
+expect screen() contains "RootText"
+expect screen() contains "nested"
+screen(onRow="nested").click("▸")
+expect screen() contains "deeper"
+expect screen().col("deeper") > screen().col("nested")
+screen(onRow="deeper").click("▸")
+expect screen() contains "leaf.txt"
+expect screen().col("leaf.txt") > screen().col("deeper")
+screen().click("leaf.txt")
+app.press("Enter")
+expect screen() contains "ExplorerTargetText"
 
 # Files created or deleted outside the editor refresh the Explorer. Expanded
 # folders keep their expansion while their contents are reloaded.
-file outside.txt "OutsideText\n"
-expect screen(.sidebar) "outside.txt"
-sh "rm -f outside.txt"
-expect-not screen(.sidebar) "outside.txt"
-file nested/deeper/outside-leaf.txt "OutsideLeafText\n"
-expect screen(.sidebar) "outside-leaf.txt"
-sh "rm -f nested/deeper/outside-leaf.txt"
-expect-not screen(.sidebar) "outside-leaf.txt"
-expect screen(.sidebar) "leaf.txt"
+file("outside.txt").write("OutsideText\n")
+expect screen(.sidebar) contains "outside.txt"
+sh("rm -f outside.txt")
+expect screen(.sidebar) not contains "outside.txt"
+file("nested/deeper/outside-leaf.txt").write("OutsideLeafText\n")
+expect screen(.sidebar) contains "outside-leaf.txt"
+sh("rm -f nested/deeper/outside-leaf.txt")
+expect screen(.sidebar) not contains "outside-leaf.txt"
+expect screen(.sidebar) contains "leaf.txt"
 
 # F2 renames the selected item, updates the tree and open tab, and preserves
 # the file's contents.
-click .sidebar, text="root.txt"
-type Ctrl+P ">Focus on Files Explorer"
-expect screen(.picker) "Focus on Files Explorer"
-type Enter
-type F2
-type Ctrl+A "renamed.txt" Enter
-expect file("renamed.txt") equals "RootText\n"
-expect-not file("root.txt") exists
-expect-all
-    expect screen(.sidebar) "renamed.txt"
-    expect-not screen(.sidebar) "root.txt"
-    expect screen(.editor) "renamed.txt"
-    expect-not screen(.editor) "root.txt"
-end
+screen(.sidebar).click("root.txt")
+app.type(key("Ctrl+P"), ">Focus on Files Explorer")
+expect screen(.picker) contains "Focus on Files Explorer"
+app.press("Enter")
+app.press("F2")
+app.type(key("Ctrl+A"), "renamed.txt", key("Enter"))
+expect file("renamed.txt").text == "RootText\n"
+expect not file("root.txt").exists
+expect {
+    screen(.sidebar) contains "renamed.txt"
+    screen(.sidebar) not contains "root.txt"
+    screen(.editor) contains "renamed.txt"
+    screen(.editor) not contains "root.txt"
+}
 
 # New File and New Folder are available from the File command palette entries.
-type Ctrl+P ">File: New File..."
-expect screen(.picker) "File: New File..."
-type Enter
-expect screen(.sidebar) has-cursor
-type "created.txt"
-expect screen(.sidebar) "created.txt"
-type Enter
-expect file("created.txt") exists
-expect screen(.editor) "created.txt"
-type Ctrl+P ">File: New Folder..."
-expect screen(.picker) "File: New Folder..."
-type Enter
-expect screen(.sidebar) has-cursor
-type "empty-dir/"
-expect screen(.sidebar) "empty-dir/"
-type Enter
-expect screen(.sidebar) "empty-dir"
+app.type(key("Ctrl+P"), ">File: New File...")
+expect screen(.picker) contains "File: New File..."
+app.press("Enter")
+expect screen(.sidebar).cursor.visible
+app.type("created.txt")
+expect screen(.sidebar) contains "created.txt"
+app.press("Enter")
+expect file("created.txt").exists
+expect screen(.editor) contains "created.txt"
+app.type(key("Ctrl+P"), ">File: New Folder...")
+expect screen(.picker) contains "File: New Folder..."
+app.press("Enter")
+expect screen(.sidebar).cursor.visible
+app.type("empty-dir/")
+expect screen(.sidebar) contains "empty-dir/"
+app.press("Enter")
+expect screen(.sidebar) contains "empty-dir"
 
 # Vim a/r/d keys operate on the focused Explorer item: create a file inside
 # the folder, rename another file, then delete it.
-click .sidebar, text="empty-dir"
-type Ctrl+P ">Focus on Files Explorer"
-expect screen(.picker) "Focus on Files Explorer"
-type Enter
-type "a"
-expect screen(.sidebar) has-cursor
-type "inside.txt"
-expect screen(.sidebar) "inside.txt"
-type Enter
-expect file("empty-dir/inside.txt") exists
-expect screen(.editor) "inside.txt"
-click .sidebar, text="created.txt"
-type Ctrl+P ">Focus on Files Explorer"
-expect screen(.picker) "Focus on Files Explorer"
-type Enter
-type "r"
-type Ctrl+A "renamed-created.txt" Enter
-expect file("renamed-created.txt") exists
-expect-not file("created.txt") exists
-expect-all
-    expect screen(.sidebar) "renamed-created.txt"
-    expect screen(.editor) "renamed-created.txt"
-end
+screen(.sidebar).click("empty-dir")
+app.type(key("Ctrl+P"), ">Focus on Files Explorer")
+expect screen(.picker) contains "Focus on Files Explorer"
+app.press("Enter")
+app.type("a")
+expect screen(.sidebar).cursor.visible
+app.type("inside.txt")
+expect screen(.sidebar) contains "inside.txt"
+app.press("Enter")
+expect file("empty-dir/inside.txt").exists
+expect screen(.editor) contains "inside.txt"
+screen(.sidebar).click("created.txt")
+app.type(key("Ctrl+P"), ">Focus on Files Explorer")
+expect screen(.picker) contains "Focus on Files Explorer"
+app.press("Enter")
+app.type("r")
+app.type(key("Ctrl+A"), "renamed-created.txt", key("Enter"))
+expect file("renamed-created.txt").exists
+expect not file("created.txt").exists
+expect {
+    screen(.sidebar) contains "renamed-created.txt"
+    screen(.editor) contains "renamed-created.txt"
+}
 
 # Deleting can be cancelled and confirmed; confirming closes the file and tab.
-click .sidebar, text="renamed-created.txt"
-type Ctrl+P ">Focus on Files Explorer"
-expect screen(.picker) "Focus on Files Explorer"
-type Enter
-type "d"
-expect screen() "permanently delete"
-expect screen() "restore this file"
-type Escape
-expect file("renamed-created.txt") exists
-type "d"
-expect screen() "permanently delete"
-type Enter
-expect-not file("renamed-created.txt") exists
-expect-all
-    expect-not screen(.sidebar) "renamed-created.txt"
-    expect-not screen(.editor) "renamed-created.txt"
-end
+screen(.sidebar).click("renamed-created.txt")
+app.type(key("Ctrl+P"), ">Focus on Files Explorer")
+expect screen(.picker) contains "Focus on Files Explorer"
+app.press("Enter")
+app.type("d")
+expect screen() contains "permanently delete"
+expect screen() contains "restore this file"
+app.press("Escape")
+expect file("renamed-created.txt").exists
+app.type("d")
+expect screen() contains "permanently delete"
+app.press("Enter")
+expect not file("renamed-created.txt").exists
+expect {
+    screen(.sidebar) not contains "renamed-created.txt"
+    screen(.editor) not contains "renamed-created.txt"
+}
 
 # Deleting a folder removes its contents, and the Delete key shares the same
 # confirmation path as the Vim key.
-click .sidebar, text="empty-dir"
-type Ctrl+P ">Focus on Files Explorer"
-expect screen(.picker) "Focus on Files Explorer"
-type Enter
-type "d"
-expect screen() "permanently delete"
-type Enter
-expect-not file("empty-dir/inside.txt") exists
-expect-not screen(.sidebar) "empty-dir"
-click .sidebar, text="renamed.txt"
-type Ctrl+P ">Focus on Files Explorer"
-expect screen(.picker) "Focus on Files Explorer"
-type Enter
-type Delete
-expect screen() "permanently delete"
-type Enter
-expect-not file("renamed.txt") exists
-expect-all
-    expect-not screen(.sidebar) "renamed.txt"
-    expect-not screen(.editor) "renamed.txt"
-end
+screen(.sidebar).click("empty-dir")
+app.type(key("Ctrl+P"), ">Focus on Files Explorer")
+expect screen(.picker) contains "Focus on Files Explorer"
+app.press("Enter")
+app.type("d")
+expect screen() contains "permanently delete"
+app.press("Enter")
+expect not file("empty-dir/inside.txt").exists
+expect screen(.sidebar) not contains "empty-dir"
+screen(.sidebar).click("renamed.txt")
+app.type(key("Ctrl+P"), ">Focus on Files Explorer")
+expect screen(.picker) contains "Focus on Files Explorer"
+app.press("Enter")
+app.press("Delete")
+expect screen() contains "permanently delete"
+app.press("Enter")
+expect not file("renamed.txt").exists
+expect {
+    screen(.sidebar) not contains "renamed.txt"
+    screen(.editor) not contains "renamed.txt"
+}
 
 # Renaming a file open in the image preview updates its tab title too.
-click .sidebar, text="photo.png"
-expect screen(.editor) "photo.png"
-type Ctrl+P ">Focus on Files Explorer"
-expect screen(.picker) "Focus on Files Explorer"
-type Enter
-type F2
-type Ctrl+A "renamed.png" Enter
-expect file("renamed.png") equals "NotImage\n"
-expect-not file("photo.png") exists
-expect-all
-    expect screen(.sidebar) "renamed.png"
-    expect screen(.editor) "renamed.png"
-    expect-not screen(.editor) "photo.png"
-end
+screen(.sidebar).click("photo.png")
+expect screen(.editor) contains "photo.png"
+app.type(key("Ctrl+P"), ">Focus on Files Explorer")
+expect screen(.picker) contains "Focus on Files Explorer"
+app.press("Enter")
+app.press("F2")
+app.type(key("Ctrl+A"), "renamed.png", key("Enter"))
+expect file("renamed.png").text == "NotImage\n"
+expect not file("photo.png").exists
+expect {
+    screen(.sidebar) contains "renamed.png"
+    screen(.editor) contains "renamed.png"
+    screen(.editor) not contains "photo.png"
+}

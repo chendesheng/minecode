@@ -1,157 +1,157 @@
 # platforms: linux, macos
-file first.txt <<TEXT
+file("first.txt").write(```
 alpha needle
 bravo needle
 copy sample here
 paste:
-TEXT
-file second.txt "another file\n"
-settings {"editor.cursorStyle":"underline","editor.cursorBlinking":"solid","editor.occurrencesHighlight":"off","workbench.colorCustomizations":{"editor.selectionBackground":"#345678","editor.selectionHighlightBackground":"#2468ac","editor.copyHighlightBackground":"#ebbc62"}}
-launch
-expect screen(.sidebar) "first.txt"
+```)
+file("second.txt").write("another file\n")
+app.setSettings({"editor.cursorStyle":"underline","editor.cursorBlinking":"solid","editor.occurrencesHighlight":"off","workbench.colorCustomizations":{"editor.selectionBackground":"#345678","editor.selectionHighlightBackground":"#2468ac","editor.copyHighlightBackground":"#ebbc62"}})
+app.launch()
+expect screen(.sidebar) contains "first.txt"
 
 # Quick Open must focus the first editor in a folder-only window.
-type Ctrl+P "first.txt"
-expect screen(.picker) "first.txt"
+app.type(key("Ctrl+P"), "first.txt")
+expect screen(.picker) contains "first.txt"
 # The Quick Open input sits above the result list, on screen row 2.
-type Ctrl+A Ctrl+Insert
-expect screen(:2) "first.txt" --bg "#ebbc62"
-expect-not screen(:2) "first.txt" --bg "#ebbc62"
-type Enter
-expect screen(.editor, text="alpha needle") has-cursor .steady-underline
-type "Added "
-expect-all
-    expect screen(.editor) "Added alpha needle"
-    expect screen(.editor, text="alpha needle") has-cursor .steady-underline
-end
+app.press("Ctrl+A", "Ctrl+Insert")
+expect screen(:2, bg="#ebbc62") contains "first.txt"
+expect screen(:2, bg="#ebbc62") not contains "first.txt"
+app.press("Enter")
+expect screen(.editor, text="alpha needle").cursor.style == "steady-underline"
+app.type("Added ")
+expect {
+    screen(.editor) contains "Added alpha needle"
+    screen(.editor, text="alpha needle").cursor.style == "steady-underline"
+}
 
-type Ctrl+F
-type Ctrl+A "needle"
-expect screen() "1 of 2"
-type Enter
-expect screen() "2 of 2"
-type Escape
-expect screen(.editor) has-cursor .steady-underline
-expect screen(.editor, on-row="bravo needle") "needle" --bg "#345678"
+app.press("Ctrl+F")
+app.type(key("Ctrl+A"), "needle")
+expect screen() contains "1 of 2"
+app.press("Enter")
+expect screen() contains "2 of 2"
+app.press("Escape")
+expect screen(.editor).cursor.style == "steady-underline"
+expect screen(.editor, onRow="bravo needle", bg="#345678") contains "needle"
 
 # Insert on both lines and undo/redo the two edits as a single operation.
-type Ctrl+Home
-expect screen(.editor, text="Added alpha") has-cursor
-type Ctrl+Alt+Down
-type "*"
-expect-all
-    expect screen(.editor) "*Added alpha needle"
-    expect screen(.editor) "*bravo needle"
-end
+app.press("Ctrl+Home")
+expect screen(.editor, text="Added alpha").cursor.visible
+app.press("Ctrl+Alt+Down")
+app.type("*")
+expect {
+    screen(.editor) contains "*Added alpha needle"
+    screen(.editor) contains "*bravo needle"
+}
 # Ctrl-Z suspends on POSIX; run Undo from the command palette.
-type Ctrl+P ">Undo"
-expect screen(.picker) "Undo"
-type Enter
-expect-all
-    expect-not screen(.editor) "*Added"
-    expect-not screen(.editor) "*bravo"
-    expect screen(.editor) "Added alpha needle"
-    expect screen(.editor) "bravo needle"
-end
-type Ctrl+P ">Redo"
-expect screen(.picker) "Redo"
-type Enter
-expect-all
-    expect screen(.editor) "*Added alpha needle"
-    expect screen(.editor) "*bravo needle"
-end
+app.type(key("Ctrl+P"), ">Undo")
+expect screen(.picker) contains "Undo"
+app.press("Enter")
+expect {
+    screen(.editor) not contains "*Added"
+    screen(.editor) not contains "*bravo"
+    screen(.editor) contains "Added alpha needle"
+    screen(.editor) contains "bravo needle"
+}
+app.type(key("Ctrl+P"), ">Redo")
+expect screen(.picker) contains "Redo"
+app.press("Enter")
+expect {
+    screen(.editor) contains "*Added alpha needle"
+    screen(.editor) contains "*bravo needle"
+}
 
 # Copy only the selected substring with the ordinary Ctrl+C chord, then paste
 # into a different line.
-drag .editor, text="sample"
-expect screen(.status) "6 selected"
-expect screen(.editor, on-row="copy sample here") "sample" --bg "#345678"
+screen(.editor).drag("sample")
+expect screen(.status) contains "6 selected"
+expect screen(.editor, onRow="copy sample here", bg="#345678") contains "sample"
 # Right-clicking inside the selection preserves it for the clipboard actions.
-click .editor, text="sample" --right
-expect screen(.context-menu) "Cut"
-expect screen(.context-menu) "Paste"
-click .context-menu, text="Copy"
-expect screen(.editor, on-row="copy sample here") "sample" --bg "#ebbc62"
-expect screen(.editor, on-row="copy sample here") "sample" --bg "#345678"
-expect screen(.status) "6 selected"
-type Ctrl+C
-expect-all
-    expect screen(.editor, on-row="copy sample here") "sample" --bg "#ebbc62"
-    expect-not screen(.editor, on-row="copy sample here") " sample" --bg "#ebbc62"
-    expect-not screen(.editor, on-row="copy sample here") "sample " --bg "#ebbc62"
-end
+screen(.editor).click("sample", button="right")
+expect screen(.context-menu) contains "Cut"
+expect screen(.context-menu) contains "Paste"
+screen(.context-menu).click("Copy")
+expect screen(.editor, onRow="copy sample here", bg="#ebbc62") contains "sample"
+expect screen(.editor, onRow="copy sample here", bg="#345678") contains "sample"
+expect screen(.status) contains "6 selected"
+app.press("Ctrl+C")
+expect {
+    screen(.editor, onRow="copy sample here", bg="#ebbc62") contains "sample"
+    screen(.editor, onRow="copy sample here", bg="#ebbc62") not contains " sample"
+    screen(.editor, onRow="copy sample here", bg="#ebbc62") not contains "sample "
+}
 # No input here. The flash timer must repaint the still-selected text.
-expect screen(.editor, on-row="copy sample here") "sample" --bg "#345678"
-expect screen(.status) "6 selected"
-click .editor, text="paste:"
-type End Ctrl+V
-expect screen(.editor) "paste:sample"
+expect screen(.editor, onRow="copy sample here", bg="#345678") contains "sample"
+expect screen(.status) contains "6 selected"
+screen(.editor).click("paste:")
+app.press("End", "Ctrl+V")
+expect screen(.editor) contains "paste:sample"
 # Ctrl+Insert remains the classic terminal copy chord.
-drag .editor, text="bravo"
-type Ctrl+Insert
-expect-all
-    expect screen(.editor, on-row="bravo needle") "bravo" --bg "#ebbc62"
-    expect-not screen(.editor, on-row="bravo needle") " bravo" --bg "#ebbc62"
-end
-expect screen(.editor, on-row="bravo needle") "bravo" --bg "#345678"
+screen(.editor).drag("bravo")
+app.press("Ctrl+Insert")
+expect {
+    screen(.editor, onRow="bravo needle", bg="#ebbc62") contains "bravo"
+    screen(.editor, onRow="bravo needle", bg="#ebbc62") not contains " bravo"
+}
+expect screen(.editor, onRow="bravo needle", bg="#345678") contains "bravo"
 
 # Browser-style double/triple click selects by granularity.
-click .editor, text="needle" --count 2
-expect-all
-    expect screen(.status) "6 selected"
-    expect screen(.editor, on-row="alpha needle") "needle" --bg "#345678"
-    expect screen(.editor, on-row="bravo needle") "needle" --bg "#2468ac"
-end
-click .editor, text="copy sample here" --count 3
-expect-all
-    expect screen(.status) "17 selected"
-    expect-not screen(.editor, on-row="bravo needle") "needle" --bg "#2468ac"
+screen(.editor).click("needle", count=2)
+expect {
+    screen(.status) contains "6 selected"
+    screen(.editor, onRow="alpha needle", bg="#345678") contains "needle"
+    screen(.editor, onRow="bravo needle", bg="#2468ac") contains "needle"
+}
+screen(.editor).click("copy sample here", count=3)
+expect {
+    screen(.status) contains "17 selected"
+    screen(.editor, onRow="bravo needle", bg="#2468ac") not contains "needle"
     # The default renderWhitespace=selection shows the selected spaces as
     # middots, so match a word rather than the source text.
-    expect screen(.editor, on-row="copy") "copy" --bg "#345678"
-end
+    screen(.editor, onRow="copy", bg="#345678") contains "copy"
+}
 
 # Reload the window before saving and recover the complete dirty buffer.
-fswatch "profile/User/workspaceStorage" "reload-files.log"
-    type Ctrl+P ">Reload Window"
-    expect screen(.picker) "Reload Window"
-    type Enter
-    expect file("logs/main.log") contains "window reloaded"
-    expect-all
-        expect screen(.editor) "*Added alpha needle"
-        expect screen(.editor) "*bravo needle"
-        expect screen(.editor) "copy sample here"
-        expect screen(.editor) "paste:sample"
-        expect screen(:2) "first.txt ●"
-        expect file("first.txt") equals "alpha needle\nbravo needle\ncopy sample here\npaste:\n"
-    end
+fswatch("profile/User/workspaceStorage", "reload-files.log") {
+    app.type(key("Ctrl+P"), ">Reload Window")
+    expect screen(.picker) contains "Reload Window"
+    app.press("Enter")
+    expect file("logs/main.log").text contains "window reloaded"
+    expect {
+        screen(.editor) contains "*Added alpha needle"
+        screen(.editor) contains "*bravo needle"
+        screen(.editor) contains "copy sample here"
+        screen(.editor) contains "paste:sample"
+        screen(:2) contains "first.txt ●"
+        file("first.txt").text == "alpha needle\nbravo needle\ncopy sample here\npaste:\n"
+    }
     # The same temporary pathname must be created and then removed (including rename).
-    expect file("logs/reload-files.log") matches "(?ms)^create file ([^\\n]+/Backups(?:-[^/]+)?/[0-9a-fA-F]{16})$.*?^delete file \\1$"
-    expect file("logs/reload-files.log") matches "(?m)^create file [^\\n]+/Backups(?:-[^/]+)?/[0-9a-fA-F]{64}\\.backup$"
-    expect-not file("logs/reload-files.log") matches "(?m)^delete file [^\\n]+/Backups(?:-[^/]+)?/[0-9a-fA-F]{64}\\.backup$"
-    type Ctrl+S
-    expect file("first.txt") equals "*Added alpha needle\n*bravo needle\ncopy sample here\npaste:sample\n"
+    expect file("logs/reload-files.log").text matches "(?ms)^create file ([^\\n]+/Backups(?:-[^/]+)?/[0-9a-fA-F]{16})$.*?^delete file \\1$"
+    expect file("logs/reload-files.log").text matches "(?m)^create file [^\\n]+/Backups(?:-[^/]+)?/[0-9a-fA-F]{64}\\.backup$"
+    expect file("logs/reload-files.log").text not matches "(?m)^delete file [^\\n]+/Backups(?:-[^/]+)?/[0-9a-fA-F]{64}\\.backup$"
+    app.press("Ctrl+S")
+    expect file("first.txt").text == "*Added alpha needle\n*bravo needle\ncopy sample here\npaste:sample\n"
 
     # The durable hot-exit backup stays until the restored buffer is saved.
-    expect file("logs/reload-files.log") matches "(?ms)^create file ([^\\n]+/Backups(?:-[^/]+)?/[0-9a-fA-F]{64}\\.backup)$.*?^delete file \\1$"
-end
+    expect file("logs/reload-files.log").text matches "(?ms)^create file ([^\\n]+/Backups(?:-[^/]+)?/[0-9a-fA-F]{64}\\.backup)$.*?^delete file \\1$"
+}
 
 # A single Explorer click previews the file and keeps the tree focused.
-click .sidebar, text="second.txt"
-expect-all
-    expect screen(.editor) "another file"
-    expect-not screen(.editor) has-cursor
-end
-click .editor, text="another file"
-expect screen(.editor, text="another file") has-cursor .steady-underline
-type End " edited" Ctrl+S
-expect file("second.txt") equals "another file edited\n"
-type Alt+Q
-expect app() stopped
+screen(.sidebar).click("second.txt")
+expect {
+    screen(.editor) contains "another file"
+    not screen(.editor).cursor.visible
+}
+screen(.editor).click("another file")
+expect screen(.editor, text="another file").cursor.style == "steady-underline"
+app.type(key("End"), " edited", key("Ctrl+S"))
+expect file("second.txt").text == "another file edited\n"
+app.press("Alt+Q")
+expect app.stopped
 
 # Hiding the find widget in a scrolled editor must reverse only the scroll
 # adjustment that was applied when the top row was reserved for the bar.
-file find-scroll.txt <<TXT
+file("find-scroll.txt").write(```
 alpha 00
 alpha 01
 alpha 02
@@ -168,19 +168,19 @@ alpha 12
 alpha 13
 alpha 14
 alpha 15
-TXT
-launch find-scroll.txt --cols 80 --rows 14
-expect screen(.editor) "alpha 00"
-scroll .editor, text="alpha 00" down 2
-click .editor, text="alpha 06"
-expect screen(.status) "Ln 7"
-type Ctrl+F Ctrl+A "alpha"
-expect screen() "7 of 16"
-type Escape
-expect-all
-    expect screen(.status) "Ln 7, Col 6 (5 selected)"
-    expect screen(.editor, on-row="alpha 06") "alpha" --bg "#345678"
-    expect-not screen(.editor) "alpha 05"
-end
-type Alt+Q
-expect app() stopped
+```)
+app.launch("find-scroll.txt", cols=80, rows=14)
+expect screen(.editor) contains "alpha 00"
+screen(.editor).scroll("alpha 00", "down", 2)
+screen(.editor).click("alpha 06")
+expect screen(.status) contains "Ln 7"
+app.type(key("Ctrl+F"), key("Ctrl+A"), "alpha")
+expect screen() contains "7 of 16"
+app.press("Escape")
+expect {
+    screen(.status) contains "Ln 7, Col 6 (5 selected)"
+    screen(.editor, onRow="alpha 06", bg="#345678") contains "alpha"
+    screen(.editor) not contains "alpha 05"
+}
+app.press("Alt+Q")
+expect app.stopped

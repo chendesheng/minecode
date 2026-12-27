@@ -42,16 +42,27 @@ fn shellCommand(a: mem.Allocator, args: []const Str) !Str {
     return cmd.items;
 }
 
-pub fn launch(f: *fixture.Fixture, s: dsl.Step, number: usize, track: bool, case_deadline: i64) !*Session {
+pub const GitPager = enum { diff, show };
+pub const LaunchOptions = struct {
+    files: []const Str = &.{},
+    cols: u16 = 140,
+    rows: u16 = 40,
+    session: bool = false,
+    no_workspace: bool = false,
+    shell: bool = false,
+    git_pager: ?GitPager = null,
+};
+
+pub fn launch(f: *fixture.Fixture, opts: LaunchOptions, number: usize, track: bool, case_deadline: i64) !*Session {
     const a = f.a;
     const self = try a.create(Session);
     const dir = try join(a, &.{ f.artifacts, try fmt(a, "session-{d}", .{number}) });
     var args = try f.cli();
-    if (s.session) try args.appendSlice(a, &.{ "--session", try join(a, &.{ f.root, "session.json" }) });
-    if (s.git_pager != null) try args.append(a, "--pager") else if (!s.no_workspace) try args.append(a, f.workspace);
-    for (s.args) |file| {
+    if (opts.session) try args.appendSlice(a, &.{ "--session", try join(a, &.{ f.root, "session.json" }) });
+    if (opts.git_pager != null) try args.append(a, "--pager") else if (!opts.no_workspace) try args.append(a, f.workspace);
+    for (opts.files) |file| {
         const abs = try f.file(a, file);
-        try args.append(a, if (s.no_workspace) file else abs);
+        try args.append(a, if (opts.no_workspace) file else abs);
     }
     var env: std.ArrayList(pty.EnvVar) = .empty;
     var it = f.env.iterator();
@@ -61,7 +72,7 @@ pub fn launch(f: *fixture.Fixture, s: dsl.Step, number: usize, track: bool, case
     }
     var executable = f.launcher;
     var argv: []const Str = args.items[1..];
-    if (s.git_pager) |command| {
+    if (opts.git_pager) |command| {
         // Git must own the terminal and pipe its output to the installed
         // pager. Restrict GIT_PAGER to this launch, including on relaunch.
         try env.append(a, .{ .key = "GIT_PAGER", .value = try shellCommand(a, args.items) });
@@ -70,7 +81,7 @@ pub fn launch(f: *fixture.Fixture, s: dsl.Step, number: usize, track: bool, case
             .diff => &.{ "-c", "exec git diff" },
             .show => &.{ "-c", "exec git show" },
         };
-    } else if (s.shell) {
+    } else if (opts.shell) {
         executable = f.shell;
         argv = &.{ "--noprofile", "--norc", "-i" };
         if (windows) return error.RequiresPosixShell;
@@ -82,14 +93,14 @@ pub fn launch(f: *fixture.Fixture, s: dsl.Step, number: usize, track: bool, case
         .cwd = f.workspace,
         .env = env.items,
         .inherit_env = false,
-        .cols = s.cols,
-        .rows = s.rows,
+        .cols = opts.cols,
+        .rows = opts.rows,
     });
-    self.* = .{ .f = f, .process = proc, .tree = .{ .root = @intCast(proc.pid), .arena = a }, .dir = dir, .shell = s.shell, .track = track };
+    self.* = .{ .f = f, .process = proc, .tree = .{ .root = @intCast(proc.pid), .arena = a }, .dir = dir, .shell = opts.shell, .track = track };
     errdefer self.process.deinit();
-    try self.terminal.init(std.heap.c_allocator, f.io, s.cols, s.rows);
+    try self.terminal.init(std.heap.c_allocator, f.io, opts.cols, opts.rows);
     errdefer self.terminal.deinit();
-    if (s.shell) {
+    if (opts.shell) {
         const deadline = @min(now(f.io) + shell_startup_timeout_ms, case_deadline);
         while (mem.find(u8, self.transcript.items, "MCE2E> ") == null) {
             if (now(f.io) > deadline or try self.pump()) return error.ShellStartupFailed;

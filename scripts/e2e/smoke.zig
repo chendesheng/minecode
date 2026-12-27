@@ -44,18 +44,17 @@ pub fn languages(a: Allocator, io: Io, launcher: ?Str) !Generated {
 fn probe(a: Allocator, s: Sample, theme: Str, color: Str) !Str {
     const token = if (mem.endsWith(u8, s.file, ".log")) @as(Str, "TRACE") else "Marker";
     return fmt(a,
-        \\file {s} "\n{f}\n"
-        \\settings {{"workbench.colorTheme":"{f}"}}
-        \\launch {s} --rows 30
-        \\expect-all --timeout 30
-        \\    expect screen(.status, on-row="LF") " {s} "
-        \\    expect screen(.editor) "{s}" --bg "#{s}"
-        \\{s}
-        \\end
-        \\type "x" Ctrl+S
-        \\expect file("{s}") equals "x\n{f}\n"
+        \\file("{s}").write("\n{f}\n")
+        \\app.setSettings({{"workbench.colorTheme": "{f}"}})
+        \\app.launch("{s}", rows=30)
+        \\expect(timeout=30s) {{
+        \\    screen(.status, onRow="LF") contains " {s} "
+        \\    screen(.editor, bg="#{s}") contains "{s}"
+        \\{s}}}
+        \\app.type("x", key("Ctrl+S"))
+        \\expect file("{s}").text == "x\n{f}\n"
         \\
-    , .{ s.file, std.zig.fmtString(s.code), std.zig.fmtString(theme), s.file, s.language, token, color, if (eq(theme, "Dark+")) try fmt(a, "    expect-not screen(.editor) \"{s}\" --fg \"#d4d4d4\"", .{token}) else "", s.file, std.zig.fmtString(s.code) });
+    , .{ s.file, std.zig.fmtString(s.code), std.zig.fmtString(theme), s.file, s.language, color, token, if (eq(theme, "Dark+")) try fmt(a, "    screen(.editor, fg=\"#d4d4d4\") not contains \"{s}\"\n", .{token}) else "", s.file, std.zig.fmtString(s.code) });
 }
 // Built-in themes are JSONC. Only the editor background and the inherited
 // theme file determine this assertion.
@@ -78,16 +77,14 @@ fn background(a: Allocator, io: Io, path: Str, kind: Str, depth: usize) !Str {
 pub const Site = struct {
     server: Io.net.Server,
     task: Io.Future(void),
-    pub fn start(self: *Site, f: *fixture.Fixture, steps: []const dsl.Step) !void {
+    pub fn start(self: *Site, f: *fixture.Fixture) !void {
         const addr = Io.net.IpAddress{ .ip4 = .loopback(0) };
         self.server = try addr.listen(f.io, .{});
         errdefer self.server.deinit(f.io);
         const url = try fmt(f.a, "http://127.0.0.1:{d}/", .{self.server.socket.address.getPort()});
         try f.env.put("NO_PROXY", "127.0.0.1");
         try f.env.put("no_proxy", "127.0.0.1");
-        for (steps) |step| {
-            if (step.cmd == .type and eq(step.args[0], "$SITE")) step.args[0] = url;
-        }
+        try f.env.put("SITE", url);
         self.task = try f.io.concurrent(serve, .{ &self.server, f.io });
     }
     pub fn stop(self: *Site, io: Io) void {

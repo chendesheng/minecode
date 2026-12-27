@@ -1,8 +1,8 @@
 # Python selects a real venv, runs a file and executes pytest
-install-extension ms-python.vscode-python-envs@1.44.0 --timeout 300 --proposed-api
-install-extension ms-python.python@2026.10.0 --timeout 300 --proposed-api
-settings {"python.defaultInterpreterPath":"${workspaceFolder}/.venv","python.testing.unittestEnabled":false,"python.testing.pytestEnabled":true,"python.useEnvironmentsExtension":true}
-file test_probe.py <<PY
+app.installExtension("ms-python.vscode-python-envs@1.44.0", timeout=300s, proposedApi=true)
+app.installExtension("ms-python.python@2026.10.0", timeout=300s, proposedApi=true)
+app.setSettings({"python.defaultInterpreterPath":"${workspaceFolder}/.venv","python.testing.unittestEnabled":false,"python.testing.pytestEnabled":true,"python.useEnvironmentsExtension":true})
+file("test_probe.py").write(```py
 import pathlib
 import sys
 
@@ -14,39 +14,39 @@ def test_fail():
 
 if __name__ == '__main__':
     pathlib.Path(__file__).with_name('gallery-python-run.txt').write_text(sys.prefix)
-PY
-file .minecode/settings.json "{\"python.testing.autoTestDiscoverOnSaveEnabled\":false}\n"
-sh <<SETUP
+```)
+file(".minecode/settings.json").write("{\"python.testing.autoTestDiscoverOnSaveEnabled\":false}\n")
+sh(```sh
     set -e
     python -m venv .venv
     interpreter=.venv/bin/python
     test -x "$interpreter" || interpreter=.venv/Scripts/python.exe
     "$interpreter" -m pip install --no-deps pytest==9.0.1 iniconfig==2.1.0 packaging==25.0 pluggy==1.6.0 pygments==2.19.2 colorama==0.4.6 exceptiongroup==1.3.0 tomli==2.3.0
-SETUP
-launch test_probe.py --cols 180 --rows 48
-expect extension-host() ready
-type Ctrl+P ">Select Interpreter"
-expect screen(.picker) "Select Interpreter" --timeout 90
-type Enter
-click .picker,on-row="Recommended",text=".venv (" --timeout 90
-expect-not screen(.picker) "Selected Interpreter:"
-type Ctrl+P ">Run Python File in Terminal"
-expect screen(.picker) "Run Python File in Terminal" --timeout 90
-type Enter
-expect file("gallery-python-run.txt") exists --timeout 90
-sh "grep -q .venv gallery-python-run.txt"
+    ```)
+app.launch("test_probe.py", cols=180, rows=48)
+expect app.extensionHost.ready
+app.type(key("Ctrl+P"), ">Select Interpreter")
+expect(timeout=90s) screen(.picker) contains "Select Interpreter"
+app.press("Enter")
+screen(.picker, onRow="Recommended").click(".venv (", timeout=90s)
+expect screen(.picker) not contains "Selected Interpreter:"
+app.type(key("Ctrl+P"), ">Run Python File in Terminal")
+expect(timeout=90s) screen(.picker) contains "Run Python File in Terminal"
+app.press("Enter")
+expect(timeout=90s) file("gallery-python-run.txt").exists
+sh("grep -q .venv gallery-python-run.txt")
 # The Testing activity appears when the extension registers its controller.
-click ltrb=[2,,2,], text="T" --timeout 90
-expect screen(.sidebar) "TESTING"
+screen(col=2).click("T", timeout=90s)
+expect screen(.sidebar) contains "TESTING"
 # The interpreter change triggers discovery. Refreshing again here replaces
 # the test items while the run is being submitted.
-expect file("logs/ms-python.python/Python.log") contains "Discovery complete: 1/1 projects completed" --timeout 120
-click .sidebar,text="Python Tests" --timeout 120
-type Right
-expect screen(.sidebar) "test_fail" --timeout 120
+expect(timeout=120s) file("logs/ms-python.python/Python.log").text contains "Discovery complete: 1/1 projects completed"
+screen(.sidebar).click("Python Tests", timeout=120s)
+app.press("Right")
+expect(timeout=120s) screen(.sidebar) contains "test_fail"
 # Run all, then open the latest output and check both individual results.
-click .sidebar,on-row="TESTING",text="▶"
-expect screen(.sidebar) "×" --timeout 180
-click .sidebar,on-row="TESTING",text="O"
-expect screen(ltrb=[,4,,],on-row="test_fail") "×" --timeout 180
-expect screen(ltrb=[,4,,],on-row="test_pass") "✓" --timeout 180
+screen(.sidebar, onRow="TESTING").click("▶")
+expect(timeout=180s) screen(.sidebar) contains "×"
+screen(.sidebar, onRow="TESTING").click("O")
+expect(timeout=180s) screen(onRow="test_fail", top=4) contains "×"
+expect(timeout=180s) screen(onRow="test_pass", top=4) contains "✓"

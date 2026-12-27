@@ -1,47 +1,47 @@
 # platforms: linux, macos
 # Ctrl+Z must stop the whole editor job and return the invoking shell, and fg
 # must resume it with the unsaved buffer and terminal modes intact.
-file suspend.txt "SuspendFixtureText\n"
-launch suspend.txt --shell
-expect screen() "SuspendFixtureText"
-type Home "Changed "
-expect screen() "Changed SuspendFixtureText"
+file("suspend.txt").write("SuspendFixtureText\n")
+app.launch("suspend.txt", shell=true)
+expect screen() contains "SuspendFixtureText"
+app.type(key("Home"), "Changed ")
+expect screen() contains "Changed SuspendFixtureText"
 
 # The fixture shell owns the job. Ctrl+Z stops Minecode and restores the
 # shell's terminal, so the next input is read by the shell.
-type Ctrl+Z
-expect app() suspended
-type "fg" Enter
-expect app() running
-expect screen() "Changed SuspendFixtureText"
+app.press("Ctrl+Z")
+expect app.suspended
+app.type("fg", key("Enter"))
+expect app.running
+expect screen() contains "Changed SuspendFixtureText"
 
 # The resumed process still accepts input and can save.
-type Ctrl+S
-expect file("suspend.txt") equals "Changed SuspendFixtureText\n"
+app.press("Ctrl+S")
+expect file("suspend.txt").text == "Changed SuspendFixtureText\n"
 
 # While the editor is stopped the shell is an ordinary terminal, so it can
 # change the same file from outside. The clean buffer must reload that change
 # after fg, without an external sh/signal helper.
-type Ctrl+Z
-expect app() suspended
-type "printf 'ExternalAfterResume\\n' > suspend.txt" Enter
-expect file("suspend.txt") equals "ExternalAfterResume\n"
-type "fg" Enter
-expect app() running
-expect screen(.editor) "ExternalAfterResume"
-expect-not screen(.editor) "Changed SuspendFixtureText"
+app.press("Ctrl+Z")
+expect app.suspended
+app.type("printf 'ExternalAfterResume\\n' > suspend.txt", key("Enter"))
+expect file("suspend.txt").text == "ExternalAfterResume\n"
+app.type("fg", key("Enter"))
+expect app.running
+expect screen(.editor) contains "ExternalAfterResume"
+expect screen(.editor) not contains "Changed SuspendFixtureText"
 
 # Deleting the file while suspended prunes it from the recent list. If Go to
 # File opens before the watcher delivers the deletion, the open picker updates
 # instead of keeping the deleted row.
-type Ctrl+Z
-expect app() suspended
-type "rm suspend.txt" Enter
-expect-not file("suspend.txt") exists
-type "fg" Enter
-expect app() running
-type Ctrl+P
-expect-not screen(.picker) "suspend.txt" --timeout 3
-type Escape
-type Alt+Q
-expect app() stopped
+app.press("Ctrl+Z")
+expect app.suspended
+app.type("rm suspend.txt", key("Enter"))
+expect not file("suspend.txt").exists
+app.type("fg", key("Enter"))
+expect app.running
+app.press("Ctrl+P")
+expect(timeout=3s) screen(.picker) not contains "suspend.txt"
+app.press("Escape")
+app.press("Alt+Q")
+expect app.stopped

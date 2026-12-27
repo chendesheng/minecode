@@ -3,7 +3,7 @@
 # The remote is a local bare repository inside .git, so the case needs no
 # network and the worktree stays clean.
 
-sh <<SETUP
+sh(```sh
     set -e
     git init -q
     git symbolic-ref HEAD refs/heads/main
@@ -18,99 +18,99 @@ sh <<SETUP
     git add tracked.txt
     git commit -q -m initial
     git push -q -u origin main
-SETUP
-settings {"git.confirmSync":false,"git.ignoreRebaseWarning":true,"scm.alwaysShowActions":true}
+    ```)
+app.setSettings({"git.confirmSync":false,"git.ignoreRebaseWarning":true,"scm.alwaysShowActions":true})
 
-launch tracked.txt --cols 140 --rows 40
-expect screen(.editor) "one"
-expect screen(.status) "main"
+app.launch("tracked.txt", cols=140, rows=40)
+expect screen(.editor) contains "one"
+expect screen(.status) contains "main"
 
 # A commit created by another tool is reflected by the status bar ahead count.
-sh <<EXTERNAL
+sh(```sh
     set -e
     printf 'one\ntwo\n' > tracked.txt
     git add tracked.txt
     git commit -q -m external
-EXTERNAL
-expect screen(.status) "1↑"
+    ```)
+expect screen(.status) contains "1↑"
 
 # The status bar sync entry pushes it.
-click .status, text="1↑"
-expect-not screen(.status) "1↑"
-expect-not screen(.status) "Sync failed"
+screen(.status).click("1↑")
+expect screen(.status) not contains "1↑"
+expect screen(.status) not contains "Sync failed"
 
 # The SCM Sync Changes button pushes the next external commit.
-sh <<EXTERNAL
+sh(```sh
     set -e
     printf 'one\ntwo\nthree\n' > tracked.txt
     git add tracked.txt
     git commit -q -m "external again"
-EXTERNAL
-expect screen(.status) "1↑"
-type Ctrl+P ">Show Source Control"
-expect screen(.picker) "Show Source Control"
-type Enter
-expect screen() "Source Control"
-click .sidepanel.scm, text="Sync Changes"
-expect-not screen(.status) "1↑"
-expect-not screen(.status) "Sync failed"
+    ```)
+expect screen(.status) contains "1↑"
+app.type(key("Ctrl+P"), ">Show Source Control")
+expect screen(.picker) contains "Show Source Control"
+app.press("Enter")
+expect screen() contains "Source Control"
+screen(.sidepanel.scm).click("Sync Changes")
+expect screen(.status) not contains "1↑"
+expect screen(.status) not contains "Sync failed"
 
 # A commit made in the SCM view is pushed by both sync entries.
-file ui.txt "from editor\n"
-expect screen(.sidepanel.scm.changes) "ui.txt"
-click .sidepanel.scm.changes, on-row="ui.txt", text="+"
-expect screen(.sidepanel.scm.staged) "ui.txt"
-click .sidepanel.scm.input, text="Message"
-type "UiChange"
-click .sidepanel.scm, text="Commit"
-expect screen(.sidepanel.scm.graph) "UiChange"
-expect screen(.status) "1↑"
-click .status, text="1↑"
-expect-not screen(.status) "1↑"
-expect-not screen(.status) "Sync failed"
-sh "test \"$(git rev-parse HEAD)\" = \"$(git rev-parse origin/main)\""
+file("ui.txt").write("from editor\n")
+expect screen(.sidepanel.scm.changes) contains "ui.txt"
+screen(.sidepanel.scm.changes, onRow="ui.txt").click("+")
+expect screen(.sidepanel.scm.staged) contains "ui.txt"
+screen(.sidepanel.scm.input).click("Message")
+app.type("UiChange")
+screen(.sidepanel.scm).click("Commit")
+expect screen(.sidepanel.scm.graph) contains "UiChange"
+expect screen(.status) contains "1↑"
+screen(.status).click("1↑")
+expect screen(.status) not contains "1↑"
+expect screen(.status) not contains "Sync failed"
+sh("test \"$(git rev-parse HEAD)\" = \"$(git rev-parse origin/main)\"")
 
-file ui.txt "from editor again\n"
-expect screen(.sidepanel.scm.changes) "ui.txt"
-click .sidepanel.scm.changes, on-row="ui.txt", text="+"
-expect screen(.sidepanel.scm.staged) "ui.txt"
-click .sidepanel.scm.input, text="Message"
-type "UiChange2"
-click .sidepanel.scm, text="Commit"
-expect screen(.sidepanel.scm.graph) "UiChange2"
-expect screen(.status) "1↑"
-click .sidepanel.scm, text="Sync Changes"
-expect-not screen(.status) "1↑"
-expect-not screen(.status) "Sync failed"
-sh "test \"$(git rev-parse HEAD)\" = \"$(git rev-parse origin/main)\""
+file("ui.txt").write("from editor again\n")
+expect screen(.sidepanel.scm.changes) contains "ui.txt"
+screen(.sidepanel.scm.changes, onRow="ui.txt").click("+")
+expect screen(.sidepanel.scm.staged) contains "ui.txt"
+screen(.sidepanel.scm.input).click("Message")
+app.type("UiChange2")
+screen(.sidepanel.scm).click("Commit")
+expect screen(.sidepanel.scm.graph) contains "UiChange2"
+expect screen(.status) contains "1↑"
+screen(.sidepanel.scm).click("Sync Changes")
+expect screen(.status) not contains "1↑"
+expect screen(.status) not contains "Sync failed"
+sh("test \"$(git rev-parse HEAD)\" = \"$(git rev-parse origin/main)\"")
 
 # A conflicting remote tag must be resolved before sync pushes the commit.
-sh <<TAGS
+sh(```sh
     set -e
     git tag nightly
     remote_tag_commit=$(printf 'remote tag\n' | git -C .git/e2e-origin.git -c user.name="E2E Fixture" -c user.email=e2e@example.invalid commit-tree "$(git rev-parse HEAD^{tree})")
     git -C .git/e2e-origin.git tag nightly "$remote_tag_commit"
-TAGS
-sh <<EXTERNAL
+    ```)
+sh(```sh
     set -e
     printf 'one\ntwo\nthree\ntagged\n' > tracked.txt
     git add tracked.txt
     git commit -q -m tagged
-EXTERNAL
-expect screen(.status) "1↑"
-click .status, text="1↑"
-expect screen() "conflicting tag(s): nightly"
-expect screen() "Replace Local Tag(s)"
-type Enter
-expect-not screen(.status) "1↑"
-expect-not screen(.status) "Sync failed"
-sh "test \"$(git rev-parse HEAD)\" = \"$(git rev-parse origin/main)\""
-sh "test \"$(git rev-parse nightly)\" = \"$(git -C .git/e2e-origin.git rev-parse refs/tags/nightly)\""
+    ```)
+expect screen(.status) contains "1↑"
+screen(.status).click("1↑")
+expect screen() contains "conflicting tag(s): nightly"
+expect screen() contains "Replace Local Tag(s)"
+app.press("Enter")
+expect screen(.status) not contains "1↑"
+expect screen(.status) not contains "Sync failed"
+sh("test \"$(git rev-parse HEAD)\" = \"$(git rev-parse origin/main)\"")
+sh("test \"$(git rev-parse nightly)\" = \"$(git -C .git/e2e-origin.git rev-parse refs/tags/nightly)\"")
 
 # A push that stays silent for longer than five seconds must not be killed.
 # Git suppresses transfer progress when stderr is a pipe, so real network
 # pushes are silent for the same reason as this hook.
-sh <<HOOK
+sh(```sh
     set -e
     cat > .git/hooks/pre-push <<'PREPUSH'
 #!/bin/sh
@@ -118,14 +118,14 @@ exec >/dev/null 2>&1
 sleep 6
 PREPUSH
     chmod +x .git/hooks/pre-push
-HOOK
-sh <<EXTERNAL
+```)
+sh(```sh
     set -e
     printf 'one\ntwo\nthree\nfour\n' > tracked.txt
     git add tracked.txt
     git commit -q -m "slow push"
-EXTERNAL
-expect screen(.status) "1↑"
-click .status, text="1↑"
-expect-not screen(.status) "1↑"
-expect-not screen(.status) "Sync failed"
+    ```)
+expect screen(.status) contains "1↑"
+screen(.status).click("1↑")
+expect screen(.status) not contains "1↑"
+expect screen(.status) not contains "Sync failed"

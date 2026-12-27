@@ -1,5 +1,5 @@
 # Only the workspace supplies this language and its TextMate grammar.
-file .minecode/extensions/bracket-fixture/package.json <<JSON
+file(".minecode/extensions/bracket-fixture/package.json").write(```json
 {
   "name": "bracket-fixture",
   "publisher": "fixture",
@@ -19,28 +19,28 @@ file .minecode/extensions/bracket-fixture/package.json <<JSON
     }]
   }
 }
-JSON
-file .minecode/extensions/bracket-fixture/language-configuration.json <<JSON
+```)
+file(".minecode/extensions/bracket-fixture/language-configuration.json").write(```json
 {"brackets": [["(", ")"]]}
-JSON
-file .minecode/extensions/bracket-fixture/syntax.tmLanguage.json <<JSON
+```)
+file(".minecode/extensions/bracket-fixture/syntax.tmLanguage.json").write(```json
 {"scopeName": "source.fixture-brackets", "patterns": [{"match": "#.*$", "name": "comment.line.fixture-brackets"}]}
-JSON
-file example.fixture-brackets "(\n# ignored )\n)\n"
+```)
+file("example.fixture-brackets").write("(\n# ignored )\n)\n")
 
-launch example.fixture-brackets
-expect screen(.status) "Fixture Brackets"
+app.launch("example.fixture-brackets")
+expect screen(.status) contains "Fixture Brackets"
 # Go to Bracket must skip the closing parenthesis inside the grammar's comment.
-type Ctrl+Home
-type Ctrl+P ">Go to Bracket"
-expect screen(.picker) "Go to Bracket"
-type Enter
-type Home "matched" Ctrl+S
-expect file("example.fixture-brackets") equals "(\n# ignored )\nmatched)\n"
-type Alt+Q
-expect app() stopped
+app.press("Ctrl+Home")
+app.type(key("Ctrl+P"), ">Go to Bracket")
+expect screen(.picker) contains "Go to Bracket"
+app.press("Enter")
+app.type(key("Home"), "matched", key("Ctrl+S"))
+expect file("example.fixture-brackets").text == "(\n# ignored )\nmatched)\n"
+app.press("Alt+Q")
+expect app.stopped
 
 # The same file and profile have no contribution in a file-only window.
-launch example.fixture-brackets --no-workspace
-expect screen(.status) "Plain Text"
-expect screen() "matched)"
+app.launch("example.fixture-brackets", noWorkspace=true)
+expect screen(.status) contains "Plain Text"
+expect screen() contains "matched)"
