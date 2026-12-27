@@ -53,6 +53,24 @@ test "artwork override replaces the built-in character for that use" {
     try std.testing.expectEqualStrings("\u{eab2}", icons.resolve(commit));
 }
 
+test "namespace symbols use code braces only for the default Nerd Font icon" {
+    const SymbolKinds = @import("../../../../../editor/common/languages.zig").SymbolKinds;
+    const SymbolKind = @import("../../../../../editor/common/standalone/standaloneEnums.zig").SymbolKind;
+    var registry = IconRegistry.init(std.testing.allocator);
+    defer registry.deinit();
+    try fixture(&registry);
+    var theme = ProductIconThemeData.init(std.testing.allocator);
+    defer theme.deinit();
+    var icons = IconPresentation{ .registry = &registry, .product_theme = &theme };
+
+    const namespace = SymbolKinds.terminalIcon(@backingInt(SymbolKind.Namespace));
+    try std.testing.expectEqualStrings("\u{f0169}", icons.resolve(namespace));
+    try theme.setIconDefinition("symbol-namespace", .{ .font_character = "\\eb13" });
+    try std.testing.expectEqualStrings("\u{eb13}", icons.resolve(namespace));
+    icons.font_mode = .plain;
+    try std.testing.expectEqualStrings("N", icons.resolve(namespace));
+}
+
 test "a direct product theme override wins over artwork" {
     var registry = IconRegistry.init(std.testing.allocator);
     defer registry.deinit();

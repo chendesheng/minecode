@@ -1,3 +1,7 @@
+// Port of `src/vs/editor/common/languages.ts`.
+// Terminal adaptation: namespace symbols keep their Codicon ID for theming
+// and use Nerd Font md-code_braces for more even strokes in a single cell.
+
 const std = @import("std");
 const IDisposable = @import("../../base/common/lifecycle.zig").IDisposable;
 const codicons = @import("../../base/common/codicons.zig");
@@ -753,7 +757,7 @@ pub const SymbolKinds = struct {
         return switch (kind) {
             0 => icon_presentation.codicon(codicons.Codicon.symbolFile, "◇"),
             1 => icon_presentation.codicon(codicons.Codicon.symbolModule, "N"),
-            2 => icon_presentation.codicon(codicons.Codicon.symbolNamespace, "N"),
+            2 => icon_presentation.codicon(codicons.Codicon.symbolNamespace, "N").withNerdArtwork("\u{f0169}"),
             3 => icon_presentation.codicon(codicons.Codicon.symbolPackage, "N"),
             4 => icon_presentation.codicon(codicons.Codicon.symbolClass, "◇"),
             5 => icon_presentation.codicon(codicons.Codicon.symbolMethod, "ƒ"),
