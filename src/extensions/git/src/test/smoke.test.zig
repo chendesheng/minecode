@@ -1543,7 +1543,11 @@ pub fn Tests(comptime Host: type, comptime factory: anytype, comptime git_fixtur
             history_view.scroll = 1;
             history_view.onHistoryItemRefsChanged(true);
             try std.testing.expect(history_view.isOutdated());
+            // Upstream `git.refresh` drops empty ref deltas in ExtHostSCM;
+            // explicit Graph refresh clears the outdated indicator and reloads.
             try workbench.commands.execute("git.refresh");
+            try std.testing.expect(history_view.isOutdated());
+            try workbench.commands.execute(scm_history_view_mod.REFRESH_GRAPH_ACTION_ID);
             try std.testing.expect(!history_view.isOutdated());
             try pumpHistoryForTests(workbench);
             try std.testing.expect(history_view.view_models.len > 0);
