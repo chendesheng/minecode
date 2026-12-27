@@ -511,7 +511,7 @@ pub const Screen = struct {
                 const limit = mem.trimEnd(u8, row, " ").len;
                 const line_start = s.offsets[range.start];
                 var emitted = false;
-                var prev_fg: u32 = 0;
+                var prev_fg: ?u32 = null;
                 var prev_bg: u32 = 0;
                 var prev_attrs: u16 = 0;
                 for (range.start..range.end) |cell_index| {
@@ -519,10 +519,15 @@ pub const Screen = struct {
                     if (s.offsets[cell_index] - line_start >= limit) break;
                     const cell_end = @min(s.offsets[cell_index + 1], line_start + limit);
                     if (cell_end <= s.offsets[cell_index]) continue;
+                    const glyph = s.text[s.offsets[cell_index]..cell_end];
                     const cell = s.cells[cell_index];
-                    const fg = cell.fg & 0xffffff;
                     const bg = cell.bg & 0xffffff;
-                    const attrs = cell.attrs & 0x0f;
+                    const raw_attrs = cell.attrs & 0x0f;
+                    // Blank spaces without underline/strikethrough have no visible
+                    // foreground glyph; Windows ConPTY normalizes their fg/bold/italic.
+                    const blank = mem.eql(u8, glyph, " ") and (raw_attrs & 0x0c) == 0;
+                    const fg: ?u32 = if (blank) null else (cell.fg & 0xffffff);
+                    const attrs: u16 = if (blank) 0 else raw_attrs;
                     if (!emitted or fg != prev_fg or bg != prev_bg or attrs != prev_attrs) {
                         var buf: [96]u8 = undefined;
                         var end: usize = 0;
@@ -539,18 +544,23 @@ pub const Screen = struct {
                                 end += attr.code.len;
                             }
                         }
-                        const tail = std.fmt.bufPrint(buf[end..], ";38;2;{d};{d};{d};48;2;{d};{d};{d}m", .{
-                            (fg >> 16) & 0xff, (fg >> 8) & 0xff, fg & 0xff,
+                        if (fg) |color| {
+                            const fg_part = std.fmt.bufPrint(buf[end..], ";38;2;{d};{d};{d}", .{
+                                (color >> 16) & 0xff, (color >> 8) & 0xff, color & 0xff,
+                            }) catch unreachable;
+                            end += fg_part.len;
+                        }
+                        const bg_part = std.fmt.bufPrint(buf[end..], ";48;2;{d};{d};{d}m", .{
                             (bg >> 16) & 0xff, (bg >> 8) & 0xff, bg & 0xff,
                         }) catch unreachable;
-                        end += tail.len;
+                        end += bg_part.len;
                         try out.appendSlice(a, buf[0..end]);
                         prev_fg = fg;
                         prev_bg = bg;
                         prev_attrs = attrs;
                         emitted = true;
                     }
-                    try out.appendSlice(a, s.text[s.offsets[cell_index]..cell_end]);
+                    try out.appendSlice(a, glyph);
                 }
                 if (emitted) try out.appendSlice(a, "\x1b[0m");
                 try out.append(a, '\n');
@@ -956,4 +966,27 @@ test "locator metadata handles chunk splits, duplicate merging, clearing and err
 
     t.feed("\x1b]777;minecode-testids;[[\"bad\",1]]\x07");
     try std.testing.expectError(error.InvalidLocatorMetadata, t.frame(a));
+}
+
+test "snapshotAnsi ignores invisible foreground styling on unlined spaces" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var t1: Terminal = .{};
+    try t1.init(std.testing.allocator, std.testing.io, 10, 1);
+    defer t1.deinit();
+    t1.feed("\x1b[0;38;2;204;204;204;48;2;25;26;27m \x1b[0;1;38;2;191;191;191;48;2;25;26;27mA \x1b[0m");
+
+    var t2: Terminal = .{};
+    try t2.init(std.testing.allocator, std.testing.io, 10, 1);
+    defer t2.deinit();
+    t2.feed("\x1b[0;38;2;42;43;44;48;2;25;26;27m \x1b[0;1;38;2;191;191;191;48;2;25;26;27mA\x1b[0;38;2;140;140;140;48;2;25;26;27m \x1b[0m");
+
+    const s1 = try (try t1.frame(a)).snapshotAnsi(a, &.{});
+    const s2 = try (try t2.frame(a)).snapshotAnsi(a, &.{});
+    try std.testing.expectEqualStrings(s1, s2);
+    try std.testing.expectEqualStrings(
+        "\x1b[0;48;2;25;26;27m \x1b[0;1;38;2;191;191;191;48;2;25;26;27mA\x1b[0m\n",
+        s1,
+    );
 }
