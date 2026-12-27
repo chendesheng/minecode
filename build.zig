@@ -1652,6 +1652,8 @@ fn setupTests(b: *std.Build, pool: TestPoolOptions, target: std.Build.ResolvedTa
     });
     applyCompileOptions(terminal_tests, codegen);
     terminal_tests.root_module.addImport("ui", ui);
+    terminal_tests.root_module.addImport("vscode_textmate", vscode_textmate);
+    terminal_tests.root_module.addImport("vscode-syntax", vscode_syntax);
     servers.addImports(terminal_tests.root_module);
     terminal_tests.root_module.addImport("oniguruma", onig);
     if (!onig_static) {
