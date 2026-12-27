@@ -5,8 +5,9 @@
 // program queries. Everything version-sensitive about the ghostty Zig API is
 // contained here.
 //
-// The ghostty Zig module API is not stable, but the engine is: we pin
-// libghostty-vt 1.0.1 in `build.zig.zon`. Only our private ABI is visible to the workbench.
+// The CLI pins libghostty-vt in build.zig.zon. Minecode.app compiles this
+// adapter into GhosttyKit and uses its own lib_vt.zig and PNG decoder.
+// Only our private ABI is visible to the workbench.
 //
 // Kitty graphics is enabled in the pinned build. The engine supplies the PNG
 // decoder (Wuffs, already linked by the kitty-graphics feature) that the
@@ -18,7 +19,9 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
-const ghostty = @import("ghostty-vt");
+const root = @import("root");
+const embedded = @hasDecl(root, "ghostty_vt");
+const ghostty = if (embedded) root.ghostty_vt else @import("ghostty-vt");
 const wuffs = @import("wuffs");
 const line_data_addon = @import("xterm/lineDataEventAddon.zig");
 
@@ -89,7 +92,7 @@ const Engine = struct {
         // libghostty-vt's library artifact leaves PNG decoding to the
         // embedder. Wuffs is already linked in with the kitty-graphics
         // feature, so use the same decoder the Ghostty app does.
-        ghostty.sys.decode_png = &decodePng;
+        if (!embedded) ghostty.sys.decode_png = &decodePng;
 
         self.terminal = try Terminal.init(io, allocator, .{
             .cols = cols,

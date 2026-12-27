@@ -36,13 +36,18 @@ pub fn registerConfigurations(registry: *@import("../platform/configuration/comm
     try markdown.registerConfiguration(registry);
 }
 
+pub fn registerAppConfigurations(registry: *@import("../platform/configuration/common/configurationRegistry.zig").ConfigurationRegistry) !void {
+    try registerConfigurations(registry);
+    try @import("../editor/common/config/editorConfigurationSchema.zig").registerDesktopFonts(registry);
+}
+
 /// Registers the desktop-only actions after the shared workbench actions.
 /// POSIX job control has no Windows console equivalent and must keep Ctrl+Z
-/// for the editor's undo.
-pub fn registerDesktopActions(commands: *CommandRegistry, instantiation: *InstantiationService, hints: *FocusHintsController) !void {
+/// for the editor's undo. An embedded PTY has no shell to resume Minecode.
+pub fn registerDesktopActions(commands: *CommandRegistry, instantiation: *InstantiationService, hints: *FocusHintsController, embedded_desktop: bool) !void {
     try commands.registerAction(instantiation, desktop_contribution.quit_action);
     try commands.registerAction(instantiation, hints.focusHintsAction());
-    if (builtin.os.tag != .windows) try commands.registerAction(instantiation, desktop_contribution.suspend_action);
+    if (!embedded_desktop and builtin.os.tag != .windows) try commands.registerAction(instantiation, desktop_contribution.suspend_action);
 }
 
 /// Compiled language extensions share the workbench model service and

@@ -89,6 +89,8 @@ pub const NativeParsedArgs = struct {
     editor: bool = false,
     zen: bool = false,
     pager: bool = false,
+    /// Private AppKit launch operand, consumed before public CLI parsing.
+    desktop_socket: ?[]const u8 = null,
     session: ?[]const u8 = null,
 
     /// The selected native subcommand (`tunnel`, `serve-web`, `agent` or

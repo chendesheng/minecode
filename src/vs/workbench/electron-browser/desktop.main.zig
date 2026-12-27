@@ -127,7 +127,7 @@ pub const DesktopMain = struct {
         const ConfigurationService = @import("../services/configuration/browser/configurationService.zig").ConfigurationService;
         const configuration = try ConfigurationService.init(allocator, self.io, window.workspace, .{
             .user_settings_paths = options.initial_user_settings_paths,
-            .register_configuration = @import("../workbench.desktop.main.zig").registerConfigurations,
+            .register_configuration = if (options.embedded_desktop) desktop_main.registerAppConfigurations else desktop_main.registerConfigurations,
             .defaults_json = @import("../workbench.common.main.zig").configuration_defaults,
             .extra_register_context = if (options.initial_declarative) |catalog| catalog else null,
             .extra_register = if (options.initial_declarative != null) extension_point.registerInitialDefaults else null,
@@ -689,7 +689,12 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     var session_boot: SessionBootstrap = undefined;
     try session_boot.initInPlace(allocator, io, args, profile, request, reloading, reload_state, log_service);
     defer session_boot.deinit();
-    const startup_options = session_boot.workbenchOptions(
+    const connection = if (args.desktop_socket) |endpoint|
+        try @import("../../base/parts/ipc/node/ipc.net.zig").Connection.connect(allocator, io, endpoint)
+    else
+        null;
+    defer if (connection) |channel| channel.close(io);
+    var startup_options = session_boot.workbenchOptions(
         profile,
         request.folders,
         reloading,
@@ -698,6 +703,7 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
         args.pager,
     );
 
+    startup_options.embedded_desktop = connection != null;
     var surface: ui.Window = undefined;
     const e2e_test_ids = if (init.environ_map.get("MINECODE_E2E_TESTIDS")) |value|
         value.len != 0 and !std.mem.eql(u8, value, "0")
@@ -939,6 +945,9 @@ pub fn runWindow(init: std.process.Init, allocator: std.mem.Allocator, args: *co
     // window after the renderer acknowledges `onWillUnload`.
     if (page) |*value| try value.start(.stdin(), &workbench.window_events, &terminal_host.failure);
     defer if (page) |*value| value.stop();
+    var app_channel: terminal_workbench.AppChannel = undefined;
+    if (connection) |channel| try app_channel.attach(&terminal_host, channel);
+    defer if (connection != null) app_channel.detach();
     try terminal_host.run(&terminal_session, &restore_timer, &native.shutdown.requested);
     const status = try finishWindow(workbench.lifecycle.shutdown_reason, workbench.workspace, workbench.working_copy_backups, workbench.layout, workbench.part, &session_boot.registry.?, next_reload_state, allocator);
     // Restore the terminal screen before joining background workers and child

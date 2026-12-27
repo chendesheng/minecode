@@ -368,6 +368,7 @@ pub const QuickAccessService = struct {
     }
 
     fn applyWidgetOptions(self: *QuickAccessService) void {
+        if (self.host.layout_service) |layout| self.widget.container_offset = layout.activeContainerOffset();
         const groups = @import("../../../services/editor/common/editorGroupsService.zig");
         self.widget.open_to_bottom = groups.preferredSideBySideGroupDirection(if (self.host.configuration) |service| service.* else null) == .DOWN;
     }

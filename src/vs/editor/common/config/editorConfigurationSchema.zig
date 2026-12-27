@@ -208,6 +208,23 @@ pub fn registerEditorConfiguration(configuration: *registry.ConfigurationRegistr
     try configuration.registerConfigurationNode(.{ .id = "editor", .title = "Text Editor", .order = 1, .properties = properties.items });
 }
 
+pub fn registerDesktopFonts(configuration: *registry.ConfigurationRegistry) !void {
+    try configuration.registerConfigurationNode(.{ .id = "editor", .title = "Text Editor", .order = 1, .properties = &@import("editorOptions.zig").desktop_font_options });
+}
+
+test "only a font-capable application window registers editor fonts" {
+    const configuration = try registry.ConfigurationRegistry.init(std.testing.allocator);
+    defer configuration.deinit();
+    try registerEditorConfiguration(configuration);
+    const properties = configuration.getConfigurationProperties();
+    try std.testing.expect(!properties.contains("editor.fontFamily"));
+    try std.testing.expect(!properties.contains("editor.fontSize"));
+    try registerDesktopFonts(configuration);
+    const registered = configuration.getConfigurationProperties();
+    try std.testing.expectEqualStrings(@import("fontInfo.zig").EDITOR_FONT_DEFAULTS.fontFamily, registered.get("editor.fontFamily").?.default.string);
+    try std.testing.expectEqual(registry.ConfigurationScope.LANGUAGE_OVERRIDABLE, registered.get("editor.fontSize").?.scope);
+}
+
 test "editor configuration schema exposes the model defaults" {
     const a = std.testing.allocator;
     const configuration = try registry.ConfigurationRegistry.init(a);

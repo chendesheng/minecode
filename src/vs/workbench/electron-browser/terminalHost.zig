@@ -361,3 +361,136 @@ test "terminal host: test-id metadata record carries duplicate ids and coordinat
         out.written(),
     );
 }
+
+/// AppKit adaptation of the native window IPC boundary. One-byte requests
+/// avoid parsing untrusted command IDs. Responses are newline-delimited JSON.
+/// A single terminal grid follows the active editor's effective font.
+pub const AppChannel = struct {
+    const Connection = @import("../../base/parts/ipc/node/ipc.net.zig").Connection;
+    const Subscription = @import("../../base/common/event.zig").SignalSubscription;
+    const config = @import("../../platform/configuration/common/configuration.zig");
+    host: *TerminalHostLoop,
+    connection: Connection,
+    registration: ?ui.host_loop.FdRegistration = null,
+    active: ?Subscription = null,
+    language: ?Subscription = null,
+    disposing: ?Subscription = null,
+    settings: ?Subscription = null,
+    colors: ?Subscription = null,
+    veto: ?Subscription = null,
+
+    pub fn attach(self: *AppChannel, host: *TerminalHostLoop, connection: Connection) !void {
+        if (comptime builtin.os.tag != .macos) return error.UnsupportedPlatform;
+        self.* = .{ .host = host, .connection = connection };
+        errdefer self.detach();
+        const wb = host.workbench;
+        self.registration = try host.loop.registerFd(connection.stream.socket.handle, std.posix.POLL.IN, self, ready);
+        self.active = try wb.service.on_did_active_editor_change.listenSignal(self, activeChanged);
+        self.settings = try wb.configuration_api.on_did_change_configuration.?.listenDisposable(self, configurationChanged);
+        self.colors = try wb.theme_controller.on_did_change_colors.listenSignal(self, sendAppearance);
+        self.veto = try wb.lifecycle.on_shutdown_veto.listenSignal(self, cancelled);
+        try self.activeChanged();
+    }
+
+    pub fn detach(self: *AppChannel) void {
+        self.stopListening();
+        self.detachEditor() catch {};
+        if (self.active) |sub| sub.dispose();
+        if (self.settings) |sub| sub.dispose();
+        if (self.colors) |sub| sub.dispose();
+        if (self.veto) |sub| sub.dispose();
+    }
+
+    fn stopListening(self: *AppChannel) void {
+        if (self.registration) |id| self.host.loop.unregisterFd(id);
+        self.registration = null;
+    }
+
+    fn ready(context: *anyopaque, _: i16) void {
+        const self: *AppChannel = @ptrCast(@alignCast(context));
+        const wb = self.host.workbench;
+        var buffer: [32]u8 = undefined;
+        const n = self.connection.read(wb.io, &buffer) catch 0;
+        if (n == 0) return self.stopListening();
+        for (buffer[0..n]) |request| {
+            wb.window_events.dispatchEvent(runRequest, .{ self, request }) catch |err| {
+                self.host.failure = err;
+                return;
+            };
+        }
+    }
+
+    fn runRequest(self: *AppChannel, request: u8) void {
+        const wb = self.host.workbench;
+        defer wb.ui_window.requestPresentation();
+        // WindowChannel reports the native controls and title bar in cells.
+        if (request >= 0x80) {
+            if (request < 0xc0) {
+                wb.layout.titlebar_rows = request & 0x3f;
+            } else {
+                wb.layout.window_controls_width = request & 0x3f;
+            }
+            wb.layout.layout();
+            return;
+        }
+        const id: []const u8 = switch (request) {
+            'S' => "workbench.action.openSettings",
+            'Q' => @import("desktop.contribution.zig").quit_id,
+            else => return,
+        };
+        wb.commands.execute(id) catch |err| {
+            std.log.err("App menu {s}: {s}", .{ id, @errorName(err) });
+            if (request == 'Q') self.cancelled() catch {};
+        };
+    }
+
+    fn send(self: *AppChannel, message: anytype) !void {
+        if (self.registration == null) return;
+        const wb = self.host.workbench;
+        var out: std.Io.Writer.Allocating = .init(wb.allocator);
+        defer out.deinit();
+        try std.json.Stringify.value(message, .{}, &out.writer);
+        try out.writer.writeByte('\n');
+        self.connection.writeAll(wb.io, out.written()) catch self.stopListening();
+    }
+
+    fn cancelled(self: *AppChannel) !void {
+        try self.send(.{ .cancelled = true });
+    }
+
+    fn detachEditor(self: *AppChannel) !void {
+        if (self.language) |sub| sub.dispose();
+        if (self.disposing) |sub| sub.dispose();
+        self.language = null;
+        self.disposing = null;
+    }
+
+    fn activeChanged(self: *AppChannel) !void {
+        try self.detachEditor();
+        if (self.host.workbench.activeTab()) |tab| {
+            self.disposing = try tab.editor.on_will_dispose.listenSignal(self, detachEditor);
+            self.language = try tab.editor.on_did_change_model_language.listenSignal(self, sendAppearance);
+        }
+        try self.sendAppearance();
+    }
+
+    fn configurationChanged(change: config.Change, self: *AppChannel) !void {
+        if (config.affectsConfiguration(change, "editor.fontFamily") or config.affectsConfiguration(change, "editor.fontSize") or (change.source == .DEFAULT and change.keys.len == 0)) try self.sendAppearance();
+    }
+
+    fn sendAppearance(self: *AppChannel) !void {
+        const wb = self.host.workbench;
+        const overrides: config.Overrides = if (wb.activeTab()) |tab|
+            .{ .resource = tab.editor.path, .override_identifier = tab.editor.languageId() }
+        else
+            .{};
+        const family = wb.configuration_api.getValueWithOverrides("editor.fontFamily", overrides);
+        const size = wb.configuration_api.getValueWithOverrides("editor.fontSize", overrides);
+        const background = @import("../browser/themeColors.zig").windowBackground(wb.theme_controller.theme_palette);
+        try self.send(.{
+            .background = (@as(u32, background.r) << 16) | (@as(u32, background.g) << 8) | background.b,
+            .family = if (family != null and family.?.* == .string) family.?.string else @import("../../editor/common/config/fontInfo.zig").EDITOR_FONT_DEFAULTS.fontFamily,
+            .size = @import("../../editor/common/config/editorOptions.zig").validatedFontSize(size),
+        });
+    }
+};

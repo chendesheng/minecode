@@ -152,6 +152,7 @@ pub const QuickPickWidget = struct {
     dom_fingerprint: u64 = 0,
     dom_dirty: bool = true,
     layout: Layout = .{},
+    container_offset: @import("../../layout/browser/layoutService.zig").LayoutOffsetInfo = .{},
     hover_index: ?usize = null,
     description_hover: @import("./quickInput.zig").QuickInputHoverDelegate = .{},
     syncing: bool = false,
@@ -280,13 +281,15 @@ pub const QuickPickWidget = struct {
         self: *QuickPickWidget,
         picker: *QuickPick,
         cols: usize,
-        rows: usize,
+        viewport_rows: usize,
     ) Layout {
+        const top = @min(self.container_offset.quick_pick_top, viewport_rows -| 1);
+        const rows = viewport_rows - top;
         // Leave room for a 63-cell prompt beside the count and OK on wide screens.
         const max_width: usize = if (picker.can_select_many) 86 else 80;
         var width: usize = @min(cols -| 2, max_width);
         width = @max(width, @min(cols, 20));
-        if (width > cols) width = cols;
+        width = @min(width, cols -| 2 * self.container_offset.quick_pick_inset);
 
         const inset: usize = if (width >= 3 and rows >= 3) 1 else 0;
         const extra = rows -| (1 + 2 * inset);
@@ -298,7 +301,7 @@ pub const QuickPickWidget = struct {
         self.layout = .{
             .inset = inset,
             .x = (cols -| width) / 2,
-            .y = 0,
+            .y = top,
             .width = width,
             .height = height,
             .list_rows = list_rows,

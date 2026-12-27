@@ -2,7 +2,7 @@
 // Ghostty exposes its parsed VT actions rather than xterm's line-feed event;
 // the terminal adapter calls this before a line feed advances the cursor.
 const std = @import("std");
-const Terminal = @import("ghostty-vt").Terminal;
+const Terminal = @import("../terminalVtEngine.zig").Terminal;
 
 pub fn currentLine(terminal: *Terminal, allocator: std.mem.Allocator) ![:0]const u8 {
     const screen = terminal.screens.active;

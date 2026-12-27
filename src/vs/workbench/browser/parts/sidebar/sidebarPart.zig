@@ -820,10 +820,10 @@ fn sidebarColors(palette: ?*const theme_colors_mod.ThemeColors) struct {
     bar_active_background: ui.Color,
     badge_foreground: ui.Color,
 } {
-    const side_bar_background = ui.Color{ .r = 30, .g = 30, .b = 33 };
+    const side_bar_background = theme_colors_mod.windowBackground(palette);
     const side_bar_foreground = ui.Color{ .r = 204, .g = 204, .b = 204 };
     if (palette) |colors| {
-        const background = colors.colorOr("sideBar.background", side_bar_background);
+        const background = side_bar_background;
         const foreground = colors.colorOr("sideBar.foreground", side_bar_foreground);
         return .{
             .background = background,
@@ -1116,7 +1116,7 @@ pub fn renderDecorations(
     defer side.endDecorations();
     if (!shown) return;
     const color = if (palette) |p| p.colorOr("sideBar.border", .{ .r = 70, .g = 70, .b = 70 }) else ui.Color{ .r = 70, .g = 70, .b = 70 };
-    const bg = if (palette) |p| p.colorOr("sideBar.background", .{ .r = 30, .g = 30, .b = 33 }) else ui.Color{ .r = 30, .g = 30, .b = 33 };
+    const bg = theme_colors_mod.windowBackground(palette);
     const framed = cell_borders or glyph_frame;
     if (framed) try side.decorate(rect, .{ .outline = .{ .color = color, .background = bg } });
     if (!framed or highlighted) try side.decorate(rect, .{ .rule = .{

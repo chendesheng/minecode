@@ -5,7 +5,8 @@
 // uses whole columns for the initial quarter width and converts the
 // 300 px cap using the logical terminal cell width. Restored profile
 // sizes take precedence.
-// The browser DOM grid, CSS pixel offsets, floating panels and auxiliary
+// The embedded window converts title bar offsets to terminal cells.
+// The browser DOM grid, floating panels and auxiliary
 // windows have no single-terminal equivalent; portable part state remains.
 
 const std = @import("std");
@@ -287,6 +288,9 @@ pub const Layout = struct {
     // Like the browser grid, Layout retains the last laid-out container and
     // its part geometry for subsequent resize commands.
     terminal_geometry: ?TerminalGeometry = null,
+    desktop_frame: bool = false,
+    titlebar_rows: usize = 0,
+    window_controls_width: usize = 0,
     /// Port of `LayoutStateKeys.ZEN_MODE_ACTIVE` / `ZEN_MODE_EXIT_INFO`.
     focus_host: ?FocusHost = null,
     configuration_service: ?config_keys.IConfigurationService = null,
@@ -394,6 +398,7 @@ pub const Layout = struct {
         return .{ .base = .{
             .context = self,
             .active_container = activeContainerContext,
+            .active_container_offset = activeContainerOffsetContext,
             .focus_fn = focusContext,
             .on_did_layout_main_container = &self.on_did_layout_main_container,
             .on_did_layout_active_container = &self.on_did_layout_active_container,
@@ -565,6 +570,23 @@ pub const Layout = struct {
         self.states[@backingInt(binding.part.id)].visible = binding.part.read_visible(binding.part);
     }
 
+    fn activeContainerOffsetContext(context: *anyopaque) platform_layout.LayoutOffsetInfo {
+        const self: *Layout = @ptrCast(@alignCast(context));
+        return self.computeContainerOffset();
+    }
+
+    /// As in Layout.computeContainerOffset, quick input can cover the title
+    /// bar. AppKit's six-point top gap is already outside the terminal grid.
+    pub fn computeContainerOffset(self: *const Layout) platform_layout.LayoutOffsetInfo {
+        const geometry = self.terminal_geometry orelse return .{};
+        const top = @min(self.titlebar_rows, geometry.rows -| 2);
+        if (top == 0) return .{};
+        // On very narrow grids keep a usable query below the window buttons.
+        if (geometry.cols -| 2 * self.window_controls_width < 20)
+            return .{ .top = top, .quick_pick_top = top };
+        return .{ .top = top, .quick_pick_inset = self.window_controls_width };
+    }
+
     pub fn statusBarVisible(self: *const Layout, rows: usize) bool {
         return self.isVisible(.statusbar) and rows >= 2;
     }
@@ -581,7 +603,7 @@ pub const Layout = struct {
     }
 
     pub fn setThemeColors(self: *Layout, palette: ?*const @import("themeColors.zig").ThemeColors) void {
-        self.setBackground(if (palette) |colors| colors.background else null);
+        self.setBackground(if (self.desktop_frame) @import("themeColors.zig").windowBackground(palette) else if (palette) |colors| colors.background else null);
     }
 
     pub fn setBackground(self: *Layout, background: ?ui.Color) void {
@@ -625,7 +647,7 @@ pub const Layout = struct {
         }
         const rects = geometry.workbenchGridLayout();
         self.layoutParts(geometry.cols, geometry.rows, rects, geometry.statusBarRect());
-        geometry.part.modal.layoutContainer(self.main_container, geometry.cols, geometry.rows, 0);
+        geometry.part.modal.layoutContainer(self.main_container, geometry.cols, geometry.rows, self.computeContainerOffset().top);
         self.layoutSashes(if (geometry.panelShown()) geometry.panel_part.pane.activeToolbarWidth(geometry.panelRect()) else 0) catch {};
         if (self.main_container) |container| self.handleContainerDidLayout(container, .{ .width = geometry.cols, .height = geometry.rows });
     }
@@ -1529,7 +1551,7 @@ pub const TerminalGeometry = struct {
     }
 
     pub fn workbenchRows(self: *const TerminalGeometry) usize {
-        return self.layout.workbenchRows(self.rows);
+        return self.layout.workbenchRows(self.rows) -| self.layout.computeContainerOffset().top;
     }
 
     /// Layout.setPanelHidden reserves the panel's grid space before opening
@@ -1581,7 +1603,9 @@ pub const TerminalGeometry = struct {
     }
 
     pub fn workbenchGridLayout(self: *const TerminalGeometry) WorkbenchGrid.Rects {
-        return WorkbenchGrid.layout(ui.Rect.fromFloats(0, 0, @floatFromInt(self.cols), @floatFromInt(self.workbenchRows())), self.activityBarWidth(), if (self.sidebarShown()) self.sidebarWidth() + self.sidebarFrameInset() else 0, self.panelPrimarySize(), self.layout.getSideBarPosition(), self.layout.getPanelPosition(), self.layout.getPanelAlignment());
+        const top = self.layout.computeContainerOffset().top;
+        const bounds = ui.Rect.fromFloats(0, @floatFromInt(top), @floatFromInt(self.cols), @floatFromInt(self.workbenchRows()));
+        return WorkbenchGrid.layout(bounds, self.activityBarWidth(), if (self.sidebarShown()) self.sidebarWidth() + self.sidebarFrameInset() else 0, self.panelPrimarySize(), self.layout.getSideBarPosition(), self.layout.getPanelPosition(), self.layout.getPanelAlignment());
     }
 
     pub fn panelFrameRect(self: *const TerminalGeometry) ui.Rect {

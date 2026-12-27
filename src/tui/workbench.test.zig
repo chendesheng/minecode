@@ -3070,6 +3070,98 @@ test "Workbench: mixed editor splits join inside a single rounded frame" {
     }
 }
 
+test "Workbench: Quick Access overlaps the native title bar without moving parts or covering controls" {
+    const allocator = std.testing.allocator;
+    const window = try TestWindow.initWithTestIds(allocator, std.testing.io, &.{}, 120, 30, .{}, null, true);
+    defer window.deinit();
+    const wb = window.workbench;
+    wb.layout.titlebar_rows = 2;
+    wb.layout.window_controls_width = 10;
+    wb.layout.layout();
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try renderFrame(wb, &out.writer);
+    const viewport = wb.part.viewport;
+    try std.testing.expectEqual(@as(usize, 2), viewport.y.snap());
+    try std.testing.expectEqual(wb.rows, wb.geometry().statusBarRect().bottom().snap());
+    try wb.quick_access.showCommandPicker();
+    try renderFrame(wb, &out.writer);
+    try std.testing.expectEqualDeep(viewport, wb.part.viewport);
+    for ([_]usize{ 120, 104, 62, 36, 120 }) |cols| {
+        try wb.resize(cols, 30);
+        try renderFrame(wb, &out.writer);
+        const rects = try wb.ui_window.testIdRects(allocator);
+        defer allocator.free(rects);
+        const rect = for (rects) |entry| {
+            if (std.mem.eql(u8, entry.test_id, "quick-input")) break entry.rect;
+        } else return error.MissingQuickInput;
+        const popup = wb.quick_access.widget.layout;
+        try std.testing.expectEqual(popup.x, rect.x);
+        try std.testing.expectEqual(popup.y, rect.y);
+        try std.testing.expectEqual(cols - rect.right, rect.x);
+        if (cols == 36) {
+            try std.testing.expectEqual(wb.part.viewport.y.snap(), rect.y);
+        } else {
+            try std.testing.expect(rect.x >= wb.layout.window_controls_width);
+            try std.testing.expect(rect.y + popup.inset < wb.part.viewport.y.snap());
+        }
+    }
+    wb.quick_access.controller.hide();
+    try renderFrame(wb, &out.writer);
+    try std.testing.expectEqualDeep(viewport, wb.part.viewport);
+}
+
+test "Workbench: desktop surround leaves each border on its own part's background" {
+    const allocator = std.testing.allocator;
+    var registry = color_utils.ColorRegistry.init(allocator);
+    defer registry.deinit();
+    const theme_data = @import("../vs/workbench/services/themes/common/colorThemeData.zig");
+    const theme = try theme_data.ColorThemeData.createUnloadedTheme(allocator, &registry, "vs-dark", &.{
+        .{ "sideBar.background", "#191a1b" },
+        .{ "editor.background", "#121314" },
+    });
+    defer theme.deinit();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try seedFile(allocator, std.testing.io, &tmp, "frame.txt", "text");
+    defer allocator.free(path);
+    const root = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer allocator.free(root);
+    const window = try TestWindow.init(allocator, std.testing.io, &.{path}, 84, 28);
+    defer window.deinit();
+    const wb = window.workbench;
+    try wb.initSidebar(root);
+    pumpSidebarForTests(wb);
+    wb.statusbar.main_part.desktop_frame = true;
+    wb.layout.desktop_frame = true;
+    wb.layout.titlebar_rows = 2;
+    wb.layout.layout();
+    wb.theme_controller.theme_palette = try allocator.create(theme_colors_mod.ThemeColors);
+    wb.theme_controller.theme_palette.?.* = theme_colors_mod.ThemeColors.init(theme);
+    try wb.theme_controller.on_did_change_colors.fire(wb.theme_controller.theme_palette);
+    try wb.layout.setPartHidden(false, .sidebar);
+    try wb.commands.execute("workbench.action.splitEditorDown");
+    try std.testing.expect(wb.part.root.kind == .split);
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    const frame = ui.cell.packColor(.{ .r = 25, .g = 26, .b = 27 });
+    const editor = ui.cell.packColor(.{ .r = 18, .g = 19, .b = 20 });
+    try renderFrame(wb, &out.writer);
+    const cells = wb.ui_window.grid();
+    const rect = wb.part.viewport;
+    const side = wb.sidebar_part.base.bounds.?;
+    const x = rect.x.snap() + 4;
+    const split = wb.part.root.kind.split;
+    try std.testing.expectEqual(wb.layout.titlebar_rows, rect.y.snap());
+    try std.testing.expectEqual(frame, cells.bg[cells.index(x, 0)]);
+    try std.testing.expectEqual(editor, cells.bg[cells.index(x, rect.y.snap())]);
+    try std.testing.expectEqual(editor, cells.bg[cells.index(rect.right().snap() - 1, 4)]);
+    try std.testing.expectEqual(editor, cells.bg[cells.index(x, rect.bottom().snap() - 1)]);
+    try std.testing.expectEqual(editor, cells.bg[cells.index(x, split.first.rect.bottom().snap())]);
+    try std.testing.expectEqual(frame, cells.bg[cells.index(side.x.snap(), side.y.snap())]);
+    try std.testing.expectEqual(frame, cells.bg[cells.index(10, cells.rows - 1)]);
+}
+
 test "Workbench: stacked editor dividers use the editor background and sash color with and without cell borders" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

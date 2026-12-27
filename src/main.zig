@@ -22,7 +22,18 @@ pub const debug = struct {
 /// (libghostty-vt's parser included) into the workbench log file instead.
 pub const std_options: std.Options = .{ .logFn = @import("./vs/platform/log/common/processLog.zig").logStd };
 
+extern fn minecode_app_main() void;
+
 pub fn main(init: std.process.Init) !u8 {
+    // Only Minecode.app links this entry point as a static library. The
+    // Ghostty PTY child and CLI helpers re-enter with explicit arguments.
+    const builtin = @import("builtin");
+    if (comptime builtin.os.tag == .macos and builtin.output_mode == .Lib) {
+        if (init.minimal.args.vector.len == 1) {
+            minecode_app_main();
+            return 0;
+        }
+    }
     return electron_main.main(init, .{
         .context = null,
         .run_window = desktop_main.runWindowFromLauncher,

@@ -533,6 +533,52 @@ pub const EditorLayoutInfo = struct {
 // list maintained by the Settings UI.
 const PropertySchema = @import("../../../platform/configuration/common/configurationRegistry.zig").PropertySchema;
 
+// EditorStringOption and EditorFontSize. A terminal can expose these schemas
+// only when the embedding window owns the actual font grid.
+pub const desktop_font_options = [_]PropertySchema{
+    .{ .key = "editor.fontFamily", .value_type = "string", .default = .{ .string = fontInfo.EDITOR_FONT_DEFAULTS.fontFamily }, .description = "Controls the font family.", .scope = .LANGUAGE_OVERRIDABLE },
+    .{ .key = "editor.fontSize", .value_type = "number", .minimum = 6, .maximum = 100, .default = .{ .integer = @intFromFloat(fontInfo.EDITOR_FONT_DEFAULTS.fontSize) }, .description = "Controls the font size in pixels.", .scope = .LANGUAGE_OVERRIDABLE },
+};
+
+pub fn validatedFontSize(input: ?*const std.json.Value) f64 {
+    const default = fontInfo.EDITOR_FONT_DEFAULTS.fontSize;
+    const value = input orelse return default;
+    const number: f64 = switch (value.*) {
+        .integer => |v| @floatFromInt(v),
+        .float => |v| v,
+        .string, .number_string => |v| blk: {
+            // JS parseFloat consumes the longest decimal prefix.
+            const s = std.mem.trimStart(u8, v, " \t\r\n");
+            var i: usize = if (s.len > 0 and (s[0] == '-' or s[0] == '+')) 1 else 0;
+            if (std.mem.startsWith(u8, s[i..], "Infinity")) return if (s[0] == '-') 6 else 100;
+            while (i < s.len and std.ascii.isDigit(s[i])) i += 1;
+            if (i < s.len and s[i] == '.') {
+                i += 1;
+                while (i < s.len and std.ascii.isDigit(s[i])) i += 1;
+            }
+            if (i < s.len and (s[i] == 'e' or s[i] == 'E')) {
+                var end = i + 1;
+                if (end < s.len and (s[end] == '-' or s[end] == '+')) end += 1;
+                if (end < s.len and std.ascii.isDigit(s[end])) {
+                    while (end < s.len and std.ascii.isDigit(s[end])) end += 1;
+                    i = end;
+                }
+            }
+            break :blk std.fmt.parseFloat(f64, s[0..i]) catch return default;
+        },
+        else => return default,
+    };
+    return if (number == 0 or std.math.isNan(number)) default else std.math.clamp(number, 6, 100);
+}
+
+test "EditorFontSize validates decimal prefixes, default and bounds" {
+    try std.testing.expectEqual(fontInfo.EDITOR_FONT_DEFAULTS.fontSize, validatedFontSize(&.{ .integer = 0 }));
+    try std.testing.expectEqual(fontInfo.EDITOR_FONT_DEFAULTS.fontSize, validatedFontSize(&.{ .string = "abc" }));
+    try std.testing.expectEqual(13.5, validatedFontSize(&.{ .string = " 13.5px" }));
+    try std.testing.expectEqual(6.0, validatedFontSize(&.{ .integer = -1 }));
+    try std.testing.expectEqual(100.0, validatedFontSize(&.{ .integer = 200 }));
+}
+
 pub const editorOptionsRegistry = blk: {
     var schemas: [@typeInfo(EditorOption).@"enum".field_names.len][]const PropertySchema = @splat(&.{});
     schemas[@backingInt(EditorOption.acceptSuggestionOnCommitCharacter)] = &.{

@@ -228,7 +228,8 @@ pub fn build(b: *std.Build) void {
             servers.regexp.linkSystemLibrary("onig", .{});
         }
         const vscode_syntax = vscodeSyntaxAssets(b, target, optimize);
-        const terminal_vt = terminalVtModule(b, target, optimize, codegen);
+        const vt = terminalVtModule(b, target, optimize, codegen);
+        const terminal_vt = vt.module;
         const sqlite = sqliteModule(b, target, optimize, codegen);
         applyCodegenDeep(b, terminal_vt, codegen);
         applyCodegenDeep(b, servers.markdown, codegen);
@@ -270,6 +271,20 @@ pub fn build(b: *std.Build) void {
         linkPtyLibraries(b, exe.root_module, target);
         linkMacFrameworks(exe.root_module, target, enable_fsevents);
         applyCodegenDeep(b, exe.root_module, codegen);
+
+        // The macOS bundle uses Swift's linker driver for AppKit and GhosttyKit.
+        // Reuse the CLI module, including its startup code and native libraries.
+        if (target.result.os.tag == .macos) {
+            const editor = b.addLibrary(.{ .name = "minecode", .root_module = exe.root_module });
+            applyCompileOptions(editor, codegen);
+            const link = b.step("macos-editor", "Stage static editor libraries for Minecode.app");
+            for (editor.getCompileDependencies(false)) |dep| {
+                // GhosttyKit itself exports the VT ABI in the desktop build.
+                if (!dep.isStaticLibrary() or dep == vt.archive) continue;
+                const install = b.addInstallFile(dep.getEmittedBin(), b.pathJoin(&.{ "macos-editor", dep.out_filename }));
+                link.dependOn(&install.step);
+            }
+        }
 
         // This declares intent for the executable to be installed into the
         // standard location when the user invokes the "install" step (the default
@@ -640,7 +655,12 @@ fn linkMacFrameworks(module: *std.Build.Module, target: std.Build.ResolvedTarget
     module.linkFramework("CoreFoundation", .{});
 }
 
-fn terminalVtModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions) *std.Build.Module {
+const TerminalVt = struct {
+    module: *std.Build.Module,
+    archive: *std.Build.Step.Compile,
+};
+
+fn terminalVtModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, codegen: CodegenOptions) TerminalVt {
     // Kitty graphics is the integrated terminal's image protocol. Ghostty
     // wires its Wuffs pixel helpers into the ghostty-vt module when the
     // feature is on; the engine reuses that same module for PNG decoding.
@@ -684,7 +704,7 @@ fn terminalVtModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: s
     applyCompileOptions(archive, codegen);
     b.step("terminal-vt-shim", "Install the terminal archive for symbol inspection").dependOn(&b.addInstallArtifact(archive, .{}).step);
     abi.linkLibrary(archive);
-    return abi;
+    return .{ .module = abi, .archive = archive };
 }
 
 const LanguageServers = struct {

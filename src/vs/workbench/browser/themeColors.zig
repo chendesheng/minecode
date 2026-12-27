@@ -22,6 +22,13 @@ const codicons = @import("../../base/common/codicons.zig").Codicon;
 /// replace borrowed colors synchronously before the previous palette is freed.
 pub const ColorChanges = @import("../../base/common/event.zig").Emitter(?*const ThemeColors);
 
+/// The embedded window surrounds the editor card with a single surface.
+/// Match the sidebar even before a workspace or editor is open.
+pub fn windowBackground(palette: ?*const ThemeColors) ui.Color {
+    const fallback = ui.Color{ .r = 30, .g = 30, .b = 33 };
+    return if (palette) |colors| colors.colorOr("sideBar.background", fallback) else fallback;
+}
+
 /// Terminal codicon labels are strings. Rebuild them when the product
 /// theme or glyph mode changes, even when the color palette is unchanged.
 pub const IconChanges = @import("../../base/common/event.zig").Emitter(?icon_presentation.IIconPresenter);

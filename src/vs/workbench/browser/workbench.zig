@@ -39,6 +39,8 @@ pub const contributions_id = ServiceIdentifier(@import("../common/contributions.
 pub const editor_factories_id = ServiceIdentifier(EditorFactoryRegistry, "editorFactoryRegistry");
 
 pub const IWorkbenchOptions = struct {
+    /// The native host can resize the terminal font grid for this window.
+    embedded_desktop: bool = false,
     /// Class IDs in the terminal document stylesheet.
     extra_classes: []const u16 = &.{},
     reset_layout: bool = false,

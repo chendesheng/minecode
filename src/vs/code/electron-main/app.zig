@@ -74,6 +74,17 @@ pub fn main(init: std.process.Init, launcher: Launcher) !u8 {
     defer raw_args.deinit(allocator);
     while (argument_iterator.next()) |arg| try raw_args.append(allocator, arg);
 
+    // Only the direct child of the app receives the private endpoint. An
+    // environment variable would also opt nested terminals into this window.
+    const desktop_socket = if (builtin.os.tag == .macos and raw_args.items.len == 3 and
+        std.mem.eql(u8, raw_args.items[0], "--minecode-desktop"))
+    blk: {
+        const endpoint = raw_args.items[1];
+        raw_args.items[0] = raw_args.items[2];
+        raw_args.shrinkRetainingCapacity(1);
+        break :blk endpoint;
+    } else null;
+
     if (raw_args.items.len == 2) {
         const client = @import("../../../extensions/git/src/ipc/ipcClient.zig");
         const kind: ?client.Kind = if (std.mem.eql(u8, raw_args.items[0], "--minecode-git-askpass")) .askpass else if (std.mem.eql(u8, raw_args.items[0], "--minecode-git-editor")) .editor else null;
@@ -171,6 +182,7 @@ pub fn main(init: std.process.Init, launcher: Launcher) !u8 {
         .launch => |launch| launch,
     };
     defer args.deinit();
+    if (desktop_socket) |path| args.desktop_socket = try args.arena.allocator().dupe(u8, path);
 
     var paths: std.ArrayList([]const u8) = .empty;
     defer paths.deinit(allocator);

@@ -1480,7 +1480,9 @@ pub const TerminalWorkbench = struct {
         self.window_keybindings.setNotificationService(self.notification_api);
         self.text_file_service.notifications = self.notification_api;
         self.layout.notification_service = self.notification_api;
+        self.layout.desktop_frame = options.embedded_desktop;
         self.statusbar = try StatusbarService.init(self.allocator);
+        self.statusbar.main_part.desktop_frame = options.embedded_desktop;
         errdefer self.statusbar.deinit();
         try self.statusbar.main_part.attachWindow(self.ui_window);
         self.progress_service = .{ .allocator = self.allocator, .notifications = self.notification_api, .statusbar = &self.statusbar, .window = &self.window_events, .changed = .{ .context = self, .run = requestWorkbenchFrame } };
@@ -1789,7 +1791,7 @@ pub const TerminalWorkbench = struct {
             .themes = &theme_actions,
         });
         try self.output_contribution.attach(&self.commands, self.instantiation, &self.output_service, self.core.context_keys);
-        try workbench_desktop_main.registerDesktopActions(&self.commands, self.instantiation, &self.focus_hints.?);
+        try workbench_desktop_main.registerDesktopActions(&self.commands, self.instantiation, &self.focus_hints.?, self.core.startup_window.?.options.embedded_desktop);
         self.tunnel_view = .{
             .commands = &self.commands.platform,
             .message_context = self,

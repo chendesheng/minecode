@@ -133,6 +133,8 @@ const Part = @import("../../part.zig").Part;
 const context_keys = @import("../../../../platform/contextkey/common/contextkey.zig");
 
 pub const StatusbarPart = struct {
+    /// The desktop window carries its frame color through the status bar.
+    desktop_frame: bool = false,
     focus_keys: ?[2]context_keys.IContextKey = null,
     base: Part,
     visible: bool = true,
@@ -708,7 +710,9 @@ pub const StatusbarPart = struct {
         }
 
         const override = self.activeStyleOverride();
-        var background: ui.Color = if (options.no_folder)
+        var background: ui.Color = if (self.desktop_frame)
+            theme_colors_mod.windowBackground(self.theme)
+        else if (options.no_folder)
             self.color("statusBar.noFolderBackground", status_no_folder)
         else
             self.color("statusBar.background", status_standard);
