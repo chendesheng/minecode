@@ -239,7 +239,6 @@ end
 | `drag [locator,] text="text" [--timeout N]` | Select a substring on one row with a left-button drag from its first cell to the cell immediately after it. |
 | `scroll [locator,] text="text" <up\|down\|left\|right> [N] [--timeout N]` | Wait for the first matching location and send mouse wheel scroll events at its terminal cell. |
 | `resize columns rows` | Resize the PTY and wait for a repaint. |
-| `remember-row name row` | Save the current text of a screen row for a later comparison. |
 | `sh "script"` | Run a POSIX shell script in the fixture workspace with the isolated fixture environment and Git identity (30s timeout). Use the heredoc form for multi-line setup. `sh` also runs while the app is open, so a script can create a remote, install an executable hook, or commit from outside the editor. |
 
 ```text
@@ -318,17 +317,36 @@ implicit shutdown at the end of a script waits up to 10 seconds.
 | `expect extension-host() ready` | Wait for installed extension-host readiness. |
 | `expect screen() "child" --right-of "parent"` | Wait for the first child occurrence to be indented farther right than the first parent occurrence. |
 | `highlights(locator) equals file("path")` | Compare rendered line text, foreground colors and font styles against a snapshot JSON file resolved relative to the test script. |
-| `expect row(:2) equals name` | Compare a single row locator with a snapshot saved by `remember-row`. |
+| `expect screen(:2) contains "text"` | Compare the visible text of a screen row or region with a literal string or `file(...)`. |
+| `snapshot(:2) equals file("path")` | Compare rendered text, truecolor foreground/background and text styles of the selected screen rows against an ANSI snapshot file. |
 
 Comparison operands are symmetric: either side of `equals`, `contains` or
 `matches` can be a quoted string, `file("path")`, `clipboard()`,
-`row(locator)` or `highlights(locator)`, and both sides use the same parser and
-evaluator. For example, both of these are accepted:
+`screen(locator)`, `snapshot(locator)` or `highlights(locator)`, and both sides use
+the same parser and evaluator. A `screen(locator)` operand is the visible text
+of the selected rows (trailing spaces trimmed, rows joined with `\n`), while
+the `expect screen(locator) "text" [options]` shorthand remains available for
+substring, style and cursor assertions. For example, both of these are
+accepted:
 
 ```e2e
 highlights(.editor.content) equals file("../syntax/heredoc-languages.snapshot.json")
 expect file("../syntax/heredoc-languages.snapshot.json") equals highlights(.editor.content)
+expect screen(.status) contains "Minecode"
+expect file("../expected.txt") contains screen(.status)
 ```
+
+`snapshot(locator)` encodes the selected rows as canonical ANSI SGR codes plus
+text: truecolor foreground/background, bold, italic, underline and
+strikethrough, with trailing spaces trimmed and rows separated by `\n`. This
+captures the full rendered row, including layout and styling:
+
+```e2e
+expect snapshot(:2) equals file("../snapshots/resize-row.ansi")
+```
+
+On timeout the runner writes the observed snapshot to `observed.snapshot` in
+the failure artifacts. File contents are compared with CRLF normalized to LF.
 
 `file("path")` resolves to the fixture workspace when the path stays inside it
 (including `logs/`), and otherwise relative to the `.e2e` script's directory.

@@ -123,8 +123,9 @@ pub const Operand = union(enum) {
     text: Str,
     file: Str,
     clipboard,
-    row: Locator,
+    screen: Locator,
     highlights: Locator,
+    snapshot: Locator,
 };
 pub const Comparison = struct {
     left: Operand,
@@ -188,15 +189,6 @@ const Lexer = struct {
             if (self.rest.len != 0 and !std.ascii.isWhitespace(self.rest[0])) return error.ExpectedWhitespace;
             return .clipboard;
         }
-        if (starts(self.rest, "row(")) {
-            self.rest = self.rest["row(".len..];
-            var loc: Locator = .{};
-            try self.locator(&loc, true);
-            self.skip();
-            if (!self.take(')')) return error.ExpectedClosingParenthesis;
-            if (self.rest.len != 0 and !std.ascii.isWhitespace(self.rest[0])) return error.ExpectedWhitespace;
-            return .{ .row = loc };
-        }
         if (starts(self.rest, "highlights(")) {
             self.rest = self.rest["highlights(".len..];
             var loc: Locator = .{};
@@ -205,6 +197,24 @@ const Lexer = struct {
             if (!self.take(')')) return error.ExpectedClosingParenthesis;
             if (self.rest.len != 0 and !std.ascii.isWhitespace(self.rest[0])) return error.ExpectedWhitespace;
             return .{ .highlights = loc };
+        }
+        if (starts(self.rest, "screen(")) {
+            self.rest = self.rest["screen(".len..];
+            var loc: Locator = .{};
+            try self.locator(&loc, true);
+            self.skip();
+            if (!self.take(')')) return error.ExpectedClosingParenthesis;
+            if (self.rest.len != 0 and !std.ascii.isWhitespace(self.rest[0])) return error.ExpectedWhitespace;
+            return .{ .screen = loc };
+        }
+        if (starts(self.rest, "snapshot(")) {
+            self.rest = self.rest["snapshot(".len..];
+            var loc: Locator = .{};
+            try self.locator(&loc, true);
+            self.skip();
+            if (!self.take(')')) return error.ExpectedClosingParenthesis;
+            if (self.rest.len != 0 and !std.ascii.isWhitespace(self.rest[0])) return error.ExpectedWhitespace;
+            return .{ .snapshot = loc };
         }
         const t = try self.token(false);
         return .{ .text = t.value };
@@ -260,7 +270,6 @@ pub const Command = enum {
     hover,
     drag,
     scroll,
-    @"remember-row",
     @"expect-all",
     screen,
     cursor,
@@ -332,7 +341,7 @@ pub const Step = struct {
         } else if (c == .launch and eq(key, "rows")) {
             self.rows = try size(v);
         } else if (eq(key, "timeout") and (c.assertion() or switch (c) {
-            .click, .hover, .drag, .scroll, .@"remember-row", .@"install-extension", .@"expect-all" => true,
+            .click, .hover, .drag, .scroll, .@"install-extension", .@"expect-all" => true,
             else => false,
         })) {
             const n = try std.fmt.parseFloat(f64, v);
@@ -378,12 +387,12 @@ fn parseSubject(lex: *Lexer, step: *Step, args: *std.ArrayList(Str)) !void {
 }
 
 fn isComparisonStart(s: Str) bool {
-    return starts(s, "file(") or starts(s, "clipboard(") or starts(s, "row(") or starts(s, "highlights(");
+    return starts(s, "file(") or starts(s, "clipboard(") or starts(s, "highlights(") or starts(s, "screen(") or starts(s, "snapshot(");
 }
 
-fn comparisonHasHighlights(comparison: Comparison) bool {
-    if (comparison.left == .highlights) return true;
-    for (comparison.right) |operand| if (operand == .highlights) return true;
+fn comparisonHasSnapshots(comparison: Comparison) bool {
+    if (comparison.left == .highlights or comparison.left == .snapshot) return true;
+    for (comparison.right) |operand| if (operand == .highlights or operand == .snapshot) return true;
     return false;
 }
 
@@ -391,14 +400,14 @@ fn validateComparison(step: *Step) !void {
     const comparison = step.comparison.?;
     const left = comparison.left;
     const right = comparison.right;
-    var highlights: usize = if (left == .highlights) 1 else 0;
-    for (right) |operand| if (operand == .highlights) {
-        highlights += 1;
+    var snapshots: usize = if (left == .highlights or left == .snapshot) 1 else 0;
+    for (right) |operand| if (operand == .highlights or operand == .snapshot) {
+        snapshots += 1;
     };
-    if (highlights > 0) {
-        if (highlights != 1 or !eq(comparison.op, "equals") or right.len != 1) return error.InvalidHighlightComparison;
-        const snapshot = if (left == .highlights) right[0] else left;
-        if (snapshot != .file and snapshot != .text) return error.InvalidHighlightComparison;
+    if (snapshots > 0) {
+        if (snapshots != 1 or !eq(comparison.op, "equals") or right.len != 1) return error.InvalidSnapshotComparison;
+        const snapshot = if (left == .highlights or left == .snapshot) right[0] else left;
+        if (snapshot != .file and snapshot != .text) return error.InvalidSnapshotComparison;
         if (snapshot == .text and snapshot.text.len == 0) return error.InvalidSnapshot;
         return;
     }
@@ -412,22 +421,22 @@ fn validateComparison(step: *Step) !void {
         if (right.len < 1) return error.InvalidComparison;
     } else if (eq(comparison.op, "matches")) {
         if (right.len < 1) return error.InvalidComparison;
-        for (right) |operand| if (operand == .text) {
-            _ = try matches(operand.text, "");
+        for (right) |operand| switch (operand) {
+            .text => |pattern| _ = try matches(pattern, ""),
+            else => {},
         };
     } else return error.InvalidComparison;
-    if (left == .row) {
-        const loc = left.row;
-        const status = if (loc.test_id) |id| eq(id, "status") else false;
-        if (loc.row_number == null and !status) return error.ExpectedSingleRow;
-    }
 }
 
 fn parseComparison(a: Allocator, lex: *Lexer, step: *Step) !void {
     const left = try lex.operand();
     if (left == .text) return error.InvalidComparison;
     const operator = try lex.token(false);
-    if (operator.quoted) return error.InvalidComparison;
+    if (operator.quoted) {
+        if (left == .screen) return error.NotComparison;
+        return error.InvalidComparison;
+    }
+    if (left == .screen and !(eq(operator.value, "equals") or eq(operator.value, "contains") or eq(operator.value, "matches"))) return error.NotComparison;
     var right: std.ArrayList(Operand) = .empty;
     var seen: std.StringHashMapUnmanaged(void) = .empty;
     while (lex.rest.len > 0) {
@@ -457,8 +466,9 @@ fn parseLine(a: Allocator, source: Str, line: usize) !Step {
     if (isComparisonStart(rest)) {
         var lex = Lexer{ .a = a, .rest = rest };
         var step = Step{ .line = line, .source = source, .cmd = .compare, .negated = negated };
-        try parseComparison(a, &lex, &step);
-        return step;
+        if (parseComparison(a, &lex, &step)) |_| return step else |err| {
+            if (!(err == error.NotComparison and starts(rest, "screen("))) return err;
+        }
     }
     var lex = Lexer{ .a = a, .rest = source };
     var step = Step{ .line = line, .source = source, .cmd = undefined };
@@ -495,7 +505,7 @@ fn parseLine(a: Allocator, source: Str, line: usize) !Step {
     const valid = switch (step.cmd) {
         .type => n > 0,
         .launch => true,
-        .fswatch, .file, .process, .resize, .@"remember-row" => n == 2,
+        .fswatch, .file, .process, .resize => n == 2,
         .screen, .settings, .@"install-extension", .@"package-fixture", .sh, .app, .children, .@"extension-host" => n == 1,
         .cursor => n <= 1,
         .scroll => n == 1 or n == 2,
@@ -526,10 +536,6 @@ fn parseLine(a: Allocator, source: Str, line: usize) !Step {
         .scroll => {
             if (!try matches("^(up|down|left|right)$", v[0])) return error.InvalidDirection;
             if (n == 2) step.count = try positive(v[1]);
-        },
-        .@"remember-row" => {
-            if (!try matches("^[A-Za-z_][A-Za-z0-9_-]*$", v[0])) return error.InvalidRowName;
-            step.loc.row_number = try row(v[1]);
         },
         else => {},
     }
@@ -565,7 +571,6 @@ pub fn parse(a: Allocator, raw: Str, at: *Location) ![]Step {
     var watching = false;
     var launched = false;
     var active = false;
-    var remembered: std.StringHashMapUnmanaged(void) = .empty;
     var number: usize = 0;
     while (lines.next()) |raw_line| {
         number += 1;
@@ -591,10 +596,6 @@ pub fn parse(a: Allocator, raw: Str, at: *Location) ![]Step {
                 } else return error.UnterminatedHeredoc;
             }
         }
-        if (cmd == .compare) {
-            const comparison = step.comparison.?;
-            if (comparison.left == .row and eq(comparison.op, "equals") and comparison.right.len == 1 and comparison.right[0] == .text and !remembered.contains(comparison.right[0].text)) return error.UnknownRow;
-        }
         if (group) |g| {
             if (cmd == .end) {
                 if (g + 1 == steps.items.len) return error.EmptyGroup;
@@ -602,7 +603,7 @@ pub fn parse(a: Allocator, raw: Str, at: *Location) ![]Step {
                 group = null;
                 continue;
             }
-            if (!cmd.assertion() or step.timeout != null or cmd == .children or cmd == .app or (cmd == .compare and comparisonHasHighlights(step.comparison.?))) return error.ExpectedGroupAssertion;
+            if (!cmd.assertion() or step.timeout != null or cmd == .children or cmd == .app or (cmd == .compare and comparisonHasSnapshots(step.comparison.?))) return error.ExpectedGroupAssertion;
         } else switch (cmd) {
             .end => {
                 if (!watching) return error.UnexpectedEnd;
@@ -628,12 +629,12 @@ pub fn parse(a: Allocator, raw: Str, at: *Location) ![]Step {
             .compare => {
                 const comparison = step.comparison.?;
                 var needs_app = switch (comparison.left) {
-                    .clipboard, .row, .highlights => true,
+                    .clipboard, .screen, .highlights, .snapshot => true,
                     else => false,
                 };
                 if (!needs_app) for (comparison.right) |operand| {
                     switch (operand) {
-                        .clipboard, .row, .highlights => {
+                        .clipboard, .screen, .highlights, .snapshot => {
                             needs_app = true;
                             break;
                         },
@@ -644,7 +645,6 @@ pub fn parse(a: Allocator, raw: Str, at: *Location) ![]Step {
             },
             else => {
                 if (!active) return error.NoActiveSession;
-                if (cmd == .@"remember-row") try remembered.put(a, step.args[0], {});
                 if (cmd == .@"expect-all") group = steps.items.len;
             },
         }
@@ -706,7 +706,7 @@ test "file assertions cover workspace files and logs paths" {
     try std.testing.expect(steps[4].negated and eq(matcher.left.file, "logs/main.log") and
         eq(matcher.op, "matches") and matcher.right.len == 2 and steps[4].timeout.? == 5);
 }
-test "file() operands work for file, clipboard and row comparisons" {
+test "file() operands work for file, clipboard and screen comparisons" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var at: Location = .{};
@@ -714,15 +714,49 @@ test "file() operands work for file, clipboard and row comparisons" {
         \\launch
         \\expect file("a.txt") equals file("../expected/a.txt")
         \\expect clipboard() contains file("expected/clip.txt") "needle"
-        \\remember-row r1 2
-        \\expect row(:2) equals file("expected/row.txt")
+        \\expect screen(:2) equals file("expected/row.txt")
     , &at);
     const file_equals = steps[1].comparison.?;
     try std.testing.expect(steps[1].cmd == .compare and eq(file_equals.left.file, "a.txt") and eq(file_equals.right[0].file, "../expected/a.txt"));
     const clipboard_contains = steps[2].comparison.?;
     try std.testing.expect(clipboard_contains.left == .clipboard and eq(clipboard_contains.right[0].file, "expected/clip.txt") and eq(clipboard_contains.right[1].text, "needle"));
-    const row_equals = steps[4].comparison.?;
-    try std.testing.expect(row_equals.left == .row and eq(row_equals.right[0].file, "expected/row.txt"));
+    const screen_equals = steps[3].comparison.?;
+    try std.testing.expect(screen_equals.left == .screen and eq(screen_equals.right[0].file, "expected/row.txt"));
+}
+test "snapshot() compares rendered cells against a snapshot file" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var at: Location = .{};
+    const steps = try parse(arena.allocator(),
+        \\launch
+        \\expect snapshot(:2) equals file("../snapshots/resize-row.ansi")
+        \\expect file("../snapshots/resize-row.ansi") equals snapshot(:2)
+    , &at);
+    try std.testing.expectEqual(@as(usize, 3), steps.len);
+    const first = steps[1].comparison.?;
+    try std.testing.expect(first.left == .snapshot and eq(first.op, "equals") and eq(first.right[0].file, "../snapshots/resize-row.ansi"));
+    const reversed = steps[2].comparison.?;
+    try std.testing.expect(eq(reversed.left.file, "../snapshots/resize-row.ansi") and reversed.right[0] == .snapshot);
+}
+test "screen() is a symmetric comparison operand" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var at: Location = .{};
+    const steps = try parse(arena.allocator(),
+        \\launch
+        \\expect screen(.status) contains "Minecode"
+        \\expect file("../expected.txt") contains screen(.status)
+        \\expect-not screen(.editor) matches "error"
+        \\expect screen(.status) "Minecode E2E"
+    , &at);
+    try std.testing.expectEqual(@as(usize, 5), steps.len);
+    const contains = steps[1].comparison.?;
+    try std.testing.expect(steps[1].cmd == .compare and contains.left == .screen and eq(contains.left.screen.test_id.?, "status") and eq(contains.op, "contains") and eq(contains.right[0].text, "Minecode"));
+    const reversed = steps[2].comparison.?;
+    try std.testing.expect(eq(reversed.left.file, "../expected.txt") and reversed.right[0] == .screen);
+    const negated = steps[3].comparison.?;
+    try std.testing.expect(steps[3].negated and negated.left == .screen and eq(negated.op, "matches"));
+    try std.testing.expect(steps[4].cmd == .screen and eq(steps[4].args[0], "Minecode E2E"));
 }
 test "clipboard assertions mirror file matchers and validation" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -800,7 +834,6 @@ test "reject malformed commands and invalid session transitions before launch" {
         "launch\nexpect log(\"x\") equals \"text\"\n",
         "launch\nexpect screen(.sidepanel!scm) wrong\n",
         "launch\nexpect process(\"tsserver.js\") idle\n",
-        "launch\nexpect row(.picker) equals saved\n",
         "launch\npress Enter\n",
         "launch\ncommand \"Save\"\n",
         "launch\nquick-open file.txt\n",
@@ -848,6 +881,8 @@ test "reject malformed commands and invalid session transitions before launch" {
         "launch\nhighlights(.editor.content) equals file(\"\")\n",
         "launch\nhighlights(.editor.content) equals file(\"/abs/snapshot.json\")\n",
         "launch\nhighlights(.editor.content) matches file(\"snapshot.json\")\n",
+        "launch\nsnapshot(:2) matches file(\"snapshot.ansi\")\n",
+        "launch\nexpect-all\n    snapshot(:2) equals file(\"snapshot.ansi\")\nend\n",
         "launch\nexpect-all\n    highlights(.editor.content) equals file(\"../syntax/heredoc-languages.snapshot.json\")\nend\n",
         "file ../outside \"bad\"\nlaunch\n",
         "launch /tmp/outside\n",
@@ -862,7 +897,6 @@ test "reject malformed commands and invalid session transitions before launch" {
         "launch\nexpect-all\nexpect screen() x\n",
         "launch\nexpect-all\ntype Enter\nend\n",
         "launch\nexpect-all\nexpect screen() x --timeout 1\nend\n",
-        "launch\nexpect row(:2) equals unknown\n",
         "file x \"data\"\n",
         "fswatch workspace f\nlaunch",
         "launch\nexpect log(x) matches \"[\"",

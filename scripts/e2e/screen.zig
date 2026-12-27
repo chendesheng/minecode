@@ -446,12 +446,94 @@ pub const Screen = struct {
         if (end > start and end < base + s.cols and s.cells[end].spacer) end -= 1;
         return .{ .start = start, .end = end };
     }
-    pub fn row(s: Screen, l: dsl.Locator) ?Str {
-        var parts = s.regions(&l);
+    pub fn selectedText(s: Screen, a: Allocator, l: *const dsl.Locator) !?Str {
+        var out: std.ArrayList(u8) = .empty;
+        var any = false;
+        var parts = s.regions(l);
         while (parts.next()) |r| {
-            for (r.y..r.bottom) |y| if (s.span(r, l, y)) |range| return s.bytes(range.start, range.end);
+            for (r.y..r.bottom) |y| {
+                const range = s.span(r, l.*, y) orelse continue;
+                if (any) try out.append(a, '\n');
+                any = true;
+                try out.appendSlice(a, mem.trimEnd(u8, s.bytes(range.start, range.end), " "));
+            }
         }
-        return null;
+        return if (any) out.items else null;
+    }
+    pub fn snapshotAnsi(s: Screen, a: Allocator, l: *const dsl.Locator) !Str {
+        var out: std.ArrayList(u8) = .empty;
+        var parts = s.regions(l);
+        while (parts.next()) |r| {
+            for (r.y..r.bottom) |y| {
+                const range = s.span(r, l.*, y) orelse continue;
+                const row = s.bytes(range.start, range.end);
+                const limit = mem.trimEnd(u8, row, " ").len;
+                const line_start = s.offsets[range.start];
+                var emitted = false;
+                var prev_fg: u32 = 0;
+                var prev_bg: u32 = 0;
+                var prev_attrs: u16 = 0;
+                for (range.start..range.end) |cell_index| {
+                    if (s.cells[cell_index].spacer) continue;
+                    if (s.offsets[cell_index] - line_start >= limit) break;
+                    const cell_end = @min(s.offsets[cell_index + 1], line_start + limit);
+                    if (cell_end <= s.offsets[cell_index]) continue;
+                    const cell = s.cells[cell_index];
+                    const fg = cell.fg & 0xffffff;
+                    const bg = cell.bg & 0xffffff;
+                    const attrs = cell.attrs & 0x0f;
+                    if (!emitted or fg != prev_fg or bg != prev_bg or attrs != prev_attrs) {
+                        var buf: [96]u8 = undefined;
+                        var end: usize = 0;
+                        @memcpy(buf[0..3], "\x1b[0");
+                        end = 3;
+                        for ([_]struct { bit: u16, code: []const u8 }{
+                            .{ .bit = 1, .code = ";1" },
+                            .{ .bit = 2, .code = ";3" },
+                            .{ .bit = 4, .code = ";4" },
+                            .{ .bit = 8, .code = ";9" },
+                        }) |attr| {
+                            if (attrs & attr.bit != 0) {
+                                @memcpy(buf[end..][0..attr.code.len], attr.code);
+                                end += attr.code.len;
+                            }
+                        }
+                        const tail = std.fmt.bufPrint(buf[end..], ";38;2;{d};{d};{d};48;2;{d};{d};{d}m", .{
+                            (fg >> 16) & 0xff, (fg >> 8) & 0xff, fg & 0xff,
+                            (bg >> 16) & 0xff, (bg >> 8) & 0xff, bg & 0xff,
+                        }) catch unreachable;
+                        end += tail.len;
+                        try out.appendSlice(a, buf[0..end]);
+                        prev_fg = fg;
+                        prev_bg = bg;
+                        prev_attrs = attrs;
+                        emitted = true;
+                    }
+                    try out.appendSlice(a, s.text[s.offsets[cell_index]..cell_end]);
+                }
+                if (emitted) try out.appendSlice(a, "\x1b[0m");
+                try out.append(a, '\n');
+            }
+        }
+        return out.items;
+    }
+    fn snapshotEq(expected: Str, actual: Str) bool {
+        var i: usize = 0;
+        var j: usize = 0;
+        while (j < actual.len) {
+            if (i < expected.len and expected[i] == '\r' and (i + 1 == expected.len or expected[i + 1] == '\n')) {
+                i += 1;
+                continue;
+            }
+            if (i >= expected.len or expected[i] != actual[j]) return false;
+            i += 1;
+            j += 1;
+        }
+        while (i < expected.len and expected[i] == '\r') i += 1;
+        return i == expected.len;
+    }
+    pub fn matchesScreenSnapshot(s: Screen, a: Allocator, l: *const dsl.Locator, expected: Str) !bool {
+        return snapshotEq(expected, try s.snapshotAnsi(a, l));
     }
     fn column(s: Screen, range: Span, offset: usize) usize {
         var x = range.start;

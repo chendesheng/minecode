@@ -26,7 +26,6 @@ f: *fixture.Fixture,
 app: ?*Session = null,
 watch: ?*Watch = null,
 watch_log: Str = "",
-remembered: std.StringHashMapUnmanaged(Str) = .empty,
 launches: usize = 0,
 track: bool = false,
 script_path: Str,
@@ -205,18 +204,31 @@ fn loadStaticOperand(a: Allocator, f: *fixture.Fixture, script_path: Str, operan
     };
 }
 
-const HighlightGoal = struct { locator: dsl.Locator, snapshot: dsl.Operand };
+const SnapshotKind = enum { highlights, screen };
+const SnapshotGoal = struct { kind: SnapshotKind, locator: dsl.Locator, snapshot: dsl.Operand };
 
-fn highlightGoal(comparison: dsl.Comparison) ?HighlightGoal {
+fn snapshotGoal(comparison: dsl.Comparison) ?SnapshotGoal {
     if (comparison.left == .highlights) {
         if (comparison.right.len != 1) return null;
-        return .{ .locator = comparison.left.highlights, .snapshot = comparison.right[0] };
+        return .{ .kind = .highlights, .locator = comparison.left.highlights, .snapshot = comparison.right[0] };
     }
-    if (comparison.right.len == 1 and comparison.right[0] == .highlights) {
-        return .{ .locator = comparison.right[0].highlights, .snapshot = comparison.left };
+    if (comparison.left == .snapshot) {
+        if (comparison.right.len != 1) return null;
+        return .{ .kind = .screen, .locator = comparison.left.snapshot, .snapshot = comparison.right[0] };
+    }
+    if (comparison.right.len == 1) {
+        if (comparison.right[0] == .highlights) return .{ .kind = .highlights, .locator = comparison.right[0].highlights, .snapshot = comparison.left };
+        if (comparison.right[0] == .snapshot) return .{ .kind = .screen, .locator = comparison.right[0].snapshot, .snapshot = comparison.left };
     }
     return null;
 }
+
+const SnapshotTarget = struct {
+    kind: SnapshotKind,
+    locator: dsl.Locator,
+    expected: Str,
+    highlight: ?screen.HighlightSnapshot = null,
+};
 
 fn evalOperand(a: Allocator, r: *Runner, frame: ?screen.Screen, operand: dsl.Operand) !?Str {
     const f = r.f;
@@ -227,8 +239,8 @@ fn evalOperand(a: Allocator, r: *Runner, frame: ?screen.Screen, operand: dsl.Ope
             break :blk (try fixture.read(a, f.io, resolved.path)) orelse null;
         },
         .clipboard => if (r.app) |app| app.clipboardText() else null,
-        .row => |loc| if (frame) |fr| fr.row(loc) else null,
-        .highlights => error.InvalidComparison,
+        .screen => |loc| if (frame) |fr| try fr.selectedText(a, &loc) else null,
+        .highlights, .snapshot => error.InvalidComparison,
     };
 }
 
@@ -241,18 +253,16 @@ fn fileExists(a: Allocator, r: *Runner, reference: Str) !bool {
     return info.kind == .file;
 }
 
-fn matchesComparison(r: *Runner, a: Allocator, frame: ?screen.Screen, comparison: dsl.Comparison, target: ?*const screen.HighlightTarget) !bool {
-    if (target) |goal| return frame.?.matchesHighlightSnapshot(&goal.locator, &goal.snapshot);
+fn matchesComparison(r: *Runner, a: Allocator, frame: ?screen.Screen, comparison: dsl.Comparison, target: ?*const SnapshotTarget) !bool {
+    if (target) |goal| return switch (goal.kind) {
+        .highlights => frame.?.matchesHighlightSnapshot(&goal.locator, &goal.highlight.?),
+        .screen => try frame.?.matchesScreenSnapshot(a, &goal.locator, goal.expected),
+    };
     if (eq(comparison.op, "exists")) {
         return switch (comparison.left) {
             .file => |reference| try fileExists(a, r, reference),
             else => error.InvalidComparison,
         };
-    }
-    if (comparison.left == .row and eq(comparison.op, "equals") and comparison.right[0] == .text) {
-        const row = (frame orelse return false).row(comparison.left.row) orelse return false;
-        const expected = r.remembered.get(comparison.right[0].text) orelse return false;
-        return eq(row, expected);
     }
     const left = try evalOperand(a, r, frame, comparison.left) orelse return false;
     if (eq(comparison.op, "equals")) {
@@ -275,11 +285,14 @@ fn wait(r: *Runner, s: Step, children: []const Step, deadline: i64) !void {
     const a = scratch.allocator();
     var snapshot_arena = std.heap.ArenaAllocator.init(f.a);
     defer snapshot_arena.deinit();
-    var highlight_target: ?screen.HighlightTarget = null;
+    var snapshot_target: ?SnapshotTarget = null;
     if (s.cmd == .compare) {
-        if (highlightGoal(s.comparison.?)) |goal| {
+        if (snapshotGoal(s.comparison.?)) |goal| {
             const data = try loadStaticOperand(a, f, r.script_path, goal.snapshot);
-            highlight_target = .{ .locator = goal.locator, .snapshot = try screen.parseHighlightSnapshot(snapshot_arena.allocator(), data) };
+            const expected = try snapshot_arena.allocator().dupe(u8, data);
+            var target = SnapshotTarget{ .kind = goal.kind, .locator = goal.locator, .expected = expected };
+            if (goal.kind == .highlights) target.highlight = try screen.parseHighlightSnapshot(snapshot_arena.allocator(), expected);
+            snapshot_target = target;
         }
     }
     while (now(f.io) < deadline) {
@@ -301,10 +314,6 @@ fn wait(r: *Runner, s: Step, children: []const Step, deadline: i64) !void {
                     return;
                 }
             },
-            .@"remember-row" => if (frame.?.row(s.loc)) |line| {
-                try r.remembered.put(f.a, s.args[0], try f.a.dupe(u8, line));
-                return;
-            },
             .@"expect-all" => {
                 for (children) |child| {
                     if (try r.matches(a, frame, child, null) == child.negated) {
@@ -313,18 +322,29 @@ fn wait(r: *Runner, s: Step, children: []const Step, deadline: i64) !void {
                     }
                 } else return;
             },
-            else => if (try r.matches(a, frame, s, if (highlight_target) |*value| value else null) != s.negated) return,
+            else => if (try r.matches(a, frame, s, if (snapshot_target) |*value| value else null) != s.negated) return,
         }
         if (frame == null) try Io.sleep(f.io, .fromMilliseconds(30), .awake);
     }
-    if (s.cmd == .compare) if (s.comparison.?.left == .file) {
-        const reference = s.comparison.?.left.file;
-        const resolved = resolveFileOperand(a, f, r.script_path, reference) catch null;
-        const data = if (resolved) |loc| (try fixture.read(a, f.io, loc.path)) orelse "<missing>" else "<missing>";
-        const observed = try std.fmt.allocPrint(a, "{s} = {f}\n", .{ reference, std.zig.fmtString(data[0..@min(512, data.len)]) });
-        std.debug.print("{s}", .{observed});
-        try fixture.write(f.io, try join(a, &.{ f.artifacts, "observed.txt" }), observed);
-    };
+    if (s.cmd == .compare) {
+        switch (s.comparison.?.left) {
+            .file => |reference| {
+                const resolved = resolveFileOperand(a, f, r.script_path, reference) catch null;
+                const data = if (resolved) |loc| (try fixture.read(a, f.io, loc.path)) orelse "<missing>" else "<missing>";
+                const observed = try std.fmt.allocPrint(a, "{s} = {f}\n", .{ reference, std.zig.fmtString(data[0..@min(512, data.len)]) });
+                std.debug.print("{s}", .{observed});
+                try fixture.write(f.io, try join(a, &.{ f.artifacts, "observed.txt" }), observed);
+            },
+            else => {},
+        }
+        if (snapshotGoal(s.comparison.?)) |goal| if (goal.kind == .screen) {
+            if (r.app) |app| if (app.active) {
+                const frame = try app.terminal.frame(a);
+                const actual = try frame.snapshotAnsi(a, &goal.locator);
+                try fixture.write(f.io, try join(a, &.{ f.artifacts, "observed.snapshot" }), actual);
+            };
+        };
+    }
     return error.AssertionTimeout;
 }
 
@@ -348,7 +368,7 @@ fn settleScroll(r: *Runner, deadline: i64) !void {
     return error.AssertionTimeout;
 }
 
-fn matches(r: *Runner, a: Allocator, frame: ?screen.Screen, s: Step, target: ?*const screen.HighlightTarget) !bool {
+fn matches(r: *Runner, a: Allocator, frame: ?screen.Screen, s: Step, target: ?*const SnapshotTarget) !bool {
     const f = r.f;
     const v = s.args;
     // A negative SCM check still needs a visible, expanded target.
