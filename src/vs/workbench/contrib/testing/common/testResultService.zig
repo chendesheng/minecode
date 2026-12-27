@@ -125,14 +125,23 @@ pub const TestResultService = struct {
         self.on_did_change.fire({}) catch {};
     }
 
-    pub fn stateById(self: *const TestResultService, id: []const u8) types.TestResultState {
+    fn latestById(self: *const TestResultService, id: []const u8) ?*const LiveTestResult.Item {
         var index = self.runs.count();
         while (index > 0) {
             index -= 1;
-            if (self.runs.values()[index].items.get(id)) |item| {
-                if (item.computed != .unset) return item.computed;
-            }
+            const item = self.runs.values()[index].items.getPtr(id) orelse continue;
+            if (item.computed != .unset) return item;
         }
-        return .unset;
+        return null;
+    }
+
+    pub fn durationById(self: *const TestResultService, id: []const u8) ?i64 {
+        const item = self.latestById(id) orelse return null;
+        return item.duration;
+    }
+
+    pub fn stateById(self: *const TestResultService, id: []const u8) types.TestResultState {
+        const item = self.latestById(id) orelse return .unset;
+        return item.computed;
     }
 };

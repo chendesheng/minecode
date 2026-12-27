@@ -269,6 +269,9 @@ pub fn registerActions(commands: *CommandRegistry, instantiation: *Instantiation
     for (@import("contrib/mergeEditor/browser/commands/commands.zig").editor_actions) |action| try commands.registerAction(instantiation, action);
     const testing = @import("contrib/testing/browser/testing.contribution.zig");
     try testing.registerCommands(&commands.platform, instantiation);
+    const test_actions = @import("contrib/testing/browser/testExplorerActions.zig");
+    try test_actions.registerMenus(&commands.menus);
+    for (test_actions.registrations) |action| try commands.registerAction(instantiation, action);
     for (testing.view_actions) |action| try commands.registerAction(instantiation, action);
     try commands.registerAction(instantiation, @import("contrib/quickaccess/browser/commandsQuickAccess.zig").ShowAllCommandsAction.descriptor);
     for (contributions.editor_status.actionDescriptors()) |action| try commands.registerAction(instantiation, action);

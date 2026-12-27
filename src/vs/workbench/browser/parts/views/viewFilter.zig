@@ -40,6 +40,7 @@ pub const FilterWidget = struct {
     };
     pub const delay_ms = 300;
     const Placement = struct { parent: *ui.Node, bounds: ui.Rect, content: ui.Rect };
+    input_delay_ms: i64 = delay_ms,
     toolbar_services: ?ToolbarServices = null,
     toolbar: ?*menus.Menu = null,
     scope: ?*contextkey.ScopedContextKeyService = null,
@@ -433,7 +434,7 @@ pub const FilterWidget = struct {
         self.input.render(self.input.last_width) catch {};
         const task = &self.delayed_filter_update;
         task.context = self;
-        task.schedule(@import("../../../../base/common/async.zig").nowMs(task.queue.?.workerIo()) + delay_ms);
+        task.schedule(@import("../../../../base/common/async.zig").nowMs(task.queue.?.workerIo()) + self.input_delay_ms);
     }
 
     fn onDidInputChange(context: *anyopaque, _: i64, _: bool) bool {

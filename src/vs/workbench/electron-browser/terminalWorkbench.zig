@@ -1242,6 +1242,12 @@ pub const TerminalWorkbench = struct {
         self.editor_opening.panes = &self.editor_panes;
         self.part.attachPaneRegistry(&self.editor_panes);
         self.editor_api = self.editors.interface();
+        try self.testing_contribution.view.attachFilter(.{
+            .menu = &self.menu_service,
+            .popup = self.context_menu_api,
+            .keys = self.core.context_keys,
+            .view_id = @import("../contrib/testing/browser/testingExplorerView.zig").TestingExplorerView.ID,
+        }, self.editor_api, &self.theme_controller.theme_palette);
         try self.multi_diff_opening.register(&self.editor_panes, self.editor_api);
         self.image_editor_factory = .{ .opening = &self.editor_opening, .editors = self.editor_api };
         try self.editor_panes.registerEditorPane(self.image_editor_factory.descriptor());

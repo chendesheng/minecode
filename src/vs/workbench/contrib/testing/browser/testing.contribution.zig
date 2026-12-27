@@ -37,6 +37,7 @@ pub const TestingContribution = struct {
     mounted: bool = false,
     controller_listener: ?Subscription = null,
     result_listener: ?Subscription = null,
+    profile_listener: ?Subscription = null,
     refresh_listener: ?Subscription = null,
     pub fn create(a: std.mem.Allocator, service: *TestService, views_service: *ViewsService, window: *Window, surface: *@import("ui").Window, registry: *commands.CommandRegistry) !*TestingContribution {
         const self = try a.create(TestingContribution);
@@ -50,6 +51,8 @@ pub const TestingContribution = struct {
         errdefer self.controller_listener.?.dispose();
         self.result_listener = try service.results.on_did_change.listenSignal(self, resultsChanged);
         errdefer self.result_listener.?.dispose();
+        self.profile_listener = try service.profiles.on_did_change.listenSignal(self, refreshChanged);
+        errdefer self.profile_listener.?.dispose();
         self.refresh_listener = try service.on_did_change_refreshing.listenSignal(self, refreshChanged);
         return self;
     }
@@ -57,6 +60,7 @@ pub const TestingContribution = struct {
     pub fn deinit(self: *TestingContribution) void {
         if (self.controller_listener) |listener| listener.dispose();
         if (self.result_listener) |listener| listener.dispose();
+        if (self.profile_listener) |listener| listener.dispose();
         if (self.refresh_listener) |listener| listener.dispose();
         if (self.mounted) self.views_service.unmountContributedPane(container_id, explorer.TestingExplorerView.ID);
         if (self.results_mounted) self.views_service.unmountContributedPane(TestResultsView.container_id, TestResultsView.ID);
@@ -81,7 +85,7 @@ pub const TestingContribution = struct {
             self.views_service.unmountContributedPane(container_id, explorer.TestingExplorerView.ID);
             self.mounted = false;
         }
-        self.view.surface.requestPresentation();
+        try self.refreshChanged();
     }
     fn showResultsFromExplorer(context: *anyopaque) !void {
         const self: *TestingContribution = @ptrCast(@alignCast(context));
@@ -90,6 +94,7 @@ pub const TestingContribution = struct {
     }
 
     fn resultsChanged(self: *TestingContribution) !void {
+        try self.refreshChanged();
         const has_any = self.service.results.runs.count() > 0;
         self.views_service.view_descriptor_service.setViewAvailable(TestResultsView.ID, has_any);
         if (has_any and !self.results_mounted) {
@@ -107,13 +112,25 @@ const has_results: keys.Expr = .{ .Defined = "testing.hasAnyResults" };
 const is_refreshing: keys.Expr = .{ .Defined = "testing.isRefreshing" };
 const is_running: keys.Expr = .{ .Defined = "testing.isRunning" };
 fn action(comptime id: []const u8, comptime title: []const u8, precondition: *const keys.Expr) Action2 {
-    return .{ .command = .{ .id = id, .title = title, .category = "Test", .precondition = precondition }, .f1 = true, .context = @constCast(&{}), .run_fn = struct {
-        fn run(_: *anyopaque, accessor: Accessor) !void {
-            const service = try accessor.get(views_api.views_service_id);
-            const view = service.getViewWithId(explorer.TestingExplorerView) orelse return;
-            try view.runAction(id);
-        }
-    }.run };
+    return .{
+        .command = .{ .id = id, .title = title, .category = "Test", .precondition = precondition },
+        .f1 = true,
+        .context = @constCast(&{}),
+        .run_fn = struct {
+            fn run(_: *anyopaque, accessor: Accessor) !void {
+                const service = try accessor.get(views_api.views_service_id);
+                const view = service.getViewWithId(explorer.TestingExplorerView) orelse return;
+                // Minecode also exposes Run Selected in the palette. That invocation
+                // uses the selection, while ExecuteSelectedAction in the title runs
+                // all visible tests, applying the current filter.
+                if (comptime std.mem.eql(u8, id, "testing.runSelected")) {
+                    const sidebar = try accessor.get(@import("../../../browser/parts/sidebar/sidebarPart.zig").sidebar_view_menus_id);
+                    if (sidebar.action_anchor != null) return view.startVisible(.run, null);
+                }
+                try view.runAction(id);
+            }
+        }.run,
+    };
 }
 fn runUsingProfile(_: *anyopaque, accessor: Accessor) !void {
     const service = try accessor.get(views_api.views_service_id);

@@ -654,7 +654,7 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
                 var ancestor = @import("../../../contrib/testing/common/testId.zig").parent(parent);
                 while (ancestor) |id| : (ancestor = @import("../../../contrib/testing/common/testId.zig").parent(id)) {
                     const branch = view.projection.nodes.get(id) orelse return error.MissingPythonTestModule;
-                    _ = try view.tree.setCollapsed(branch, false, false);
+                    if (view.tree.hasElement(branch)) _ = try view.tree.setCollapsed(branch, false, false);
                 }
                 view.tree.view.setSelectionNode(try view.tree.model.getNode(node));
                 try std.testing.expectEqual(node, view.tree.view.selectedElement().?);
@@ -1294,7 +1294,9 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             const test_id = @import("../../../contrib/testing/common/testId.zig");
             var parent = test_id.parent(id);
             while (parent) |parent_id| : (parent = test_id.parent(parent_id)) {
-                if (view.projection.nodes.get(parent_id)) |node| _ = try view.tree.setCollapsed(node, false, false);
+                if (view.projection.nodes.get(parent_id)) |node| {
+                    if (view.tree.hasElement(node)) _ = try view.tree.setCollapsed(node, false, false);
+                }
             }
             const element = view.projection.nodes.get(id) orelse return error.GalleryTestMissing;
             view.tree.view.setSelectionNode(try view.tree.model.getNode(element));
@@ -7574,7 +7576,10 @@ pub fn Tests(comptime terminal_window_type: type, comptime factory: anytype) typ
             try std.testing.expect(std.mem.indexOf(u8, run.tasks.items[0].output.items, "fixture test output") != null);
             try std.testing.expect(std.mem.indexOf(u8, run.tasks.items[0].output.items, &.{ 0, 255, 65 }) != null);
             const testing_view = wb.testing_contribution.view;
-            try std.testing.expectEqual(@as(usize, 4), testing_view.tree.count());
+            try std.testing.expectEqual(@as(usize, 1), testing_view.tree.count());
+            const suite_node = testing_view.projection.nodes.get("fixture-testing\x00suite").?;
+            try std.testing.expect(try testing_view.tree.setCollapsed(suite_node, false, false));
+            try std.testing.expectEqual(@as(usize, 3), testing_view.tree.count());
             try std.testing.expect(try wb.showActivityById("workbench.view.extension.test"));
             try std.testing.expect(wb.window_views.interface().isViewVisible("workbench.view.testing"));
             const context = ext.services.context_keys;

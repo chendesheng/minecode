@@ -38,6 +38,8 @@ pub const LiveTestResult = struct {
         tasks: std.ArrayList(TaskState) = .empty,
         own: State = .unset,
         computed: State = .unset,
+        own_duration: ?i64 = null,
+        duration: ?i64 = null,
         retired: bool = false,
     };
 
@@ -105,7 +107,10 @@ pub const LiveTestResult = struct {
             if (terminalPriority(state) == null or terminalPriority(state).? < old) return;
         }
         task_state.state = state;
-        if (duration) |value| task_state.duration = value;
+        if (duration) |value| {
+            task_state.duration = value;
+            item.own_duration = @max(item.own_duration orelse 0, value);
+        }
         item.own = .unset;
         for (item.tasks.items) |entry| item.own = maxState(item.own, entry.state);
         self.refreshComputedState(id);
@@ -116,12 +121,20 @@ pub const LiveTestResult = struct {
         while (next) |current| : (next = test_id.parent(current)) {
             const item = self.items.getPtr(current) orelse continue;
             var computed = item.own;
+            // getComputedState.ts gives a suite's own duration precedence
+            // over the sum of timed children, including an explicit zero.
+            var duration = item.own_duration;
             if (self.children.get(current)) |kids| {
                 for (kids.items) |child_id| {
-                    if (self.items.getPtr(child_id)) |child| computed = maxState(computed, child.computed);
+                    const child = self.items.getPtr(child_id) orelse continue;
+                    computed = maxState(computed, child.computed);
+                    if (item.own_duration == null) {
+                        if (child.duration) |ms| duration = (duration orelse 0) +| ms;
+                    }
                 }
             }
-            const unchanged = computed == item.computed;
+            const unchanged = computed == item.computed and duration == item.duration;
+            item.duration = duration;
             item.computed = computed;
             if (unchanged and !std.mem.eql(u8, current, id)) break;
         }
@@ -253,8 +266,12 @@ fn terminalPriority(state: State) ?u8 {
 }
 
 fn maxState(left: State, right: State) State {
-    const priorities = [_]u8{ 0, 3, 6, 2, 4, 1, 5 };
-    return if (priorities[@backingInt(left)] >= priorities[@backingInt(right)]) left else right;
+    return if (priority(left) >= priority(right)) left else right;
+}
+
+pub fn priority(state: State) i32 {
+    const priorities = [_]i32{ 0, 3, 6, 2, 4, 1, 5 };
+    return priorities[@backingInt(state)];
 }
 
 test "LiveTestResult preserves terminal state priority, computes ancestors and completes unfinished tests" {
@@ -274,6 +291,11 @@ test "LiveTestResult preserves terminal state priority, computes ancestors and c
     try run.updateState("task", "fixture\x00a", .passed, 0);
     try run.updateState("task", "fixture\x00b", .running, null);
     try std.testing.expectEqual(State.running, run.items.get("fixture").?.computed);
+    try std.testing.expectEqual(12, run.items.get("fixture").?.duration.?);
+    try run.updateState("task", "fixture\x00b", .running, 5);
+    try std.testing.expectEqual(17, run.items.get("fixture").?.duration.?);
+    try run.updateState("task", "fixture", .unset, 0);
+    try std.testing.expectEqual(0, run.items.get("fixture").?.duration.?);
     try run.complete(100);
     try std.testing.expectEqual(State.failed, run.items.get("fixture").?.computed);
     try std.testing.expectEqual(State.failed, run.items.get("fixture\x00a").?.tasks.items[0].state);

@@ -149,6 +149,7 @@ test "workbench css: shared class ranges are disjoint" {
         notifications_center,
         @import("../contrib/extensions/browser/media/extensionEditor_css.zig"),
         editor_css.markdown,
+        @import("../contrib/testing/browser/media/testing_css.zig"),
     };
     var next: usize = 0;
     inline for (modules) |module| {
