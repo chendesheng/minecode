@@ -66,8 +66,8 @@ for size in 16 32 128 256 512; do
     sips -z "$((2 * size))" "$((2 * size))" "$stage/icon.png" --out "$icon@2x.png" >/dev/null
 done
 iconutil -c icns -o "$resources/Minecode.icns" "$stage/Minecode.iconset"
-# Preserve the editor's executable-relative ../share and ../lib paths.
-cp -R "$prefix/share" "$prefix/lib" "$contents/"
+# Keep desktop packaging separate from the shared CLI install.
+bun host/package-macos.mjs "$prefix" "$contents"
 # Minecode supplies the surface colors, so omit Ghostty's theme library.
 cp -R "$kit/share/ghostty/shell-integration" "$resources/ghostty/"
 cp -R "$kit/share/terminfo" "$resources/"

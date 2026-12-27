@@ -10,6 +10,17 @@ executable="$app/Contents/MacOS/Minecode"
 [[ -x "$executable" && ! -e "$app/Contents/Resources/editor/bin" ]]
 [[ ! -e "$app/Contents/Resources/ghostty/themes" && -d "$app/Contents/Resources/terminfo" ]]
 [[ -z "$(find "$app" -type f \( -iname bun -o -iname minecode \) ! -path "$executable" -print)" ]]
+host="$app/Contents/lib/minecode"
+[[ ! -e "$app/Contents/share/minecode/extensions/microsoft-authentication" ]]
+[[ ! -e "$host/extensions/microsoft-authentication" ]]
+[[ -f "$host/extensions/github-authentication/dist/extension.js" ]]
+[[ -z "$(find "$host/node_modules/@vscode" -name 'ripgrep*' -o -name spdlog)" ]]
+[[ ! -e "$host/node_modules/katex" && ! -e "$host/node_modules/parse5" ]]
+for js in bun node; do
+    if command -v "$js" >/dev/null; then
+        [[ "$(printf '%s' '\frac{1}{2}+x^2' | "$js" "$host/render-math.mjs")" == '1/2+x²' ]]
+    fi
+done
 [[ "$("$executable" --version | sed -n '2p')" == "$(plutil -extract MinecodeRevision raw "$app/Contents/Info.plist")" ]]
 variant=linked-release
 if [[ ${1:-} == --debug ]]; then variant=linked-debug; fi

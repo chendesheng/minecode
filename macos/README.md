@@ -22,6 +22,14 @@ app appends `~/.bun/bin`, `/opt/homebrew/bin` and `/usr/local/bin` to the
 inherited PATH. Extensions that need the JavaScript host require one of
 these runtimes.
 
+Desktop packaging minifies the built-in extension scripts and bundles KaTeX
+and parse5 into the Markdown math renderer. It omits the browser fonts and
+stylesheets, the ripgrep executable and the native spdlog package. Workspace
+search runs in Zig and the extension host uses its RPC logger.
+GitHub authentication is included. Microsoft account sign-in, including
+Microsoft Entra sign-in for GitHub, requires a separate authentication
+provider. These packaging choices apply only to Minecode.app.
+
 ## Build and launch
 
 Use the project's Zig 0.17 toolchain, Bun 1.5+ to build the host scripts,
