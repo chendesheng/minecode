@@ -115,7 +115,19 @@ pub fn taskProvider(name: Str) bool {
     return eq(name, "grunt") or eq(name, "gulp") or eq(name, "jake");
 }
 pub fn setup(f: *fixture.Fixture, name: Str, dependencies: ?Str) !void {
-    if (eq(name, "copilot-inline")) {
+    if (eq(name, "syntax-highlighting")) {
+        const sample = @embedFile("syntax/heredoc-languages.e2e");
+        try fixture.write(f.io, try f.file(f.a, "heredoc-languages.e2e"), sample);
+        const extension_files = [_]struct { source: Str, target: Str }{
+            .{ .source = ".minecode/extensions/minecode-e2e/package.json", .target = ".minecode/extensions/minecode-e2e/package.json" },
+            .{ .source = ".minecode/extensions/minecode-e2e/language-configuration.json", .target = ".minecode/extensions/minecode-e2e/language-configuration.json" },
+            .{ .source = ".minecode/extensions/minecode-e2e/syntaxes/minecode-e2e.tmLanguage.json", .target = ".minecode/extensions/minecode-e2e/syntaxes/minecode-e2e.tmLanguage.json" },
+        };
+        for (extension_files) |entry| {
+            const data = (try fixture.read(f.a, f.io, entry.source)) orelse return error.MissingE2eGrammar;
+            try fixture.write(f.io, try f.file(f.a, entry.target), data);
+        }
+    } else if (eq(name, "copilot-inline")) {
         const events = try f.file(f.a, "logs/copilot-events");
         try fixture.write(f.io, events, "");
         try f.env.put("COPILOT_TEST_EVENTS", events);

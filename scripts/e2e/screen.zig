@@ -299,6 +299,80 @@ pub const Terminal = struct {
         return .{ .cols = f.cols, .rows = f.rows, .cells = cells, .offsets = offsets, .text = text.items, .cx = f.cursor_x, .cy = f.cursor_y, .visible = f.cursor_visible, .style = t.cursor_style, .held = f.held, .locators = &t.locators };
     }
 };
+pub const HighlightRun = struct {
+    text: []const u8,
+    fg: u32,
+    style: u16,
+};
+
+pub const HighlightLine = struct {
+    runs: []const HighlightRun,
+    text: []const u8,
+};
+
+pub const HighlightSnapshot = struct {
+    lines: []const HighlightLine,
+};
+
+pub const HighlightTarget = struct {
+    locator: dsl.Locator,
+    snapshot: HighlightSnapshot,
+};
+
+fn parseHexColor(value: []const u8) !u32 {
+    if (value.len != 7 or value[0] != '#') return error.InvalidSnapshot;
+    return std.fmt.parseInt(u32, value[1..], 16) catch error.InvalidSnapshot;
+}
+
+fn parseSnapshotStyle(value: []const u8) !u16 {
+    var style: u16 = 0;
+    for (value) |ch| switch (ch) {
+        'b' => style |= 1,
+        'i' => style |= 2,
+        'u' => style |= 4,
+        's' => style |= 8,
+        else => return error.InvalidSnapshot,
+    };
+    return style;
+}
+
+pub fn parseHighlightSnapshot(allocator: Allocator, bytes: []const u8) !HighlightSnapshot {
+    const root = try std.json.parseFromSliceLeaky(std.json.Value, allocator, bytes, .{});
+    if (root != .object) return error.InvalidSnapshot;
+    const lines_value = root.object.get("lines") orelse return error.InvalidSnapshot;
+    if (lines_value != .array) return error.InvalidSnapshot;
+    const lines = try allocator.alloc(HighlightLine, lines_value.array.items.len);
+    for (lines_value.array.items, lines) |item, *line| {
+        if (item != .object) return error.InvalidSnapshot;
+        const runs_value = item.object.get("runs") orelse return error.InvalidSnapshot;
+        if (runs_value != .array) return error.InvalidSnapshot;
+        const runs = try allocator.alloc(HighlightRun, runs_value.array.items.len);
+        var total_len: usize = 0;
+        for (runs_value.array.items, runs) |run_item, *run| {
+            if (run_item != .array or run_item.array.items.len != 3) return error.InvalidSnapshot;
+            const text_value = run_item.array.items[0];
+            const color_value = run_item.array.items[1];
+            const style_value = run_item.array.items[2];
+            if (text_value != .string or color_value != .string or style_value != .string) return error.InvalidSnapshot;
+            for (text_value.string) |ch| if (ch >= 0x80) return error.InvalidSnapshot;
+            run.* = .{
+                .text = text_value.string,
+                .fg = try parseHexColor(color_value.string),
+                .style = try parseSnapshotStyle(style_value.string),
+            };
+            total_len += run.text.len;
+        }
+        const text = try allocator.alloc(u8, total_len);
+        var offset: usize = 0;
+        for (runs) |run| {
+            @memcpy(text[offset..][0..run.text.len], run.text);
+            offset += run.text.len;
+        }
+        line.* = .{ .runs = runs, .text = text };
+    }
+    return .{ .lines = lines };
+}
+
 pub const Screen = struct {
     cols: usize,
     rows: usize,
@@ -420,6 +494,77 @@ pub const Screen = struct {
         }
         return result;
     }
+    pub fn matchesHighlightSnapshot(s: Screen, locator: *const dsl.Locator, snapshot: *const HighlightSnapshot) bool {
+        var next_line: usize = 0;
+        var rects = s.regions(locator);
+        while (rects.next()) |r| {
+            var y = r.y;
+            while (y < r.bottom) : (y += 1) {
+                if (next_line >= snapshot.lines.len) return true;
+                const base = y * s.cols;
+                const row_start = base + r.x;
+                const row_end = base + r.right;
+                if (row_end <= row_start) continue;
+                const row_text = s.bytes(row_start, row_end);
+                const line = snapshot.lines[next_line];
+                if (line.text.len == 0 or line.text.len > row_text.len) continue;
+                const found = mem.find(u8, row_text, line.text) orelse continue;
+                // Code starts after the line-number gutter, and nothing but
+                // padding may follow the expected line on this row.
+                var gutter_ok = true;
+                for (row_text[0..found]) |ch| {
+                    if (!(std.ascii.isDigit(ch) or ch == ' ')) {
+                        gutter_ok = false;
+                        break;
+                    }
+                }
+                if (!gutter_ok) continue;
+                for (row_text[found + line.text.len ..]) |ch| {
+                    // Allow spaces and the non-ASCII scrollbar glyphs painted
+                    // at the right edge of the editor content.
+                    if (ch != ' ' and ch < 0x80) {
+                        gutter_ok = false;
+                        break;
+                    }
+                }
+                if (!gutter_ok) continue;
+                const start_byte = s.offsets[row_start] + found;
+                var first_cell: ?usize = null;
+                var cell_index = row_start;
+                while (cell_index < row_end) : (cell_index += 1) {
+                    if (!s.cells[cell_index].spacer and s.offsets[cell_index] == start_byte) {
+                        first_cell = cell_index;
+                        break;
+                    }
+                }
+                const start_cell = first_cell orelse continue;
+                var offset: usize = 0;
+                var colors_ok = true;
+                for (line.runs) |run| {
+                    for (run.text) |ch| {
+                        const cell_at = start_cell + offset;
+                        if (cell_at >= row_end or s.cells[cell_at].spacer) {
+                            colors_ok = false;
+                            break;
+                        }
+                        if (ch != ' ') {
+                            const cell = s.cells[cell_at];
+                            if (cell.fg & 0xffffff != run.fg or (cell.attrs & 0x0f) != run.style) {
+                                colors_ok = false;
+                                break;
+                            }
+                        }
+                        offset += 1;
+                    }
+                    if (!colors_ok) break;
+                }
+                if (!colors_ok) continue;
+                next_line += 1;
+            }
+        }
+        return next_line == snapshot.lines.len;
+    }
+
     pub fn matches(s: Screen, step: dsl.Step) bool {
         if (step.cmd == .cursor) {
             if (!s.visible) return false;

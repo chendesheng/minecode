@@ -2,345 +2,1005 @@
   "name": "Minecode E2E",
   "scopeName": "source.minecode-e2e",
   "patterns": [
+    {"name": "comment.line.number-sign.minecode-e2e", "match": "^\\s*#.*$"},
     {
-      "name": "comment.line.number-sign.minecode-e2e",
-      "match": "^\\s*#.*$"
-    },
-    {
-      "begin": "^\\s*(file)\\s+(\"(?:\\\\.|[^\"\\\\])*\"|[^\\s\"]+)\\s+(<<)((?i:zig))\\s*$",
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:bat|Batch|cmd|dosbatch)))\\s*$",
       "beginCaptures": {
-        "1": { "name": "keyword.control.minecode-e2e" },
-        "2": { "name": "string.unquoted.filename.minecode-e2e" },
-        "3": { "name": "keyword.operator.heredoc.minecode-e2e" },
-        "4": { "name": "entity.name.tag.heredoc.minecode-e2e" }
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
       },
-      "contentName": "meta.embedded.block.zig",
+      "contentName": "meta.embedded.block.bat",
       "end": "^(\\4)$",
-      "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } },
-      "patterns": [{ "include": "source.zig" }]
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.batchfile"}]
     },
     {
-      "begin": "^\\s*(file)\\s+(\"(?:\\\\.|[^\"\\\\])*\"|[^\\s\"]+)\\s+(<<)((?i:json))\\s*$",
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:bib|bibtex)))\\s*$",
       "beginCaptures": {
-        "1": { "name": "keyword.control.minecode-e2e" },
-        "2": { "name": "string.unquoted.filename.minecode-e2e" },
-        "3": { "name": "keyword.operator.heredoc.minecode-e2e" },
-        "4": { "name": "entity.name.tag.heredoc.minecode-e2e" }
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
       },
-      "contentName": "meta.embedded.block.json",
+      "contentName": "meta.embedded.block.bibtex",
       "end": "^(\\4)$",
-      "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } },
-      "patterns": [{ "include": "source.json" }]
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "text.bibtex"}]
     },
     {
-      "begin": "^\\s*(file)\\s+(\"(?:\\\\.|[^\"\\\\])*\"|[^\\s\"]+)\\s+(<<)((?i:jsonc))\\s*$",
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:c|h|i)))\\s*$",
       "beginCaptures": {
-        "1": { "name": "keyword.control.minecode-e2e" },
-        "2": { "name": "string.unquoted.filename.minecode-e2e" },
-        "3": { "name": "keyword.operator.heredoc.minecode-e2e" },
-        "4": { "name": "entity.name.tag.heredoc.minecode-e2e" }
-      },
-      "contentName": "meta.embedded.block.jsonc",
-      "end": "^(\\4)$",
-      "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } },
-      "patterns": [{ "include": "source.json.comments" }]
-    },
-    {
-      "begin": "^\\s*(file)\\s+(\"(?:\\\\.|[^\"\\\\])*\"|[^\\s\"]+)\\s+(<<)((?i:(?:javascript|js|mjs|cjs|node)))\\s*$",
-      "beginCaptures": {
-        "1": { "name": "keyword.control.minecode-e2e" },
-        "2": { "name": "string.unquoted.filename.minecode-e2e" },
-        "3": { "name": "keyword.operator.heredoc.minecode-e2e" },
-        "4": { "name": "entity.name.tag.heredoc.minecode-e2e" }
-      },
-      "contentName": "meta.embedded.block.javascript",
-      "end": "^(\\4)$",
-      "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } },
-      "patterns": [{ "include": "source.js" }]
-    },
-    {
-      "begin": "^\\s*(file)\\s+(\"(?:\\\\.|[^\"\\\\])*\"|[^\\s\"]+)\\s+(<<)((?i:(?:javascriptreact|jsx)))\\s*$",
-      "beginCaptures": {
-        "1": { "name": "keyword.control.minecode-e2e" },
-        "2": { "name": "string.unquoted.filename.minecode-e2e" },
-        "3": { "name": "keyword.operator.heredoc.minecode-e2e" },
-        "4": { "name": "entity.name.tag.heredoc.minecode-e2e" }
-      },
-      "contentName": "meta.embedded.block.jsx",
-      "end": "^(\\4)$",
-      "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } },
-      "patterns": [{ "include": "source.js.jsx" }]
-    },
-    {
-      "begin": "^\\s*(file)\\s+(\"(?:\\\\.|[^\"\\\\])*\"|[^\\s\"]+)\\s+(<<)((?i:(?:typescript|ts|mts|cts)))\\s*$",
-      "beginCaptures": {
-        "1": { "name": "keyword.control.minecode-e2e" },
-        "2": { "name": "string.unquoted.filename.minecode-e2e" },
-        "3": { "name": "keyword.operator.heredoc.minecode-e2e" },
-        "4": { "name": "entity.name.tag.heredoc.minecode-e2e" }
-      },
-      "contentName": "meta.embedded.block.typescript",
-      "end": "^(\\4)$",
-      "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } },
-      "patterns": [{ "include": "source.ts" }]
-    },
-    {
-      "begin": "^\\s*(file)\\s+(\"(?:\\\\.|[^\"\\\\])*\"|[^\\s\"]+)\\s+(<<)((?i:(?:typescriptreact|tsx)))\\s*$",
-      "beginCaptures": {
-        "1": { "name": "keyword.control.minecode-e2e" },
-        "2": { "name": "string.unquoted.filename.minecode-e2e" },
-        "3": { "name": "keyword.operator.heredoc.minecode-e2e" },
-        "4": { "name": "entity.name.tag.heredoc.minecode-e2e" }
-      },
-      "contentName": "meta.embedded.block.tsx",
-      "end": "^(\\4)$",
-      "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } },
-      "patterns": [{ "include": "source.tsx" }]
-    },
-    {
-      "begin": "^\\s*(file)\\s+(\"(?:\\\\.|[^\"\\\\])*\"|[^\\s\"]+)\\s+(<<)((?i:(?:python|py|python3)))\\s*$",
-      "beginCaptures": {
-        "1": { "name": "keyword.control.minecode-e2e" },
-        "2": { "name": "string.unquoted.filename.minecode-e2e" },
-        "3": { "name": "keyword.operator.heredoc.minecode-e2e" },
-        "4": { "name": "entity.name.tag.heredoc.minecode-e2e" }
-      },
-      "contentName": "meta.embedded.block.python",
-      "end": "^(\\4)$",
-      "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } },
-      "patterns": [{ "include": "source.python" }]
-    },
-    {
-      "begin": "^\\s*(file)\\s+(\"(?:\\\\.|[^\"\\\\])*\"|[^\\s\"]+)\\s+(<<)((?i:(?:ruby|rb)))\\s*$",
-      "beginCaptures": {
-        "1": { "name": "keyword.control.minecode-e2e" },
-        "2": { "name": "string.unquoted.filename.minecode-e2e" },
-        "3": { "name": "keyword.operator.heredoc.minecode-e2e" },
-        "4": { "name": "entity.name.tag.heredoc.minecode-e2e" }
-      },
-      "contentName": "meta.embedded.block.ruby",
-      "end": "^(\\4)$",
-      "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } },
-      "patterns": [{ "include": "source.ruby" }]
-    },
-    {
-      "begin": "^\\s*(file)\\s+(\"(?:\\\\.|[^\"\\\\])*\"|[^\\s\"]+)\\s+(<<)((?i:(?:rust|rs)))\\s*$",
-      "beginCaptures": {
-        "1": { "name": "keyword.control.minecode-e2e" },
-        "2": { "name": "string.unquoted.filename.minecode-e2e" },
-        "3": { "name": "keyword.operator.heredoc.minecode-e2e" },
-        "4": { "name": "entity.name.tag.heredoc.minecode-e2e" }
-      },
-      "contentName": "meta.embedded.block.rust",
-      "end": "^(\\4)$",
-      "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } },
-      "patterns": [{ "include": "source.rust" }]
-    },
-    {
-      "begin": "^\\s*(file)\\s+(\"(?:\\\\.|[^\"\\\\])*\"|[^\\s\"]+)\\s+(<<)((?i:go))\\s*$",
-      "beginCaptures": {
-        "1": { "name": "keyword.control.minecode-e2e" },
-        "2": { "name": "string.unquoted.filename.minecode-e2e" },
-        "3": { "name": "keyword.operator.heredoc.minecode-e2e" },
-        "4": { "name": "entity.name.tag.heredoc.minecode-e2e" }
-      },
-      "contentName": "meta.embedded.block.go",
-      "end": "^(\\4)$",
-      "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } },
-      "patterns": [{ "include": "source.go" }]
-    },
-    {
-      "begin": "^\\s*(file)\\s+(\"(?:\\\\.|[^\"\\\\])*\"|[^\\s\"]+)\\s+(<<)((?i:(?:h|c)))\\s*$",
-      "beginCaptures": {
-        "1": { "name": "keyword.control.minecode-e2e" },
-        "2": { "name": "string.unquoted.filename.minecode-e2e" },
-        "3": { "name": "keyword.operator.heredoc.minecode-e2e" },
-        "4": { "name": "entity.name.tag.heredoc.minecode-e2e" }
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
       },
       "contentName": "meta.embedded.block.c",
       "end": "^(\\4)$",
-      "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } },
-      "patterns": [{ "include": "source.c" }]
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.c"}]
     },
     {
-      "begin": "^\\s*(file)\\s+(\"(?:\\\\.|[^\"\\\\])*\"|[^\\s\"]+)\\s+(<<)((?i:(?:cpp|cc|cxx|hpp|hxx)))\\s*$",
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:Agent|chatagent)))\\s*$",
       "beginCaptures": {
-        "1": { "name": "keyword.control.minecode-e2e" },
-        "2": { "name": "string.unquoted.filename.minecode-e2e" },
-        "3": { "name": "keyword.operator.heredoc.minecode-e2e" },
-        "4": { "name": "entity.name.tag.heredoc.minecode-e2e" }
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.chatagent",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "text.html.markdown.prompt"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:clj|cljc|cljs|cljx|clojure|edn)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.clojure",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.clojure"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:coffee|coffeescript|cson|iced)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.coffeescript",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.coffee"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:cc|ccm|cpp|cppm|cxx|cxxm|hh|hpp|hxx|ii|inl|ino|ipp|ixx|mpp|mxx|tpp|txx)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
       },
       "contentName": "meta.embedded.block.cpp",
       "end": "^(\\4)$",
-      "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } },
-      "patterns": [{ "include": "source.cpp" }]
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.cpp"}]
     },
     {
-      "begin": "^\\s*(file)\\s+(\"(?:\\\\.|[^\"\\\\])*\"|[^\\s\"]+)\\s+(<<)((?i:cs))\\s*$",
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:cpp_embedded_latex)))\\s*$",
       "beginCaptures": {
-        "1": { "name": "keyword.control.minecode-e2e" },
-        "2": { "name": "string.unquoted.filename.minecode-e2e" },
-        "3": { "name": "keyword.operator.heredoc.minecode-e2e" },
-        "4": { "name": "entity.name.tag.heredoc.minecode-e2e" }
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.cpp_embedded_latex",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.cpp.embedded.latex"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:cake|cs|csharp|csx)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
       },
       "contentName": "meta.embedded.block.csharp",
       "end": "^(\\4)$",
-      "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } },
-      "patterns": [{ "include": "source.cs" }]
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.cs"}]
     },
     {
-      "begin": "^\\s*(file)\\s+(\"(?:\\\\.|[^\"\\\\])*\"|[^\\s\"]+)\\s+(<<)((?i:java))\\s*$",
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:css)))\\s*$",
       "beginCaptures": {
-        "1": { "name": "keyword.control.minecode-e2e" },
-        "2": { "name": "string.unquoted.filename.minecode-e2e" },
-        "3": { "name": "keyword.operator.heredoc.minecode-e2e" },
-        "4": { "name": "entity.name.tag.heredoc.minecode-e2e" }
-      },
-      "contentName": "meta.embedded.block.java",
-      "end": "^(\\4)$",
-      "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } },
-      "patterns": [{ "include": "source.java" }]
-    },
-    {
-      "begin": "^\\s*(file)\\s+(\"(?:\\\\.|[^\"\\\\])*\"|[^\\s\"]+)\\s+(<<)((?i:swift))\\s*$",
-      "beginCaptures": {
-        "1": { "name": "keyword.control.minecode-e2e" },
-        "2": { "name": "string.unquoted.filename.minecode-e2e" },
-        "3": { "name": "keyword.operator.heredoc.minecode-e2e" },
-        "4": { "name": "entity.name.tag.heredoc.minecode-e2e" }
-      },
-      "contentName": "meta.embedded.block.swift",
-      "end": "^(\\4)$",
-      "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } },
-      "patterns": [{ "include": "source.swift" }]
-    },
-    {
-      "begin": "^\\s*(file)\\s+(\"(?:\\\\.|[^\"\\\\])*\"|[^\\s\"]+)\\s+(<<)((?i:(?:html|htm)))\\s*$",
-      "beginCaptures": {
-        "1": { "name": "keyword.control.minecode-e2e" },
-        "2": { "name": "string.unquoted.filename.minecode-e2e" },
-        "3": { "name": "keyword.operator.heredoc.minecode-e2e" },
-        "4": { "name": "entity.name.tag.heredoc.minecode-e2e" }
-      },
-      "contentName": "meta.embedded.block.html",
-      "end": "^(\\4)$",
-      "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } },
-      "patterns": [{ "include": "text.html.basic" }]
-    },
-    {
-      "begin": "^\\s*(file)\\s+(\"(?:\\\\.|[^\"\\\\])*\"|[^\\s\"]+)\\s+(<<)((?i:css))\\s*$",
-      "beginCaptures": {
-        "1": { "name": "keyword.control.minecode-e2e" },
-        "2": { "name": "string.unquoted.filename.minecode-e2e" },
-        "3": { "name": "keyword.operator.heredoc.minecode-e2e" },
-        "4": { "name": "entity.name.tag.heredoc.minecode-e2e" }
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
       },
       "contentName": "meta.embedded.block.css",
       "end": "^(\\4)$",
-      "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } },
-      "patterns": [{ "include": "source.css" }]
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.css"}]
     },
     {
-      "begin": "^\\s*(file)\\s+(\"(?:\\\\.|[^\"\\\\])*\"|[^\\s\"]+)\\s+(<<)((?i:scss))\\s*$",
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:cu|cudacpp|cuh)))\\s*$",
       "beginCaptures": {
-        "1": { "name": "keyword.control.minecode-e2e" },
-        "2": { "name": "string.unquoted.filename.minecode-e2e" },
-        "3": { "name": "keyword.operator.heredoc.minecode-e2e" },
-        "4": { "name": "entity.name.tag.heredoc.minecode-e2e" }
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
       },
-      "contentName": "meta.embedded.block.scss",
+      "contentName": "meta.embedded.block.cuda-cpp",
       "end": "^(\\4)$",
-      "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } },
-      "patterns": [{ "include": "source.css.scss" }]
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.cuda-cpp"}]
     },
     {
-      "begin": "^\\s*(file)\\s+(\"(?:\\\\.|[^\"\\\\])*\"|[^\\s\"]+)\\s+(<<)((?i:(?:markdown|md)))\\s*$",
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:dart)))\\s*$",
       "beginCaptures": {
-        "1": { "name": "keyword.control.minecode-e2e" },
-        "2": { "name": "string.unquoted.filename.minecode-e2e" },
-        "3": { "name": "keyword.operator.heredoc.minecode-e2e" },
-        "4": { "name": "entity.name.tag.heredoc.minecode-e2e" }
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.dart",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.dart"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:diff|patch|rej)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.diff",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.diff"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:Compose|dockercompose)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.dockercompose",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.yaml"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:Containerfile|Docker|dockerfile)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.dockerfile",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.dockerfile"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:dotenv|env)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.dotenv",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.dotenv"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:fs|fsharp|fsi|fsscript|fsx)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.fsharp",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.fsharp"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:gitcommit)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.git-commit",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "text.git-commit"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:gitrebase)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.git-rebase",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "text.git-rebase"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:go)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.go",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.go"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:gradle|groovy|gvy|jenkinsfile|nf)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.groovy",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.groovy"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:handlebars|hbs|hjs)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.handlebars",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "text.html.handlebars"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:cginc|compute|fx|fxh|hlsl|hlsli|psh|vsh)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.hlsl",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.hlsl"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:asp|aspx|ejs|htm|html|jshtm|jsp|mdoc|rhtml|shtml|volt|xht|xhtml)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.html",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "text.html.derivative"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:gitignore|gitignore_global|ignore|npmignore)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.ignore",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.ignore"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:ini)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.ini",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.ini"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:instructions)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.instructions",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "text.html.markdown.prompt"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:jade|Pug)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.jade",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "text.pug"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:jav|java)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.java",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.java"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:cjs|es6|javascript|js|mjs|node|pac)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.javascript",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.js"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:javascriptreact|jsx)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.jsx",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.js.jsx"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:bowerrc|geojson|har|ipynb|jscsrc|jslintrc|json|jsonld|tsbuildinfo|vuerc|webmanifest)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.json",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.json"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:babelrc|eslintrc|hintrc|jsfmtrc|jshintrc|jsonc|swcrc)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.jsonc",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.json.comments"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:jsonl|ndjson)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.jsonl",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.json.lines"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:jl|julia)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.julia",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.julia"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:ctx|latex|ltx)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.latex",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "text.tex.latex"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:less)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.less",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.css.less"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:log)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.log",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "text.log"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:lua)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.lua",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.lua"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:mak|makefile|mk)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.makefile",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.makefile"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:copilotmd|litcoffee|markdn|markdown|md|mdown|mdtext|mdtxt|mdwn|mkd|mkdn|ron|ronn|workbook)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
       },
       "contentName": "meta.embedded.block.markdown",
       "end": "^(\\4)$",
-      "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } },
-      "patterns": [{ "include": "text.html.markdown" }]
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "text.html.markdown"}]
     },
     {
-      "begin": "^\\s*(file)\\s+(\"(?:\\\\.|[^\"\\\\])*\"|[^\\s\"]+)\\s+(<<)((?i:(?:yaml|yml)))\\s*$",
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:markdownmath)))\\s*$",
       "beginCaptures": {
-        "1": { "name": "keyword.control.minecode-e2e" },
-        "2": { "name": "string.unquoted.filename.minecode-e2e" },
-        "3": { "name": "keyword.operator.heredoc.minecode-e2e" },
-        "4": { "name": "entity.name.tag.heredoc.minecode-e2e" }
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
       },
-      "contentName": "meta.embedded.block.yaml",
+      "contentName": "meta.embedded.block.markdown-math",
       "end": "^(\\4)$",
-      "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } },
-      "patterns": [{ "include": "source.yaml" }]
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "text.html.markdown.math"}]
     },
     {
-      "begin": "^\\s*(file)\\s+(\"(?:\\\\.|[^\"\\\\])*\"|[^\\s\"]+)\\s+(<<)((?i:toml))\\s*$",
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:markdown_latex_combined)))\\s*$",
       "beginCaptures": {
-        "1": { "name": "keyword.control.minecode-e2e" },
-        "2": { "name": "string.unquoted.filename.minecode-e2e" },
-        "3": { "name": "keyword.operator.heredoc.minecode-e2e" },
-        "4": { "name": "entity.name.tag.heredoc.minecode-e2e" }
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
       },
-      "contentName": "meta.embedded.block.toml",
+      "contentName": "meta.embedded.block.markdown_latex_combined",
       "end": "^(\\4)$",
-      "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } },
-      "patterns": [{ "include": "source.toml" }]
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "text.tex.markdown_latex_combined"}]
     },
     {
-      "begin": "^\\s*(file)\\s+(\"(?:\\\\.|[^\"\\\\])*\"|[^\\s\"]+)\\s+(<<)((?i:(?:shellscript|shell|bash|zsh|sh)))\\s*$",
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:m|objc|objectivec)))\\s*$",
       "beginCaptures": {
-        "1": { "name": "keyword.control.minecode-e2e" },
-        "2": { "name": "string.unquoted.filename.minecode-e2e" },
-        "3": { "name": "keyword.operator.heredoc.minecode-e2e" },
-        "4": { "name": "entity.name.tag.heredoc.minecode-e2e" }
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.objective-c",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.objc"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:mm|objcpp|objectivecpp)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.objective-cpp",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.objcpp"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:perl|pl|pm|pod|psgi|t)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.perl",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.perl"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:ctp|php|php4|php5|phtml)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.php",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.php"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:powershell|ps|ps1|psd1|psm1|psrc|pssc|pwsh)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.powershell",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.powershell"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:prompt)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.prompt",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "text.html.markdown.prompt"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:cfg|conf|directory|editorconfig|gitattributes|gitconfig|gitmodules|npmrc|properties|repo)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.properties",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.ini"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:cpy|gyp|gypi|ipy|py|pyi|pyt|python|python3|pyw|rpy)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.python",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.python"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:r|Rhistory|Rprofile|rt)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.r",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.r"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:nqp|p6|Perl6|pl6|pm6|raku|rakudoc|rakumod|rakutest)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.raku",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.perl.6"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:cshtml|razor)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.razor",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "text.html.cshtml"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:restructuredtext|rst)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.restructuredtext",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.rst"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:erb|gemspec|podspec|rake|rb|rbi|rbx|rjs|ru|ruby)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.ruby",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.ruby"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:rs|rust)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.rust",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.rust"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:scss)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.scss",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.css.scss"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:searchresult)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.search-result",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "text.searchResult"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:shader|shaderlab)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.shaderlab",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.shaderlab"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:bash|bash_aliases|bash_login|bash_logout|bash_profile|bashrc|csh|cshrc|ebuild|eclass|fish|ksh|profile|sh|shell|shellscript|tcshrc|xprofile|xsession|xsessionrc|yash_profile|yashrc|zlogin|zlogout|zprofile|zsh|zshenv|zshrc)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
       },
       "contentName": "meta.embedded.block.shell",
       "end": "^(\\4)$",
-      "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } },
-      "patterns": [{ "include": "source.shell" }]
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.shell"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:skill)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.skill",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "text.html.markdown.prompt"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:snippets)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.snippets",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.json.comments.snippets"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:dsql|sql)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.sql",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.sql"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:swift)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.swift",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.swift"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:bbx|cbx|cls|sty|tex)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.tex",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "text.tex"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:toml)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.toml",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.toml"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:cts|mts|ts|typescript)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.typescript",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.ts"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:tsx|typescriptreact)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.tsx",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.tsx"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:bas|brs|vb|vba|vbs)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.vb",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.asp.vb.net"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:ascx|atom|axaml|axml|bpmn|cpt|csl|csproj|dita|ditamap|dtd|dtml|ent|fsproj|fxml|iml|isml|jmx|launch|menu|mod|mxml|nuspec|opml|owl|proj|props|pt|publishsettings|pubxml|rbxlx|rbxmx|rdf|rng|rss|shproj|slnx|storyboard|svg|targets|tld|tmx|vbproj|vcxproj|wixproj|wsdl|wxi|wxl|wxs|xaml|xbl|xib|xlf|xliff|xml|xoml|xpdl|xsd|xul)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.xml",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "text.xml"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:xsl|xslt)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.xsl",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "text.xml.xsl"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:cff|eyaml|eyml|winget|yaml|yml)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.yaml",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.yaml"}]
+    },
+    {
+      "begin": "^\\s*(file)\\s+(\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|[^\\s\\\"]+)\\s+(<<)((?i:(?:zig)))\\s*$",
+      "beginCaptures": {
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
+      },
+      "contentName": "meta.embedded.block.zig",
+      "end": "^(\\4)$",
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.zig"}]
     },
     {
       "begin": "^\\s*(file)\\s+(\"(?:\\\\.|[^\"\\\\])*\"|[^\\s\"]+)\\s+(<<)([A-Za-z_][A-Za-z_0-9]*)\\s*$",
       "beginCaptures": {
-        "1": { "name": "keyword.control.minecode-e2e" },
-        "2": { "name": "string.unquoted.filename.minecode-e2e" },
-        "3": { "name": "keyword.operator.heredoc.minecode-e2e" },
-        "4": { "name": "entity.name.tag.heredoc.minecode-e2e" }
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "string.unquoted.filename.minecode-e2e"},
+        "3": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "4": {"name": "entity.name.tag.heredoc.minecode-e2e"}
       },
       "contentName": "string.unquoted.heredoc.minecode-e2e",
       "end": "^(\\4)$",
-      "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } }
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}}
     },
     {
       "begin": "^\\s*(sh)\\s+(<<)([A-Za-z_][A-Za-z_0-9]*)\\s*$",
       "beginCaptures": {
-        "1": { "name": "keyword.control.minecode-e2e" },
-        "2": { "name": "keyword.operator.heredoc.minecode-e2e" },
-        "3": { "name": "entity.name.tag.heredoc.minecode-e2e" }
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "keyword.operator.heredoc.minecode-e2e"},
+        "3": {"name": "entity.name.tag.heredoc.minecode-e2e"}
       },
       "contentName": "meta.embedded.block.shell",
       "end": "^\\s*(\\3)\\s*$",
-      "endCaptures": { "1": { "name": "entity.name.tag.heredoc.minecode-e2e" } },
-      "patterns": [{ "include": "source.shell" }]
+      "endCaptures": {"1": {"name": "entity.name.tag.heredoc.minecode-e2e"}},
+      "patterns": [{"include": "source.shell"}]
     },
     {
       "begin": "^\\s*(settings)(?=\\s|$)",
-      "beginCaptures": { "1": { "name": "keyword.control.minecode-e2e" } },
+      "beginCaptures": {"1": {"name": "keyword.control.minecode-e2e"}},
       "end": "$",
-      "patterns": [{ "include": "source.json" }]
+      "patterns": [{"include": "source.json"}]
     },
     {
       "begin": "^\\s*(type)(?=\\s|$)",
-      "beginCaptures": { "1": { "name": "keyword.control.minecode-e2e" } },
+      "beginCaptures": {"1": {"name": "keyword.control.minecode-e2e"}},
       "end": "$",
       "patterns": [
-        { "include": "#string" },
+        {"include": "#string"},
         {
           "name": "constant.language.key.minecode-e2e",
           "match": "(?i)(?<!\\S)(?:(?:(?:ctrl|shift|alt)\\+)*(?:up|down|left|right|home|end|insert|delete|pageup|pagedown|f(?:1[0-2]|[1-9]))|ctrl\\+(?:[a-z]|space)|alt\\+[a-z0-9]|(?:shift\\+)?tab|enter|esc(?:ape)?|backspace|space)(?=\\s|$)"
@@ -350,33 +1010,24 @@
     {
       "begin": "^\\s*(expect(?:-not)?)\\s+([a-z][a-z-]*)(\\()",
       "beginCaptures": {
-        "1": { "name": "keyword.control.minecode-e2e" },
-        "2": { "name": "support.function.subject.minecode-e2e" },
-        "3": { "name": "punctuation.section.arguments.begin.minecode-e2e" }
+        "1": {"name": "keyword.control.minecode-e2e"},
+        "2": {"name": "support.function.subject.minecode-e2e"},
+        "3": {"name": "punctuation.section.arguments.begin.minecode-e2e"}
       },
       "end": "(\\))|$",
-      "endCaptures": { "1": { "name": "punctuation.section.arguments.end.minecode-e2e" } },
-      "patterns": [{ "include": "#string" }, { "include": "#locator" }]
+      "endCaptures": {"1": {"name": "punctuation.section.arguments.end.minecode-e2e"}},
+      "patterns": [{"include": "#string"}, {"include": "#locator"}]
     },
     {
       "begin": "^\\s*(scroll)(?=\\s|$)",
-      "beginCaptures": { "1": { "name": "keyword.control.minecode-e2e" } },
+      "beginCaptures": {"1": {"name": "keyword.control.minecode-e2e"}},
       "end": "$",
       "patterns": [
-        { "include": "#string" },
-        { "include": "#locator" },
-        {
-          "name": "constant.language.direction.minecode-e2e",
-          "match": "(?<!\\S)(?:up|down|left|right)(?=\\s|$)"
-        },
-        {
-          "name": "variable.parameter.option.minecode-e2e",
-          "match": "(?<!\\S)--timeout(?=\\s|$)"
-        },
-        {
-          "name": "constant.numeric.minecode-e2e",
-          "match": "(?<!\\S)[0-9]+(?:\\.[0-9]+)?(?=\\s|$)"
-        }
+        {"include": "#string"},
+        {"include": "#locator"},
+        {"name": "constant.language.direction.minecode-e2e", "match": "(?<!\\S)(?:up|down|left|right)(?=\\s|$)"},
+        {"name": "variable.parameter.option.minecode-e2e", "match": "(?<!\\S)--timeout(?=\\s|$)"},
+        {"name": "constant.numeric.minecode-e2e", "match": "(?<!\\S)[0-9]+(?:\\.[0-9]+)?(?=\\s|$)"}
       ]
     },
     {
@@ -391,26 +1042,20 @@
       "name": "constant.language.cursor-style.minecode-e2e",
       "match": "(?<=has-cursor)\\s+\\K\\.(?:default|(?:(?:steady|blinking)-)?(?:bar|block|underline))(?=\\s|$)"
     },
-    { "include": "#string" },
-    { "include": "#locator" },
+    {"include": "#string"},
+    {"include": "#locator"},
     {
       "name": "variable.parameter.option.minecode-e2e",
       "match": "(?<!\\S)--(?:cols|rows|session|no-workspace|shell|git-pager|proposed-api|timeout|right|right-of|count|bg|fg)(?=\\s|$)"
     },
-    {
-      "name": "constant.numeric.minecode-e2e",
-      "match": "(?<!\\S)[0-9]+(?:\\.[0-9]+)?(?=\\s|$)"
-    }
+    {"name": "constant.numeric.minecode-e2e", "match": "(?<!\\S)[0-9]+(?:\\.[0-9]+)?(?=\\s|$)"}
   ],
   "repository": {
     "string": {
       "name": "string.quoted.double.minecode-e2e",
       "begin": "\"",
       "end": "\"|$",
-      "patterns": [{
-        "name": "constant.character.escape.minecode-e2e",
-        "match": "\\\\(?:[\"\\\\/bfnrt]|u[0-9A-Fa-f]{4})"
-      }]
+      "patterns": [{"name": "constant.character.escape.minecode-e2e", "match": "\\\\(?:[\"\\\\/bfnrt]|u[0-9A-Fa-f]{4})"}]
     },
     "locator": {
       "patterns": [
@@ -422,10 +1067,7 @@
           "name": "variable.parameter.filter.minecode-e2e",
           "match": "(?<![^\\s,(])(?:ltrb|on-row|exclude-row|text)(?=\\s*=)"
         },
-        {
-          "name": "constant.numeric.minecode-e2e",
-          "match": "(?<=[=\\[,])[0-9]+(?=[,\\]\\s)]|$)"
-        }
+        {"name": "constant.numeric.minecode-e2e", "match": "(?<=[=\\[,])[0-9]+(?=[,\\]\\s)]|$)"}
       ]
     }
   }

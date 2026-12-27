@@ -29,10 +29,11 @@ watch_log: Str = "",
 remembered: std.StringHashMapUnmanaged(Str) = .empty,
 launches: usize = 0,
 track: bool = false,
+script_path: Str,
 at: *dsl.Location,
 case_deadline: i64,
 
-pub fn run(a: Allocator, io: Io, env: *const std.process.Environ.Map, root: Str, launcher: Str, artifacts: Str, smoke_name: Str, dependencies: ?Str, native_only: bool, timeout_ms: u32, steps: []const Step, at: *dsl.Location) !void {
+pub fn run(a: Allocator, io: Io, env: *const std.process.Environ.Map, root: Str, launcher: Str, artifacts: Str, script_path: Str, smoke_name: Str, dependencies: ?Str, native_only: bool, timeout_ms: u32, steps: []const Step, at: *dsl.Location) !void {
     const case_deadline = now(io) + @as(i64, timeout_ms);
     var f = try fixture.Fixture.init(a, io, env, root, launcher, artifacts);
     if (native_only) try f.excludeJavascriptRuntimesFromLauncherPath();
@@ -41,7 +42,7 @@ pub fn run(a: Allocator, io: Io, env: *const std.process.Environ.Map, root: Str,
     const browser = eq(smoke_name, "simple-browser");
     if (browser) try site.start(&f, steps);
     defer if (browser) site.stop(io);
-    var r = Runner{ .f = &f, .at = at, .case_deadline = case_deadline };
+    var r = Runner{ .f = &f, .at = at, .case_deadline = case_deadline, .script_path = script_path };
     defer if (r.app) |app| app.deinit();
     defer r.stopWatch() catch |err| std.debug.print("Error closing fswatch: {s}\n", .{@errorName(err)});
     errdefer if (r.app) |app| app.dump() catch |err| std.debug.print("Error writing terminal dump: {s}\n", .{@errorName(err)});
@@ -182,11 +183,105 @@ fn executeStep(r: *Runner, s: Step, children: []const Step) !void {
 fn checkedRoot(f: *fixture.Fixture, name: Str) ![:0]const u8 {
     return cwd().realPathFileAlloc(f.io, try fixture.checked(f.a, f.io, f.root, name), f.a);
 }
+const FileOperand = struct { path: Str, fixture: bool };
+
+fn resolveFileOperand(a: Allocator, f: *fixture.Fixture, script_path: Str, reference: Str) !FileOperand {
+    if (reference.len == 0 or reference[0] == '/' or reference[0] == '\\' or mem.findScalar(u8, reference, ':') != null or mem.findScalar(u8, reference, 0) != null) return error.InvalidFileReference;
+    if (dsl.pathName(reference)) |_| {
+        if (f.file(a, reference)) |path| return .{ .path = path, .fixture = true } else |_| {}
+    } else |_| {}
+    const dir = std.fs.path.dirname(script_path) orelse ".";
+    return .{ .path = try join(a, &.{ dir, reference }), .fixture = false };
+}
+
+fn loadStaticOperand(a: Allocator, f: *fixture.Fixture, script_path: Str, operand: dsl.Operand) !Str {
+    return switch (operand) {
+        .text => |text| text,
+        .file => |reference| blk: {
+            const resolved = try resolveFileOperand(a, f, script_path, reference);
+            break :blk (try fixture.read(a, f.io, resolved.path)) orelse return error.MissingOperandFile;
+        },
+        else => error.InvalidComparison,
+    };
+}
+
+const HighlightGoal = struct { locator: dsl.Locator, snapshot: dsl.Operand };
+
+fn highlightGoal(comparison: dsl.Comparison) ?HighlightGoal {
+    if (comparison.left == .highlights) {
+        if (comparison.right.len != 1) return null;
+        return .{ .locator = comparison.left.highlights, .snapshot = comparison.right[0] };
+    }
+    if (comparison.right.len == 1 and comparison.right[0] == .highlights) {
+        return .{ .locator = comparison.right[0].highlights, .snapshot = comparison.left };
+    }
+    return null;
+}
+
+fn evalOperand(a: Allocator, r: *Runner, frame: ?screen.Screen, operand: dsl.Operand) !?Str {
+    const f = r.f;
+    return switch (operand) {
+        .text => |text| text,
+        .file => |reference| blk: {
+            const resolved = try resolveFileOperand(a, f, r.script_path, reference);
+            break :blk (try fixture.read(a, f.io, resolved.path)) orelse null;
+        },
+        .clipboard => if (r.app) |app| app.clipboardText() else null,
+        .row => |loc| if (frame) |fr| fr.row(loc) else null,
+        .highlights => error.InvalidComparison,
+    };
+}
+
+fn fileExists(a: Allocator, r: *Runner, reference: Str) !bool {
+    const resolved = try resolveFileOperand(a, r.f, r.script_path, reference);
+    const info = cwd().statFile(r.f.io, resolved.path, .{}) catch |err| switch (err) {
+        error.FileNotFound => return false,
+        else => return err,
+    };
+    return info.kind == .file;
+}
+
+fn matchesComparison(r: *Runner, a: Allocator, frame: ?screen.Screen, comparison: dsl.Comparison, target: ?*const screen.HighlightTarget) !bool {
+    if (target) |goal| return frame.?.matchesHighlightSnapshot(&goal.locator, &goal.snapshot);
+    if (eq(comparison.op, "exists")) {
+        return switch (comparison.left) {
+            .file => |reference| try fileExists(a, r, reference),
+            else => error.InvalidComparison,
+        };
+    }
+    if (comparison.left == .row and eq(comparison.op, "equals") and comparison.right[0] == .text) {
+        const row = (frame orelse return false).row(comparison.left.row) orelse return false;
+        const expected = r.remembered.get(comparison.right[0].text) orelse return false;
+        return eq(row, expected);
+    }
+    const left = try evalOperand(a, r, frame, comparison.left) orelse return false;
+    if (eq(comparison.op, "equals")) {
+        const right = try evalOperand(a, r, frame, comparison.right[0]) orelse return false;
+        return eq(left, right);
+    }
+    for (comparison.right) |operand| {
+        const right = try evalOperand(a, r, frame, operand) orelse return false;
+        if (eq(comparison.op, "matches")) {
+            if (!try dsl.matches(right, left)) return false;
+        } else if (mem.find(u8, left, right) == null) return false;
+    }
+    return true;
+}
+
 fn wait(r: *Runner, s: Step, children: []const Step, deadline: i64) !void {
     const f = r.f;
     var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer scratch.deinit();
     const a = scratch.allocator();
+    var snapshot_arena = std.heap.ArenaAllocator.init(f.a);
+    defer snapshot_arena.deinit();
+    var highlight_target: ?screen.HighlightTarget = null;
+    if (s.cmd == .compare) {
+        if (highlightGoal(s.comparison.?)) |goal| {
+            const data = try loadStaticOperand(a, f, r.script_path, goal.snapshot);
+            highlight_target = .{ .locator = goal.locator, .snapshot = try screen.parseHighlightSnapshot(snapshot_arena.allocator(), data) };
+        }
+    }
     while (now(f.io) < deadline) {
         _ = scratch.reset(.retain_capacity);
         var frame: ?screen.Screen = null;
@@ -212,22 +307,24 @@ fn wait(r: *Runner, s: Step, children: []const Step, deadline: i64) !void {
             },
             .@"expect-all" => {
                 for (children) |child| {
-                    if (try r.matches(a, frame, child) == child.negated) {
+                    if (try r.matches(a, frame, child, null) == child.negated) {
                         r.at.* = .{ .line = child.line, .source = child.source };
                         break;
                     }
                 } else return;
             },
-            else => if (try r.matches(a, frame, s) != s.negated) return,
+            else => if (try r.matches(a, frame, s, if (highlight_target) |*value| value else null) != s.negated) return,
         }
         if (frame == null) try Io.sleep(f.io, .fromMilliseconds(30), .awake);
     }
-    if (s.cmd == .file_check) {
-        const data = (try fixture.read(a, f.io, try f.file(a, s.args[0]))) orelse "<missing>";
-        const observed = try std.fmt.allocPrint(a, "{s} = {f}\n", .{ s.args[0], std.zig.fmtString(data[0..@min(512, data.len)]) });
+    if (s.cmd == .compare) if (s.comparison.?.left == .file) {
+        const reference = s.comparison.?.left.file;
+        const resolved = resolveFileOperand(a, f, r.script_path, reference) catch null;
+        const data = if (resolved) |loc| (try fixture.read(a, f.io, loc.path)) orelse "<missing>" else "<missing>";
+        const observed = try std.fmt.allocPrint(a, "{s} = {f}\n", .{ reference, std.zig.fmtString(data[0..@min(512, data.len)]) });
         std.debug.print("{s}", .{observed});
         try fixture.write(f.io, try join(a, &.{ f.artifacts, "observed.txt" }), observed);
-    }
+    };
     return error.AssertionTimeout;
 }
 
@@ -251,7 +348,7 @@ fn settleScroll(r: *Runner, deadline: i64) !void {
     return error.AssertionTimeout;
 }
 
-fn matches(r: *Runner, a: Allocator, frame: ?screen.Screen, s: Step) !bool {
+fn matches(r: *Runner, a: Allocator, frame: ?screen.Screen, s: Step, target: ?*const screen.HighlightTarget) !bool {
     const f = r.f;
     const v = s.args;
     // A negative SCM check still needs a visible, expanded target.
@@ -262,35 +359,7 @@ fn matches(r: *Runner, a: Allocator, frame: ?screen.Screen, s: Step) !bool {
     };
     switch (s.cmd) {
         .screen, .cursor => return frame.?.matches(s),
-        .row_check => return eq(frame.?.row(s.loc) orelse return false, r.remembered.get(v[2]).?),
-        .clipboard_check => {
-            const clipboard = r.app.?.clipboardText() orelse return false;
-            if (eq(v[0], "equals")) return eq(clipboard, v[1]);
-            for (v[1..]) |needle| {
-                if (eq(v[0], "matches")) {
-                    if (!try dsl.matches(needle, clipboard)) return false;
-                } else if (mem.find(u8, clipboard, needle) == null) return false;
-            }
-            return true;
-        },
-        .file_check => {
-            const file = try f.file(a, v[0]);
-            if (eq(v[1], "exists")) {
-                const info = cwd().statFile(f.io, file, .{}) catch |err| switch (err) {
-                    error.FileNotFound => return false,
-                    else => return err,
-                };
-                return info.kind == .file;
-            }
-            const data = (try fixture.read(a, f.io, file)) orelse return false;
-            if (eq(v[1], "equals")) return eq(data, v[2]);
-            for (v[2..]) |needle| {
-                if (eq(v[1], "matches")) {
-                    if (!try dsl.matches(needle, data)) return false;
-                } else if (mem.find(u8, data, needle) == null) return false;
-            }
-            return true;
-        },
+        .compare => return matchesComparison(r, a, frame, s.comparison.?, target),
         .@"extension-host" => {
             const file = try f.file(a, "logs/main.log");
             const data = (try fixture.read(a, f.io, file)) orelse return false;

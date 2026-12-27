@@ -168,10 +168,17 @@ EOL formatting (`editor-guide-settings`), the SCM hunk workflow
 
 Open the repository folder in Minecode to highlight `.e2e` files with the
 [workspace grammar](../../.minecode/extensions/minecode-e2e/syntaxes/minecode-e2e.tmLanguage.json).
-A `file` heredoc tag naming a bundled language (`JSON`, `MD`, `ZIG`, `CS`, `TS`,
-`PY`, `RUBY`, `RUST`, `SWIFT`, `TOML`, `YAML`, `SH`, etc., case-insensitively)
-highlights the body with that language's grammar until the delimiter line;
-other tags keep the plain heredoc scope.
+A `file` heredoc tag naming any built-in language (`JSON`, `MD`, `ZIG`, `CS`,
+`TS`, `PY`, `RUBY`, `RUST`, `SWIFT`, `TOML`, `YAML`, `SH`, etc.,
+case-insensitively) highlights the body with that language's grammar until the
+delimiter line; other tags keep the plain heredoc scope. The grammar is
+generated from the pinned built-in extension language contributions and their
+aliases/file extensions:
+
+```sh
+python3 scripts/e2e/generate_e2e_grammar.py
+python3 scripts/e2e/generate_e2e_grammar.py --check
+```
 
 - Blank lines and lines starting with `#` are ignored.
 - A subject call identifies what an assertion observes. Put its argument inside parentheses and its comparison after the closing parenthesis. Other arguments are whitespace-separated. Use double-quoted JSON strings for
@@ -310,7 +317,22 @@ implicit shutdown at the end of a script waits up to 10 seconds.
 | `expect clipboard() matches "pattern" ["more"...]` | Wait for all regular expressions to match the clipboard text. |
 | `expect extension-host() ready` | Wait for installed extension-host readiness. |
 | `expect screen() "child" --right-of "parent"` | Wait for the first child occurrence to be indented farther right than the first parent occurrence. |
+| `highlights(locator) equals file("path")` | Compare rendered line text, foreground colors and font styles against a snapshot JSON file resolved relative to the test script. |
 | `expect row(:2) equals name` | Compare a single row locator with a snapshot saved by `remember-row`. |
+
+Comparison operands are symmetric: either side of `equals`, `contains` or
+`matches` can be a quoted string, `file("path")`, `clipboard()`,
+`row(locator)` or `highlights(locator)`, and both sides use the same parser and
+evaluator. For example, both of these are accepted:
+
+```e2e
+highlights(.editor.content) equals file("../syntax/heredoc-languages.snapshot.json")
+expect file("../syntax/heredoc-languages.snapshot.json") equals highlights(.editor.content)
+```
+
+`file("path")` resolves to the fixture workspace when the path stays inside it
+(including `logs/`), and otherwise relative to the `.e2e` script's directory.
+The same resolution applies to `file(...)` on either side of the operator.
 
 For example, `expect screen(.editor, text="needle") has-cursor .steady-bar` checks
 the insertion point and its shape in the same frame. Use
@@ -318,6 +340,33 @@ the insertion point and its shape in the same frame. Use
 Use `.block`, `.underline`, or `.bar` for a shape, or include the blink mode
 as in `.blinking-block` or `.steady-bar`. The unspecified terminal style is `.default`.
 Use `expect-not screen() has-cursor` to wait for the primary cursor to be hidden.
+
+### Syntax highlighting snapshot
+
+[syntax/heredoc-languages.e2e](syntax/heredoc-languages.e2e) embeds one compact
+multi-line example for every built-in language; it is opened as a file and its
+`file` blocks are never executed. [syntax-highlighting.e2e](cases/syntax-highlighting.e2e)
+opens that file and checks every rendered line, foreground color and font style
+against [syntax/heredoc-languages.snapshot.json](syntax/heredoc-languages.snapshot.json):
+
+```e2e
+highlights(.editor.content) equals file("../syntax/heredoc-languages.snapshot.json")
+```
+
+Snapshot paths use the same `file(...)` operand resolution, so
+`../syntax/heredoc-languages.snapshot.json` resolves relative to the script's
+directory.
+
+The snapshot is recorded once from a real VS Code window using the pinned Dark+
+theme and pinned TextMate grammars (plus the vendored Zig, TOML and YAML
+fallbacks) with editor decorations disabled:
+
+```sh
+node scripts/e2e/record-vscode-highlighting.mjs [--code-bin /path/to/code]
+```
+
+Re-run the recorder after changing the showcase, the `.e2e` grammar, the pinned
+grammars or the theme, and commit the updated snapshot.
 
 ### Screen locators
 

@@ -347,9 +347,8 @@ fn runCase(init: std.process.Init, input: Str) !bool {
     const script = job.script;
     var at: dsl.Location = .{};
     const steps = try dsl.parse(a, script.source, &at);
-    const group = std.fs.path.basename(std.fs.path.dirname(script.path) orelse "");
-    const smoke_case = if (eq(group, "smoke")) script.name else "";
-    @import("runner.zig").run(a, init.io, init.environ_map, job.root, job.launcher, job.artifacts, smoke_case, job.dependencies, job.native_only, job.timeout_ms, steps, &at) catch |err| {
+    const smoke_case = script.name;
+    @import("runner.zig").run(a, init.io, init.environ_map, job.root, job.launcher, job.artifacts, script.path, smoke_case, job.dependencies, job.native_only, job.timeout_ms, steps, &at) catch |err| {
         const message = try std.fmt.allocPrint(a, "FAIL {s}:{d}: {s} ({s})\n", .{ script.path, at.line, at.source, @errorName(err) });
         try fixture.write(init.io, try std.fs.path.join(a, &.{ job.artifacts, "failure.txt" }), message);
         return false;

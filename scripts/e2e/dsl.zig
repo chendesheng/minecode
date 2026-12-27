@@ -119,6 +119,18 @@ pub const Locator = struct {
     }
 };
 const Token = struct { value: Str, quoted: bool = false };
+pub const Operand = union(enum) {
+    text: Str,
+    file: Str,
+    clipboard,
+    row: Locator,
+    highlights: Locator,
+};
+pub const Comparison = struct {
+    left: Operand,
+    op: Str,
+    right: []Operand = &.{},
+};
 const Lexer = struct {
     a: Allocator,
     rest: Str,
@@ -157,6 +169,45 @@ const Lexer = struct {
     fn space(self: *Lexer) !void {
         if (self.rest.len != 0 and !std.ascii.isWhitespace(self.rest[0])) return error.ExpectedWhitespace;
         self.skip();
+    }
+    fn operand(self: *Lexer) !Operand {
+        self.skip();
+        if (starts(self.rest, "file(")) {
+            self.rest = self.rest["file(".len..];
+            const path = try self.token(true);
+            self.skip();
+            if (!self.take(')')) return error.ExpectedClosingParenthesis;
+            if (path.value.len == 0 or path.value[0] == '/' or path.value[0] == '\\' or mem.findScalar(u8, path.value, ':') != null or mem.findScalar(u8, path.value, 0) != null) return error.InvalidFileReference;
+            if (self.rest.len != 0 and !std.ascii.isWhitespace(self.rest[0])) return error.ExpectedWhitespace;
+            return .{ .file = path.value };
+        }
+        if (starts(self.rest, "clipboard(")) {
+            self.rest = self.rest["clipboard(".len..];
+            self.skip();
+            if (!self.take(')')) return error.ExpectedClosingParenthesis;
+            if (self.rest.len != 0 and !std.ascii.isWhitespace(self.rest[0])) return error.ExpectedWhitespace;
+            return .clipboard;
+        }
+        if (starts(self.rest, "row(")) {
+            self.rest = self.rest["row(".len..];
+            var loc: Locator = .{};
+            try self.locator(&loc, true);
+            self.skip();
+            if (!self.take(')')) return error.ExpectedClosingParenthesis;
+            if (self.rest.len != 0 and !std.ascii.isWhitespace(self.rest[0])) return error.ExpectedWhitespace;
+            return .{ .row = loc };
+        }
+        if (starts(self.rest, "highlights(")) {
+            self.rest = self.rest["highlights(".len..];
+            var loc: Locator = .{};
+            try self.locator(&loc, true);
+            self.skip();
+            if (!self.take(')')) return error.ExpectedClosingParenthesis;
+            if (self.rest.len != 0 and !std.ascii.isWhitespace(self.rest[0])) return error.ExpectedWhitespace;
+            return .{ .highlights = loc };
+        }
+        const t = try self.token(false);
+        return .{ .text = t.value };
     }
     fn locator(self: *Lexer, loc: *Locator, enclosed: bool) !void {
         var rect = false;
@@ -213,13 +264,11 @@ pub const Command = enum {
     @"expect-all",
     screen,
     cursor,
+    compare,
     app,
     process,
     children,
     @"extension-host",
-    file_check,
-    row_check,
-    clipboard_check,
     pub fn assertion(c: Command) bool {
         return @backingInt(c) >= @backingInt(Command.screen);
     }
@@ -229,6 +278,7 @@ pub const Step = struct {
     source: Str,
     cmd: Command,
     args: []Str = &.{},
+    comparison: ?Comparison = null,
     loc: Locator = .{},
     negated: bool = false,
     timeout: ?f64 = null,
@@ -305,14 +355,13 @@ fn parseSubject(lex: *Lexer, step: *Step, args: *std.ArrayList(Str)) !void {
     lex.rest = lex.rest[i + 1 ..];
     lex.skip();
     const names = std.StaticStringMap(Command).initComptime(.{
-        .{ "screen", .screen },             .{ "file", .file_check },                  .{ "row", .row_check },
-        .{ "clipboard", .clipboard_check }, .{ "app", .app },                          .{ "children", .children },
-        .{ "process", .process },           .{ "extension-host", .@"extension-host" },
+        .{ "screen", .screen },   .{ "app", .app },                          .{ "children", .children },
+        .{ "process", .process }, .{ "extension-host", .@"extension-host" },
     });
     step.cmd = names.get(name) orelse return error.UnknownSubject;
     switch (step.cmd) {
         .screen => try lex.locator(&step.loc, true),
-        .file_check, .row_check, .process => try args.append(lex.a, (try lex.token(true)).value),
+        .process => try args.append(lex.a, (try lex.token(true)).value),
         else => {},
     }
     lex.skip();
@@ -328,11 +377,94 @@ fn parseSubject(lex: *Lexer, step: *Step, args: *std.ArrayList(Str)) !void {
     }
 }
 
+fn isComparisonStart(s: Str) bool {
+    return starts(s, "file(") or starts(s, "clipboard(") or starts(s, "row(") or starts(s, "highlights(");
+}
+
+fn comparisonHasHighlights(comparison: Comparison) bool {
+    if (comparison.left == .highlights) return true;
+    for (comparison.right) |operand| if (operand == .highlights) return true;
+    return false;
+}
+
+fn validateComparison(step: *Step) !void {
+    const comparison = step.comparison.?;
+    const left = comparison.left;
+    const right = comparison.right;
+    var highlights: usize = if (left == .highlights) 1 else 0;
+    for (right) |operand| if (operand == .highlights) {
+        highlights += 1;
+    };
+    if (highlights > 0) {
+        if (highlights != 1 or !eq(comparison.op, "equals") or right.len != 1) return error.InvalidHighlightComparison;
+        const snapshot = if (left == .highlights) right[0] else left;
+        if (snapshot != .file and snapshot != .text) return error.InvalidHighlightComparison;
+        if (snapshot == .text and snapshot.text.len == 0) return error.InvalidSnapshot;
+        return;
+    }
+    if (eq(comparison.op, "exists")) {
+        if (left != .file or right.len != 0) return error.InvalidComparison;
+        return;
+    }
+    if (eq(comparison.op, "equals")) {
+        if (right.len != 1) return error.InvalidComparison;
+    } else if (eq(comparison.op, "contains")) {
+        if (right.len < 1) return error.InvalidComparison;
+    } else if (eq(comparison.op, "matches")) {
+        if (right.len < 1) return error.InvalidComparison;
+        for (right) |operand| if (operand == .text) {
+            _ = try matches(operand.text, "");
+        };
+    } else return error.InvalidComparison;
+    if (left == .row) {
+        const loc = left.row;
+        const status = if (loc.test_id) |id| eq(id, "status") else false;
+        if (loc.row_number == null and !status) return error.ExpectedSingleRow;
+    }
+}
+
+fn parseComparison(a: Allocator, lex: *Lexer, step: *Step) !void {
+    const left = try lex.operand();
+    if (left == .text) return error.InvalidComparison;
+    const operator = try lex.token(false);
+    if (operator.quoted) return error.InvalidComparison;
+    var right: std.ArrayList(Operand) = .empty;
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    while (lex.rest.len > 0) {
+        lex.skip();
+        if (lex.rest.len == 0) break;
+        if (starts(lex.rest, "--")) {
+            const t = try lex.token(false);
+            if ((try seen.getOrPut(a, t.value)).found_existing) return error.DuplicateOption;
+            try step.option(lex, t.value[2..]);
+            continue;
+        }
+        try right.append(a, try lex.operand());
+    }
+    step.comparison = .{ .left = left, .op = operator.value, .right = right.items };
+    try validateComparison(step);
+}
+
 fn parseLine(a: Allocator, source: Str, line: usize) !Step {
+    var rest = source;
+    var negated = false;
+    if (starts(rest, "expect-not") and rest.len > "expect-not".len and std.ascii.isWhitespace(rest["expect-not".len])) {
+        negated = true;
+        rest = mem.trimStart(u8, rest["expect-not".len..], " \t");
+    } else if (starts(rest, "expect") and rest.len > "expect".len and std.ascii.isWhitespace(rest["expect".len])) {
+        rest = mem.trimStart(u8, rest["expect".len..], " \t");
+    }
+    if (isComparisonStart(rest)) {
+        var lex = Lexer{ .a = a, .rest = rest };
+        var step = Step{ .line = line, .source = source, .cmd = .compare, .negated = negated };
+        try parseComparison(a, &lex, &step);
+        return step;
+    }
     var lex = Lexer{ .a = a, .rest = source };
-    const cmd = (try lex.token(false)).value;
-    var step = Step{ .line = line, .source = source, .cmd = undefined, .negated = eq(cmd, "expect-not") };
+    var step = Step{ .line = line, .source = source, .cmd = undefined };
     var args: std.ArrayList(Str) = .empty;
+    const cmd = (try lex.token(false)).value;
+    step.negated = eq(cmd, "expect-not");
     if (eq(cmd, "expect") or step.negated) try parseSubject(&lex, &step, &args) else {
         step.cmd = std.meta.stringToEnum(Command, cmd) orelse return error.UnknownCommand;
         if (step.cmd.assertion()) return error.ExpectedSubject;
@@ -365,9 +497,6 @@ fn parseLine(a: Allocator, source: Str, line: usize) !Step {
         .launch => true,
         .fswatch, .file, .process, .resize, .@"remember-row" => n == 2,
         .screen, .settings, .@"install-extension", .@"package-fixture", .sh, .app, .children, .@"extension-host" => n == 1,
-        .file_check => n >= 2,
-        .row_check => n == 3,
-        .clipboard_check => n >= 2,
         .cursor => n <= 1,
         .scroll => n == 1 or n == 2,
         else => n == 0,
@@ -380,29 +509,6 @@ fn parseLine(a: Allocator, source: Str, line: usize) !Step {
         },
         .fswatch => for (v) |s| try pathName(s),
         .file => try pathName(v[0]),
-        .file_check => {
-            try pathName(v[0]);
-            if (eq(v[1], "exists")) {
-                if (n != 2) return error.InvalidFileCheck;
-            } else if (eq(v[1], "equals")) {
-                if (n != 3) return error.InvalidFileCheck;
-            } else if (eq(v[1], "contains")) {
-                if (n < 3) return error.InvalidFileCheck;
-            } else if (eq(v[1], "matches")) {
-                if (n < 3) return error.InvalidFileCheck;
-                for (v[2..]) |p| _ = try matches(p, "");
-            } else return error.InvalidFileCheck;
-        },
-        .clipboard_check => {
-            if (eq(v[0], "equals")) {
-                if (n != 2) return error.InvalidClipboardCheck;
-            } else if (eq(v[0], "contains")) {
-                if (n < 2) return error.InvalidClipboardCheck;
-            } else if (eq(v[0], "matches")) {
-                if (n < 2) return error.InvalidClipboardCheck;
-                for (v[1..]) |p| _ = try matches(p, "");
-            } else return error.InvalidClipboardCheck;
-        },
         .@"package-fixture" => if (!try matches("^[a-z0-9-]+$", v[0])) return error.InvalidFixture,
         .@"install-extension" => {
             if (mem.endsWith(u8, v[0], ".vsix")) try pathName(v[0]) else if (!try matches("^[A-Za-z0-9][A-Za-z0-9-]*\\.[A-Za-z0-9][A-Za-z0-9-]*(?:@(?:[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?|prerelease))?$", v[0])) return error.InvalidExtension;
@@ -420,11 +526,6 @@ fn parseLine(a: Allocator, source: Str, line: usize) !Step {
         .scroll => {
             if (!try matches("^(up|down|left|right)$", v[0])) return error.InvalidDirection;
             if (n == 2) step.count = try positive(v[1]);
-        },
-        .row_check => {
-            try step.loc.locatorName(v[0]);
-            const status = if (step.loc.test_id) |id| eq(id, "status") else false;
-            if ((step.loc.row_number == null and !status) or !eq(v[1], "equals")) return error.ExpectedSingleRow;
         },
         .@"remember-row" => {
             if (!try matches("^[A-Za-z_][A-Za-z0-9_-]*$", v[0])) return error.InvalidRowName;
@@ -490,7 +591,10 @@ pub fn parse(a: Allocator, raw: Str, at: *Location) ![]Step {
                 } else return error.UnterminatedHeredoc;
             }
         }
-        if (cmd == .row_check and !remembered.contains(step.args[2])) return error.UnknownRow;
+        if (cmd == .compare) {
+            const comparison = step.comparison.?;
+            if (comparison.left == .row and eq(comparison.op, "equals") and comparison.right.len == 1 and comparison.right[0] == .text and !remembered.contains(comparison.right[0].text)) return error.UnknownRow;
+        }
         if (group) |g| {
             if (cmd == .end) {
                 if (g + 1 == steps.items.len) return error.EmptyGroup;
@@ -498,7 +602,7 @@ pub fn parse(a: Allocator, raw: Str, at: *Location) ![]Step {
                 group = null;
                 continue;
             }
-            if (!cmd.assertion() or step.timeout != null or cmd == .children or cmd == .app) return error.ExpectedGroupAssertion;
+            if (!cmd.assertion() or step.timeout != null or cmd == .children or cmd == .app or (cmd == .compare and comparisonHasHighlights(step.comparison.?))) return error.ExpectedGroupAssertion;
         } else switch (cmd) {
             .end => {
                 if (!watching) return error.UnexpectedEnd;
@@ -520,7 +624,24 @@ pub fn parse(a: Allocator, raw: Str, at: *Location) ![]Step {
             .children => if (active or !launched) return error.RequiresAppExit,
             .process => if (!active and (!launched or step.running())) return error.NoActiveSession,
             .settings, .@"install-extension", .@"package-fixture" => if (active) return error.ActiveSession,
-            .file, .sh, .file_check => {},
+            .file, .sh => {},
+            .compare => {
+                const comparison = step.comparison.?;
+                var needs_app = switch (comparison.left) {
+                    .clipboard, .row, .highlights => true,
+                    else => false,
+                };
+                if (!needs_app) for (comparison.right) |operand| {
+                    switch (operand) {
+                        .clipboard, .row, .highlights => {
+                            needs_app = true;
+                            break;
+                        },
+                        else => {},
+                    }
+                };
+                if (needs_app and !active) return error.NoActiveSession;
+            },
             else => {
                 if (!active) return error.NoActiveSession;
                 if (cmd == .@"remember-row") try remembered.put(a, step.args[0], {});
@@ -575,11 +696,33 @@ test "file assertions cover workspace files and logs paths" {
         \\expect-not file("logs/main.log") matches "bad" "worse" --timeout 5
     , &at);
     try std.testing.expectEqual(@as(usize, 5), steps.len);
-    try std.testing.expect(steps[1].cmd == .file_check and eq(steps[1].args[1], "exists") and steps[1].args.len == 2);
-    try std.testing.expect(steps[2].cmd == .file_check and eq(steps[2].args[1], "equals") and eq(steps[2].args[2], "hello"));
-    try std.testing.expect(steps[3].cmd == .file_check and eq(steps[3].args[1], "contains") and steps[3].args.len == 4);
-    try std.testing.expect(steps[4].negated and steps[4].cmd == .file_check and eq(steps[4].args[0], "logs/main.log") and
-        eq(steps[4].args[1], "matches") and steps[4].args.len == 4 and steps[4].timeout.? == 5);
+    const exists = steps[1].comparison.?;
+    try std.testing.expect(steps[1].cmd == .compare and eq(exists.left.file, "notes.txt") and eq(exists.op, "exists") and exists.right.len == 0);
+    const equals = steps[2].comparison.?;
+    try std.testing.expect(eq(equals.op, "equals") and eq(equals.right[0].text, "hello"));
+    const contains = steps[3].comparison.?;
+    try std.testing.expect(eq(contains.op, "contains") and contains.right.len == 2);
+    const matcher = steps[4].comparison.?;
+    try std.testing.expect(steps[4].negated and eq(matcher.left.file, "logs/main.log") and
+        eq(matcher.op, "matches") and matcher.right.len == 2 and steps[4].timeout.? == 5);
+}
+test "file() operands work for file, clipboard and row comparisons" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var at: Location = .{};
+    const steps = try parse(arena.allocator(),
+        \\launch
+        \\expect file("a.txt") equals file("../expected/a.txt")
+        \\expect clipboard() contains file("expected/clip.txt") "needle"
+        \\remember-row r1 2
+        \\expect row(:2) equals file("expected/row.txt")
+    , &at);
+    const file_equals = steps[1].comparison.?;
+    try std.testing.expect(steps[1].cmd == .compare and eq(file_equals.left.file, "a.txt") and eq(file_equals.right[0].file, "../expected/a.txt"));
+    const clipboard_contains = steps[2].comparison.?;
+    try std.testing.expect(clipboard_contains.left == .clipboard and eq(clipboard_contains.right[0].file, "expected/clip.txt") and eq(clipboard_contains.right[1].text, "needle"));
+    const row_equals = steps[4].comparison.?;
+    try std.testing.expect(row_equals.left == .row and eq(row_equals.right[0].file, "expected/row.txt"));
 }
 test "clipboard assertions mirror file matchers and validation" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -592,9 +735,31 @@ test "clipboard assertions mirror file matchers and validation" {
         \\expect clipboard() matches "^https://" --timeout 5
     , &at);
     try std.testing.expectEqual(@as(usize, 4), steps.len);
-    try std.testing.expect(steps[1].cmd == .clipboard_check and eq(steps[1].args[0], "equals") and eq(steps[1].args[1], "hello"));
-    try std.testing.expect(steps[2].negated and steps[2].cmd == .clipboard_check and eq(steps[2].args[0], "contains") and eq(steps[2].args[1], "bad"));
-    try std.testing.expect(steps[3].cmd == .clipboard_check and eq(steps[3].args[0], "matches") and steps[3].timeout.? == 5);
+    const equals = steps[1].comparison.?;
+    try std.testing.expect(steps[1].cmd == .compare and equals.left == .clipboard and eq(equals.op, "equals") and eq(equals.right[0].text, "hello"));
+    const contains = steps[2].comparison.?;
+    try std.testing.expect(steps[2].negated and contains.left == .clipboard and eq(contains.op, "contains") and eq(contains.right[0].text, "bad"));
+    const matcher = steps[3].comparison.?;
+    try std.testing.expect(contains.left == .clipboard and matcher.left == .clipboard and eq(matcher.op, "matches") and eq(matcher.right[0].text, "^https://") and steps[3].timeout.? == 5);
+}
+test "highlight snapshot assertions compare a screen locator with a snapshot file" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var at: Location = .{};
+    const steps = try parse(arena.allocator(),
+        \\launch
+        \\highlights(.editor.content) equals file("../syntax/heredoc-languages.snapshot.json")
+        \\expect highlights(.editor.content) equals file("snapshot.json") --timeout 5
+        \\expect file("../syntax/heredoc-languages.snapshot.json") equals highlights(.editor.content)
+    , &at);
+    try std.testing.expectEqual(@as(usize, 4), steps.len);
+    const first = steps[1].comparison.?;
+    try std.testing.expect(steps[1].cmd == .compare and first.left == .highlights and eq(first.op, "equals") and eq(first.right[0].file, "../syntax/heredoc-languages.snapshot.json"));
+    try std.testing.expectEqualStrings("editor.content", first.left.highlights.test_id.?);
+    const second = steps[2].comparison.?;
+    try std.testing.expect(second.left == .highlights and eq(second.right[0].file, "snapshot.json") and steps[2].timeout.? == 5);
+    const reversed = steps[3].comparison.?;
+    try std.testing.expect(eq(reversed.left.file, "../syntax/heredoc-languages.snapshot.json") and reversed.right[0] == .highlights);
 }
 test "reject malformed commands and invalid session transitions before launch" {
     for ([_]Str{
@@ -680,6 +845,10 @@ test "reject malformed commands and invalid session transitions before launch" {
         "launch\nexpect screen() x --unknown 1\n",
         "launch\nexpect screen() x --timeout\n",
         "launch\nexpect screen() x --timeout 1 --timeout 2\n",
+        "launch\nhighlights(.editor.content) equals file(\"\")\n",
+        "launch\nhighlights(.editor.content) equals file(\"/abs/snapshot.json\")\n",
+        "launch\nhighlights(.editor.content) matches file(\"snapshot.json\")\n",
+        "launch\nexpect-all\n    highlights(.editor.content) equals file(\"../syntax/heredoc-languages.snapshot.json\")\nend\n",
         "file ../outside \"bad\"\nlaunch\n",
         "launch /tmp/outside\n",
         "file x <<EOF\nabc\nlaunch\n",

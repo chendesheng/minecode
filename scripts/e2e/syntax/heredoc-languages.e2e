@@ -1,0 +1,724 @@
+# Built-in TextMate grammar heredoc showcase: one block per built-in language.
+file session.bat <<BAT
+@echo off
+:: note
+set "NAME=World"
+set /a COUNT=42
+if %COUNT% GTR 0 (
+  echo "Hello %NAME%" & rem done
+) else (
+  echo missing
+)
+BAT
+file refs.bib <<BIBTEX
+% note
+@article{lovelace2026,
+  author = {Ada Lovelace and Alan Turing},
+  title = "Notes on $x^2 + \frac{1}{2}$",
+  year = 2026,
+  note = {see \textbf{this}}
+}
+BIBTEX
+file main.c <<C
+#include <stdio.h>
+#define MAX 42
+/* block comment */
+int add(int a, int b) {
+    const char *s = "hi\n";
+    return a + b + (int)strlen(s);
+}
+int main(void) { printf("%d\n", add(MAX, 1)); return 0; } // note
+C
+file agent.prompt.md <<CHATAGENT
+---
+agent: build
+---
+# Code Agent
+> Summarize **changes** in *one* sentence.
+- [ ] run tests
+- [x] inspect `diff`
+<!-- note -->
+CHATAGENT
+file core.clj <<CLOJURE
+(ns demo
+  (:require [clojure.string :as str]))
+; note
+(defn greet
+  [name & args]
+  (let [n 42, s "hi \"world\""]
+    (str n " " name :key true nil 3.14 #"\d+")))
+CLOJURE
+file app.coffee <<COFFEESCRIPT
+# note
+class Greeter extends Base
+  constructor: (@name = "World") ->
+  greet: (title = "Hi") ->
+    "#{title}, #{@name}!"
+  square: (x) -> x * x
+  @static: -> [1, 2.5, true, null]
+COFFEESCRIPT
+file main.cpp <<CPP
+#include <string>
+#include <vector>
+// note
+template<class T>
+struct Box {
+    T v; const char *s = "hi\n";
+    int f(int x) const noexcept { return x > 0 ? x + 42 : 0; }
+};
+int main() { std::vector<Box<int>> b; return b.size(); } // note
+CPP
+file embedded.cpp <<CPP_EMBEDDED_LATEX
+#include <string>
+#define LIMIT 42
+// note
+template<class T> struct Box { T v; };
+int main() {
+    std::string s = "hi\n";
+    return LIMIT > 0 ? 1 : 0;
+}
+CPP_EMBEDDED_LATEX
+file Program.cs <<CSHARP
+// note
+using System;
+[Serializable]
+public class Box<T> where T : class {
+    private const int Limit = 42;
+    public async Task<string> Get(T value) {
+        var s = $"hi {value}";
+        return await Task.FromResult(s ?? "none");
+    }
+}
+CSHARP
+file style.css <<CSS
+/* note */
+@import url("base.css");
+:root { --accent: #ff8800; }
+body > .box:hover::before {
+  content: "x\2192";
+  margin: 1.5em 0 !important;
+  color: var(--accent);
+  background: rgba(0, 0, 0, 0.5);
+}
+@media (max-width: 600px) { .box { display: none; } }
+CSS
+file kernel.cu <<CUDACPP
+#include <cstdio>
+// note
+__global__ void add(float *a, const float *b, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) a[i] = b[i] + 1.0f;
+}
+__device__ float half(int x) { return x * 0.5f; }
+int main() { float *p = nullptr; add<<<1, 32>>>(p, p, 42); return 0; }
+CUDACPP
+file main.dart <<DART
+// note
+import 'dart:math';
+class Box<T> {
+  final String name;
+  Box(this.name);
+  String get label => "hi $name";
+  int f(int x) => x > 0 ? x + 42 : 0;
+}
+void main() { print(Box<int>('Ada').f(1)); }
+DART
+file change.diff <<DIFF
+diff --git a/x.txt b/x.txt
+index 1a2b3c4..5d6e7f8 100644
+--- a/x.txt
++++ b/x.txt
+@@ -1,3 +1,4 @@ fn main()
+ context line
+-old line
++new line
++second added
+# note
+DIFF
+file compose.yaml <<DOCKERCOMPOSE
+# note
+version: "3.9"
+services:
+  web:
+    image: "nginx:1.27"
+    ports: ["80:80", "443:443"]
+    environment:
+      - DEBUG=true
+    command: ["nginx", "-g", "daemon off;"]
+DOCKERCOMPOSE
+file Dockerfile <<DOCKERFILE
+# note
+FROM node:20 AS build
+WORKDIR /app
+COPY package*.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci && echo "hi"
+ENV NODE_ENV=production PORT=8080
+EXPOSE 8080
+CMD ["node", "server.js"]
+DOCKERFILE
+file .env <<DOTENV
+# note
+export API_URL="https://example.com/path"
+DEBUG=true
+PORT=8080
+RETRIES=3.5
+GREETING='hello world'
+DOTENV
+file Program.fs <<FSHARP
+// note
+module Demo
+open System
+let rec fib (n: int) : int =
+    if n < 2 then n
+    else fib (n - 1) + fib (n - 2)
+let msg = sprintf "fib=%d" (fib 10)
+type Box = { Name: string; Count: int }
+FSHARP
+file COMMIT_EDITMSG <<GITCOMMIT
+# comment
+feat(parser): add support for #42
+This body explains the change with "quotes" and 42.
+# Please enter the commit message
+# modified: src/main.c
+GITCOMMIT
+file git-rebase-todo <<GITREBASE
+# note
+pick 1a2b3c4 Add parser
+reword 5d6e7f8 Fix docs
+exec npm test && echo "done"
+squash 9a8b7c6 More tests
+# comment
+GITREBASE
+file main.go <<GO
+// note
+package main
+import (
+    "fmt"
+    "strings"
+)
+func add(a, b int) int { return a + b }
+func main() {
+    s := "hi\n"
+    fmt.Printf("%s %d\n", strings.ToUpper(s), add(40, 2))
+}
+GO
+file Script.groovy <<GROOVY
+// note
+package demo
+import groovy.transform.CompileStatic
+@CompileStatic
+class Box {
+    String name = "hi"
+    int add(int x) { return x > 0 ? x + 42 : 0 }
+    def greet() { "hi ${name}" }
+}
+GROOVY
+file view.hbs <<HANDLEBARS
+{{! note }}
+{{#if user}}
+<div class="box" data-id="{{user.id}}">
+  {{user.name}}
+</div>
+{{else}}
+  {{> partial}}
+{{/if}}
+HANDLEBARS
+file shader.hlsl <<HLSL
+// note
+cbuffer Params : register(b0) { float4 color; };
+struct VSOut { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
+float4 main(VSOut input) : SV_Target {
+    float n = 1.0 + 0.5;
+    return input.pos * color + n;
+}
+HLSL
+file index.html <<HTML
+<!DOCTYPE html>
+<html lang="en">
+<head><title>Demo</title></head>
+<body>
+  <div class="box" id='main'>&amp; text<!-- note --></div>
+  <script>const n = 42; console.log("hi", n);</script>
+</body>
+</html>
+HTML
+file .gitignore <<IGNORE
+# note
+*.log
+!important.log
+build/
+.env
+**/*.tmp
+IGNORE
+file config.ini <<INI
+; note
+[server]
+host = "localhost"
+port = 8080
+debug = true
+INI
+file guide.instructions.md <<INSTRUCTIONS
+---
+applyTo: "**/*.ts"
+---
+# Coding Instructions
+| Rule | Value |
+| --- | --- |
+| `semi` | **always** |
+> Never use *any* type. <!-- note -->
+INSTRUCTIONS
+file view.pug <<JADE
+doctype html
+html(lang="en")
+  head
+    title Demo
+  body
+    #main.box(class="x", data-id=42) Hello #{name}
+    //- note
+JADE
+file Box.java <<JAVA
+// note
+package demo;
+import java.util.List;
+@Override
+public class Box<T> {
+    private final int n = 42;
+    public String get() { return "hi" + n; }
+    public static void main(String[] args) { System.out.println(new Box<>().get()); }
+}
+JAVA
+file app.js <<JAVASCRIPT
+// note
+import x from "./m.js";
+class Box extends Base {
+  static #p = 42;
+  get name() { return `hi ${this.#p}`; }
+}
+const fn = (a = 42) => a > 0 ? a + 1 : null;
+console.log(fn(1), x);
+JAVASCRIPT
+file App.jsx <<JSX
+// note
+import React from "react";
+export const App = ({ n = 42 }) => (
+  <div className="box" onClick={() => alert(`hi ${n}`)}>
+    {n > 0 ? <span>{n}</span> : null}
+  </div>
+);
+JSX
+file data.json <<JSON
+{
+  "name": "demo",
+  "count": 42,
+  "ratio": 2.5,
+  "ok": true,
+  "nil": null,
+  "items": [1, "x\n", {"nested": false}]
+}
+JSON
+file config.jsonc <<JSONC
+// note
+{
+  /* block */
+  "name": "demo",
+  "count": 42,
+  "ok": true,
+  "items": [1, 2.5] // line
+}
+JSONC
+file data.jsonl <<JSONL
+{"id": 1, "name": "a", "ok": true}
+{"id": 2, "name": "b", "score": 2.5}
+{"id": 3, "name": "c\nd", "ok": false}
+JSONL
+file main.jl <<JULIA
+# note
+module Demo
+export f
+function f(n::Int)::Int
+    s = "hi $n"
+    if n < 2
+        return n
+    end
+    return f(n - 1) + 42
+end
+end
+JULIA
+file paper.tex <<LATEX
+% note
+\documentclass{article}
+\usepackage{amsmath}
+\begin{document}
+\section*{Intro}
+\textbf{Bold} and \emph{italic} $x^2 + \frac{1}{2}$
+\begin{itemize}
+  \item First % comment
+\end{itemize}
+\end{document}
+LATEX
+file style.less <<LESS
+// note
+@base: #ff8800;
+.mixin(@x: 1px) { margin: @x; }
+.box {
+  .mixin(2px);
+  color: darken(@base, 10%);
+  &:hover { width: 100% / 2; }
+  background: url("img.png") no-repeat !important;
+}
+LESS
+file app.log <<LOG
+2026-01-02 03:04:05.123 [INFO] Request 42 completed
+2026-01-02 03:04:06.000 [WARN] Retry "GET /api" failed
+2026-01-02 03:04:07.500 [ERROR] Exception: boom
+TRACE debug line with 3.14
+LOG
+file main.lua <<LUA
+-- note
+local function greet(name, ...)
+    local t = {name, 42, true, 2.5}
+    if #t > 0 then
+        return "hi " .. tostring(t[1])
+    end
+    return nil
+end
+print(greet("Ada"))
+LUA
+file Makefile <<MAKEFILE
+# note
+CC ?= clang
+CFLAGS := -O2 -Wall
+all: main.o util.o
+    $(CC) $(CFLAGS) -o $@ $<
+%.o: %.c
+    $(CC) $(CFLAGS) -c $< -o $@
+clean:
+    rm -f main.o util.o
+MAKEFILE
+file README.md <<MARKDOWN
+# Heading **bold** *italic*
+## Subheading
+`inline code` and [link](https://x)
+> quote with <!-- note -->
+- item one
+- item two
+MARKDOWN
+file math.md <<MARKDOWNMATH
+% note
+E = mc^2 + \frac{1}{2}
+\int_0^1 x^2 \, dx = \frac{1}{3}
+\sum_{i=1}^{n} i = \frac{n(n+1)}{2}
+MARKDOWNMATH
+file math.md <<MARKDOWN_LATEX_COMBINED
+# Heading **bold**
+$x^2 + \frac{1}{2}$ and \textbf{Hi}
+- `code` [link](https://x)
+MARKDOWN_LATEX_COMBINED
+file Box.m <<OBJECTIVEC
+// note
+#import <Foundation/Foundation.h>
+@interface Box : NSObject
+@property (nonatomic) int n;
+- (NSString *)greet;
+@end
+@implementation Box
+- (NSString *)greet { return [NSString stringWithFormat:@"hi %d", self.n]; }
+@end
+OBJECTIVEC
+file Box.mm <<OBJECTIVECPP
+// note
+#import <Foundation/Foundation.h>
+namespace box {
+class Box {
+public:
+    auto greet() const -> std::string { return "hi"; }
+};
+}
+OBJECTIVECPP
+file app.pl <<PERL
+#!/usr/bin/perl
+use strict;
+use warnings;
+# note
+my $name = "Ada";
+my @nums = (1, 2.5, 42);
+if ($name =~ /^[A-Z]\w+$/) {
+    print "hi $name: $nums[0]\n";
+}
+PERL
+file index.php <<PHP
+declare(strict_types=1);
+// note
+function greet(string $n = "Ada"): string {
+    $items = [1, 42, true, null];
+    return "hi " . $n . " #{$items[0]}";
+}
+echo greet(42);
+PHP
+file script.ps1 <<POWERSHELL
+# note
+param([string]$Name = "Ada")
+function Get-Hi {
+    $n = 42
+    $list = @(1, 2.5, "three")
+    if ($n -gt 0) { Write-Output "hi $Name $($n + 1)" }
+    return $list.Count
+}
+Get-Hi
+POWERSHELL
+file task.prompt.md <<PROMPT
+# Release Prompt
+Run `npm test` then summarize the output.
+1. Check **errors**
+2. Report *warnings*
+See [docs][ref].
+[ref]: https://example.com/docs "Docs"
+PROMPT
+file app.properties <<PROPERTIES
+# note
+server.host = localhost
+server.port = 8080
+debug = true
+path = C:\\Users\\demo
+PROPERTIES
+file main.py <<PYTHON
+# note
+from dataclasses import dataclass
+@dataclass
+class Box:
+    name: str = "Ada"
+    count: int = 42
+def greet(box: Box) -> str:
+    return f"hi {box.name!r} {box.count + 1}"
+PYTHON
+file main.r <<R
+# note
+square <- function(x) {
+  if (x > 0) x * x else NULL
+}
+nums <- c(1L, 2.5, 42)
+msg <- "hi"
+paste(msg, square(nums[1]), sep = ", ") # comment
+R
+file main.raku <<RAKU
+# note
+my $name = "Ada";
+my @nums = 1, 2.5, 42;
+sub greet($n) { return "hi $n" }
+if $name ~~ /^A/ {
+    say greet($name), @nums[0]; # comment
+}
+RAKU
+file Index.cshtml <<RAZOR
+@model Demo.Box
+@{
+    var count = 42;
+}
+<div class="box" data-id="@Model.Id">
+    @(Model.Count + 1) @* note *@
+    @if (count > 0) { <span>@count</span> }
+</div>
+RAZOR
+file doc.rst <<RESTRUCTUREDTEXT
+Title
+=====
+.. note::
+   **bold** *italic* ``code`` `link <https://x>`_
+- item one
+- item two
+:field: value
+RESTRUCTUREDTEXT
+file app.rb <<RUBY
+# note
+class Box < Base
+  attr_reader :name
+  def initialize(name = "Ada")
+    @name = name
+  end
+  def greet
+    "hi #{@name} #{42}" # comment
+  end
+end
+RUBY
+file main.rs <<RUST
+use std::fmt;
+// note
+#[derive(Debug)]
+struct Box<T> { v: T }
+impl<T: fmt::Display> Box<T> {
+    fn show(&self) -> String { format!("hi {}", self.v) }
+}
+fn main() { let s = "hi\n"; let n: i32 = 42; println!("{} {}", s, n); }
+RUST
+file style.scss <<SCSS
+// note
+@use "sass:color";
+@mixin box($w: 1px) { width: $w; }
+$color: #ff8800;
+.card:hover {
+  @include box(2px);
+  color: color.adjust($color, $lightness: 10%) !important;
+  &:focus { outline: none; }
+}
+SCSS
+file results.code-search <<SEARCHRESULT
+# Query: hello\nworld
+# Flags: CaseSensitive
+src/main.py:
+  1: print("hello")
+  2: print("world") # note
+SEARCHRESULT
+file Shader.shader <<SHADERLAB
+Shader "Custom/Box" {
+  Properties {
+    _Color ("Color", Color) = (1,1,1,1)
+  }
+  SubShader {
+    Pass {
+      CGPROGRAM
+      float4 frag(float4 p : POSITION) : SV_Target { return p; } // note
+      ENDCG
+    }
+  }
+}
+SHADERLAB
+file script.sh <<SHELLSCRIPT
+#!/bin/sh
+# note
+f() {
+  local n=${1:-42}
+  echo "hi $n $(date +%Y)"
+}
+for file in *.txt; do
+  f "$file" | tr a-z A-Z
+done
+SHELLSCRIPT
+file SKILL.md <<SKILL
+---
+name: demo-skill
+description: "Use for **reviews**"
+---
+# Review Skill
+~~Old~~ New *format*, \*escaped\* text.
+![diagram](./diagram.png)
+SKILL
+file log.code-snippets <<SNIPPETS
+{
+  "prefix": "log",
+  "body": ["console.log(\"$1\");", "$0"],
+  "scope": "javascript",
+  "description": "Log \"${1:text}\"" // note
+}
+SNIPPETS
+file query.sql <<SQL
+-- note
+SELECT u.id, COUNT(*) AS "total"
+FROM users u
+JOIN orders o ON o.user_id = u.id
+WHERE u.name LIKE 'A%' AND u.active = TRUE
+GROUP BY u.id
+ORDER BY u.id DESC;
+SQL
+file Box.swift <<SWIFT
+// note
+import Foundation
+struct Box<T: Equatable> {
+    let name: String
+    func greet(_ x: Int = 42) -> String {
+        return "hi \(name) \(x)"
+    }
+}
+let box = Box(name: "Ada")
+SWIFT
+file macro.sty <<TEX
+% note
+\documentclass{article}
+\usepackage{amsmath}
+\begin{document}
+\section*{Hello}
+\textbf{Bold} $x^2 + \frac{1}{2}$
+\end{document}
+TEX
+file config.toml <<TOML
+# note
+title = "Demo"
+enabled = true
+servers = [
+  { name = "web", port = 8080 },
+  { name = "db", port = 5432 }
+]
+[limits]
+max = 3.5
+TOML
+file app.ts <<TYPESCRIPT
+// note
+interface Box<T> { value: T }
+type Id = string | number;
+enum Mode { On, Off }
+const box: Box<number> = { value: 42 };
+function format(id: Id, mode = Mode.On): string {
+  return mode === Mode.On ? `${id}` : "off";
+}
+TYPESCRIPT
+file App.tsx <<TSX
+// note
+import React from "react";
+type Props = { name?: string; count: number };
+export const App: React.FC<Props> = ({ name = "Ada", count = 42 }) => (
+  <div className="box" onClick={() => alert(`hi ${name}`)}>
+    {count > 0 ? <span>{count}</span> : null}
+  </div>
+);
+TSX
+file Module1.vb <<VB
+' note
+Imports System
+Public Module Demo
+    Public Class Box
+        Public Property N As Integer = 42
+        Public Function Greet(name As String) As String
+            Return "hi " & name
+        End Function
+    End Class
+End Module
+VB
+file data.xml <<XML
+<?xml version="1.0"?>
+<!-- note -->
+<root id="1">
+  <item name='a' enabled="true">&amp; text</item>
+  <![CDATA[x < y]]>
+  <empty/>
+</root>
+XML
+file style.xsl <<XSL
+<?xml version="1.0"?>
+<xsl:stylesheet version="1.0">
+  <!-- note -->
+  <xsl:template match="/">
+    <xsl:value-of select="42"/>
+  </xsl:template>
+</xsl:stylesheet>
+XSL
+file config.yaml <<YAML
+# note
+defaults: &base
+  name: "demo"
+  count: 42
+  ok: true
+  list:
+    - one
+    - two
+YAML
+file main.zig <<ZIG
+const std = @import("std");
+// note
+const Point = struct {
+    x: i32 = 0,
+    y: i32 = 0,
+};
+pub fn main() !void {
+    const n: u32 = 42;
+    std.debug.print("hi {d}\n", .{n});
+}
+ZIG

@@ -1,0 +1,9 @@
+# Compare the embedded language highlighting of the showcase .e2e file with
+# the VS Code snapshot. Only this file is opened; its heredocs are never run.
+settings {"workbench.colorTheme":"Dark+","editor.semanticHighlighting.enabled":false,"editor.bracketPairColorization.enabled":false,"editor.occurrencesHighlight":"off","editor.selectionHighlight":false,"editor.matchBrackets":"never","editor.stickyScroll.enabled":false,"editor.guides.indentation":false,"editor.guides.highlightActiveIndentation":false,"editor.guides.bracketPairs":false,"editor.colorDecorators":false,"editor.codeLens":false,"editor.folding":false}
+launch heredoc-languages.e2e --cols 160 --rows 780
+expect screen(.status) "Minecode E2E"
+type Ctrl+End
+highlights(.editor.content) equals file("../syntax/heredoc-languages.snapshot.json")
+type Alt+Q
+expect app() stopped

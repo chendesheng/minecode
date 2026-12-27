@@ -351,6 +351,128 @@ test "workspace extensions: embedded file heredocs load language grammars and cl
     }
 }
 
+test "workspace extensions: heredoc showcase embeds every builtin language" {
+    const allocator = testing.allocator;
+    const io = testing.io;
+    std.Io.Dir.cwd().access(io, "vscode/extensions", .{}) catch return error.SkipZigTest;
+    const textmate = @import("../../textMate/browser/textMateTokenizationFeature.zig");
+    var builtin = try extensions_registry.scan(allocator, io, &.{"vscode/extensions"});
+    defer builtin.deinit();
+    var workspace = try extensions_registry.scanWorkspaceDescriptions(allocator, io, &.{}, &.{}, &.{"."});
+    defer workspace.deinit();
+
+    const grammar_path = ".minecode/extensions/minecode-e2e/syntaxes/minecode-e2e.tmLanguage.json";
+    const grammar_text = try std.Io.Dir.cwd().readFileAlloc(io, grammar_path, allocator, .unlimited);
+    defer allocator.free(grammar_text);
+    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, grammar_text, .{});
+    defer parsed.deinit();
+    const patterns = parsed.value.object.get("patterns").?.array.items;
+    var embedded_scopes: std.StringHashMapUnmanaged(void) = .empty;
+    defer embedded_scopes.deinit(allocator);
+    var embedded_rules: usize = 0;
+    for (patterns) |pattern| {
+        if (pattern != .object) continue;
+        const object = pattern.object;
+        const begin = object.get("begin") orelse continue;
+        const content = object.get("contentName") orelse continue;
+        if (begin != .string or content != .string) continue;
+        if (!std.mem.startsWith(u8, begin.string, "^\\s*(file)") or !std.mem.startsWith(u8, content.string, "meta.embedded.block.")) continue;
+        embedded_rules += 1;
+        const includes = object.get("patterns").?.array.items;
+        for (includes) |include| {
+            const scope = include.object.get("include").?.string;
+            try embedded_scopes.put(allocator, scope, {});
+        }
+    }
+    // Every built-in language contributes at least one grammar scope to the
+    // heredoc embeds; each vendored fallback language has one too.
+    var expected: std.StringHashMapUnmanaged([]const []const u8) = .empty;
+    defer expected.deinit(allocator);
+    for (builtin.grammars) |grammar| {
+        if (grammar.language.len == 0) continue;
+        const entry = try expected.getOrPut(allocator, grammar.language);
+        if (!entry.found_existing) {
+            const list = try allocator.alloc([]const u8, 1);
+            list[0] = grammar.scope;
+            entry.value_ptr.* = list;
+        } else {
+            const next = try allocator.alloc([]const u8, entry.value_ptr.len + 1);
+            @memcpy(next[0..entry.value_ptr.len], entry.value_ptr.*);
+            next[entry.value_ptr.len] = grammar.scope;
+            allocator.free(entry.value_ptr.*);
+            entry.value_ptr.* = next;
+        }
+    }
+    defer {
+        var lists = expected.valueIterator();
+        while (lists.next()) |list| allocator.free(list.*);
+    }
+    var expected_it = expected.valueIterator();
+    while (expected_it.next()) |scopes| {
+        var found = false;
+        for (scopes.*) |scope| if (embedded_scopes.contains(scope)) {
+            found = true;
+            break;
+        };
+        try testing.expect(found);
+    }
+    try testing.expect(embedded_scopes.contains("source.zig"));
+    try testing.expect(embedded_scopes.contains("source.toml"));
+
+    var grammars: std.ArrayList(extensions_registry.Grammar) = .empty;
+    defer grammars.deinit(allocator);
+    try grammars.appendSlice(allocator, builtin.grammars);
+    try grammars.appendSlice(allocator, workspace.grammars);
+    textmate.setGrammarCatalog(grammars.items);
+    defer textmate.setGrammarCatalog(&.{});
+
+    var worker = try textmate.WorkerRegistry.init(allocator);
+    defer worker.deinit();
+    const grammar = (try worker.loadGrammarForLanguage(io, "minecode-e2e", 1)).?;
+    const sample = try std.Io.Dir.cwd().readFileAlloc(io, "scripts/e2e/syntax/heredoc-languages.e2e", allocator, .unlimited);
+    defer allocator.free(sample);
+    var lines = std.mem.splitScalar(u8, std.mem.trimEnd(u8, sample, "\n"), '\n');
+    var state: ?*@import("vscode_textmate").main.StateStack = null;
+    var active_tag: ?[]const u8 = null;
+    var blocks: usize = 0;
+    var block_colored = false;
+    while (lines.next()) |line| {
+        const result = try grammar.tokenizeLine(io, line, state, 0);
+        state = result.rule_stack;
+        if (active_tag == null) {
+            if (line.len > 0 and line[0] == '#') continue;
+            const marker = std.mem.indexOf(u8, line, "<<") orelse return error.ExpectedHeredocStart;
+            if (!std.mem.startsWith(u8, line, "file ")) return error.ExpectedHeredocStart;
+            const tag = line[marker + 2 ..];
+            try testing.expectEqualStrings("entity.name.tag.heredoc.minecode-e2e", lastScopeAt(result.tokens, line.len - 1).?);
+            active_tag = tag;
+            block_colored = false;
+            continue;
+        }
+        if (std.mem.eql(u8, line, active_tag.?)) {
+            const scope = lastScopeAt(result.tokens, 0) orelse "<none>";
+            if (!std.mem.eql(u8, scope, "entity.name.tag.heredoc.minecode-e2e")) {
+                std.debug.print("delimiter mismatch for {s}: {s}\n", .{ active_tag.?, scope });
+                return error.BadDelimiterScope;
+            }
+            if (!block_colored) {
+                std.debug.print("uncolored block {s}\n", .{active_tag.?});
+                return error.UncoloredBlock;
+            }
+            active_tag = null;
+            blocks += 1;
+            continue;
+        }
+        for (result.tokens) |token| {
+            if (token.scopes.len > 2) block_colored = true;
+        }
+    }
+    try testing.expect(active_tag == null);
+    try testing.expectEqual(embedded_rules, blocks);
+    // Built-in extension languages plus the two vendored fallbacks (Zig/TOML).
+    try testing.expectEqual(expected.count() + 2, embedded_rules);
+}
+
 fn lastScopeAt(tokens: anytype, offset: usize) ?[]const u8 {
     for (tokens) |token| {
         if (token.start_index <= offset and offset < token.end_index) return token.scopes[token.scopes.len - 1];
