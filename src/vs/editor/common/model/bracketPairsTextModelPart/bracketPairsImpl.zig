@@ -559,8 +559,6 @@ pub const BracketPairsTextModelPart = struct {
                     if (colorize) {
                         try level_per_bracket_type.put(opening_text, level_per_bracket + 1);
                     }
-                    defer if (colorize) level_per_bracket_type.put(opening_text, level_per_bracket) catch {};
-
                     const child_count = node.childrenLength();
                     var child_index: usize = 0;
                     while (child_index < child_count) : (child_index += 1) {
@@ -571,8 +569,8 @@ pub const BracketPairsTextModelPart = struct {
                         {
                             const child_ends_after_end = tree.lengthLessThanEqual(end_offset, node_offset_end);
                             if (child_ends_after_end and child.kind != .bracket) {
-                                // Don't descend for brackets: they can be
-                                // unclosed/unopened and still need a visit.
+                                // Continue inside this pair without restoring its
+                                // count. A partial range still needs its ancestors.
                                 node = child;
                                 if (colorize) {
                                     level += 1;
@@ -604,6 +602,7 @@ pub const BracketPairsTextModelPart = struct {
                         node_offset_start = node_offset_end;
                     }
 
+                    if (colorize) try level_per_bracket_type.put(opening_text, level_per_bracket);
                     return true;
                 },
                 .invalid_bracket => |invalid| {

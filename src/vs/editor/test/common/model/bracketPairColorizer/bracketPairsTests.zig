@@ -353,6 +353,44 @@ test "bracket pairs: independent color pool uses equal bracket type level" {
     try std.testing.expectEqualStrings("bracket-highlighting-1", classes.items[2]);
 }
 
+test "bracket pairs: independent colors agree across sticky lines and the viewport" {
+    const allocator = std.testing.allocator;
+    var brackets = [_]CharacterPair{ .{ "{", "}" }, .{ "(", ")" } };
+    var fixture = try Fixture.init(allocator,
+        \\{
+        \\    {
+        \\        {
+        \\            call();
+        \\        }
+        \\    }
+        \\}
+    , makeConfig(&brackets, &brackets));
+    defer fixture.deinit();
+    const model = fixture.ctx.model;
+    model.updateOptions(.{
+        .tabSize = null,
+        .indentSize = null,
+        .insertSpaces = null,
+        .trimAutoWhitespace = null,
+        .bracketColorizationOptions = .{ .enabled = true, .independentColorPoolPerBracketType = true },
+    });
+    model.forceTokenization(7);
+    try model.bracketPairs().updateNow();
+
+    // Sticky Scroll requests each opening line separately. The viewport
+    // includes all three closing braces, but none of their opening lines.
+    const viewport = try model.getDecorationsInRange(Range.init(5, 1, 7, 2), 1, false, false, false);
+    defer allocator.free(viewport);
+    try std.testing.expectEqual(3, viewport.len);
+    for ([_][]const u8{ "bracket-highlighting-0", "bracket-highlighting-1", "bracket-highlighting-2" }, 1..) |expected, line| {
+        const sticky = try model.getDecorationsInRange(Range.init(line, 1, line, model.getLineMaxColumn(line)), 1, false, false, false);
+        defer allocator.free(sticky);
+        try std.testing.expectEqual(1, sticky.len);
+        try std.testing.expectEqualStrings(expected, viewport[viewport.len - line].options.inlineClassName.?);
+        try std.testing.expectEqualStrings(expected, sticky[0].options.inlineClassName.?);
+    }
+}
+
 test "bracket pairs: unmatched closing query waits for tokenization" {
     const allocator = std.testing.allocator;
     var brackets = [_]CharacterPair{.{ "{", "}" }};

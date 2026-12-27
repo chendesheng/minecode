@@ -1,0 +1,37 @@
+# Sticky Scroll renders each header separately. Its braces must keep the
+# same nesting colors as the closing braces in the scrolled editor.
+file CircularBuffer.cs <<CS
+namespace DotZLib {
+    class CircularBuffer {
+        public int Get() {
+            int value = 0;
+            value += 1;
+            value += 2;
+            value += 3;
+            value += 4;
+            value += 5;
+            value += 6;
+            value += 7;
+            value += 8;
+            value += 9;
+            return value;
+        } // method
+    } // class
+} // namespace
+CS
+settings {"workbench.colorTheme":"Dark 2026","editor.bracketPairColorization.independentColorPoolPerBracketType":true,"editor.stickyScroll.enabled":true,"editor.stickyScroll.defaultModel":"indentationModel","workbench.colorCustomizations":{"editorStickyScroll.background":"#182736"}}
+launch CircularBuffer.cs --cols 120 --rows 20
+expect screen(.status) "C#"
+expect screen(.editor,on-row="CircularBuffer {") "class" --fg "#ff7b72"
+scroll .editor, text="value += 3" down 3
+expect-all
+    expect screen(.editor,on-row="DotZLib") "{" --fg "#ffd700" --bg "#182736"
+    expect screen(.editor,on-row="CircularBuffer {") "{" --fg "#da70d6" --bg "#182736"
+    expect screen(.editor,on-row="Get()") "{" --fg "#179fff" --bg "#182736"
+    expect screen(.editor,on-row="Get()") "()" --fg "#ffd700"
+    expect screen(.editor,on-row="// method") "}" --fg "#179fff"
+    expect screen(.editor,on-row="// class") "}" --fg "#da70d6"
+    expect screen(.editor,on-row="// namespace") "}" --fg "#ffd700"
+    expect screen(.editor,on-row="CircularBuffer {") "class" --fg "#ff7b72"
+    expect screen(.editor,on-row="return value") "return" --fg "#c586c0"
+end
