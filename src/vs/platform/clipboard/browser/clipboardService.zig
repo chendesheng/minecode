@@ -12,9 +12,12 @@
 // the paste event's `DataTransfer`. Those formats are retained in-memory here
 // and exposed by `metadataFor` only while the pasted text matches the text
 // they were written with, matching `InMemoryClipboardMetadataManager.get`.
+// Explorer file cut/copy also retains an in-memory resource list for paste
+// (`writeResources`/`readResources`/`hasResources`); writing text clears it.
 const std = @import("std");
 const ui = @import("ui");
 const clipboard = @import("../common/clipboardService.zig");
+const std_uri = @import("../../../base/common/stdUri.zig");
 const IClipboardService = clipboard.IClipboardService;
 
 pub const ClipboardService = struct {
@@ -26,6 +29,9 @@ pub const ClipboardService = struct {
     output: ?*std.Io.Writer = null,
     /// In-memory clipboard formats keyed by mime type. Values are owned.
     metadata: std.StringHashMapUnmanaged([]u8) = .empty,
+    /// In-memory Explorer resource clipboard. Upstream keeps this alongside
+    /// the browser clipboard's custom resource format.
+    resources: []std.Uri = &.{},
 
     pub fn init(allocator: std.mem.Allocator) ClipboardService {
         return .{ .allocator = allocator };
@@ -50,7 +56,69 @@ pub const ClipboardService = struct {
             .read_editor_text = readEditorText,
             .write_metadata = writeFormat,
             .metadata_for = readFormat,
+            .write_resources = writeResources,
+            .read_resources = readResources,
+            .has_resources = hasResources,
         };
+    }
+
+    fn freeResources(self: *ClipboardService) void {
+        for (self.resources) |resource| freeUri(self.allocator, resource);
+        self.allocator.free(self.resources);
+        self.resources = &.{};
+    }
+
+    fn freeUri(allocator: std.mem.Allocator, uri: std.Uri) void {
+        allocator.free(uri.scheme);
+        if (uri.user) |component| freeComponent(allocator, component);
+        if (uri.password) |component| freeComponent(allocator, component);
+        if (uri.host) |component| freeComponent(allocator, component);
+        freeComponent(allocator, uri.path);
+        if (uri.query) |component| freeComponent(allocator, component);
+        if (uri.fragment) |component| freeComponent(allocator, component);
+    }
+
+    fn freeComponent(allocator: std.mem.Allocator, component: std.Uri.Component) void {
+        switch (component) {
+            .raw => |value| allocator.free(value),
+            .percent_encoded => |value| allocator.free(value),
+        }
+    }
+
+    fn writeResources(context: *anyopaque, resources: []const std.Uri) !void {
+        const self: *ClipboardService = @ptrCast(@alignCast(context));
+        const owned = try self.allocator.alloc(std.Uri, resources.len);
+        var initialized: usize = 0;
+        errdefer {
+            for (owned[0..initialized]) |resource| freeUri(self.allocator, resource);
+            self.allocator.free(owned);
+        }
+        for (resources, owned) |resource, *slot| {
+            slot.* = try std_uri.clone(self.allocator, resource);
+            initialized += 1;
+        }
+        self.freeResources();
+        self.resources = owned;
+    }
+
+    fn readResources(context: *anyopaque, allocator: std.mem.Allocator) ![]std.Uri {
+        const self: *ClipboardService = @ptrCast(@alignCast(context));
+        const result = try allocator.alloc(std.Uri, self.resources.len);
+        var initialized: usize = 0;
+        errdefer {
+            for (result[0..initialized]) |resource| freeUri(allocator, resource);
+            allocator.free(result);
+        }
+        for (self.resources, result) |resource, *slot| {
+            slot.* = try std_uri.clone(allocator, resource);
+            initialized += 1;
+        }
+        return result;
+    }
+
+    fn hasResources(context: *anyopaque) bool {
+        const self: *ClipboardService = @ptrCast(@alignCast(context));
+        return self.resources.len > 0;
     }
 
     fn writeFormat(context: *anyopaque, mime: []const u8, value: []const u8) !void {
@@ -82,6 +150,7 @@ pub const ClipboardService = struct {
         self.text = null;
         self.segments = &.{};
         self.linewise = false;
+        self.freeResources();
         self.clearMetadata();
     }
 
