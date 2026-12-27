@@ -837,7 +837,7 @@ const RowFlash = struct {
     selection: Selection = .{},
     colors: SelectionFlash.Colors = .{},
 
-    fn start(self: *RowFlash, selection: Selection, feedback: ?SelectionFlash.Feedback, changed: ?SelectionFlash.Callback) void {
+    pub fn start(self: *RowFlash, selection: Selection, feedback: ?SelectionFlash.Feedback, changed: ?SelectionFlash.Callback) void {
         const options = feedback orelse return;
         self.selection = selection;
         self.colors = options.colors;
@@ -1006,7 +1006,12 @@ pub const Controller = struct {
     pub fn beforeMouse(self: *Controller, target: *dom.Node, event: *dom.MouseEvent) bool {
         if (event.kind == .down and event.button == .left) {
             self.suppress_click = false;
-            if (self.scope != null and scopeAt(target) != self.scope) self.clear();
+            const doc = target.ownerDocument();
+            // A modal overlay (context menu, dialog) dispatches backdrop
+            // presses to the document root. They must not clear a selection
+            // underneath the overlay before its capture listener runs.
+            const overlay_click = doc.root == target and doc.hasModalLayer();
+            if (!overlay_click and self.scope != null and scopeAt(target) != self.scope) self.clear();
         }
         if (event.kind == .click and self.suppress_click) {
             self.suppress_click = false;
@@ -1036,11 +1041,16 @@ pub const Controller = struct {
         return true;
     }
 
+    /// Starts the copy highlight for the current DOM selection.
+    pub fn showCopyFeedback(self: *Controller, document: *dom.Document) void {
+        self.flash.start(self.selection, document.copy_support.feedback, .{ .context = self, .notify = flashChanged });
+        if (self.flash.effect.active()) self.refreshFlash();
+    }
+
     pub fn handleKey(self: *Controller, document: *dom.Document, event: *dom.KeyEvent, clipboard: Clipboard) bool {
         if (!isCopyKey(event)) return false;
         if (!(self.copyTo(document, clipboard) catch false)) return false;
-        self.flash.start(self.selection, document.copy_support.feedback, .{ .context = self, .notify = flashChanged });
-        if (self.flash.effect.active()) self.refreshFlash();
+        self.showCopyFeedback(document);
         event.preventDefault();
         event.stopPropagation();
         return true;
