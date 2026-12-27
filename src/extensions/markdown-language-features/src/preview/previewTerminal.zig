@@ -2053,6 +2053,7 @@ pub const MarkdownPreview = struct {
             .foreground = preview_foreground,
             .divider = divider_color,
             .code_background = code_background,
+            .checkbox_theme = theme_colors_mod.checkboxTheme(self.theme),
             .active_block_id = if (self.options.mark_editor_selection) self.active_block else 0,
             .active_line_border = if (self.options.mark_editor_selection) active_line_background else null,
             .toggle_handler = .{ .context = self, .toggled = onDisclosureToggled },
@@ -3031,6 +3032,65 @@ test "markdownPreview: task inputs survive wrapping and inline images" {
         try std.testing.expect(checkbox.isCheckbox() and checkbox.isDisabled());
         try std.testing.expectEqual(index == 0, checkbox.isChecked());
     }
+}
+
+test "markdownPreview: task checkboxes use the palette's Nerd Font glyphs" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const color_utils = @import("../../../../vs/platform/theme/common/colorUtils.zig");
+    const color_theme = @import("../../../../vs/workbench/services/themes/common/colorThemeData.zig");
+    const icon_registry = @import("../../../../vs/platform/theme/common/iconRegistry.zig");
+    const browser_icon_presentation = @import("../../../../vs/workbench/services/themes/browser/iconPresentation.zig");
+
+    var color_registry = color_utils.ColorRegistry.init(allocator);
+    defer color_registry.deinit();
+    const theme = try color_theme.ColorThemeData.createUnloadedTheme(allocator, &color_registry, "markdown-task-test", &.{});
+    defer theme.deinit();
+    var registry = icon_registry.IconRegistry.init(allocator);
+    defer registry.deinit();
+    try registry.seedCatalog();
+    var icons = browser_icon_presentation.IconPresentation{ .registry = &registry, .font_mode = .nerd };
+    const palette = theme_colors_mod.ThemeColors.init(theme).withIcons(icons.interface());
+
+    var ui_window = try ui.Window.init(allocator, .{ .cols = 40, .rows = 6 });
+    defer ui_window.deinit();
+    const parent = try ui_window.document().createElement(.div);
+    ui_window.document().setRoot(parent);
+    const editor = try Editor.createFromText(allocator, io, "- [x] done\n- [ ] todo", "/tmp/docs/tasks.md", 40, 6);
+    defer {
+        editor.deinit();
+        allocator.destroy(editor);
+    }
+    const preview = try MarkdownPreview.init(allocator, editor, null);
+    defer preview.deinit();
+    try preview.body.mount(parent);
+    preview.setThemeColors(&palette);
+    try preview.resize(40, 6);
+    try preview.open(null);
+    try preview.onPaint(0, 0, 40, 6);
+    try ui_window.paintFrame();
+
+    try expectPreviewGlyphs(allocator, &ui_window, "\u{f0135}", "\u{f0131}");
+
+    // The same palette's icon presentation decides the plain text fallback.
+    icons.font_mode = .plain;
+    try preview.forceRefresh();
+    try preview.onPaint(0, 0, 40, 6);
+    try ui_window.paintFrame();
+    try expectPreviewGlyphs(allocator, &ui_window, "☑", "☐");
+}
+
+fn expectPreviewGlyphs(allocator: Allocator, window: *ui.Window, checked: []const u8, unchecked: []const u8) !void {
+    var saw_checked = false;
+    var saw_unchecked = false;
+    for (0..window.grid().rows) |row| {
+        const text = try window.grid().rowText(allocator, row);
+        defer allocator.free(text);
+        if (std.mem.indexOf(u8, text, checked) != null) saw_checked = true;
+        if (std.mem.indexOf(u8, text, unchecked) != null) saw_unchecked = true;
+    }
+    try std.testing.expect(saw_checked);
+    try std.testing.expect(saw_unchecked);
 }
 
 test "markdownPreview: links request the pointer shape" {

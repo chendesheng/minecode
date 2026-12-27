@@ -220,8 +220,17 @@ pub const Span = struct {
     }
 
     fn checkboxInput(checked: bool, style: SpanStyle) Span {
-        const glyphs = ui.dom.CheckboxGlyphs{};
+        const glyphs = ui.Checkbox.plain_theme;
         return .{ .text = if (checked) glyphs.checked else glyphs.unchecked, .style = style, .checkbox = checked };
+    }
+
+    /// The DOM control's glyph pair for this span. A checkbox span carries
+    /// its resolved display glyph in `.text`; the other state keeps the plain
+    /// text fallback because task inputs are static and disabled.
+    pub fn checkboxTheme(self: Span) ui.Checkbox.Theme {
+        var glyphs = ui.Checkbox.plain_theme;
+        if (self.checkbox orelse false) glyphs.checked = self.text else glyphs.unchecked = self.text;
+        return glyphs;
     }
 
     pub fn createNode(self: Span, doc: *ui.Document) !*ui.Node {
@@ -239,12 +248,12 @@ pub const Span = struct {
     pub fn createContent(self: Span, doc: *ui.Document) !*ui.Node {
         if (self.role == .break_) return doc.createElement(.br);
         if (self.checkbox) |checked| {
-            const input = try doc.createElement(.input);
-            try input.setAttribute("type", "checkbox");
-            if (checked) try input.setAttribute("checked", "");
-            try input.setDisabled(true);
-            try input.setStyle(self.style.toUiStyle().merge(.{ .display = .inline_, .user_select = .none, .pointer = .default }));
-            return input;
+            return ui.Checkbox.createDetached(doc, .{
+                .checked = checked,
+                .disabled = true,
+                .theme = self.checkboxTheme(),
+                .style = self.style.toUiStyle().merge(.{ .display = .inline_, .user_select = .none, .pointer = .default }),
+            });
         }
         const text = try doc.createText(self.text);
         try text.setStyle(self.style.toUiStyle());

@@ -1,25 +1,23 @@
 // Port of the checkbox control in `src/vs/base/browser/ui/toggle/toggle.ts`.
-// The terminal uses a DOM checkbox input with themed cell artwork. The
-// upstream Toggle also accepts Enter in addition to the input's native Space.
+// The terminal builds on the shared `ui.Checkbox` control. The upstream
+// Toggle also accepts Enter in addition to the input's native Space.
 const ui = @import("ui");
 
 pub const Toggle = struct {
     node: *ui.Node,
 
-    pub fn create(allocator: @import("std").mem.Allocator, parent: *ui.Node, title: []const u8, checked: bool, glyphs: ui.dom.CheckboxGlyphs, style: ui.Style, change: ui.dom.Listener) !*Toggle {
-        const doc = parent.ownerDocument();
+    pub fn create(allocator: @import("std").mem.Allocator, parent: *ui.Node, title: []const u8, checked: bool, glyphs: ui.Checkbox.Theme, style: ui.Style, change: ui.dom.Listener) !*Toggle {
         const self = try allocator.create(Toggle);
-        const node = try doc.createElement(.input);
+        errdefer allocator.destroy(self);
+        const node = try ui.Checkbox.create(parent, .{
+            .checked = checked,
+            .theme = glyphs,
+            .title = title,
+            .style = style,
+            .change = change,
+        });
         self.* = .{ .node = node };
-        if (checked) try node.setAttribute("checked", "");
-        try node.setAttribute("type", "checkbox");
-        try node.setCheckboxGlyphs(glyphs);
-        try node.setAttribute("aria-label", title);
-        try node.setAttribute("title", title);
-        try node.setStyle(style);
-        try node.addEventListener(change);
         try node.addEventListener(.{ .context = self, .key_down = keyDown });
-        _ = try parent.appendChild(node);
         return self;
     }
 

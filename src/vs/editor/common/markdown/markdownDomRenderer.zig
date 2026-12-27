@@ -71,6 +71,9 @@ pub const RenderOptions = struct {
     foreground: ui.Color = .{ .r = 204, .g = 204, .b = 204 },
     divider: ui.Color = markdown.rule_color,
     code_background: ?ui.Color = .{ .r = 30, .g = 30, .b = 30 },
+    /// Checkbox artwork for task-list inputs. The preview passes the palette's
+    /// Nerd Font theme; the default keeps the plain text glyphs.
+    checkbox_theme: ui.Checkbox.Theme = ui.Checkbox.plain_theme,
     active_block_id: u32 = 0,
     active_line_border: ?ui.Color = null,
     link_handler: ?LinkHandler = null,
@@ -805,16 +808,16 @@ const Builder = struct {
             const host = (try inlines.resolve(parent, span)) orelse continue;
             if (span.checkbox) |checked| {
                 active_link = null;
-                const input = try self.doc.createElement(.input);
-                try input.setAttribute("type", "checkbox");
-                if (checked) try input.setAttribute("checked", "");
-                try input.setDisabled(true);
-                try input.setStyle(span.style.toUiStyle().merge(.{
-                    .display = .inline_,
-                    .user_select = .none,
-                    .pointer = .default,
-                }));
-                _ = try host.appendChild(input);
+                _ = try ui.Checkbox.create(host, .{
+                    .checked = checked,
+                    .disabled = true,
+                    .theme = self.options.checkbox_theme,
+                    .style = span.style.toUiStyle().merge(.{
+                        .display = .inline_,
+                        .user_select = .none,
+                        .pointer = .default,
+                    }),
+                });
                 continue;
             }
             if (span.role == .break_) {

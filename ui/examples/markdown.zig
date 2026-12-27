@@ -212,8 +212,8 @@ fn addContent(scene: *Scene, doc: *ui.Document, content: *ui.Node) !void {
     const nested = try addList(first, .ul, 0);
     try addRun(try addItem(nested), "nested item", .{});
     const tasks = try addList(content, .ul, 0);
-    try addTaskRow(doc, tasks, true, "done");
-    try addTaskRow(doc, tasks, false, "todo");
+    try addTaskRow(tasks, true, "done");
+    try addTaskRow(tasks, false, "todo");
 
     const quote = try element(content, .blockquote, 1);
     try quote.setStyleField(.border_color, rule_color);
@@ -285,28 +285,28 @@ fn addItem(list: *ui.Node) !*ui.Node {
     return list.appendChild(try list.ownerDocument().createElement(.li));
 }
 
-fn addTaskRow(doc: *ui.Document, parent: *ui.Node, checked: bool, label: []const u8) !void {
+fn addTaskRow(parent: *ui.Node, checked: bool, label: []const u8) !void {
     const row = try addItem(parent);
-    try addCheckbox(doc, row, checked);
+    try addCheckbox(row, checked);
     try addRun(row, label, .{ .color = if (checked) text_color else dim });
 }
 
-fn addCheckbox(doc: *ui.Document, row: *ui.Node, checked: bool) !void {
+fn addCheckbox(row: *ui.Node, checked: bool) !void {
     // The checkbox takes the place of the generated bullet.
     try row.setStyle(.{ .display = .block });
     const color = if (checked) text_color else dim;
-    const input = try doc.createElement(.input);
-    try input.setAttribute("type", "checkbox");
-    if (checked) try input.setAttribute("checked", "");
-    try input.setDisabled(true);
-    try input.setStyle(.{
-        .display = .inline_,
-        .color = color,
-        .margin = .{ .right = .{ .cells = 1 } },
-        .user_select = .none,
-        .pointer = .default,
+    _ = try ui.Checkbox.create(row, .{
+        .checked = checked,
+        .disabled = true,
+        .theme = ui.Checkbox.plain_theme,
+        .style = .{
+            .display = .inline_,
+            .color = color,
+            .margin = .{ .right = .{ .cells = 1 } },
+            .user_select = .none,
+            .pointer = .default,
+        },
     });
-    _ = try row.appendChild(input);
 }
 
 fn addCodeBlock(parent: *ui.Node, gap: usize, text: []const u8) !void {
@@ -416,7 +416,7 @@ const FullMarkdown = struct {
             .list_item => |item| blk: {
                 const li = try addItem(parent);
                 if (item.checked) |checked| {
-                    try addCheckbox(parent.ownerDocument(), li, checked);
+                    try addCheckbox(li, checked);
                     if (node.first_child) |first| {
                         if (first.data == .paragraph) {
                             try self.children(li, first);

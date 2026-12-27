@@ -295,7 +295,7 @@ and Ctrl+Insert copy the selected text in terminals that allow OSC 52 clipboard
 writes. Hover over a code block and click the top-right icon to copy the
 whole block, including lines outside the viewport. A successful write turns
 the icon into a green check until the pointer leaves the code block.
-Task rows use disabled checkbox inputs with selectable labels.
+Task rows use disabled `ui.Checkbox` controls with selectable labels.
 The same gestures work in the gallery.
 
 Use `ui.CopyButton.create(parent, options, action)` on a positioned container.
@@ -945,6 +945,18 @@ pointer while keeping the viewport and arena capacity. Build a new root and
 call `setRoot`. To forward an already decoded event and inspect whether a
 listener consumed it, use `Document.dispatchEvent(&event)`; it resets
 `default_prevented` and `propagation_stopped` before dispatch.
+
+## Checkboxes
+
+`ui.Checkbox.create(parent, options)` mounts a real `<input type="checkbox">`.
+The DOM input keeps Space/click activation, focus, `input`/`change` events and
+disabled state; the control supplies the terminal artwork and shared creation
+options (`checked`, `disabled`, `theme`, `title`, `style` and `change`).
+`Theme` defaults to the Nerd Font glyphs (`U+F0135` checked, `U+F0131`
+unchecked); pass `ui.Checkbox.plain_theme` for the `☑`/`☐` text fallback. The
+settings toggle and Markdown preview resolve their theme through the icon
+presenter. Use `ui.Checkbox.createDetached` when the owner mounts the node
+later, as a Markdown span does.
 
 ## Modal dialogs
 

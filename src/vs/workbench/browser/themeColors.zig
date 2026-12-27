@@ -75,6 +75,17 @@ pub fn treeTwistie(palette: ?*const ThemeColors, expanded: bool) []const u8 {
     return icon_presentation.disclosureGlyph(if (palette) |colors| colors.icons else null, expanded);
 }
 
+/// Terminal checkbox artwork for Markdown previews and the settings toggle,
+/// resolved through the palette's icon presenter.
+pub fn checkboxTheme(palette: ?*const ThemeColors) ui.Checkbox.Theme {
+    const checked = icon_presentation.checkboxIcon(true);
+    const unchecked = icon_presentation.checkboxIcon(false);
+    return .{
+        .checked = if (palette) |colors| colors.icon(checked) else checked.fallback,
+        .unchecked = if (palette) |colors| colors.icon(unchecked) else unchecked.fallback,
+    };
+}
+
 /// Shared ScrollableElement scrollbar style resolved from the theme roles in
 /// `platform/theme/common/colors/miscColors.ts`. The track is transparent by
 /// default (`scrollbar.background` defaults to null), and the slider uses the

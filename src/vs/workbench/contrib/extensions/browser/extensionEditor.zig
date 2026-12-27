@@ -2183,6 +2183,7 @@ pub const ExtensionEditor = struct {
             .foreground = fg,
             .divider = colors.dim,
             .code_background = self.codeBackground(),
+            .checkbox_theme = theme.checkboxTheme(self.palette),
             .copy_button = copy_button,
             .image_resolver = .{ .context = self, .attach = attachExtensionImage },
             .toggle_handler = .{ .context = self, .toggled = onBodyDisclosureToggled },
@@ -2261,6 +2262,7 @@ pub const ExtensionEditor = struct {
             .foreground = foreground,
             .divider = colors.dim,
             .code_background = self.codeBackground(),
+            .checkbox_theme = theme.checkboxTheme(self.palette),
             .mount_closed_details = true,
         });
 

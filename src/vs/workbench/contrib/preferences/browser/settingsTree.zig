@@ -4,8 +4,8 @@
 // control placement, pointer hit testing and scroll bounds.
 // SelectBoxList option details use wrapped plain text in the terminal popup.
 const ui = @import("ui");
-const ThemeColors = @import("../../../browser/themeColors.zig").ThemeColors;
-const icon_presentation = @import("../../../../platform/theme/common/iconPresentation.zig");
+const theme_colors = @import("../../../browser/themeColors.zig");
+const ThemeColors = theme_colors.ThemeColors;
 const Toggle = @import("../../../../base/browser/ui/toggle/toggle.zig").Toggle;
 const std = @import("std");
 const configuration = @import("../../../../platform/configuration/common/configuration.zig");
@@ -161,12 +161,7 @@ pub const SettingBoolRenderer = struct {
         const binding = try arena.create(SettingBoolRenderer);
         binding.* = .{ .change = change, .key = row.element.setting.?.key };
         const value = row.element.value;
-        const checked = icon_presentation.checkboxIcon(true);
-        const unchecked = icon_presentation.checkboxIcon(false);
-        const toggle = try Toggle.create(arena, parent, binding.key, value != null and value.?.* == .bool and value.?.bool, .{
-            .checked = if (palette) |p| p.icon(checked) else checked.fallback,
-            .unchecked = if (palette) |p| p.icon(unchecked) else unchecked.fallback,
-        }, .{
+        const toggle = try Toggle.create(arena, parent, binding.key, value != null and value.?.* == .bool and value.?.bool, theme_colors.checkboxTheme(palette), .{
             .position = .absolute,
             .left = .{ .cells = @floatFromInt(x) },
             .top = .{ .cells = @floatFromInt(y) },
