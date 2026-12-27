@@ -431,12 +431,13 @@ test "workspace extensions: heredoc showcase embeds every builtin language" {
     const grammar = (try worker.loadGrammarForLanguage(io, "minecode-e2e", 1)).?;
     const sample = try std.Io.Dir.cwd().readFileAlloc(io, "scripts/e2e/syntax/heredoc-languages.e2e", allocator, .unlimited);
     defer allocator.free(sample);
-    var lines = std.mem.splitScalar(u8, std.mem.trimEnd(u8, sample, "\n"), '\n');
+    var lines = std.mem.splitScalar(u8, std.mem.trimEnd(u8, sample, "\r\n"), '\n');
     var state: ?*@import("vscode_textmate").main.StateStack = null;
     var active_tag: ?[]const u8 = null;
     var blocks: usize = 0;
     var block_colored = false;
-    while (lines.next()) |line| {
+    while (lines.next()) |raw_line| {
+        const line = std.mem.trimEnd(u8, raw_line, "\r");
         const result = try grammar.tokenizeLine(io, line, state, 0);
         state = result.rule_stack;
         if (active_tag == null) {
