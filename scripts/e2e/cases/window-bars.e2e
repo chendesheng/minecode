@@ -8,7 +8,8 @@ expect screen(.picker) "sample.txt"
 type Enter
 expect screen() "first line"
 click text="⚙"
-click text="Settings"
+expect screen(.context-menu) "Settings"
+click .context-menu, text="Settings"
 expect screen() "Search settings"
 type Escape
 expect-not screen() "Search settings"

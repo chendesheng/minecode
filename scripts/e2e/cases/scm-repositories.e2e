@@ -27,7 +27,8 @@ expect-all
     expect screen(.sidepanel.scm) "third.txt" --count 1
 end
 click text="⚙"
-click text="Settings"
+expect screen(.context-menu) "Settings"
+click .context-menu, text="Settings"
 expect screen() "Search settings"
 type Escape
 expect-all

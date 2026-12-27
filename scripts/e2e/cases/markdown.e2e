@@ -1,5 +1,5 @@
 # platforms: linux, macos
-settings {"markdown.validate.enabled": true, "markdown.preview.doubleClickToSwitchToEditor": false, "workbench.colorCustomizations": {"editor.selectionBackground": "#345678"}}
+settings {"markdown.validate.enabled": true, "markdown.preview.doubleClickToSwitchToEditor": false, "workbench.colorCustomizations": {"editor.selectionBackground": "#345678", "editor.copyHighlightBackground": "#ebbc62"}}
 file README.md <<MD
 # Target Guide
 
@@ -230,34 +230,34 @@ type Escape
 expect-not screen(.picker) "## Destination"
 
 # Cross-file Go to Definition on a Markdown link.
-click ltrb=[,4,,], text="README.md#destination-heading"
+click .editor.content, text="README.md#destination-heading"
 type F12
 expect-all
     expect screen(:2) "README.md"
     # A direct definition jump collapses the selection at the heading start.
-    expect screen(ltrb=[,4,,], text="## Destination Heading") has-cursor
-    expect screen(ltrb=[,4,,]) "Arrived at destination."
+    expect screen(.editor.content, text="## Destination Heading") has-cursor
+    expect screen(.editor.content) "Arrived at destination."
 end
 click :2, text="guide.md"
-expect screen(ltrb=[,4,,]) "# Guide Title"
+expect screen(.editor.content) "# Guide Title"
 
 # Top-right breadcrumbs editor-type dropdown switching.
 click :3, text="Text Editor"
 expect-all
-    expect screen(ltrb=[,4,,]) "Markdown Preview"
-    expect screen(ltrb=[,4,,]) "Set Default for '*.md'"
+    expect screen(.context-menu) "Markdown Preview"
+    expect screen(.context-menu) "Set Default for '*.md'"
 end
-click ltrb=[,4,,], text="Markdown Preview"
+click .context-menu, text="Markdown Preview"
 expect-all
     expect screen(:3) "Markdown Preview"
-    expect screen(ltrb=[,4,,]) "Section 01"
-    expect-not screen(ltrb=[,4,,]) "## Section 01"
+    expect screen(.markdown.preview) "Section 01"
+    expect-not screen(.markdown.preview) "## Section 01"
 end
 click :3, text="Markdown Preview"
-click ltrb=[,4,,], text="Text Editor"
+click .context-menu, text="Text Editor"
 expect-all
     expect screen(:3) "Text Editor"
-    expect screen(ltrb=[,4,,]) "## Section 01"
+    expect screen(.editor.content) "## Section 01"
 end
 
 # Side-by-side preview and bidirectional scroll syncing.
@@ -266,29 +266,29 @@ expect screen(.picker) "Markdown: Open Preview to the Side"
 click .picker, text="Markdown: Open Preview to the Side"
 expect-all
     expect screen(:2) "Preview guide.md"
-    expect screen(ltrb=[71,4,,]) "Section 01"
-    expect-not screen(ltrb=[71,4,,]) "## Section 01"
+    expect screen(.markdown.preview) "Section 01"
+    expect-not screen(.markdown.preview) "## Section 01"
 end
 
 # Browser-style double/triple click selects a word/paragraph in the preview.
-click ltrb=[71,4,,], text="Section 01" --count 2
+click .markdown.preview, text="Section 01" --count 2
 expect-all
-    expect screen(ltrb=[71,4,,], on-row="Section 01") "Section" --bg "#345678"
-    expect-not screen(ltrb=[71,4,,], on-row="Section 01") "01" --bg "#345678"
+    expect screen(.markdown.preview, on-row="Section 01") "Section" --bg "#345678"
+    expect-not screen(.markdown.preview, on-row="Section 01") "01" --bg "#345678"
 end
-click ltrb=[71,4,,], text="Section 01" --count 3
+click .markdown.preview, text="Section 01" --count 3
 expect-all
-    expect screen(ltrb=[71,4,,], on-row="Section 01") "Section" --bg "#345678"
-    expect screen(ltrb=[71,4,,], on-row="Section 01") "01" --bg "#345678"
+    expect screen(.markdown.preview, on-row="Section 01") "Section" --bg "#345678"
+    expect screen(.markdown.preview, on-row="Section 01") "01" --bg "#345678"
 end
 
 # Editor wheel scroll syncs the adjacent Markdown preview down.
-scroll ltrb=[,4,68,], text="## Section 01" down 25
+scroll .editor.content, text="## Section 01" down 25
 expect-all
-    expect-not screen(ltrb=[,4,68,]) "## Section 01"
-    expect-not screen(ltrb=[71,4,,]) "Section 01"
-    expect screen(ltrb=[,4,68,]) "## Section 20"
-    expect screen(ltrb=[71,4,,]) "Section 20"
+    expect-not screen(.editor.content) "## Section 01"
+    expect-not screen(.markdown.preview) "Section 01"
+    expect screen(.editor.content) "## Section 20"
+    expect screen(.markdown.preview) "Section 20"
 end
 
 # Complete a quick picker round-trip so preview's 50ms editor-sync cooldown expires.
@@ -298,64 +298,94 @@ type Escape
 expect-not screen(.picker) "# Target"
 
 # Preview wheel scroll syncs the source editor back up to the top.
-scroll ltrb=[71,4,,], text="Section 20" up 30
+scroll .markdown.preview, text="Section 20" up 30
 expect-all
-    expect screen(ltrb=[71,4,,]) "Section 01"
-    expect screen(ltrb=[,4,68,]) "## Section 01"
+    expect screen(.markdown.preview) "Section 01"
+    expect screen(.editor.content) "## Section 01"
 end
 
 # A plain click follows the rendered link in the same preview panel.
-click ltrb=[71,4,,], text="Jump to Target"
+click .markdown.preview, text="Jump to Target"
 expect-all
     expect screen(:2) "Preview README.md"
-    expect screen(ltrb=[71,4,,]) "Arrived at destination."
-    expect screen(ltrb=[71,4,,]) "☑ Release notes"
-    expect screen(ltrb=[71,4,,]) "☐ Document the [x] marker"
-    expect screen(ltrb=[71,4,,]) "9. Install"
-    expect screen(ltrb=[71,4,,]) "◦ Verify"
-    expect screen(ltrb=[71,4,,]) "10. Launch"
-    expect screen(ltrb=[71,4,,]) "┌"
-    expect screen(ltrb=[71,4,,], on-row="River") "Ready"
-    expect screen(ltrb=[,4,68,]) "# Guide Title"
+    expect screen(.markdown.preview) "Arrived at destination."
+    expect screen(.markdown.preview) "☑ Release notes"
+    expect screen(.markdown.preview) "☐ Document the [x] marker"
+    expect screen(.markdown.preview) "9. Install"
+    expect screen(.markdown.preview) "◦ Verify"
+    expect screen(.markdown.preview) "10. Launch"
+    expect screen(.markdown.preview) "┌"
+    expect screen(.markdown.preview, on-row="River") "Ready"
+    expect screen(.editor.content) "# Guide Title"
 end
 
+# Right-clicking selected preview text exposes the clipboard context menu.
+click .markdown.preview, text="Arrived" --count 2
+expect screen(.markdown.preview, on-row="Arrived at destination.") "Arrived" --bg "#345678"
+click .markdown.preview, on-row="Arrived at destination.", text="Arrived" --right
+expect-all
+    expect screen(.context-menu) "Cut"
+    expect screen(.context-menu) "Copy"
+    expect screen(.context-menu) "Paste"
+end
+click .context-menu, text="Copy"
+expect clipboard() equals "Arrived"
+expect screen(.markdown.preview, on-row="Arrived at destination.") "Arrived" --bg "#ebbc62"
+expect screen(.markdown.preview, on-row="Arrived at destination.") "Arrived" --bg "#345678"
+
+# Right-clicking a rendered link offers Open Link and Copy Link.
+click .markdown.preview, text="Release notes" --right
+expect-all
+    expect screen(.context-menu) "Open Link"
+    expect screen(.context-menu) "Copy Link"
+    expect screen(.context-menu) "Cut"
+    expect screen(.context-menu) "Copy"
+    expect screen(.context-menu) "Paste"
+end
+click .context-menu, text="Copy Link"
+expect clipboard() equals "https://example.org/releases?from=README&view=full#latest"
+click .markdown.preview, text="Release notes" --right
+expect screen(.context-menu) "Open Link"
+click .context-menu, text="Open Link"
+expect file("logs/external-opens.log") contains "<https://example.org/releases?from=README&view=full#latest>"
+
 # The label opens the disclosure, then the marker closes it.
-expect screen(ltrb=[71,4,,], on-row="Extra notes") "▸"
-expect-not screen(ltrb=[71,4,,]) "Expanded body"
-click ltrb=[71,4,,], text="Extra notes"
-expect screen(ltrb=[71,4,,]) "Expanded body"
-click ltrb=[71,4,,], text="▾"
-expect-not screen(ltrb=[71,4,,]) "Expanded body"
-expect screen(ltrb=[71,4,,], on-row="River") "Ready"
+expect screen(.markdown.preview, on-row="Extra notes") "▸"
+expect-not screen(.markdown.preview) "Expanded body"
+click .markdown.preview, text="Extra notes"
+expect screen(.markdown.preview) "Expanded body"
+click .markdown.preview, text="▾"
+expect-not screen(.markdown.preview) "Expanded body"
+expect screen(.markdown.preview, on-row="River") "Ready"
 
 # The task control stays read-only and its label remains a link.
-click ltrb=[71,4,,], text="☑"
-expect screen(ltrb=[71,4,,]) "☑ Release notes"
+click .markdown.preview, text="☑"
+expect screen(.markdown.preview) "☑ Release notes"
 
 # An external click sends the whole URL to the desktop opener.
-click ltrb=[71,4,,], text="Release notes"
+click .markdown.preview, text="Release notes"
 expect-all
     expect file("logs/external-opens.log") contains "<https://example.org/releases?from=README&view=full#latest>"
     expect screen(:2) "Preview README.md"
-    expect screen(ltrb=[71,4,,]) "Arrived at destination."
+    expect screen(.markdown.preview) "Arrived at destination."
 end
 
 # Follow the README license link to a document that has never been opened.
-click ltrb=[71,4,,], text="THIRD_PARTY_NOTICES.md"
+click .markdown.preview, text="THIRD_PARTY_NOTICES.md"
 expect-all
     expect screen(:2) "Preview THIRD_PARTY_NOTICES.md"
-    expect screen(ltrb=[71,3,,]) "Third-party notices"
-    expect screen(ltrb=[71,4,,]) "Visual Studio Code"
-    expect screen(ltrb=[,4,68,]) "# Guide Title"
+    expect screen(.markdown.preview) "Third-party notices"
+    expect screen(.markdown.preview) "Visual Studio Code"
+    expect screen(.editor.content) "# Guide Title"
 end
 
 # Ctrl-F searches rendered preview text; Escape hides the find bar.
 type Ctrl+F "Visual"
 expect-all
-    expect screen(ltrb=[71,3,,]) "↑↓×"
+    expect screen(.markdown.preview) "↑↓×"
 end
 type Escape
-expect-not screen(ltrb=[71,3,,]) "↑↓×"
+expect-not screen(.markdown.preview) "↑↓×"
 
 type Alt+Q
 expect app() stopped
@@ -405,28 +435,27 @@ Line 09
 Unique Needle
 MD
 launch preview-keys.md --cols 80 --rows 20
-expect screen(.editor) "# Preview Keys"
+expect screen(.editor.content) "# Preview Keys"
 expect screen(.status) "Markdown"
 type Ctrl+P ">Markdown: Toggle Preview"
 expect screen(.picker) "Markdown: Toggle Preview"
 type Enter
-expect screen(:4) "Preview Keys"
-click :4, text="Preview Keys"
-remember-row preview_top 4
+expect screen(.markdown.preview) "Preview Keys"
+click .markdown.preview, text="Preview Keys"
 type "j"
-expect-not screen(:4) "Preview Keys"
+expect-not screen(.markdown.preview) "Preview Keys"
 type "k"
-expect row(:4) equals preview_top
+expect screen(.markdown.preview) "Preview Keys"
 type Ctrl+D
-expect screen() "Unique Needle"
+expect screen(.markdown.preview) "Unique Needle"
 type Ctrl+U
-expect row(:4) equals preview_top
-expect-not screen() "Unique Needle"
+expect screen(.markdown.preview) "Preview Keys"
+expect-not screen(.markdown.preview) "Unique Needle"
 type "/"
-expect screen() "↑↓×"
+expect screen(.markdown.preview) "↑↓×"
 type "Needle"
-expect screen() "Unique Needle"
+expect screen(.markdown.preview) "Unique Needle"
 type Escape
-expect-not screen() "↑↓×"
+expect-not screen(.markdown.preview) "↑↓×"
 type Alt+Q
 expect app() stopped

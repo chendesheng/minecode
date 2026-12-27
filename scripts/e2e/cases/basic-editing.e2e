@@ -68,9 +68,9 @@ expect screen(.status) "6 selected"
 expect screen(.editor, on-row="copy sample here") "sample" --bg "#345678"
 # Right-clicking inside the selection preserves it for the clipboard actions.
 click .editor, text="sample" --right
-expect screen() "Cut"
-expect screen() "Paste"
-click text="Copy"
+expect screen(.context-menu) "Cut"
+expect screen(.context-menu) "Paste"
+click .context-menu, text="Copy"
 expect screen(.editor, on-row="copy sample here") "sample" --bg "#ebbc62"
 expect screen(.editor, on-row="copy sample here") "sample" --bg "#345678"
 expect screen(.status) "6 selected"

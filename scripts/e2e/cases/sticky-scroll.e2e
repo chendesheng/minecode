@@ -231,8 +231,8 @@ scroll .editor, text="outerScope" down 3
 expect-not screen(.editor) "outerStart"
 expect screen(.editor,on-row="innerCondition") "innerCondition"
 click .editor:3, text="outerScope" --right
-expect screen() "Toggle Editor Sticky Scroll"
-click text="Toggle Editor Sticky Scroll"
+expect screen(.context-menu) "Toggle Editor Sticky Scroll"
+click .context-menu, text="Toggle Editor Sticky Scroll"
 expect-not screen(.editor) "outerScope"
 expect-not screen(.editor) "innerCondition"
 type Ctrl+P ">Toggle Editor Sticky Scroll" Enter

@@ -67,7 +67,8 @@ expect-all
     expect screen(.editor) "leave after"
 end
 click .editor, text="leave after" --right
-click text="Unstage Selected Ranges"
+expect screen(.context-menu) "Unstage Selected Ranges"
+click .context-menu, text="Unstage Selected Ranges"
 expect-all
     expect screen(.sidepanel.scm.staged) "hunks.txt"
     expect screen(.sidepanel.scm.changes) "hunks.txt"

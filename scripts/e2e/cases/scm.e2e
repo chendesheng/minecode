@@ -42,8 +42,8 @@ type Ctrl+P ">Git: Stage All Changes"
 click .picker, text="Git: Stage All Changes"
 expect screen(.sidepanel.scm.staged) "tracked.txt"
 click text="⚙"
-expect screen() "Keyboard Shortcuts (JSON)"
-click text="Settings"
+expect screen(.context-menu) "Keyboard Shortcuts (JSON)"
+click .context-menu, text="Settings"
 expect screen() "Search settings"
 type Escape
 expect-all
