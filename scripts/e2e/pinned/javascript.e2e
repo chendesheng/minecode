@@ -3,7 +3,7 @@ app.launch("broken.cjs")
 expect app.extensionHost.ready
 expect screen(.status) contains "JavaScript"
 app.press("Ctrl+Home", "Down", "Down", "End", "Backspace")
-expect screen(:2) contains "broken.cjs ●"
+expect screen(.editor.tabs) contains "broken.cjs ●"
 app.type(key("Ctrl+P"), ">Toggle Problems")
 expect screen(.picker) contains "Toggle Problems"
 app.press("Enter")

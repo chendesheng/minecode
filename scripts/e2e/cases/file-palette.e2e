@@ -12,13 +12,13 @@ expect screen() contains "edited saved text"
 expect screen() contains "(in file)"
 app.type(key("Ctrl+P"), ">File: New Untitled Text File")
 screen(.picker).click("File: New Untitled Text File")
-expect screen(:2) contains "Untitled-1 ×"
+expect screen(.editor.tabs) contains "Untitled-1 ×"
 app.type("scratch content")
 expect screen(.editor) contains "scratch content"
 app.type(key("Ctrl+P"), ">File: Open File")
 expect screen(.picker) contains "Open File"
 app.press("Enter")
-expect screen(.picker) contains "Enter a path or choose an entry"
+expect screen(.picker-input) contains "Enter a path or choose an entry"
 # Accept the typed path even when the directory listing is still updating.
 app.type("./other.txt", key("Enter"))
 expect screen(.editor) contains "other text"

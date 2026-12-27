@@ -11,17 +11,17 @@ expect screen(.editor) contains "second.txt"
 app.press("Escape")
 expect screen(.editor) not contains "second.txt"
 app.press("Ctrl+P")
-expect screen(text="Search files").cursor.style == "blinking-bar"
+expect screen(.picker-input, text="Search files").cursor.style == "blinking-bar"
 app.type("second.txt", key("Home"))
-expect screen(:2, text="second.txt").cursor.style == "blinking-bar"
+expect screen(.picker-input, text="second.txt").cursor.style == "blinking-bar"
 expect screen(.picker) contains "second.txt"
 app.press("Enter")
 expect screen() contains "SecondUniqueContents"
 
 app.type(key("Ctrl+P"), "not-a-real-file")
-expect screen() contains "not-a-real-file"
+expect screen(.picker-input) contains "not-a-real-file"
 app.press("Escape")
-expect screen() not contains "not-a-real-file"
+expect screen(.picker-input) not contains "not-a-real-file"
 app.press("Home")
 app.type("Focus")
 app.press("Ctrl+S")
@@ -33,27 +33,24 @@ expect screen() not contains "EXPLORER"
 
 # Double/triple click in the Quick Open query: word selection replaces the
 # clicked word; paragraph selection replaces the whole single-line value.
-# Wait for the picker overlay before clicking: the editor tab strip behind it
-# also contains the file names, so a bare screen(:2) can match too early and
-# let the click dismiss the picker instead of selecting the query.
-# Restrict the row-2 matches to the picker's columns: the editor tab strip
-# behind it also contains the file names, outside the centered overlay. The
-# picker restores the previous query, so select it before typing the next.
+# Target the query even when the tab and a result show the same filename.
+# Resize with the popup open to exercise the moved, retained input.
 app.type(key("Ctrl+P"), key("Ctrl+A"), "second.txt")
 expect screen(.picker) contains "second.txt"
-expect screen(:2, left=30) contains "second.txt"
-screen(:2, left=30).click("second", count=2)
+expect screen(.picker-input) contains "second.txt"
+screen(.picker-input).click("second", count=2)
 app.type("first")
-expect screen(:2, left=30) contains "first.txt"
+expect screen(.picker-input) contains "first.txt"
 app.press("Escape")
-expect screen(.picker) not contains "first.txt"
+expect screen(.picker-input) not contains "first.txt"
 app.type(key("Ctrl+P"), key("Ctrl+A"), "second.txt")
 expect screen(.picker) contains "second.txt"
-expect screen(:2, left=30) contains "second.txt"
-screen(:2, left=30).click("second", count=3)
+app.resize(93, 26)
+expect screen(.picker-input) contains "second.txt"
+screen(.picker-input).click("second", count=3)
 app.type("first")
 expect {
-    screen(:2, left=30) contains "first"
-    screen(:2, left=30) not contains "first.txt"
+    screen(.picker-input) contains "first"
+    screen(.picker-input) not contains "first.txt"
 }
 app.press("Escape")

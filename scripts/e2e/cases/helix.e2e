@@ -60,7 +60,7 @@ app.type("iModalEdit")
 expect screen(.status) contains " INS "
 expect screen(.status) not contains "-- INS --"
 expect screen() contains "ModalEditModalText"
-expect screen(:2) contains "modal.txt ●"
+expect screen(.editor.tabs) contains "modal.txt ●"
 app.press("Escape")
 expect screen(.status) contains " NOR "
 # The prompt has a real caret. Editing or canceling it leaves the file alone.
@@ -80,7 +80,7 @@ app.press("Enter")
 expect screen(.editor).cursor.visible
 expect {
     file("modal.txt").text == "ModalEditModalText ANDROID!\nsecond android\nthird androiX\n"
-    screen(:2) contains "modal.txt ×"
+    screen(.editor.tabs) contains "modal.txt ×"
 }
 # Closing the last file with :q quits the editor.
 app.type(":q")

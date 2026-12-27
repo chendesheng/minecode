@@ -36,7 +36,7 @@ app.press("Enter")
 expect(timeout=90s) file("gallery-python-run.txt").exists
 sh("grep -q .venv gallery-python-run.txt")
 # The Testing activity appears when the extension registers its controller.
-screen(col=2).click("T", timeout=90s)
+screen(.activitybar).click("T", timeout=90s)
 expect screen(.sidebar) contains "TESTING"
 # The interpreter change triggers discovery. Refreshing again here replaces
 # the test items while the run is being submitted.
@@ -48,5 +48,5 @@ expect(timeout=120s) screen(.sidebar) contains "test_fail"
 screen(.sidebar, onRow="TESTING").click("▶")
 expect(timeout=180s) screen(.sidebar) contains "×"
 screen(.sidebar, onRow="TESTING").click("O")
-expect(timeout=180s) screen(onRow="test_fail", top=4) contains "×"
-expect(timeout=180s) screen(onRow="test_pass", top=4) contains "✓"
+expect(timeout=180s) screen(.panel, onRow="test_fail") contains "×"
+expect(timeout=180s) screen(.panel, onRow="test_pass") contains "✓"

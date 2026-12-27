@@ -5,7 +5,7 @@ app.type(key("Ctrl+P"), ">Accept All Incoming")
 expect screen(.picker) contains "Accept All Incoming"
 app.press("Enter")
 expect screen(.editor) contains "incoming"
-expect screen(:2) contains "conflict.txt ●"
+expect screen(.editor.tabs) contains "conflict.txt ●"
 expect screen(.editor) not contains "current"
 app.press("Ctrl+S")
 expect file("conflict.txt").text == "incoming\n"

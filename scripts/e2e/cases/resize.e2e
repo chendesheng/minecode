@@ -3,18 +3,18 @@ app.launch("resize.txt")
 expect screen() contains "ResizeUniqueContents"
 app.resize(90, 24)
 expect {
-    screen() contains "ResizeUniqueContents"
-    screen(:2, col=90) contains "│"
+    screen(.editor.content) contains "ResizeUniqueContents"
+    screen(onRow="resize.txt ×", col=90) contains "│"
 }
 app.type(key("Ctrl+P"), "resize.txt")
 expect screen(.picker) contains "resize.txt"
 app.press("Escape")
-expect screen(:2).snapshot == file("../snapshots/resize-row.ansi").text
+expect screen(onRow="resize.txt ×").snapshot == file("../snapshots/resize-row.ansi").text
 app.press("Home")
 app.type("Resized")
-expect screen(:2) contains "resize.txt ●"
+expect screen(.editor.tabs) contains "resize.txt ●"
 app.press("Ctrl+S")
 expect {
     file("resize.txt").text == "ResizedResizeUniqueContents\n"
-    screen(:2) contains "resize.txt ×"
+    screen(.editor.tabs) contains "resize.txt ×"
 }

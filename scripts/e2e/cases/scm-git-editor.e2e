@@ -33,10 +33,10 @@ expect screen(.editor) contains "Please enter the commit message"
 app.type(key("Home"), "ViaEdit")
 expect {
     screen(.editor) contains "ViaEdit"
-    screen(:2) contains "COMMIT_EDITMSG ●"
+    screen(.editor.tabs) contains "COMMIT_EDITMSG ●"
 }
 app.press("Ctrl+S")
-expect screen(:2) contains "COMMIT_EDITMSG ×"
+expect screen(.editor.tabs) contains "COMMIT_EDITMSG ×"
 app.press("Ctrl+W")
 expect {
     screen(.sidepanel.scm.graph).count("ViaEdit") == 1

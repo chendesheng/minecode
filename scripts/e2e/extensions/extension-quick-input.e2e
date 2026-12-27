@@ -9,7 +9,7 @@ expect app.extensionHost.ready
 app.type(key("Ctrl+P"), ">Run Fixture Command")
 expect screen(.picker) contains "Run Fixture Command"
 app.press("Enter")
-expect screen() contains "invalid"
+expect screen(.quick-input) contains "invalid"
 app.type(key("Ctrl+A"), "valid")
 app.press("Enter")
 expect file("result.json").text == "\"valid\""

@@ -92,8 +92,8 @@ test "parse file, clipboard, screen, snapshot, highlights, cursor, and spatial c
         \\expect clipboard.text == "hello"
         \\expect clipboard.text not contains "bad"
         \\expect(timeout=5s) clipboard.text matches "^https://"
-        \\expect screen(:2).snapshot == file("../snapshots/resize-row.ansi").text
-        \\expect file("../snapshots/resize-row.ansi").text == screen(:2).snapshot
+        \\expect screen(.editor.tabs:1).snapshot == file("../snapshots/resize-row.ansi").text
+        \\expect file("../snapshots/resize-row.ansi").text == screen(.editor.tabs:1).snapshot
         \\expect screen(.editor.content).highlights == file("../syntax/heredoc-languages.snapshot.json").text
         \\expect file("../syntax/heredoc-languages.snapshot.json").text == screen(.editor.content).highlights
         \\expect screen().col("leaf.txt") > screen().col("deeper")

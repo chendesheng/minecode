@@ -1407,6 +1407,7 @@ pub fn redraw(pane: TabStrip, doc: *ui.Document, options: RedrawOptions) !void {
         const strip = pane.tab_dom_root.*.?;
         _ = try title.appendChild(strip);
         try strip.setAttribute("role", "tablist");
+        try strip.setTestId("editor.tabs");
         if (options.input) |input| try strip.addEventListener(.{
             .context = input,
             .mouse_down = MultiEditorTabsControl.onMouseDown,

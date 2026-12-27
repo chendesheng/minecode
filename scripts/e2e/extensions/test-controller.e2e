@@ -10,3 +10,9 @@ app.type(key("Ctrl+P"), ">Run Fixture Command")
 expect screen(.picker) contains "Run Fixture Command"
 app.press("Enter")
 expect file("result.json").text == "true"
+# Use the same controls as the gallery workflows with a local test provider.
+screen(.activitybar).click("T")
+expect screen(.sidebar) contains "TESTING"
+screen(.sidebar, onRow="TESTING").click("O")
+expect screen(.panel, onRow="Fixture failing") contains "×"
+expect screen(.panel, onRow="Fixture passing") contains "✓"

@@ -13,10 +13,10 @@ expect screen(.sidebar) contains "first.txt"
 # Quick Open must focus the first editor in a folder-only window.
 app.type(key("Ctrl+P"), "first.txt")
 expect screen(.picker) contains "first.txt"
-# The Quick Open input sits above the result list, on screen row 2.
+# Copy highlighting belongs to the query, even with a matching result.
 app.press("Ctrl+A", "Ctrl+Insert")
-expect screen(:2, bg="#ebbc62") contains "first.txt"
-expect screen(:2, bg="#ebbc62") not contains "first.txt"
+expect screen(.picker-input, bg="#ebbc62") contains "first.txt"
+expect screen(.picker-input, bg="#ebbc62") not contains "first.txt"
 app.press("Enter")
 expect screen(.editor, text="alpha needle").cursor.style == "steady-underline"
 app.type("Added ")
@@ -122,7 +122,7 @@ fswatch("profile/User/workspaceStorage", "reload-files.log") {
         screen(.editor) contains "*bravo needle"
         screen(.editor) contains "copy sample here"
         screen(.editor) contains "paste:sample"
-        screen(:2) contains "first.txt ●"
+        screen(.editor.tabs) contains "first.txt ●"
         file("first.txt").text == "alpha needle\nbravo needle\ncopy sample here\npaste:\n"
     }
     # The same temporary pathname must be created and then removed (including rename).

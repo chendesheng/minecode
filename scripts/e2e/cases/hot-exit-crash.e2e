@@ -8,7 +8,7 @@ expect file("logs/main.log").text contains "working copy backup completed"
 app.crash()
 app.launch()
 expect screen() contains "CrashRecoveryUnique CrashOriginal"
-expect screen(:2) contains "crash-test.txt"
+expect screen(.editor.tabs) contains "crash-test.txt"
 expect file("crash-test.txt").text == "CrashOriginal\n"
 app.press("Alt+Q")
 expect app.stopped

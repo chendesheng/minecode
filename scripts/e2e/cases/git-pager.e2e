@@ -18,9 +18,9 @@ file("alpha.txt").write("anchor\nalphaNew\nend\n")
 # share a row and the focused editor must receive the next motion.
 app.launch(gitPager="diff", cols=160)
 expect {
-    screen(:2) contains "alpha.txt"
-    screen(onRow="alphaNew", right=80) contains "alphaOld"
-    screen(left=81) contains "alphaNew"
+    screen(.editor) contains "alpha.txt"
+    screen(.editor, onRow="alphaNew") contains "alphaOld"
+    screen(.editor, onRow="alphaOld").col("alphaNew") > screen(.editor, onRow="alphaOld").col("alphaOld")
     screen() not contains "Multi Diff Editor"
     screen() not contains "diff --git"
 }
@@ -41,13 +41,13 @@ file("beta.txt").write("start\nbetaNew\nfinish\n")
 
 app.launch(gitPager="diff", cols=160)
 expect {
-    screen(:2) contains "alpha.txt"
-    screen(onRow="alpha.txt") contains "▾"
-    screen(onRow="beta.txt") contains "▾"
-    screen(onRow="alphaNew", right=80) contains "-alphaOld"
-    screen(left=81) contains "+alphaNew"
-    screen(right=80) contains "-betaOld"
-    screen(onRow="betaOld", left=81) contains "+betaNew"
+    screen(.editor) contains "alpha.txt"
+    screen(.editor, onRow="alpha.txt") contains "▾"
+    screen(.editor, onRow="beta.txt") contains "▾"
+    screen(.editor, onRow="+alphaNew") contains "-alphaOld"
+    screen(.editor, onRow="-alphaOld").col("+alphaNew") > screen(.editor, onRow="-alphaOld").col("-alphaOld")
+    screen(.editor, onRow="+betaNew") contains "-betaOld"
+    screen(.editor, onRow="-betaOld").col("+betaNew") > screen(.editor, onRow="-betaOld").col("-betaOld")
     screen() not contains "diff --git"
 }
 expect process("--pager").running
@@ -57,15 +57,15 @@ app.type("l")
 expect screen(text="lphaOld").cursor.shape == "block"
 screen().click("alpha.txt")
 expect {
-    screen(onRow="alpha.txt") contains "▸"
+    screen(.editor, onRow="alpha.txt") contains "▸"
     screen() not contains "alphaOld"
     screen() not contains "alphaNew"
-    screen(onRow="betaOld") contains "betaNew"
+    screen(.editor, onRow="betaOld") contains "betaNew"
 }
 screen().click("alpha.txt")
 expect {
-    screen(onRow="alpha.txt") contains "▾"
-    screen(onRow="alphaOld") contains "alphaNew"
+    screen(.editor, onRow="alpha.txt") contains "▾"
+    screen(.editor, onRow="alphaOld") contains "alphaNew"
 }
 app.press("Alt+Q")
 expect app.stopped
@@ -78,15 +78,14 @@ file("alpha.txt").write("uncommitted\n")
 app.launch(gitPager="show", cols=160)
 # The retained stream and the comparison share the tab strip.
 expect {
-    screen(:2) contains "stdin"
-    screen(:2) contains "PagerCommit (2 files)"
-    screen(:3) contains "alpha.txt"
-    screen(onRow="alpha.txt") contains "▾"
-    screen(onRow="beta.txt") contains "▾"
-    screen(onRow="alphaNew", right=80) contains "-alphaOld"
-    screen(left=81) contains "+alphaNew"
-    screen(right=80) contains "-betaOld"
-    screen(onRow="betaOld", left=81) contains "+betaNew"
+    screen(.editor.tabs) contains "stdin"
+    screen(.editor.tabs) contains "PagerCommit (2 files)"
+    screen(.editor, onRow="▾") contains "alpha.txt"
+    screen(.editor, onRow="beta.txt") contains "▾"
+    screen(.editor, onRow="+alphaNew") contains "-alphaOld"
+    screen(.editor, onRow="-alphaOld").col("+alphaNew") > screen(.editor, onRow="-alphaOld").col("-alphaOld")
+    screen(.editor, onRow="+betaNew") contains "-betaOld"
+    screen(.editor, onRow="-betaOld").col("+betaNew") > screen(.editor, onRow="-betaOld").col("-betaOld")
     screen() not contains "uncommitted"
     screen() not contains "diff --git"
 }
@@ -102,15 +101,15 @@ app.type("l")
 expect screen(text="etaNew").cursor.shape == "block"
 screen().click("beta.txt")
 expect {
-    screen(onRow="beta.txt") contains "▸"
+    screen(.editor, onRow="beta.txt") contains "▸"
     screen() not contains "betaOld"
     screen() not contains "betaNew"
-    screen(onRow="alphaOld") contains "alphaNew"
+    screen(.editor, onRow="alphaOld") contains "alphaNew"
 }
 screen().click("beta.txt")
 expect {
-    screen(onRow="beta.txt") contains "▾"
-    screen(onRow="betaOld") contains "betaNew"
+    screen(.editor, onRow="beta.txt") contains "▾"
+    screen(.editor, onRow="betaOld") contains "betaNew"
 }
 
 # The previous editor retains Git's message and rename-only entry.

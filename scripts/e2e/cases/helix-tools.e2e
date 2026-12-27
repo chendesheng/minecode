@@ -72,12 +72,20 @@ expect screen(.status) contains "Ln 2, Col 3"
 app.type("gg")
 expect screen(.status) contains "Ln 1, Col 1"
 app.type(key("Space"), "wv")
-expect screen(:4).count("SourceLine") == 2
+expect {
+    screen(.editor.content).count("SourceLine") == 2
+    screen(onRow="SourceLine") matches "SourceLine.*SourceLine"
+}
 app.type(key("Space"), "wt")
-expect screen(:4).count("SourceLine") == 1
-expect screen().count("SourceLine") == 2
+expect {
+    screen(.editor.content).count("SourceLine") == 2
+    screen(onRow="SourceLine") not matches "SourceLine.*SourceLine"
+}
 app.type(key("Space"), "wt")
-expect screen(:4).count("SourceLine") == 2
+expect {
+    screen(.editor.content).count("SourceLine") == 2
+    screen(onRow="SourceLine") matches "SourceLine.*SourceLine"
+}
 
 # The second word hint extends from the original anchor across both lines.
 app.type("vgw")

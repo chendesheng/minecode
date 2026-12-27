@@ -6041,7 +6041,7 @@ test "Workbench: e2e test ids mark parts, editor groups and clear when disabled"
     defer out.deinit();
     try terminal_workbench.renderFrame(wb, &out.writer);
     const doc = wb.ui_window.document();
-    for ([_][]const u8{ "status", "sidebar", "panel", "editor" }) |id| {
+    for ([_][]const u8{ "activitybar", "status", "sidebar", "panel", "editor" }) |id| {
         try std.testing.expect(doc.findByTestId(id) != null);
     }
     const rects = try wb.ui_window.testIdRects(allocator);

@@ -38,7 +38,7 @@ SCRIPT
 screen(.sidepanel.scm.input).click("Message")
 app.type("WithPrompt")
 screen(.sidepanel.scm).click("Commit")
-expect screen(.picker) contains "Username for fixture"
+expect screen(.picker-input) contains "Username for fixture"
 app.press("Escape")
 expect {
     screen() contains "Commit failed"
@@ -46,11 +46,11 @@ expect {
     screen(.sidepanel.scm.staged) contains "note.txt"
 }
 screen(.sidepanel.scm).click("Commit")
-expect screen(.picker) contains "Username for fixture"
+expect screen(.picker-input) contains "Username for fixture"
 app.type("Fixture")
-expect screen(.picker) contains "Fixture"
+expect screen(.picker-input) contains "Fixture"
 app.press("Enter")
-expect screen(.picker) contains "Password for fixture"
+expect screen(.picker-input) contains "Password for fixture"
 app.type("MockAnswer")
 expect screen() not contains "MockAnswer"
 app.press("Enter")

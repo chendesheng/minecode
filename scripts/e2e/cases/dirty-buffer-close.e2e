@@ -5,20 +5,20 @@ app.setSettings({"files.hotExit":"off"})
 file("discard.txt").write("DiscardUniqueContents\n")
 file("remaining.txt").write("RemainingUniqueContents\n")
 app.launch("remaining.txt")
-expect screen(:4) contains "RemainingUniqueContents"
+expect screen(.editor.content) contains "RemainingUniqueContents"
 
 app.type(key("Ctrl+P"), "discard.txt")
 expect screen(.picker) contains "discard.txt"
 app.press("Enter")
-expect screen(:4) contains "DiscardUniqueContents"
+expect screen(.editor.content) contains "DiscardUniqueContents"
 app.press("Home")
 app.type("x")
-expect screen(:4) contains "xDiscardUniqueContents"
+expect screen(.editor.content) contains "xDiscardUniqueContents"
 app.press("Backspace")
 expect {
-    screen(:4) contains "DiscardUniqueContents"
-    screen(:4) not contains "xDiscardUniqueContents"
-    screen(:2) contains "discard.txt ●"
+    screen(.editor.content) contains "DiscardUniqueContents"
+    screen(.editor.content) not contains "xDiscardUniqueContents"
+    screen(.editor.tabs) contains "discard.txt ●"
 }
 
 app.press("Ctrl+W")
@@ -27,8 +27,8 @@ expect screen() contains "Don't Save"
 app.press("Down", "Enter")
 expect {
     screen() not contains "Don't Save"
-    screen(:2) not contains "discard.txt"
-    screen(:4) contains "RemainingUniqueContents"
+    screen(.editor.tabs) not contains "discard.txt"
+    screen(.editor.content) contains "RemainingUniqueContents"
     file("discard.txt").text == "DiscardUniqueContents\n"
 }
 
@@ -37,29 +37,29 @@ expect {
 app.type(key("Ctrl+P"), "discard.txt")
 expect screen(.picker) contains "discard.txt"
 app.press("Enter")
-expect screen(:4) contains "DiscardUniqueContents"
+expect screen(.editor.content) contains "DiscardUniqueContents"
 app.press("Home")
 app.type("local ")
-expect screen(:4) contains "local DiscardUniqueContents"
+expect screen(.editor.content) contains "local DiscardUniqueContents"
 app.type(key("Ctrl+P"), ">Revert File")
 expect screen(.picker) contains "Revert File"
 app.press("Enter")
 expect {
-    screen(:4) contains "DiscardUniqueContents"
-    screen(:4) not contains "local DiscardUniqueContents"
-    screen(:2) not contains "discard.txt ●"
+    screen(.editor.content) contains "DiscardUniqueContents"
+    screen(.editor.content) not contains "local DiscardUniqueContents"
+    screen(.editor.tabs) not contains "discard.txt ●"
 }
 # Ctrl-Z suspends on POSIX; run Undo from the command palette.
 app.type(key("Ctrl+P"), ">Undo")
 expect screen(.picker) contains "Undo"
 app.press("Enter")
-expect screen(:4) contains "local DiscardUniqueContents"
+expect screen(.editor.content) contains "local DiscardUniqueContents"
 app.press("Ctrl+W")
 expect screen() contains "Don't Save"
 app.press("Down", "Enter")
 expect {
-    screen(:2) not contains "discard.txt"
-    screen(:4) contains "RemainingUniqueContents"
+    screen(.editor.tabs) not contains "discard.txt"
+    screen(.editor.content) contains "RemainingUniqueContents"
     file("discard.txt").text == "DiscardUniqueContents\n"
 }
 
@@ -70,7 +70,7 @@ expect screen() contains "Do you want to save the changes"
 app.press("Escape")
 expect {
     screen() not contains "Don't Save"
-    screen(:4) contains "edited RemainingUniqueContents"
+    screen(.editor.content) contains "edited RemainingUniqueContents"
 }
 app.type(key("Ctrl+P"), ">Quit Minecode")
 expect screen(.picker:1) contains "Quit Minecode"

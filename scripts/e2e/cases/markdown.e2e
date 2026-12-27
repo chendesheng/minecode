@@ -233,30 +233,30 @@ expect screen(.picker) not contains "## Destination"
 screen(.editor.content).click("README.md#destination-heading")
 app.press("F12")
 expect {
-    screen(:2) contains "README.md"
+    screen(.editor.tabs) contains "README.md"
     # A direct definition jump collapses the selection at the heading start.
     screen(.editor.content, text="## Destination Heading").cursor.visible
     screen(.editor.content) contains "Arrived at destination."
 }
-screen(:2).click("guide.md")
+screen(.editor.tabs).click("guide.md")
 expect screen(.editor.content) contains "# Guide Title"
 
 # Top-right breadcrumbs editor-type dropdown switching.
-screen(:3).click("Text Editor")
+screen(.editor.breadcrumbs).click("Text Editor")
 expect {
     screen(.context-menu) contains "Markdown Preview"
     screen(.context-menu) contains "Set Default for '*.md'"
 }
 screen(.context-menu).click("Markdown Preview")
 expect {
-    screen(:3) contains "Markdown Preview"
+    screen(.editor.breadcrumbs) contains "Markdown Preview"
     screen(.markdown.preview) contains "Section 01"
     screen(.markdown.preview) not contains "## Section 01"
 }
-screen(:3).click("Markdown Preview")
+screen(.editor.breadcrumbs).click("Markdown Preview")
 screen(.context-menu).click("Text Editor")
 expect {
-    screen(:3) contains "Text Editor"
+    screen(.editor.breadcrumbs) contains "Text Editor"
     screen(.editor.content) contains "## Section 01"
 }
 
@@ -265,7 +265,7 @@ app.type(key("Ctrl+P"), ">Markdown: Open Preview to the Side")
 expect screen(.picker) contains "Markdown: Open Preview to the Side"
 screen(.picker).click("Markdown: Open Preview to the Side")
 expect {
-    screen(:2) contains "Preview guide.md"
+    screen(.editor.tabs) contains "Preview guide.md"
     screen(.markdown.preview) contains "Section 01"
     screen(.markdown.preview) not contains "## Section 01"
 }
@@ -307,7 +307,7 @@ expect {
 # A plain click follows the rendered link in the same preview panel.
 screen(.markdown.preview).click("Jump to Target")
 expect {
-    screen(:2) contains "Preview README.md"
+    screen(.editor.tabs) contains "Preview README.md"
     screen(.markdown.preview) contains "Arrived at destination."
     screen(.markdown.preview) contains "☑ Release notes"
     screen(.markdown.preview) contains "☐ Document the [x] marker"
@@ -366,14 +366,14 @@ expect screen(.markdown.preview) contains "☑ Release notes"
 screen(.markdown.preview).click("Release notes")
 expect {
     file("logs/external-opens.log").text contains "<https://example.org/releases?from=README&view=full#latest>"
-    screen(:2) contains "Preview README.md"
+    screen(.editor.tabs) contains "Preview README.md"
     screen(.markdown.preview) contains "Arrived at destination."
 }
 
 # Follow the README license link to a document that has never been opened.
 screen(.markdown.preview).click("THIRD_PARTY_NOTICES.md")
 expect {
-    screen(:2) contains "Preview THIRD_PARTY_NOTICES.md"
+    screen(.editor.tabs) contains "Preview THIRD_PARTY_NOTICES.md"
     screen(.markdown.preview) contains "Third-party notices"
     screen(.markdown.preview) contains "Visual Studio Code"
     screen(.editor.content) contains "# Guide Title"

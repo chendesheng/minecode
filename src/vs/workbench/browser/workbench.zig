@@ -206,6 +206,7 @@ pub const Workbench = struct {
         try element.setAttribute("id", "workbench.parts." ++ @tagName(id));
         try element.setAttribute("role", role);
         switch (id) {
+            .activitybar => try element.setTestId("activitybar"),
             .statusbar => try element.setTestId("status"),
             .sidebar => try element.setTestId("sidebar"),
             .panel => try element.setTestId("panel"),

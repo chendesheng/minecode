@@ -396,7 +396,7 @@ pub const QuickPickWidget = struct {
             const message = if (picker.validation_message.len > 0) picker.validation_message else if (tooltip.len > 0) tooltip else picker.prompt;
             if (try addTextSpan(doc, root, full_x, full_y + full_height - 1, full_width, message, .{ .fg = self.colors.foreground }, &.{})) |footer| {
                 try footer.setAttribute("data-part", "footer");
-                try footer.setTestId("picker");
+                try footer.setTestId("picker-message");
             }
         }
 
@@ -411,15 +411,17 @@ pub const QuickPickWidget = struct {
             const badge_width = count.len + 2;
             if (filter_width >= badge_width + 5) {
                 text_width -= badge_width;
-                _ = try overlayLabel(doc, root, inner_x + text_width, inner_y, badge_width, count, "count", self.colors.badge_foreground, self.colors.badge_background);
+                const badge = try overlayLabel(doc, root, inner_x + text_width, inner_y, badge_width, count, "count", self.colors.badge_foreground, self.colors.badge_background);
+                try badge.setTestId("picker-count");
             }
             if (layout.ok_width > 0) {
                 const ok = try overlayLabel(doc, root, inner_x + inner.width - layout.ok_width, inner_y, layout.ok_width, "OK", "ok", self.colors.button_foreground, if (self.ok_focused) self.colors.button_hover_background else self.colors.button_background);
                 try ok.setAttribute("role", "button");
+                try ok.setTestId("picker-ok");
                 try ok.setHoverStyle(.{ .background = self.colors.button_hover_background });
             }
         }
-        try self.buildInput(doc, root, inner_x, inner_y, text_width, layout.header_rows > 0);
+        try self.buildInput(doc, root, inner_x, inner_y, text_width);
         const focus = try doc.createElement(.div);
         focus.setPointerEvents(false);
         try focus.setStyle(.{
@@ -490,7 +492,6 @@ pub const QuickPickWidget = struct {
         x: usize,
         y: usize,
         width: usize,
-        mark_picker: bool,
     ) !void {
         const row = self.input_row orelse try doc.createElement(.div);
         try row.setStyle(.{
@@ -505,10 +506,7 @@ pub const QuickPickWidget = struct {
             .color = self.colors.foreground,
         });
         try row.setAttribute("data-part", "input");
-        // The legacy picker locator covered the body below the title row, so
-        // a titled picker's input row belongs to `.picker` while an untitled
-        // picker starts its rows immediately below the input.
-        try row.setTestId(if (mark_picker) "picker" else null);
+        try row.setTestId("picker-input");
         _ = try root.appendChild(row);
         self.input_row = row;
         if (self.input.currentNode() != null) {
@@ -916,6 +914,8 @@ pub const QuickPickWidget = struct {
     /// marks the retained DOM for a rebuild; unchanged frames reuse its nodes.
     fn fingerprint(self: *const QuickPickWidget, picker: *const QuickPick, layout: Layout) u64 {
         var fp = Fingerprint{};
+        fp.addInt(layout.x);
+        fp.addInt(layout.y);
         fp.addInt(layout.width);
         fp.addInt(layout.height);
         fp.addInt(layout.list_rows);
@@ -2363,14 +2363,16 @@ test "QuickPickWidget: result rows expose picker test ids only when enabled" {
     try std.testing.expectEqual(@as(usize, 2), rows.len);
     try std.testing.expectEqualStrings("row", rows[0].getAttribute("data-part").?);
     try std.testing.expectEqualStrings("row", rows[1].getAttribute("data-part").?);
-    const input_row = widget.input_row.?;
-    try std.testing.expect(input_row.getTestId() == null);
+    try std.testing.expectEqualStrings("picker-input", widget.input_row.?.getTestId().?);
     const rects = try window.testIdRects(allocator);
     defer allocator.free(rects);
-    try std.testing.expectEqual(@as(usize, 2), rects.len);
-    try std.testing.expectEqualStrings("picker", rects[0].test_id);
-    try std.testing.expectEqualStrings("picker", rects[1].test_id);
-    try std.testing.expectEqual(rects[0].rect.bottom, rects[1].rect.y);
+    try std.testing.expectEqual(@as(usize, 4), rects.len);
+    try std.testing.expectEqualStrings("quick-input", rects[0].test_id);
+    try std.testing.expectEqualStrings("picker-input", rects[1].test_id);
+    try std.testing.expectEqualStrings("picker", rects[2].test_id);
+    try std.testing.expectEqualStrings("picker", rects[3].test_id);
+    try std.testing.expectEqual(rects[1].rect.bottom, rects[2].rect.y);
+    try std.testing.expectEqual(rects[2].rect.bottom, rects[3].rect.y);
 
     var disabled = try ui.Window.init(allocator, .{ .cols = 50, .rows = 8 });
     defer disabled.deinit();
@@ -2386,7 +2388,7 @@ test "QuickPickWidget: result rows expose picker test ids only when enabled" {
     try std.testing.expectEqual(@as(usize, 0), attr.len);
 }
 
-test "QuickPickWidget: titled pickers keep input and footer inside the picker test id" {
+test "QuickPickWidget: titled input and message are separate from results" {
     const allocator = std.testing.allocator;
     var window = try ui.Window.init(allocator, .{ .cols = 50, .rows = 8, .test_ids = true });
     defer window.deinit();
@@ -2402,17 +2404,17 @@ test "QuickPickWidget: titled pickers keep input and footer inside the picker te
     try std.testing.expectEqual(@as(usize, 1), layout.header_rows);
     try std.testing.expectEqual(@as(usize, 0), layout.list_rows);
     try std.testing.expectEqual(@as(usize, 1), layout.footer_rows);
-    const input_row = widget.input_row.?;
-    try std.testing.expectEqualStrings("picker", input_row.getTestId().?);
+    try std.testing.expectEqualStrings("picker-input", widget.input_row.?.getTestId().?);
     const footer = findPart(window.document().root.?, "footer").?;
-    try std.testing.expectEqualStrings("picker", footer.getTestId().?);
-    try std.testing.expect(findPart(window.document().root.?, "title").?.getTestId() == null);
+    try std.testing.expectEqualStrings("picker-message", footer.getTestId().?);
+    try std.testing.expect(window.document().findByTestId("picker") == null);
     const rects = try window.testIdRects(allocator);
     defer allocator.free(rects);
-    try std.testing.expectEqual(@as(usize, 2), rects.len);
-    try std.testing.expectEqualStrings("picker", rects[0].test_id);
-    try std.testing.expectEqualStrings("picker", rects[1].test_id);
-    try std.testing.expectEqual(rects[0].rect.y, rects[1].rect.bottom);
+    try std.testing.expectEqual(@as(usize, 3), rects.len);
+    try std.testing.expectEqualStrings("quick-input", rects[0].test_id);
+    try std.testing.expectEqualStrings("picker-message", rects[1].test_id);
+    try std.testing.expectEqualStrings("picker-input", rects[2].test_id);
+    try std.testing.expectEqual(rects[1].rect.y, rects[2].rect.bottom);
 }
 
 test "QuickPickWidget: title bar is hidden when empty" {

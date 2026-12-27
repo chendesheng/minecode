@@ -6,14 +6,17 @@ expect app.extensionHost.ready
 app.type(key("Ctrl+P"), ">Split Editor Right")
 expect screen(.picker) contains "Split Editor Right"
 app.press("Enter")
-expect screen(:4).count("SplitUniqueContents") == 2
+expect {
+    screen(.editor.content).count("SplitUniqueContents") == 2
+    screen(onRow="SplitUniqueContents") matches "SplitUniqueContents.*SplitUniqueContents"
+}
 
 app.type(key("Ctrl+P"), "other.txt")
 expect screen(.picker) contains "other.txt"
 app.press("Enter")
 expect {
-    screen(:4) contains "SplitUniqueContents"
-    screen(:4) contains "OtherGroupContents"
+    screen(.editor.content) contains "SplitUniqueContents"
+    screen(.editor.content) contains "OtherGroupContents"
 }
 
 app.type(key("Ctrl+P"), ">Focus Next Editor Group")
@@ -30,7 +33,7 @@ expect {
 app.type(key("Ctrl+P"), ">Close Editor Group")
 screen(.picker).click("View: Close Editor Group")
 expect {
-    screen(:2).count("groups.txt") == 1
-    screen(:4) contains "OtherGroupContents"
-    screen(:4) not contains "FocusedSplitUniqueContents"
+    screen(.editor.tabs).count("groups.txt") == 1
+    screen(.editor.content) contains "OtherGroupContents"
+    screen(.editor.content) not contains "FocusedSplitUniqueContents"
 }

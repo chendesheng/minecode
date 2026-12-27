@@ -47,7 +47,7 @@ expect {
 app.type(key("Ctrl+P"), ">Open Keyboard Shortcuts (JSON)")
 expect screen(.picker) contains "Preferences: Open Keyboard Shortcuts (JSON)"
 app.press("Enter")
-expect screen(:2) contains "keybindings.json"
+expect screen(.editor.tabs) contains "keybindings.json"
 app.type(key("Ctrl+A"), "[")
 app.type("{\"key\":\"y\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.goto_next_function\"},")
 app.type("{\"key\":\"f\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.goto_first_diag\"},")
@@ -62,7 +62,7 @@ app.type("{\"key\":\"j\",\"when\":\"editorTextFocus && helix.mode == insert\",\"
 app.type("{\"key\":\"k\",\"when\":\"editorTextFocus && helix.mode == insert\",\"command\":\"helix.signature_help\"}")
 app.type("]")
 app.press("Ctrl+S")
-expect screen(:2) contains "keybindings.json ×"
+expect screen(.editor.tabs) contains "keybindings.json ×"
 
 # Helix `<Space>k` presents the asynchronously delivered LSP hover without
 # any pointer movement or subsequent input.

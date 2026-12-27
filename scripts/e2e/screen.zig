@@ -876,8 +876,9 @@ test "an empty picker has no picker test id while its results are loading" {
     try t.init(std.testing.allocator, std.testing.io, 12, 5);
     defer t.deinit();
     t.feed("  ╭──────╮\r\n  │query │\r\n  ╰──────╯");
-    t.feed("\x1b]777;minecode-testids;[]\x07");
+    t.feed("\x1b]777;minecode-testids;[[\"quick-input\",2,0,10,3],[\"picker-input\",3,1,9,2]]\x07");
     const s = try t.frame(arena.allocator());
+    try std.testing.expect(s.hasTestId("picker-input"));
     try std.testing.expect(!s.hasTestId("picker"));
 }
 

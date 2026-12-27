@@ -462,6 +462,7 @@ pub const BreadcrumbsControl = struct {
         if (self.dom_row == null) {
             const row = try title.appendChild(try doc.createElement(.div));
             errdefer row.remove();
+            try row.setTestId("editor.breadcrumbs");
             row.setFocusable(true);
             try row.setTabIndex(-1);
             try row.addEventListener(.{ .context = self, .focus = onDomFocus, .blur = onDomBlur, .mouse_down = onMouse, .mouse_move = onMouse, .mouse_leave = onMouseLeave, .wheel = onMouse });

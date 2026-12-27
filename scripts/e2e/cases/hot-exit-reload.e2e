@@ -14,11 +14,16 @@ expect screen() contains "SecondDirty SecondOriginal"
 app.type(key("Ctrl+P"), ">Split Editor Right")
 expect screen(.picker) contains "Split Editor Right"
 app.press("Enter")
-expect screen(:4).count("SecondDirty SecondOriginal") == 2
+expect {
+    screen(.editor.content).count("SecondDirty SecondOriginal") == 2
+    screen(onRow="SecondDirty SecondOriginal") matches "SecondDirty SecondOriginal.*SecondDirty SecondOriginal"
+}
 app.type(key("Ctrl+P"), "reload-one.txt")
-# Quick Open paints the typed query before the async file list arrives; wait
-# for the result row too (query + row = 2 occurrences) before accepting it.
-expect screen(.picker).count("reload-one.txt") == 2
+# Wait for filtering to put the requested file first before accepting it.
+expect {
+    screen(.picker-input) contains "reload-one.txt"
+    screen(.picker:1) contains "reload-one.txt"
+}
 app.press("Enter")
 expect screen() contains "FirstOriginal"
 app.type(key("Home"), "FirstDirty ")
@@ -29,27 +34,30 @@ expect file("logs/main.log").text contains "window reloaded"
 expect {
     screen() contains "FirstDirty FirstOriginal"
     screen() contains "SecondDirty SecondOriginal"
-    screen(:2) contains "reload-two.txt"
+    screen(.editor.tabs) contains "reload-two.txt"
     file("reload-one.txt").text == "FirstOriginal\n"
     file("reload-two.txt").text == "SecondOriginal\n"
 }
 app.type(key("Ctrl+P"), "reload-two.txt")
 # Same asynchronous file-list readiness as the first picker above.
-expect screen(.picker).count("reload-two.txt") == 2
+expect {
+    screen(.picker-input) contains "reload-two.txt"
+    screen(.picker:1) contains "reload-two.txt"
+}
 app.press("Enter")
 expect screen() contains "SecondDirty SecondOriginal"
 
 # An unsaved untitled editor also survives a normal quit and fresh launch.
 app.press("Ctrl+N")
-expect screen(:2) contains "Untitled-1"
-expect screen(:2) not contains "↔"
+expect screen(.editor.tabs) contains "Untitled-1"
+expect screen(.editor.tabs) not contains "↔"
 app.type("UntitledRecoveryUnique")
 expect screen() contains "UntitledRecoveryUnique"
 app.press("Alt+Q")
 expect app.stopped
 app.launch()
 expect screen() contains "UntitledRecoveryUnique"
-expect screen(:2) contains "Untitled-1"
+expect screen(.editor.tabs) contains "Untitled-1"
 expect file("reload-one.txt").text == "FirstOriginal\n"
 expect file("reload-two.txt").text == "SecondOriginal\n"
 app.press("Alt+Q")

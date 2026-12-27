@@ -7,7 +7,7 @@ app.type("New")
 app.press("Ctrl+S")
 expect {
     file("edit.txt").text == "NewOriginalText\n"
-    screen(:2) contains "edit.txt ×"
+    screen(.editor.tabs) contains "edit.txt ×"
 }
 # Ctrl-Z suspends on POSIX; run Undo from the command palette.
 app.type(key("Ctrl+P"), ">Undo")
@@ -16,7 +16,7 @@ app.press("Enter")
 app.press("Ctrl+S")
 expect {
     file("edit.txt").text == "OriginalText\n"
-    screen(:2) contains "edit.txt ×"
+    screen(.editor.tabs) contains "edit.txt ×"
 }
 app.type(key("Ctrl+P"), ">Redo")
 expect screen(.picker) contains "Redo"
@@ -24,7 +24,7 @@ app.press("Enter")
 app.press("Ctrl+S")
 expect {
     file("edit.txt").text == "NewOriginalText\n"
-    screen(:2) contains "edit.txt ×"
+    screen(.editor.tabs) contains "edit.txt ×"
 }
 app.press("Alt+Q")
 expect app.stopped

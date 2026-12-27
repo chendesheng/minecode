@@ -19,7 +19,7 @@ expect file("logs/main.log").text contains "extension host restarted"
 # write an empty file, even if the panel and prompt were visually identical.
 app.type("printf '%s' \"$MINECODE_RESTART_SENTINEL\" > terminal-survived.txt", key("Enter"))
 expect file("terminal-survived.txt").text == "NativeShellSurvived"
-screen(:2).click("restart-editor.txt")
+screen(.editor.tabs).click("restart-editor.txt")
 expect screen(.editor) contains "Dirty RestartEditorOriginal"
 expect file("restart-editor.txt").text == "RestartEditorOriginal\n"
 app.press("Alt+Q")

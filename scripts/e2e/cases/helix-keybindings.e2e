@@ -8,7 +8,7 @@ expect screen(.editor) contains "abcdef"
 app.type(key("Ctrl+P"), ">Open Keyboard Shortcuts (JSON)")
 expect screen(.picker) contains "Preferences: Open Keyboard Shortcuts (JSON)"
 app.press("Enter")
-expect screen(:2) contains "keybindings.json"
+expect screen(.editor.tabs) contains "keybindings.json"
 app.type(key("Ctrl+A"), "[")
 app.type("{\"key\":\"f\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.file_picker_in_current_buffer_directory\"},")
 app.type("{\"key\":\"n\",\"when\":\"editorTextFocus && helix.mode == normal\",\"command\":\"helix.file_explorer_in_current_directory\"},")
@@ -24,7 +24,7 @@ app.type("{\"key\":\"z\",\"when\":\"editorTextFocus && helix.mode == normal\",\"
 app.type("{\"key\":\"z\",\"when\":\"editorTextFocus && helix.mode == insert\",\"command\":\"helix.move_char_left\"}")
 app.type("]")
 app.press("Ctrl+S")
-expect screen(:2) contains "keybindings.json ×"
+expect screen(.editor.tabs) contains "keybindings.json ×"
 # Profile file notifications are asynchronous. Start with the saved
 # keybindings loaded before testing the first mode-specific shortcut.
 app.press("Alt+Q")
@@ -98,7 +98,7 @@ expect screen(.editor) not contains "oXo"
 app.press("Escape")
 expect screen(.status) contains " NOR "
 app.type(":w", key("Enter"))
-expect screen(:2) contains "selections.txt ×"
+expect screen(.editor.tabs) contains "selections.txt ×"
 # Named subword and paragraph motions drive the rendered block selection.
 app.type(key("Ctrl+P"), "motions.txt")
 expect screen(.picker) contains "motions.txt"
@@ -128,6 +128,6 @@ expect {
     screen(.editor) not contains "RIGHT_EDGE"
 }
 app.type(":w", key("Enter"))
-expect screen(:2) contains "motions.txt ×"
+expect screen(.editor.tabs) contains "motions.txt ×"
 app.press("Alt+Q")
 expect app.stopped

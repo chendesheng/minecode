@@ -341,6 +341,8 @@ grammars or the theme, and commit the updated snapshot.
 ### Screen locators
 
 Pass an optional CSS-style selector literal and named filters to `screen(...)`.
+Prefer test IDs for controls that can move. Use screen coordinates only when
+the position itself is under test.
 The same `screen(...)` locator works for both assertions and pointer actions
 (`.click`, `.hover`, `.drag`, `.scroll`).
 
@@ -348,10 +350,16 @@ The same `screen(...)` locator works for both assertions and pointer actions
 |---|---|
 | `screen()` or `screen(.screen)` | The whole terminal screen (no test-id lookup). |
 | `:2` | The second screen row. |
+| `.quick-input` | The whole Quick Input popup, including its title and frame. |
+| `.picker-input` | The query or placeholder, also in a titled picker. |
+| `.picker-count`, `.picker-ok` | The selection count and confirmation button in a multi-select picker. |
+| `.picker-message` | The prompt or validation message below the list. |
 | `.picker` | The visible Quick Access result rows, excluding the query field (`data-testid="picker"`). |
 | `.picker:2` | The second visible result row. Row numbers start at 1 within the region. |
+| `.activitybar` | The vertical activity bar. |
 | `.sidebar` | The sidebar part DOM node. |
 | `.editor` | The mounted visible editor group DOM nodes, including tabs and breadcrumbs. |
+| `.editor.tabs`, `.editor.breadcrumbs` | The tab strip and breadcrumb bar of each visible editor group. |
 | `.editor.content` | The mounted code editor view content (lines, gutter and scrollbar), excluding tabs and headers. |
 | `.markdown.preview` | The rendered Markdown preview content area, including its find overlay. |
 | `.panel` | The panel part DOM node (absent while hidden). |
@@ -359,8 +367,8 @@ The same `screen(...)` locator works for both assertions and pointer actions
 | `:last` or `.picker:last` | The last row of the screen or of the picker results. |
 
 Locators after the dot are the built-in `data-testid` values set by the
-application (`status`, `sidebar`, `panel`, `editor`, `editor.content`,
-`markdown.preview`, `picker`, `context-menu`, and `sidepanel.scm*`). The e2e
+application. Other locators include `.context-menu` and the Source Control
+sections described above. The e2e
 launcher sets `MINECODE_E2E_TESTIDS=1`, which enables `Node.setTestId` and a
 test-only OSC 777 metadata record containing the visible cell rectangles of
 every `data-testid` node; normal launches create no test-id attributes or

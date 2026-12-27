@@ -75,7 +75,7 @@ expect file("app.ts").text == "import { catalog } from \"./catalog\";\nexport co
 screen(onRow="export const stock").click("availableUnits;")
 app.press("F12")
 expect {
-    screen(:3) contains "catalog.ts>"
+    screen(.editor.breadcrumbs) contains "catalog.ts>"
     screen() contains "export const catalog = { availableUnits: 42 };"
     screen(.status) contains "Ln 1, Col 40 (14 selected)"
 }
@@ -89,7 +89,7 @@ app.type("stockCount")
 app.press("Enter")
 expect screen() contains "export const catalog = { stockCount: 42 };"
 app.press("Ctrl+S")
-screen(:2).click("app.ts")
+screen(.editor.tabs).click("app.ts")
 expect screen() contains "export const stock = catalog.stockCount;"
 app.press("Ctrl+S")
 expect {
@@ -98,7 +98,7 @@ expect {
 }
 
 # Convert the named export to a default export and verify its consumer.
-screen(:2).click("catalog.ts")
+screen(.editor.tabs).click("catalog.ts")
 screen().click("export const catalog")
 app.press("Home", "Shift+End")
 app.type(key("Ctrl+P"), ">Refactor...")
@@ -107,7 +107,7 @@ app.press("Enter")
 screen().click("Convert named export to default export")
 expect screen(onRow="default") contains "stockCount:"
 app.press("Ctrl+S")
-screen(:2).click("app.ts")
+screen(.editor.tabs).click("app.ts")
 expect screen() contains "import catalog from"
 app.press("Ctrl+S")
 expect(timeout=45s) {
@@ -129,7 +129,7 @@ expect {
 }
 screen(.picker).click("report.ts:2:36")
 expect {
-    screen(:3) contains "report.ts>"
+    screen(.editor.breadcrumbs) contains "report.ts>"
     screen() contains "export const reportTotal: number = stock;"
     screen(.status) contains "Ln 2, Col 41 (5 selected)"
 }
@@ -144,19 +144,19 @@ app.press("Escape")
 screen(onRow="reportTotal").click("stock;")
 app.press("F12")
 expect {
-    screen(:3) contains "app.ts>"
+    screen(.editor.breadcrumbs) contains "app.ts>"
     screen() contains "export const stock = catalog.stockCount;"
     screen(.status) contains "Ln 2, Col 19 (5 selected)"
 }
 
 # Introduce an incompatible type in catalog.ts. The error belongs to its consumer.
-screen(:2).click("catalog.ts")
+screen(.editor.tabs).click("catalog.ts")
 screen(onRow="stockCount").click("42")
 app.press("Shift+Right", "Shift+Right")
 app.type("true")
 app.press("Ctrl+S")
 expect file("catalog.ts").text == "export default { stockCount: true };\nexport const unused = 0;\n"
-screen(:2).click("report.ts")
+screen(.editor.tabs).click("report.ts")
 app.type(key("Ctrl+P"), ">Toggle Problems")
 expect screen(.picker) contains "Toggle Problems"
 app.press("Enter")
@@ -168,13 +168,13 @@ expect(timeout=45s) {
 app.type(key("Ctrl+P"), ">Toggle Problems")
 expect screen(.picker) contains "Toggle Problems"
 app.press("Enter")
-screen(:2).click("catalog.ts")
+screen(.editor.tabs).click("catalog.ts")
 screen(onRow="stockCount").click("true")
 app.type(key("Ctrl+P"), ">Undo")
 expect screen(.picker) contains "Undo"
 app.press("Enter", "Ctrl+S")
 expect file("catalog.ts").text == "export default { stockCount: 42 };\nexport const unused = 0;\n"
-screen(:2).click("report.ts")
+screen(.editor.tabs).click("report.ts")
 app.type(key("Ctrl+P"), ">Toggle Problems")
 expect screen(.picker) contains "Toggle Problems"
 app.press("Enter")
@@ -196,7 +196,7 @@ app.press("Home", "Shift+End")
 app.type(key("Ctrl+P"), ">Format Selection")
 expect screen(.picker:1) contains "Format Selection"
 app.press("Enter")
-expect screen(:2) contains "format.ts ●"
+expect screen(.editor.tabs) contains "format.ts ●"
 app.press("Ctrl+S")
 expect file("format.ts").text == "export const totals=[1,2];\nexport const double = (value: number) => value * 2;\n"
 app.type(key("Ctrl+P"), ">Format Document")
